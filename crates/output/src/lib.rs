@@ -513,11 +513,12 @@ pub use mutation_revert::{
     REVERTED_CHANGE_OPERATOR, is_reverted_change,
 };
 pub use next_steps::{
-    AuditNextStepsInput, BaselineRecheckInput, CombinedNextStepsInput, DeadCodeNextStepsInput,
-    DupesNextStepsInput, HealthNextStepsInput, ImpactDigestCounts, TraceUnusedExportInput,
-    build_audit_next_steps, build_audit_next_steps_input, build_combined_next_steps,
-    build_dead_code_next_steps, build_dupes_next_steps, build_health_next_steps,
-    build_health_next_steps_input, impact_digest_summary, trace_unused_export_input,
+    AuditNextStepsInput, BaselineRecheckInput, CombinedNextStepsInput, CombinedNextStepsInputFlags,
+    DeadCodeNextStepsInput, DeadCodeNextStepsInputFlags, DupesNextStepsInput, HealthNextStepsInput,
+    HealthNextStepsInputFlags, ImpactDigestCounts, TraceUnusedExportInput, build_audit_next_steps,
+    build_audit_next_steps_input, build_combined_next_steps, build_dead_code_next_steps,
+    build_dupes_next_steps, build_health_next_steps, build_health_next_steps_input,
+    impact_digest_summary, trace_unused_export_input,
 };
 pub use package_baselines::PackageBaselineStatus;
 pub use pr_comment_envelope::{PrCommentEnvelope, PrCommentTruncation};

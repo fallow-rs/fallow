@@ -87,6 +87,27 @@ const MAX_SYMBOLS_PER_CALLER_SITE: usize = 64;
 /// dragging in stale churn.
 const CHURN_SINCE: &str = "6m";
 
+fallow_types::flag_set! {
+    /// Flags for [`UploadInventoryArgs`].
+    pub struct UploadInventoryArgsFlags {
+        /// Proceed even when the working tree has uncommitted changes.
+        /// The inventory is still generated from the working copy, so it may
+        /// not match the uploaded git SHA.
+        ALLOW_DIRTY,
+        /// Print what would be uploaded and exit, without any network call.
+        DRY_RUN,
+        /// Soft-fail on upload errors: print the warning but return exit code 0.
+        /// The default is to fail loud (exit nonzero) for any upload error.
+        IGNORE_UPLOAD_ERRORS,
+        /// Also build the import graph and upload importer edges (which files import
+        /// each function) alongside the inventory. Opt-in because it runs the full
+        /// static analysis to build the graph, whereas the default upload is a fast
+        /// per-file walk. The graph is cached, so a CI step that already ran the
+        /// analysis pays little extra.
+        WITH_CALLERS,
+    }
+}
+
 /// Arguments for `fallow coverage upload-inventory`.
 #[derive(Clone, Default)]
 pub struct UploadInventoryArgs {
@@ -103,10 +124,7 @@ pub struct UploadInventoryArgs {
     pub git_sha: Option<String>,
     /// Bind this upload to a Vercel deployment, verified by the cloud.
     pub vercel_deployment_id: Option<String>,
-    /// Proceed even when the working tree has uncommitted changes.
-    /// The inventory is still generated from the working copy, so it may
-    /// not match the uploaded git SHA.
-    pub allow_dirty: bool,
+    pub(crate) flags: UploadInventoryArgsFlags,
     /// Glob patterns that limit the upload to matching files. Empty means every
     /// file. Applied after the configured fallow ignore rules.
     pub include_paths: Vec<String>,
@@ -119,17 +137,6 @@ pub struct UploadInventoryArgs {
     /// `/app`) rebases paths at runtime; the CLI emits repo-relative paths
     /// by default, which produce zero joins against `/app/*` runtime paths.
     pub path_prefix: Option<String>,
-    /// Print what would be uploaded and exit, without any network call.
-    pub dry_run: bool,
-    /// Soft-fail on upload errors: print the warning but return exit code 0.
-    /// The default is to fail loud (exit nonzero) for any upload error.
-    pub ignore_upload_errors: bool,
-    /// Also build the import graph and upload importer edges (which files import
-    /// each function) alongside the inventory. Opt-in because it runs the full
-    /// static analysis to build the graph, whereas the default upload is a fast
-    /// per-file walk. The graph is cached, so a CI step that already ran the
-    /// analysis pays little extra.
-    pub with_callers: bool,
 }
 
 impl fmt::Debug for UploadInventoryArgs {
@@ -140,13 +147,27 @@ impl fmt::Debug for UploadInventoryArgs {
             .field("project_id", &self.project_id)
             .field("git_sha", &self.git_sha)
             .field("vercel_deployment_id", &self.vercel_deployment_id)
-            .field("allow_dirty", &self.allow_dirty)
+            .field(
+                "allow_dirty",
+                &self.flags.contains(UploadInventoryArgsFlags::ALLOW_DIRTY),
+            )
             .field("include_paths", &self.include_paths)
             .field("exclude_paths", &self.exclude_paths)
             .field("path_prefix", &self.path_prefix)
-            .field("dry_run", &self.dry_run)
-            .field("ignore_upload_errors", &self.ignore_upload_errors)
-            .field("with_callers", &self.with_callers)
+            .field(
+                "dry_run",
+                &self.flags.contains(UploadInventoryArgsFlags::DRY_RUN),
+            )
+            .field(
+                "ignore_upload_errors",
+                &self
+                    .flags
+                    .contains(UploadInventoryArgsFlags::IGNORE_UPLOAD_ERRORS),
+            )
+            .field(
+                "with_callers",
+                &self.flags.contains(UploadInventoryArgsFlags::WITH_CALLERS),
+            )
             .finish()
     }
 }
@@ -159,7 +180,11 @@ pub fn run(
 ) -> ExitCode {
     match run_inner(args, root, resolve) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(err) => err.into_exit(LOG_PREFIX, args.ignore_upload_errors),
+        Err(err) => err.into_exit(
+            LOG_PREFIX,
+            args.flags
+                .contains(UploadInventoryArgsFlags::IGNORE_UPLOAD_ERRORS),
+        ),
     }
 }
 
@@ -184,7 +209,7 @@ fn run_inner(
         route_limits: prepared.routes.limits(),
     };
 
-    if args.dry_run {
+    if args.flags.contains(UploadInventoryArgsFlags::DRY_RUN) {
         print_dry_run_summary(
             &prepared.project_id,
             &prepared.git_sha,
@@ -192,7 +217,7 @@ fn run_inner(
             &prepared.functions,
             args.api_endpoint.as_deref(),
         );
-        if args.with_callers {
+        if args.flags.contains(UploadInventoryArgsFlags::WITH_CALLERS) {
             println!(
                 "{LOG_PREFIX}: caller edges resolved for {} functions",
                 format_count(payload.caller_edges.len()),
@@ -244,8 +269,8 @@ fn prepare_inventory_upload(
         "upload-inventory",
         "the inventory comes",
         upload_common::WorktreeFlags {
-            dry_run: args.dry_run,
-            allow_dirty: args.allow_dirty,
+            dry_run: args.flags.contains(UploadInventoryArgsFlags::DRY_RUN),
+            allow_dirty: args.flags.contains(UploadInventoryArgsFlags::ALLOW_DIRTY),
             explicit_git_sha: args.git_sha.is_some(),
         },
         root,
@@ -284,7 +309,7 @@ fn prepare_inventory_upload(
     // static analysis to get the import graph, while the default upload is a
     // fast per-file walk. Best-effort, so a graph-build failure still ships the
     // inventory.
-    let (caller_edges, routes) = if args.with_callers {
+    let (caller_edges, routes) = if args.flags.contains(UploadInventoryArgsFlags::WITH_CALLERS) {
         collect_graph_context(&session, &scope, &mut functions)
     } else {
         (CallerEdges::default(), InventoryRoutes::default())
@@ -456,7 +481,7 @@ fn collect_churn(
         return BTreeMap::new();
     };
     let Some((result, _cache_hit)) =
-        analyze_churn_cached(&config.root, &since, &config.cache_dir, config.no_cache)
+        analyze_churn_cached(&config.root, &since, &config.cache_dir, config.no_cache())
     else {
         return BTreeMap::new();
     };

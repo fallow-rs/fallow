@@ -1,5 +1,6 @@
 //! The standalone `fallow decision-surface` command.
 
+use crate::audit::AuditFlags;
 use std::process::ExitCode;
 
 use fallow_engine::resolved_run::ResolvedRun;
@@ -19,7 +20,7 @@ pub fn run_decision_surface(
 ) -> ExitCode {
     // Force brief mode: the decision surface is only computed on the brief path.
     let brief_opts = AuditOptions {
-        brief: true,
+        flags: opts.flags.with(AuditFlags::BRIEF),
         scope: opts.scope.clone(),
         ..*opts
     };
@@ -27,7 +28,7 @@ pub fn run_decision_surface(
         Ok(result) => {
             let report_exit = crate::audit_brief::print_decision_surface_result(
                 &result,
-                opts.quiet,
+                opts.flags.contains(AuditFlags::QUIET),
                 opts.json_style,
             );
             if result.shallow_clone_without_base {

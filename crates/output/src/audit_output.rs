@@ -22,6 +22,10 @@ pub enum AuditVerdict {
 /// Per-category summary counts for the audit result.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The JSON format defines separate fields for these values"
+)]
 pub struct AuditSummary {
     /// Total dead-code issues reported for the changed files.
     pub dead_code_issues: usize,

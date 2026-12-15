@@ -1,5 +1,8 @@
 //! The resolved runs of `fallow coverage analyze`.
 
+use crate::coverage::RunContextFlags;
+use crate::coverage::analyze::AnalyzeArgsFlags;
+use fallow_engine::health::HealthExecutionFlags;
 use fallow_engine::programmatic::{SessionDeadCode, run_dead_code};
 use std::process::ExitCode;
 
@@ -38,7 +41,12 @@ pub(super) fn static_run(
 /// The run of the command line, with the side effects of the config load.
 pub(super) fn command_run(ctx: &RunContext<'_>, production: bool) -> Result<ResolvedRun, ExitCode> {
     let run = static_run(ctx, production.then_some(true))?;
-    crate::callbacks::resolved(&run, ctx.config_path.as_deref(), ctx.output, ctx.quiet);
+    crate::callbacks::resolved(
+        &run,
+        ctx.config_path.as_deref(),
+        ctx.output,
+        ctx.flags.contains(RunContextFlags::QUIET),
+    );
     Ok(run)
 }
 
@@ -61,7 +69,7 @@ pub(super) fn local_health(
     ctx: &RunContext<'_>,
     runtime_coverage: fallow_engine::health::RuntimeCoverageOptions,
 ) -> Result<crate::health::HealthResult, ExitCode> {
-    let run = command_run(ctx, args.production)?;
+    let run = command_run(ctx, args.flags.contains(AnalyzeArgsFlags::PRODUCTION))?;
     let (options, dead_code) = local_health_inputs(args, ctx, runtime_coverage, &run)?;
     crate::health::execute_health_in(&options, dead_code)
 }
@@ -76,7 +84,10 @@ pub(super) fn local_health_inputs<'a, 'run>(
 ) -> Result<(HealthOptions<'a>, Runnable<'run>), ExitCode> {
     let dead_code = crate::cli_production::dead_code_runnable(run, ctx.output)?;
     let mut options = local_health_options(args, ctx, runtime_coverage);
-    options.production = *dead_code.production().value();
+    options.flags = options.flags.with_value(
+        HealthExecutionFlags::PRODUCTION,
+        *dead_code.production().value(),
+    );
     Ok((options, dead_code))
 }
 
@@ -91,54 +102,37 @@ fn local_health_options<'a>(
         root: ctx.root,
         config_path: ctx.config_path,
         output: ctx.output,
-        no_cache: ctx.no_cache,
+        flags: fallow_types::flag_set!(HealthExecutionFlags {
+            NO_CACHE: ctx.flags.contains(RunContextFlags::NO_CACHE),
+            QUIET: ctx.flags.contains(RunContextFlags::QUIET),
+            PRODUCTION: args.flags.contains(AnalyzeArgsFlags::PRODUCTION),
+            ALLOW_REMOTE_EXTENDS: ctx.flags.contains(RunContextFlags::ALLOW_REMOTE_EXTENDS),
+            USE_SHARED_DIFF_INDEX: true,
+            EXPLAIN: ctx.flags.contains(RunContextFlags::EXPLAIN),
+        }),
         threads: ctx.threads,
-        quiet: ctx.quiet,
         thresholds: fallow_engine::health::HealthThresholdOverrides::default(),
         top: args.top,
         sort: fallow_engine::health::HealthSort::Cyclomatic,
-        production: args.production,
-        production_override: Some(args.production),
-        allow_remote_extends: ctx.allow_remote_extends,
+        production_override: Some(args.flags.contains(AnalyzeArgsFlags::PRODUCTION)),
         changed_since: None,
         changed_files: None,
         diff_index: None,
-        use_shared_diff_index: true,
         workspace: None,
         changed_workspaces: None,
         baseline: None,
         save_baseline: None,
         baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
-        baseline_mode_explicit: false,
-        complexity: false,
-        file_scores: false,
-        coverage_gaps: false,
-        shallow_directories: false,
-        config_activates_coverage_gaps: false,
-        hotspots: false,
-        ownership: false,
         ownership_emails: None,
-        targets: false,
-        css: false,
-        css_deep: false,
-        force_full: false,
-        score_only_output: false,
-        enforce_coverage_gap_gate: false,
         effort: None,
-        score: false,
         gates: fallow_engine::health::HealthGateOptions::default(),
         since: None,
         min_commits: None,
-        explain: ctx.explain,
-        summary: false,
         save_snapshot: None,
-        trend: false,
         coverage_inputs: fallow_engine::health::HealthCoverageInputs::default(),
-        performance: false,
         runtime_coverage: Some(runtime_coverage),
         churn_file: None,
         analysis_identity: fallow_types::semantic::SemanticAnalysisIdentity::default(),
-        complexity_breakdown: false,
         group_by: None,
         group_filter: None,
         trend_from: None,

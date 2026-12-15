@@ -1,3 +1,6 @@
+use crate::check::CheckFlags;
+use crate::dupes::DupesFlags;
+use fallow_engine::health::HealthGateFlags;
 use fallow_engine::programmatic::{CheckDupesSchedule, CombinedPlan};
 use std::process::ExitCode;
 use std::time::Instant;
@@ -27,20 +30,46 @@ use impact::{record_combined_cache_state, record_combined_impact};
 use output::{handle_regression_and_summary, print_combined_exit_reason, print_combined_report};
 pub use shared_parse::CombinedDupesOnParse;
 
+fallow_types::flag_set! {
+    /// Flags for [`CombinedOptions`].
+    pub(crate) struct CombinedFlags {
+        NO_CACHE,
+        QUIET,
+        ALLOW_REMOTE_EXTENDS,
+        FAIL_ON_ISSUES,
+        /// `--no-package-baselines`: ignore `workspaces.changedSince` for this run.
+        NO_PACKAGE_BASELINES,
+        HEALTH_BASELINE_MODE_EXPLICIT,
+        /// Fail the run when a loaded baseline of any sub-pass has entries that
+        /// match nothing.
+        FAIL_ON_STALE_BASELINE,
+        PRODUCTION,
+        EXPLAIN,
+        EXPLAIN_SKIPPED,
+        PERFORMANCE,
+        SUMMARY,
+        RUN_CHECK,
+        RUN_DUPES,
+        RUN_HEALTH,
+        INCLUDE_ENTRY_EXPORTS,
+        /// Keep the export and member findings of unused files (`--show-cascade`).
+        SHOW_CASCADE,
+        /// `--fail-on-parse-error`. The combined run applies the `parse-error`
+        /// gate once over the dead-code and health sections, in every format.
+        FAIL_ON_PARSE_ERROR,
+    }
+}
+
 pub struct CombinedOptions<'a> {
     pub root: &'a std::path::Path,
     pub config_path: &'a Option<std::path::PathBuf>,
     pub output: OutputFormat,
     pub json_style: crate::json_style::JsonStyle,
-    pub no_cache: bool,
+    /// Flags for this request.
+    pub(crate) flags: CombinedFlags,
     pub threads: usize,
-    pub quiet: bool,
-    pub allow_remote_extends: bool,
-    pub fail_on_issues: bool,
     pub sarif_file: Option<&'a std::path::Path>,
     pub changed_since: Option<&'a str>,
-    /// `--no-package-baselines`: ignore `workspaces.changedSince` for this run.
-    pub no_package_baselines: bool,
     pub baseline: Option<&'a std::path::Path>,
     pub save_baseline: Option<&'a std::path::Path>,
     /// The duplication baseline (`baselines.dupes`), applied as standalone
@@ -50,11 +79,6 @@ pub struct CombinedOptions<'a> {
     /// `health --baseline` applies it.
     pub health_baseline: Option<&'a std::path::Path>,
     pub health_baseline_mode: fallow_engine::baseline::HealthBaselineMode,
-    pub health_baseline_mode_explicit: bool,
-    /// Fail the run when a loaded baseline of any sub-pass has entries that
-    /// match nothing.
-    pub fail_on_stale_baseline: bool,
-    pub production: bool,
     pub production_dead_code: Option<bool>,
     pub production_health: Option<bool>,
     pub production_dupes: Option<bool>,
@@ -67,24 +91,11 @@ pub struct CombinedOptions<'a> {
     pub type_aware: Option<bool>,
     pub type_aware_projects: &'a [std::path::PathBuf],
     pub type_aware_require: Option<fallow_config::TypeAwareRequire>,
-    pub explain: bool,
-    pub explain_skipped: bool,
-    pub performance: bool,
-    pub summary: bool,
-    pub run_check: bool,
-    pub run_dupes: bool,
-    pub run_health: bool,
     /// Which dead-code findings the run reports (`--only architecture`,
     /// `--skip architecture`).
     pub architecture: ArchitectureSelection,
     pub coverage: Option<&'a std::path::Path>,
     pub coverage_root: Option<&'a std::path::Path>,
-    pub include_entry_exports: bool,
-    /// Keep the export and member findings of unused files (`--show-cascade`).
-    pub show_cascade: bool,
-    /// `--fail-on-parse-error`. The combined run applies the `parse-error`
-    /// gate once over the dead-code and health sections, in every format.
-    pub fail_on_parse_error: bool,
     /// Positional `[PATH]` scope from bare `fallow [PATH]`: root-joined
     /// absolute file or directory inside the root, threaded into the
     /// check/dupes/health sub-pipelines. `None` means whole-project scope.
@@ -243,8 +254,8 @@ fn report_probe_request<'a>(opts: &'a CombinedOptions<'a>) -> report_probes::Pro
         } else {
             report_probes::NextStepsProbes::None
         },
-        head: opts.run_check
-            && opts.run_health
+        head: opts.flags.contains(CombinedFlags::RUN_CHECK)
+            && opts.flags.contains(CombinedFlags::RUN_HEALTH)
             && impact::is_whole_project_run(opts, duplicates_off),
         snapshot_impact: false,
     }
@@ -291,7 +302,7 @@ fn execute_sections(
         trace_dependency: None,
         impact_closure: None,
         symbol_impact: None,
-        performance: report && opts.performance,
+        performance: report && opts.flags.contains(CombinedFlags::PERFORMANCE),
     };
     let plan = combined_plan(opts);
     let worker = crate::run_facts::Worker::capture();
@@ -347,7 +358,7 @@ fn build_combined_check_options<'a>(
     walked_files: &'a WalkedFilesSlot,
     dupes_on_parse: Option<&'a CombinedDupesOnParse<'a>>,
 ) -> Option<CheckOptions<'a>> {
-    if !opts.run_check {
+    if !opts.flags.contains(CombinedFlags::RUN_CHECK) {
         return None;
     }
     let run = runnable(opts, PlannedAnalysis::DeadCode)?;
@@ -356,18 +367,28 @@ fn build_combined_check_options<'a>(
         config_path: opts.config_path,
         output: opts.output,
         json_style: opts.json_style,
-        quiet: opts.quiet,
-        fail_on_issues: opts.fail_on_issues,
+        flags: fallow_types::flag_set!(CheckFlags {
+            QUIET: opts.flags.contains(CombinedFlags::QUIET),
+            FAIL_ON_ISSUES: opts.flags.contains(CombinedFlags::FAIL_ON_ISSUES),
+            NO_PACKAGE_BASELINES: opts.flags.contains(CombinedFlags::NO_PACKAGE_BASELINES),
+            USE_SHARED_DIFF_INDEX: true,
+            FAIL_ON_STALE_BASELINE: opts.flags.contains(CombinedFlags::FAIL_ON_STALE_BASELINE),
+            EXPLAIN: opts.flags.contains(CombinedFlags::EXPLAIN),
+            INCLUDE_ENTRY_EXPORTS: opts.flags.contains(CombinedFlags::INCLUDE_ENTRY_EXPORTS),
+            SHOW_CASCADE: opts.flags.contains(CombinedFlags::SHOW_CASCADE),
+            FAIL_ON_PARSE_ERROR: opts.flags.contains(CombinedFlags::FAIL_ON_PARSE_ERROR),
+            SUMMARY: opts.flags.contains(CombinedFlags::SUMMARY),
+            RETAIN_MODULES_FOR_HEALTH: opts.flags.contains(CombinedFlags::RUN_HEALTH),
+            DEFER_PERFORMANCE: true,
+            EXPLAIN_SKIPPED: opts.flags.contains(CombinedFlags::EXPLAIN_SKIPPED),
+        }),
         filters,
         changed_since: opts.changed_since,
         changed_files: None,
         change_scope_owner: fallow_engine::change_scope::ChangeScopeOwner::Run,
-        no_package_baselines: opts.no_package_baselines,
         diff_index: None,
-        use_shared_diff_index: true,
         baseline: opts.baseline,
         save_baseline: opts.save_baseline,
-        fail_on_stale_baseline: opts.fail_on_stale_baseline,
         sarif_file: opts.sarif_file,
         run,
         handover: crate::check::RunHandover {
@@ -379,27 +400,17 @@ fn build_combined_check_options<'a>(
         workspace: opts.workspace,
         changed_workspaces: opts.changed_workspaces,
         group_by: opts.group_by,
-        include_dupes: false,
         type_aware: opts.type_aware,
         type_aware_config_override: None,
         type_aware_projects: opts.type_aware_projects,
         type_aware_require: opts.type_aware_require,
         trace_opts,
-        explain: opts.explain,
         top: None,
         file: &[],
         scope: opts.scope.clone(),
         finding_ids: None,
-        include_entry_exports: opts.include_entry_exports,
-        show_cascade: opts.show_cascade,
-        fail_on_parse_error: opts.fail_on_parse_error,
-        summary: opts.summary,
         regression_opts: opts.regression_opts,
-        retain_modules_for_health: opts.run_health,
-        public_api_signatures: false,
-        defer_performance: true,
         analysis_snapshot: fallow_config::AnalysisSnapshot::Current,
-        explain_skipped: opts.explain_skipped,
         surface: crate::check::CheckSurface::DeadCode,
     })
 }
@@ -407,9 +418,9 @@ fn build_combined_check_options<'a>(
 fn combined_plan(opts: &CombinedOptions<'_>) -> CombinedPlan {
     CombinedPlan::new(
         production_modes(opts),
-        opts.run_check,
-        opts.run_dupes,
-        opts.run_health,
+        opts.flags.contains(CombinedFlags::RUN_CHECK),
+        opts.flags.contains(CombinedFlags::RUN_DUPES),
+        opts.flags.contains(CombinedFlags::RUN_HEALTH),
     )
 }
 
@@ -422,7 +433,7 @@ fn print_combined_deferred_performance(
     check_result: &mut Option<CheckResult>,
     dupes_result: Option<&DupesResult>,
 ) {
-    if opts.performance
+    if opts.flags.contains(CombinedFlags::PERFORMANCE)
         && let Some(check) = check_result
         && let Some(ref mut timings) = check.timings
     {
@@ -483,7 +494,7 @@ fn run_combined_health(
     dupes_result: &mut Option<DupesResult>,
     health_result: &mut Option<HealthResult>,
 ) -> Result<(), ExitCode> {
-    if !opts.run_health {
+    if !opts.flags.contains(CombinedFlags::RUN_HEALTH) {
         return Ok(());
     }
     let Some(health) = runnable(opts, PlannedAnalysis::Health) else {
@@ -516,7 +527,7 @@ fn run_combined_health(
                             error: &error.to_string(),
                             failure_label: "Type-aware coupling failed",
                             require: resolved.require,
-                            quiet: opts.quiet,
+                            quiet: opts.flags.contains(CombinedFlags::QUIET),
                             output: opts.output,
                             refinable_lowered: false,
                         },
@@ -552,11 +563,12 @@ fn run_combined_health(
     {
         health_opts.analysis_identity = identity;
     }
-    let shared = if combined_plan(opts).share_health {
-        check_result.as_mut().and_then(|r| r.shared_parse.take())
-    } else {
-        None
-    };
+    let shared =
+        if combined_plan(opts).contains(fallow_engine::programmatic::CombinedPlan::SHARE_HEALTH) {
+            check_result.as_mut().and_then(|r| r.shared_parse.take())
+        } else {
+            None
+        };
     let mut result = if let Some(shared_data) = shared {
         let pre_computed_duplication = dupes_result
             .as_mut()
@@ -611,7 +623,7 @@ fn resolve_combined_type_coupling(
                     error: &error.to_string(),
                     failure_label: "Type-aware coupling failed",
                     require: check.config.type_aware.require,
-                    quiet: opts.quiet,
+                    quiet: opts.flags.contains(CombinedFlags::QUIET),
                     output: opts.output,
                     refinable_lowered: false,
                 },
@@ -637,32 +649,33 @@ fn build_combined_dupes_options<'a>(
         root: opts.root,
         output: opts.output,
         json_style: opts.json_style,
-        no_cache: opts.no_cache,
-        quiet: opts.quiet,
+        flags: fallow_types::flag_set!(DupesFlags {
+            NO_CACHE: opts.flags.contains(CombinedFlags::NO_CACHE),
+            QUIET: opts.flags.contains(CombinedFlags::QUIET),
+            FAIL_ON_STALE_BASELINE: opts.flags.contains(CombinedFlags::FAIL_ON_STALE_BASELINE),
+            FAIL_ON_ISSUES: opts.flags.contains(CombinedFlags::FAIL_ON_ISSUES),
+            USE_SHARED_DIFF_INDEX: true,
+            NO_PACKAGE_BASELINES: opts.flags.contains(CombinedFlags::NO_PACKAGE_BASELINES),
+            EXPLAIN: opts.flags.contains(CombinedFlags::EXPLAIN),
+            EXPLAIN_SKIPPED: opts.flags.contains(CombinedFlags::EXPLAIN_SKIPPED),
+            SUMMARY: opts.flags.contains(CombinedFlags::SUMMARY),
+            INCLUDE_FRAGMENTS: true,
+            RETAIN_UNFILTERED_REPORT: health_can_reuse_dupes_report(opts),
+        }),
         overrides: DupesOverrides::default(),
         top: None,
         baseline_path: opts.dupes_baseline,
         save_baseline_path: None,
-        fail_on_stale_baseline: opts.fail_on_stale_baseline,
-        fail_on_issues: opts.fail_on_issues,
         run: dupes,
         trace: None,
         changed_since: opts.changed_since,
         diff_index: None,
-        use_shared_diff_index: true,
         changed_files: None,
         change_scope_owner: fallow_engine::change_scope::ChangeScopeOwner::Run,
-        no_package_baselines: opts.no_package_baselines,
         workspace: opts.workspace,
         changed_workspaces: opts.changed_workspaces,
-        explain: opts.explain,
-        explain_skipped: opts.explain_skipped,
-        summary: opts.summary,
         group_by: opts.group_by,
-        performance: false,
-        include_fragments: true,
         scope: opts.scope.clone(),
-        retain_unfiltered_report: health_can_reuse_dupes_report(opts),
     }
 }
 
@@ -701,67 +714,68 @@ fn build_health_opts<'a>(opts: &'a CombinedOptions<'a>) -> HealthOptions<'a> {
         root: opts.root,
         config_path: opts.config_path,
         output: opts.output,
-        no_cache: opts.no_cache,
+        flags: fallow_types::flag_set!(fallow_engine::health::HealthExecutionFlags {
+            NO_CACHE: opts.flags.contains(CombinedFlags::NO_CACHE),
+            QUIET: opts.flags.contains(CombinedFlags::QUIET),
+            PRODUCTION: production_modes(opts).for_analysis(ProductionAnalysis::Health),
+            ALLOW_REMOTE_EXTENDS: opts.flags.contains(CombinedFlags::ALLOW_REMOTE_EXTENDS),
+            USE_SHARED_DIFF_INDEX: true,
+            BASELINE_MODE_EXPLICIT: opts
+                .flags
+                .contains(CombinedFlags::HEALTH_BASELINE_MODE_EXPLICIT),
+            COMPLEXITY: true,
+            FILE_SCORES: true,
+            // Bare `fallow` includes health, so an enabled `coverage-gaps` rule
+            // reports and gates here exactly as it does on `fallow health`.
+            CONFIG_ACTIVATES_COVERAGE_GAPS: true,
+            HOTSPOTS: true,
+            TARGETS: true,
+            ENFORCE_COVERAGE_GAP_GATE: true,
+            EXPLAIN: opts.flags.contains(CombinedFlags::EXPLAIN),
+            SUMMARY: opts.flags.contains(CombinedFlags::SUMMARY),
+            PERFORMANCE: opts.flags.contains(CombinedFlags::PERFORMANCE),
+        }),
         threads: opts.threads,
-        quiet: opts.quiet,
         thresholds: fallow_engine::health::HealthThresholdOverrides::default(),
         top: None,
         sort: fallow_engine::health::HealthSort::Cyclomatic,
-        production: production_modes(opts).for_analysis(ProductionAnalysis::Health),
         production_override: opts.production_health,
-        allow_remote_extends: opts.allow_remote_extends,
         changed_since: opts.changed_since,
         changed_files: None,
         diff_index: None,
-        use_shared_diff_index: true,
         workspace: opts.workspace,
         changed_workspaces: opts.changed_workspaces,
         baseline: opts.health_baseline,
         save_baseline: None,
         baseline_mode: opts.health_baseline_mode,
-        baseline_mode_explicit: opts.health_baseline_mode_explicit,
-        complexity: true,
-        file_scores: true,
-        coverage_gaps: false,
-        shallow_directories: false,
-        // Bare `fallow` includes health, so an enabled `coverage-gaps` rule
-        // reports and gates here exactly as it does on `fallow health`.
-        config_activates_coverage_gaps: true,
-        hotspots: true,
-        ownership: false,
         ownership_emails: None,
-        targets: true,
-        css: false,
-        css_deep: false,
-        force_full: false,
-        score_only_output: false,
-        enforce_coverage_gap_gate: true,
         effort: None,
-        score: false,
         // The flag reaches the health config here; the combined run applies
         // the parse-error gate itself, so the health print never does.
         gates: fallow_engine::health::HealthGateOptions {
-            fail_on_parse_error: opts.fail_on_parse_error,
-            fail_on_issues: opts.fail_on_issues,
+            flags: HealthGateFlags::empty()
+                .with_value(
+                    HealthGateFlags::FAIL_ON_PARSE_ERROR,
+                    opts.flags.contains(CombinedFlags::FAIL_ON_PARSE_ERROR),
+                )
+                .with_value(
+                    HealthGateFlags::FAIL_ON_ISSUES,
+                    opts.flags.contains(CombinedFlags::FAIL_ON_ISSUES),
+                ),
             ..fallow_engine::health::HealthGateOptions::default()
         },
         since: None,
         min_commits: None,
-        explain: opts.explain,
-        summary: opts.summary,
         save_snapshot: None,
-        trend: false,
         coverage_inputs: fallow_engine::health::HealthCoverageInputs {
             coverage: opts.coverage,
             coverage_root: opts.coverage_root,
             coverage_relocated: false,
             crap_coverage: None,
         },
-        performance: opts.performance,
         runtime_coverage: None,
         churn_file: None,
         analysis_identity: fallow_types::semantic::SemanticAnalysisIdentity::default(),
-        complexity_breakdown: false,
         group_by: opts.group_by.map(Into::into),
         group_filter: None,
         trend_from: None,
@@ -771,6 +785,7 @@ fn build_health_opts<'a>(opts: &'a CombinedOptions<'a>) -> HealthOptions<'a> {
 
 #[cfg(test)]
 mod tests {
+    use super::CombinedFlags;
     use std::path::{Path, PathBuf};
 
     use fallow_config::OutputFormat;
@@ -954,12 +969,13 @@ mod tests {
             config_path: &TEST_CONFIG_PATH,
             output: OutputFormat::Json,
             json_style: crate::json_style::JsonStyle::Compact,
-            no_cache: false,
+            flags: fallow_types::flag_set!(CombinedFlags {
+                QUIET: true,
+                RUN_CHECK: true,
+                RUN_DUPES: true,
+                RUN_HEALTH: true,
+            }),
             threads: 1,
-            no_package_baselines: false,
-            quiet: true,
-            allow_remote_extends: false,
-            fail_on_issues: false,
             sarif_file: None,
             changed_since: None,
             baseline: None,
@@ -967,9 +983,6 @@ mod tests {
             dupes_baseline: None,
             health_baseline: None,
             health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
-            health_baseline_mode_explicit: false,
-            fail_on_stale_baseline: false,
-            production: false,
             production_dead_code: None,
             production_health: None,
             production_dupes: None,
@@ -980,19 +993,9 @@ mod tests {
             type_aware: None,
             type_aware_projects: &[],
             type_aware_require: None,
-            explain: false,
-            explain_skipped: false,
-            performance: false,
-            summary: false,
-            run_check: true,
-            run_dupes: true,
-            run_health: true,
             architecture: crate::check::ArchitectureSelection::All,
             coverage: None,
             coverage_root: None,
-            include_entry_exports: false,
-            show_cascade: false,
-            fail_on_parse_error: false,
             scope: None,
             regression_opts: RegressionOpts {
                 fail_on_regression: false,
@@ -1014,10 +1017,10 @@ mod tests {
 
         assert_eq!(check_dupes_schedule(&opts), on_check_parse);
 
-        opts.run_health = false;
+        opts.flags = opts.flags.without(CombinedFlags::RUN_HEALTH);
         assert_eq!(check_dupes_schedule(&opts), CheckDupesSchedule::Concurrent);
 
-        opts.run_health = true;
+        opts.flags = opts.flags.with(CombinedFlags::RUN_HEALTH);
         opts.run = combined_run(&[(Some(fallow_config::PlannedAnalysis::Duplication), true)]);
         assert_eq!(check_dupes_schedule(&opts), CheckDupesSchedule::Concurrent);
 

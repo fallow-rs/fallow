@@ -226,6 +226,7 @@ pub mod duplication_runs {
 #[cfg(test)]
 mod tests {
     use fallow_config::ProductionConfig;
+    use fallow_config::ResolvedConfigFlags;
     use fallow_types::sourced::Source;
 
     use super::*;
@@ -286,7 +287,7 @@ mod tests {
             .threads(3)
             .build_adjusted(|config| {
                 adjusted += 1;
-                config.show_cascade = true;
+                config.runtime = config.runtime.with(ResolvedConfigFlags::SHOW_CASCADE);
             });
         assert_eq!(adjusted, 2, "one config per production mode");
         assert!(!*run.production(PlannedAnalysis::Health).value());
@@ -295,7 +296,7 @@ mod tests {
         let AnalysisSlot::Runs(dead_code) = run.analysis(PlannedAnalysis::DeadCode) else {
             panic!("dead code runs");
         };
-        assert!(dead_code.config().show_cascade);
+        assert!(dead_code.config().show_cascade());
     }
 
     #[test]

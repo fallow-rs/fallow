@@ -247,7 +247,7 @@ fn warn_undeclared_workspaces(
     note = "fallow_core is internal; use fallow_engine::programmatic::run_dead_code for typed output; serialize with fallow_engine::programmatic::serialize_dead_code_programmatic_json for JSON output. See docs/fallow-core-migration.md."
 )]
 pub fn analyze(config: &ResolvedConfig) -> Result<AnalysisResults, FallowError> {
-    let output = analyze_full(config, false, false, false, false)?;
+    let output = analyze_full(config, AnalysisFlags::empty())?;
     Ok(output.results)
 }
 
@@ -262,7 +262,7 @@ pub fn analyze(config: &ResolvedConfig) -> Result<AnalysisResults, FallowError> 
     note = "fallow_core is internal; use fallow_engine::programmatic::run_dead_code for public typed output. NOTE: export-usage collection is not exposed in the programmatic surface today. See docs/fallow-core-migration.md."
 )]
 pub fn analyze_with_usages(config: &ResolvedConfig) -> Result<AnalysisResults, FallowError> {
-    let output = analyze_full(config, false, true, false, false)?;
+    let output = analyze_full(config, AnalysisFlags::COLLECT_USAGES)?;
     Ok(output.results)
 }
 
@@ -277,7 +277,7 @@ pub fn analyze_with_usages(config: &ResolvedConfig) -> Result<AnalysisResults, F
     note = "fallow_core is internal; use fallow_engine::programmatic::run_dead_code for public typed output. NOTE: trace timings are not exposed in the programmatic surface today; use `fallow dead-code --performance` for CLI-side timings. See docs/fallow-core-migration.md."
 )]
 pub fn analyze_with_trace(config: &ResolvedConfig) -> Result<AnalysisOutput, FallowError> {
-    analyze_full(config, true, false, false, false)
+    analyze_full(config, AnalysisFlags::RETAIN_GRAPH)
 }
 
 /// Run the full analysis pipeline, retaining parsed modules and discovered files.
@@ -299,7 +299,14 @@ pub fn analyze_retaining_modules(
     need_complexity: bool,
     retain_graph: bool,
 ) -> Result<AnalysisOutput, FallowError> {
-    analyze_full(config, retain_graph, false, need_complexity, true)
+    analyze_full(
+        config,
+        fallow_types::flag_set!(AnalysisFlags {
+            RETAIN_GRAPH: retain_graph,
+            COMPLEXITY: need_complexity,
+            RETAIN_MODULES: true,
+        }),
+    )
 }
 
 fn discover_analysis_workspaces(
@@ -323,7 +330,7 @@ fn discover_analysis_workspaces(
         &config.root,
         &workspaces,
         &config.ignore_patterns,
-        config.quiet,
+        config.quiet(),
     );
 
     Ok((workspaces, workspaces_ms))
@@ -554,13 +561,11 @@ impl<'a> AnalysisSession<'a> {
         }
     }
 
-    fn run_full(
-        self,
-        retain: bool,
-        collect_usages: bool,
-        need_complexity: bool,
-        retain_modules: bool,
-    ) -> Result<AnalysisOutput, FallowError> {
+    fn run_full(self, flags: AnalysisFlags) -> Result<AnalysisOutput, FallowError> {
+        let retain = flags.contains(AnalysisFlags::RETAIN_GRAPH);
+        let collect_usages = flags.contains(AnalysisFlags::COLLECT_USAGES);
+        let need_complexity = flags.contains(AnalysisFlags::COMPLEXITY);
+        let retain_modules = flags.contains(AnalysisFlags::RETAIN_MODULES);
         let workspace_pkgs = self.load_workspace_packages();
         let (plugin_result, plugins_ms, scripts_ms) =
             self.run_plugins_and_scripts(&workspace_pkgs)?;
@@ -1091,16 +1096,8 @@ fn analyze_dead_code_timed(
     }
 }
 
-fn analyze_full(
-    config: &ResolvedConfig,
-    retain: bool,
-    collect_usages: bool,
-    need_complexity: bool,
-    retain_modules: bool,
-) -> Result<AnalysisOutput, FallowError> {
-    let _span = tracing::info_span!("fallow_analyze").entered();
-    AnalysisSession::new(config)?.run_full(retain, collect_usages, need_complexity, retain_modules)
-}
+mod analysis_run;
+use analysis_run::{AnalysisFlags, analyze_full};
 
 fn full_analysis_pipeline_profile(
     timings: &PreludeTimings,
@@ -1286,7 +1283,7 @@ fn parse_analysis_modules(
     let mut cache_rejection = None;
     let mut parse_cache_bytes_read = 0;
     let mut parse_cache_load_ms = 0.0;
-    let mut cache_store = if config.no_cache {
+    let mut cache_store = if config.no_cache() {
         None
     } else {
         let load_start = Instant::now();
@@ -1387,7 +1384,7 @@ fn update_parse_cache_if_enabled(
     update: &parse_cache::CacheUpdate<'_>,
 ) -> f64 {
     let t = Instant::now();
-    if !config.no_cache {
+    if !config.no_cache() {
         let cache_max_size_bytes = resolve_cache_max_size_bytes(config);
         let store = cache_store.get_or_insert_with(|| cache::CacheStore::new(&config.root));
         if parse_cache::update_cache(store, update)
@@ -1427,7 +1424,7 @@ fn record_unreadable_auto_import_reads(
     plugin_result: &plugins::AggregatedPluginResult,
     config: &ResolvedConfig,
 ) {
-    if !config.auto_imports
+    if !config.auto_imports()
         || plugin_result.auto_imports.is_empty()
         || !plugin_result
             .active_plugins
@@ -1475,7 +1472,7 @@ struct BuildAnalysisGraphInput<'a> {
 /// time. The cache is gated on `config.no_cache` and is a strict performance
 /// optimization: a cache hit produces identical analysis results.
 fn build_analysis_graph(input: &mut BuildAnalysisGraphInput<'_>) -> graph::ModuleGraph {
-    let caching_enabled = !input.config.no_cache;
+    let caching_enabled = !input.config.no_cache();
     let current_manifest = caching_enabled.then(|| {
         build_graph_cache_manifest(&GraphCacheManifestInput {
             config: input.config,
@@ -1718,7 +1715,7 @@ fn analyze_root_scripts(
     let pkg_scripts = root_pkg
         .and_then(|pkg| pkg.scripts.clone())
         .unwrap_or_default();
-    let mut scripts_to_analyze = if config.production {
+    let mut scripts_to_analyze = if config.production() {
         scripts::filter_production_scripts(&pkg_scripts)
     } else {
         pkg_scripts.clone()
@@ -1726,7 +1723,7 @@ fn analyze_root_scripts(
     scripts_to_analyze.extend(scripts::config_task_scripts(
         &config.root,
         "",
-        config.production,
+        config.production(),
     ));
     if scripts_to_analyze.is_empty() {
         return;
@@ -1809,7 +1806,7 @@ fn analyze_one_workspace_scripts(
     let mut entry_patterns: Vec<(plugins::PathRule, String)> = Vec::new();
     let ws_prefix = workspace_prefix(&config.root, &ws.root);
     let ws_scripts = ws_pkg.scripts.clone().unwrap_or_default();
-    let mut scripts_to_analyze = if config.production {
+    let mut scripts_to_analyze = if config.production() {
         scripts::filter_production_scripts(&ws_scripts)
     } else {
         ws_scripts.clone()
@@ -1817,7 +1814,7 @@ fn analyze_one_workspace_scripts(
     scripts_to_analyze.extend(scripts::config_task_scripts(
         &ws.root,
         &ws_prefix,
-        config.production,
+        config.production(),
     ));
     if scripts_to_analyze.is_empty() {
         return (
@@ -2016,7 +2013,7 @@ fn run_plugins(
     // patterns against the files the discovery walk already collected (source
     // files unioned with non-source config candidates) instead of re-walking the
     // filesystem. Production keeps the filesystem path (no candidates captured).
-    let candidate_index = (!config.production).then(|| {
+    let candidate_index = (!config.production()).then(|| {
         plugins::registry::ConfigCandidateIndex::build(
             file_paths
                 .iter()
@@ -2105,7 +2102,7 @@ fn run_root_plugins(
                 &config.root,
                 file_paths,
                 &root_config_search_root_refs,
-                config.production,
+                config.production(),
                 candidate_index,
             )
             .map_err(|errors| {
@@ -2146,7 +2143,7 @@ fn run_workspace_plugins(
                     precompiled_config_matchers: &precompiled_matchers,
                     relative_files,
                     skip_config_plugins: &root.active_plugins,
-                    production_mode: config.production,
+                    production_mode: config.production(),
                     candidate_index,
                 }) {
                     Ok(result) => result,
@@ -2195,7 +2192,7 @@ fn gate_auto_import_entry_patterns(
     config: &ResolvedConfig,
     workspaces: &[fallow_config::WorkspaceInfo],
 ) {
-    if !config.auto_imports {
+    if !config.auto_imports() {
         return;
     }
     if !result.active_plugins.iter().any(|name| name == "nuxt") {
@@ -2363,6 +2360,7 @@ mod tests {
     };
     use crate::graph_cache_key::{plugin_config_hash, resolver_options_hash};
     use crate::test_config::default_config;
+    use fallow_config::ResolvedConfigFlags;
     use std::path::{Path, PathBuf};
     use std::time::Instant;
 
@@ -2484,7 +2482,7 @@ mod tests {
             true,
             None,
         );
-        assert!(resolved.auto_imports, "the gate only runs when opted in");
+        assert!(resolved.auto_imports(), "the gate only runs when opted in");
         gate_auto_import_entry_patterns(result, &resolved, &[]);
     }
 
@@ -2837,8 +2835,8 @@ mod tests {
 
     fn session_config(root: &Path) -> fallow_config::ResolvedConfig {
         let mut config = default_config(root);
-        config.no_cache = true;
-        config.quiet = true;
+        config.runtime = config.runtime.with(ResolvedConfigFlags::NO_CACHE);
+        config.runtime = config.runtime.with(ResolvedConfigFlags::QUIET);
         config
     }
 
@@ -3163,10 +3161,8 @@ mod tests {
                 modules: &first.modules,
                 files: &discovered,
                 metadata_hits: &first.metadata_hits,
-                needs: super::extract::ParseNeeds {
-                    complexity: false,
-                    ..super::extract::ParseNeeds::ALL
-                },
+                needs: super::extract::ParseNeeds::ALL
+                    .without(fallow_extract::ParseNeeds::COMPLEXITY),
                 read_started_ns,
             },
         );

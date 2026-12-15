@@ -256,6 +256,10 @@ pub const LOG_SINK_METHODS: &[&str] = &["log", "error", "warn", "info", "debug"]
 /// small allowlist of literal-aware sites where the literal value is the signal.
 /// It knows nothing about CWE categories.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, bitcode::Encode, bitcode::Decode)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The cache format stores each field separately"
+)]
 pub struct SinkSite {
     /// The syntactic shape of the sink site.
     pub sink_shape: SinkShape,

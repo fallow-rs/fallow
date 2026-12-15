@@ -1,3 +1,4 @@
+use crate::agent_install::CtxFlags;
 use std::path::Path;
 
 use super::*;
@@ -6,11 +7,7 @@ fn ctx(root: &Path, mode: Mode) -> Ctx {
     Ctx {
         root: root.to_path_buf(),
         home: None,
-        user: false,
-        dry_run: false,
-        force: false,
-        approve: false,
-        gitignore_claude: false,
+        flags: CtxFlags::empty(),
         strict: None,
         mode,
     }
@@ -553,11 +550,7 @@ fn user_mcp_entries_use_an_absolute_launcher_outside_the_project() {
     let ctx = Ctx {
         root: project,
         home: Some(home.clone()),
-        user: true,
-        dry_run: false,
-        force: false,
-        approve: false,
-        gitignore_claude: false,
+        flags: CtxFlags::USER,
         strict: None,
         mode: Mode::Install,
     };
@@ -937,9 +930,12 @@ fn json_merge_refuses_a_servers_value_that_is_not_an_object() {
 fn dry_run_touches_nothing() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join(".claude")).unwrap();
-    let ctx = Ctx {
-        dry_run: true,
-        ..ctx(dir.path(), Mode::Install)
+    let ctx = {
+        let base = ctx(dir.path(), Mode::Install);
+        Ctx {
+            flags: base.flags.with(CtxFlags::DRY_RUN),
+            ..base
+        }
     };
     let mut steps = guide::install(&ctx, &[Harness::Claude]);
     steps.extend(skill::install(&ctx, &[Harness::Claude]));
@@ -992,7 +988,7 @@ fn approval_is_opt_in_and_lands_in_local_settings() {
     assert!(!dir.path().join(".claude/settings.local.json").exists());
 
     let with = Ctx {
-        approve: true,
+        flags: without.flags.with(CtxFlags::APPROVE),
         ..without
     };
     let steps = mcp::install(&with, &[Harness::Claude], Some(&command), false);
@@ -1043,9 +1039,12 @@ fn approval_is_skipped_when_the_project_entry_is_not_fallow_managed() {
         args: Vec::new(),
         source: mcp::McpSource::Path,
     };
-    let approve = Ctx {
-        approve: true,
-        ..ctx(dir.path(), Mode::Install)
+    let approve = {
+        let base = ctx(dir.path(), Mode::Install);
+        Ctx {
+            flags: base.flags.with(CtxFlags::APPROVE),
+            ..base
+        }
     };
     let steps = mcp::install(&approve, &[Harness::Claude], Some(&command), false);
     assert_eq!(step_status(&steps, ".mcp.json").status, StepStatus::Refused);
@@ -1116,9 +1115,12 @@ fn codex_hooks_install_the_native_gate_next_to_the_routing_block() {
 #[test]
 fn codex_hooks_dry_run_reports_the_plan_and_writes_nothing() {
     let dir = tempfile::tempdir().unwrap();
-    let dry = Ctx {
-        dry_run: true,
-        ..ctx(dir.path(), Mode::Install)
+    let dry = {
+        let base = ctx(dir.path(), Mode::Install);
+        Ctx {
+            flags: base.flags.with(CtxFlags::DRY_RUN),
+            ..base
+        }
     };
     let steps = hooks::install(&dry, &[Harness::Codex]);
     let json = serde_json::to_value(&steps).unwrap();
@@ -1143,10 +1145,13 @@ fn codex_hooks_dry_run_reports_the_plan_and_writes_nothing() {
 fn codex_hooks_under_user_scope_write_to_home_only() {
     let dir = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
-    let user = Ctx {
-        home: Some(home.path().to_path_buf()),
-        user: true,
-        ..ctx(dir.path(), Mode::Install)
+    let user = {
+        let base = ctx(dir.path(), Mode::Install);
+        Ctx {
+            home: Some(home.path().to_path_buf()),
+            flags: base.flags.with(CtxFlags::USER),
+            ..base
+        }
     };
     let steps = hooks::install(&user, &[Harness::Codex]);
     assert_eq!(
@@ -1324,11 +1329,16 @@ fn claude_install_refreshes_stale_managed_agents_skill_in_user_scope() {
     let home = tempfile::tempdir().unwrap();
     ship_skill(dir.path(), "fallow");
     let stale = write_stale_agents_skill(home.path(), "fallow");
-    let user = |dry_run: bool| Ctx {
-        home: Some(home.path().to_path_buf()),
-        user: true,
-        dry_run,
-        ..ctx(dir.path(), Mode::Install)
+    let user = |dry_run: bool| {
+        let base = ctx(dir.path(), Mode::Install);
+        Ctx {
+            home: Some(home.path().to_path_buf()),
+            flags: base
+                .flags
+                .with(CtxFlags::USER)
+                .with_value(CtxFlags::DRY_RUN, dry_run),
+            ..base
+        }
     };
     let planned = skill::install(&user(true), &[Harness::Claude]);
     assert_eq!(
@@ -1358,9 +1368,12 @@ fn claude_install_leaves_unmarked_agents_skill_alone() {
     std::fs::create_dir_all(&skill_dir).unwrap();
     let own = "---\nname: fallow\n---\nmaintainer skill\n";
     std::fs::write(skill_dir.join("SKILL.md"), own).unwrap();
-    let forced = Ctx {
-        force: true,
-        ..ctx(dir.path(), Mode::Install)
+    let forced = {
+        let base = ctx(dir.path(), Mode::Install);
+        Ctx {
+            flags: base.flags.with(CtxFlags::FORCE),
+            ..base
+        }
     };
     let steps = skill::install(&forced, &[Harness::Claude]);
     assert!(

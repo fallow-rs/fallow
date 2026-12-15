@@ -9,6 +9,8 @@
 )]
 
 use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::CombinedFlags;
+use fallow_engine::programmatic::ComplexityFlags;
 use fallow_engine::programmatic::{
     CombinedOptions, ComplexityOptions, run_combined, serialize_combined_programmatic_json,
 };
@@ -56,9 +58,9 @@ fn combined_sections_follow_the_production_overrides() {
             production_dead_code: Some(dead_code),
             production_health: Some(health),
             production_dupes: Some(dupes),
-            include_entry_exports: true,
+            flags: CombinedFlags::ALL_DOMAINS.with(CombinedFlags::INCLUDE_ENTRY_EXPORTS),
             health_options: ComplexityOptions {
-                complexity: true,
+                flags: ComplexityFlags::COMPLEXITY,
                 ..ComplexityOptions::default()
             },
             ..CombinedOptions::default()

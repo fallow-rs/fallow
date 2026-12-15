@@ -1,5 +1,6 @@
 //! On-demand, bounded JS and TS function extraction for similar-code providers.
 
+use fallow_types::similar_code::ExtractedSimilarCodeFunctionFlags;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -31,10 +32,7 @@ use crate::js_text::JsText;
 #[derive(Debug, Clone, Copy)]
 struct ReviewMetadata {
     param_count: u32,
-    is_async: bool,
-    is_generator: bool,
-    has_await: bool,
-    has_throw: bool,
+    flags: ExtractedSimilarCodeFunctionFlags,
     side_effect_hint: SimilarCodeSideEffectHint,
 }
 
@@ -42,8 +40,11 @@ impl ReviewMetadata {
     fn for_function(function: &Function<'_>, syntax_reliable: bool) -> Self {
         Self::from_body(
             function.body.as_deref().map(BodyRef::Block),
-            function.params.items.len(),
-            function.params.rest.is_some(),
+            function
+                .params
+                .items
+                .len()
+                .saturating_add(usize::from(function.params.rest.is_some())),
             function.r#async,
             function.generator,
             syntax_reliable,
@@ -53,8 +54,11 @@ impl ReviewMetadata {
     fn for_arrow(arrow: &ArrowFunctionExpression<'_>, syntax_reliable: bool) -> Self {
         Self::from_body(
             Some(BodyRef::arrow(&arrow.body)),
-            arrow.params.items.len(),
-            arrow.params.rest.is_some(),
+            arrow
+                .params
+                .items
+                .len()
+                .saturating_add(usize::from(arrow.params.rest.is_some())),
             arrow.r#async,
             false,
             syntax_reliable,
@@ -63,8 +67,7 @@ impl ReviewMetadata {
 
     fn from_body(
         body: Option<BodyRef<'_, '_>>,
-        fixed_params: usize,
-        has_rest: bool,
+        param_count: usize,
         is_async: bool,
         is_generator: bool,
         syntax_reliable: bool,
@@ -73,7 +76,6 @@ impl ReviewMetadata {
         if let Some(body) = body {
             body.visit(&mut visitor);
         }
-        let param_count = fixed_params.saturating_add(usize::from(has_rest));
         let side_effect_hint = if !syntax_reliable {
             SimilarCodeSideEffectHint::Unknown
         } else if visitor.may_have_side_effects {
@@ -83,10 +85,12 @@ impl ReviewMetadata {
         };
         Self {
             param_count: u32::try_from(param_count).unwrap_or(u32::MAX),
-            is_async,
-            is_generator,
-            has_await: visitor.has_await,
-            has_throw: visitor.has_throw,
+            flags: fallow_types::flag_set!(ExtractedSimilarCodeFunctionFlags {
+                IS_ASYNC: is_async,
+                IS_GENERATOR: is_generator,
+                HAS_AWAIT: visitor.has_await,
+                HAS_THROW: visitor.has_throw,
+            }),
             side_effect_hint,
         }
     }
@@ -502,10 +506,7 @@ impl<'a> ExtractionBuilder<'a> {
             source_sha256,
             source: source.to_string(),
             param_count: metadata.param_count,
-            is_async: metadata.is_async,
-            is_generator: metadata.is_generator,
-            has_await: metadata.has_await,
-            has_throw: metadata.has_throw,
+            flags: metadata.flags,
             side_effect_hint: metadata.side_effect_hint,
         });
     }
@@ -704,6 +705,7 @@ fn build_result(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fallow_types::similar_code::ExtractedSimilarCodeFunctionFlags;
 
     fn extract(file: &str, source: &str) -> SimilarCodeExtraction {
         extract_similar_code_functions(
@@ -854,17 +856,34 @@ function wrapper() {
 
         let load = find("load");
         assert_eq!(load.param_count, 2);
-        assert!(load.is_async);
-        assert!(!load.is_generator);
-        assert!(load.has_await);
-        assert!(load.has_throw);
+        assert!(
+            load.flags
+                .contains(ExtractedSimilarCodeFunctionFlags::IS_ASYNC)
+        );
+        assert!(
+            !load
+                .flags
+                .contains(ExtractedSimilarCodeFunctionFlags::IS_GENERATOR)
+        );
+        assert!(
+            load.flags
+                .contains(ExtractedSimilarCodeFunctionFlags::HAS_AWAIT)
+        );
+        assert!(
+            load.flags
+                .contains(ExtractedSimilarCodeFunctionFlags::HAS_THROW)
+        );
         assert_eq!(
             load.side_effect_hint,
             SimilarCodeSideEffectHint::MayHaveSideEffects
         );
 
         let generate = find("generate");
-        assert!(generate.is_generator);
+        assert!(
+            generate
+                .flags
+                .contains(ExtractedSimilarCodeFunctionFlags::IS_GENERATOR)
+        );
         assert_eq!(
             generate.side_effect_hint,
             SimilarCodeSideEffectHint::MayHaveSideEffects
@@ -878,8 +897,16 @@ function wrapper() {
         );
 
         let wrapper = find("wrapper");
-        assert!(!wrapper.has_await);
-        assert!(!wrapper.has_throw);
+        assert!(
+            !wrapper
+                .flags
+                .contains(ExtractedSimilarCodeFunctionFlags::HAS_AWAIT)
+        );
+        assert!(
+            !wrapper
+                .flags
+                .contains(ExtractedSimilarCodeFunctionFlags::HAS_THROW)
+        );
         assert_eq!(
             wrapper.side_effect_hint,
             SimilarCodeSideEffectHint::PureLooking

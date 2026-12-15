@@ -38,6 +38,10 @@ pub struct ClearedComplexityMetric {
 /// finding, and has a name that no function of the file had on base.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The JSON format defines separate fields for these values"
+)]
 pub struct NewHelper {
     /// Function name.
     pub name: String,

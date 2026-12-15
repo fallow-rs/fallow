@@ -57,7 +57,10 @@ fn install_layer(root: &Path, layer: &str, modules: &str) {
 
 fn unused_files(root: &Path, auto_imports: bool) -> Vec<String> {
     let mut config = create_config(root.to_path_buf());
-    config.auto_imports = auto_imports;
+    config.runtime = config.runtime.with_value(
+        fallow_config::ResolvedConfigFlags::AUTO_IMPORTS,
+        auto_imports,
+    );
     let results = fallow_core::analyze(&config).expect("analysis should succeed");
     let mut unused: Vec<String> = results
         .unused_files

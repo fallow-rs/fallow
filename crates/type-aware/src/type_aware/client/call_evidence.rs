@@ -95,6 +95,10 @@ enum MethodOutcome {
 }
 
 #[derive(Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The protocol defines separate fields for these values"
+)]
 struct MethodParam {
     index: u32,
     name: Option<String>,

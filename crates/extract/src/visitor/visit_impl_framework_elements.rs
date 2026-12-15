@@ -1,6 +1,7 @@
 //! Lit custom elements and Angular component selectors, templates and members.
 
 use super::*;
+use crate::visitor::VisitorFlags;
 
 impl<'a> ModuleInfoExtractor {
     /// Record a Lit `@customElement('tag')` class as a side-effect registration
@@ -72,7 +73,9 @@ impl<'a> ModuleInfoExtractor {
                 ImportedName::SideEffect,
                 String::new(),
             ));
-            self.has_angular_component_template_url = true;
+            self.flags = self
+                .flags
+                .with(VisitorFlags::HAS_ANGULAR_COMPONENT_TEMPLATE_URL);
         }
         for style_url in &meta.style_urls {
             self.imports.push(ImportInfo::new(
@@ -99,7 +102,7 @@ impl<'a> ModuleInfoExtractor {
         // `*ngComponentOutlet` dynamically renders a component from a non-literal
         // class reference; abstain project-wide.
         if template.contains("ngComponentOutlet") {
-            self.has_dynamic_component_render = true;
+            self.flags = self.flags.with(VisitorFlags::HAS_DYNAMIC_COMPONENT_RENDER);
         }
 
         // Type `@for` / `*ngFor` loop variables over a component field typed as an

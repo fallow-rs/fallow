@@ -610,7 +610,12 @@ impl ModuleInfoExtractor {
     /// declares an ambient module, which uses nothing. A wildcard pattern such
     /// as `'*.svg'` and a relative path name no package.
     pub(super) fn record_module_augmentation(&mut self, decl: &TSExternalModuleDeclaration<'_>) {
-        if !self.is_module_file || self.ambient_module_depth > 0 || decl.body.is_none() {
+        if !self
+            .flags
+            .contains(crate::visitor::VisitorFlags::IS_MODULE_FILE)
+            || self.ambient_module_depth > 0
+            || decl.body.is_none()
+        {
             return;
         }
         let specifier = &*decl.id.value.text();

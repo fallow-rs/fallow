@@ -1,4 +1,5 @@
 use super::*;
+use crate::programmatic::ArchitectureFlags;
 
 /// A project with one import cycle and one unused export.
 fn architecture_project() -> tempfile::TempDir {
@@ -59,7 +60,7 @@ fn run_architecture_keeps_only_architecture_findings_and_its_own_envelope() {
 
     let policy_only = run_architecture(&crate::programmatic::ArchitectureOptions {
         analysis: analysis_at(root),
-        policy: true,
+        flags: ArchitectureFlags::POLICY,
         ..crate::programmatic::ArchitectureOptions::default()
     })
     .expect("policy run");
@@ -78,7 +79,7 @@ fn architecture_selectors_map_onto_the_dead_code_filters() {
     assert!(!all.contains(Selector::UnusedExports) && !all.contains(Selector::UnusedFiles));
 
     let cycles = crate::programmatic::ArchitectureOptions {
-        cycles: true,
+        flags: ArchitectureFlags::CYCLES,
         ..crate::programmatic::ArchitectureOptions::default()
     }
     .dead_code_filters();
@@ -250,7 +251,7 @@ fn programmatic_architecture_reads_the_selectors_not_the_filters() {
             &crate::programmatic::runtime_json::serialize_architecture_programmatic_json(
                 run_architecture(&crate::programmatic::ArchitectureOptions {
                     analysis: analysis_at(root),
-                    cycles,
+                    flags: ArchitectureFlags::empty().with_value(ArchitectureFlags::CYCLES, cycles),
                     ..crate::programmatic::ArchitectureOptions::default()
                 })
                 .expect("architecture run"),

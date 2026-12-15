@@ -432,7 +432,8 @@ pub fn findings_without_severity(mut results: AnalysisResults) -> usize {
 /// decide which findings are raised.
 pub fn promote_effective_warns(results: &mut AnalysisResults, config: &ResolvedConfig) {
     let strict = config
-        .semantic_refinable_capped
+        .runtime
+        .contains(fallow_config::ResolvedConfigFlags::SEMANTIC_REFINABLE_CAPPED)
         .then(|| strict_rules(config));
     let capped = strict
         .as_ref()

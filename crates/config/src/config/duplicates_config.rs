@@ -122,6 +122,10 @@ const fn default_min_corpus_size_for_token_cache() -> usize {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Each field maps to a configuration key"
+)]
 pub struct DuplicatesConfig {
     /// Enable duplication detection by default (default: `true`).
     ///
@@ -401,6 +405,10 @@ pub struct NormalizationConfig {
 /// Resolved normalization flags: mode defaults merged with user overrides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Each field maps to a configuration key"
+)]
 pub struct ResolvedNormalization {
     /// Blind all identifiers (variable, function, member names) to one hash.
     pub ignore_identifiers: bool,

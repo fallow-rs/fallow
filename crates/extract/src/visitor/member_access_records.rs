@@ -283,7 +283,10 @@ impl ModuleInfoExtractor {
         reference: &oxc_ast::ast::IdentifierReference<'_>,
         member: &str,
     ) {
-        if !self.capture_subclass_provenance {
+        if !self
+            .flags
+            .contains(crate::visitor::VisitorFlags::CAPTURE_SUBCLASS_PROVENANCE)
+        {
             return;
         }
         let proof = self

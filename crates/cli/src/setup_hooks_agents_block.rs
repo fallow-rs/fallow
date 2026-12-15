@@ -95,9 +95,14 @@ pub(super) fn refresh_claude_agents_block(
     }
     let strict = agents_block_strict(opts.root, opts.strict, rewritten);
     let body = agents_block_body(opts.root, strict);
-    Ok(refresh_managed_block(&path, &body, opts.dry_run)
-        .map_err(|e| format!("Failed to update {}: {e}", path.display()))?
-        .map(|outcome| AgentsBlockReport { path, outcome }))
+    Ok(refresh_managed_block(
+        &path,
+        &body,
+        opts.flags
+            .contains(crate::setup_hooks::SetupHooksFlags::DRY_RUN),
+    )
+    .map_err(|e| format!("Failed to update {}: {e}", path.display()))?
+    .map(|outcome| AgentsBlockReport { path, outcome }))
 }
 
 /// Replace the managed block in `path` when the file has one, and leave the
@@ -118,6 +123,7 @@ fn refresh_managed_block(
 
 #[cfg(test)]
 mod tests {
+    use crate::setup_hooks::SetupHooksFlags;
     use std::io::ErrorKind;
     use std::path::Path;
     use std::process::ExitCode;
@@ -280,7 +286,7 @@ mod tests {
         let block = std::fs::read_to_string(&agents_path).unwrap();
         assert!(block.contains("runs in strict mode"), "{block}");
 
-        o.dry_run = true;
+        o.flags = o.flags.with(SetupHooksFlags::DRY_RUN);
         o.strict = Some(false);
         assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
         assert_eq!(std::fs::read_to_string(&agents_path).unwrap(), block);
@@ -348,7 +354,7 @@ mod tests {
 
         let mut o = opts(tmp.path());
         o.agent = Some(HookAgentArg::Codex);
-        o.uninstall = true;
+        o.flags = o.flags.with(SetupHooksFlags::UNINSTALL);
         assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
 
         let contents = std::fs::read_to_string(&agents_path).unwrap();

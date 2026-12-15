@@ -225,7 +225,7 @@ pub fn sections_parse_error_outcome(
 ) -> Option<GateOutcome> {
     if !sections
         .iter()
-        .any(|(config, _)| config.fail_on_parse_error)
+        .any(|(config, _)| config.fail_on_parse_error())
     {
         return None;
     }

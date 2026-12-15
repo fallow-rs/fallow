@@ -15,7 +15,7 @@ pub fn collect_config_search_roots(
     file_paths: &[PathBuf],
     workspaces: &[fallow_config::WorkspaceInfo],
 ) -> Vec<PathBuf> {
-    let workspaces = if config.production { &[] } else { workspaces };
+    let workspaces = if config.production() { &[] } else { workspaces };
     search_roots(&config.root, file_paths, workspaces)
 }
 

@@ -1,3 +1,4 @@
+use crate::visitor::VisitorFlags;
 #[path = "parse_shared_state.rs"]
 mod semantic_attachment;
 pub use semantic_attachment::compute_semantic_usage_for_extractor_with_mode;
@@ -84,7 +85,10 @@ pub fn parse_source_to_module_unbounded(
     );
     if is_glimmer_file(path) {
         crate::visitor::mark_template_callers(&mut module);
-        if options.component_contracts {
+        if options
+            .needs
+            .contains(crate::ParseNeeds::COMPONENT_CONTRACTS)
+        {
             crate::glimmer::apply_template_contracts(&mut module, source);
         }
     }
@@ -172,7 +176,10 @@ fn parse_source_to_module_inner(
     need_complexity: bool,
     options: &crate::module_parse::ExtractionOptions<'_>,
 ) -> ModuleInfo {
-    let flag_patterns = options.flags.then_some(options.flag_patterns);
+    let flag_patterns = options
+        .needs
+        .contains(crate::ParseNeeds::FLAGS)
+        .then_some(options.flag_patterns);
     let gates = options.gates();
     if let Some(mut module) =
         parse_non_js_source_to_module(file_id, path, source, content_hash, need_complexity, gates)
@@ -440,7 +447,10 @@ fn assemble_module_info(input: ModuleAssemblyInput) -> ModuleInfo {
     }
     info.effect_facts = semantic_usage.effect_facts;
     info.parse_error_count = degradation.error_count;
-    info.parse_panicked = degradation.panicked;
+    info.module_flags = info.module_flags.with_value(
+        fallow_types::extract::ModuleFlags::PARSE_PANICKED,
+        degradation.panicked,
+    );
     info.unused_import_bindings = semantic_usage.import_binding_usage.unused;
     info.type_referenced_import_bindings = semantic_usage.import_binding_usage.type_referenced;
     info.value_referenced_import_bindings = semantic_usage.import_binding_usage.value_referenced;
@@ -521,8 +531,10 @@ fn parse_with_jsx_retry(input: &JsxRetryInput<'_>) -> Option<JsxRetryParse> {
     extractor.set_route_load_harvest_mode(route_load_harvest_mode_for_path(input.path));
     // The retry re-parses a `.js`/`.ts` file that turned out to contain JSX, so
     // the JSX structural walk applies here too.
-    extractor.jsx_capable = true;
-    extractor.skip_security = !input.gates.security;
+    extractor.flags = extractor.flags.with(VisitorFlags::JSX_CAPABLE);
+    extractor.flags = extractor
+        .flags
+        .with_value(VisitorFlags::SKIP_SECURITY, !input.gates.security);
     extractor
         .cjs_shadowed_root_spans
         .clone_from(input.cjs_shadowed_root_spans);
@@ -1454,28 +1466,35 @@ fn report_unreferenced_import_equals_bindings(
     unused.dedup();
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`SemanticReferenceCandidates`].
+    struct CandidateFlags {
+        CALL_FACTS,
+        COMPONENT_CONTRACTS,
+        TEMPLATE_READS_ROOT,
+        /// Whether the extractor recorded a proof type name root, so the pass
+        /// must find the roots that no binding declares.
+        PROOF_ROOTS,
+        /// Whether the program is an SFC script block, so the pass must list
+        /// the value wrapper names that its top-level bindings declare.
+        BLOCK_WRAPPERS,
+        /// Whether the walk recorded CommonJS facts that a local `exports` or
+        /// `module` binding can shadow.
+        CJS_ROOTS,
+    }
+}
+
 #[derive(Clone, Copy)]
 struct SemanticReferenceCandidates<'a> {
     mode: fallow_types::shared_state::ExtractionMode,
-    call_facts: bool,
-    component_contracts: bool,
+    flags: CandidateFlags,
     module_bindings: &'a rustc_hash::FxHashSet<Span>,
     subclass_bindings: &'a rustc_hash::FxHashSet<Span>,
     callback_captures: &'a rustc_hash::FxHashSet<Span>,
     imported_calls: &'a rustc_hash::FxHashSet<Span>,
     opaque_loads: &'a rustc_hash::FxHashSet<Span>,
-    template_reads_root: bool,
-    /// Whether the extractor recorded a proof type name root, so the pass
-    /// must find the roots that no binding declares.
-    proof_roots: bool,
-    /// Whether the program is an SFC script block, so the pass must list
-    /// the value wrapper names that its top-level bindings declare.
-    block_wrappers: bool,
     sink_callee_roots: &'a [crate::visitor::SinkCalleeRoot],
     callee_uses: semantic_attachment::CalleeUseScope<'a>,
-    /// Whether the walk recorded CommonJS facts that a local `exports` or
-    /// `module` binding can shadow.
-    cjs_roots: bool,
 }
 
 #[derive(Default)]
@@ -1607,19 +1626,19 @@ fn compute_semantic_usage_with_candidates(
         }
         if let Some(flags) = binding_usage
             .get(import.local_name())
-            .filter(|flags| flags.found)
+            .filter(|flags| flags.contains(BindingReferenceFlags::FOUND))
         {
-            if !flags.has_references {
+            if !flags.contains(BindingReferenceFlags::HAS_REFERENCES) {
                 if !template_used.contains(import.local_name()) {
                     unused.push(import.local_name().to_owned());
                 }
                 continue;
             }
 
-            if flags.has_type_references {
+            if flags.contains(BindingReferenceFlags::HAS_TYPE_REFERENCES) {
                 type_referenced_bindings.insert(import.local_name().to_owned());
             }
-            if flags.has_value_references {
+            if flags.contains(BindingReferenceFlags::HAS_VALUE_REFERENCES) {
                 value_referenced_bindings.insert(import.local_name().to_owned());
             }
         }
@@ -1648,6 +1667,7 @@ fn compute_semantic_usage_with_candidates(
         imported_call_facts(&semantic, imports, exports, candidates.imported_calls);
     let namespace_member_uses = crate::namespace_member_uses::collect(&semantic, imports, exports);
     let (auto_import_candidates, unresolved_type_names) = compute_root_unresolved_names(scoping);
+    let flags = candidates.flags;
     SemanticUsage {
         import_binding_usage: ImportBindingUsage {
             unused,
@@ -1672,18 +1692,21 @@ fn compute_semantic_usage_with_candidates(
         import_binding_references,
         namespace_member_uses,
         unreferenced_import_equals_bindings: import_equals.unreferenced,
-        component_contracts: if candidates.component_contracts {
+        component_contracts: if flags.contains(CandidateFlags::COMPONENT_CONTRACTS) {
             crate::component_contracts::collect(&semantic, imports, exports)
         } else {
             fallow_types::extract::ComponentContractFacts::default()
         },
         effect_facts: crate::effect_facts::collect(&semantic, program, imports, exports),
         shared_state: crate::shared_state::collect(&semantic, imports, candidates.mode),
-        cjs_shadowed_root_spans: cjs_roots::shadowed_spans(&semantic, candidates.cjs_roots),
-        function_contracts: if candidates.call_facts {
+        cjs_shadowed_root_spans: cjs_roots::shadowed_spans(
+            &semantic,
+            flags.contains(CandidateFlags::CJS_ROOTS),
+        ),
+        function_contracts: if flags.contains(CandidateFlags::CALL_FACTS) {
             let opaque = crate::function_contracts::OpaqueLoadInput {
                 loads: candidates.opaque_loads,
-                template_reads_root: candidates.template_reads_root,
+                template_reads_root: flags.contains(CandidateFlags::TEMPLATE_READS_ROOT),
             };
             crate::function_contracts::collect(&semantic, program, imports, &opaque)
         } else {
@@ -1748,20 +1771,20 @@ fn classify_import_equals_bindings(
         }
         let Some(flags) = binding_usage
             .get(local_name.as_str())
-            .filter(|flags| flags.found)
+            .filter(|flags| flags.contains(BindingReferenceFlags::FOUND))
         else {
             continue;
         };
-        if !flags.has_references {
+        if !flags.contains(BindingReferenceFlags::HAS_REFERENCES) {
             if !template_used.contains(local_name) {
                 classification.unreferenced.push(local_name.clone());
             }
             continue;
         }
-        if flags.has_type_references {
+        if flags.contains(BindingReferenceFlags::HAS_TYPE_REFERENCES) {
             type_referenced_bindings.insert(local_name.clone());
         }
-        if flags.has_value_references {
+        if flags.contains(BindingReferenceFlags::HAS_VALUE_REFERENCES) {
             value_referenced_bindings.insert(local_name.clone());
         }
     }
@@ -1898,23 +1921,18 @@ pub fn compute_import_binding_usage(
         SemanticReferenceCandidates {
             mode: fallow_types::shared_state::ExtractionMode::Standard,
             // Only the import binding usage of this probe has a reader.
-            call_facts: false,
-            component_contracts: true,
+            flags: CandidateFlags::COMPONENT_CONTRACTS,
             module_bindings: &rustc_hash::FxHashSet::default(),
             subclass_bindings: &rustc_hash::FxHashSet::default(),
             callback_captures: &rustc_hash::FxHashSet::default(),
             imported_calls: &rustc_hash::FxHashSet::default(),
             opaque_loads: &rustc_hash::FxHashSet::default(),
-            template_reads_root: false,
-            proof_roots: false,
-            block_wrappers: false,
             sink_callee_roots: &[],
             callee_uses: semantic_attachment::CalleeUseScope {
                 uses: &[],
                 root_starts: &[],
                 sfc_block: false,
             },
-            cjs_roots: false,
         },
     );
     // The exported form is exempt, exactly as it is on the extractor path, but

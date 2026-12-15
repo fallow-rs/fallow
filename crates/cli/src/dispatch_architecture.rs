@@ -1,5 +1,6 @@
 //! Architecture selector composition and inventory format validation.
 use super::*;
+use fallow_engine::programmatic::ArchitectureFlags;
 
 /// Run the shared analysis with the requested architecture filters.
 pub(super) fn dispatch_architecture_command(
@@ -57,7 +58,12 @@ pub(super) fn dispatch_architecture_command(
     dispatch_check(
         dispatch,
         &CheckDispatchArgs {
-            filters: architecture_inventory_filters(cycles, boundaries, policy, shared_state),
+            filters: architecture_inventory_filters(fallow_types::flag_set!(ArchitectureFlags {
+                CYCLES: cycles,
+                BOUNDARIES: boundaries,
+                POLICY: policy,
+                SHARED_STATE: shared_state,
+            })),
             trace_opts: TraceOptions {
                 trace_export: None,
                 trace_file: None,
@@ -82,20 +88,16 @@ pub(super) fn dispatch_architecture_command(
 /// With no selector, report every architecture finding.
 #[cfg(test)]
 pub fn architecture_issue_filters(cycles: bool, boundaries: bool, policy: bool) -> IssueFilters {
-    architecture_inventory_filters(cycles, boundaries, policy, false)
+    architecture_inventory_filters(fallow_types::flag_set!(ArchitectureFlags {
+        CYCLES: cycles,
+        BOUNDARIES: boundaries,
+        POLICY: policy,
+    }))
 }
 
-fn architecture_inventory_filters(
-    cycles: bool,
-    boundaries: bool,
-    policy: bool,
-    shared_state: bool,
-) -> IssueFilters {
+fn architecture_inventory_filters(flags: ArchitectureFlags) -> IssueFilters {
     let options = fallow_engine::programmatic::ArchitectureOptions {
-        cycles,
-        boundaries,
-        policy,
-        shared_state,
+        flags,
         ..Default::default()
     };
     IssueFilters {

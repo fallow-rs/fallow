@@ -36,7 +36,7 @@ pub fn audit_churn(root: &Path, config: &ResolvedConfig) -> Option<ChurnResult> 
         ChurnWindowUnit::Months,
         format!("{AUDIT_CHURN_WINDOW_MONTHS} months"),
     );
-    analyze_churn_cached(root, &since, &config.cache_dir, config.no_cache).map(|(churn, _)| churn)
+    analyze_churn_cached(root, &since, &config.cache_dir, config.no_cache()).map(|(churn, _)| churn)
 }
 
 /// Compute the routing section for the changed files. Best-effort: returns an

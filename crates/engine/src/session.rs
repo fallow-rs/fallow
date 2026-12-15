@@ -312,7 +312,7 @@ impl AnalysisSession {
     /// session that parses once needs no call: the full parse writes the
     /// persisted cache itself. The editor server is the only caller now.
     pub fn flush_parse_cache(&self) {
-        if self.config.no_cache || !self.disk_cache_stale.swap(false, Ordering::SeqCst) {
+        if self.config.no_cache() || !self.disk_cache_stale.swap(false, Ordering::SeqCst) {
             return;
         }
         let Ok(cache) = self.parsed_cache.lock() else {
@@ -904,7 +904,7 @@ impl AnalysisSession {
         cancellation: Option<&AtomicBool>,
     ) -> Option<WarmParsedModules> {
         let store = self.warm_parse.as_deref()?;
-        if self.config.no_cache {
+        if self.config.no_cache() {
             return None;
         }
         let key = WarmParseKey {
@@ -1275,7 +1275,7 @@ fn run_engine_owned_dead_code_pipeline(
     // Security ids too, so every surface reads the id this pipeline set.
     crate::security::stamp_security_finding_ids(&mut detector.results, &config.root);
     crate::dead_code::filter_configured_ignored_findings(&mut detector.results, config);
-    if config.production {
+    if config.production() {
         stopped("the test-side import scan")?;
         crate::test_side_imports::attach_test_importers(&mut detector.results, config)?;
     }
@@ -1813,11 +1813,11 @@ mod tests {
         assert_eq!(exports, vec!["bravo".to_string()]);
     }
 
-    /// A session over `root` that never reads or writes the on-disk parse
-    /// cache, so repeated parses in one test all do the same work.
+    /// Disable the disk cache so each parse does the same work.
     fn uncached_session(root: &Path) -> AnalysisSession {
         let mut project_config = crate::project_config::default_project_config(root);
-        project_config.config.no_cache = true;
+        let flags = &mut project_config.config.runtime;
+        flags.insert(fallow_config::ResolvedConfigFlags::NO_CACHE);
         AnalysisSession::from_config(project_config)
     }
 

@@ -484,12 +484,11 @@ fn similar_code_phase_statuses_identify_only_the_incomplete_phase() {
         3,
         3,
         3,
-        PhaseCompleteness {
-            discovery: true,
-            extraction: false,
-            embedding: true,
-            comparison: true,
-        },
+        fallow_types::flag_set!(crate::similar_code::runtime::PhaseCompleteness {
+            DISCOVERY: true,
+            EMBEDDING: true,
+            COMPARISON: true,
+        }),
         0,
         0,
         0,

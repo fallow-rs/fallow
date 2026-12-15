@@ -1,5 +1,6 @@
 //! Route load return-key harvesting.
 
+use crate::visitor::VisitorFlags;
 use oxc_ast::ast::{
     ArrowFunctionBody, BindingPattern, Declaration, Expression, FunctionBody, ObjectPropertyKind,
     TSType, TSTypeName,
@@ -38,7 +39,9 @@ impl ModuleInfoExtractor {
                 match load_terminal_return_expr(body) {
                     Ok(Some(returned)) => self.harvest_load_terminal(returned),
                     Ok(None) => {}
-                    Err(()) => self.has_unharvestable_load = true,
+                    Err(()) => {
+                        self.flags = self.flags.with(VisitorFlags::HAS_UNHARVESTABLE_LOAD);
+                    }
                 }
             }
             Declaration::VariableDeclaration(var) => {
@@ -89,27 +92,37 @@ impl ModuleInfoExtractor {
                     // `load = () => ({ ... })` single-expression body.
                     match extract_arrow_return_expr(arrow) {
                         Some(returned) => self.harvest_load_terminal(returned),
-                        None => self.has_unharvestable_load = true,
+                        None => {
+                            self.flags = self.flags.with(VisitorFlags::HAS_UNHARVESTABLE_LOAD);
+                        }
                     }
                     return;
                 };
                 match load_terminal_return_expr(body) {
                     Ok(Some(returned)) => self.harvest_load_terminal(returned),
                     Ok(None) => {}
-                    Err(()) => self.has_unharvestable_load = true,
+                    Err(()) => {
+                        self.flags = self.flags.with(VisitorFlags::HAS_UNHARVESTABLE_LOAD);
+                    }
                 }
             }
             Expression::FunctionExpression(func) => match func.body.as_ref() {
                 Some(body) => match load_terminal_return_expr(body) {
                     Ok(Some(returned)) => self.harvest_load_terminal(returned),
                     Ok(None) => {}
-                    Err(()) => self.has_unharvestable_load = true,
+                    Err(()) => {
+                        self.flags = self.flags.with(VisitorFlags::HAS_UNHARVESTABLE_LOAD);
+                    }
                 },
-                None => self.has_unharvestable_load = true,
+                None => {
+                    self.flags = self.flags.with(VisitorFlags::HAS_UNHARVESTABLE_LOAD);
+                }
             },
             // `export const load = wrappedLoad(...)` / a bare identifier: the
             // terminal object is not a direct literal here, so abstain.
-            _ => self.has_unharvestable_load = true,
+            _ => {
+                self.flags = self.flags.with(VisitorFlags::HAS_UNHARVESTABLE_LOAD);
+            }
         }
     }
 
@@ -117,7 +130,9 @@ impl ModuleInfoExtractor {
     fn harvest_load_terminal(&mut self, returned: &Expression<'_>) {
         match harvest_load_return_keys(returned) {
             Ok(keys) => self.load_return_keys.extend(keys),
-            Err(()) => self.has_unharvestable_load = true,
+            Err(()) => {
+                self.flags = self.flags.with(VisitorFlags::HAS_UNHARVESTABLE_LOAD);
+            }
         }
     }
 

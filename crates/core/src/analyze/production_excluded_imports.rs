@@ -35,7 +35,7 @@ pub(super) fn diagnostics(
     workspaces: &[WorkspaceInfo],
     excluded: &FxHashSet<FileId>,
 ) -> Vec<WorkspaceDiagnostic> {
-    if !config.production {
+    if !config.production() {
         return Vec::new();
     }
     let Some(matcher) = PatternMatcher::new() else {

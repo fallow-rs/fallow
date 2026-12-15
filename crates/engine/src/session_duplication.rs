@@ -121,7 +121,7 @@ impl AnalysisSession {
         options: ProjectAnalysisArtifactOptions,
     ) -> EngineResult<ProjectAnalysisArtifacts> {
         self.ensure_not_cancelled("duplication detection")?;
-        let cache_dir = (!self.config.no_cache).then_some(self.config.cache_dir.as_path());
+        let cache_dir = (!self.config.no_cache()).then_some(self.config.cache_dir.as_path());
         let duplication = crate::programmatic::run_dupes(crate::programmatic::PreparedDupes {
             source: crate::programmatic::DupesSource::Session(self),
             config: duplicates_config,

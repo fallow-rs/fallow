@@ -199,7 +199,7 @@ fn external_template_modules<'a>(
     let Some(component) = modules_by_id.get(&from) else {
         return Vec::new();
     };
-    if !component.has_angular_component_template_url {
+    if !component.has_angular_component_template_url() {
         return Vec::new();
     }
     let mut out = Vec::new();

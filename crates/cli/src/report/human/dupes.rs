@@ -1,3 +1,4 @@
+use super::HumanFlags;
 use crate::report::sink::outln;
 use fallow_engine::duplicates::EngineCloneMetadata;
 use std::path::Path;
@@ -25,28 +26,17 @@ pub(super) const DOCS_DUPLICATION: &str = "https://fallow.tools/docs/explanation
 /// annotates.
 pub const MAX_CLONE_GROUPS: usize = 10;
 
-/// The display options of [`print_duplication_human`].
-pub(in crate::report) struct DuplicationHumanOptions {
-    pub(in crate::report) quiet: bool,
-    pub(in crate::report) show_explain_tip: bool,
-    pub(in crate::report) explain: bool,
-    /// Whether a gate of this run fails it. Picks the mark of the final
-    /// status line.
-    pub(in crate::report) run_fails: bool,
-}
-
 pub(in crate::report) fn print_duplication_human(
     report: &DuplicationReport,
     root: &Path,
     elapsed: Duration,
-    options: &DuplicationHumanOptions,
+    options: HumanFlags,
 ) {
-    let DuplicationHumanOptions {
-        quiet,
-        show_explain_tip,
-        explain,
-        run_fails,
-    } = *options;
+    let flags = options;
+    let quiet = flags.contains(HumanFlags::QUIET);
+    let show_explain_tip = flags.contains(HumanFlags::SHOW_EXPLAIN_TIP);
+    let explain = flags.contains(HumanFlags::EXPLAIN);
+    let run_fails = flags.contains(HumanFlags::RUN_FAILS);
     if !quiet {
         eprintln!();
     }

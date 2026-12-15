@@ -12,6 +12,8 @@
     )
 )]
 
+use crate::combined::CombinedFlags;
+use crate::fix::FixFlags;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -547,17 +549,16 @@ pub fn benchmark_fix_dry_run(root: &Path, threads: usize) -> (ExitCode, usize) {
         config_path: &config_path,
         output: fallow_config::OutputFormat::Json,
         json_style: json_style::JsonStyle::Compact,
-        quiet: true,
-        emit_output: false,
-        dry_run: true,
-        yes: false,
+        flags: fallow_types::flag_set!(FixFlags {
+            QUIET: true,
+            DRY_RUN: true,
+            NO_CREATE_CONFIG: true,
+        }),
         run: cli_production::DeadCodeRun::resolved(&run),
-        no_create_config: true,
         type_aware: None,
         type_aware_projects: &[],
         type_aware_require: None,
         scope: fix::FixScope::default(),
-        show_cascade: false,
     })
 }
 
@@ -1019,22 +1020,34 @@ fn run_combined_scoped(
         config_path: &cli.config,
         output,
         json_style: dispatch.json_style,
-        no_cache: cli.no_cache,
+        flags: fallow_types::flag_set!(CombinedFlags {
+            NO_CACHE: cli.no_cache,
+            QUIET: quiet,
+            ALLOW_REMOTE_EXTENDS: cli.allow_remote_extends,
+            FAIL_ON_ISSUES: fail_on_issues,
+            NO_PACKAGE_BASELINES: cli.no_package_baselines,
+            HEALTH_BASELINE_MODE_EXPLICIT: cli.baseline_mode.is_some(),
+            FAIL_ON_STALE_BASELINE: cli.fail_on_stale_baseline,
+            PRODUCTION: cli.production,
+            EXPLAIN: cli.explain,
+            EXPLAIN_SKIPPED: cli.explain_skipped,
+            PERFORMANCE: cli.performance,
+            SUMMARY: cli.summary,
+            RUN_CHECK: analyses.run_check,
+            RUN_DUPES: analyses.run_dupes,
+            RUN_HEALTH: analyses.run_health,
+            INCLUDE_ENTRY_EXPORTS: cli.include_entry_exports,
+            SHOW_CASCADE: cli.show_cascade,
+            FAIL_ON_PARSE_ERROR: cli.fail_on_parse_error,
+        }),
         threads: dispatch.threads,
-        quiet,
-        allow_remote_extends: cli.allow_remote_extends,
-        fail_on_issues,
         sarif_file: cli.sarif_file.as_deref(),
         changed_since: cli.changed_since.as_deref(),
-        no_package_baselines: cli.no_package_baselines,
         baseline: baselines.dead_code.as_deref(),
         save_baseline: cli.save_baseline.as_deref(),
         dupes_baseline: baselines.dupes.as_deref(),
         health_baseline: baselines.health.as_deref(),
         health_baseline_mode: cli.baseline_mode.unwrap_or_default().into(),
-        health_baseline_mode_explicit: cli.baseline_mode.is_some(),
-        fail_on_stale_baseline: cli.fail_on_stale_baseline,
-        production: cli.production,
         production_dead_code: Some(production.dead_code),
         production_health: Some(production.health),
         production_dupes: Some(production.dupes),
@@ -1045,19 +1058,9 @@ fn run_combined_scoped(
         type_aware: cli.type_aware_override(),
         type_aware_projects: &cli.type_aware_project,
         type_aware_require: cli.type_aware_require.map(Into::into),
-        explain: cli.explain,
-        explain_skipped: cli.explain_skipped,
-        performance: cli.performance,
-        summary: cli.summary,
-        run_check: analyses.run_check,
-        run_dupes: analyses.run_dupes,
-        run_health: analyses.run_health,
         architecture,
         coverage: coverage_inputs.coverage.as_deref(),
         coverage_root: coverage_inputs.coverage_root.as_deref(),
-        include_entry_exports: cli.include_entry_exports,
-        show_cascade: cli.show_cascade,
-        fail_on_parse_error: cli.fail_on_parse_error,
         scope,
         regression_opts: dispatch.regression_opts(
             cli.changed_since.is_some()

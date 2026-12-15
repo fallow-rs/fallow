@@ -769,6 +769,11 @@ When a stable interface needs to change:
 
 ## Migration to v4
 
+Rust integrations that construct analysis options must use the
+[named flags for v4](fallow-core-migration.md#analysis-options-in-v4).
+The CLI, JSON reports, configuration files and cache payloads keep their
+separate fields.
+
 Run `fallow migrate v4` to preview changes to the config and its baseline
 files. Review the diff, then run `fallow migrate v4 --write`. To keep v3
 rule defaults, add `--preserve-v3-severities` to both commands.

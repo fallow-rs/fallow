@@ -1,5 +1,6 @@
 //! Tests for the incremental parse cache.
 
+use fallow_types::extract::ModuleFlags;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -561,7 +562,7 @@ fn module_to_cached_roundtrip_dynamic_imports() {
             }),
         ]
         .into(),
-        has_cjs_exports: true,
+        module_flags: ModuleFlags::HAS_CJS_EXPORTS,
         class_heritage: vec![ClassHeritageInfo {
             export_name: "Service".to_string(),
             super_class: Some("BaseService".to_string()),
@@ -667,7 +668,7 @@ fn module_to_cached_roundtrip_dynamic_imports() {
         ][..]
     );
     assert_eq!(restored.class_heritage, module.class_heritage);
-    assert!(restored.has_cjs_exports);
+    assert!(restored.has_cjs_exports());
 }
 
 #[test]
@@ -2060,41 +2061,18 @@ fn an_entry_without_call_facts_records_that_they_are_absent() {
     let cached = module_to_cached(
         &module_with_call_facts(),
         fingerprint(),
-        crate::ParseNeeds {
-            complexity: false,
-            call_facts: false,
-            flags: true,
-            component_contracts: true,
-            security: true,
-        },
+        fallow_types::flag_set!(crate::ParseNeeds {
+            FLAGS: true,
+            COMPONENT_CONTRACTS: true,
+            SECURITY: true,
+        }),
     );
     assert!(cached.call_facts.is_none());
-    let module = cached_hit_to_module(
-        &cached,
-        FileId(0),
-        crate::ParseNeeds {
-            complexity: false,
-            call_facts: false,
-            flags: false,
-            component_contracts: false,
-            security: false,
-        },
-    )
-    .expect("a run that reads no call facts hits the entry");
+    let module = cached_hit_to_module(&cached, FileId(0), crate::ParseNeeds::empty())
+        .expect("a run that reads no call facts hits the entry");
     assert!(module.function_contracts.is_none());
     assert!(
-        cached_hit_to_module(
-            &cached,
-            FileId(0),
-            crate::ParseNeeds {
-                complexity: false,
-                call_facts: true,
-                flags: false,
-                component_contracts: false,
-                security: false
-            }
-        )
-        .is_none(),
+        cached_hit_to_module(&cached, FileId(0), crate::ParseNeeds::CALL_FACTS).is_none(),
         "a run that reads call facts must parse the file again"
     );
 }
@@ -2104,13 +2082,12 @@ fn a_run_without_call_facts_does_not_decode_the_blob() {
     let cached = module_to_cached(
         &module_with_call_facts(),
         fingerprint(),
-        crate::ParseNeeds {
-            complexity: false,
-            call_facts: true,
-            flags: true,
-            component_contracts: true,
-            security: true,
-        },
+        fallow_types::flag_set!(crate::ParseNeeds {
+            CALL_FACTS: true,
+            FLAGS: true,
+            COMPONENT_CONTRACTS: true,
+            SECURITY: true,
+        }),
     );
     assert!(
         cached
@@ -2118,18 +2095,7 @@ fn a_run_without_call_facts_does_not_decode_the_blob() {
             .as_deref()
             .is_some_and(|blob| !blob.is_empty())
     );
-    let module = cached_hit_to_module(
-        &cached,
-        FileId(0),
-        crate::ParseNeeds {
-            complexity: false,
-            call_facts: false,
-            flags: false,
-            component_contracts: false,
-            security: false,
-        },
-    )
-    .expect("hit");
+    let module = cached_hit_to_module(&cached, FileId(0), crate::ParseNeeds::empty()).expect("hit");
     assert!(module.function_contracts.is_none());
     assert!(
         cached_to_module_opts(&cached, FileId(0), false, false)
@@ -2149,27 +2115,16 @@ fn a_module_with_no_call_facts_gets_an_empty_blob() {
     let cached = module_to_cached(
         &module,
         fingerprint(),
-        crate::ParseNeeds {
-            complexity: false,
-            call_facts: true,
-            flags: true,
-            component_contracts: true,
-            security: true,
-        },
+        fallow_types::flag_set!(crate::ParseNeeds {
+            CALL_FACTS: true,
+            FLAGS: true,
+            COMPONENT_CONTRACTS: true,
+            SECURITY: true,
+        }),
     );
     assert_eq!(cached.call_facts.as_deref(), Some(&[][..]));
-    let restored = cached_hit_to_module(
-        &cached,
-        FileId(0),
-        crate::ParseNeeds {
-            complexity: false,
-            call_facts: true,
-            flags: false,
-            component_contracts: false,
-            security: false,
-        },
-    )
-    .expect("an empty blob gives usable facts");
+    let restored = cached_hit_to_module(&cached, FileId(0), crate::ParseNeeds::CALL_FACTS)
+        .expect("an empty blob gives usable facts");
     assert!(restored.function_contracts.is_none());
 }
 
@@ -2178,43 +2133,16 @@ fn a_call_facts_blob_that_does_not_decode_is_a_miss() {
     let mut cached = module_to_cached(
         &module_with_call_facts(),
         fingerprint(),
-        crate::ParseNeeds {
-            complexity: false,
-            call_facts: true,
-            flags: true,
-            component_contracts: true,
-            security: true,
-        },
+        fallow_types::flag_set!(crate::ParseNeeds {
+            CALL_FACTS: true,
+            FLAGS: true,
+            COMPONENT_CONTRACTS: true,
+            SECURITY: true,
+        }),
     );
     cached.call_facts = Some(vec![0xff; 3].into_boxed_slice());
-    assert!(
-        cached_hit_to_module(
-            &cached,
-            FileId(0),
-            crate::ParseNeeds {
-                complexity: false,
-                call_facts: true,
-                flags: false,
-                component_contracts: false,
-                security: false
-            }
-        )
-        .is_none()
-    );
-    assert!(
-        cached_hit_to_module(
-            &cached,
-            FileId(0),
-            crate::ParseNeeds {
-                complexity: false,
-                call_facts: false,
-                flags: false,
-                component_contracts: false,
-                security: false
-            }
-        )
-        .is_some()
-    );
+    assert!(cached_hit_to_module(&cached, FileId(0), crate::ParseNeeds::CALL_FACTS).is_none());
+    assert!(cached_hit_to_module(&cached, FileId(0), crate::ParseNeeds::empty()).is_some());
 }
 
 #[test]
@@ -2222,18 +2150,16 @@ fn a_reader_of_call_facts_adds_them_to_an_entry_without_them() {
     let module = module_with_call_facts();
     let path = Path::new("/project/src/format.ts");
     let mut store = CacheStore::new(Path::new("/project"));
-    assert!(store.record_module(
-        path,
-        &module,
-        fingerprint(),
-        crate::ParseNeeds {
-            complexity: false,
-            call_facts: false,
-            flags: true,
-            component_contracts: true,
-            security: true
-        }
-    ));
+    assert!(
+        store.record_module(
+            path,
+            &module,
+            fingerprint(),
+            crate::ParseNeeds::FLAGS
+                .with(crate::ParseNeeds::COMPONENT_CONTRACTS)
+                .with(crate::ParseNeeds::SECURITY)
+        )
+    );
     assert!(
         store
             .get_by_path_only(path)
@@ -2246,41 +2172,26 @@ fn a_reader_of_call_facts_adds_them_to_an_entry_without_them() {
             path,
             &module,
             fingerprint(),
-            crate::ParseNeeds {
-                complexity: false,
-                call_facts: false,
-                flags: true,
-                component_contracts: true,
-                security: true
-            }
+            crate::ParseNeeds::FLAGS
+                .with(crate::ParseNeeds::COMPONENT_CONTRACTS)
+                .with(crate::ParseNeeds::SECURITY)
         ),
         "an unchanged entry that gains nothing stays as it is"
     );
-    assert!(store.record_module(
-        path,
-        &module,
-        fingerprint(),
-        crate::ParseNeeds {
-            complexity: false,
-            call_facts: true,
-            flags: true,
-            component_contracts: true,
-            security: true
-        }
-    ));
+    assert!(
+        store.record_module(
+            path,
+            &module,
+            fingerprint(),
+            crate::ParseNeeds::CALL_FACTS
+                .with(crate::ParseNeeds::FLAGS)
+                .with(crate::ParseNeeds::COMPONENT_CONTRACTS)
+                .with(crate::ParseNeeds::SECURITY)
+        )
+    );
     let entry = store.get_by_path_only(path).expect("entry");
-    let restored = cached_hit_to_module(
-        entry,
-        FileId(0),
-        crate::ParseNeeds {
-            complexity: false,
-            call_facts: true,
-            flags: false,
-            component_contracts: false,
-            security: false,
-        },
-    )
-    .expect("facts stored");
+    let restored = cached_hit_to_module(entry, FileId(0), crate::ParseNeeds::CALL_FACTS)
+        .expect("facts stored");
     assert_eq!(restored.function_contracts, module.function_contracts);
 }
 
@@ -2289,18 +2200,17 @@ fn a_run_without_call_facts_keeps_the_stored_facts() {
     let module = module_with_call_facts();
     let path = Path::new("/project/src/format.ts");
     let mut store = CacheStore::new(Path::new("/project"));
-    assert!(store.record_module(
-        path,
-        &module,
-        fingerprint(),
-        crate::ParseNeeds {
-            complexity: false,
-            call_facts: true,
-            flags: true,
-            component_contracts: true,
-            security: true
-        }
-    ));
+    assert!(
+        store.record_module(
+            path,
+            &module,
+            fingerprint(),
+            crate::ParseNeeds::CALL_FACTS
+                .with(crate::ParseNeeds::FLAGS)
+                .with(crate::ParseNeeds::COMPONENT_CONTRACTS)
+                .with(crate::ParseNeeds::SECURITY)
+        )
+    );
     let blob = store
         .get_by_path_only(path)
         .expect("entry")
@@ -2310,18 +2220,16 @@ fn a_run_without_call_facts_keeps_the_stored_facts() {
     let mut without_facts = module.clone();
     without_facts.function_contracts = None;
     let moved = fallow_types::source_fingerprint::SourceFingerprint::new(11, 20);
-    assert!(store.record_module(
-        path,
-        &without_facts,
-        moved,
-        crate::ParseNeeds {
-            complexity: false,
-            call_facts: false,
-            flags: true,
-            component_contracts: true,
-            security: true
-        }
-    ));
+    assert!(
+        store.record_module(
+            path,
+            &without_facts,
+            moved,
+            crate::ParseNeeds::FLAGS
+                .with(crate::ParseNeeds::COMPONENT_CONTRACTS)
+                .with(crate::ParseNeeds::SECURITY)
+        )
+    );
     assert_eq!(
         store.get_by_path_only(path).expect("entry").call_facts,
         blob
@@ -2332,13 +2240,10 @@ fn a_run_without_call_facts_keeps_the_stored_facts() {
             path,
             &without_facts,
             moved,
-            crate::ParseNeeds {
-                complexity: true,
-                call_facts: false,
-                flags: true,
-                component_contracts: true,
-                security: true
-            }
+            crate::ParseNeeds::COMPLEXITY
+                .with(crate::ParseNeeds::FLAGS)
+                .with(crate::ParseNeeds::COMPONENT_CONTRACTS)
+                .with(crate::ParseNeeds::SECURITY)
         ),
         "a run that adds complexity rewrites the entry"
     );
@@ -2552,12 +2457,10 @@ fn a_run_without_security_facts_keeps_the_stored_facts() {
     );
     assert!(!module.security_sinks().is_empty());
     let path = Path::new("/project/src/app.ts");
-    let needs = |security: bool| crate::ParseNeeds {
-        complexity: !security,
-        call_facts: false,
-        flags: false,
-        component_contracts: false,
-        security,
+    let needs = |security: bool| {
+        crate::ParseNeeds::empty()
+            .with_value(crate::ParseNeeds::COMPLEXITY, !security)
+            .with_value(crate::ParseNeeds::SECURITY, security)
     };
     let mut store = CacheStore::new(Path::new("/project"));
     assert!(store.record_module(path, &module, fingerprint(), needs(true)));
@@ -2630,11 +2533,9 @@ fn a_cache_hit_skips_flag_and_component_scans_without_losing_their_facts() {
     let cached = module_to_cached(&module, fingerprint(), all);
     let bytes = bitcode::encode(&cached);
     let mut entry = bitcode::decode(&bytes).unwrap();
-    let lean = crate::ParseNeeds {
-        flags: false,
-        component_contracts: false,
-        ..all
-    };
+    let lean = all
+        .without(crate::ParseNeeds::FLAGS)
+        .without(crate::ParseNeeds::COMPONENT_CONTRACTS);
     let first = cached_hit_to_module(&entry, FileId(1), lean).unwrap();
     assert!(first.flag_uses.is_empty());
     assert!(first.component_contracts.is_none());
@@ -2674,10 +2575,7 @@ fn a_refresh_discards_corrupt_blocks_even_if_the_pass_skips_them() {
     entry.flags = Some(vec![0xff; 3].into_boxed_slice());
     let mut store = CacheStore::new(Path::new(""));
     store.insert(path, entry);
-    let needs = crate::ParseNeeds {
-        flags: false,
-        ..crate::ParseNeeds::ALL
-    };
+    let needs = crate::ParseNeeds::ALL.without(crate::ParseNeeds::FLAGS);
     let read = |cache: &CacheStore| {
         cached_hit_to_module(cache.get_by_path_only(path).unwrap(), FileId(0), needs)
     };

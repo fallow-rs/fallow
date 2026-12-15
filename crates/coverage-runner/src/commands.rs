@@ -1,3 +1,5 @@
+use crate::coverage::AnalyzeArgsFlags;
+use crate::coverage::RunContextFlags;
 use crate::{
     cli_args::{CoverageCli, LicenseCli},
     coverage, coverage_upload, license,
@@ -49,11 +51,13 @@ impl CoverageCommand {
                     config_path: &host.config_path,
                     output: host.output,
                     json_style: host.json_style,
-                    quiet: host.quiet,
-                    no_cache: host.no_cache,
+                    flags: fallow_types::flag_set!(RunContextFlags {
+                        QUIET: host.quiet,
+                        NO_CACHE: host.no_cache,
+                        EXPLAIN: host.explain,
+                        ALLOW_REMOTE_EXTENDS: host.allow_remote_extends,
+                    }),
                     threads: host.threads,
-                    explain: host.explain,
-                    allow_remote_extends: host.allow_remote_extends,
                     run_inputs: inputs,
                 },
             ),
@@ -162,7 +166,13 @@ fn map_coverage_analyze(args: &crate::cli_args::AnalyzeArgs) -> coverage::Covera
     } = args;
     coverage::CoverageSubcommand::Analyze(coverage::AnalyzeArgs {
         runtime_coverage: runtime_coverage.clone(),
-        cloud: *cloud,
+        flags: fallow_types::flag_set!(AnalyzeArgsFlags {
+            CLOUD: *cloud,
+            PRODUCTION: *production,
+            BLAST_RADIUS: *blast_radius,
+            IMPORTANCE: *importance,
+            DEBUG_UNMATCHED: *debug_unmatched,
+        }),
         api_key: api_key.clone(),
         api_endpoint: api_endpoint.clone(),
         repo: repo.clone(),
@@ -170,14 +180,10 @@ fn map_coverage_analyze(args: &crate::cli_args::AnalyzeArgs) -> coverage::Covera
         coverage_period: *coverage_period,
         environment: environment.clone(),
         commit_sha: commit_sha.clone(),
-        production: *production,
         min_invocations_hot: *min_invocations_hot,
         min_observation_volume: *min_observation_volume,
         low_traffic_threshold: *low_traffic_threshold,
         top: *top,
-        blast_radius: *blast_radius,
-        importance: *importance,
-        debug_unmatched: *debug_unmatched,
     })
 }
 

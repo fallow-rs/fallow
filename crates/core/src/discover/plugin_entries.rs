@@ -140,7 +140,7 @@ pub fn discover_plugin_entry_point_sets_timed(
 /// a built-in plugin or of an internal entry source shares its rules, so such
 /// a name is kept out of the set.
 fn production_skipped_plugins(config: &ResolvedConfig) -> Option<FxHashSet<&str>> {
-    if !config.production {
+    if !config.production() {
         return None;
     }
     let mut names: FxHashSet<&str> = config

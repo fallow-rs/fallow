@@ -4,11 +4,17 @@ use super::repeat_dry::{
     NONDETERMINISTIC_DUPLICATE, NONDETERMINISTIC_HITS, NONDETERMINISTIC_RESULT,
 };
 use super::*;
+use crate::mutation::scheduler::MutantOutcomeFlags;
 
 fn repeat_config() -> ScheduleConfig {
-    ScheduleConfig {
-        repeat_dry_run: true,
-        ..config(1)
+    {
+        let base = config(1);
+        ScheduleConfig {
+            flags: base
+                .flags
+                .with(crate::mutation::scheduler::ScheduleConfigFlags::REPEAT_DRY_RUN),
+            ..base
+        }
     }
 }
 
@@ -151,7 +157,11 @@ fn a_static_mutant_of_one_dry_run_only_is_not_static() {
     ));
     let outcome = run_schedule(&spawner, &plan(&["m3"]), &repeat_config()).expect("run");
     assert_eq!(status(&outcome, "m3"), MutantStatus::NoCoverage);
-    assert!(!outcome.results["m3"].static_mutant);
+    assert!(
+        !outcome.results["m3"]
+            .flags
+            .contains(MutantOutcomeFlags::STATIC_MUTANT)
+    );
 }
 
 #[test]
@@ -323,7 +333,7 @@ fn a_cached_kill_by_a_dropped_test_runs_again() {
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &config).expect("run");
     let m1 = &outcome.results["m1"];
     assert!(
-        !m1.cached,
+        !m1.flags.contains(MutantOutcomeFlags::CACHED),
         "t2 no longer passes, so its kill is no evidence"
     );
     assert_eq!(m1.killed_by, Some(tid("t1")));

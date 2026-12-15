@@ -216,7 +216,11 @@ mod tests {
         };
 
         assert_eq!(shell_args.arg_index, 1);
-        assert!(shell_args.requires_source);
+        assert!(
+            shell_args
+                .flags
+                .contains(crate::MatcherFlags::REQUIRES_SOURCE)
+        );
         assert!(shell_args.options_enabled_satisfied(Some(&options(
             vec![shell(SinkLiteralValue::Boolean(true))],
             true,

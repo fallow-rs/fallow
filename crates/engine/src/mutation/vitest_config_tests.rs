@@ -1,4 +1,5 @@
 use super::{config_reach_copy, session};
+use crate::mutation::MutationPlanRequestFlags;
 use crate::mutation::{MutationPlanRequest, MutationScope, plan_mutations_for_session};
 
 #[test]
@@ -21,7 +22,7 @@ fn vitest_global_setup_and_its_imports_enter_config_support_files() {
     let root = dunce::canonicalize(dir.path()).expect("root");
     let sess = session(&root);
     let mut request = MutationPlanRequest::new(MutationScope::All);
-    request.probes = true;
+    request.flags = request.flags.with(MutationPlanRequestFlags::PROBES);
     let plan = plan_mutations_for_session(&sess, &request).expect("plan");
     for expected in ["test/global-setup.ts", "src/shared.ts", "vitest.config.ts"] {
         assert!(
@@ -58,7 +59,7 @@ fn vitest_global_setup_and_its_imports_enter_config_support_files() {
     let root_alt = dunce::canonicalize(dir_alt.path()).expect("root");
     let session_alt = session(&root_alt);
     let mut req_alt = MutationPlanRequest::new(MutationScope::All);
-    req_alt.probes = true;
+    req_alt.flags = req_alt.flags.with(MutationPlanRequestFlags::PROBES);
     req_alt.runner_config = Some("excluded/alt.config.ts".to_owned());
     let plan_alt = plan_mutations_for_session(&session_alt, &req_alt).expect("plan");
     for expected in [
@@ -107,7 +108,7 @@ fn vitest_global_setup_and_its_imports_enter_config_support_files() {
     let root_re = dunce::canonicalize(dir_reexport.path()).expect("root");
     let sess_re = session(&root_re);
     let mut req_re = MutationPlanRequest::new(MutationScope::All);
-    req_re.probes = true;
+    req_re.flags = req_re.flags.with(MutationPlanRequestFlags::PROBES);
     req_re.runner_config = Some("cfg/entry.ts".to_owned());
     let plan_re = plan_mutations_for_session(&sess_re, &req_re).expect("plan");
     for expected in [

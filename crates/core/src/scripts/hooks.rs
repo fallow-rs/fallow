@@ -146,7 +146,7 @@ pub fn analyze_hook_scripts(
     context: &HookContext<'_>,
     plugin_result: &mut crate::plugins::AggregatedPluginResult,
 ) {
-    if config.production {
+    if config.production() {
         return;
     }
     let roots: Vec<&Path> = std::iter::once(config.root.as_path())

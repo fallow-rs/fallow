@@ -88,17 +88,15 @@ pub enum Operator {
     Authored,
 }
 
-/// Rules for the mutants of one operator.
+/// How the scheduler selects and scores a mutant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MutantPolicy {
-    /// A covered mutant uses one place under `--max-mutants`.
-    pub counts_toward_limit: bool,
-    /// The per-line sample includes this operator.
-    pub sampled: bool,
-    /// The scheduler can skip static mutants with `--ignore-static`.
-    pub honors_ignore_static: bool,
-    /// Results contribute to the mutation score.
-    pub scored: bool,
+pub enum MutantPolicy {
+    /// Apply sampling, limits, static filtering and scoring.
+    Standard,
+    /// Only the static filter applies.
+    RevertedChange,
+    /// Always run an authored edit outside the score.
+    Authored,
 }
 
 /// Priority tier of a mutant for execution ranking and task review.
@@ -123,24 +121,9 @@ impl Operator {
     /// The rules for planning, execution and scoring.
     pub const fn policy(self) -> MutantPolicy {
         match self {
-            Self::Authored => MutantPolicy {
-                counts_toward_limit: false,
-                sampled: false,
-                honors_ignore_static: false,
-                scored: false,
-            },
-            Self::RevertedChange => MutantPolicy {
-                counts_toward_limit: false,
-                sampled: false,
-                honors_ignore_static: true,
-                scored: false,
-            },
-            _ => MutantPolicy {
-                counts_toward_limit: true,
-                sampled: true,
-                honors_ignore_static: true,
-                scored: true,
-            },
+            Self::Authored => MutantPolicy::Authored,
+            Self::RevertedChange => MutantPolicy::RevertedChange,
+            _ => MutantPolicy::Standard,
         }
     }
 

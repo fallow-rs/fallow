@@ -112,11 +112,7 @@ impl NameTree {
                     suite: String::new(),
                     head: String::new(),
                 }),
-                approximate: false,
-                unknown_count: false,
-                many: false,
-                inherited_many: false,
-                later_copy: true,
+                flags: SlotFlags::LATER_COPY,
                 start: 0,
                 row: None,
             });
@@ -159,16 +155,17 @@ impl TestNames {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default)]
-struct Inherited {
-    /// A title of an enclosing suite is not the runner title.
-    approximate: bool,
-    /// An enclosing suite registers an unknown number of copies.
-    unknown_count: bool,
-    /// An enclosing suite registers more than one copy.
-    many: bool,
-    /// The slot is in a later copy of an enclosing `.each` suite.
-    later_copy: bool,
+fallow_types::flag_set! {
+    struct Inherited {
+        /// A title of an enclosing suite is not the runner title.
+        APPROXIMATE,
+        /// An enclosing suite registers an unknown number of copies.
+        UNKNOWN_COUNT,
+        /// An enclosing suite registers more than one copy.
+        MANY,
+        /// The slot is in a later copy of an enclosing `.each` suite.
+        LATER_COPY,
+    }
 }
 
 /// One title of a full name.
@@ -189,18 +186,25 @@ struct UnknownNames {
     head: String,
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`Slot`].
+    struct SlotFlags {
+        APPROXIMATE,
+        UNKNOWN_COUNT,
+        /// More than one test registers from the same call and copy.
+        MANY,
+        INHERITED_MANY,
+        LATER_COPY,
+    }
+}
+
 #[derive(Debug)]
 struct Slot {
     /// The full name, `None` when a title is unknown.
     name: Option<String>,
     /// The runner names of this slot when its name is not exact.
     unknown_names: Option<UnknownNames>,
-    approximate: bool,
-    unknown_count: bool,
-    /// More than one test registers from the same call and copy.
-    many: bool,
-    inherited_many: bool,
-    later_copy: bool,
+    flags: SlotFlags,
     start: u32,
     row: Option<u32>,
 }
@@ -236,33 +240,33 @@ fn expand(
             Rows::Table(rows) => rows,
         };
         let many = !matches!(node.rows, Rows::One | Rows::Table(1));
-        let unknown_count = inherited.unknown_count || node.rows == Rows::Unknown;
-        let approximate = inherited.approximate || title_approximate;
+        let unknown_count =
+            inherited.contains(Inherited::UNKNOWN_COUNT) || node.rows == Rows::Unknown;
+        let approximate = inherited.contains(Inherited::APPROXIMATE) || title_approximate;
         parts.push(part);
         for copy in 0..copies {
             if out.len() >= MAX_SLOTS {
                 parts.pop();
                 return false;
             }
-            let later_copy = inherited.later_copy || (node.is_suite && copy > 0);
+            let later_copy =
+                inherited.contains(Inherited::LATER_COPY) || (node.is_suite && copy > 0);
             if !node.is_suite {
-                out.push(slot(
-                    parts,
-                    approximate,
-                    unknown_count,
-                    many,
-                    inherited,
-                    later_copy,
-                    node,
-                    copy,
-                ));
+                let flags = fallow_types::flag_set!(SlotFlags {
+                    APPROXIMATE: approximate,
+                    UNKNOWN_COUNT: unknown_count,
+                    MANY: many,
+                    INHERITED_MANY: inherited.contains(Inherited::MANY),
+                    LATER_COPY: later_copy,
+                });
+                out.push(slot(parts, flags, node, copy));
             }
-            let child = Inherited {
-                approximate,
-                unknown_count,
-                many: inherited.many || many,
-                later_copy: later_copy || (!node.is_suite && copy > 0),
-            };
+            let child = fallow_types::flag_set!(Inherited {
+                APPROXIMATE: approximate,
+                UNKNOWN_COUNT: unknown_count,
+                MANY: inherited.contains(Inherited::MANY) || many,
+                LATER_COPY: later_copy || (!node.is_suite && copy > 0),
+            });
             if !expand(&node.children, parts, child, out) {
                 parts.pop();
                 return false;
@@ -273,20 +277,7 @@ fn expand(
     true
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one slot gathers the state of every level"
-)]
-fn slot(
-    parts: &[Part],
-    approximate: bool,
-    unknown_count: bool,
-    many: bool,
-    inherited: Inherited,
-    later_copy: bool,
-    node: &NameNode,
-    copy: u32,
-) -> Slot {
+fn slot(parts: &[Part], flags: SlotFlags, node: &NameNode, copy: u32) -> Slot {
     let known: Option<Vec<&str>> = parts.iter().map(|part| part.text.as_deref()).collect();
     // The first title that is not exact decides which runner names the slot
     // can have.
@@ -306,11 +297,7 @@ fn slot(
     Slot {
         name: known.map(|titles| titles.join(NAME_SEPARATOR)),
         unknown_names,
-        approximate,
-        unknown_count,
-        many,
-        inherited_many: inherited.many,
-        later_copy,
+        flags,
         start: node.start,
         row: (node.rows != Rows::One).then_some(copy + 1),
     }
@@ -326,10 +313,9 @@ fn number(slots: &[Slot]) -> TestNames {
     let mut unknown: FxHashMap<String, FxHashSet<String>> = FxHashMap::default();
     let mut names = TestNames::default();
     for slot in slots {
-        let earlier_unknown = slot
-            .name
-            .as_deref()
-            .is_some_and(|name| !slot.approximate && can_be_unknown_name(name, &unknown));
+        let earlier_unknown = slot.name.as_deref().is_some_and(|name| {
+            !slot.flags.contains(SlotFlags::APPROXIMATE) && can_be_unknown_name(name, &unknown)
+        });
         if let Some(UnknownNames { suite, head }) = &slot.unknown_names {
             unknown
                 .entry(suite.clone())
@@ -341,7 +327,7 @@ fn number(slots: &[Slot]) -> TestNames {
         };
         // The runner formats an approximate title per row, so the source
         // text has no count of its own.
-        let count = if slot.approximate {
+        let count = if slot.flags.contains(SlotFlags::APPROXIMATE) {
             1
         } else {
             let count = counts.entry(name).or_insert(0);
@@ -354,13 +340,15 @@ fn number(slots: &[Slot]) -> TestNames {
             format!("{name} ({count})")
         };
         let shifted = uncertain.contains(name) || earlier_unknown;
-        if slot.unknown_count {
+        if slot.flags.contains(SlotFlags::UNKNOWN_COUNT) {
             uncertain.insert(name);
         }
-        if slot.later_copy {
+        if slot.flags.contains(SlotFlags::LATER_COPY) {
             continue;
         }
-        let exact = !slot.approximate && !shifted && !slot.inherited_many;
+        let exact = !slot.flags.contains(SlotFlags::APPROXIMATE)
+            && !shifted
+            && !slot.flags.contains(SlotFlags::INHERITED_MANY);
         let key = (slot.start, slot.row);
         if slot.row == Some(1) {
             names
@@ -368,7 +356,7 @@ fn number(slots: &[Slot]) -> TestNames {
                 .entry((slot.start, None))
                 .or_insert_with(|| TestName {
                     name: full.clone(),
-                    exact: exact && !slot.many,
+                    exact: exact && !slot.flags.contains(SlotFlags::MANY),
                 });
         }
         names

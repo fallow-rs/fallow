@@ -1317,7 +1317,9 @@ fn a_call_facts_request_does_not_turn_the_constant_parameter_rule_on() {
         None,
     );
     assert!(!resolved.reads_call_facts());
-    resolved.call_facts_requested = true;
+    resolved.runtime = resolved
+        .runtime
+        .with(crate::ResolvedConfigFlags::CALL_FACTS_REQUESTED);
     assert!(resolved.reads_call_facts());
     assert!(!resolved.constant_parameters_enabled());
 }

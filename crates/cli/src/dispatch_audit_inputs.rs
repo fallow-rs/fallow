@@ -1,5 +1,7 @@
 //! Resolves the inputs of `fallow audit` from the command flags.
 
+use crate::audit::AuditAnalysisSelectionFlags as Selection;
+use crate::dispatch::AuditDispatchArgsFlags;
 use fallow_config::{ConfigKey, RunPlan};
 use fallow_engine::resolved_run::ResolvedRun;
 
@@ -92,13 +94,13 @@ pub(super) fn resolve_audit_inputs(
         Ok(None)
     };
     let resolved_dead_code_baseline = baseline(
-        analyses.dead_code,
+        analyses.flags.contains(Selection::DEAD_CODE),
         fallow_engine::baseline::BaselineKind::DeadCode,
         "--dead-code-baseline",
         args.dead_code_baseline.as_deref(),
     )?;
     let resolved_health_baseline = baseline(
-        analyses.health,
+        analyses.flags.contains(Selection::HEALTH),
         fallow_engine::baseline::BaselineKind::Health,
         "--health-baseline",
         args.health_baseline.as_deref(),
@@ -119,7 +121,7 @@ pub(super) fn resolve_audit_inputs(
         );
     }
     let resolved_dupes_baseline = baseline(
-        analyses.dupes,
+        analyses.flags.contains(Selection::DUPES),
         fallow_engine::baseline::BaselineKind::Dupes,
         "--dupes-baseline",
         args.dupes_baseline
@@ -164,11 +166,13 @@ fn audit_selection(
         combined::resolve_architecture_selection(&args.only, &args.skip)
     };
     audit::AuditAnalysisSelection {
-        dead_code: plan.dead_code.runs(),
-        health: plan.health.runs(),
-        dupes: plan.duplication.runs(),
+        flags: fallow_types::flag_set!(Selection {
+            DEAD_CODE: plan.dead_code.runs(),
+            HEALTH: plan.health.runs(),
+            DUPES: plan.duplication.runs(),
+            DUPLICATES_OFF_IN_CONFIG: duplicates_off_in_config,
+        }),
         architecture,
-        duplicates_off_in_config,
     }
 }
 
@@ -177,7 +181,7 @@ pub(super) fn audit_css_enabled(
     config: &fallow_config::AuditConfig,
     args: &AuditDispatchArgs,
 ) -> bool {
-    !args.no_css && config.css.unwrap_or(true)
+    !args.flags.contains(AuditDispatchArgsFlags::NO_CSS) && config.css.unwrap_or(true)
 }
 
 /// `--fail-on-warnings` and `--no-fail-on-warnings` override
@@ -186,14 +190,12 @@ pub(super) fn audit_fail_on_warnings(
     config: &fallow_config::AuditConfig,
     args: &AuditDispatchArgs,
 ) -> audit::FailOnWarnings {
-    if args.no_fail_on_warnings {
-        audit::FailOnWarnings::Off
-    } else if args.fail_on_warnings {
-        audit::FailOnWarnings::Flag
-    } else if config.fail_on_warnings == Some(true) {
-        audit::FailOnWarnings::Config
-    } else {
-        audit::FailOnWarnings::Off
+    match args.fail_on_warnings {
+        super::FlagOverride::Enable => audit::FailOnWarnings::Flag,
+        super::FlagOverride::Inherit if config.fail_on_warnings == Some(true) => {
+            audit::FailOnWarnings::Config
+        }
+        _ => audit::FailOnWarnings::Off,
     }
 }
 
@@ -206,7 +208,11 @@ pub(super) fn audit_fail_on_weakening(
     config: &fallow_config::AuditConfig,
     args: &AuditDispatchArgs,
 ) -> audit::WeakeningGate {
-    if args.no_fail_on_weakening || audit_renders_brief(args) {
+    if args
+        .flags
+        .contains(AuditDispatchArgsFlags::NO_FAIL_ON_WEAKENING)
+        || audit_renders_brief(args)
+    {
         audit::WeakeningGate::default()
     } else if let Some(values) = &args.fail_on_weakening {
         audit::WeakeningGate::new(
@@ -237,7 +243,12 @@ pub(super) fn audit_gate_test_files(
 
 /// The audit renders the review brief: `--brief` or a walkthrough flag.
 pub(super) const fn audit_renders_brief(args: &AuditDispatchArgs) -> bool {
-    args.brief || args.walkthrough_guide || args.walkthrough || args.walkthrough_file.is_some()
+    args.flags.contains(AuditDispatchArgsFlags::BRIEF)
+        || args
+            .flags
+            .contains(AuditDispatchArgsFlags::WALKTHROUGH_GUIDE)
+        || args.flags.contains(AuditDispatchArgsFlags::WALKTHROUGH)
+        || args.walkthrough_file.is_some()
 }
 
 /// Deep CSS analysis runs only when styling analytics run.
@@ -246,8 +257,11 @@ pub(super) fn audit_css_deep_enabled(
     args: &AuditDispatchArgs,
 ) -> bool {
     audit_css_enabled(config, args)
-        && !args.no_css_deep
-        && (args.css_deep || config.css_deep.unwrap_or(true))
+        && match args.css_deep {
+            super::FlagOverride::Enable => true,
+            super::FlagOverride::Disable => false,
+            super::FlagOverride::Inherit => config.css_deep.unwrap_or(true),
+        }
 }
 
 /// Name the flags that the review brief ignores, and `--mutation-report`,
@@ -279,7 +293,7 @@ pub(super) fn note_inert_health_flags(
     args: &AuditDispatchArgs,
     analyses: audit::AuditAnalysisSelection,
 ) {
-    if analyses.health {
+    if analyses.flags.contains(Selection::HEALTH) {
         return;
     }
     let inert: Vec<&str> = [

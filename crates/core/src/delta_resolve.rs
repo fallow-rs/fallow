@@ -188,7 +188,7 @@ fn build_resolve_input<'a>(
         files: input.files,
         workspaces: input.workspaces,
         discovered_symlinks: input.discovered_symlinks,
-        record_cache_probes: !input.config.no_cache,
+        record_cache_probes: !input.config.no_cache(),
         ..graph_cache_key::plugin_resolve_input(
             input.plugin_result,
             &input.config.root,

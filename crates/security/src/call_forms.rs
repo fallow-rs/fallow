@@ -2,6 +2,24 @@
 
 use fallow_types::extract::SinkShape;
 
+fallow_types::flag_set! {
+    /// Flags for `Matcher`.
+    pub struct MatcherFlags {
+        /// Whether a call of a member of `this` itself (`this.m(x)`) matches the row.
+        THIS_RECEIVER,
+        /// Whether this matcher only fires when the sink argument traces to a
+        /// configured untrusted source binding.
+        REQUIRES_SOURCE,
+        /// Whether this matcher fires only when the sink argument traces to an
+        /// untrusted source, or the sink module or every direct importer reads
+        /// untrusted input.
+        REQUIRES_MODULE_SOURCE,
+        /// Whether a deployment-secret source can back this row without naming
+        /// its kind in `requires_source_kinds`.
+        SECRET_SOURCES,
+    }
+}
+
 use crate::{LiteralPredicate, Matcher, ObjectPropertyPredicate, RawMatcher};
 
 /// The call forms that a call row accepts.
@@ -94,7 +112,10 @@ impl Matcher {
     /// member assignment (`this.innerHTML = x`) match as any other path.
     #[must_use]
     pub fn admits_callee(&self, shape: SinkShape, callee_path: &str) -> bool {
-        if is_call_shape(shape) && is_this_member_path(callee_path) && !self.this_receiver {
+        if is_call_shape(shape)
+            && is_this_member_path(callee_path)
+            && !self.flags.contains(MatcherFlags::THIS_RECEIVER)
+        {
             return false;
         }
         self.first_matching_pattern(callee_path).is_some()
@@ -206,7 +227,7 @@ pub fn check_matcher(matcher: Matcher) -> Result<Matcher, String> {
             matcher.id
         ));
     }
-    if matcher.this_receiver
+    if matcher.flags.contains(MatcherFlags::THIS_RECEIVER)
         && (!is_call_shape(matcher.sink_shape)
             || !matcher
                 .callee_patterns
@@ -375,7 +396,7 @@ evidence_template = "x"
         let names: std::collections::BTreeSet<&str> = catalogue()
             .matchers()
             .iter()
-            .filter(|m| m.this_receiver)
+            .filter(|m| m.flags.contains(crate::MatcherFlags::THIS_RECEIVER))
             .flat_map(|m| m.callee_patterns.iter())
             .filter_map(|pattern| pattern.raw().strip_prefix("*."))
             .filter(|member| !member.contains('.'))

@@ -426,7 +426,7 @@ fn include_dupes_reuses_dead_code_discovery_artifacts() {
     let output = read_source_without_line_comments("crates/cli/src/check/output.rs")
         .expect("read check output module");
     assert!(
-        check.contains("opts.include_dupes")
+        check.contains("opts.flags.contains(CheckFlags::INCLUDE_DUPES)")
             && check.contains("cli_production::open_session(opts.run")
             && check.contains("DeadCodeRetention::Files")
             && check.contains("programmatic::run_dead_code(")

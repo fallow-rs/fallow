@@ -1,5 +1,6 @@
 //! Optional extraction must remain distinct in every session reuse path.
 use super::*;
+use fallow_config::ResolvedConfigFlags;
 use fallow_types::extract::SemanticFact;
 
 #[test]
@@ -11,7 +12,9 @@ fn shared_state_warm_store_and_disk_disabled_sessions_keep_modes_distinct() {
     ));
     let session = |requested, no_cache| {
         AnalysisSession::load_default_with_config(project.path(), |config| {
-            config.no_cache = no_cache;
+            config.runtime = config
+                .runtime
+                .with_value(ResolvedConfigFlags::NO_CACHE, no_cache);
             if requested {
                 config.request_shared_state();
             }
@@ -79,7 +82,9 @@ fn shared_state_embedded_completeness_survives_reuse_and_repairs() {
             ] {
                 let session = AnalysisSession::load_default_with_config(root, |config| {
                     config.request_shared_state();
-                    config.no_cache = no_cache;
+                    config.runtime = config
+                        .runtime
+                        .with_value(ResolvedConfigFlags::NO_CACHE, no_cache);
                 })
                 .with_warm_parse(warm.then(|| Arc::clone(&store)));
                 for _ in 0..2 {
@@ -185,7 +190,9 @@ fn shared_state_property_bound_preserves_truncation_through_caches() {
             ] {
                 let session = AnalysisSession::load_default_with_config(root, |config| {
                     config.request_shared_state();
-                    config.no_cache = no_cache;
+                    config.runtime = config
+                        .runtime
+                        .with_value(ResolvedConfigFlags::NO_CACHE, no_cache);
                 })
                 .with_warm_parse(warm.then(|| Arc::clone(&store)));
                 let inventory = session

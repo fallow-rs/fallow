@@ -37,7 +37,7 @@ pub fn test_file_patterns() -> impl Iterator<Item = &'static str> {
 /// Compile the production-mode exclude glob set, or `None` outside production
 /// mode. The set holds the built-in patterns plus the `production.ignore` globs.
 pub(super) fn build_production_excludes(config: &ResolvedConfig) -> Option<globset::GlobSet> {
-    if !config.production {
+    if !config.production() {
         return None;
     }
     production_exclude_globs(config)

@@ -21,6 +21,7 @@
 )]
 
 use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::ComplexityFlags;
 use fallow_engine::programmatic::{ComplexityOptions, run_health};
 
 /// A project whose coverage file makes health record `coverage-auto-detected`,
@@ -52,12 +53,14 @@ fn health_kinds(root: &std::path::Path) -> Vec<String> {
             no_cache: true,
             ..AnalysisOptions::default()
         },
-        complexity: true,
-        score: true,
-        // Asked for so the fixture also carries a health-stage entry that keeps
-        // applying (no git repository at the root), which is the half of the
-        // filter that must not drop anything.
-        hotspots: true,
+        flags: fallow_types::flag_set!(ComplexityFlags {
+            COMPLEXITY: true,
+            SCORE: true,
+            // Asked for so the fixture also carries a health-stage entry that keeps
+            // applying (no git repository at the root), which is the half of the
+            // filter that must not drop anything.
+            HOTSPOTS: true,
+        }),
         ..ComplexityOptions::default()
     })
     .expect("health runs");

@@ -1,3 +1,4 @@
+use fallow_engine::programmatic::ComplexityFlags;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -392,27 +393,27 @@ pub(super) fn health_options_from_params(
         max_file_lines: params.max_file_lines,
         top: params.top,
         sort: complexity_sort_from_param(params.sort.as_deref())?,
-        complexity_breakdown: params.complexity_breakdown.unwrap_or(false),
-        complexity: params.complexity.unwrap_or(false),
-        file_scores: params.file_scores.unwrap_or(false),
-        coverage_gaps: params.coverage_gaps.unwrap_or(false),
-        config_activates_coverage_gaps: false,
-        hotspots: params.hotspots.unwrap_or(false),
-        ownership: params.ownership.unwrap_or(false),
+        flags: fallow_types::flag_set!(ComplexityFlags {
+            COMPLEXITY_BREAKDOWN: params.complexity_breakdown.unwrap_or(false),
+            COMPLEXITY: params.complexity.unwrap_or(false),
+            FILE_SCORES: params.file_scores.unwrap_or(false),
+            COVERAGE_GAPS: params.coverage_gaps.unwrap_or(false),
+            HOTSPOTS: params.hotspots.unwrap_or(false),
+            OWNERSHIP: params.ownership.unwrap_or(false),
+            TARGETS: params.targets.unwrap_or(false),
+            CSS: params.css.unwrap_or(false),
+            // Same as `fallow health --css`: the project-wide stylesheet pass runs.
+            CSS_DEEP: params.css.unwrap_or(false),
+            SCORE: params.score.unwrap_or(false),
+        }),
         ownership_emails: params
             .ownership_email_mode
             .map(ownership_email_mode_from_param),
-        targets: params.targets.unwrap_or(false),
-        css: params.css.unwrap_or(false),
-        // Same as `fallow health --css`: the project-wide stylesheet pass runs.
-        css_deep: params.css.unwrap_or(false),
         effort: target_effort_from_param(params.effort.as_deref())?,
-        score: params.score.unwrap_or(false),
         since: non_empty_string(params.since.as_deref()),
         min_commits: params.min_commits,
         coverage: non_empty_path(params.coverage.as_deref()),
         coverage_root: non_empty_path(params.coverage_root.as_deref()),
-        coverage_relocated: false,
     })
 }
 
@@ -453,6 +454,7 @@ fn target_effort_from_param(value: Option<&str>) -> Result<Option<TargetEffort>,
 
 #[cfg(test)]
 mod tests {
+    use fallow_engine::programmatic::ComplexityFlags;
     use std::path::PathBuf;
 
     use rmcp::model::ContentBlock;
@@ -527,23 +529,27 @@ mod tests {
         assert_eq!(options.max_crap, Some(24.5));
         assert_eq!(options.top, Some(5));
         assert!(matches!(options.sort, ComplexitySort::Severity));
-        assert!(options.complexity_breakdown);
-        assert!(options.complexity);
-        assert!(options.css);
         assert!(
-            options.css_deep,
+            options
+                .flags
+                .contains(ComplexityFlags::COMPLEXITY_BREAKDOWN)
+        );
+        assert!(options.flags.contains(ComplexityFlags::COMPLEXITY));
+        assert!(options.flags.contains(ComplexityFlags::CSS));
+        assert!(
+            options.flags.contains(ComplexityFlags::CSS_DEEP),
             "css runs the stylesheet pass of `health --css`"
         );
-        assert!(options.file_scores);
-        assert!(options.hotspots);
-        assert!(options.ownership);
+        assert!(options.flags.contains(ComplexityFlags::FILE_SCORES));
+        assert!(options.flags.contains(ComplexityFlags::HOTSPOTS));
+        assert!(options.flags.contains(ComplexityFlags::OWNERSHIP));
         assert!(matches!(
             options.ownership_emails,
             Some(OwnershipEmailMode::Anonymized)
         ));
-        assert!(options.targets);
-        assert!(options.coverage_gaps);
-        assert!(options.score);
+        assert!(options.flags.contains(ComplexityFlags::TARGETS));
+        assert!(options.flags.contains(ComplexityFlags::COVERAGE_GAPS));
+        assert!(options.flags.contains(ComplexityFlags::SCORE));
         assert_eq!(options.since.as_deref(), Some("90d"));
         assert_eq!(options.min_commits, Some(2));
         assert_eq!(
@@ -559,8 +565,8 @@ mod tests {
         let options =
             health_options_from_params(&HealthParams::default(), None, EnvSnapshot::capture())
                 .expect("options");
-        assert!(!options.css);
-        assert!(!options.css_deep);
+        assert!(!options.flags.contains(ComplexityFlags::CSS));
+        assert!(!options.flags.contains(ComplexityFlags::CSS_DEEP));
     }
 
     #[test]

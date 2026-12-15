@@ -236,8 +236,8 @@ similar_names = "allow"
 wildcard_imports = "allow"
 doc_markdown = "allow"                  # False positives on technical terms
 too_long_first_doc_paragraph = "allow"  # Too strict for module-level docs
-struct_excessive_bools = "allow"        # CLI filter structs need many bools
-fn_params_excessive_bools = "allow"     # Same reason
+struct_excessive_bools = "deny"
+fn_params_excessive_bools = "deny"
 
 # Allow nursery lints that are too noisy or have false positives
 option_if_let_else = "allow"            # Too many false positives in match-heavy code
@@ -349,6 +349,49 @@ rule = "extensions-do-not-depend-on-hosts"
 message = "Extensions must use shared crates. Move host-independent code into fallow-engine, fallow-output or fallow-process."
 from = ["fallow-coverage-runner", "fallow-connect", "fallow-viz", "fallow-mutation-runner"]
 deny = ["fallow-cli", "fallow-lsp", "fallow-mcp", "fallow-node", "fallow-similar", "fallow-type-aware"]
+
+# Each exemption covers a clap struct or the fields of a public format.
+# To add an exemption, update the exact count for its file.
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "counted-excessive-bool-exemptions"
+paths = ["crates"]
+deny = ["clippy::struct_excessive_bools", "clippy::fn_params_excessive_bools"]
+message = "{path} exempts a struct from the bool limit. Use fallow_types::flag_set!, or add the file here with a reason when the struct is a clap struct or a public format"
+allow = [
+    { path = "crates/cli/src/cli_args.rs", max = 1 },
+    { path = "crates/cli/src/cli_args_analysis.rs", max = 4 },
+    { path = "crates/cli/src/cli_args_metrics.rs", max = 2 },
+    { path = "crates/cli/src/cli_args_root.rs", max = 1 },
+    { path = "crates/cli/src/config_args.rs", max = 1 },
+    { path = "crates/cli/src/mutation_options.rs", max = 1 },
+    { path = "crates/config/src/config/duplicates_config.rs", max = 2 },
+    { path = "crates/config/src/config/mod.rs", max = 1 },
+    { path = "crates/connect/src/telemetry.rs", max = 1 },
+    { path = "crates/coverage-runner/src/cli_args_coverage.rs", max = 2 },
+    { path = "crates/coverage-runner/src/coverage/setup_cli.rs", max = 1 },
+    { path = "crates/engine/src/programmatic/mod.rs", max = 1 },
+    { path = "crates/engine/src/programmatic/mutation.rs", max = 1 },
+    { path = "crates/engine/src/programmatic/run_parity_tests.rs", max = 1 },
+    { path = "crates/extract/src/cache/types.rs", max = 2 },
+    { path = "crates/graph/src/cache/mod.rs", max = 1 },
+    { path = "crates/mutation-runner/src/mutation/protocol.rs", max = 1 },
+    { path = "crates/output/src/audit_cleared_complexity.rs", max = 1 },
+    { path = "crates/output/src/audit_output.rs", max = 1 },
+    { path = "crates/output/src/baseline_staleness.rs", max = 1 },
+    { path = "crates/output/src/host/mod.rs", max = 1 },
+    { path = "crates/output/src/impact.rs", max = 1 },
+    { path = "crates/output/src/mutation.rs", max = 1 },
+    { path = "crates/security/src/lib.rs", max = 1 },
+    { path = "crates/type-aware/src/type_aware/client/call_evidence.rs", max = 1 },
+    { path = "crates/types/src/audit_cache.rs", max = 1 },
+    { path = "crates/types/src/extract.rs", max = 1 },
+    { path = "crates/types/src/extract_component_contracts.rs", max = 1 },
+    { path = "crates/types/src/extract_components.rs", max = 1 },
+    { path = "crates/types/src/extract_function_contracts.rs", max = 1 },
+    { path = "crates/types/src/extract_function_metrics.rs", max = 1 },
+    { path = "crates/types/src/extract_security.rs", max = 1 },
+    { path = "crates/types/src/extract_sparse.rs", max = 1 },
+]
 
 [[workspace.metadata.fallow.boundaries.sources]]
 rule = "network-code-owned-by-connect"

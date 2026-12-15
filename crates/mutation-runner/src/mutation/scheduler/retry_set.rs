@@ -2,6 +2,7 @@
 //! order, the whole-file widening, and the retry set of a survivor with its
 //! weight for the time reserve.
 
+use crate::mutation::scheduler::AttemptFlags;
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -151,12 +152,18 @@ pub(super) const fn retried_status(first: MutantStatus, retry: MutantStatus) -> 
 /// passed is no disagreement either. The first run had the global state of
 /// the earlier files of its process, and the dry run had none (issue #6280).
 pub(super) fn retry_status(first: MutantStatus, job: &Job, retry: &Attempt) -> MutantStatus {
-    if job.watchdog_retry && retry.no_result && !retry.settled {
+    if job
+        .flags
+        .contains(crate::mutation::scheduler::JobFlags::WATCHDOG_RETRY)
+        && retry.flags.contains(AttemptFlags::NO_RESULT)
+        && !retry.flags.contains(AttemptFlags::SETTLED)
+    {
         return MutantStatus::Pending;
     }
     if first == MutantStatus::Survived
         && retry.status == MutantStatus::Killed
-        && (job.is_new_killer(retry.killed_by.as_ref()) || retry.isolated_after_pass)
+        && (job.is_new_killer(retry.killed_by.as_ref())
+            || retry.flags.contains(AttemptFlags::ISOLATED_AFTER_PASS))
     {
         MutantStatus::Killed
     } else {
@@ -173,9 +180,12 @@ pub(super) fn timeout_confirmation_status(job: &Job, confirm: &Attempt) -> Mutan
     match confirm.status {
         MutantStatus::RuntimeError => MutantStatus::RuntimeError,
         MutantStatus::NoCoverage => MutantStatus::NoCoverage,
-        MutantStatus::Survived if !confirm.synthetic_survivor => MutantStatus::Survived,
+        MutantStatus::Survived if !confirm.flags.contains(AttemptFlags::SYNTHETIC_SURVIVOR) => {
+            MutantStatus::Survived
+        }
         MutantStatus::Killed
-            if job.is_new_killer(confirm.killed_by.as_ref()) || confirm.isolated_after_pass =>
+            if job.is_new_killer(confirm.killed_by.as_ref())
+                || confirm.flags.contains(AttemptFlags::ISOLATED_AFTER_PASS) =>
         {
             MutantStatus::Killed
         }

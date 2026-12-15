@@ -35,7 +35,9 @@ fn members_of_an_enum_that_the_entry_re_exports_are_public() {
 #[test]
 fn include_entry_exports_checks_the_members_of_a_re_exported_enum() {
     let mut config = create_config(fixture_path(FIXTURE));
-    config.include_entry_exports = true;
+    config.runtime = config
+        .runtime
+        .with(fallow_config::ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
     let results = fallow_core::analyze(&config).expect("analysis should succeed");
 
     assert_eq!(

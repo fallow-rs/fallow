@@ -39,3 +39,6 @@ too-many-arguments-threshold = 6
 # SIG Unit Complexity: cognitive complexity >25 = "very high risk".
 # This is the clippy default and matches SIG's CC threshold.
 cognitive-complexity-threshold = 25
+
+max-struct-bools = 3
+max-fn-params-bools = 3

@@ -201,45 +201,42 @@ fn strip_bom(source: &str) -> &str {
     source.strip_prefix(BOM_CHAR).unwrap_or(source)
 }
 
-/// The optional facts that a parse run must give for each module.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ParseNeeds {
-    /// Per-function complexity, for the `health` command.
-    pub complexity: bool,
-    /// The call facts (`ModuleInfo::function_contracts`), for the rules that
-    /// read them.
-    pub call_facts: bool,
-    /// The feature flag facts (`ModuleInfo::flag_uses` and
-    /// `ModuleInfo::flag_registry_facts`), for the feature flag report.
-    pub flags: bool,
-    /// The component contract facts (`ModuleInfo::component_contracts`), for
-    /// the `absent-component-prop` rule.
-    pub component_contracts: bool,
-    /// The security facts (`ModuleInfo::security_sinks` and the related
-    /// fields), for the security rules.
-    pub security: bool,
+fallow_types::flag_set! {
+    /// The optional facts that a parse run must give for each module.
+    pub struct ParseNeeds {
+        /// Per-function complexity, for the `health` command.
+        COMPLEXITY,
+        /// The call facts (`ModuleInfo::function_contracts`), for the rules that
+        /// read them.
+        CALL_FACTS,
+        /// The feature flag facts (`ModuleInfo::flag_uses` and
+        /// `ModuleInfo::flag_registry_facts`), for the feature flag report.
+        FLAGS,
+        /// The component contract facts (`ModuleInfo::component_contracts`), for
+        /// the `absent-component-prop` rule.
+        COMPONENT_CONTRACTS,
+        /// The security facts (`ModuleInfo::security_sinks` and the related
+        /// fields), for the security rules.
+        SECURITY,
+    }
 }
 
 impl ParseNeeds {
     /// Every optional fact. A caller without a resolved config uses this to
     /// get a full module.
-    pub const ALL: Self = Self {
-        complexity: true,
-        call_facts: true,
-        flags: true,
-        component_contracts: true,
-        security: true,
-    };
+    pub const ALL: Self = fallow_types::flag_set!(ParseNeeds {
+        COMPLEXITY: true,
+        CALL_FACTS: true,
+        FLAGS: true,
+        COMPONENT_CONTRACTS: true,
+        SECURITY: true,
+    });
 
     /// Whether a parse that collected the facts of `self` gives every fact
     /// that `needs` asks for.
     #[must_use]
     pub const fn covers(self, needs: Self) -> bool {
-        (self.complexity || !needs.complexity)
-            && (self.call_facts || !needs.call_facts)
-            && (self.flags || !needs.flags)
-            && (self.component_contracts || !needs.component_contracts)
-            && (self.security || !needs.security)
+        self.contains(needs)
     }
 }
 
@@ -295,13 +292,12 @@ pub fn parse_all_files_cancellable(
     parse_all_files_with_mode(
         files,
         cache,
-        ParseNeeds {
-            complexity: need_complexity,
-            call_facts: false,
-            flags: true,
-            component_contracts: true,
-            security: true,
-        },
+        fallow_types::flag_set!(ParseNeeds {
+            COMPLEXITY: need_complexity,
+            FLAGS: true,
+            COMPONENT_CONTRACTS: true,
+            SECURITY: true,
+        }),
         cancellation,
         flag_patterns,
         fallow_types::shared_state::ExtractionMode::Standard,
@@ -416,8 +412,8 @@ pub fn parse_all_files_observed(
                     file_id: module.file_id,
                     path: file.path.clone(),
                     error_count: module.parse_error_count,
-                    panicked: module.parse_panicked,
-                    nesting_limit: module.parse_nesting_too_deep.then_some(MAX_NESTING_DEPTH),
+                    panicked: module.parse_panicked(),
+                    nesting_limit: module.parse_nesting_too_deep().then_some(MAX_NESTING_DEPTH),
                 });
             }
             modules.push(module);
@@ -470,14 +466,11 @@ pub fn parse_source_with_request(
         path,
         source,
         content_hash,
-        request.needs.complexity,
+        request.needs.contains(ParseNeeds::COMPLEXITY),
         &module_parse::ExtractionOptions {
             flag_patterns: request.flag_patterns,
             mode: request.mode,
-            call_facts: request.needs.call_facts,
-            flags: request.needs.flags,
-            component_contracts: request.needs.component_contracts,
-            security: request.needs.security,
+            needs: request.needs,
             observer: request.observer,
         },
     );
@@ -645,16 +638,13 @@ fn parse_single_file_cached(
         &file.path,
         source,
         content_hash,
-        needs.complexity,
+        needs.contains(ParseNeeds::COMPLEXITY),
         &module_parse::ExtractionOptions {
             flag_patterns,
             mode,
             // A cache hit of the same run gives none of the facts that the run
             // does not need, so a parsed module must not give them either.
-            call_facts: needs.call_facts,
-            flags: needs.flags,
-            component_contracts: needs.component_contracts,
-            security: needs.security,
+            needs,
             observer,
         },
     );
@@ -680,10 +670,7 @@ pub fn parse_single_file(file: &DiscoveredFile) -> Option<ModuleInfo> {
         &module_parse::ExtractionOptions {
             flag_patterns: &FlagPatterns::default(),
             mode: fallow_types::shared_state::ExtractionMode::Standard,
-            call_facts: true,
-            flags: true,
-            component_contracts: true,
-            security: true,
+            needs: crate::ParseNeeds::ALL,
             observer: None,
         },
     ))
@@ -703,10 +690,7 @@ pub fn parse_from_content(file_id: FileId, path: &Path, content: &str) -> Module
         &module_parse::ExtractionOptions {
             flag_patterns: &FlagPatterns::default(),
             mode: fallow_types::shared_state::ExtractionMode::Standard,
-            call_facts: true,
-            flags: true,
-            component_contracts: true,
-            security: true,
+            needs: crate::ParseNeeds::ALL,
             observer: None,
         },
     )

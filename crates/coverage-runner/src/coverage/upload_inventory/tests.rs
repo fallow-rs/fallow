@@ -1,5 +1,6 @@
 use super::*;
 use crate::coverage::upload_common::format_upload_error_message;
+use crate::coverage::upload_inventory::UploadInventoryArgsFlags;
 use crate::exit_codes::COVERAGE_UPLOAD_VALIDATION_EXIT_CODE as EXIT_VALIDATION;
 use fallow_connect::http::parse_error_envelope;
 use std::collections::BTreeSet;
@@ -564,8 +565,8 @@ fn dry_run_args() -> UploadInventoryArgs {
         project_id: Some("acme/web".to_owned()),
         git_sha: Some("abcdef1".to_owned()),
         api_endpoint: Some("http://localhost:3000".to_owned()),
-        allow_dirty: true,
-        dry_run: true,
+        flags: UploadInventoryArgsFlags::ALLOW_DIRTY.with(UploadInventoryArgsFlags::DRY_RUN),
+
         ..UploadInventoryArgs::default()
     }
 }

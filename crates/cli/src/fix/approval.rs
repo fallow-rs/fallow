@@ -1,5 +1,6 @@
 //! An approval describes the local planner's output. Only the local plan can write.
 
+use crate::fix::FixFlags;
 use std::fmt::Write as _;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -93,7 +94,7 @@ pub(super) fn build(
         "config": run.run().config(),
         "config_file": run.run().config_file().value(),
         "fix": config.fix,
-        "no_create_config": opts.no_create_config,
+        "no_create_config": opts.flags.contains(FixFlags::NO_CREATE_CONFIG),
         "scope": opts.scope,
         "package_baselines": config.workspace_changed_since,
         "diff": crate::report::ci::diff_filter::shared_diff_raw().map(|diff| hash(diff.as_bytes())),
@@ -225,7 +226,9 @@ pub(super) fn recheck(
             result.absent.push(id.clone());
         }
     }
-    if !opts.quiet && !matches!(opts.output, fallow_config::OutputFormat::Json) {
+    if !opts.flags.contains(FixFlags::QUIET)
+        && !matches!(opts.output, fallow_config::OutputFormat::Json)
+    {
         eprintln!(
             "Recheck: {} absent, {} hidden, {} still reported.",
             result.absent.len(),
@@ -443,8 +446,10 @@ pub(super) fn configured_run<'a>(
         &mut config,
     )?;
 
-    if opts.show_cascade {
-        config.show_cascade = true;
+    if opts.flags.contains(FixFlags::SHOW_CASCADE) {
+        config.runtime = config
+            .runtime
+            .with(fallow_config::ResolvedConfigFlags::SHOW_CASCADE);
     }
 
     Ok((run, config))

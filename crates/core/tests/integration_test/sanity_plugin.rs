@@ -19,7 +19,10 @@ fn relative(root: &std::path::Path, path: &std::path::Path) -> String {
 fn analyze(fixture: &str, include_entry_exports: bool) -> (Vec<String>, Vec<(String, String)>) {
     let root = fixture_path(fixture);
     let mut config = create_config(root.clone());
-    config.include_entry_exports = include_entry_exports;
+    config.runtime = config.runtime.with_value(
+        fallow_config::ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS,
+        include_entry_exports,
+    );
     let results = fallow_core::analyze(&config).expect("analysis should succeed");
 
     let mut unused_files: Vec<String> = results

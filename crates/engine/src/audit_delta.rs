@@ -7,6 +7,7 @@
 //! from their base text, avoiding base worktree creation and duplicate full-repo
 //! parsing.
 
+use fallow_config::ResolvedConfigFlags;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -85,7 +86,7 @@ impl AuditDeadCodeDeltaState {
         need_complexity: bool,
         head_results: Option<&AnalysisResults>,
     ) -> Option<BaseDeadCodeDeltaOutput> {
-        if self.config.production {
+        if self.config.production() {
             return None;
         }
         let modified_paths: Vec<&Path> = base_sources.keys().map(PathBuf::as_path).collect();
@@ -117,7 +118,9 @@ impl AuditDeadCodeDeltaState {
         );
         if changed_indices.iter().any(|&idx| {
             let module = &base_modules[idx];
-            module.parse_error_count > 0 || module.parse_panicked || module.parse_nesting_too_deep
+            module.parse_error_count > 0
+                || module.parse_panicked()
+                || module.parse_nesting_too_deep()
         }) {
             return None;
         }
@@ -138,7 +141,7 @@ impl AuditDeadCodeDeltaState {
 
         let mut base_config = self.config;
         base_config.analysis_snapshot = fallow_config::AnalysisSnapshot::Base;
-        base_config.no_cache = true;
+        base_config.runtime = base_config.runtime.with(ResolvedConfigFlags::NO_CACHE);
         // Manifest and lockfile detectors only report findings anchored to
         // package.json / pnpm-workspace.yaml, which cannot be in `base_sources`
         // (and are dropped by `scope_dependency_findings`). For uncached audits
@@ -578,13 +581,13 @@ fn parse_modified_base_modules(
 ) -> (Arc<[ModuleInfo]>, Vec<usize>) {
     let flag_patterns = config.flags.patterns();
     let parse_request = fallow_extract::ParseRequest {
-        needs: fallow_extract::ParseNeeds {
-            complexity: need_complexity,
-            call_facts: config.reads_call_facts(),
-            flags: config.reads_feature_flags(),
-            component_contracts: config.reads_component_contracts(),
-            security: config.reads_security_facts(),
-        },
+        needs: fallow_types::flag_set!(fallow_extract::ParseNeeds {
+            COMPLEXITY: need_complexity,
+            CALL_FACTS: config.reads_call_facts(),
+            FLAGS: config.reads_feature_flags(),
+            COMPONENT_CONTRACTS: config.reads_component_contracts(),
+            SECURITY: config.reads_security_facts(),
+        }),
         cancellation: None,
         flag_patterns: &flag_patterns,
         mode: config.extraction_mode,
@@ -754,7 +757,7 @@ fn run_dead_code_pipeline_capturing_delta(
         &graph.graph,
         &mut detector.results,
     );
-    if config.production {
+    if config.production() {
         stopped("the test-side import scan")?;
         crate::test_side_imports::attach_test_importers(&mut detector.results, config)?;
     }

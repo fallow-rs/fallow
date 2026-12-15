@@ -2,6 +2,8 @@
 //! journal of an interrupted run, and the journal writes of a running
 //! schedule.
 
+use crate::mutation::scheduler::AttemptFlags;
+use crate::mutation::scheduler::ScheduleConfigFlags;
 use fallow_output::{MutantStatus, MutantTimeoutCause};
 use rustc_hash::FxHashMap;
 
@@ -140,24 +142,25 @@ fn stored_outcome(
     let mut covering_tests = tests.to_vec();
     covering_tests.sort_unstable();
     MutantOutcome {
-        clock_unconfirmed: false,
+        flags: fallow_types::flag_set!(crate::mutation::scheduler::MutantOutcomeFlags {
+            KILL_MATRIX_COMPLETE: hit.kill_matrix_complete,
+            STATIC_MUTANT: static_mutant,
+            // The cache records whether the stored result was retried. The journal
+            // has no `retried` field yet and stores a survivor only after its retry.
+            RETRIED: match source {
+                StoredSource::Cache => hit.retried,
+                StoredSource::Journal => hit.retried || hit.status == MutantStatus::Survived,
+            },
+            CACHED: source == StoredSource::Cache,
+            RESUMED: source == StoredSource::Journal,
+        }),
         status: hit.status,
         prune_reason: None,
         killing_tests: hit.killing_tests,
-        kill_matrix_complete: hit.kill_matrix_complete,
         killed_by: hit.killed_by,
         covering_tests,
-        static_mutant,
         duration_ms: hit.duration_ms,
-        // The cache records whether the stored result was retried. The journal
-        // has no `retried` field yet and stores a survivor only after its retry.
-        retried: match source {
-            StoredSource::Cache => hit.retried,
-            StoredSource::Journal => hit.retried || hit.status == MutantStatus::Survived,
-        },
         attempts: Vec::new(),
-        cached: source == StoredSource::Cache,
-        resumed: source == StoredSource::Journal,
         timeout_cause: hit
             .timeout_cause
             .filter(|_| hit.status == MutantStatus::Timeout),
@@ -240,7 +243,12 @@ pub(super) fn record_stored(
     let stored = stored_outcome(stored, tests, static_mutant);
     // The result cache stores a resumed result, because the interrupted run
     // never saved its cache.
-    if let (true, Some(key)) = (stored.resumed, key) {
+    if let (true, Some(key)) = (
+        stored
+            .flags
+            .contains(crate::mutation::scheduler::MutantOutcomeFlags::RESUMED),
+        key,
+    ) {
         outcome.cache_keys.insert(mutant.id.clone(), key.clone());
     }
     outcome.results.insert(mutant.id.clone(), stored);
@@ -250,7 +258,9 @@ pub(super) fn record_stored(
 /// Adds a final result of `job` to the journal of `config`. A job without a
 /// key has no journal.
 fn journal_result(config: &ScheduleConfig, job: &Job, result: &CachedResult) {
-    if (config.kill_matrix || !config.targets.is_empty()) && !result.kill_matrix_complete {
+    if (config.flags.contains(ScheduleConfigFlags::KILL_MATRIX) || !config.targets.is_empty())
+        && !result.kill_matrix_complete
+    {
         return;
     }
     if let (Some(journal), Some(key)) = (&config.journal, &job.cache_key) {
@@ -265,7 +275,11 @@ pub(super) fn journal_first_run(config: &ScheduleConfig, job: &Job, attempt: &At
     let final_status = matches!(
         attempt.status,
         MutantStatus::Killed | MutantStatus::Survived | MutantStatus::NotKilledByTarget
-    ) && retry_of(config.target_full, job, attempt) == Retry::None;
+    ) && retry_of(
+        config.flags.contains(ScheduleConfigFlags::TARGET_FULL),
+        job,
+        attempt,
+    ) == Retry::None;
     if !final_status || !attempt.can_store(job) {
         return;
     }
@@ -275,7 +289,7 @@ pub(super) fn journal_first_run(config: &ScheduleConfig, job: &Job, attempt: &At
         &CachedResult {
             status: attempt.status,
             killing_tests: attempt.killing_tests.clone(),
-            kill_matrix_complete: attempt.kill_matrix_complete,
+            kill_matrix_complete: attempt.flags.contains(AttemptFlags::KILL_MATRIX_COMPLETE),
             killed_by: attempt.killed_by.clone(),
             duration_ms: attempt.duration_ms,
             retried: false,
@@ -334,7 +348,7 @@ pub(super) fn journal_retry(
                     status: MutantStatus::Killed,
                     killing_tests: retry.killing_tests.clone(),
                     kill_matrix_complete: first_run.kill_matrix_complete
-                        && retry.kill_matrix_complete,
+                        && retry.flags.contains(AttemptFlags::KILL_MATRIX_COMPLETE),
                     killed_by: retry.killed_by.clone(),
                     duration_ms: retry.duration_ms,
                     retried: true,
@@ -344,14 +358,15 @@ pub(super) fn journal_retry(
         }
         return;
     }
-    if first == MutantStatus::Timeout && retry.error_kill_unconfirmed {
+    if first == MutantStatus::Timeout && retry.flags.contains(AttemptFlags::ERROR_KILL_UNCONFIRMED)
+    {
         return;
     }
     let result = match retry_status(first, job, retry) {
         MutantStatus::Killed => CachedResult {
             status: MutantStatus::Killed,
             killing_tests: retry.killing_tests.clone(),
-            kill_matrix_complete: retry.kill_matrix_complete,
+            kill_matrix_complete: retry.flags.contains(AttemptFlags::KILL_MATRIX_COMPLETE),
             killed_by: retry.killed_by.clone(),
             duration_ms: retry.duration_ms,
             retried: true,
@@ -360,7 +375,7 @@ pub(super) fn journal_retry(
         MutantStatus::Survived if retry.dropped_tests.is_empty() => CachedResult {
             status: MutantStatus::Survived,
             killing_tests: Vec::new(),
-            kill_matrix_complete: retry.kill_matrix_complete,
+            kill_matrix_complete: retry.flags.contains(AttemptFlags::KILL_MATRIX_COMPLETE),
             killed_by: None,
             duration_ms: first_ms,
             retried: true,
@@ -390,7 +405,7 @@ pub(super) fn journal_timeout_confirmation(
             MutantStatus::Killed => CachedResult {
                 status: MutantStatus::Killed,
                 killing_tests: confirm.killing_tests.clone(),
-                kill_matrix_complete: confirm.kill_matrix_complete,
+                kill_matrix_complete: confirm.flags.contains(AttemptFlags::KILL_MATRIX_COMPLETE),
                 killed_by: confirm.killed_by.clone(),
                 duration_ms: confirm.duration_ms,
                 retried: true,
@@ -399,7 +414,7 @@ pub(super) fn journal_timeout_confirmation(
             MutantStatus::Survived if confirm.dropped_tests.is_empty() => CachedResult {
                 status: MutantStatus::Survived,
                 killing_tests: Vec::new(),
-                kill_matrix_complete: confirm.kill_matrix_complete,
+                kill_matrix_complete: confirm.flags.contains(AttemptFlags::KILL_MATRIX_COMPLETE),
                 killed_by: None,
                 duration_ms: entry.retry_duration.or(confirm.duration_ms),
                 retried: true,
@@ -420,7 +435,8 @@ pub(super) fn journal_timeout_confirmation(
             CachedResult {
                 status: MutantStatus::Killed,
                 killing_tests: confirm.killing_tests.clone(),
-                kill_matrix_complete: *kill_matrix_complete && confirm.kill_matrix_complete,
+                kill_matrix_complete: *kill_matrix_complete
+                    && confirm.flags.contains(AttemptFlags::KILL_MATRIX_COMPLETE),
                 killed_by: confirm.killed_by.clone(),
                 duration_ms: confirm.duration_ms,
                 retried: true,

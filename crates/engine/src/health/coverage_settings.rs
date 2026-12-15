@@ -5,6 +5,7 @@
     reason = "human stderr note for auto-detected coverage is part of the CLI health contract"
 )]
 
+use crate::health::HealthExecutionFlags;
 use std::path::Path;
 
 use fallow_config::{ResolvedConfig, Severity};
@@ -57,9 +58,15 @@ pub(super) fn prepare_health_coverage_settings(
     file_paths: &rustc_hash::FxHashMap<crate::discover::FileId, &std::path::PathBuf>,
 ) -> Result<HealthCoverageSettings, HealthError> {
     let config_coverage_enabled = config.rules.coverage_gaps != Severity::Off;
-    let report_coverage_gaps =
-        opts.coverage_gaps || (opts.config_activates_coverage_gaps && config_coverage_enabled);
-    let enforce_coverage_gaps = opts.enforce_coverage_gap_gate && can_gate_coverage_gaps(config);
+    let report_coverage_gaps = opts.flags.contains(HealthExecutionFlags::COVERAGE_GAPS)
+        || (opts
+            .flags
+            .contains(HealthExecutionFlags::CONFIG_ACTIVATES_COVERAGE_GAPS)
+            && config_coverage_enabled);
+    let enforce_coverage_gaps = opts
+        .flags
+        .contains(HealthExecutionFlags::ENFORCE_COVERAGE_GAP_GATE)
+        && can_gate_coverage_gaps(config);
     let istanbul_coverage = load_health_coverage(opts, config, file_paths)?;
 
     Ok(HealthCoverageSettings {
@@ -119,7 +126,7 @@ fn load_health_coverage(
     // static estimates (issue #3564).
     match loaded {
         Ok(coverage) => {
-            if !opts.quiet {
+            if !opts.flags.contains(HealthExecutionFlags::QUIET) {
                 eprintln!(
                     "note: using auto-detected coverage at {}; pass --coverage explicitly for deterministic CI scores",
                     auto_path.display()
@@ -133,7 +140,7 @@ fn load_health_coverage(
             Ok(Some(coverage))
         }
         Err(error) => {
-            if !opts.quiet {
+            if !opts.flags.contains(HealthExecutionFlags::QUIET) {
                 eprintln!(
                     "note: ignored auto-detected coverage: {error}; CRAP scores use static estimates"
                 );

@@ -1,3 +1,4 @@
+use crate::resolved_run::SessionAdjustmentsFlags;
 use std::path::Path;
 use std::time::Instant;
 
@@ -93,7 +94,7 @@ fn run_feature_flags_inner(
             in_scope: &|path| scope.contains(path, session.root()),
             whole_project: scope.is_whole_project(),
             age_mode: retirement.flag_age,
-            cache_dir: (!resolved.no_cache).then_some(session.config().cache_dir.as_path()),
+            cache_dir: (!resolved.no_cache()).then_some(session.config().cache_dir.as_path()),
             progress: None,
             vendor_export: vendor_export.as_ref(),
             vendor_key_prefix: session.config().flags.vendor_key_prefix.as_deref(),
@@ -149,7 +150,7 @@ fn load_feature_flags_session(
     let run = resolve_programmatic_run(analysis, &ProgrammaticEntry::FeatureFlags)?;
     let runnable = run::runnable(&run, PlannedAnalysis::DeadCode)?;
     let session = runnable.open_session_adjusted(run::SessionAdjustments {
-        feature_flags_requested: true,
+        flags: SessionAdjustmentsFlags::FEATURE_FLAGS_REQUESTED,
         ..Default::default()
     });
     Ok(super::dead_code::attach_cancellation(session, resolved))
@@ -256,7 +257,7 @@ mod tests {
 
         let session = load_feature_flags_session(&resolved, &analysis).expect("session loads");
 
-        assert!(session.config().production);
+        assert!(session.config().production());
         assert_eq!(
             session.config().rules.unused_dev_dependencies,
             fallow_config::Severity::Off,

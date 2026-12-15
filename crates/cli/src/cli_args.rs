@@ -461,6 +461,10 @@ pub struct FixArgs {
 
 #[derive(clap::Args)]
 #[group(skip)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "clap needs one field per command line flag"
+)]
 pub struct InitArgs {
     /// Generate `fallow.toml` instead of JSONC.
     #[arg(long)]

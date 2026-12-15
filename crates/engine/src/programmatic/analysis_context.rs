@@ -18,6 +18,22 @@ use fallow_output::ProgrammaticError;
 
 type ProgrammaticResult<T> = Result<T, ProgrammaticError>;
 
+fallow_types::flag_set! {
+    /// Flags for [`ProgrammaticAnalysisContext`].
+    pub(crate) struct ProgrammaticAnalysisContextFlags {
+        /// Permit remote configuration files.
+        ALLOW_REMOTE_EXTENDS,
+        /// Bypass the disk cache.
+        NO_CACHE,
+        /// The caller turned `workspaces.changedSince` off for this call.
+        NO_PACKAGE_BASELINES,
+        /// The caller turned the `baselines` config section off for this call.
+        NO_BASELINE,
+        /// Include explanations in the report.
+        EXPLAIN,
+    }
+}
+
 /// Resolved common programmatic analysis context.
 ///
 /// This owns validation, root/config/diff resolution, production overrides,
@@ -31,8 +47,8 @@ type ProgrammaticResult<T> = Result<T, ProgrammaticError>;
 pub struct ProgrammaticAnalysisContext {
     pub(crate) root: PathBuf,
     pub(crate) config_path: Option<PathBuf>,
-    pub(crate) allow_remote_extends: bool,
-    pub(crate) no_cache: bool,
+    /// Cache, baseline and analysis settings from the caller.
+    pub(crate) flags: ProgrammaticAnalysisContextFlags,
     pub(crate) threads: usize,
     pub(crate) pool: rayon::ThreadPool,
     pub(crate) diff: Option<DiffIndex>,
@@ -50,10 +66,6 @@ pub struct ProgrammaticAnalysisContext {
     /// Who owns the change scope of the call's analyses. Audit owns it, so
     /// its sections never read `workspaces.changedSince`.
     pub(crate) change_scope_owner: ChangeScopeOwner,
-    /// The caller turned `workspaces.changedSince` off for this call.
-    pub(crate) no_package_baselines: bool,
-    /// The caller turned the `baselines` config section off for this call.
-    pub(crate) no_baseline: bool,
     /// The baseline file of each analysis of the call, recorded once by the
     /// entry point of the run.
     pub(crate) baselines: OnceLock<crate::programmatic::runtime::RunBaselines>,
@@ -66,7 +78,6 @@ pub struct ProgrammaticAnalysisContext {
     pub(crate) changed_since_analyzed: Mutex<Option<FxHashSet<PathBuf>>>,
     pub(crate) workspace: Option<Vec<String>>,
     pub(crate) changed_workspaces: Option<String>,
-    pub(crate) explain: bool,
     pub(crate) cancellation: Option<Arc<AtomicBool>>,
 }
 
@@ -94,8 +105,13 @@ pub fn resolve_programmatic_analysis_context(
     Ok(ProgrammaticAnalysisContext {
         root,
         config_path: options.config_path.clone(),
-        allow_remote_extends: options.allow_remote_extends,
-        no_cache: options.no_cache,
+        flags: fallow_types::flag_set!(ProgrammaticAnalysisContextFlags {
+            ALLOW_REMOTE_EXTENDS: options.allow_remote_extends,
+            NO_CACHE: options.no_cache,
+            NO_PACKAGE_BASELINES: options.no_package_baselines,
+            NO_BASELINE: options.no_baseline,
+            EXPLAIN: options.explain,
+        }),
         threads,
         pool,
         diff,
@@ -107,14 +123,11 @@ pub fn resolve_programmatic_analysis_context(
         changed_since_request,
         changed_since_files,
         change_scope_owner: ChangeScopeOwner::Run,
-        no_package_baselines: options.no_package_baselines,
-        no_baseline: options.no_baseline,
         baselines: OnceLock::new(),
         package_baselines: PackageBaselineCache::new(),
         changed_since_analyzed: Mutex::new(None),
         workspace: options.workspace.clone(),
         changed_workspaces: options.changed_workspaces.clone(),
-        explain: options.explain,
         cancellation: options.cancellation.clone(),
     })
 }
@@ -150,13 +163,15 @@ impl ProgrammaticAnalysisContext {
     /// Whether this call permits remote config inheritance.
     #[must_use]
     pub const fn allow_remote_extends(&self) -> bool {
-        self.allow_remote_extends
+        self.flags
+            .contains(ProgrammaticAnalysisContextFlags::ALLOW_REMOTE_EXTENDS)
     }
 
     /// Whether parser cache use is disabled for this call.
     #[must_use]
     pub const fn no_cache(&self) -> bool {
-        self.no_cache
+        self.flags
+            .contains(ProgrammaticAnalysisContextFlags::NO_CACHE)
     }
 
     /// Effective parser thread count for this call.
@@ -291,7 +306,9 @@ impl ProgrammaticAnalysisContext {
             global_ref: self.changed_since.is_some() || self.changed_since_request.get().is_some(),
             files,
             cache: Some(&self.package_baselines),
-            no_package_baselines: self.no_package_baselines,
+            no_package_baselines: self
+                .flags
+                .contains(ProgrammaticAnalysisContextFlags::NO_PACKAGE_BASELINES),
         };
         ChangeScope::resolve(request, config, workspaces).map_err(|err| {
             ProgrammaticError::new(format!("workspace baseline error: {err}"), 2)
@@ -315,7 +332,8 @@ impl ProgrammaticAnalysisContext {
     /// Whether API JSON should include explanatory metadata.
     #[must_use]
     pub const fn explain_enabled(&self) -> bool {
-        self.explain
+        self.flags
+            .contains(ProgrammaticAnalysisContextFlags::EXPLAIN)
     }
 
     /// The caller's cancellation token for this analysis, if it supplied one.

@@ -218,7 +218,7 @@ fn discover_entry_points_and_graph_inner(
             fallow_types::trace::TraceProvenance::default()
         }
     };
-    let (mut out, delta_resolve) = if config.no_cache {
+    let (mut out, delta_resolve) = if config.no_cache() {
         let entry_side = || {
             let entry_points = core_backend::discover_dead_code_entry_points(prelude);
             let trace_provenance = provenance(&entry_points);
@@ -328,6 +328,7 @@ pub fn collect_file_hashes(
 
 #[cfg(test)]
 mod tests {
+    use fallow_config::ResolvedConfigFlags;
     use std::cell::RefCell;
 
     use super::discover_entry_points_and_graph;
@@ -354,7 +355,9 @@ mod tests {
             (false, "import resolution and graph construction"),
         ] {
             let mut config = session.config.clone();
-            config.no_cache = no_cache;
+            config.runtime = config
+                .runtime
+                .with_value(ResolvedConfigFlags::NO_CACHE, no_cache);
             let reached = RefCell::new(Vec::new());
             let stopped = |stage: &str| {
                 reached.borrow_mut().push(stage.to_owned());
@@ -431,7 +434,9 @@ mod tests {
 
         for no_cache in [true, false] {
             let mut config = session.config.clone();
-            config.no_cache = no_cache;
+            config.runtime = config
+                .runtime
+                .with_value(ResolvedConfigFlags::NO_CACHE, no_cache);
             let run =
                 discover_entry_points_and_graph(&config, &prelude, &modules, false, &|_| Ok(()))
                     .expect("an uncancelled run builds the graph");
@@ -468,7 +473,9 @@ mod tests {
 
         for no_cache in [true, false] {
             let mut config = session.config.clone();
-            config.no_cache = no_cache;
+            config.runtime = config
+                .runtime
+                .with_value(ResolvedConfigFlags::NO_CACHE, no_cache);
             let without_trace =
                 discover_entry_points_and_graph(&config, &prelude, &modules, false, &|_| Ok(()))
                     .expect("non-trace run succeeds");

@@ -1,4 +1,5 @@
 use super::*;
+use crate::mutation::scheduler::MutantOutcomeFlags;
 use fallow_output::DUPLICATE_TEST_IDS_CODE;
 use targets::Unmatched;
 
@@ -93,12 +94,16 @@ fn targets_run_without_bail_then_the_other_tests_run_with_bail() {
         [first.clone(), first].concat(),
         "only the mutant that a target covers runs, and its unique target kill gets one retry"
     );
-    assert!(outcome.results["m2"].retried);
+    assert!(
+        outcome.results["m2"]
+            .flags
+            .contains(MutantOutcomeFlags::RETRIED)
+    );
     let m2 = &outcome.results["m2"];
     assert_eq!(m2.status, MutantStatus::Killed);
     assert_eq!(m2.killed_by, Some(tid("t2")));
     assert_eq!(m2.killing_tests, [tid("t2")]);
-    assert!(m2.kill_matrix_complete);
+    assert!(m2.flags.contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE));
     assert_eq!(outcome.results["m1"].status, MutantStatus::Pruned);
     assert_eq!(
         outcome.targets,
@@ -118,7 +123,7 @@ fn the_first_other_killer_joins_the_target_killers() {
     assert_eq!(m2.killed_by, Some(tid("t2")));
     assert_eq!(m2.killing_tests, [tid("t1"), tid("t2")]);
     assert!(
-        m2.kill_matrix_complete,
+        m2.flags.contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE),
         "the control run of the other tests passed"
     );
 }
@@ -144,7 +149,7 @@ fn an_other_killer_that_fails_without_the_mutant_leaves_incomplete_evidence() {
     assert_eq!(m2.status, MutantStatus::Killed);
     assert_eq!(m2.killed_by, Some(tid("t2")));
     assert!(
-        !m2.kill_matrix_complete,
+        !m2.flags.contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE),
         "an unconfirmed other killer must not remove the uniqueness of a target kill"
     );
     assert!(
@@ -163,13 +168,15 @@ fn a_target_survivor_gets_its_status_from_the_other_tests_in_the_full_mode() {
         |_, run| Ok(killed_by_each(run, &[tid("t1")])),
     ));
     let mut config = target_config(&[tid("t2")]);
-    config.target_full = true;
+    config.flags = config
+        .flags
+        .with(crate::mutation::scheduler::ScheduleConfigFlags::TARGET_FULL);
     let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &config).expect("schedule");
     let m2 = &outcome.results["m2"];
     assert_eq!(m2.status, MutantStatus::Killed);
     assert_eq!(m2.killed_by, Some(tid("t1")));
     assert_eq!(m2.killing_tests, [tid("t1")]);
-    assert!(m2.kill_matrix_complete);
+    assert!(m2.flags.contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE));
 }
 
 #[test]
@@ -185,7 +192,11 @@ fn a_file_target_selects_each_test_of_the_file_and_needs_no_other_run() {
         "only the unique kill of m1 gets a retry"
     );
     assert_eq!(outcome.results["m2"].killing_tests, [tid("t1"), tid("t2")]);
-    assert!(outcome.results["m2"].kill_matrix_complete);
+    assert!(
+        outcome.results["m2"]
+            .flags
+            .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE)
+    );
     assert_eq!(outcome.targets[0].test_ids, [tid("t1"), tid("t2")]);
 }
 
@@ -247,7 +258,7 @@ fn a_target_timeout_skips_the_other_tests_and_leaves_incomplete_evidence() {
         run_schedule(&spawner, &plan(&["m2"]), &target_config(&[tid("t2")])).expect("schedule");
     let m2 = &outcome.results["m2"];
     assert_eq!(m2.status, MutantStatus::Timeout);
-    assert!(!m2.kill_matrix_complete);
+    assert!(!m2.flags.contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE));
     assert!(
         mutant_runs(&spawner)
             .iter()
@@ -275,7 +286,9 @@ fn a_target_killer_that_fails_without_the_other_tests_leaves_incomplete_evidence
     let outcome =
         run_schedule(&spawner, &plan(&["m2"]), &target_config(&[tid("t2")])).expect("schedule");
     assert!(
-        !outcome.results["m2"].kill_matrix_complete,
+        !outcome.results["m2"]
+            .flags
+            .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE),
         "an unconfirmed target killer must not give complete evidence"
     );
     assert!(

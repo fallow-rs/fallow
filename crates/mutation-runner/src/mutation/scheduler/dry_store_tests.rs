@@ -170,9 +170,14 @@ fn a_repeat_run_with_each_file_stored_sends_no_dry_run() {
 fn a_repeat_dry_run_reads_and_stores_no_dry_run() {
     let store = Arc::new(MemoryStore::default());
     stored_run(&store, &["m9"], 1);
-    let config = ScheduleConfig {
-        repeat_dry_run: true,
-        ..stored_config(&store, 1)
+    let config = {
+        let base = stored_config(&store, 1);
+        ScheduleConfig {
+            flags: base
+                .flags
+                .with(crate::mutation::scheduler::ScheduleConfigFlags::REPEAT_DRY_RUN),
+            ..base
+        }
     };
     let outcome = run_schedule(&shard_spawner(None), &reach_plan(&["m9"]), &config).expect("run");
     assert_eq!(
@@ -554,7 +559,11 @@ fn an_endless_loop_on_durations_of_a_test_run_costs_one_control_run_more() {
 fn a_loop_timeout_on_stored_dry_run_durations_stays_final() {
     let (outcome, spawner) = loop_timeout_run(false, false);
     assert_eq!(outcome.results["m1"].status, MutantStatus::Timeout);
-    assert!(!outcome.results["m1"].retried);
+    assert!(
+        !outcome.results["m1"]
+            .flags
+            .contains(crate::mutation::scheduler::MutantOutcomeFlags::RETRIED)
+    );
     assert_eq!(
         spawner
             .runs()

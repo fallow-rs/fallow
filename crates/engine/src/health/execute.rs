@@ -7,6 +7,7 @@
 //! coverage sidecar, ownership-resolver construction, and error rendering) are
 //! threaded in through the [`HealthSeams`] carrier and the typed result.
 
+use crate::health::core_pipeline::HealthPreparedCoreFlags;
 use std::time::Instant;
 
 use super::{HealthError, HealthExecutionOptions, HealthSeams};
@@ -113,10 +114,7 @@ where
         analysis_data,
         derived_sections,
         vital_data,
-        report_coverage_gaps,
-        enforce_coverage_gaps,
-        has_istanbul_coverage,
-        needs_file_scores,
+        flags,
     } = prepare_health_core_sections(HealthCoreSectionsInput {
         opts,
         config: &config,
@@ -128,6 +126,10 @@ where
         seams,
         source_overrides: delta_mode.as_ref().and_then(HealthDeltaMode::base_sources),
     })?;
+    let report_coverage_gaps = flags.contains(HealthPreparedCoreFlags::REPORT_COVERAGE_GAPS);
+    let enforce_coverage_gaps = flags.contains(HealthPreparedCoreFlags::ENFORCE_COVERAGE_GAPS);
+    let has_istanbul_coverage = flags.contains(HealthPreparedCoreFlags::HAS_ISTANBUL_COVERAGE);
+    let needs_file_scores = flags.contains(HealthPreparedCoreFlags::NEEDS_FILE_SCORES);
 
     let saved_baseline_mode = findings_data.loaded_baseline.as_ref().map_or_else(
         fallow_output::BaselineMode::default,

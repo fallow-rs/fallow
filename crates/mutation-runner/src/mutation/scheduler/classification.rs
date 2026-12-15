@@ -2,6 +2,7 @@
 
 use super::super::protocol::{ErrorOrigin, SwitchVisit, UnhandledError};
 use super::*;
+use crate::mutation::scheduler::AttemptFlags;
 
 #[derive(Debug)]
 pub(super) enum AttemptEvidence {
@@ -163,11 +164,11 @@ pub(super) fn attempt_record(attempt: &Attempt) -> MutantAttempt {
         status: attempt.status,
         duration_ms: attempt.duration_ms,
         killing_tests: attempt.killing_tests.clone(),
-        kill_matrix_complete: attempt.kill_matrix_complete,
+        kill_matrix_complete: attempt.flags.contains(AttemptFlags::KILL_MATRIX_COMPLETE),
         killed_by: attempt.killed_by.clone(),
         failure_kind: attempt.failure_kind,
         detail,
-        watchdog: attempt.no_result,
+        watchdog: attempt.flags.contains(AttemptFlags::NO_RESULT),
     }
 }
 

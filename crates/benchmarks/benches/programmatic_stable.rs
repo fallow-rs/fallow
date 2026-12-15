@@ -8,6 +8,7 @@
     reason = "the external Criterion macro owns the benchmark lifecycle"
 )]
 
+use fallow_engine::programmatic::ComplexityFlags;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1262,14 +1263,16 @@ fn create_viz_project() -> CommandInput {
     }
 }
 
+const HEALTH_SECTIONS: ComplexityFlags = ComplexityFlags::COMPLEXITY
+    .with(ComplexityFlags::FILE_SCORES)
+    .with(ComplexityFlags::HOTSPOTS)
+    .with(ComplexityFlags::TARGETS);
+
 fn create_warm_complexity_health_project() -> CommandInput {
     let input = create_health_project();
     let options = ComplexityOptions {
         analysis: analysis_options(&input.root, false),
-        complexity: true,
-        file_scores: true,
-        hotspots: true,
-        targets: true,
+        flags: HEALTH_SECTIONS,
         ..ComplexityOptions::default()
     };
     let _ = run_health_with_runner(&options, &EngineHealthRunner)
@@ -1334,10 +1337,7 @@ fn stable_health_complex_service_warm_complexity_hit(c: &mut Criterion) {
                 |input| {
                     let options = ComplexityOptions {
                         analysis: analysis_options(&input.root, false),
-                        complexity: true,
-                        file_scores: true,
-                        hotspots: true,
-                        targets: true,
+                        flags: HEALTH_SECTIONS,
                         ..ComplexityOptions::default()
                     };
                     run_health_with_runner(&options, &EngineHealthRunner)

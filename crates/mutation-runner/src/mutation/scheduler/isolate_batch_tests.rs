@@ -96,7 +96,11 @@ fn survivor_then_isolated_kill(
 fn a_retry_kill_in_runs_of_each_file_alone_is_a_kill_after_a_control_of_its_file() {
     let (spawner, result) = survivor_then_isolated_kill(|_, run| Ok(default_control(run)));
     assert_eq!(result.status, MutantStatus::Killed);
-    assert!(result.retried);
+    assert!(
+        result
+            .flags
+            .contains(crate::mutation::scheduler::MutantOutcomeFlags::RETRIED)
+    );
     let controls: Vec<Vec<String>> = spawner
         .controls()
         .into_iter()

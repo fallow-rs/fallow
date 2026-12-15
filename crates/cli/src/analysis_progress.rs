@@ -11,7 +11,7 @@ struct Spinner(ProgressBar);
 
 #[expect(clippy::expect_used, reason = "the spinner template is a constant")]
 pub fn start(config: &ResolvedConfig) -> Option<Box<dyn ProgressReporter>> {
-    if config.quiet
+    if config.quiet()
         || !std::io::stderr().is_terminal()
         || !matches!(
             config.output,

@@ -16,7 +16,7 @@ fn script_files_and_global_blocks_have_global_declarations() {
         "declare module 'virtual:config' { export const value: number; }\nexport {};\n",
     ] {
         assert!(
-            parse_source(source).has_global_declarations,
+            parse_source(source).has_global_declarations(),
             "{source:?} must count as adding global declarations"
         );
     }
@@ -32,7 +32,7 @@ fn plain_module_files_have_no_global_declarations() {
         "export declare function f(): void;\n",
     ] {
         assert!(
-            !parse_source(source).has_global_declarations,
+            !parse_source(source).has_global_declarations(),
             "{source:?} must not count as adding global declarations"
         );
     }
@@ -41,9 +41,9 @@ fn plain_module_files_have_no_global_declarations() {
 #[test]
 fn declaration_files_record_global_declarations() {
     let ambient = parse_at_path("/project/types/env.d.ts", "declare const ENV: string;\n");
-    assert!(ambient.has_global_declarations);
+    assert!(ambient.has_global_declarations());
     let module = parse_at_path("/project/types/api.d.ts", "export interface Api {}\n");
-    assert!(!module.has_global_declarations);
+    assert!(!module.has_global_declarations());
 }
 
 #[test]

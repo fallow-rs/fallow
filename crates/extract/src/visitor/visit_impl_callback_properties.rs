@@ -1,5 +1,6 @@
 //! Callback arguments and deferred property ownership inside the shared value arena.
 
+use crate::visitor::DirectBindingValueFlags;
 use oxc_ast::ast::*;
 use oxc_span::{GetSpan, Span};
 
@@ -69,7 +70,10 @@ impl ModuleInfoExtractor {
             Expression::Identifier(reference) => {
                 let (value, entry) = self.direct_binding_value(reference.name.as_str())?;
                 let value = self.projection_value_view(value);
-                if value.unknown_properties {
+                if value
+                    .flags
+                    .contains(DirectBindingValueFlags::UNKNOWN_PROPERTIES)
+                {
                     return None;
                 }
                 let (mut callback, getter_requirements) =
@@ -77,7 +81,10 @@ impl ModuleInfoExtractor {
                         (callback.clone(), super::super::BindingRequirements::Empty)
                     } else {
                         let getter = self.projection_value_view(*value.properties.get("get")?);
-                        if getter.unknown_properties {
+                        if getter
+                            .flags
+                            .contains(DirectBindingValueFlags::UNKNOWN_PROPERTIES)
+                        {
                             return None;
                         }
                         let mut callback = getter.callback_result.clone()?;
@@ -410,7 +417,10 @@ impl ModuleInfoExtractor {
             return false;
         };
         let value = self.projection_value_view(value);
-        if value.unknown_properties {
+        if value
+            .flags
+            .contains(DirectBindingValueFlags::UNKNOWN_PROPERTIES)
+        {
             return false;
         }
         let Some(mut proof) = value.factory_property.clone() else {

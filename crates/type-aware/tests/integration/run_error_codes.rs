@@ -7,6 +7,8 @@
     reason = "tests use expect to keep fixture setup concise"
 )]
 
+use fallow_engine::programmatic::CombinedFlags;
+use fallow_engine::programmatic::ComplexityFlags;
 use std::path::{Path, PathBuf};
 
 use fallow_engine::programmatic::AnalysisOptions;
@@ -117,9 +119,10 @@ fn input_errors_keep_their_code_and_context() {
 
     let combined = run_combined(&CombinedOptions {
         analysis: analysis(&root),
-        dead_code: false,
-        duplication: false,
-        health: false,
+        flags: CombinedFlags::ALL_DOMAINS
+            .without(CombinedFlags::DEAD_CODE)
+            .without(CombinedFlags::DUPLICATION)
+            .without(CombinedFlags::HEALTH),
         ..CombinedOptions::default()
     })
     .expect_err("combined fails");
@@ -208,7 +211,7 @@ fn a_broken_config_keeps_the_code_of_each_route() {
     // health runner loads the config first and reports its own code.
     let health = run_health(&ComplexityOptions {
         analysis: options,
-        complexity: true,
+        flags: ComplexityFlags::COMPLEXITY,
         ..ComplexityOptions::default()
     })
     .expect_err("health fails");
@@ -231,9 +234,10 @@ fn an_invalid_config_keeps_the_code_of_each_route() {
     let combined = |dead_code: bool, duplication: bool, health: bool| {
         run_combined(&CombinedOptions {
             analysis: options.clone(),
-            dead_code,
-            duplication,
-            health,
+            flags: CombinedFlags::ALL_DOMAINS
+                .with_value(CombinedFlags::DEAD_CODE, dead_code)
+                .with_value(CombinedFlags::DUPLICATION, duplication)
+                .with_value(CombinedFlags::HEALTH, health),
             ..CombinedOptions::default()
         })
         .expect_err("combined fails")
@@ -251,7 +255,7 @@ fn an_invalid_config_keeps_the_code_of_each_route() {
     );
     let health = run_health(&ComplexityOptions {
         analysis: options.clone(),
-        complexity: true,
+        flags: ComplexityFlags::COMPLEXITY,
         ..ComplexityOptions::default()
     })
     .expect_err("health fails");
@@ -263,7 +267,7 @@ fn an_invalid_config_keeps_the_code_of_each_route() {
     write(&root, ".fallow/plugins/escape.json", TRAVERSAL_PLUGIN);
     let combined = run_combined(&CombinedOptions {
         analysis: analysis(&root),
-        dead_code: false,
+        flags: CombinedFlags::ALL_DOMAINS.without(CombinedFlags::DEAD_CODE),
         ..CombinedOptions::default()
     })
     .expect_err("combined fails");

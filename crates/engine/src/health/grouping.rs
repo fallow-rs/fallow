@@ -6,6 +6,7 @@
 //! how `--workspace` already scopes a single subset (`SubsetFilter::Paths`
 //! is the underlying primitive in both cases).
 
+use crate::health::HealthExecutionFlags;
 use std::path::{Path, PathBuf};
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -33,6 +34,16 @@ struct GroupBucket {
     paths: FxHashSet<PathBuf>,
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`HealthGroupingInput`].
+    pub(super) struct HealthGroupingInputFlags {
+        SCORE_REQUESTED,
+        NEEDS_FILE_SCORES,
+        NEEDS_HOTSPOTS,
+        SHOW_VITAL_SIGNS,
+    }
+}
+
 pub(super) struct HealthGroupingInput<'a> {
     pub modules: &'a [ModuleInfo],
     pub file_paths: &'a FxHashMap<FileId, &'a PathBuf>,
@@ -45,11 +56,8 @@ pub(super) struct HealthGroupingInput<'a> {
     pub large_functions: &'a [LargeFunctionEntry],
     /// Refactoring targets before `--top`.
     pub targets: &'a [RefactoringTarget],
-    pub score_requested: bool,
+    pub(super) flags: HealthGroupingInputFlags,
     pub dupes_report: Option<&'a DuplicationReport>,
-    pub needs_file_scores: bool,
-    pub needs_hotspots: bool,
-    pub show_vital_signs: bool,
     pub action_ctx: &'a fallow_output::HealthActionContext,
     /// `--group` selector patterns.
     pub group_filter: Option<&'a [String]>,
@@ -59,30 +67,32 @@ pub(super) struct HealthGroupingInput<'a> {
     pub lists: GroupListSections,
 }
 
-/// The per-file lists that a group carries.
-///
-/// A group omits each list that the project report omits, so a score-only
-/// run does not show group findings under a project section without them.
-/// The counts of a group (severities, hotspots) do not change.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct GroupListSections {
-    pub findings: bool,
-    pub file_scores: bool,
-    pub hotspots: bool,
-    pub large_functions: bool,
-    pub targets: bool,
+fallow_types::flag_set! {
+    /// The per-file lists that a group carries.
+    ///
+    /// A group omits each list that the project report omits, so a score-only
+    /// run does not show group findings under a project section without them.
+    /// The counts of a group (severities, hotspots) do not change.
+    pub(super) struct GroupListSections {
+        FINDINGS,
+        FILE_SCORES,
+        HOTSPOTS,
+        LARGE_FUNCTIONS,
+        TARGETS,
+    }
 }
 
 impl GroupListSections {
     /// The same gates that `assembly.rs` applies to the project lists.
     pub(super) const fn from_options(opts: &super::HealthOptions<'_>) -> Self {
-        Self {
-            findings: opts.complexity,
-            file_scores: !opts.score_only_output && opts.file_scores,
-            hotspots: opts.hotspots,
-            large_functions: !opts.score_only_output,
-            targets: !opts.score_only_output,
-        }
+        fallow_types::flag_set!(GroupListSections {
+            FINDINGS: opts.flags.contains(HealthExecutionFlags::COMPLEXITY),
+            FILE_SCORES: !opts.flags.contains(HealthExecutionFlags::SCORE_ONLY_OUTPUT)
+                && opts.flags.contains(HealthExecutionFlags::FILE_SCORES),
+            HOTSPOTS: opts.flags.contains(HealthExecutionFlags::HOTSPOTS),
+            LARGE_FUNCTIONS: !opts.flags.contains(HealthExecutionFlags::SCORE_ONLY_OUTPUT),
+            TARGETS: !opts.flags.contains(HealthExecutionFlags::SCORE_ONLY_OUTPUT),
+        })
     }
 }
 
@@ -309,7 +319,8 @@ fn build_group(
     let (vital_signs, counts) =
         compute_group_vital_signs(input, &paths, &subset, &group_file_scores, &group_hotspots);
     let health_score = input
-        .score_requested
+        .flags
+        .contains(HealthGroupingInputFlags::SCORE_REQUESTED)
         .then(|| vital_signs::compute_health_score(&vital_signs, total_files));
 
     let (severity_critical_count, severity_high_count, severity_moderate_count) =
@@ -323,7 +334,7 @@ fn build_group(
     }
     let large_functions_omitted =
         super::assembly::truncate_to_top(&mut group_large_functions, input.top)
-            .filter(|_| input.lists.large_functions);
+            .filter(|_| input.lists.contains(GroupListSections::LARGE_FUNCTIONS));
 
     let functions_above_threshold = group_findings.len();
     omit_hidden_lists(
@@ -361,7 +372,10 @@ fn build_group(
         severity_moderate_count,
         hotspot_count,
         coverage_source_consistency,
-        vital_signs: input.show_vital_signs.then_some(vital_signs),
+        vital_signs: input
+            .flags
+            .contains(HealthGroupingInputFlags::SHOW_VITAL_SIGNS)
+            .then_some(vital_signs),
         health_score,
         trend: None,
         trend_status: None,
@@ -391,19 +405,19 @@ struct GroupLists<'a> {
 /// Empty each list that the project report does not show. Runs after the
 /// counts and the vital signs, which read the full lists.
 fn omit_hidden_lists(sections: GroupListSections, lists: &mut GroupLists<'_>) {
-    if !sections.findings {
+    if !sections.contains(GroupListSections::FINDINGS) {
         lists.findings.clear();
     }
-    if !sections.file_scores {
+    if !sections.contains(GroupListSections::FILE_SCORES) {
         lists.file_scores.clear();
     }
-    if !sections.hotspots {
+    if !sections.contains(GroupListSections::HOTSPOTS) {
         lists.hotspots.clear();
     }
-    if !sections.large_functions {
+    if !sections.contains(GroupListSections::LARGE_FUNCTIONS) {
         lists.large_functions.clear();
     }
-    if !sections.targets {
+    if !sections.contains(GroupListSections::TARGETS) {
         lists.targets.clear();
     }
 }
@@ -442,9 +456,13 @@ fn compute_group_vital_signs(
         score_output: input.score_output,
         modules: input.modules,
         file_paths: input.file_paths,
-        needs_file_scores: input.needs_file_scores,
+        needs_file_scores: input
+            .flags
+            .contains(HealthGroupingInputFlags::NEEDS_FILE_SCORES),
         file_scores_slice: group_file_scores,
-        needs_hotspots: input.needs_hotspots,
+        needs_hotspots: input
+            .flags
+            .contains(HealthGroupingInputFlags::NEEDS_HOTSPOTS),
         hotspots: group_hotspots,
         total_files: paths.len(),
         subset,

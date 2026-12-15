@@ -1,3 +1,4 @@
+use crate::mutation::scheduler::MutantOutcomeFlags;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -534,20 +535,16 @@ fn outcome(results: &[(&str, MutantStatus, bool)], keys: &[(&str, &str)]) -> Sch
                 (
                     id.to_owned(),
                     MutantOutcome {
-                        clock_unconfirmed: false,
+                        flags: MutantOutcomeFlags::empty()
+                            .with_value(MutantOutcomeFlags::CACHED, cached),
                         status,
                         prune_reason: None,
                         killing_tests: Vec::new(),
-                        kill_matrix_complete: false,
                         killed_by: (status == MutantStatus::Killed)
                             .then(|| "test/a.test.ts::adds".to_owned()),
                         covering_tests: vec!["test/a.test.ts::adds".to_owned()],
-                        static_mutant: false,
                         duration_ms: Some(7),
-                        retried: false,
                         attempts: Vec::new(),
-                        cached,
-                        resumed: false,
                         timeout_cause: None,
                         failure_kind: None,
                     },
@@ -675,7 +672,7 @@ fn confirmed_timeouts_are_cached_while_unretried_timeouts_stay_uncached() {
         Some(MutantTimeoutCause::LoopCheck);
     let clock_entry = run.results.get_mut("confirmed_clock").unwrap();
     clock_entry.timeout_cause = Some(MutantTimeoutCause::Clock);
-    clock_entry.retried = true;
+    clock_entry.flags = clock_entry.flags.with(MutantOutcomeFlags::RETRIED);
     run.results
         .get_mut("unretried_timeout")
         .unwrap()
@@ -812,7 +809,7 @@ fn matrix_cache_roundtrip_keeps_complete_killers_and_rejects_partial_evidence() 
         "test/a.test.ts::adds".to_owned(),
         "test/a.test.ts::again".to_owned(),
     ];
-    first.kill_matrix_complete = true;
+    first.flags = first.flags.with(MutantOutcomeFlags::KILL_MATRIX_COMPLETE);
     cache.record(&run);
     cache.save().unwrap();
     let next = open(dir.path());

@@ -479,7 +479,9 @@ mod tests {
             .expect("test source file");
 
         let session = AnalysisSession::load_with_config(temp.path(), None, |config| {
-            config.production = true;
+            config.runtime = config
+                .runtime
+                .with(fallow_config::ResolvedConfigFlags::PRODUCTION);
         })
         .expect("session loads");
 

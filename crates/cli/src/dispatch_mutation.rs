@@ -2,6 +2,7 @@
 //! run through the programmatic API, and the host of the command line makes
 //! that run resolve as the CLI.
 
+use crate::similar_code_cli::SimilarCodeCliInputFlags;
 use std::process::ExitCode;
 
 use crate::cli_args::Command;
@@ -140,15 +141,17 @@ fn similar_code_input<'a>(
     similar_code_cli::SimilarCodeCliInput {
         root: dispatch.root,
         config_path: cli.config.as_deref(),
-        allow_remote_extends: cli.allow_remote_extends,
-        no_cache: cli.no_cache,
+        flags: fallow_types::flag_set!(SimilarCodeCliInputFlags {
+            ALLOW_REMOTE_EXTENDS: cli.allow_remote_extends,
+            NO_CACHE: cli.no_cache,
+            EXPLAIN: cli.explain,
+            QUIET: dispatch.quiet,
+        }),
         threads: dispatch.threads,
         changed_since: cli.changed_since.as_deref(),
         diff_file: cli.diff_file.as_deref(),
         workspace: cli.workspace.as_deref(),
         changed_workspaces: cli.changed_workspaces.as_deref(),
-        explain: cli.explain,
-        quiet: dispatch.quiet,
         output: dispatch.output,
         json_style: dispatch.json_style,
         threshold,

@@ -107,26 +107,78 @@ pub struct AuditResult {
     pub critical_entries: Option<fallow_output::CriticalEntriesReport>,
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`AuditOptions`].
+    pub(crate) struct AuditFlags {
+        NO_CACHE,
+        QUIET,
+        ALLOW_REMOTE_EXTENDS,
+        PRODUCTION,
+        EXPLAIN,
+        EXPLAIN_SKIPPED,
+        PERFORMANCE,
+        /// Whether `--fail-on-stale-baseline` was passed.
+        ///
+        /// The gate itself cannot fire here: audit analyzes the files that changed
+        /// against its base ref, so every sub-pass is change-scoped and a
+        /// whole-project baseline would look stale for reasons that are not rot.
+        /// Audit reads the flag only to say so once, in
+        /// `notes::note_stale_baseline_gate_inert`, instead of accepting it silently.
+        FAIL_ON_STALE_BASELINE,
+        /// The file-length check (`health.maxFileLines`) is on in the config.
+        FILE_LINES_CHECK,
+        /// Gate complexity findings in test files (`audit.gateTestFiles`).
+        GATE_TEST_FILES,
+        /// Report unused exports in entry files (forwarded to the dead-code sub-pass).
+        INCLUDE_ENTRY_EXPORTS,
+        /// Keep the export and member findings of unused files (`--show-cascade`).
+        SHOW_CASCADE,
+        /// `--fail-on-parse-error`, forwarded to the dead-code and health
+        /// sub-passes. The audit applies the `parse-error` gate once over both.
+        FAIL_ON_PARSE_ERROR,
+        /// Run styling analytics (CSS + CSS-in-JS) in the health sub-pass so styling
+        /// signals surface in the audit output. Default on; `--no-css` disables.
+        /// Descriptive + verdict-neutral (never affects the audit verdict / exit code).
+        CSS,
+        /// Run the project-wide CSS pass and narrow cross-file findings back to
+        /// changed anchors. Default on for audit; `--no-css-deep` disables.
+        CSS_DEEP,
+        /// Render the deterministic, always-exit-0 review brief (`fallow audit
+        /// --brief` / `fallow audit --brief`) instead of the gating audit report. The
+        /// audit analysis still runs and the verdict is still computed and carried
+        /// informationally; it just never drives the exit code on this path.
+        BRIEF,
+        /// Emit the agent-contract walkthrough GUIDE (digest + schema + graph-
+        /// snapshot pin) instead of the brief body. Implies `brief`. Always exit 0.
+        WALKTHROUGH_GUIDE,
+        /// Render the existing walkthrough guide as a staged human or markdown tour.
+        /// Implies `brief`. Always exit 0.
+        WALKTHROUGH,
+        /// Expand the Cleared panel in the human or markdown walkthrough tour.
+        SHOW_CLEARED,
+        /// Expand the de-prioritized units in the human focus map ("show me what
+        /// you de-prioritized"). The `deprioritized` list is ALWAYS in the JSON
+        /// regardless; this only re-expands the human render (collapse-by-default).
+        /// Only consulted on the brief path.
+        SHOW_DEPRIORITIZED,
+    }
+}
+
 pub struct AuditOptions<'a> {
     pub root: &'a std::path::Path,
     pub config_path: &'a Option<std::path::PathBuf>,
     pub cache_dir: &'a std::path::Path,
     pub output: OutputFormat,
     pub json_style: crate::json_style::JsonStyle,
-    pub no_cache: bool,
+    /// Flags for this request.
+    pub(crate) flags: AuditFlags,
     pub threads: usize,
-    pub quiet: bool,
-    pub allow_remote_extends: bool,
     pub changed_since: Option<&'a str>,
-    pub production: bool,
     pub production_dead_code: Option<bool>,
     pub production_health: Option<bool>,
     pub production_dupes: Option<bool>,
     pub workspace: Option<&'a [String]>,
     pub changed_workspaces: Option<&'a str>,
-    pub explain: bool,
-    pub explain_skipped: bool,
-    pub performance: bool,
     pub group_by: Option<crate::GroupBy>,
     /// Baseline file for dead-code analysis (as produced by `fallow dead-code --save-baseline`).
     pub dead_code_baseline: Option<&'a std::path::Path>,
@@ -136,19 +188,9 @@ pub struct AuditOptions<'a> {
     pub dupes_baseline: Option<&'a std::path::Path>,
     /// How the health baseline is matched against current findings.
     pub health_baseline_mode: fallow_engine::baseline::HealthBaselineMode,
-    /// Whether `--fail-on-stale-baseline` was passed.
-    ///
-    /// The gate itself cannot fire here: audit analyzes the files that changed
-    /// against its base ref, so every sub-pass is change-scoped and a
-    /// whole-project baseline would look stale for reasons that are not rot.
-    /// Audit reads the flag only to say so once, in
-    /// `notes::note_stale_baseline_gate_inert`, instead of accepting it silently.
-    pub fail_on_stale_baseline: bool,
     /// Maximum CRAP score threshold (overrides `health.maxCrap` from config).
     /// Functions meeting or exceeding this score cause audit to fail.
     pub max_crap: Option<f64>,
-    /// The file-length check (`health.maxFileLines`) is on in the config.
-    pub file_lines_check: bool,
     /// Istanbul or raw V8 coverage input for accurate CRAP scoring in the health sub-pass.
     pub coverage: Option<&'a std::path::Path>,
     /// Prefix to strip from Istanbul source paths before rebasing to `root`.
@@ -163,25 +205,9 @@ pub struct AuditOptions<'a> {
     /// The weakening kinds that fail the run
     /// (`--fail-on-weakening` / `audit.failOnWeakening`). Off on the brief.
     pub fail_on_weakening: WeakeningGate,
-    /// Gate complexity findings in test files (`audit.gateTestFiles`).
-    pub gate_test_files: bool,
-    /// Report unused exports in entry files (forwarded to the dead-code sub-pass).
-    pub include_entry_exports: bool,
-    /// Keep the export and member findings of unused files (`--show-cascade`).
-    pub show_cascade: bool,
-    /// `--fail-on-parse-error`, forwarded to the dead-code and health
-    /// sub-passes. The audit applies the `parse-error` gate once over both.
-    pub fail_on_parse_error: bool,
     /// The sub-analyses to run on head and base, from `--only`, `--skip` and
     /// the `audit.*` config. The brief path always runs all of them.
     pub analyses: AuditAnalysisSelection,
-    /// Run styling analytics (CSS + CSS-in-JS) in the health sub-pass so styling
-    /// signals surface in the audit output. Default on; `--no-css` disables.
-    /// Descriptive + verdict-neutral (never affects the audit verdict / exit code).
-    pub css: bool,
-    /// Run the project-wide CSS pass and narrow cross-file findings back to
-    /// changed anchors. Default on for audit; `--no-css-deep` disables.
-    pub css_deep: bool,
     /// Runtime coverage input (V8 directory, V8 JSON, or
     /// Istanbul coverage map). Forwarded into the embedded health pass so
     /// audit surfaces the `hot-path-touched` verdict alongside dead-code
@@ -192,34 +218,16 @@ pub struct AuditOptions<'a> {
     pub min_invocations_hot: u64,
     /// Parsed `--mutation-report` file for the brief. `None`: not measured.
     pub mutation_report: Option<&'a crate::audit_focus::mutation::AuditMutationReport>,
-    /// Render the deterministic, always-exit-0 review brief (`fallow audit
-    /// --brief` / `fallow audit --brief`) instead of the gating audit report. The
-    /// audit analysis still runs and the verdict is still computed and carried
-    /// informationally; it just never drives the exit code on this path.
-    pub brief: bool,
     /// Decision-surface cap (the working-memory limit). Default 4; clamped to
     /// [3, 5] (4 plus or minus 1) by the extractor. Only consulted on the brief
     /// path.
     pub max_decisions: usize,
-    /// Emit the agent-contract walkthrough GUIDE (digest + schema + graph-
-    /// snapshot pin) instead of the brief body. Implies `brief`. Always exit 0.
-    pub walkthrough_guide: bool,
-    /// Render the existing walkthrough guide as a staged human or markdown tour.
-    /// Implies `brief`. Always exit 0.
-    pub walkthrough: bool,
     /// Changed files to record as viewed in the local walkthrough state ledger
     /// before rendering the tour. Empty off the walkthrough path.
     pub mark_viewed: &'a [std::path::PathBuf],
-    /// Expand the Cleared panel in the human or markdown walkthrough tour.
-    pub show_cleared: bool,
     /// Path to an agent's judgment JSON to POST-VALIDATE against the live
     /// graph. Implies `brief`. Always exit 0. `None` off the walkthrough path.
     pub walkthrough_file: Option<&'a std::path::Path>,
-    /// Expand the de-prioritized units in the human focus map ("show me what
-    /// you de-prioritized"). The `deprioritized` list is ALWAYS in the JSON
-    /// regardless; this only re-expands the human render (collapse-by-default).
-    /// Only consulted on the brief path.
-    pub show_deprioritized: bool,
     /// Positional `[PATH]` scope: root-joined absolute file or directory inside
     /// the root. Narrows the changed-file universe before base focus, head
     /// analyses, attribution, and verdict, so the whole audit reads as the
@@ -239,7 +247,7 @@ use empty_result::empty_audit_result;
 
 #[path = "audit_selection.rs"]
 mod selection;
-pub use selection::AuditAnalysisSelection;
+pub use selection::{AuditAnalysisSelection, AuditAnalysisSelectionFlags};
 
 #[derive(Clone, Copy, Default)]
 pub struct AuditTypeAwareOptions<'a> {
@@ -499,14 +507,18 @@ fn run_audit_base_analyses(
     let _base_parse_cache = worktree_cache::lend_to_base(opts, roots.host, base_root);
     let base_opts = base_run.options(opts, base_root, &base_run.config_path, &base_cache_dir);
     let run = runs::worktree_run(head, base_root, opts, "--base")?;
-    let share_dead_code_parse_with_health =
-        opts.analyses.health && run.production_modes().dead_code_matches_health();
+    let share_dead_code_parse_with_health = opts
+        .analyses
+        .flags
+        .contains(crate::audit::AuditAnalysisSelectionFlags::HEALTH)
+        && run.production_modes().dead_code_matches_health();
     let pass = CheckPass {
         run: &run,
         changed_since: None,
         changed_files: focus,
-        retain_modules_for_health: share_dead_code_parse_with_health || opts.brief,
-        public_api_signatures: opts.brief,
+        retain_modules_for_health: share_dead_code_parse_with_health
+            || opts.flags.contains(AuditFlags::BRIEF),
+        public_api_signatures: opts.flags.contains(AuditFlags::BRIEF),
         snapshot: fallow_config::AnalysisSnapshot::Base,
         handover: crate::check::RunHandover::default(),
         delta_dupes: None,
@@ -514,7 +526,7 @@ fn run_audit_base_analyses(
     let (mut check, dupes) = run_audit_check_and_dupes(&base_opts, type_aware, pass)?;
     // The public-export set of the base graph is brief-only. The pass keeps
     // the graph for it, as the base options turn the brief off.
-    if opts.brief
+    if opts.flags.contains(AuditFlags::BRIEF)
         && let Some(check) = check.as_mut()
     {
         check.public_api_keys = Some(review_deltas::public_api_keys_from_check(
@@ -994,12 +1006,12 @@ fn execute_audit_for_host(
                 gate: opts.gate,
                 worsened: opts.worsened,
                 fail_on_warnings: opts.fail_on_warnings.is_on(),
-                gate_test_files: opts.gate_test_files,
+                gate_test_files: opts.flags.contains(AuditFlags::GATE_TEST_FILES),
                 base_ref: &base_ref,
                 cache_dir: Some(opts.cache_dir),
                 changed_files,
                 inherited_base_refs: &inherited_refs,
-                compare_line_counts: opts.file_lines_check,
+                compare_line_counts: opts.flags.contains(AuditFlags::FILE_LINES_CHECK),
             },
         })?;
     let Some(run) = audit.comparison else {
@@ -1061,7 +1073,7 @@ fn finish_audit_result(
     } = run;
     if let Some(warning) = outcome.type_aware_degrade_warning.as_deref()
         && matches!(opts.output, fallow_config::OutputFormat::Human)
-        && !opts.quiet
+        && !opts.flags.contains(AuditFlags::QUIET)
     {
         eprintln!(
             "{}",
@@ -1134,7 +1146,7 @@ fn finish_audit_result(
         base_sha,
         head_sha,
         output: opts.output,
-        performance: opts.performance,
+        performance: opts.flags.contains(AuditFlags::PERFORMANCE),
         check,
         dupes,
         health,
@@ -1154,7 +1166,7 @@ fn finish_audit_result(
 }
 
 fn compute_audit_brief_data(input: AuditBriefDataInput<'_>) -> AuditBriefData {
-    if !input.opts.brief {
+    if !input.opts.flags.contains(AuditFlags::BRIEF) {
         return AuditBriefData::default();
     }
 
@@ -1320,7 +1332,7 @@ pub fn benchmark_audit_analyses(
     let cache_dir = head_root.join(".fallow-cache-benchmark");
     let mut opts = audit_review_benchmark_options(head_root, &config_path, &cache_dir, threads);
     // The review brief has its own benchmark and reads git history.
-    opts.brief = false;
+    opts.flags = opts.flags.without(AuditFlags::BRIEF);
     let focus = fallow_engine::audit::audit_run::base_focus_files(&changed_files, &[]);
     // Production canonicalizes the base root, because a session
     // canonicalizes its root and a focus set under a symbolic link would
@@ -1488,7 +1500,7 @@ fn compute_audit_brief_data_with_lookups(
     preloaded: Option<AuditBriefExternalData>,
     head_source: &dyn Fn(&str) -> Option<String>,
 ) -> AuditBriefData {
-    if !input.opts.brief {
+    if !input.opts.flags.contains(AuditFlags::BRIEF) {
         return AuditBriefData::default();
     }
 
@@ -1848,30 +1860,30 @@ fn print_audit_command_result(
     result: &mut AuditResult,
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
-    if opts.walkthrough_guide {
+    if opts.flags.contains(AuditFlags::WALKTHROUGH_GUIDE) {
         return crate::audit_brief::print_walkthrough_guide_result(result, json_style);
     }
-    if opts.walkthrough {
+    if opts.flags.contains(AuditFlags::WALKTHROUGH) {
         return crate::audit_brief::print_walkthrough_human_result(
             result,
             opts.root,
             opts.cache_dir,
             opts.mark_viewed,
-            opts.show_cleared,
-            opts.quiet,
+            opts.flags.contains(AuditFlags::SHOW_CLEARED),
+            opts.flags.contains(AuditFlags::QUIET),
             json_style,
         );
     }
     if let Some(path) = opts.walkthrough_file {
         return crate::audit_brief::print_walkthrough_file_result(result, path, json_style);
     }
-    if opts.brief {
+    if opts.flags.contains(AuditFlags::BRIEF) {
         return crate::audit_brief::print_brief_result(
             result,
             result.diff_index.as_ref(),
-            opts.quiet,
-            opts.explain,
-            opts.show_deprioritized,
+            opts.flags.contains(AuditFlags::QUIET),
+            opts.flags.contains(AuditFlags::EXPLAIN),
+            opts.flags.contains(AuditFlags::SHOW_DEPRIORITIZED),
             json_style,
         );
     }

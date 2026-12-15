@@ -1,5 +1,7 @@
 //! Attach optional facts while reusing the semantic pass.
 use super::*;
+use crate::parse::CandidateFlags;
+use crate::visitor::VisitorFlags;
 
 pub fn compute_semantic_usage_for_extractor_with_mode(
     program: &Program<'_>,
@@ -25,23 +27,26 @@ pub fn compute_semantic_usage_for_extractor_with_mode(
         template_used,
         SemanticReferenceCandidates {
             mode: gates.mode,
-            call_facts: gates.call_facts,
-            component_contracts: gates.component_contracts,
+            flags: fallow_types::flag_set!(CandidateFlags {
+                CALL_FACTS: gates.call_facts,
+                COMPONENT_CONTRACTS: gates.component_contracts,
+                TEMPLATE_READS_ROOT: extractor.template_reads_root(),
+                PROOF_ROOTS: !extractor.proof_root_candidates().is_empty(),
+                BLOCK_WRAPPERS: extractor.flags.contains(VisitorFlags::SFC_SCRIPT),
+                CJS_ROOTS: extractor.has_cjs_facts()
+                    && extractor.cjs_shadowed_root_spans.is_empty(),
+            }),
             module_bindings: &module_binding_candidates,
             subclass_bindings: &subclass_candidates,
             callback_captures: &callback_candidates,
             imported_calls: &imported_call_candidates,
             opaque_loads: &opaque_loads,
-            template_reads_root: extractor.template_reads_root(),
-            proof_roots: !extractor.proof_root_candidates().is_empty(),
-            block_wrappers: extractor.sfc_script,
             sink_callee_roots: extractor.sink_callee_roots(),
             callee_uses: CalleeUseScope {
                 uses: extractor.callee_uses(),
                 root_starts: extractor.callee_root_starts(),
-                sfc_block: extractor.sfc_shares_imports,
+                sfc_block: extractor.flags.contains(VisitorFlags::SFC_SHARES_IMPORTS),
             },
-            cjs_roots: extractor.has_cjs_facts() && extractor.cjs_shadowed_root_spans.is_empty(),
         },
     );
     extractor.mark_local_sink_callees(&semantic_usage.local_sink_callee_roots);
@@ -171,12 +176,23 @@ pub(super) fn imported_call_reference_spans(
     spans
 }
 
-#[derive(Default, Clone, Copy)]
-pub(super) struct BindingReferenceFlags {
-    pub(super) found: bool,
-    pub(super) has_references: bool,
-    pub(super) has_type_references: bool,
-    pub(super) has_value_references: bool,
+fallow_types::flag_set! {
+    pub(super) struct BindingReferenceFlags {
+        FOUND,
+        HAS_REFERENCES,
+        HAS_TYPE_REFERENCES,
+        HAS_VALUE_REFERENCES,
+    }
+}
+
+impl BindingReferenceFlags {
+    fn record(&mut self, reference: &oxc_semantic::Reference) {
+        self.insert(fallow_types::flag_set!(BindingReferenceFlags {
+            HAS_REFERENCES: true,
+            HAS_TYPE_REFERENCES: reference.is_type(),
+            HAS_VALUE_REFERENCES: reference.is_value(),
+        }));
+    }
 }
 
 /// Aggregate references for every wanted import or require binding name in one
@@ -207,25 +223,21 @@ pub(super) fn collect_binding_reference_usage<'a>(
         let Some(flags) = usage.get_mut(scoping.symbol_name(symbol_id)) else {
             continue;
         };
-        flags.found = true;
+        flags.insert(BindingReferenceFlags::FOUND);
         for reference in scoping.get_resolved_references(symbol_id) {
-            flags.has_references = true;
-            flags.has_type_references |= reference.is_type();
-            flags.has_value_references |= reference.is_value();
+            flags.record(reference);
         }
     }
     let unresolved = scoping.root_unresolved_references();
     if !unresolved.is_empty() {
         for (name, flags) in &mut usage {
-            if !flags.found {
+            if !flags.contains(BindingReferenceFlags::FOUND) {
                 continue;
             }
             if let Some(reference_ids) = unresolved.get(*name) {
                 for reference_id in reference_ids {
                     let reference = scoping.get_reference(*reference_id);
-                    flags.has_references = true;
-                    flags.has_type_references |= reference.is_type();
-                    flags.has_value_references |= reference.is_value();
+                    flags.record(reference);
                 }
             }
         }
@@ -241,12 +253,12 @@ pub(super) fn proof_scope_facts(
     semantic: &oxc_semantic::Semantic<'_>,
     candidates: &SemanticReferenceCandidates<'_>,
 ) -> (rustc_hash::FxHashSet<Span>, Vec<&'static str>) {
-    let unresolved = if candidates.proof_roots {
+    let unresolved = if candidates.flags.contains(CandidateFlags::PROOF_ROOTS) {
         unresolved_reference_spans(semantic, candidates.module_bindings)
     } else {
         rustc_hash::FxHashSet::default()
     };
-    let wrappers = if candidates.block_wrappers {
+    let wrappers = if candidates.flags.contains(CandidateFlags::BLOCK_WRAPPERS) {
         crate::visitor::root_value_wrapper_bindings(semantic.scoping())
     } else {
         Vec::new()

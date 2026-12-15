@@ -722,8 +722,8 @@ fn restore_cached_resolved_module(
         member_accesses: Arc::clone(&module.member_accesses),
         semantic_facts: Arc::clone(&module.semantic_facts),
         whole_object_uses: Arc::clone(&module.whole_object_uses),
-        has_cjs_exports: module.has_cjs_exports,
-        has_angular_component_template_url: module.has_angular_component_template_url,
+        has_cjs_exports: module.has_cjs_exports(),
+        has_angular_component_template_url: module.has_angular_component_template_url(),
         unused_import_bindings: module.unused_import_bindings.iter().cloned().collect(),
         type_referenced_import_bindings: module.type_referenced_import_bindings.clone(),
         value_referenced_import_bindings: module.value_referenced_import_bindings.clone(),
@@ -825,6 +825,10 @@ pub(crate) mod member_serde {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
     #[derive(Serialize, Deserialize)]
+    #[expect(
+        clippy::struct_excessive_bools,
+        reason = "The cache format stores each field separately"
+    )]
     struct CachedMemberInfo {
         name: String,
         kind: MemberKind,

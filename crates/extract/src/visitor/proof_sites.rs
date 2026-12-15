@@ -13,6 +13,7 @@
 //! re-exports and type aliases, and compares the origin with the proof
 //! types of each rule.
 
+use crate::visitor::VisitorFlags;
 use oxc_ast::ast::{
     CallExpression, Declaration, ExportDefaultDeclaration, ExportDefaultDeclarationKind,
     Expression, Function, FunctionType, Program, Statement, TSExternalModuleDeclaration,
@@ -399,7 +400,7 @@ impl ModuleInfoExtractor {
         let Some(body) = &declaration.body else {
             return;
         };
-        if !self.is_module_file || self.ambient_module_depth > 0 {
+        if !self.flags.contains(VisitorFlags::IS_MODULE_FILE) || self.ambient_module_depth > 0 {
             return;
         }
         let mut declared = Vec::new();
@@ -597,7 +598,7 @@ impl ModuleInfoExtractor {
         root_wrappers: Vec<&'static str>,
     ) {
         let scan = std::mem::take(&mut self.proof_scan);
-        if self.sfc_script {
+        if self.flags.contains(VisitorFlags::SFC_SCRIPT) {
             self.proof_scan.block_wrappers.declared = root_wrappers;
         }
         if scan.candidates.is_empty() {
@@ -665,7 +666,7 @@ impl ModuleInfoExtractor {
                 alias_starts.push(kept_starts);
             }
         }
-        if self.sfc_script && !open_wrappers.is_empty() {
+        if self.flags.contains(VisitorFlags::SFC_SCRIPT) && !open_wrappers.is_empty() {
             self.record_open_wrappers(&open_wrappers, &alias_starts);
         }
     }

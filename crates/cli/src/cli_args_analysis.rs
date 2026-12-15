@@ -66,6 +66,10 @@ pub struct CheckArgs {
 
 #[derive(clap::Args)]
 #[group(skip)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "clap needs one field per command line flag"
+)]
 pub struct ArchitectureArgs {
     /// List direct writes to imported bindings and custom global accesses.
     #[arg(long)]
@@ -143,6 +147,10 @@ pub struct InspectArgs {
 
 #[derive(clap::Args)]
 #[group(skip)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "clap needs one field per command line flag"
+)]
 pub struct TraceArgs {
     #[command(subcommand)]
     pub subcommand: Option<TraceCli>,
@@ -240,6 +248,10 @@ pub struct TraceArgs {
 
 #[derive(clap::Args)]
 #[group(skip)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "clap needs one field per command line flag"
+)]
 pub struct ListArgs {
     /// Show discovered entry points.
     #[arg(long, help_heading = "Sections")]
@@ -316,6 +328,10 @@ pub struct ListArgs {
 
 #[derive(clap::Args)]
 #[group(skip)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "clap needs one field per command line flag"
+)]
 pub struct DupesArgs {
     /// Match exact tokens (default), local renames (structural) or all names
     /// and literals (loose). The v3 aliases strict, mild, weak and semantic

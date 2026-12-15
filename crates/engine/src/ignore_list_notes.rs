@@ -39,7 +39,7 @@ fn unmatched(
     files: &[DiscoveredFile],
     kind: impl Fn(String) -> WorkspaceDiagnosticKind,
 ) -> Vec<WorkspaceDiagnostic> {
-    if config.production || patterns.is_empty() {
+    if config.production() || patterns.is_empty() {
         return Vec::new();
     }
     let hits = config

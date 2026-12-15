@@ -26,7 +26,7 @@ pub(super) fn run_low_signal_test_detector(
     input: DeadCodeDetectorInput<'_>,
 ) -> Vec<LowSignalTestFinding> {
     let config = input.config;
-    if config.production {
+    if config.production() {
         return Vec::new();
     }
     if config.rules.low_signal_tests == Severity::Off

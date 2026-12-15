@@ -1,3 +1,4 @@
+use fallow_extract::sfc::SfcScriptFlags;
 use std::path::Path;
 
 use oxc_allocator::Allocator;
@@ -169,7 +170,10 @@ fn tokenize_sfc(
     let mut sections = Vec::new();
 
     for script in &scripts {
-        let source_type = match (script.is_typescript, script.is_jsx) {
+        let source_type = match (
+            script.flags.contains(SfcScriptFlags::IS_TYPESCRIPT),
+            script.flags.contains(SfcScriptFlags::IS_JSX),
+        ) {
             (true, true) => SourceType::tsx(),
             (true, false) => SourceType::ts(),
             (false, true) => SourceType::jsx(),

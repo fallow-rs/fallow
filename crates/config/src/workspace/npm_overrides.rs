@@ -337,7 +337,6 @@ struct NpmOverridesJsonScan {
     escape: bool,
     last_key: Option<String>,
     key_buf: String,
-    collecting_key: bool,
 }
 
 impl NpmOverridesJsonScan {
@@ -352,45 +351,34 @@ impl NpmOverridesJsonScan {
             escape: false,
             last_key: None,
             key_buf: String::new(),
-            collecting_key: false,
         }
     }
 
     fn consume_in_string_char(&mut self, ch: char) {
         if self.escape {
-            if self.collecting_key {
-                self.key_buf.push(ch);
-            }
+            self.key_buf.push(ch);
             self.escape = false;
             return;
         }
         if ch == '\\' {
             self.escape = true;
-            if self.collecting_key {
-                self.key_buf.push(ch);
-            }
+            self.key_buf.push(ch);
             return;
         }
         if ch == '"' {
             self.in_string = false;
-            if self.collecting_key {
-                let raw_key = std::mem::take(&mut self.key_buf);
-                let quoted = format!("\"{raw_key}\"");
-                self.last_key = serde_json::from_str(&quoted).ok().or(Some(raw_key));
-                self.collecting_key = false;
-            }
+            let raw_key = std::mem::take(&mut self.key_buf);
+            let quoted = format!("\"{raw_key}\"");
+            self.last_key = serde_json::from_str(&quoted).ok().or(Some(raw_key));
             return;
         }
-        if self.collecting_key {
-            self.key_buf.push(ch);
-        }
+        self.key_buf.push(ch);
     }
 
     fn consume_structural_char(&mut self, ch: char, current_line: u32) {
         match ch {
             '"' => {
                 self.in_string = true;
-                self.collecting_key = true;
                 self.key_buf.clear();
             }
             '{' => self.depth += 1,

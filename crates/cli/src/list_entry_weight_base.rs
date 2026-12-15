@@ -8,6 +8,7 @@
 //! either revision is one row.
 
 use fallow_engine::programmatic::{DeadCodeRetention, SessionDeadCode, run_dead_code};
+use fallow_engine::resolved_run::SessionAdjustmentsFlags;
 use std::path::Path;
 
 use fallow_config::PlannedAnalysis;
@@ -162,7 +163,7 @@ fn base_side(
         .ok_or_else(|| "--base: the base revision runs no dead-code analysis".to_string())?;
     let analysis_error = |err: fallow_engine::EngineError| format!("--base analysis error: {err}");
     let session = runnable.open_session_adjusted(fallow_engine::resolved_run::SessionAdjustments {
-        quiet: true,
+        flags: SessionAdjustmentsFlags::QUIET,
         ..Default::default()
     });
     let graph = run_dead_code(SessionDeadCode {

@@ -334,13 +334,11 @@ fn create_cache_fixture() -> CacheFixture {
         modules.push(module_to_cached(
             &module,
             fingerprint,
-            fallow_extract::ParseNeeds {
-                complexity: false,
-                call_facts: false,
-                flags: true,
-                component_contracts: true,
-                security: true,
-            },
+            fallow_types::flag_set!(fallow_extract::ParseNeeds {
+                FLAGS: true,
+                COMPONENT_CONTRACTS: true,
+                SECURITY: true,
+            }),
         ));
         paths.push(path);
     }

@@ -180,13 +180,13 @@ pub struct CachedModule {
 
 impl CachedModule {
     pub(super) const fn extracted(&self) -> crate::ParseNeeds {
-        crate::ParseNeeds {
-            complexity: self.complexity.is_some(),
-            call_facts: self.call_facts.is_some(),
-            flags: self.flags.is_some(),
-            component_contracts: self.component_contracts.is_some(),
-            security: self.security.is_some(),
-        }
+        fallow_types::flag_set!(crate::ParseNeeds {
+            COMPLEXITY: self.complexity.is_some(),
+            CALL_FACTS: self.call_facts.is_some(),
+            FLAGS: self.flags.is_some(),
+            COMPONENT_CONTRACTS: self.component_contracts.is_some(),
+            SECURITY: self.security.is_some(),
+        })
     }
 
     /// Source metadata fingerprint stored with this cache entry.
@@ -314,6 +314,10 @@ pub struct CachedUnknownSuppressionKind<S = String> {
 
 /// Cached export data for a single export declaration.
 #[derive(Debug, Clone, Encode, Decode)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The cache format stores each field separately"
+)]
 pub struct CachedExport<S = String> {
     /// Export name (or "default" for default exports).
     pub(crate) name: S,
@@ -454,6 +458,10 @@ pub struct CachedReExport<S = String> {
 
 /// Cached enum or class member data.
 #[derive(Debug, Clone, Encode, Decode)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The cache format stores each field separately"
+)]
 pub struct CachedMember<S = String> {
     /// Member name.
     pub(crate) name: S,

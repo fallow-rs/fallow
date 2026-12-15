@@ -106,7 +106,7 @@ pub fn credit_production_ignores(
     let ignore_deps = &config.ignore_dependencies;
     let unused_on = config.rules.unused_dependencies != fallow_config::Severity::Off;
     let type_only_on = config.rules.type_only_dependencies != fallow_config::Severity::Off;
-    if config.production || ignore_deps.is_empty() || !(unused_on || type_only_on) {
+    if !(unused_on || type_only_on) || config.production() || ignore_deps.is_empty() {
         return;
     }
     let Some(excluded_globs) = production_exclude_globset() else {

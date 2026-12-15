@@ -182,6 +182,7 @@ fn widened(job: &Job, measured_ms: u64, wall: Duration, limit_ms: u64) -> Job {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mutation::scheduler::JobFlags;
 
     fn job(timeout_ms: u64, setup_ms: u64) -> Job {
         Job {
@@ -191,7 +192,7 @@ mod tests {
             tests: Vec::new(),
             targets: Vec::new(),
             loop_budget_ms: 1000,
-            static_mutant: false,
+            flags: JobFlags::LOOP_SETTLES.with(JobFlags::WATCHDOG_RETRY),
             test_files: Vec::new(),
             cache_key: None,
             confirmation: None,
@@ -199,12 +200,7 @@ mod tests {
             retry_extra_ms: 0,
             estimate_ms: 0,
             part: None,
-            loop_settles: true,
-            watchdog_retry: true,
             load_widened_from: None,
-            error_kill_retry: false,
-            partial_stages: false,
-            isolate_passing_batches: false,
         }
     }
 

@@ -102,29 +102,30 @@ struct LatestVersionResponse {
     latest: String,
 }
 
-/// The environment-derived facts that decide whether a nudge can be shown or a
-/// fetch attempted. Pulled out so the gate logic is a pure function and the
-/// env/TTY reads stay in one thin place.
-#[derive(Clone, Copy, Debug)]
-struct DisplayContext {
-    quiet: bool,
-    human: bool,
-    stdout_tty: bool,
-    stderr_tty: bool,
-    /// Env / CI kill switches (NOT the persistent config `disabled`, which is
-    /// read from the cache file later).
-    env_disabled: bool,
+fallow_types::flag_set! {
+    /// The environment-derived facts that decide whether a nudge can be shown or a
+    /// fetch attempted. Pulled out so the gate logic is a pure function and the
+    /// env/TTY reads stay in one thin place.
+    struct DisplayContext {
+        QUIET,
+        HUMAN,
+        STDOUT_TTY,
+        STDERR_TTY,
+        /// Env / CI kill switches (NOT the persistent config `disabled`, which is
+        /// read from the cache file later).
+        ENV_DISABLED,
+    }
 }
 
 /// Check for updates after a successful run that printed no other notice.
 pub fn maybe_nudge(output: OutputFormat, quiet: bool) -> bool {
-    let ctx = DisplayContext {
-        quiet,
-        human: matches!(output, OutputFormat::Human),
-        stdout_tty: std::io::stdout().is_terminal(),
-        stderr_tty: std::io::stderr().is_terminal(),
-        env_disabled: env_disabled(),
-    };
+    let ctx = fallow_types::flag_set!(DisplayContext {
+        QUIET: quiet,
+        HUMAN: matches!(output, OutputFormat::Human),
+        STDOUT_TTY: std::io::stdout().is_terminal(),
+        STDERR_TTY: std::io::stderr().is_terminal(),
+        ENV_DISABLED: env_disabled(),
+    });
     if !should_run(ctx) {
         return false;
     }
@@ -157,7 +158,11 @@ pub fn maybe_nudge(output: OutputFormat, quiet: bool) -> bool {
 /// Pure gate: a nudge may be shown / a fetch attempted only on an interactive
 /// human run that has not opted out.
 fn should_run(ctx: DisplayContext) -> bool {
-    !ctx.quiet && ctx.human && ctx.stdout_tty && ctx.stderr_tty && !ctx.env_disabled
+    !ctx.contains(DisplayContext::QUIET)
+        && ctx.contains(DisplayContext::HUMAN)
+        && ctx.contains(DisplayContext::STDOUT_TTY)
+        && ctx.contains(DisplayContext::STDERR_TTY)
+        && !ctx.contains(DisplayContext::ENV_DISABLED)
 }
 
 /// True when `latest` is a strictly-newer STABLE release than `current`. Both
@@ -292,52 +297,40 @@ fn fetch_latest_version() -> Result<String, String> {
 mod tests {
     use super::*;
 
-    fn ctx(
-        quiet: bool,
-        human: bool,
-        stdout_tty: bool,
-        stderr_tty: bool,
-        env_disabled: bool,
-    ) -> DisplayContext {
-        DisplayContext {
-            quiet,
-            human,
-            stdout_tty,
-            stderr_tty,
-            env_disabled,
-        }
-    }
+    const INTERACTIVE: DisplayContext = DisplayContext::HUMAN
+        .with(DisplayContext::STDOUT_TTY)
+        .with(DisplayContext::STDERR_TTY);
 
     #[test]
     fn should_run_only_on_interactive_human_run() {
-        assert!(should_run(ctx(false, true, true, true, false)));
+        assert!(should_run(INTERACTIVE));
     }
 
     #[test]
     fn quiet_suppresses() {
-        assert!(!should_run(ctx(true, true, true, true, false)));
+        assert!(!should_run(INTERACTIVE.with(DisplayContext::QUIET)));
     }
 
     #[test]
     fn non_human_format_suppresses() {
-        assert!(!should_run(ctx(false, false, true, true, false)));
+        assert!(!should_run(INTERACTIVE.without(DisplayContext::HUMAN)));
     }
 
     #[test]
     fn non_tty_stdout_suppresses() {
-        assert!(!should_run(ctx(false, true, false, true, false)));
+        assert!(!should_run(INTERACTIVE.without(DisplayContext::STDOUT_TTY)));
     }
 
     #[test]
     fn non_tty_stderr_suppresses() {
         // An agent that captures stderr while leaving stdout on a TTY must not
         // be nudged either.
-        assert!(!should_run(ctx(false, true, true, false, false)));
+        assert!(!should_run(INTERACTIVE.without(DisplayContext::STDERR_TTY)));
     }
 
     #[test]
     fn env_disabled_suppresses() {
-        assert!(!should_run(ctx(false, true, true, true, true)));
+        assert!(!should_run(INTERACTIVE.with(DisplayContext::ENV_DISABLED)));
     }
 
     #[test]

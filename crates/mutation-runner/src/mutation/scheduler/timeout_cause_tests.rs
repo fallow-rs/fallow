@@ -1,6 +1,7 @@
 //! The cause of a `timeout` status: the loop check of the mutant switch or a
 //! clock (issue #5994).
 
+use crate::mutation::scheduler::MutantOutcomeFlags;
 use fallow_output::MutantTimeoutCause;
 
 use super::*;
@@ -25,7 +26,11 @@ fn a_runner_timeout_and_its_retry_have_the_clock_cause() {
     ));
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
     assert_eq!(status(&outcome, "m1"), MutantStatus::Timeout);
-    assert!(outcome.results["m1"].retried);
+    assert!(
+        outcome.results["m1"]
+            .flags
+            .contains(MutantOutcomeFlags::RETRIED)
+    );
     assert_eq!(cause(&outcome, "m1"), Some(MutantTimeoutCause::Clock));
 }
 
@@ -57,7 +62,11 @@ fn a_retried_timeout_takes_the_cause_of_the_retry() {
     ));
     let outcome = run_schedule(&spawner, &plan(&["m2"]), &config(1)).expect("run");
     assert_eq!(status(&outcome, "m2"), MutantStatus::Timeout);
-    assert!(outcome.results["m2"].retried);
+    assert!(
+        outcome.results["m2"]
+            .flags
+            .contains(MutantOutcomeFlags::RETRIED)
+    );
     assert_eq!(cause(&outcome, "m2"), Some(MutantTimeoutCause::Clock));
 }
 
@@ -138,7 +147,13 @@ fn confirmed_timeouts_from_all_three_paths_hit_cache_and_preserve_cause() {
         };
         let first = run_schedule(&first_spawner, &plan(&[mutant]), &first_config).expect(name);
         assert_eq!(status(&first, mutant), MutantStatus::Timeout, "{name}");
-        assert_eq!(first.results[mutant].retried, expected_retried, "{name}");
+        assert_eq!(
+            first.results[mutant]
+                .flags
+                .contains(MutantOutcomeFlags::RETRIED),
+            expected_retried,
+            "{name}"
+        );
         assert_eq!(cause(&first, mutant), Some(expected_cause), "{name}");
         assert_eq!(cache.record(&first).stored, 1, "{name}");
         cache.save().unwrap();
@@ -151,8 +166,19 @@ fn confirmed_timeouts_from_all_three_paths_hit_cache_and_preserve_cause() {
         };
         let repeat = run_schedule(&repeat_spawner, &plan(&[mutant]), &repeat_config).expect(name);
         assert_eq!(status(&repeat, mutant), MutantStatus::Timeout, "{name}");
-        assert!(repeat.results[mutant].cached, "{name}");
-        assert_eq!(repeat.results[mutant].retried, expected_retried, "{name}");
+        assert!(
+            repeat.results[mutant]
+                .flags
+                .contains(MutantOutcomeFlags::CACHED),
+            "{name}"
+        );
+        assert_eq!(
+            repeat.results[mutant]
+                .flags
+                .contains(MutantOutcomeFlags::RETRIED),
+            expected_retried,
+            "{name}"
+        );
         assert_eq!(cause(&repeat, mutant), Some(expected_cause), "{name}");
         assert!(
             repeat_spawner
@@ -195,7 +221,11 @@ fn unretried_timeout_is_not_cached_and_runs_again() {
         ..config(1)
     };
     let repeat = run_schedule(&repeat_spawner, &plan(&["m1"]), &repeat_config).expect("repeat");
-    assert!(!repeat.results["m1"].cached);
+    assert!(
+        !repeat.results["m1"]
+            .flags
+            .contains(MutantOutcomeFlags::CACHED)
+    );
     assert_eq!(status(&repeat, "m1"), MutantStatus::Killed);
 }
 
@@ -234,7 +264,11 @@ fn skipped_loop_rest_after_budget_expiry_is_not_cached() {
         ..config(1)
     };
     let repeat = run_schedule(&repeat_spawner, &plan(&["m2"]), &repeat_config).expect("repeat");
-    assert!(!repeat.results["m2"].cached);
+    assert!(
+        !repeat.results["m2"]
+            .flags
+            .contains(MutantOutcomeFlags::CACHED)
+    );
     assert_eq!(status(&repeat, "m2"), MutantStatus::Killed);
 }
 
@@ -279,7 +313,11 @@ fn timeout_with_first_pass_dropped_test_is_not_cached_after_retry() {
     };
     let outcome = run_schedule(&spawner, &plan(&["m3", "m2"]), &run_config).expect("run");
     assert_eq!(status(&outcome, "m2"), MutantStatus::Timeout);
-    assert!(outcome.results["m2"].retried);
+    assert!(
+        outcome.results["m2"]
+            .flags
+            .contains(MutantOutcomeFlags::RETRIED)
+    );
     assert!(
         !outcome.cache_keys.contains_key("m2"),
         "a timeout whose first pass dropped a covering test must not keep its cache key"

@@ -55,7 +55,9 @@ impl PhaseDeadline {
             reserve: Some(ConfirmationReserve::new(
                 start,
                 config.concurrency,
-                config.target_full,
+                config
+                    .flags
+                    .contains(crate::mutation::scheduler::ScheduleConfigFlags::TARGET_FULL),
             )),
         })
     }

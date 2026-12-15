@@ -27,6 +27,7 @@
 //! entry for each mutant id and drops the least recently used entries above
 //! [`MAX_ENTRIES`].
 
+use crate::mutation::scheduler::MutantOutcomeFlags;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -573,7 +574,7 @@ impl ResultCache {
             hits: outcome
                 .results
                 .values()
-                .filter(|result| result.cached)
+                .filter(|result| result.flags.contains(MutantOutcomeFlags::CACHED))
                 .count()
                 + outcome
                     .overlay_results
@@ -590,13 +591,15 @@ impl ResultCache {
             let Some(result) = outcome.results.get(id) else {
                 continue;
             };
-            if result.cached
+            if result.flags.contains(MutantOutcomeFlags::CACHED)
                 || !is_cacheable(result.status, result.timeout_cause)
                 || outcome.unretried.contains(id)
                 || ((key.starts_with("matrix:")
                     || key.starts_with("targets:")
                     || key.starts_with("targets-first:"))
-                    && !result.kill_matrix_complete)
+                    && !result
+                        .flags
+                        .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE))
             {
                 continue;
             }
@@ -606,10 +609,12 @@ impl ResultCache {
                     key: key.clone(),
                     status: result.status,
                     killing_tests: result.killing_tests.clone(),
-                    kill_matrix_complete: result.kill_matrix_complete,
+                    kill_matrix_complete: result
+                        .flags
+                        .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE),
                     killed_by: result.killed_by.clone(),
                     duration_ms: result.duration_ms,
-                    retried: result.retried,
+                    retried: result.flags.contains(MutantOutcomeFlags::RETRIED),
                     timeout_cause: result
                         .timeout_cause
                         .filter(|_| result.status == MutantStatus::Timeout),

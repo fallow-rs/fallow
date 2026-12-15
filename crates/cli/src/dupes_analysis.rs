@@ -1,6 +1,7 @@
 //! The duplication detector runs of `fallow dupes`, and the audit view of
 //! their result.
 
+use crate::dupes::DupesFlags;
 use fallow_config::ResolvedConfig;
 use fallow_engine::audit::audit_run::DuplicationView;
 use fallow_engine::duplicates::{AuditDupeDeltaSlot, SharedParseTokens};
@@ -35,7 +36,9 @@ impl DupesResult {
 pub(super) fn dupes_findings_exit_code(result: &DupesResult) -> u8 {
     let clone_groups_failed = crate::gates::duplication_findings_outcome(
         result.report.stats.clone_groups,
-        result.fail_on_issues,
+        result
+            .flags
+            .contains(crate::dupes::DupesResultFlags::FAIL_ON_ISSUES),
     )
     .is_some_and(|outcome| outcome.fails_run());
     let stale_markers_failed =
@@ -127,7 +130,7 @@ pub fn shared_parse_tokens(
     let dupes_config = super::build_dupes_config(opts, &config.duplicates);
     let large_enough =
         file_count.is_some_and(|count| count >= dupes_config.min_corpus_size_for_shingle_filter);
-    if opts.no_cache
+    if opts.flags.contains(DupesFlags::NO_CACHE)
         && !dupes_config.near
         && large_enough
         && let Some(focus_files) = opts.changed_files
@@ -157,13 +160,13 @@ pub(super) fn session_workspace_diagnostics(
 /// The stderr notes of a standalone run: the `--performance` panel and the
 /// `duplicates.ignore` globs that match no file.
 pub(super) fn print_run_notes(result: &DupesResult, opts: &DupesOptions<'_>) {
-    if opts.performance {
+    if opts.flags.contains(DupesFlags::PERFORMANCE) {
         super::print_dupes_performance(result, opts.output);
     }
     crate::report::config_pattern_text::print_section_stderr_notes(
         &result.workspace_diagnostics,
         opts.output,
-        opts.quiet,
+        opts.flags.contains(DupesFlags::QUIET),
     );
 }
 

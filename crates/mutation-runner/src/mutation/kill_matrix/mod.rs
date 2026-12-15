@@ -67,7 +67,9 @@ pub fn build(
             .collect();
         scored_plan = planned
             .iter()
-            .filter(|mutant| mutant.mutant.operator.policy().scored)
+            .filter(|mutant| {
+                mutant.mutant.operator.policy() == fallow_engine::mutation::MutantPolicy::Standard
+            })
             .cloned()
             .collect();
         (scored.as_slice(), scored_plan.as_slice())

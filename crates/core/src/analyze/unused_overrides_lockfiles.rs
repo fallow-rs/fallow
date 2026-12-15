@@ -64,13 +64,13 @@ pub(super) fn collect_lockfile_packages(
     let has_bun_lockb = project_file(&config.root, BUN_LOCKB_FILE).is_some();
     let has_yarn_lock = project_file(&config.root, YARN_LOCK_FILE).is_some();
 
-    let presence = LockPresence {
-        pnpm: has_pnpm_lock,
-        bun: has_bun_lock,
-        bun_binary: has_bun_lockb,
-        npm: has_npm_lock,
-        yarn: has_yarn_lock,
-    };
+    let presence = fallow_types::flag_set!(LockPresence {
+        PNPM: has_pnpm_lock,
+        BUN: has_bun_lock,
+        BUN_BINARY: has_bun_lockb,
+        NPM: has_npm_lock,
+        YARN: has_yarn_lock,
+    });
 
     // Any parseable lockfile is complete resolution ground truth on its own;
     // a stale leftover bun.lockb or a broken second lockfile must not
@@ -88,14 +88,15 @@ pub(super) fn collect_lockfile_packages(
     }
 }
 
-/// The lockfiles that exist at the root.
-#[derive(Clone, Copy)]
-struct LockPresence {
-    pnpm: bool,
-    bun: bool,
-    bun_binary: bool,
-    npm: bool,
-    yarn: bool,
+fallow_types::flag_set! {
+    /// The lockfiles that exist at the root.
+    struct LockPresence {
+        PNPM,
+        BUN,
+        BUN_BINARY,
+        NPM,
+        YARN,
+    }
 }
 
 /// The hint of an override that may target a transitive dependency. The
@@ -108,10 +109,14 @@ fn transitive_hint(
         Some(PackageManagerKind::Bun) => HINT_MAY_BE_TRANSITIVE_BUN,
         Some(PackageManagerKind::Npm) => HINT_MAY_BE_TRANSITIVE_NPM,
         Some(PackageManagerKind::Yarn) => HINT_OVERRIDES_IGNORED_BY_YARN,
-        None if presence.pnpm => HINT_MAY_BE_TRANSITIVE_PNPM,
-        None if presence.bun || presence.bun_binary => HINT_MAY_BE_TRANSITIVE_BUN,
-        None if presence.npm => HINT_MAY_BE_TRANSITIVE_NPM,
-        None if presence.yarn => HINT_OVERRIDES_IGNORED_BY_YARN,
+        None if presence.contains(LockPresence::PNPM) => HINT_MAY_BE_TRANSITIVE_PNPM,
+        None if presence.contains(LockPresence::BUN)
+            || presence.contains(LockPresence::BUN_BINARY) =>
+        {
+            HINT_MAY_BE_TRANSITIVE_BUN
+        }
+        None if presence.contains(LockPresence::NPM) => HINT_MAY_BE_TRANSITIVE_NPM,
+        None if presence.contains(LockPresence::YARN) => HINT_OVERRIDES_IGNORED_BY_YARN,
         Some(PackageManagerKind::Pnpm) | None => HINT_MAY_BE_TRANSITIVE_PNPM,
     }
 }
@@ -123,7 +128,7 @@ fn unreadable_lockfiles(
     unparseable_npm_locks: Vec<&'static str>,
 ) -> Vec<UnreadableLockfile> {
     let mut unreadable = Vec::new();
-    if presence.pnpm {
+    if presence.contains(LockPresence::PNPM) {
         unreadable.push(UnreadableLockfile::Pnpm);
     }
     unreadable.extend(
@@ -131,9 +136,9 @@ fn unreadable_lockfiles(
             .into_iter()
             .map(UnreadableLockfile::Npm),
     );
-    if presence.bun {
+    if presence.contains(LockPresence::BUN) {
         unreadable.push(UnreadableLockfile::BunText);
-    } else if presence.bun_binary {
+    } else if presence.contains(LockPresence::BUN_BINARY) {
         unreadable.push(UnreadableLockfile::BunBinary);
     }
     unreadable

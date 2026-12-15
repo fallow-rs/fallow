@@ -1,6 +1,7 @@
 //! Component event calls (Svelte dispatch, Vue emit in markup) and
 //! load-data whole-use capture.
 
+use crate::visitor::VisitorFlags;
 use oxc_ast::ast::*;
 
 use std::sync::Arc;
@@ -138,7 +139,7 @@ impl ModuleInfoExtractor {
                 return;
             }
             if route_data_name == Some("data") {
-                self.has_load_data_whole_use = true;
+                self.flags = self.flags.with(VisitorFlags::HAS_LOAD_DATA_WHOLE_USE);
                 return;
             }
         }
@@ -197,7 +198,7 @@ impl ModuleInfoExtractor {
             // No argument or a non-literal first arg: the event name is
             // unknowable, so the whole component abstains.
             _ => {
-                self.has_dynamic_dispatch = true;
+                self.flags = self.flags.with(VisitorFlags::HAS_DYNAMIC_DISPATCH);
             }
         }
     }
@@ -219,7 +220,7 @@ impl ModuleInfoExtractor {
                 _ => false,
             };
             if used_whole {
-                self.has_dynamic_dispatch = true;
+                self.flags = self.flags.with(VisitorFlags::HAS_DYNAMIC_DISPATCH);
                 return;
             }
         }

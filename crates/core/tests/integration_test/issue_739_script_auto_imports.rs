@@ -1,5 +1,6 @@
 //! Issue #739: script-level convention auto-import resolution for Nuxt.
 
+use fallow_config::ResolvedConfigFlags;
 use std::path::Path;
 
 use super::common::{create_config, fixture_path};
@@ -37,7 +38,7 @@ fn unused_exports(results: &AnalysisResults, root: &Path) -> Vec<(String, String
 fn flag_off_keeps_script_convention_files_alive() {
     let root = fixture_path("nuxt-script-auto-imports");
     let config = create_config(root.clone());
-    assert!(!config.auto_imports, "default is additive");
+    assert!(!config.auto_imports(), "default is additive");
 
     let results = fallow_core::analyze(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
@@ -52,7 +53,7 @@ fn flag_off_keeps_script_convention_files_alive() {
 fn flag_on_keeps_script_auto_import_providers_reachable() {
     let root = fixture_path("nuxt-script-auto-imports");
     let mut config = create_config(root.clone());
-    config.auto_imports = true;
+    config.runtime = config.runtime.with(ResolvedConfigFlags::AUTO_IMPORTS);
 
     let results = fallow_core::analyze(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
@@ -90,8 +91,10 @@ fn flag_on_keeps_script_auto_import_providers_reachable() {
 fn include_entry_exports_credits_script_auto_import_exports() {
     let root = fixture_path("nuxt-script-auto-imports");
     let mut config = create_config(root.clone());
-    config.auto_imports = true;
-    config.include_entry_exports = true;
+    config.runtime = config.runtime.with(ResolvedConfigFlags::AUTO_IMPORTS);
+    config.runtime = config
+        .runtime
+        .with(ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
 
     let results = fallow_core::analyze(&config).expect("analysis should succeed");
     let unused = unused_exports(&results, &root);
@@ -127,7 +130,7 @@ fn include_entry_exports_credits_script_auto_import_exports() {
 fn custom_imports_config_keeps_script_fallback_patterns() {
     let root = fixture_path("nuxt-script-auto-imports-custom-imports");
     let mut config = create_config(root.clone());
-    config.auto_imports = true;
+    config.runtime = config.runtime.with(ResolvedConfigFlags::AUTO_IMPORTS);
 
     let results = fallow_core::analyze(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);

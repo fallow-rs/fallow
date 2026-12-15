@@ -484,7 +484,7 @@ mod tests {
 
         let resolved = load_resolved_config(dir.path()).unwrap();
         assert!(
-            resolved.production,
+            resolved.production(),
             "per-analysis deadCode production must survive resolve"
         );
     }

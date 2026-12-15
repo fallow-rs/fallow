@@ -197,6 +197,10 @@ pub enum CoverageCli {
 
 #[derive(clap::Args)]
 #[group(skip)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "clap needs one field per command line flag"
+)]
 pub struct AnalyzeArgs {
     /// Path to a local runtime coverage file or directory. A single local
     /// capture is free; continuous or multi-capture monitoring requires a
@@ -286,6 +290,10 @@ pub struct AnalyzeArgs {
 
 #[derive(clap::Args)]
 #[group(skip)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "clap needs one field per command line flag"
+)]
 pub struct UploadInventoryArgs {
     /// Fallow Cloud API key (bearer token). Overrides `$FALLOW_API_KEY`.
     ///

@@ -35,8 +35,8 @@ pub use coverage::{
 };
 pub use list_runtime::{
     BoundaryData, ListBoundariesOptions, ListBoundariesProgrammaticOutput, LogicalGroupInfo,
-    ProjectInfoOptions, ProjectInfoProgrammaticOutput, RuleInfo, ZoneInfo, boundary_data_to_output,
-    compute_boundary_data, run_list_boundaries, run_project_info,
+    ProjectInfoFlags, ProjectInfoOptions, ProjectInfoProgrammaticOutput, RuleInfo, ZoneInfo,
+    boundary_data_to_output, compute_boundary_data, run_list_boundaries, run_project_info,
     serialize_list_boundaries_programmatic_json, serialize_project_info_programmatic_json,
 };
 pub use runtime::{AuditComparisonRun, AuditRequest, PreparedAudit};
@@ -108,6 +108,10 @@ pub fn prewarm_session(
 /// Shared options for all one-shot analyses.
 #[derive(Debug, Clone, Default, Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The protocol defines separate fields for these values"
+)]
 pub struct AnalysisOptions {
     /// Project root to analyze. `None` resolves to the current working
     /// directory.

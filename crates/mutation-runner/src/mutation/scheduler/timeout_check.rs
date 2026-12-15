@@ -19,6 +19,8 @@
 //! a test slower but finite, by more than `timeout_ms`, is `timeout` where
 //! the doubled retry could give `killed`. Both count as detected.
 
+use crate::mutation::scheduler::AttemptFlags;
+use crate::mutation::scheduler::JobFlags;
 use std::time::Duration;
 
 use fallow_output::MutantStatus;
@@ -52,9 +54,14 @@ impl Phase<'_> {
             return Ok((None, Attempt::decided(MutantStatus::Pending, None, None)));
         }
         let (ran, mut attempt) = ran?;
-        if job.watchdog_retry && attempt.no_result {
+        if job.flags.contains(JobFlags::WATCHDOG_RETRY)
+            && attempt.flags.contains(AttemptFlags::NO_RESULT)
+        {
             let retry = ran.as_ref().unwrap_or(job);
-            attempt.settled = worker.passes_control(retry, &retry.tests, self.caps)?;
+            attempt.flags = attempt.flags.with_value(
+                AttemptFlags::SETTLED,
+                worker.passes_control(retry, &retry.tests, self.caps)?,
+            );
         }
         Ok((ran, attempt))
     }
@@ -69,10 +76,12 @@ impl Phase<'_> {
             let attempt = worker.check_timeout_load(&ran, self.caps, attempt);
             return Ok((Some(ran), attempt));
         }
-        if job.watchdog_retry && self.start.is_none() {
+        if job.flags.contains(JobFlags::WATCHDOG_RETRY) && self.start.is_none() {
             let widened = worker.widen_for_load(job, self.caps)?;
             let attempt = worker.run_with_retry(&widened, self.caps)?;
-            if attempt.status == MutantStatus::Timeout && !attempt.settled {
+            if attempt.status == MutantStatus::Timeout
+                && !attempt.flags.contains(AttemptFlags::SETTLED)
+            {
                 worker.memo.load.note(worker.config.clock.now());
             }
             return Ok((Some(widened), attempt));
@@ -82,17 +91,21 @@ impl Phase<'_> {
                 return Ok((None, Attempt::decided(MutantStatus::Pending, None, None)));
             };
             let attempt = worker.run_with_retry(&clamped, self.caps)?;
-            if attempt.status == MutantStatus::Timeout && !attempt.settled {
+            if attempt.status == MutantStatus::Timeout
+                && !attempt.flags.contains(AttemptFlags::SETTLED)
+            {
                 worker.memo.load.note(worker.config.clock.now());
             }
             return Ok((Some(clamped), attempt));
         }
         let attempt = worker.run_with_retry(job, self.caps)?;
-        if !job.loop_settles {
+        if !job.flags.contains(JobFlags::LOOP_SETTLES) {
             return worker.recheck_foreign_window(job, self.caps, attempt);
         }
         if self.start.is_none() {
-            if attempt.status == MutantStatus::Timeout && !attempt.settled {
+            if attempt.status == MutantStatus::Timeout
+                && !attempt.flags.contains(AttemptFlags::SETTLED)
+            {
                 worker.memo.load.note(worker.config.clock.now());
             }
             return Ok((None, attempt));
@@ -114,7 +127,7 @@ impl Job {
         Self {
             timeout_ms: timeout,
             loop_budget_ms: loop_budget_ms(timeout),
-            loop_settles: true,
+            flags: self.flags.with(JobFlags::LOOP_SETTLES),
             ..self.clone()
         }
     }
@@ -142,7 +155,9 @@ impl Worker<'_> {
         attempt: Attempt,
     ) -> Result<(Option<Job>, Attempt), ScheduleError> {
         if !attempt.can_load_check() || self.link.is_none() || reserve::expired(self.config) {
-            if attempt.status == MutantStatus::Timeout && !attempt.settled {
+            if attempt.status == MutantStatus::Timeout
+                && !attempt.flags.contains(AttemptFlags::SETTLED)
+            {
                 self.memo.load.note(self.config.clock.now());
             }
             return Ok((None, attempt));
@@ -157,7 +172,13 @@ impl Worker<'_> {
             if !settled {
                 self.memo.load.note(self.config.clock.now());
             }
-            return Ok((None, Attempt { settled, ..attempt }));
+            return Ok((
+                None,
+                Attempt {
+                    flags: attempt.flags.with_value(AttemptFlags::SETTLED, settled),
+                    ..attempt
+                },
+            ));
         }
         self.memo.load.note(self.config.clock.now());
         let second = self.run_with_retry(&measured, caps)?;
@@ -165,14 +186,22 @@ impl Worker<'_> {
             return Ok((Some(measured), second));
         }
         let settled = measured_ms <= measured.timeout_ms / FAST_CONTROL_DIVISOR;
-        Ok((Some(measured), Attempt { settled, ..second }))
+        Ok((
+            Some(measured),
+            Attempt {
+                flags: second.flags.with_value(AttemptFlags::SETTLED, settled),
+                ..second
+            },
+        ))
     }
 
     /// Marks a timeout as settled when a control run of the same tests is
     /// fast. Each other attempt stays as it is.
     fn check_timeout_load(&mut self, job: &Job, caps: Capabilities, attempt: Attempt) -> Attempt {
         if !attempt.can_load_check() || self.link.is_none() || reserve::expired(self.config) {
-            if attempt.status == MutantStatus::Timeout && !attempt.settled {
+            if attempt.status == MutantStatus::Timeout
+                && !attempt.flags.contains(AttemptFlags::SETTLED)
+            {
                 self.memo.load.note(self.config.clock.now());
             }
             return attempt;
@@ -183,7 +212,10 @@ impl Worker<'_> {
         if !settled {
             self.memo.load.note(self.config.clock.now());
         }
-        Attempt { settled, ..attempt }
+        Attempt {
+            flags: attempt.flags.with_value(AttemptFlags::SETTLED, settled),
+            ..attempt
+        }
     }
 
     /// The duration of a passing control run of the tests of `job`. `None`
@@ -235,6 +267,8 @@ impl Attempt {
     /// result and is not settled yet. A watchdog timeout keeps the doubled
     /// retry, also when a new companion is ready after it (issue #5528).
     const fn can_load_check(&self) -> bool {
-        matches!(self.status, MutantStatus::Timeout) && !self.settled && !self.no_result
+        matches!(self.status, MutantStatus::Timeout)
+            && !self.flags.contains(AttemptFlags::SETTLED)
+            && !self.flags.contains(AttemptFlags::NO_RESULT)
     }
 }

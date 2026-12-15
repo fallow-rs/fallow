@@ -4,6 +4,10 @@
 //! [`run_mutation`] plans through the engine, then runs the tests of the
 //! project against each planned mutant through the embedded companion.
 
+use crate::mutation::report::CompletionFactsFlags;
+use crate::mutation::scheduler::ScheduleConfigFlags;
+use fallow_engine::mutation::MutationPlanRequestFlags;
+use fallow_engine::resolved_run::SessionAdjustmentsFlags;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -275,7 +279,7 @@ fn load_session(
     Ok(
         dead_code.open_session_adjusted(crate::run::SessionAdjustments {
             // The plan excludes mutants in top-level side-effect sinks.
-            security_facts_requested: true,
+            flags: SessionAdjustmentsFlags::SECURITY_FACTS_REQUESTED,
             rules,
             ..Default::default()
         }),
@@ -395,19 +399,20 @@ pub(super) fn plan_with_wraps(
     let mut request = MutationPlanRequest {
         scope,
         operators,
-        allow_side_effects: options.allow_side_effects,
+        flags: fallow_types::flag_set!(MutationPlanRequestFlags {
+            ALLOW_SIDE_EFFECTS: options.allow_side_effects,
+            FUNCTION_SCOPE: options.function_scope || mutation_config.function_scope == Some(true),
+            RECORD_EXPORTS: variant == PlanVariant::Record,
+            OBSERVE: variant == PlanVariant::Observe,
+            PROBES: variant == PlanVariant::Run
+                && super::mutation_reach::enabled(options, configured)
+                && !super::mutation_reach::yields_to_test_run(options, &cache_dir, resolved.root(),),
+        }),
         max_mutants: options.max_mutants,
         mutants_per_line,
-        function_scope: options.function_scope || mutation_config.function_scope == Some(true),
-        skip_component_files: false,
         mutant_ids: (!options.mutant_ids.is_empty())
             .then(|| options.mutant_ids.iter().cloned().collect()),
-        record_exports: variant == PlanVariant::Record,
-        observe: variant == PlanVariant::Observe,
         dry_run_scope: options.dry_run_scope,
-        probes: variant == PlanVariant::Run
-            && super::mutation_reach::enabled(options, configured)
-            && !super::mutation_reach::yields_to_test_run(options, &cache_dir, resolved.root()),
         base_sources: Arc::new(BTreeMap::new()),
         authored: crate::mutation::authored::requests(&options.authored),
         runner_config: runner_config(options, &session, resolved.root(), Runner::Vitest)
@@ -431,7 +436,7 @@ pub(super) fn plan_with_wraps(
                 selected = Some(runner);
                 let context = (&session, (&resolved, cache_dir.as_path()));
                 let (probes, key) = super::mutation_reach::plan_probes(
-                    request.probes,
+                    request.flags.contains(MutationPlanRequestFlags::PROBES),
                     options,
                     runner,
                     context,
@@ -1046,7 +1051,11 @@ fn settle_journal(
         reused: outcome
             .results
             .values()
-            .filter(|result| result.resumed)
+            .filter(|result| {
+                result
+                    .flags
+                    .contains(crate::mutation::scheduler::MutantOutcomeFlags::RESUMED)
+            })
             .count()
             + outcome
                 .overlay_results
@@ -1201,9 +1210,13 @@ fn execute(
     let config = ScheduleConfig {
         init,
         runner: range.clone(),
-        kill_matrix: options.kill_matrix,
+        flags: fallow_types::flag_set!(ScheduleConfigFlags {
+            KILL_MATRIX: options.kill_matrix,
+            TARGET_FULL: options.kill_matrix_full,
+            REPEAT_DRY_RUN: options.repeat_dry_run,
+            IGNORE_STATIC: planned.ignore_static,
+        }),
         targets: options.kill_matrix_targets.clone(),
-        target_full: options.kill_matrix_full,
         concurrency: options
             .concurrency
             .unwrap_or_else(super::mutation_workers::default_concurrency),
@@ -1217,8 +1230,6 @@ fn execute(
         retry_scope: options.retry_scope,
         mutant_time_cap: options.mutant_time_cap.resolve(options.kill_matrix),
         dry_run_scope: options.dry_run_scope,
-        repeat_dry_run: options.repeat_dry_run,
-        ignore_static: planned.ignore_static,
     };
     let spawner = ProcessSpawner {
         runtime: runtime.path.clone(),
@@ -1447,14 +1458,16 @@ pub fn run_with_typechecker(
         plan,
         results: &results,
         baseline_failures: &baseline,
-        worktree_changed: !changed_paths.is_empty(),
-        worktree_unchecked: check_error.is_some(),
-        unretried: outcome.is_some_and(|outcome| has_unretried(plan, outcome)),
-        interrupted: outcome.is_some_and(|outcome| outcome.interrupted),
+        flags: fallow_types::flag_set!(CompletionFactsFlags {
+            WORKTREE_CHANGED: !changed_paths.is_empty(),
+            WORKTREE_UNCHECKED: check_error.is_some(),
+            UNRETRIED: outcome.is_some_and(|outcome| has_unretried(plan, outcome)),
+            INTERRUPTED: outcome.is_some_and(|outcome| outcome.interrupted),
+            TYPECHECK_FAILED: after.typecheck.issue.is_some(),
+        }),
         unloaded_paths: outcome.map_or(&[], |outcome| outcome.unloaded_paths.as_slice()),
         undiscovered_test_files: outcome
             .map_or(&[], |outcome| outcome.undiscovered_test_files.as_slice()),
-        typecheck_failed: after.typecheck.issue.is_some(),
         promoted: outcome.map_or(&[], |outcome| outcome.promoted.as_slice()),
     });
     let mut errors = run_issues(plan, outcome, &changed_paths, check_error);

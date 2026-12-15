@@ -1,3 +1,7 @@
+use crate::check::CheckResultFlags;
+use crate::check::PrintCheckFlags;
+use crate::dupes::DupesRenderFlags;
+use crate::health::HealthPrintFlags;
 use fallow_engine::audit::{audit_keys, audit_run};
 use fallow_engine::duplicates::EngineCloneMetadata;
 use std::io::IsTerminal;
@@ -146,10 +150,12 @@ fn audit_gate_outcomes(result: &AuditResult) -> Option<fallow_output::GateOutcom
             .check
             .as_ref()
             .and_then(|check| check.type_aware_meta.as_ref()),
-        result
-            .check
-            .as_ref()
-            .is_some_and(|check| check.config.semantic_refinable_capped),
+        result.check.as_ref().is_some_and(|check| {
+            check
+                .config
+                .runtime
+                .contains(fallow_config::ResolvedConfigFlags::SEMANTIC_REFINABLE_CAPPED)
+        }),
         audit_parse_error_outcome(result),
         result
             .weakening_gate
@@ -432,14 +438,14 @@ fn print_audit_human(result: &AuditResult, quiet: bool, explain: bool, output: O
         crate::discovery_note::print_all_source_excluded_warning(
             &check.workspace_diagnostics,
             check.discovered_file_count,
-            check.explain_skipped,
+            check.flags.contains(CheckResultFlags::EXPLAIN_SKIPPED),
             quiet,
             check.config.output,
         );
         crate::discovery_note::print_default_ignore_exclusion_note(
             &check.config.root,
             &check.workspace_diagnostics,
-            check.explain_skipped,
+            check.flags.contains(CheckResultFlags::EXPLAIN_SKIPPED),
             quiet,
             check.config.output,
         );
@@ -610,18 +616,15 @@ fn print_audit_dead_code_section(
     let _ = crate::check::print_check_result(
         check,
         crate::check::PrintCheckOptions {
-            quiet,
-            explain,
-            regression_json: false,
+            flags: fallow_types::flag_set!(PrintCheckFlags {
+                QUIET: quiet,
+                EXPLAIN: explain,
+                SUMMARY_HEADING: true,
+            }),
             group_by: None,
             top: None,
-            summary: false,
-            summary_heading: true,
-            show_explain_tip: false,
             type_aware_scope: None,
             json_style: crate::json_style::JsonStyle::Compact,
-            fail_on_parse_error: false,
-            exit_reason: false,
             architecture_layout: crate::report::ArchitectureLayout::Embedded,
         },
     );
@@ -637,13 +640,13 @@ fn print_audit_duplication_section(
         show_headers,
         "── Duplication ────────────────────────────────────",
     );
-    let _ = crate::dupes::print_audit_dupes_result(&crate::dupes::DupesRenderOptions {
+    let _ = crate::dupes::print_dupes_result(&crate::dupes::DupesRenderOptions {
         result: dupes,
-        quiet,
-        explain,
-        summary: false,
-        summary_heading: true,
-        show_explain_tip: false,
+        flags: fallow_types::flag_set!(DupesRenderFlags {
+            QUIET: quiet,
+            EXPLAIN: explain,
+            SUMMARY_HEADING: true,
+        }),
         json_style: crate::json_style::JsonStyle::Compact,
     });
 }
@@ -758,18 +761,15 @@ fn print_audit_complexity_section(
     let _ = crate::health::print_health_result(
         health,
         crate::health::HealthPrintOptions {
-            quiet,
-            explain,
+            flags: fallow_types::flag_set!(HealthPrintFlags {
+                QUIET: quiet,
+                EXPLAIN: explain,
+                SUMMARY_HEADING: true,
+            }),
             gates: fallow_engine::health::HealthGateOptions::default(),
             baseline_path: None,
-            summary: false,
-            summary_heading: true,
-            show_explain_tip: false,
             type_aware_scope: None,
-            skip_score_and_trend: false,
-            css_requested: false,
             json_style: crate::json_style::JsonStyle::Compact,
-            exit_reason: false,
         },
     );
 }
@@ -1353,7 +1353,7 @@ fn build_audit_dead_code_json_with_results(
         results,
         &check.config.root,
         check.elapsed,
-        check.config_fixable,
+        check.flags.contains(CheckResultFlags::CONFIG_FIXABLE),
         &check.workspace_diagnostics,
         check
             .baseline_staleness

@@ -369,7 +369,9 @@ fn react_router_authored_entry_server_does_not_credit_isbot() {
 fn collect_unused_exports_with_entry_exports(fixture: &str) -> Vec<(String, String)> {
     let root = fixture_path(fixture);
     let mut config = create_config(root.clone());
-    config.include_entry_exports = true;
+    config.runtime = config
+        .runtime
+        .with(fallow_config::ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
     let results = fallow_core::analyze(&config).expect("analysis should succeed");
     collect_unused_exports(&root, &results)
 }

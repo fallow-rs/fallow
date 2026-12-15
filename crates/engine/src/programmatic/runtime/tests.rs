@@ -1,4 +1,8 @@
 use crate::duplicates::EngineCloneMetadata;
+use crate::health::HealthExecutionFlags;
+use crate::programmatic::CombinedFlags;
+use crate::programmatic::ComplexityFlags;
+use crate::programmatic::ProjectInfoFlags;
 use std::path::{Path, PathBuf};
 
 use fallow_output::{CHECK_SCHEMA_VERSION, DiffIndex, HealthReport};
@@ -94,8 +98,8 @@ fn metadata_and_dupes_do_not_inherit_analysis_stage_diagnostics() {
 
     let project_info = crate::programmatic::serialize_project_info_programmatic_json(
         crate::programmatic::run_project_info(&crate::programmatic::ProjectInfoOptions {
+            flags: crate::programmatic::ProjectInfoFlags::empty(),
             analysis: analysis.clone(),
-            ..crate::programmatic::ProjectInfoOptions::default()
         })
         .expect("project info"),
     )
@@ -132,8 +136,7 @@ fn project_info_runs_the_analysis_plugin_stage() {
                     no_cache: true,
                     ..analysis_at(&fixtures.join(fixture))
                 },
-                entry_points: true,
-                ..crate::programmatic::ProjectInfoOptions::default()
+                flags: ProjectInfoFlags::ENTRY_POINTS,
             })
             .expect("project info"),
         )
@@ -304,9 +307,11 @@ fn run_combined_returns_typed_sections_before_json() {
     let output = run_combined(&CombinedOptions {
         analysis: analysis_at(root),
         health_options: ComplexityOptions {
-            complexity: true,
-            file_scores: true,
-            score: true,
+            flags: fallow_types::flag_set!(ComplexityFlags {
+                COMPLEXITY: true,
+                FILE_SCORES: true,
+                SCORE: true,
+            }),
             ..ComplexityOptions::default()
         },
         ..CombinedOptions::default()
@@ -358,9 +363,10 @@ fn combined_programmatic_json_carries_diagnostics_without_a_dead_code_section() 
 
         let output = run_combined(&CombinedOptions {
             analysis: analysis_at(root),
-            dead_code,
-            duplication,
-            health: true,
+            flags: CombinedFlags::ALL_DOMAINS
+                .with_value(CombinedFlags::DEAD_CODE, dead_code)
+                .with_value(CombinedFlags::DUPLICATION, duplication)
+                .with(CombinedFlags::HEALTH),
             ..CombinedOptions::default()
         })
         .expect("combined output");
@@ -403,10 +409,12 @@ fn derives_programmatic_health_execution_options_from_api_contracts() {
         },
         max_cyclomatic: Some(12),
         top: Some(5),
-        complexity_breakdown: true,
-        complexity: true,
-        ownership: true,
-        score: true,
+        flags: fallow_types::flag_set!(ComplexityFlags {
+            COMPLEXITY_BREAKDOWN: true,
+            COMPLEXITY: true,
+            OWNERSHIP: true,
+            SCORE: true,
+        }),
         min_commits: Some(3),
         ..ComplexityOptions::default()
     };
@@ -417,22 +425,30 @@ fn derives_programmatic_health_execution_options_from_api_contracts() {
 
     assert_eq!(execution.root, canonical_root(root));
     assert!(matches!(execution.output, OutputFormat::Human));
-    assert!(execution.no_cache);
+    assert!(execution.flags.contains(HealthExecutionFlags::NO_CACHE));
     assert_eq!(execution.threads, 2);
-    assert!(execution.quiet);
-    assert!(execution.complexity_breakdown);
+    assert!(execution.flags.contains(HealthExecutionFlags::QUIET));
+    assert!(
+        execution
+            .flags
+            .contains(HealthExecutionFlags::COMPLEXITY_BREAKDOWN)
+    );
     assert_eq!(execution.thresholds.max_cyclomatic, Some(12));
     assert_eq!(execution.top, Some(5));
-    assert!(execution.production);
+    assert!(execution.flags.contains(HealthExecutionFlags::PRODUCTION));
     assert_eq!(execution.production_override, Some(true));
-    assert!(execution.complexity);
-    assert!(execution.hotspots);
-    assert!(execution.ownership);
-    assert!(execution.score);
+    assert!(execution.flags.contains(HealthExecutionFlags::COMPLEXITY));
+    assert!(execution.flags.contains(HealthExecutionFlags::HOTSPOTS));
+    assert!(execution.flags.contains(HealthExecutionFlags::OWNERSHIP));
+    assert!(execution.flags.contains(HealthExecutionFlags::SCORE));
     assert_eq!(execution.min_commits, Some(3));
-    assert!(execution.explain);
-    assert!(execution.enforce_coverage_gap_gate);
-    assert!(!execution.performance);
+    assert!(execution.flags.contains(HealthExecutionFlags::EXPLAIN));
+    assert!(
+        execution
+            .flags
+            .contains(HealthExecutionFlags::ENFORCE_COVERAGE_GAP_GATE)
+    );
+    assert!(!execution.flags.contains(HealthExecutionFlags::PERFORMANCE));
     assert!(execution.runtime_coverage.is_none());
     assert!(execution.group_by.is_none());
 }
@@ -451,7 +467,7 @@ fn run_health_with_session_reuses_existing_discovery() {
     let options = ComplexityOptions {
         analysis: analysis_at(project.path()),
         max_cyclomatic: Some(1),
-        complexity: true,
+        flags: ComplexityFlags::COMPLEXITY,
         ..ComplexityOptions::default()
     };
     let resolved = resolve_programmatic_analysis_context(&options.analysis)
@@ -573,9 +589,9 @@ fn combined_sections_follow_config_production_modes() {
                 no_cache: true,
                 ..AnalysisOptions::default()
             },
-            include_entry_exports: true,
+            flags: CombinedFlags::ALL_DOMAINS.with(CombinedFlags::INCLUDE_ENTRY_EXPORTS),
             health_options: ComplexityOptions {
-                complexity: true,
+                flags: ComplexityFlags::COMPLEXITY,
                 ..ComplexityOptions::default()
             },
             ..CombinedOptions::default()
@@ -618,8 +634,7 @@ fn run_health_with_session_reuses_styling_reference_surface() {
 
     let options = ComplexityOptions {
         analysis: analysis_at(project.path()),
-        css: true,
-        css_deep: true,
+        flags: ComplexityFlags::CSS.with(ComplexityFlags::CSS_DEEP),
         ..ComplexityOptions::default()
     };
     let resolved = resolve_programmatic_analysis_context(&options.analysis)
@@ -692,7 +707,7 @@ fn run_health_with_session_artifacts_accepts_retained_dead_code_analysis() {
 
     let options = ComplexityOptions {
         analysis: analysis_at(project.path()),
-        file_scores: true,
+        flags: ComplexityFlags::FILE_SCORES,
         ..ComplexityOptions::default()
     };
     let resolved = resolve_programmatic_analysis_context(&options.analysis)
@@ -1238,8 +1253,9 @@ fn programmatic_dead_code_reports_unmatched_config_patterns_like_the_cli() {
 
     let combined = run_combined(&CombinedOptions {
         analysis: analysis_at(root),
-        duplication: false,
-        health: false,
+        flags: CombinedFlags::ALL_DOMAINS
+            .without(CombinedFlags::DUPLICATION)
+            .without(CombinedFlags::HEALTH),
         ..CombinedOptions::default()
     })
     .expect("combined output");
@@ -1366,8 +1382,9 @@ fn serialized_combined_marks_duplicate_export_config_action_fixable() {
 
     let output = run_combined(&CombinedOptions {
         analysis: analysis_at(root),
-        duplication: false,
-        health: false,
+        flags: CombinedFlags::ALL_DOMAINS
+            .without(CombinedFlags::DUPLICATION)
+            .without(CombinedFlags::HEALTH),
         ..CombinedOptions::default()
     })
     .expect("combined succeeds");

@@ -1,6 +1,7 @@
 //! The plan algorithm: select files, instrument them, assign dispositions and
 //! rank the planned mutants.
 
+use crate::mutation::MutationPlanRequestFlags;
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -234,7 +235,10 @@ pub(super) fn build(
     inputs: &MutationPlanInputs<'_>,
     request: &MutationPlanRequest,
 ) -> Result<MutationPlan, MutationPlanError> {
-    Ok(build_staged(inputs, request)?.finish(inputs.root, request.probes))
+    Ok(build_staged(inputs, request)?.finish(
+        inputs.root,
+        request.flags.contains(MutationPlanRequestFlags::PROBES),
+    ))
 }
 
 impl<'a> Context<'a> {
@@ -261,8 +265,10 @@ impl<'a> Context<'a> {
                     .clone()
                     .unwrap_or_else(|| Operator::DEFAULT.to_vec()),
                 ranges: None,
-                record_exports: request.record_exports,
-                observe: request.observe,
+                record_exports: request
+                    .flags
+                    .contains(MutationPlanRequestFlags::RECORD_EXPORTS),
+                observe: request.flags.contains(MutationPlanRequestFlags::OBSERVE),
                 ..MutationOptions::default()
             },
             test_entries: FxHashMap::default(),
@@ -382,7 +388,7 @@ pub(super) fn build_staged(
         plan,
         probe_inputs,
         workers,
-        requested: request.probes,
+        requested: request.flags.contains(MutationPlanRequestFlags::PROBES),
     })
 }
 
@@ -498,7 +504,7 @@ fn probe_files(
     reach: &TestReach,
     support: &ReachedFiles,
 ) -> (Vec<String>, Vec<String>) {
-    if !request.probes {
+    if !request.flags.contains(MutationPlanRequestFlags::PROBES) {
         return (Vec::new(), Vec::new());
     }
     let graph = inputs.graph.as_graph();
@@ -860,14 +866,11 @@ fn in_path(file: &Path, root: &Path, selected: &Path) -> bool {
 }
 
 fn plan_file(context: &Context<'_>, candidate: &Candidate<'_>) -> FileOutcome {
-    let skipped = |reason| FileOutcome {
-        skipped: Some(SkippedFile {
-            path: candidate.rel.clone(),
-            reason,
-        }),
-        ..FileOutcome::default()
-    };
-    if context.request.skip_component_files && matches!(candidate.layout, Layout::Component(_)) {
+    let flags = context.request.flags;
+    let skipped = |reason| skipped_file(&candidate.rel, reason);
+    if flags.contains(MutationPlanRequestFlags::SKIP_COMPONENT_FILES)
+        && matches!(candidate.layout, Layout::Component(_))
+    {
         return skipped(SkipReason::RunnerCannotLoad);
     }
     let Some(module) = candidate.module else {
@@ -888,7 +891,7 @@ fn plan_file(context: &Context<'_>, candidate: &Candidate<'_>) -> FileOutcome {
         .added_lines
         .as_deref()
         .map(|lines| added_line_ranges(source, lines));
-    if context.request.function_scope {
+    if flags.contains(MutationPlanRequestFlags::FUNCTION_SCOPE) {
         widen_to_functions(candidate, source, &mut options);
     }
     options.base_source = context.request.base_sources.get(&candidate.rel).cloned();
@@ -930,10 +933,12 @@ fn plan_file(context: &Context<'_>, candidate: &Candidate<'_>) -> FileOutcome {
             Ok(result) => result,
             Err(error) => return instrumentation_failure(&candidate.rel, error),
         };
-    let probe = context.request.probes.then(|| ProbeInput {
-        source: source.to_owned(),
-        options: options.clone(),
-    });
+    let probe = flags
+        .contains(MutationPlanRequestFlags::PROBES)
+        .then(|| ProbeInput {
+            source: source.to_owned(),
+            options: options.clone(),
+        });
     if !matches!(candidate.layout, Layout::Component(_)) {
         context
             .constant_parameters
@@ -980,7 +985,12 @@ fn prune_base_sinks(
     instrumented: &Instrumented,
     mutants: &mut [RankEntry],
 ) {
-    if context.request.allow_side_effects || instrumented.revert_bases.is_empty() {
+    if context
+        .request
+        .flags
+        .contains(MutationPlanRequestFlags::ALLOW_SIDE_EFFECTS)
+        || instrumented.revert_bases.is_empty()
+    {
         return;
     }
     let Some(base) = context.request.base_sources.get(&candidate.rel) else {
@@ -1013,6 +1023,10 @@ fn instrumentation_failure(path: &str, error: MutationError) -> FileOutcome {
         MutationError::ReservedName { .. } => SkipReason::ReservedName,
         MutationError::TooLarge => SkipReason::TooLarge,
     };
+    skipped_file(path, reason)
+}
+
+fn skipped_file(path: &str, reason: SkipReason) -> FileOutcome {
     FileOutcome {
         skipped: Some(SkippedFile {
             path: path.to_owned(),
@@ -1158,7 +1172,11 @@ impl<'a> FileFacts<'a> {
                 .as_ref()
                 .is_none_or(|spans| spans.iter().any(|&(from, to)| from <= start && start < to))
         };
-        let sink_starts = if context.request.allow_side_effects {
+        let sink_starts = if context
+            .request
+            .flags
+            .contains(MutationPlanRequestFlags::ALLOW_SIDE_EFFECTS)
+        {
             Vec::new()
         } else {
             let mut starts: Vec<u32> = module
@@ -1583,7 +1601,7 @@ fn framework_regions(
         })
         .map(|export| export.span.start)
         .collect();
-    let commonjs_default = config_file && module.has_cjs_exports;
+    let commonjs_default = config_file && module.has_cjs_exports();
     if starts.is_empty() && !commonjs_default {
         return Vec::new();
     }
@@ -1712,7 +1730,7 @@ pub(super) fn rank(mutants: &mut [RankEntry], max_mutants: Option<usize>) {
         .enumerate()
     {
         entry.rank = u32::try_from(index + 1).ok();
-        if !entry.mutant.operator.policy().counts_toward_limit {
+        if entry.mutant.operator.policy() != fallow_mutation::MutantPolicy::Standard {
             continue;
         }
         if counted >= limit {

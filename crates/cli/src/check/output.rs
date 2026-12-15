@@ -1,3 +1,4 @@
+use crate::check::CheckFlags;
 use std::io::{BufWriter, Write};
 use std::process::ExitCode;
 
@@ -61,7 +62,11 @@ pub(super) fn handle_type_aware_trace_output(
     config: &ResolvedConfig,
     trace_provenance: &fallow_engine::trace::TraceProvenance,
 ) -> Option<ExitCode> {
-    let (trace_opts, explain, json_style) = (opts.trace_opts, opts.explain, opts.json_style);
+    let (trace_opts, explain, json_style) = (
+        opts.trace_opts,
+        opts.flags.contains(CheckFlags::EXPLAIN),
+        opts.json_style,
+    );
     if !config.type_aware.enabled {
         return None;
     }
@@ -360,7 +365,7 @@ pub fn write_requested_sarif_file(
         results,
         config,
         sarif_path,
-        quiet: opts.quiet,
+        quiet: opts.flags.contains(CheckFlags::QUIET),
         type_aware,
         workspace_diagnostics,
     });
@@ -531,6 +536,7 @@ fn parse_class_method_target(target: &str) -> Option<(&str, &str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fallow_config::ResolvedConfigFlags;
 
     #[test]
     fn parse_trace_spec_simple() {
@@ -553,9 +559,7 @@ mod tests {
     fn make_resolved_config() -> fallow_config::ResolvedConfig {
         fallow_config::ResolvedConfig {
             extraction_mode: fallow_types::shared_state::ExtractionMode::Standard,
-            call_facts_requested: false,
-            feature_flags_requested: false,
-            security_facts_requested: false,
+            runtime: ResolvedConfigFlags::NO_CACHE.with(ResolvedConfigFlags::QUIET),
             shared_state_allowlist: Vec::new(),
             detection_config_digest: String::new(),
             root: std::path::PathBuf::from("/project"),
@@ -571,7 +575,6 @@ mod tests {
             output: OutputFormat::Json,
             cache_dir: std::path::PathBuf::from("/tmp/cache"),
             threads: 1,
-            no_cache: true,
             ignore_dependencies: fallow_config::IgnoreDependencyMatcher::default(),
             ignore_binaries: fallow_config::IgnoreDependencyMatcher::default(),
             ignore_command_entries: vec![],
@@ -596,9 +599,7 @@ mod tests {
             type_aware: fallow_config::TypeAwareConfig::default(),
             rules: fallow_config::RulesConfig::default(),
             boundaries: fallow_config::ResolvedBoundaryConfig::default(),
-            production: false,
             production_ignore: Vec::new(),
-            quiet: true,
             external_plugins: vec![],
             rule_packs: vec![],
             banned_dependencies: fallow_config::BannedDependenciesConfig::default(),
@@ -606,7 +607,6 @@ mod tests {
             dynamically_loaded: vec![],
             markup_extensions: vec![],
             overrides: vec![],
-            semantic_refinable_capped: false,
             workspace_changed_since: std::collections::BTreeMap::default(),
             workspace_patterns: Vec::new(),
             audit: fallow_config::AuditConfig::default(),
@@ -616,10 +616,6 @@ mod tests {
             security: fallow_config::SecurityConfig::default(),
             fix: fallow_config::FixConfig::default(),
             resolve: fallow_config::ResolveConfig::default(),
-            include_entry_exports: false,
-            show_cascade: false,
-            auto_imports: false,
-            fail_on_parse_error: false,
             cache_max_size_mb: None,
             cache_config_hash: 0,
             max_file_size_bytes: None,

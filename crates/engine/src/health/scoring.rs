@@ -715,7 +715,7 @@ fn template_owner<'a>(
     }
     let owner_has_component = module_by_id
         .get(&importer_id)
-        .is_some_and(|module| module.has_angular_component_template_url);
+        .is_some_and(|module| module.has_angular_component_template_url());
     owner_has_component.then_some((owner_node, owner_path))
 }
 

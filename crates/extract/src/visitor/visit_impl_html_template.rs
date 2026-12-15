@@ -4,6 +4,7 @@
 //! from an `html` tagged template. The `src` and `href` values of its
 //! `<script>` and `<link>` tags are imports, as in an `.html` file.
 
+use crate::visitor::VisitorFlags;
 use oxc_ast::ast::{
     Argument, Declaration, Expression, ImportDeclarationSpecifier, Program, Statement,
     TemplateElement, VariableDeclarator,
@@ -31,7 +32,10 @@ impl ModuleInfoExtractor {
     /// imports from a project file, is often `String.raw`, so its templates
     /// are plain text and their `src` and `href` values are not imports.
     pub(super) fn record_html_tag_provenance(&mut self, program: &Program<'_>) {
-        self.html_tag_is_project_value = program.body.iter().any(statement_binds_project_html_tag);
+        self.flags = self.flags.with_value(
+            VisitorFlags::HTML_TAG_IS_PROJECT_VALUE,
+            program.body.iter().any(statement_binds_project_html_tag),
+        );
     }
 
     /// Push the asset references of one template quasi onto `imports`, with
@@ -46,7 +50,7 @@ impl ModuleInfoExtractor {
         quasi: &TemplateElement<'_>,
         text: &str,
     ) {
-        if self.html_tag_is_project_value {
+        if self.flags.contains(VisitorFlags::HTML_TAG_IS_PROJECT_VALUE) {
             return;
         }
         let raw = quasi.value.raw.as_str();

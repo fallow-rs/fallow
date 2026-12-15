@@ -23,7 +23,9 @@ impl ModuleInfoExtractor {
                 && !spec.export_kind.is_type()
                 && spec.exported.name().as_str() == "load"
             {
-                self.has_unharvestable_load = true;
+                self.flags = self
+                    .flags
+                    .with(crate::visitor::VisitorFlags::HAS_UNHARVESTABLE_LOAD);
             }
             self.re_exports.push(ReExportInfo {
                 source: source.value.text().into_owned(),
