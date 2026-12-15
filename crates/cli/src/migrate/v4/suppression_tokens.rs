@@ -13,7 +13,7 @@ const V4_RENAMES: [(&str, &str); 2] = [
 
 /// The three boundary rules. v3 gives them one suppression kind. v4 gives
 /// each rule its own token.
-const BOUNDARY_CODES: [&str; 3] = [
+pub(super) const BOUNDARY_CODES: [&str; 3] = [
     "boundary-violation",
     "boundary-coverage",
     "boundary-call-violation",
@@ -37,8 +37,8 @@ pub(super) enum TokenRewrite {
     Keep,
     /// The token becomes this v4 code. v3.59 reads both the same way.
     Replace(String),
-    /// A boundary token. v3 applies it to all three boundary rules, v4 only
-    /// to the rule of its code. A person must check the comment.
+    /// A boundary token and its v4 code. v3 applies the token to all three
+    /// boundary rules, v4 only to the rule of its code.
     Boundary(String),
     /// No v3 rule has this token.
     Unknown,
@@ -46,11 +46,14 @@ pub(super) enum TokenRewrite {
 
 /// The v4 form of a v3 suppression token.
 pub(super) fn suppression_token(token: &str) -> TokenRewrite {
-    if let Some(identity) = token.strip_prefix(POLICY_SCOPE_ALIAS) {
-        return TokenRewrite::Replace(format!("{POLICY_SCOPE}{identity}"));
-    }
-    if fallow_types::suppress::parse_policy_rule_suppression_token(token).is_some() {
-        return TokenRewrite::Keep;
+    if token.starts_with(POLICY_SCOPE) || token.starts_with(POLICY_SCOPE_ALIAS) {
+        if fallow_types::suppress::parse_policy_rule_suppression_token(token).is_none() {
+            return TokenRewrite::Unknown;
+        }
+        return match token.strip_prefix(POLICY_SCOPE_ALIAS) {
+            Some(identity) => TokenRewrite::Replace(format!("{POLICY_SCOPE}{identity}")),
+            None => TokenRewrite::Keep,
+        };
     }
     let Some(meta) = issue_meta_for_token(token).filter(|meta| meta.kind.is_some()) else {
         return TokenRewrite::Unknown;
@@ -107,5 +110,9 @@ mod tests {
             TokenRewrite::Boundary("boundary-call-violation".into())
         );
         assert_eq!(suppression_token("unused-exprt"), TokenRewrite::Unknown);
+        assert_eq!(
+            suppression_token("policy-violations:oops"),
+            TokenRewrite::Unknown
+        );
     }
 }

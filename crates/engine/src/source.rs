@@ -21,20 +21,15 @@ pub fn suppressions_from_text(
     fallow_extract::parse_suppressions_for_file(path, source).suppressions
 }
 
-/// The byte offset of the target list of each `fallow-ignore-next-line` and
-/// `fallow-ignore-file` comment in the raw source text of the file at `path`.
-/// A marker inside a string or template literal is not in the list.
+pub use fallow_extract::SuppressionMarker;
+
+/// The `fallow-ignore-next-line` and `fallow-ignore-file` markers of the raw
+/// source text of the file at `path`, with the byte range of the targets
+/// that the analysis reads. A marker inside a string or other text that only
+/// looks like a comment has no confirmed range.
 #[must_use]
-pub fn suppression_target_offsets(path: &std::path::Path, source: &str) -> Vec<usize> {
-    fallow_extract::parse_suppressions_for_file(path, source)
-        .line_markers
-        .iter()
-        .map(|marker| marker.offset as usize)
-        .filter(|&offset| {
-            let marker = source.get(..offset).unwrap_or_default().trim_end();
-            marker.ends_with("fallow-ignore-next-line") || marker.ends_with("fallow-ignore-file")
-        })
-        .collect()
+pub fn suppression_markers(path: &std::path::Path, source: &str) -> Vec<SuppressionMarker> {
+    fallow_extract::suppression_markers_for_file(path, source)
 }
 
 /// The source files that an analysis of `config` reads.
