@@ -13,6 +13,7 @@ import {
   parseSymbols,
   payloads,
   record,
+  sectionSizes,
 } from "./binary-size-ledger.mjs";
 
 test("size addresses are decimal and nm keeps the largest alias in either order", () => {
@@ -180,4 +181,35 @@ test("write preserves budgets unless update-budgets is set", () => {
   assert.deepEqual(refreshed.linux.budget, current);
   assert.deepEqual(refreshed.linux.source, source);
   assert.deepEqual(refreshed.target, ledger.target);
+});
+
+test("nightly growth warns for each build and keeps the full check report", () => {
+  const current = structuredClone(baseline);
+  current.minimal.stripped++;
+  current.default.stripped += 4097;
+  current.default.groups.audit++;
+  const check = compare(current, baseline);
+  assert.equal(check.exitCode, 1);
+  const nightly = compare(current, baseline, true);
+  assert.equal(nightly.exitCode, 0);
+  assert.deepEqual(nightly.failures, []);
+  assert.equal(nightly.report, check.report);
+  assert.match(nightly.warnings[0], /^::warning::minimal stripped is \+1 B above budget/u);
+  assert.match(nightly.warnings[1], /^::warning::default stripped is \+4097 B above budget/u);
+  assert.deepEqual(compare(baseline, baseline, true).warnings, []);
+  delete current.default.groups.audit;
+  assert.throws(() => compare(current, baseline, true), /Invalid bytes for default.audit/u);
+});
+
+test("incomplete or malformed tool output fails before budget comparison", () => {
+  const output = ".text 1 0\n.rodata 1 1\n.data.rel.ro 1 2\n.eh_frame 1 3\n.gcc_except_table 1 4";
+  assert.equal(sectionSizes(parseSections(output))[".eh_frame"], 1);
+  for (const line of output.split("\n")) {
+    assert.throws(
+      () => sectionSizes(parseSections(output.replace(line, ""))),
+      /Missing or invalid section/u,
+    );
+  }
+  assert.throws(() => parseSymbols("malformed"), /No sized symbols/u);
+  assert.throws(() => parseCrates("{"), SyntaxError);
 });

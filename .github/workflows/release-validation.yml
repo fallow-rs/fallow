@@ -110,7 +110,12 @@ jobs:
         if: ${{ !inputs.ledger }}
         env:
           CARGO_HOME: /tmp/ledger-cargo
-        run: node scripts/binary-size-ledger.mjs --check
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            node scripts/binary-size-ledger.mjs --report-only
+          else
+            node scripts/binary-size-ledger.mjs --check
+          fi
 
   windows-verify:
     if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}

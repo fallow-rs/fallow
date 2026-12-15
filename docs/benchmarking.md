@@ -15,8 +15,11 @@ and group totals. Allow one page for that difference. Group growth appears
 in the log and job summary and does not hold a release.
 
 The default branch schedules checks of `main` and `v4` at 05:00 UTC each
-day. Monday includes all validation jobs. The other days run only the size
-job. The schedule takes effect when the workflow reaches the default branch.
+day. Scheduled runs use `--report-only`. They warn for each stripped file
+above budget and show all group changes in the job summary. Growth does
+not fail a scheduled run. An invalid measurement fails every run. Monday
+includes all validation jobs. The other days run only the size job. The
+schedule takes effect when the workflow reaches the default branch.
 
 To measure a branch, run
 `gh workflow run release-validation.yml --ref <branch> -f ledger=true`.
@@ -26,7 +29,7 @@ Download the `binary-size` artifact. For intended growth, set the affected
 Give one line of reason in the PR body. Review all changes to the budgets.
 After a cut, lower the affected file and group budgets. Use
 `-f check_size=true` instead of `-f ledger=true` to check a branch against
-its committed budgets.
+its committed budgets with the same limits as a release.
 
 Use Node 26, GNU binutils, musl-tools and the pinned Rust toolchain at the
 repository root.

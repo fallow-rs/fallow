@@ -29,6 +29,22 @@ export function parseSections(output) {
   return sections;
 }
 
+export function sectionSizes(all, names = sectionNames) {
+  return Object.fromEntries(
+    names.map((name, i) => {
+      const section = all[name];
+      if (
+        !Number.isSafeInteger(section?.size) ||
+        section.size <= 0 ||
+        !Number.isSafeInteger(section.address) ||
+        section.address < 0
+      )
+        throw new Error("Missing or invalid section " + name);
+      return [sectionNames[i], section.size];
+    }),
+  );
+}
+
 export function parseSymbols(output) {
   const symbols = new Map();
   for (const line of output.split("\n")) {
@@ -120,7 +136,8 @@ export function groupReport(symbols, rodata, tables, textSection) {
 // the hosted runner. Its .text size and group totals were identical.
 const pageBytes = 4096;
 
-export function compare(measurement, budget) {
+export function compare(measurement, budget, reportOnly = false) {
+  const warnings = [];
   const failures = [];
   const report = [];
   for (const build of ["minimal", "default"]) {
@@ -134,7 +151,11 @@ export function compare(measurement, budget) {
     }
     const sizeDelta = delta("stripped", current.stripped, limits.stripped);
     const line = `${build} stripped: ${current.stripped} B (budget ${limits.stripped} B + ${pageBytes} B tolerance)`;
-    if (sizeDelta > pageBytes) failures.push(line);
+    if (reportOnly && sizeDelta > 0)
+      warnings.push(
+        `::warning::${build} stripped is +${sizeDelta} B above budget (${current.stripped} B vs ${limits.stripped} B)`,
+      );
+    if (!reportOnly && sizeDelta > pageBytes) failures.push(line);
     report.push(
       "### " + line,
       "",
@@ -152,7 +173,7 @@ export function compare(measurement, budget) {
     }
     report.push("");
   }
-  return { failures, report: report.join("\n") };
+  return { failures, warnings, exitCode: failures.length ? 1 : 0, report: report.join("\n") };
 }
 
 export function record(ledger, key, measurement, source, updateBudgets) {
@@ -324,11 +345,7 @@ function measure(minimal) {
         "__TEXT,__gcc_except_tab",
       ]
     : sectionNames;
-  const sections = Object.fromEntries(
-    names.map((name, i) => [sectionNames[i], all[name]?.size ?? 0]),
-  );
-  if (!sections[".text"] || !sections[".rodata"]) throw new Error("Missing code or read-only data");
-  if (mac && !sections[".data.rel.ro"]) throw new Error("Missing __DATA_CONST,__const");
+  const sections = sectionSizes(all, names);
   const symbols = mac
     ? machSymbols(run("llvm-nm", "-n", "-C", "--defined-only", binary), all)
     : parseSymbols(run("nm", "-C", "--size-sort", "--print-size", binary));
@@ -382,27 +399,34 @@ function environment() {
 
 if (import.meta.main) {
   const mode = process.argv.slice(2).join(" ");
-  if (!["--write", "--write --update-budgets", "--check"].includes(mode))
-    throw new Error("Use --check or --write [--update-budgets]");
+  const reportOnly = mode === "--report-only";
+  const check = reportOnly || mode === "--check";
+  if (!check && !["--write", "--write --update-budgets"].includes(mode))
+    throw new Error("Use --check, --report-only or --write [--update-budgets]");
   const ledger = JSON.parse(readFileSync(path, "utf8"));
   const previous = ledger[platform];
-  if (mode === "--check" && !previous) throw new Error("No budget for " + platform);
+  if (check && !previous) throw new Error("No budget for " + platform);
   const source = environment();
-  if (mode === "--check" && previous.source?.image !== source.image) {
+  if (check && previous.source?.image !== source.image) {
     console.warn(
       `Warning: runner image ${source.image} differs from baseline ${previous.source?.image}`,
     );
   }
   const measurement = { minimal: measure(true), default: measure(false) };
-  if (mode === "--check") {
-    const { failures, report } = compare(measurement, previous.budget);
+  if (check) {
+    const { failures, warnings, exitCode, report } = compare(
+      measurement,
+      previous.budget,
+      reportOnly,
+    );
+    for (const warning of warnings) console.log(warning);
     console.log(report);
     if (process.env.GITHUB_STEP_SUMMARY)
       appendFileSync(process.env.GITHUB_STEP_SUMMARY, report + "\n");
     if (failures.length) {
       console.error("Over budget:\n" + failures.join("\n"));
-      process.exitCode = 1;
     }
+    process.exitCode = exitCode;
   } else {
     const updated = record(
       ledger,
