@@ -1056,3 +1056,51 @@ fn the_fingerprint_reads_a_gitignore_that_links_inside_the_repository() {
 
     assert_ne!(analysis_fingerprint_for_version(&config, "1.0.0"), before);
 }
+
+#[test]
+fn the_fingerprint_tracks_referenced_hidden_tsconfig_and_its_extends_parent() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    std::fs::create_dir_all(root.join(".config")).expect("create .config dir");
+    std::fs::write(
+        root.join("tsconfig.json"),
+        r#"{"files":[],"references":[{"path":"./.config/app.json"}]}"#,
+    )
+    .expect("write solution tsconfig");
+    std::fs::write(
+        root.join(".config/base.json"),
+        r#"{"compilerOptions":{"importHelpers":false}}"#,
+    )
+    .expect("write base");
+    std::fs::write(
+        root.join(".config/app.json"),
+        r#"{"extends":"./base.json"}"#,
+    )
+    .expect("write app");
+
+    let config = fallow_config::FallowConfig::default().resolve(
+        root.to_path_buf(),
+        fallow_config::OutputFormat::Json,
+        1,
+        true,
+        true,
+        None,
+    );
+    let before = analysis_fingerprint_for_version(&config, "1.0.0");
+
+    std::fs::write(
+        root.join(".config/base.json"),
+        r#"{"compilerOptions":{"importHelpers":true}}"#,
+    )
+    .expect("toggle importHelpers in parent");
+    let after_parent = analysis_fingerprint_for_version(&config, "1.0.0");
+    assert_ne!(after_parent, before);
+
+    std::fs::write(
+        root.join(".config/app.json"),
+        r#"{"extends":"./base.json","compilerOptions":{"importHelpers":false}}"#,
+    )
+    .expect("override importHelpers in referenced config");
+    let after_ref = analysis_fingerprint_for_version(&config, "1.0.0");
+    assert_ne!(after_ref, after_parent);
+}

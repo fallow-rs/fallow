@@ -990,6 +990,8 @@ mod sanity_plugin;
 mod serverless_framework_plugin;
 #[path = "integration_test/textlint_plugin.rs"]
 mod textlint_plugin;
+#[path = "integration_test/tsconfig_import_helpers.rs"]
+mod tsconfig_import_helpers;
 #[path = "integration_test/type_only_namespace.rs"]
 mod type_only_namespace;
 #[path = "integration_test/typescript_content_mapper_plugin.rs"]

@@ -1067,6 +1067,10 @@ fn merge_plugin_result_fields(
             result.tsconfig_jsx_dirs.push(dir);
         }
     }
+    super::push_missing(
+        &mut result.tsconfig_references,
+        plugin_result.tsconfig_references,
+    );
     for diagnostic in plugin_result.config_diagnostics {
         if !result.config_diagnostics.contains(&diagnostic) {
             result.config_diagnostics.push(diagnostic);

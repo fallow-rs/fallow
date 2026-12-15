@@ -216,6 +216,19 @@ impl MergedTsconfig {
         self.compiler_option(name)?.as_str()
     }
 
+    /// The merged value of one `compilerOptions` key, when it is a boolean.
+    #[must_use]
+    pub fn compiler_option_bool(&self, name: &str) -> Option<bool> {
+        self.compiler_option(name)?.value().as_bool()
+    }
+
+    /// The resolved paths of all configs that this config extends, directly or
+    /// transitively, in apply order.
+    #[must_use]
+    pub fn extended_configs(&self) -> &[PathBuf] {
+        &self.merged.extended_configs
+    }
+
     /// The merged value of `files`, `include` or `exclude`.
     #[must_use]
     pub fn file_set(&self, field: TsconfigFileSet) -> Option<&TsconfigValue> {
@@ -340,6 +353,7 @@ impl MergedTsconfig {
 struct Merged {
     compiler_options: FxHashMap<String, TsconfigValue>,
     file_sets: FxHashMap<&'static str, TsconfigValue>,
+    extended_configs: Vec<PathBuf>,
     issues: Vec<TsconfigExtendsIssue>,
     seen_issues: FxHashSet<TsconfigExtendsIssue>,
 }
@@ -358,6 +372,11 @@ impl Merged {
         }
         for (name, value) in &parent.file_sets {
             self.file_sets.insert(name, value.clone());
+        }
+        for path in &parent.extended_configs {
+            if !self.extended_configs.contains(path) {
+                self.extended_configs.push(path.clone());
+            }
         }
         for issue in &parent.issues {
             self.push_issue(issue.clone());
@@ -584,6 +603,9 @@ impl ExtendsWalk<'_> {
             let (parent_merged, height) = self.merge(&parent, depth + 1);
             parent_height = parent_height.max(height);
             merged.inherit(&parent_merged);
+            if !merged.extended_configs.contains(&parent) {
+                merged.extended_configs.push(parent);
+            }
         }
         let Some(config_dir) = config_path.parent() else {
             return (merged, parent_height + 1);
