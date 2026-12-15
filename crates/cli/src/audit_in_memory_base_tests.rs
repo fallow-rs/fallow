@@ -1206,7 +1206,7 @@ fn no_cache_in_memory_base_preserves_namespace_escape_hiding_only_types() {
     let (_tmp, root) = init_sample_repo();
     std::fs::write(
         root.join(".fallowrc.json"),
-        r#"{"rules":{"namespace-escapes":"error"}}"#,
+        r#"{"rules":{"namespace-escape":"error"}}"#,
     )
     .expect("config should write");
     std::fs::write(

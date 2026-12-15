@@ -3,7 +3,7 @@
   "entry": ["src/main.ts"],
   "ignorePatterns": ["**/*.css"],
   "rules": {
-    "unused-dev-dependencies": "off",
-    "unlisted-dependencies": "off"
+    "unused-dev-dependency": "off",
+    "unlisted-dependency": "off"
   }
 }

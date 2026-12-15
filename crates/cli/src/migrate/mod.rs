@@ -154,7 +154,6 @@ pub fn run_migrate(
     }
 
     duplication::pin_duplication_mode(&mut result.config);
-    use_rule_ids(&mut result.config);
     let format = OutputFormat::pick(use_toml, use_jsonc, &result);
 
     let output_content = match format {
@@ -192,33 +191,6 @@ pub fn run_migrate(
 
     report_migration_outcome(&result);
     ExitCode::SUCCESS
-}
-
-/// Write the same rule IDs as the reports and suppression comments.
-fn use_rule_ids(config: &mut serde_json::Value) {
-    if let Some(rules) = config
-        .get_mut("rules")
-        .and_then(serde_json::Value::as_object_mut)
-    {
-        for meta in &fallow_types::rules::RULES {
-            if let Some(key) = meta.config_key
-                && key != meta.code
-                && fallow_config::KNOWN_RULE_NAMES.contains(&meta.code)
-                && !rules.contains_key(meta.code)
-                && let Some(value) = rules.remove(key)
-            {
-                rules.insert(meta.code.to_owned(), value);
-            }
-        }
-    }
-    if let Some(overrides) = config
-        .get_mut("overrides")
-        .and_then(serde_json::Value::as_array_mut)
-    {
-        for entry in overrides {
-            use_rule_ids(entry);
-        }
-    }
 }
 
 /// Reject the migration when a Fallow config already exists at `root`.

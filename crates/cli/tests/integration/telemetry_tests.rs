@@ -528,7 +528,7 @@ fn file_scoped_custom_rules_file_output_are_coarse_context_dimensions() {
     let output_path = dir.path().join("report.json");
     fs::write(
         &config_path,
-        "{\n  \"rules\": {\n    \"unused-files\": \"warn\"\n  }\n}\n",
+        "{\n  \"rules\": {\n    \"unused-file\": \"warn\"\n  }\n}\n",
     )
     .expect("write config");
     let config_arg = config_path.to_string_lossy().to_string();

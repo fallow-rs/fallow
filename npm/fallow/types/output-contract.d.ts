@@ -8334,7 +8334,7 @@ line: number
 col: number
 origin: SuppressionOrigin
 /**
- * True when `rules.require-suppression-reason` reported a suppression
+ * True when `rules.missing-suppression-reason` reported a suppression
  * comment or tag that has no reason.
  */
 missing_reason?: boolean
@@ -27026,7 +27026,7 @@ line: number
 col: number
 origin: SuppressionOrigin
 /**
- * True when `rules.require-suppression-reason` reported a suppression
+ * True when `rules.missing-suppression-reason` reported a suppression
  * comment or tag that has no reason.
  */
 missing_reason?: boolean

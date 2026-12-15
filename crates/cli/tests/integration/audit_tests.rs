@@ -7638,7 +7638,7 @@ fn audit_inherited_base_keeps_unlisted_binary_moved_into_focus() {
     .unwrap();
     fs::write(
         dir.join(".fallowrc.json"),
-        r#"{"entry": ["src/index.ts"], "rules": {"unlisted-binaries": "error"}}"#,
+        r#"{"entry": ["src/index.ts"], "rules": {"unlisted-binary": "error"}}"#,
     )
     .unwrap();
     fs::write(dir.join("src/a.ts"), "export const a = () => 'a';\n").unwrap();
@@ -7726,7 +7726,7 @@ fn audit_inherited_base_keeps_package_cycle_moved_into_focus() {
     .unwrap();
     fs::write(
         dir.join(".fallowrc.json"),
-        r#"{"rules": {"package-cycle": "error", "unused-files": "off", "unused-exports": "off"}}"#,
+        r#"{"rules": {"package-cycle": "error", "unused-file": "off", "unused-export": "off"}}"#,
     )
     .unwrap();
     fs::write(
@@ -7850,7 +7850,7 @@ fn audit_inherited_base_keeps_prop_drilling_moved_into_focus() {
         ),
         (
             ".fallowrc.json",
-            r#"{"entry": ["src/main.tsx"], "rules": {"prop-drilling": "error", "unused-files": "off", "unused-exports": "off", "unused-dependencies": "off", "thin-wrappers": "off", "duplicate-prop-shapes": "off"}}"#,
+            r#"{"entry": ["src/main.tsx"], "rules": {"prop-drilling": "error", "unused-file": "off", "unused-export": "off", "unused-dependency": "off", "thin-wrapper": "off", "duplicate-prop-shape": "off"}}"#,
         ),
         (
             "src/main.tsx",
@@ -7957,7 +7957,7 @@ fn audit_inherited_base_includes_inherited_rename_in_focus() {
     .unwrap();
     fs::write(
         dir.join(".fallowrc.json"),
-        r#"{"entry": ["src/index.ts"], "rules": {"unresolved-imports": "error", "unused-files": "off", "unused-exports": "off"}}"#,
+        r#"{"entry": ["src/index.ts"], "rules": {"unresolved-import": "error", "unused-file": "off", "unused-export": "off"}}"#,
     )
     .unwrap();
     fs::write(dir.join("src/keep.ts"), "export const keep = () => 1;\n").unwrap();
@@ -8121,7 +8121,7 @@ fn audit_inherited_base_pending_merge_rename_stays_inherited() {
     .unwrap();
     fs::write(
         dir.join(".fallowrc.json"),
-        r#"{"entry": ["src/index.ts"], "rules": {"unresolved-imports": "error", "unused-files": "off", "unused-exports": "off"}}"#,
+        r#"{"entry": ["src/index.ts"], "rules": {"unresolved-import": "error", "unused-file": "off", "unused-export": "off"}}"#,
     )
     .unwrap();
     fs::write(dir.join("src/keep.ts"), "export const keep = () => 1;\n").unwrap();

@@ -204,7 +204,7 @@ fn programmatic_reports_use_the_configured_severity_for_the_exit_code() {
         write(
             &root,
             ".fallowrc.json",
-            &serde_json::json!({"rules":{"unused-exports":severity}}).to_string(),
+            &serde_json::json!({"rules":{"unused-export":severity}}).to_string(),
         );
         let single = run_dead_code(&DeadCodeOptions {
             analysis: analysis(&root, false),

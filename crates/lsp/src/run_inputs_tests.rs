@@ -376,7 +376,7 @@ fn config_created_after_first_run_reloads() {
     );
 
     let config = root.join(".fallowrc.json");
-    std::fs::write(&config, r#"{"rules":{"unused-files":"off"}}"#).expect("create the config");
+    std::fs::write(&config, r#"{"rules":{"unused-file":"off"}}"#).expect("create the config");
     // The client reports the new file, and the server marks the store stale
     // for each session input file.
     assert!(session_input_file(&config));
@@ -509,7 +509,7 @@ fn private_type_leaks(root: &Path, options: &Value) -> usize {
     outcome.output.results.private_type_leaks.len()
 }
 
-/// A type-aware run turns the opt-in `private-type-leaks` rule on, on the CLI
+/// A type-aware run turns the opt-in `private-type-leak` rule on, on the CLI
 /// and in the editor alike. The server once skipped the default, so the
 /// VS Code status bar counted fewer findings than the sidebar (#5321). No
 /// companion runs here, so the syntactic candidate stays.
@@ -540,7 +540,7 @@ fn a_type_aware_session_reports_private_type_leaks_as_the_cli_does() {
     );
 
     let (_dir, root) = private_type_leak_project(Some(
-        r#"{ "typeAware": { "enabled": true }, "rules": { "private-type-leaks": "off" } }"#,
+        r#"{ "typeAware": { "enabled": true }, "rules": { "private-type-leak": "off" } }"#,
     ));
     assert_eq!(
         private_type_leaks(&root, &editor_on),

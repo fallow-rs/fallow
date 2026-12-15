@@ -550,7 +550,7 @@ fn namespace_escapes_in_unused_files_are_cascade_hidden() {
     .expect("package.json");
     std::fs::write(
         root.join(".fallowrc.json"),
-        r#"{"entry":["src/entry.ts"],"rules":{"unused-files":"error","namespace-escapes":"error"}}"#,
+        r#"{"entry":["src/entry.ts"],"rules":{"unused-file":"error","namespace-escape":"error"}}"#,
     )
     .expect(".fallowrc.json");
     std::fs::write(

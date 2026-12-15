@@ -86,12 +86,12 @@ describe("generated/output-contract.d.ts", () => {
         threshold: 8,
       },
       rules: {
-        "unused-exports": false,
+        "unused-export": false,
       },
       production: true,
     };
 
-    expect(sample.rules["unused-exports"]).toBe(false);
+    expect(sample.rules["unused-export"]).toBe(false);
     expect(sample.mutedCategories).toBeUndefined();
   });
 

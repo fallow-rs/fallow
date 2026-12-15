@@ -215,6 +215,8 @@ mod orchestration {
         test_only_dependencies: Severity::Off,
         dev_dependencies_in_production: Severity::Off,
         boundary_violation: Severity::Off,
+        boundary_coverage: Severity::Off,
+        boundary_call_violation: Severity::Off,
         coverage_gaps: Severity::Off,
         feature_flags: Severity::Off,
         stale_suppressions: Severity::Off,

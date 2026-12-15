@@ -592,7 +592,7 @@ pub fn bare_rule_id(rule: &RuleDef) -> &'static str {
 pub fn rule_config_key(rule: &RuleDef) -> Option<&'static str> {
     let bare = bare_rule_id(rule);
     fallow_types::finding_meta::finding_meta_by_code(bare)
-        .and_then(|meta| meta.config_key)
+        .and_then(|meta| meta.config_key.map(|_| meta.code))
         .or(match bare {
             "high-cyclomatic-complexity" => Some("complexity-cyclomatic"),
             "high-cognitive-complexity" => Some("complexity-cognitive"),

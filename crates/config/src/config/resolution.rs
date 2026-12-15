@@ -174,7 +174,7 @@ pub struct ConfigOverride {
     /// one path segment; use `**` to match across directories.
     ///
     /// Globs must match the file where the finding is reported (for
-    /// `unresolved-imports`, the importing file, not the import target).
+    /// `unresolved-import`, the importing file, not the import target).
     /// Package and binary names are not file globs; use `ignoreDependencies`
     /// and `ignoreBinaries` instead. Fallow reports any glob that matches no
     /// project file as an `override-files-unmatched` diagnostic.
@@ -182,11 +182,11 @@ pub struct ConfigOverride {
     /// Rule severities (`error`, `warn`, or `off`) applied to files matching
     /// `files`. Any omitted rule keeps its top-level severity.
     ///
-    /// Project-level rules ignore per-file overrides: `unused-dependencies`,
-    /// `unused-dev-dependencies`, `unused-optional-dependencies`,
-    /// `unlisted-dependencies`, `unlisted-binaries`, `type-only-dependencies`,
-    /// `test-only-dependencies`, `dev-dependencies-in-production`,
-    /// `duplicate-exports`, `re-export-cycle`, and `unused-catalog-entries`.
+    /// Project-level rules ignore per-file overrides: `unused-dependency`,
+    /// `unused-dev-dependency`, `unused-optional-dependency`,
+    /// `unlisted-dependency`, `unlisted-binary`, `type-only-dependency`,
+    /// `test-only-dependency`, `dev-dependency-in-production`,
+    /// `duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`.
     /// Setting one here triggers an `override-rule-ineffective` diagnostic
     /// pointing to the supported option.
     ///
@@ -342,7 +342,7 @@ pub struct ResolvedConfig {
     /// Package names and package-name globs excluded from both
     /// unused-dependency and unlisted-dependency detection.
     pub ignore_dependencies: IgnoreDependencyMatcher,
-    /// Binary names and name globs that the `unlisted-binaries` rule does
+    /// Binary names and name globs that the `unlisted-binary` rule does
     /// not report.
     pub ignore_binaries: IgnoreDependencyMatcher,
     /// Compiled `workspaces.settings`: per-workspace `ignoreDependencies`
@@ -376,19 +376,19 @@ pub struct ResolvedConfig {
     pub ignore_decorators: Vec<String>,
     /// Compiled regex matched against each declared component prop's local
     /// destructure binding name; a matching prop is exempted from
-    /// `unused-component-props`. `None` when `unusedComponentProps.ignorePattern`
+    /// `unused-component-prop`. `None` when `unusedComponentProps.ignorePattern`
     /// is unset. Compiled from the validated raw pattern in [`Self::resolve`].
     pub unused_component_props_ignore: Option<regex::Regex>,
     /// Compiled `health.tailwindIgnorePatterns` matched against normalized
     /// Tailwind arbitrary-value tokens before findings and analytics are built.
     pub tailwind_ignore_patterns: Vec<regex::Regex>,
-    /// Options for the `circular-dependencies` rule, passed through unchanged.
+    /// Options for the `circular-dependency` rule, passed through unchanged.
     pub circular_dependencies: super::CircularDependenciesConfig,
     /// Effect library options, passed through unchanged.
     pub effect: super::EffectConfig,
-    /// Options for the `test-only-exports` rule.
+    /// Options for the `test-only-export` rule.
     pub test_only_exports: super::TestOnlyExportsConfig,
-    /// Options for the `low-signal-tests` rule, passed through unchanged.
+    /// Options for the `low-signal-test` rule, passed through unchanged.
     pub low_signal_tests: super::LowSignalTestsConfig,
     /// Clone-detection settings, passed through unchanged.
     pub duplication: DuplicationConfig,
@@ -401,8 +401,8 @@ pub struct ResolvedConfig {
     /// TypeScript semantic-analysis opt-in, passed through unchanged.
     pub type_aware: TypeAwareConfig,
     /// Per-rule severities with production-mode adjustments applied: when
-    /// [`Self::production`] is set, `unused-dev-dependencies` and
-    /// `unused-optional-dependencies` are forced to `off`.
+    /// [`Self::production`] is set, `unused-dev-dependency` and
+    /// `unused-optional-dependency` are forced to `off`.
     pub rules: RulesConfig,
     /// Resolved architecture boundaries: preset expanded (honoring the
     /// tsconfig `rootDir`), auto-discovered zones added, and rules validated.
@@ -1560,10 +1560,10 @@ impl ResolvedConfig {
             })
     }
 
-    /// Default the opt-in `private-type-leaks` rule to `warn` when
+    /// Default the opt-in `private-type-leak` rule to `warn` when
     /// `type_aware.enabled` is set, because semantic confirmation makes the
     /// findings trustworthy. An explicit rule in the config always wins, so
-    /// `"private-type-leaks": "off"` stays off (issue #2170).
+    /// `"private-type-leak": "off"` stays off (issue #2170).
     ///
     /// Every surface that runs a type-aware dead-code analysis calls this
     /// after it decides `type_aware.enabled`. A surface that skips it reports

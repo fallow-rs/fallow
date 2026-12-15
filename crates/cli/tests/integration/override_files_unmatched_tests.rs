@@ -101,7 +101,7 @@ fn an_import_target_glob_is_reported_with_the_key_that_works() {
     let entry = &found[0];
     assert_eq!(entry["pattern"], ISSUE_GLOB);
     assert_eq!(entry["files"], json!([ISSUE_GLOB]));
-    assert_eq!(entry["rules"], json!(["unresolved-imports"]));
+    assert_eq!(entry["rules"], json!(["unresolved-import"]));
     assert_eq!(entry["reason"], "path-not-found");
     assert_eq!(entry["path"], ".");
     let message = entry["message"].as_str().expect("message");
@@ -131,7 +131,7 @@ fn a_glob_that_matches_a_project_file_gives_no_entry() {
         root,
         &json!([
             { "files": ["src/**/*.ts"], "rules": { "unresolved-import": "off" } },
-            { "files": ["README.md"], "rules": { "unused-files": "off" } },
+            { "files": ["README.md"], "rules": { "unused-file": "off" } },
         ]),
     );
     let envelope = json_run(root, &[]);
@@ -145,9 +145,9 @@ fn each_reason_names_its_cause() {
     set_overrides(
         root,
         &json!([
-            { "files": ["src/**/*.ts", "lib/**/*.ts"], "rules": { "unused-exports": "off" } },
-            { "files": ["src"], "rules": { "unused-files": "off" } },
-            { "files": ["typedoc", "@golar/vue"], "rules": { "unused-files": "off" } },
+            { "files": ["src/**/*.ts", "lib/**/*.ts"], "rules": { "unused-export": "off" } },
+            { "files": ["src"], "rules": { "unused-file": "off" } },
+            { "files": ["typedoc", "@golar/vue"], "rules": { "unused-file": "off" } },
         ]),
     );
     let envelope = json_run(root, &[]);
@@ -219,8 +219,8 @@ fn monorepo() -> tempfile::TempDir {
     set_overrides(
         root,
         &json!([
-            { "files": ["packages/b/src/**/*.test.ts"], "rules": { "unused-files": "off" } },
-            { "files": ["packages/c/**"], "rules": { "unused-files": "off" } },
+            { "files": ["packages/b/src/**/*.test.ts"], "rules": { "unused-file": "off" } },
+            { "files": ["packages/c/**"], "rules": { "unused-file": "off" } },
         ]),
     );
     git(root, &["init", "-q"]);
@@ -313,7 +313,7 @@ fn sarif_and_markdown_carry_the_entry() {
 }
 
 /// A stale glob is a typo, not an import target, so it gets the typo hint
-/// also when the override sets `unresolved-imports`. The note puts the globs
+/// also when the override sets `unresolved-import`. The note puts the globs
 /// with the same hint on one line.
 #[test]
 fn a_stale_glob_gets_the_typo_hint_and_one_grouped_line() {

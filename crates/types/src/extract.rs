@@ -670,7 +670,7 @@ pub struct MemberInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub override_base: Option<String>,
     /// True for a class member with the TypeScript `protected` modifier. Only
-    /// the `unused-protected-class-members` rule checks these members. Every
+    /// the `unused-protected-class-member` rule checks these members. Every
     /// other consumer that checks class members skips them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_protected: bool,

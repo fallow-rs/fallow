@@ -81,27 +81,26 @@ impl std::str::FromStr for Severity {
 /// Sets whether each rule fails the run (`error`), reports a warning
 /// (`warn`), or is disabled (`off`). Most rules default to `warn`.
 ///
-/// Rule keys use kebab-case in config files (for example, `"unused-files": "error"`).
+/// Rule keys use kebab-case in config files (for example, `"unused-file": "error"`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(transform = include_rule_aliases))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct RulesConfig {
     /// Files not reachable from any entry point. Defaults to `error`.
-    #[serde(default, alias = "unused-file")]
+    #[serde(default, rename = "unused-file")]
     pub unused_files: Severity,
     /// Exports in reachable files that no other reachable file imports.
     /// Defaults to `error`.
-    #[serde(default, alias = "unused-export")]
+    #[serde(default, rename = "unused-export")]
     pub unused_exports: Severity,
     /// Exported types that no other module uses. Defaults to `error`.
-    #[serde(default, alias = "unused-type")]
+    #[serde(default, rename = "unused-type")]
     pub unused_types: Severity,
     /// Exported signatures that reference a non-exported type from the same
     /// file. Opt-in; defaults to `off`.
-    #[serde(default = "Severity::default_off", alias = "private-type-leak")]
+    #[serde(default = "Severity::default_off", rename = "private-type-leak")]
     pub private_type_leaks: Severity,
-    /// Whether the user explicitly configured `private-type-leaks` (rather
+    /// Whether the user explicitly configured `private-type-leak` (rather
     /// than the field taking its `off` default). Populated during config file
     /// loading, not by serde: type-aware hosts default this opt-in rule to
     /// `warn`, and this flag lets an explicit user `off` win over that
@@ -120,31 +119,34 @@ pub struct RulesConfig {
     ///
     /// Per-file overrides match the file that declares the export, not the
     /// file that imports it.
-    #[serde(default = "Severity::default_warn", alias = "deprecated-export-in-use")]
+    #[serde(
+        default = "Severity::default_warn",
+        rename = "deprecated-export-in-use"
+    )]
     pub deprecated_exports_in_use: Severity,
     /// Packages listed in `dependencies` that no file imports or uses.
     /// Defaults to `error`.
-    #[serde(default, alias = "unused-dependency")]
+    #[serde(default, rename = "unused-dependency")]
     pub unused_dependencies: Severity,
     /// Packages listed in `devDependencies` that no file or script uses.
     /// Defaults to `warn`; disabled in production mode.
-    #[serde(default = "Severity::default_warn", alias = "unused-dev-dependency")]
+    #[serde(default = "Severity::default_warn", rename = "unused-dev-dependency")]
     pub unused_dev_dependencies: Severity,
     /// Packages listed in `optionalDependencies` that no file uses. Defaults
     /// to `warn`; disabled in production mode.
     #[serde(
         default = "Severity::default_warn",
-        alias = "unused-optional-dependency"
+        rename = "unused-optional-dependency"
     )]
     pub unused_optional_dependencies: Severity,
     /// Enum members never read anywhere in the project. Defaults to `warn`.
-    #[serde(default = "Severity::default_warn", alias = "unused-enum-member")]
+    #[serde(default = "Severity::default_warn", rename = "unused-enum-member")]
     pub unused_enum_members: Severity,
     /// Class members never used anywhere in the project. Configure
     /// `usedClassMembers` or decorators to exempt framework-invoked members.
     /// Defaults to `warn`. With complete type-aware evidence of no static
     /// references and no reachability gaps, the default is `error`.
-    #[serde(default = "Severity::default_warn", alias = "unused-class-member")]
+    #[serde(default = "Severity::default_warn", rename = "unused-class-member")]
     pub unused_class_members: Severity,
     /// An explicit severity takes precedence over type-aware confirmation.
     /// Deserialization of [`FallowConfig`](crate::FallowConfig) sets this flag.
@@ -158,7 +160,7 @@ pub struct RulesConfig {
     /// Findings at `warn` do not change the CLI exit code unless
     /// `--fail-on-findings` is set; the GitHub Action's dead-code count gate
     /// counts them unless `fail-on-findings` is `false`.
-    #[serde(default = "Severity::default_warn", alias = "unused-namespace-member")]
+    #[serde(default = "Severity::default_warn", rename = "unused-namespace-member")]
     pub unused_namespace_members: Severity,
     /// `protected` class members that neither the declaring class nor any
     /// subclass accesses through `this` or `super`. Classes in a package's
@@ -170,7 +172,7 @@ pub struct RulesConfig {
     /// are not checked.
     #[serde(
         default = "Severity::default_off",
-        alias = "unused-protected-class-member"
+        rename = "unused-protected-class-member"
     )]
     pub unused_protected_class_members: Severity,
     /// Namespace imports (`import * as ns`) used as whole values (for example
@@ -180,7 +182,7 @@ pub struct RulesConfig {
     /// Reported on the namespace import statement. Opt-in; defaults to `off`.
     #[serde(
         default = "RulesConfig::default_namespace_escapes",
-        alias = "namespace-escape"
+        rename = "namespace-escape"
     )]
     pub namespace_escapes: Severity,
     /// Exports used only by test-side files (tests, stories, fixtures,
@@ -189,7 +191,7 @@ pub struct RulesConfig {
     /// Reported only in default-scope runs. Opt-in; defaults to `off`.
     #[serde(
         default = "RulesConfig::default_test_only_exports",
-        alias = "test-only-export"
+        rename = "test-only-export"
     )]
     pub test_only_exports: Severity,
     /// Tests with weak or noisy verification signal: smoke tests, mock-call
@@ -197,7 +199,7 @@ pub struct RulesConfig {
     /// duplicate `.each` table rows. Opt-in; defaults to `off`.
     #[serde(
         default = "RulesConfig::default_low_signal_tests",
-        alias = "low-signal-test"
+        rename = "low-signal-test"
     )]
     pub low_signal_tests: Severity,
     /// Pinia store members (`state`, `getters`, `actions`, or setup-store
@@ -208,7 +210,7 @@ pub struct RulesConfig {
     /// `warn` do not change the CLI exit code unless `--fail-on-findings` is
     /// set; the GitHub Action's dead-code count gate counts them unless
     /// `fail-on-findings` is `false`. Set to `error` to enforce in CI.
-    #[serde(default = "Severity::default_warn", alias = "unused-store-member")]
+    #[serde(default = "Severity::default_warn", rename = "unused-store-member")]
     pub unused_store_members: Severity,
     /// Vue `inject(KEY)` or Svelte `getContext(KEY)` calls whose key has no
     /// matching `provide` or `setContext` call anywhere in the project.
@@ -217,7 +219,7 @@ pub struct RulesConfig {
     /// outside component trees. Findings at `warn` do not change the CLI exit
     /// code unless `--fail-on-findings` is set; the GitHub Action's dead-code
     /// count gate counts them unless `fail-on-findings` is `false`.
-    #[serde(default = "Severity::default_warn", alias = "unprovided-inject")]
+    #[serde(default = "Severity::default_warn", rename = "unprovided-inject")]
     pub unprovided_injects: Severity,
     /// Reachable Vue, Svelte, or Astro single-file components, Angular
     /// components, or Lit elements that are never rendered anywhere in the
@@ -227,7 +229,7 @@ pub struct RulesConfig {
     /// example via `<component :is>`). Findings at `warn` do not change the
     /// CLI exit code unless `--fail-on-findings` is set; the GitHub Action's
     /// dead-code count gate counts them unless `fail-on-findings` is `false`.
-    #[serde(default = "Severity::default_warn", alias = "unrendered-component")]
+    #[serde(default = "Severity::default_warn", rename = "unrendered-component")]
     pub unrendered_components: Severity,
     /// Props declared in Vue `<script setup>` (`defineProps`), Svelte 5
     /// (`$props()`), or React components that are never referenced inside the
@@ -237,12 +239,12 @@ pub struct RulesConfig {
     /// component API. Findings at `warn` do not change the CLI exit code
     /// unless `--fail-on-findings` is set; the GitHub Action's dead-code count
     /// gate counts them unless `fail-on-findings` is `false`.
-    #[serde(default = "Severity::default_warn", alias = "unused-component-prop")]
+    #[serde(default = "Severity::default_warn", rename = "unused-component-prop")]
     pub unused_component_props: Severity,
     /// Optional component props that are read inside the component but never
     /// passed by any inspected caller. Requires manual review. Opt-in;
     /// defaults to `off`.
-    #[serde(default = "Severity::default_off", alias = "absent-component-prop")]
+    #[serde(default = "Severity::default_off", rename = "absent-component-prop")]
     pub absent_component_props: Severity,
     /// Function parameters (and keys of destructured options parameters) that
     /// every visible call site passes the same way. Requires manual review.
@@ -251,7 +253,7 @@ pub struct RulesConfig {
     /// the CLI exit code unless `--fail-on-findings` is set, and the GitHub
     /// Action's dead-code count gate counts them unless `fail-on-findings` is
     /// `false`.
-    #[serde(default = "Severity::default_off", alias = "constant-parameter")]
+    #[serde(default = "Severity::default_off", rename = "constant-parameter")]
     pub constant_parameters: Severity,
     /// Events declared with `defineEmits` in Vue `<script setup>` that are
     /// never emitted inside the component (no matching `emit('<name>')` call).
@@ -260,7 +262,7 @@ pub struct RulesConfig {
     /// component API. Findings at `warn` do not change the CLI exit code
     /// unless `--fail-on-findings` is set; the GitHub Action's dead-code count
     /// gate counts them unless `fail-on-findings` is `false`.
-    #[serde(default = "Severity::default_warn", alias = "unused-component-emit")]
+    #[serde(default = "Severity::default_warn", rename = "unused-component-emit")]
     pub unused_component_emits: Severity,
     /// Angular `@Input()`, signal `input()`, or `model()` declarations never
     /// read in the component's template or class body.
@@ -269,7 +271,7 @@ pub struct RulesConfig {
     /// component API. Findings at `warn` do not change the CLI exit code
     /// unless `--fail-on-findings` is set; the GitHub Action's dead-code count
     /// gate counts them unless `fail-on-findings` is `false`.
-    #[serde(default = "Severity::default_warn", alias = "unused-component-input")]
+    #[serde(default = "Severity::default_warn", rename = "unused-component-input")]
     pub unused_component_inputs: Severity,
     /// Angular `@Output()` or signal `output()` declarations never emitted
     /// inside the component (no `this.<output>.emit(...)` call).
@@ -278,7 +280,7 @@ pub struct RulesConfig {
     /// component API. Findings at `warn` do not change the CLI exit code
     /// unless `--fail-on-findings` is set; the GitHub Action's dead-code count
     /// gate counts them unless `fail-on-findings` is `false`.
-    #[serde(default = "Severity::default_warn", alias = "unused-component-output")]
+    #[serde(default = "Severity::default_warn", rename = "unused-component-output")]
     pub unused_component_outputs: Severity,
     /// Custom Svelte events dispatched via `createEventDispatcher()` that have
     /// no listener anywhere in the project.
@@ -288,13 +290,13 @@ pub struct RulesConfig {
     /// not change the CLI exit code unless `--fail-on-findings` is set; the
     /// GitHub Action's dead-code count gate counts them unless `fail-on-findings`
     /// is `false`.
-    #[serde(default = "Severity::default_warn", alias = "unused-svelte-event")]
+    #[serde(default = "Severity::default_warn", rename = "unused-svelte-event")]
     pub unused_svelte_events: Severity,
     /// Effect layers composed only into other unused layers. Active only when
     /// the project depends on `effect`.
     ///
     /// Defaults to `warn` because external code may still compose the layer.
-    #[serde(default = "Severity::default_warn", alias = "unused-effect-layer")]
+    #[serde(default = "Severity::default_warn", rename = "unused-effect-layer")]
     pub unused_effect_layers: Severity,
     /// Effect tagged error classes referenced only in type positions or
     /// `catchTag` handlers, never constructed. Active only when the project
@@ -302,12 +304,12 @@ pub struct RulesConfig {
     ///
     /// Defaults to `warn` because external callers may still construct the
     /// error.
-    #[serde(default = "Severity::default_warn", alias = "unused-tagged-error")]
+    #[serde(default = "Severity::default_warn", rename = "unused-tagged-error")]
     pub unused_tagged_errors: Severity,
     /// `catchTag` handlers for a project error tag that no code produces, when
-    /// not already reported as `unused-tagged-errors`. Active only when the
+    /// not already reported as `unused-tagged-error`. Active only when the
     /// project depends on `effect`. Defaults to `warn`.
-    #[serde(default = "Severity::default_warn", alias = "unproduced-catch-tag")]
+    #[serde(default = "Severity::default_warn", rename = "unproduced-catch-tag")]
     pub unproduced_catch_tags: Severity,
     /// Next.js Server Actions (exports of `"use server"` files) that are never
     /// imported, called, or bound via `action={fn}` or `<form action={fn}>`.
@@ -317,7 +319,7 @@ pub struct RulesConfig {
     /// Findings at `warn` do not change the CLI exit code unless
     /// `--fail-on-findings` is set; the GitHub Action's dead-code count gate
     /// counts them unless `fail-on-findings` is `false`.
-    #[serde(default = "Severity::default_warn", alias = "unused-server-action")]
+    #[serde(default = "Severity::default_warn", rename = "unused-server-action")]
     pub unused_server_actions: Severity,
     /// Keys returned by SvelteKit `+page.{ts,server.ts,js,server.js}` `load()`
     /// functions or React Router and Remix `loader`/`clientLoader` functions
@@ -330,7 +332,7 @@ pub struct RulesConfig {
     /// require manual review before removal. Findings at `warn` do not change
     /// the CLI exit code unless `--fail-on-findings` is set; the GitHub Action's
     /// dead-code count gate counts them unless `fail-on-findings` is `false`.
-    #[serde(default = "Severity::default_warn", alias = "unused-load-data-key")]
+    #[serde(default = "Severity::default_warn", rename = "unused-load-data-key")]
     pub unused_load_data_keys: Severity,
     /// React or Preact props forwarded unchanged through `N` or more
     /// intermediate pass-through components before reaching a component that
@@ -341,53 +343,53 @@ pub struct RulesConfig {
     /// reports findings without failing even under strict flags. Per-file
     /// overrides match the source component and can enable this rule even when
     /// it is `off` at the top level.
-    #[serde(default = "Severity::default_off", alias = "prop-drilling")]
+    #[serde(default = "Severity::default_off")]
     pub prop_drilling: Severity,
     /// React or Preact components whose entire body forwards props straight to
     /// a single child (`return <Child {...props} />`), making them candidates
     /// for inlining. Opt-in; defaults to `off`.
-    #[serde(default = "Severity::default_off", alias = "thin-wrappers")]
+    #[serde(default = "Severity::default_off")]
     pub thin_wrapper: Severity,
     /// Three or more React or Preact components across two or more files that
     /// declare the exact same set of prop names after stripping common DOM and
     /// passthrough props, suggesting a missing shared `Props` type or base
     /// component. Opt-in; defaults to `off`.
-    #[serde(default = "Severity::default_off", alias = "duplicate-prop-shapes")]
+    #[serde(default = "Severity::default_off")]
     pub duplicate_prop_shape: Severity,
     /// Hardcoded CSS or CSS-in-JS values where a design token exists (for
     /// example a Tailwind arbitrary value). Reported by `fallow audit`.
     ///
     /// Defaults to `warn` (does not fail the audit verdict). Set to `error` to
     /// fail CI on token drift, or `off` to disable.
-    #[serde(default = "Severity::default_warn", alias = "css-token-drift")]
+    #[serde(default = "Severity::default_warn")]
     pub css_token_drift: Severity,
     /// Duplicate CSS or CSS-in-JS declaration blocks (repeated rule bodies).
     /// Reported by `fallow audit`.
     ///
     /// Defaults to `warn` (does not fail the audit verdict). Set to `error` to
     /// gate on duplicates, or `off` to disable.
-    #[serde(default = "Severity::default_warn", alias = "css-duplicate-block")]
+    #[serde(default = "Severity::default_warn")]
     pub css_duplicate_block: Severity,
     /// Overly complex CSS selectors, deep nesting, or heavy `!important` use.
     /// Reported by `fallow audit`.
     ///
     /// Defaults to `warn` (does not fail the audit verdict). Set to `error` to
     /// gate on selector complexity, or `off` to disable.
-    #[serde(default = "Severity::default_warn", alias = "css-selector-complexity")]
+    #[serde(default = "Severity::default_warn")]
     pub css_selector_complexity: Severity,
     /// Unused CSS selectors, such as unused scoped classes in single-file
     /// components. Reported by `fallow audit`.
     ///
     /// Defaults to `warn` (does not fail the audit verdict). Set to `error` to
     /// gate on unused styles, or `off` to disable.
-    #[serde(default = "Severity::default_warn", alias = "css-dead-surface")]
+    #[serde(default = "Severity::default_warn")]
     pub css_dead_surface: Severity,
     /// Broken CSS references, such as missing class names or keyframes.
     /// Reported in deep CSS audit mode.
     ///
     /// Defaults to `warn` (does not fail the audit verdict). Set to `error` to
     /// gate on broken references, or `off` to disable.
-    #[serde(default = "Severity::default_warn", alias = "css-broken-reference")]
+    #[serde(default = "Severity::default_warn")]
     pub css_broken_reference: Severity,
     /// Functions that exceed the cyclomatic complexity threshold
     /// (`health.maxCyclomatic` or a `thresholdOverrides` entry).
@@ -424,86 +426,90 @@ pub struct RulesConfig {
     pub complexity_file_lines: Severity,
     /// Import specifiers that do not resolve to any file or package. Defaults
     /// to `warn`.
-    #[serde(default = "Severity::default_warn", alias = "unresolved-import")]
+    #[serde(default = "Severity::default_warn", rename = "unresolved-import")]
     pub unresolved_imports: Severity,
     /// Imported packages not declared in any relevant `package.json`. Defaults
     /// to `error`.
-    #[serde(default, alias = "unlisted-dependency")]
+    #[serde(default, rename = "unlisted-dependency")]
     pub unlisted_dependencies: Severity,
     /// Binaries invoked by `package.json` scripts or child-process calls that
     /// no installed or declared package provides. Shell builtins and common OS
     /// tools are skipped automatically; use `ignoreBinaries` to exclude more.
     /// Defaults to `warn`.
-    #[serde(default = "Severity::default_warn", alias = "unlisted-binary")]
+    #[serde(default = "Severity::default_warn", rename = "unlisted-binary")]
     pub unlisted_binaries: Severity,
     /// Identical export names defined across multiple modules. Use
     /// `ignoreExports` to exclude intentional barrel file re-exports. Defaults
     /// to `warn`.
-    #[serde(default = "Severity::default_warn", alias = "duplicate-export")]
+    #[serde(default = "Severity::default_warn", rename = "duplicate-export")]
     pub duplicate_exports: Severity,
     /// A single module exporting the same binding under two or more names (for
     /// example `export const a = 1; export default a;`). Defaults to `warn`.
-    #[serde(default = "Severity::default_warn", alias = "duplicate-export-alias")]
+    #[serde(default = "Severity::default_warn", rename = "duplicate-export-alias")]
     pub duplicate_export_aliases: Severity,
     /// Packages in `dependencies` that are imported only via type-only imports
     /// and can move to `devDependencies`. Defaults to `warn`.
-    #[serde(default = "Severity::default_warn", alias = "type-only-dependency")]
+    #[serde(default = "Severity::default_warn", rename = "type-only-dependency")]
     pub type_only_dependencies: Severity,
     /// Packages in `dependencies` that are imported only by test files.
     /// Defaults to `warn`.
-    #[serde(default = "Severity::default_warn", alias = "test-only-dependency")]
+    #[serde(default = "Severity::default_warn", rename = "test-only-dependency")]
     pub test_only_dependencies: Severity,
     /// Packages in `devDependencies` imported by production code, which would
     /// be missing in a production-only install and fail at runtime. Defaults
     /// to `warn`.
     #[serde(
         default = "Severity::default_warn",
-        alias = "dev-dependency-in-production"
+        rename = "dev-dependency-in-production"
     )]
     pub dev_dependencies_in_production: Severity,
     /// Circular import chains between modules. Defaults to `error`.
-    #[serde(default, alias = "circular-dependency")]
+    #[serde(default, rename = "circular-dependency")]
     pub circular_dependencies: Severity,
     /// Cycles or self-loops in re-exports (barrel files re-exporting from each
     /// other in a loop). Defaults to `warn`.
-    #[serde(
-        default = "Severity::default_warn",
-        alias = "re-export-cycles",
-        alias = "reexport-cycle",
-        alias = "reexport-cycles"
-    )]
+    #[serde(default = "Severity::default_warn")]
     pub re_export_cycle: Severity,
     /// Dependency cycles between workspace packages based on resolved
     /// cross-package imports. Defaults to `warn`.
-    #[serde(default = "Severity::default_warn", alias = "package-cycles")]
+    #[serde(default = "Severity::default_warn")]
     pub package_cycle: Severity,
     /// Imports that cross a forbidden architecture boundary configured under
     /// `boundaries`. Defaults to `warn`.
-    #[serde(default = "Severity::default_warn", alias = "boundary-violations")]
+    #[serde(default = "Severity::default_warn")]
     pub boundary_violation: Severity,
+    /// Files outside all configured zones. Defaults to `warn`.
+    #[serde(default = "Severity::default_warn")]
+    pub boundary_coverage: Severity,
+    /// Calls that a zone forbids. Defaults to `warn`.
+    #[serde(default = "Severity::default_warn")]
+    pub boundary_call_violation: Severity,
     /// Runtime files or exports not imported (directly or transitively) by any
     /// test file. Opt-in; defaults to `off`.
-    #[serde(default = "Severity::default_off", alias = "coverage-gap")]
+    #[serde(default = "Severity::default_off", rename = "coverage-gaps")]
     pub coverage_gaps: Severity,
     /// Feature-flag patterns detected in source files (configured under
     /// `flags`). Opt-in; defaults to `off`.
-    #[serde(default = "Severity::default_off", alias = "feature-flag")]
+    #[serde(default = "Severity::default_off", rename = "feature-flag")]
     pub feature_flags: Severity,
     /// `fallow-ignore` comments or `@expected-unused` tags that do not match
     /// any finding. Defaults to `warn`.
-    #[serde(default = "Severity::default_warn", alias = "stale-suppression")]
+    #[serde(default = "Severity::default_warn", rename = "stale-suppression")]
     pub stale_suppressions: Severity,
     /// Require every `fallow-ignore-*` comment and `@expected-unused` tag to
     /// include a `-- <reason>` explanation. Opt-in; defaults to `off`.
-    #[serde(default = "Severity::default_off", alias = "suppression-reason")]
+    #[serde(
+        default = "Severity::default_off",
+        rename = "missing-suppression-reason"
+    )]
     pub require_suppression_reason: Severity,
     /// Entries in a `pnpm-workspace.yaml` or Bun root `package.json` catalog
     /// not referenced by any workspace package. Defaults to `warn`.
-    #[serde(default = "Severity::default_warn", alias = "unused-catalog-entry")]
+    #[serde(default = "Severity::default_warn", rename = "unused-catalog-entry")]
     pub unused_catalog_entries: Severity,
     /// Named pnpm or Bun catalog groups that declare no entries. Defaults to
     /// `warn`.
-    #[serde(default = "Severity::default_warn", alias = "empty-catalog-group")]
+    #[serde(default = "Severity::default_warn", rename = "empty-catalog-group")]
     pub empty_catalog_groups: Severity,
     /// Workspace `package.json` `catalog:` or `catalog:<name>` references that
     /// point to a catalog where the package is not declared.
@@ -512,7 +518,7 @@ pub struct RulesConfig {
     /// `ignoreCatalogReferences`.
     #[serde(
         default = "Severity::default_warn",
-        alias = "unresolved-catalog-reference"
+        rename = "unresolved-catalog-reference"
     )]
     pub unresolved_catalog_references: Severity,
     /// pnpm, npm, or Bun dependency overrides whose target package is neither
@@ -520,7 +526,7 @@ pub struct RulesConfig {
     /// lockfile. Defaults to `warn`.
     #[serde(
         default = "Severity::default_warn",
-        alias = "unused-dependency-override"
+        rename = "unused-dependency-override"
     )]
     pub unused_dependency_overrides: Severity,
     /// pnpm, npm, or Bun dependency overrides (or Bun `resolutions` entries)
@@ -528,7 +534,7 @@ pub struct RulesConfig {
     /// Defaults to `warn`.
     #[serde(
         default = "Severity::default_warn",
-        alias = "misconfigured-dependency-override"
+        rename = "misconfigured-dependency-override"
     )]
     pub misconfigured_dependency_overrides: Severity,
     /// `"use client"` files that transitively import a module reading a
@@ -551,33 +557,30 @@ pub struct RulesConfig {
     /// individual pack rules can set `"severity": "error"` to enforce. Setting
     /// this rule to `off` disables all rule-pack evaluation regardless of
     /// per-rule severities.
-    #[serde(default = "Severity::default_warn", alias = "policy-violations")]
+    #[serde(default = "Severity::default_warn")]
     pub policy_violation: Severity,
     /// `"use client"` files that export a Next.js server-only or route-segment
     /// config name (for example `metadata`, `revalidate`, or `GET`). Next.js
     /// rejects these at build time. Defaults to `warn`.
-    #[serde(default = "Severity::default_warn", alias = "invalid-client-exports")]
+    #[serde(default = "Severity::default_warn")]
     pub invalid_client_export: Severity,
     /// Barrel files that re-export both `"use client"` and server-only modules.
     /// Importing one symbol from such a barrel file can pull the other module
     /// across the React Server Components boundary in Next.js App Router.
     /// Defaults to `warn`.
-    #[serde(
-        default = "Severity::default_warn",
-        alias = "mixed-client-server-barrels"
-    )]
+    #[serde(default = "Severity::default_warn")]
     pub mixed_client_server_barrel: Severity,
     /// `"use client"` or `"use server"` directives placed after a non-directive
     /// statement (such as an `import` or `const`). Bundlers treat these as
     /// plain string expressions and ignore the directive, so the intended
     /// client or server boundary never takes effect. Defaults to `warn`.
-    #[serde(default = "Severity::default_warn", alias = "misplaced-directives")]
+    #[serde(default = "Severity::default_warn")]
     pub misplaced_directive: Severity,
     /// Two or more Next.js App Router route files that resolve to the same URL
     /// within one app root, naming every colliding file.
     ///
     /// Defaults to `warn`. Set this rule to `error` to block duplicate routes before `next build`.
-    #[serde(default = "Severity::default_warn", alias = "route-collisions")]
+    #[serde(default = "Severity::default_warn")]
     pub route_collision: Severity,
     /// Sibling Next.js dynamic route segments at the same tree position with
     /// different parameter names (for example `[id]` and `[slug]`).
@@ -585,34 +588,31 @@ pub struct RulesConfig {
     /// `next build` succeeds, but Next.js throws "You cannot use different slug
     /// names for the same dynamic path" at runtime on the first request.
     /// Defaults to `warn`.
-    #[serde(
-        default = "Severity::default_warn",
-        alias = "dynamic-segment-name-conflicts"
-    )]
+    #[serde(default = "Severity::default_warn")]
     pub dynamic_segment_name_conflict: Severity,
     /// Changes that weaken tests or fallow gates: added skip or focus markers,
     /// removed test cases, fewer assertions, lowered coverage thresholds,
     /// weakened fallow rule severities, or broadened ignore entries. Applies to
     /// `fallow audit` only. Defaults to `warn`.
-    #[serde(default = "Severity::default_warn")]
+    #[serde(default = "Severity::default_warn", rename = "weakened-tests")]
     pub weakened_tests: Severity,
     /// Changes that add a lint, type-check, coverage, or fallow suppression
     /// comment. Applies to `fallow audit` only. Defaults to `warn`.
-    #[serde(default = "Severity::default_warn", alias = "added-suppressions")]
+    #[serde(default = "Severity::default_warn")]
     pub added_suppression: Severity,
     /// Changes that add a test-environment conditional branch to a non-test
     /// source file. Applies to `fallow audit` only. Defaults to `warn`.
-    #[serde(default = "Severity::default_warn", alias = "test-only-branches")]
+    #[serde(default = "Severity::default_warn")]
     pub test_only_branch: Severity,
     /// Changes that edit one instance of a base clone group so it stops
     /// matching its unchanged siblings. Applies to `fallow audit` only.
     ///
     /// Opt-in; defaults to `off` because instances often diverge intentionally.
-    #[serde(default = "Severity::default_off", alias = "diverged-clone-siblings")]
+    #[serde(default = "Severity::default_off")]
     pub diverged_clone_sibling: Severity,
     /// Changes that add a dependency to a `package.json` file. Applies to
     /// `fallow audit` only. Opt-in; defaults to `off`.
-    #[serde(default = "Severity::default_off", alias = "added-dependencies")]
+    #[serde(default = "Severity::default_off")]
     pub added_dependency: Severity,
     /// Clone groups attributed to the change by `fallow audit`.
     ///
@@ -621,7 +621,7 @@ pub struct RulesConfig {
     /// clone group in the changed files uses this rule. Per-file overrides
     /// resolve per instance file, and the highest severity applies. Applies to
     /// `fallow audit` only. Defaults to `warn`.
-    #[serde(default = "Severity::default_warn", alias = "introduced-clone-groups")]
+    #[serde(default = "Severity::default_warn")]
     pub introduced_clone_group: Severity,
 }
 
@@ -630,8 +630,7 @@ pub(super) fn deserialize_project_rules<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<RulesConfig, D::Error> {
     let value = serde_json::Value::deserialize(deserializer)?;
-    let configured =
-        value.get("unused-class-member").is_some() || value.get("unused-class-members").is_some();
+    let configured = value.get("unused-class-member").is_some();
     let mut rules = RulesConfig::deserialize(value).map_err(serde::de::Error::custom)?;
     rules.unused_class_members_configured = configured;
     Ok(rules)
@@ -696,6 +695,8 @@ impl Default for RulesConfig {
             re_export_cycle: Severity::Warn,
             package_cycle: Severity::Warn,
             boundary_violation: Severity::Warn,
+            boundary_coverage: Severity::Warn,
+            boundary_call_violation: Severity::Warn,
             coverage_gaps: Severity::Off,
             feature_flags: Severity::Off,
             stale_suppressions: Severity::Warn,
@@ -787,7 +788,9 @@ rule_severities! {
     Rule::TypeOnlyDependency => type_only_dependencies,
     Rule::TestOnlyDependency => test_only_dependencies,
     Rule::DevDependencyInProduction => dev_dependencies_in_production,
-    Rule::BoundaryViolation | Rule::BoundaryCallViolation | Rule::BoundaryCoverage => boundary_violation,
+    Rule::BoundaryViolation => boundary_violation,
+    Rule::BoundaryCallViolation => boundary_call_violation,
+    Rule::BoundaryCoverage => boundary_coverage,
     Rule::CoverageGaps => coverage_gaps,
     Rule::FeatureFlag => feature_flags,
     Rule::StaleSuppression => stale_suppressions,
@@ -833,21 +836,21 @@ rule_severities! {
 }
 
 impl RulesConfig {
-    /// Default severity of the `namespace-escapes` rule.
+    /// Default severity of the `namespace-escape` rule.
     pub const NAMESPACE_ESCAPES_DEFAULT: Severity = Severity::Off;
 
     const fn default_namespace_escapes() -> Severity {
         Self::NAMESPACE_ESCAPES_DEFAULT
     }
 
-    /// Default severity of the `test-only-exports` rule.
+    /// Default severity of the `test-only-export` rule.
     pub const TEST_ONLY_EXPORTS_DEFAULT: Severity = Severity::Off;
 
     const fn default_test_only_exports() -> Severity {
         Self::TEST_ONLY_EXPORTS_DEFAULT
     }
 
-    /// Default severity of the `low-signal-tests` rule.
+    /// Default severity of the `low-signal-test` rule.
     pub const LOW_SIGNAL_TESTS_DEFAULT: Severity = Severity::Off;
 
     const fn default_low_signal_tests() -> Severity {
@@ -965,6 +968,8 @@ impl RulesConfig {
                 re_export_cycle,
                 package_cycle,
                 boundary_violation,
+                boundary_coverage,
+                boundary_call_violation,
                 coverage_gaps,
                 feature_flags,
                 stale_suppressions,
@@ -1106,274 +1111,241 @@ impl PartialRulesConfig {
 /// rules inherit their top-level severity from `rules`.
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(transform = include_rule_aliases))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct PartialRulesConfig {
-    /// Override severity for `unused-files` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `unused-file` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "unused-file",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "unused-file"
     )]
     pub unused_files: Option<Severity>,
-    /// Override severity for `unused-exports` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `unused-export` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "unused-export",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "unused-export"
     )]
     pub unused_exports: Option<Severity>,
-    /// Override severity for `unused-types` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `unused-type` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "unused-type",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "unused-type"
     )]
     pub unused_types: Option<Severity>,
-    /// Override severity for `private-type-leaks` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `private-type-leak` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "private-type-leak",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "private-type-leak"
     )]
     pub private_type_leaks: Option<Severity>,
-    /// Override severity for `deprecated-exports-in-use` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `deprecated-export-in-use` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "deprecated-export-in-use",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "deprecated-export-in-use"
     )]
     pub deprecated_exports_in_use: Option<Severity>,
-    /// Override severity for `unused-dependencies` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `unused-dependency` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "unused-dependency",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "unused-dependency"
     )]
     pub unused_dependencies: Option<Severity>,
-    /// Override severity for `unused-dev-dependencies` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `unused-dev-dependency` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "unused-dev-dependency",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "unused-dev-dependency"
     )]
     pub unused_dev_dependencies: Option<Severity>,
-    /// Override severity for `unused-optional-dependencies` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `unused-optional-dependency` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "unused-optional-dependency",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "unused-optional-dependency"
     )]
     pub unused_optional_dependencies: Option<Severity>,
-    /// Override severity for `unused-enum-members` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `unused-enum-member` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "unused-enum-member",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "unused-enum-member"
     )]
     pub unused_enum_members: Option<Severity>,
-    /// Override severity for `unused-class-members` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `unused-class-member` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "unused-class-member",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "unused-class-member"
     )]
     pub unused_class_members: Option<Severity>,
-    /// Override severity for `unused-namespace-members` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `unused-namespace-member` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "unused-namespace-member",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "unused-namespace-member"
     )]
     pub unused_namespace_members: Option<Severity>,
-    /// Override severity for `unused-protected-class-members` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `unused-protected-class-member` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "unused-protected-class-member",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "unused-protected-class-member"
     )]
     pub unused_protected_class_members: Option<Severity>,
-    /// Override severity for `namespace-escapes` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `namespace-escape` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "namespace-escape",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "namespace-escape"
     )]
     pub namespace_escapes: Option<Severity>,
-    /// Override severity for `test-only-exports` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `test-only-export` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "test-only-export",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "test-only-export"
     )]
     pub test_only_exports: Option<Severity>,
-    /// Override severity for `low-signal-tests` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `low-signal-test` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "low-signal-test",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "low-signal-test"
     )]
     pub low_signal_tests: Option<Severity>,
-    /// Override severity for `unused-store-members` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `unused-store-member` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "unused-store-member",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "unused-store-member"
     )]
     pub unused_store_members: Option<Severity>,
-    /// Override severity for `unprovided-injects` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `unprovided-inject` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "unprovided-inject",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "unprovided-inject"
     )]
     pub unprovided_injects: Option<Severity>,
-    /// Override severity for `unrendered-components` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `unrendered-component` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "unrendered-component",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "unrendered-component"
     )]
     pub unrendered_components: Option<Severity>,
-    /// Override severity for `unused-component-props` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `unused-component-prop` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "unused-component-prop",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "unused-component-prop"
     )]
     pub unused_component_props: Option<Severity>,
-    /// Override severity for `absent-component-props` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `absent-component-prop` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "absent-component-prop",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "absent-component-prop"
     )]
     pub absent_component_props: Option<Severity>,
-    /// Override severity for `constant-parameters` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `constant-parameter` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "constant-parameter",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "constant-parameter"
     )]
     pub constant_parameters: Option<Severity>,
-    /// Override severity for `unused-component-emits` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `unused-component-emit` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "unused-component-emit",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "unused-component-emit"
     )]
     pub unused_component_emits: Option<Severity>,
-    /// Override severity for `unused-component-inputs` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `unused-component-input` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "unused-component-input",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "unused-component-input"
     )]
     pub unused_component_inputs: Option<Severity>,
-    /// Override severity for `unused-component-outputs` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `unused-component-output` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "unused-component-output",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "unused-component-output"
     )]
     pub unused_component_outputs: Option<Severity>,
-    /// Override severity for `unused-svelte-events` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `unused-svelte-event` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "unused-svelte-event",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "unused-svelte-event"
     )]
     pub unused_svelte_events: Option<Severity>,
-    /// Override severity for `unused-effect-layers` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `unused-effect-layer` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "unused-effect-layer",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "unused-effect-layer"
     )]
     pub unused_effect_layers: Option<Severity>,
-    /// Override severity for `unused-tagged-errors` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `unused-tagged-error` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "unused-tagged-error",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "unused-tagged-error"
     )]
     pub unused_tagged_errors: Option<Severity>,
-    /// Override severity for `unproduced-catch-tags` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `unproduced-catch-tag` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "unproduced-catch-tag",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "unproduced-catch-tag"
     )]
     pub unproduced_catch_tags: Option<Severity>,
-    /// Override severity for `unused-server-actions` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `unused-server-action` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "unused-server-action",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "unused-server-action"
     )]
     pub unused_server_actions: Option<Severity>,
-    /// Override severity for `unused-load-data-keys` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `unused-load-data-key` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "unused-load-data-key",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "unused-load-data-key"
     )]
     pub unused_load_data_keys: Option<Severity>,
     /// Override severity for `prop-drilling` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(
-        default,
-        alias = "prop-drilling",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prop_drilling: Option<Severity>,
     /// Override severity for `thin-wrapper` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(
-        default,
-        alias = "thin-wrappers",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thin_wrapper: Option<Severity>,
     /// Override severity for `duplicate-prop-shape` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(
-        default,
-        alias = "duplicate-prop-shapes",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duplicate_prop_shape: Option<Severity>,
     /// Override severity for `css-token-drift` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(
-        default,
-        alias = "css-token-drift",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub css_token_drift: Option<Severity>,
     /// Override severity for `css-duplicate-block` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(
-        default,
-        alias = "css-duplicate-block",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub css_duplicate_block: Option<Severity>,
     /// Override severity for `css-selector-complexity` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(
-        default,
-        alias = "css-selector-complexity",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub css_selector_complexity: Option<Severity>,
     /// Override severity for `css-dead-surface` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(
-        default,
-        alias = "css-dead-surface",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub css_dead_surface: Option<Severity>,
     /// Override severity for `css-broken-reference` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(
-        default,
-        alias = "css-broken-reference",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub css_broken_reference: Option<Severity>,
     /// Override severity for `complexity-cyclomatic` on matching files. Omit to inherit from top-level `rules`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1387,153 +1359,145 @@ pub struct PartialRulesConfig {
     /// Override severity for `complexity-file-lines` on matching files. Omit to inherit from top-level `rules`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub complexity_file_lines: Option<Severity>,
-    /// Override severity for `unresolved-imports` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `unresolved-import` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "unresolved-import",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "unresolved-import"
     )]
     pub unresolved_imports: Option<Severity>,
-    /// Override severity for `unlisted-dependencies` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `unlisted-dependency` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "unlisted-dependency",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "unlisted-dependency"
     )]
     pub unlisted_dependencies: Option<Severity>,
-    /// Override severity for `unlisted-binaries` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `unlisted-binary` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "unlisted-binary",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "unlisted-binary"
     )]
     pub unlisted_binaries: Option<Severity>,
-    /// Override severity for `duplicate-exports` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `duplicate-export` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "duplicate-export",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "duplicate-export"
     )]
     pub duplicate_exports: Option<Severity>,
-    /// Override severity for `duplicate-export-aliases` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `duplicate-export-alias` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "duplicate-export-alias",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "duplicate-export-alias"
     )]
     pub duplicate_export_aliases: Option<Severity>,
-    /// Override severity for `type-only-dependencies` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `type-only-dependency` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "type-only-dependency",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "type-only-dependency"
     )]
     pub type_only_dependencies: Option<Severity>,
-    /// Override severity for `test-only-dependencies` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `test-only-dependency` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "test-only-dependency",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "test-only-dependency"
     )]
     pub test_only_dependencies: Option<Severity>,
-    /// Override severity for `dev-dependencies-in-production` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `dev-dependency-in-production` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "dev-dependency-in-production",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "dev-dependency-in-production"
     )]
     pub dev_dependencies_in_production: Option<Severity>,
-    /// Override severity for `circular-dependencies` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `circular-dependency` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "circular-dependency",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "circular-dependency"
     )]
     pub circular_dependencies: Option<Severity>,
     /// Override severity for `re-export-cycle` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(
-        default,
-        alias = "re-export-cycles",
-        alias = "reexport-cycle",
-        alias = "reexport-cycles",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub re_export_cycle: Option<Severity>,
     /// Override severity for `package-cycle` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(
-        default,
-        alias = "package-cycles",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package_cycle: Option<Severity>,
     /// Override severity for `boundary-violation` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(
-        default,
-        alias = "boundary-violations",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boundary_violation: Option<Severity>,
+    /// Override `boundary-coverage` for matching files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boundary_coverage: Option<Severity>,
+    /// Override `boundary-call-violation` for matching files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boundary_call_violation: Option<Severity>,
     /// Override severity for `coverage-gaps` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "coverage-gap",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "coverage-gaps"
     )]
     pub coverage_gaps: Option<Severity>,
-    /// Override severity for `feature-flags` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `feature-flag` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "feature-flag",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "feature-flag"
     )]
     pub feature_flags: Option<Severity>,
-    /// Override severity for `stale-suppressions` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `stale-suppression` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "stale-suppression",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "stale-suppression"
     )]
     pub stale_suppressions: Option<Severity>,
-    /// Override severity for `require-suppression-reason` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `missing-suppression-reason` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "suppression-reason",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "missing-suppression-reason"
     )]
     pub require_suppression_reason: Option<Severity>,
-    /// Override severity for `unused-catalog-entries` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `unused-catalog-entry` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "unused-catalog-entry",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "unused-catalog-entry"
     )]
     pub unused_catalog_entries: Option<Severity>,
-    /// Override severity for `empty-catalog-groups` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `empty-catalog-group` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "empty-catalog-group",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "empty-catalog-group"
     )]
     pub empty_catalog_groups: Option<Severity>,
-    /// Override severity for `unresolved-catalog-references` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `unresolved-catalog-reference` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "unresolved-catalog-reference",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "unresolved-catalog-reference"
     )]
     pub unresolved_catalog_references: Option<Severity>,
-    /// Override severity for `unused-dependency-overrides` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `unused-dependency-override` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "unused-dependency-override",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "unused-dependency-override"
     )]
     pub unused_dependency_overrides: Option<Severity>,
-    /// Override severity for `misconfigured-dependency-overrides` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `misconfigured-dependency-override` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
-        alias = "misconfigured-dependency-override",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        rename = "misconfigured-dependency-override"
     )]
     pub misconfigured_dependency_overrides: Option<Severity>,
     /// Override severity for `security-client-server-leak` on matching files. Omit to inherit from top-level `rules`.
@@ -1543,260 +1507,233 @@ pub struct PartialRulesConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub security_sink: Option<Severity>,
     /// Override severity for `policy-violation` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(
-        default,
-        alias = "policy-violations",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy_violation: Option<Severity>,
     /// Override severity for `invalid-client-export` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(
-        default,
-        alias = "invalid-client-exports",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invalid_client_export: Option<Severity>,
     /// Override severity for `mixed-client-server-barrel` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(
-        default,
-        alias = "mixed-client-server-barrels",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mixed_client_server_barrel: Option<Severity>,
     /// Override severity for `misplaced-directive` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(
-        default,
-        alias = "misplaced-directives",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub misplaced_directive: Option<Severity>,
     /// Override severity for `route-collision` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(
-        default,
-        alias = "route-collisions",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route_collision: Option<Severity>,
     /// Override severity for `dynamic-segment-name-conflict` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(
-        default,
-        alias = "dynamic-segment-name-conflicts",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dynamic_segment_name_conflict: Option<Severity>,
     /// Override severity for `weakened-tests` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "weakened-tests"
+    )]
     pub weakened_tests: Option<Severity>,
     /// Override severity for `added-suppression` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(
-        default,
-        alias = "added-suppressions",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added_suppression: Option<Severity>,
     /// Override severity for `test-only-branch` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(
-        default,
-        alias = "test-only-branches",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test_only_branch: Option<Severity>,
     /// Override severity for `diverged-clone-sibling` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(
-        default,
-        alias = "diverged-clone-siblings",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diverged_clone_sibling: Option<Severity>,
     /// Override severity for `added-dependency` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(
-        default,
-        alias = "added-dependencies",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added_dependency: Option<Severity>,
     /// Override severity for `introduced-clone-group` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(
-        default,
-        alias = "introduced-clone-groups",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub introduced_clone_group: Option<Severity>,
 }
 
-/// Schemars lists only canonical names. Each alias accepts the same severity
-/// values as the other fields in its map, including null in an override.
-#[cfg(feature = "schema")]
-fn include_rule_aliases(schema: &mut schemars::Schema) {
-    let Some(properties) = schema
-        .get_mut("properties")
-        .and_then(serde_json::Value::as_object_mut)
-    else {
-        return;
-    };
-    let Some(mut severity) = properties
-        .values()
-        .find_map(serde_json::Value::as_object)
-        .cloned()
-    else {
-        return;
-    };
-    severity.remove("description");
-    severity.remove("default");
-    for &name in KNOWN_RULE_NAMES {
-        properties
-            .entry(name)
-            .or_insert_with(|| serde_json::Value::Object(severity.clone()));
-    }
-}
-
-/// All canonical names and aliases that `RulesConfig` and `PartialRulesConfig`
-/// accept. The loader uses this list to suggest a correction for a typo.
+/// Severity keys in project rules and file overrides.
 pub const KNOWN_RULE_NAMES: &[&str] = &[
-    "unused-files",
-    "unused-exports",
-    "unused-types",
-    "private-type-leaks",
-    "deprecated-exports-in-use",
-    "unused-dependencies",
-    "unused-dev-dependencies",
-    "unused-optional-dependencies",
-    "unused-enum-members",
-    "unused-class-members",
-    "unused-namespace-members",
-    "unused-protected-class-members",
-    "namespace-escapes",
-    "test-only-exports",
-    "low-signal-tests",
-    "unused-store-members",
-    "unprovided-injects",
-    "unrendered-components",
-    "unused-component-props",
-    "absent-component-props",
-    "constant-parameters",
-    "unused-component-emits",
-    "unused-component-inputs",
-    "unused-component-outputs",
-    "unused-svelte-events",
-    "unused-effect-layers",
-    "unused-tagged-errors",
-    "unproduced-catch-tags",
-    "unused-server-actions",
-    "unused-load-data-keys",
-    "prop-drilling",
-    "thin-wrapper",
-    "duplicate-prop-shape",
-    "thin-wrappers",
-    "duplicate-prop-shapes",
-    "css-token-drift",
-    "css-duplicate-block",
-    "css-selector-complexity",
-    "css-dead-surface",
-    "css-broken-reference",
-    "complexity-cyclomatic",
+    "absent-component-prop",
+    "added-dependency",
+    "added-suppression",
+    "boundary-call-violation",
+    "boundary-coverage",
+    "boundary-violation",
+    "circular-dependency",
     "complexity-cognitive",
     "complexity-crap",
+    "complexity-cyclomatic",
     "complexity-file-lines",
-    "unresolved-imports",
-    "unlisted-dependencies",
-    "unlisted-binaries",
-    "duplicate-exports",
-    "duplicate-export-aliases",
-    "type-only-dependencies",
-    "test-only-dependencies",
-    "dev-dependencies-in-production",
-    "circular-dependencies",
-    "re-export-cycle",
-    "package-cycle",
-    "boundary-violation",
+    "constant-parameter",
     "coverage-gaps",
-    "feature-flags",
-    "stale-suppressions",
-    "require-suppression-reason",
-    "suppression-reason",
-    "unused-catalog-entries",
-    "empty-catalog-groups",
-    "unresolved-catalog-references",
-    "unused-dependency-overrides",
-    "misconfigured-dependency-overrides",
+    "css-broken-reference",
+    "css-dead-surface",
+    "css-duplicate-block",
+    "css-selector-complexity",
+    "css-token-drift",
+    "deprecated-export-in-use",
+    "dev-dependency-in-production",
+    "diverged-clone-sibling",
+    "duplicate-export",
+    "duplicate-export-alias",
+    "duplicate-prop-shape",
+    "dynamic-segment-name-conflict",
+    "empty-catalog-group",
+    "feature-flag",
+    "introduced-clone-group",
+    "invalid-client-export",
+    "low-signal-test",
+    "misconfigured-dependency-override",
+    "misplaced-directive",
+    "missing-suppression-reason",
+    "mixed-client-server-barrel",
+    "namespace-escape",
+    "package-cycle",
+    "policy-violation",
+    "private-type-leak",
+    "prop-drilling",
+    "re-export-cycle",
+    "route-collision",
     "security-client-server-leak",
     "security-sink",
-    "policy-violation",
-    "policy-violations",
-    "invalid-client-export",
-    "mixed-client-server-barrel",
-    "misplaced-directive",
-    "route-collision",
-    "dynamic-segment-name-conflict",
-    "unused-file",
-    "unused-export",
-    "unused-type",
-    "private-type-leak",
-    "deprecated-export-in-use",
-    "unused-dependency",
-    "unused-dev-dependency",
-    "unused-optional-dependency",
-    "unused-enum-member",
-    "unused-class-member",
-    "unused-namespace-member",
-    "unused-protected-class-member",
-    "namespace-escape",
+    "stale-suppression",
+    "test-only-branch",
+    "test-only-dependency",
     "test-only-export",
-    "low-signal-test",
-    "unused-store-member",
+    "thin-wrapper",
+    "type-only-dependency",
+    "unlisted-binary",
+    "unlisted-dependency",
+    "unproduced-catch-tag",
     "unprovided-inject",
     "unrendered-component",
-    "unused-component-prop",
-    "absent-component-prop",
-    "constant-parameter",
+    "unresolved-catalog-reference",
+    "unresolved-import",
+    "unused-catalog-entry",
+    "unused-class-member",
     "unused-component-emit",
     "unused-component-input",
     "unused-component-output",
-    "unused-svelte-event",
-    "unused-effect-layer",
-    "unused-tagged-error",
-    "unproduced-catch-tag",
-    "unused-server-action",
-    "unused-load-data-key",
-    "unresolved-import",
-    "unlisted-dependency",
-    "unlisted-binary",
-    "duplicate-export",
-    "duplicate-export-alias",
-    "type-only-dependency",
-    "test-only-dependency",
-    "dev-dependency-in-production",
-    "circular-dependency",
-    "re-export-cycles",
-    "reexport-cycle",
-    "reexport-cycles",
-    "package-cycles",
-    "boundary-violations",
-    "coverage-gap",
-    "feature-flag",
-    "stale-suppression",
-    "unused-catalog-entry",
-    "empty-catalog-group",
-    "unresolved-catalog-reference",
+    "unused-component-prop",
+    "unused-dependency",
     "unused-dependency-override",
-    "misconfigured-dependency-override",
-    "invalid-client-exports",
-    "mixed-client-server-barrels",
-    "misplaced-directives",
-    "route-collisions",
-    "dynamic-segment-name-conflicts",
+    "unused-dev-dependency",
+    "unused-effect-layer",
+    "unused-enum-member",
+    "unused-export",
+    "unused-file",
+    "unused-load-data-key",
+    "unused-namespace-member",
+    "unused-optional-dependency",
+    "unused-protected-class-member",
+    "unused-server-action",
+    "unused-store-member",
+    "unused-svelte-event",
+    "unused-tagged-error",
+    "unused-type",
     "weakened-tests",
-    "added-suppression",
-    "added-suppressions",
-    "test-only-branch",
-    "test-only-branches",
-    "diverged-clone-sibling",
-    "diverged-clone-siblings",
-    "added-dependency",
-    "added-dependencies",
-    "introduced-clone-group",
-    "introduced-clone-groups",
 ];
+
+/// Retired config spellings. Only diagnostics and migration use this table.
+pub const RETIRED_RULE_KEYS: &[(&str, &str)] = &[
+    ("absent-component-props", "absent-component-prop"),
+    ("added-dependencies", "added-dependency"),
+    ("added-suppressions", "added-suppression"),
+    ("boundary-violations", "boundary-violation"),
+    ("circular-dependencies", "circular-dependency"),
+    ("constant-parameters", "constant-parameter"),
+    ("deprecated-exports-in-use", "deprecated-export-in-use"),
+    (
+        "dev-dependencies-in-production",
+        "dev-dependency-in-production",
+    ),
+    ("diverged-clone-siblings", "diverged-clone-sibling"),
+    ("duplicate-export-aliases", "duplicate-export-alias"),
+    ("duplicate-exports", "duplicate-export"),
+    ("duplicate-prop-shapes", "duplicate-prop-shape"),
+    (
+        "dynamic-segment-name-conflicts",
+        "dynamic-segment-name-conflict",
+    ),
+    ("empty-catalog-groups", "empty-catalog-group"),
+    ("feature-flags", "feature-flag"),
+    ("introduced-clone-groups", "introduced-clone-group"),
+    ("invalid-client-exports", "invalid-client-export"),
+    ("low-signal-tests", "low-signal-test"),
+    (
+        "misconfigured-dependency-overrides",
+        "misconfigured-dependency-override",
+    ),
+    ("misplaced-directives", "misplaced-directive"),
+    ("mixed-client-server-barrels", "mixed-client-server-barrel"),
+    ("namespace-escapes", "namespace-escape"),
+    ("package-cycles", "package-cycle"),
+    ("policy-violations", "policy-violation"),
+    ("private-type-leaks", "private-type-leak"),
+    ("re-export-cycles", "re-export-cycle"),
+    ("reexport-cycle", "re-export-cycle"),
+    ("reexport-cycles", "re-export-cycle"),
+    ("require-suppression-reason", "missing-suppression-reason"),
+    ("route-collisions", "route-collision"),
+    ("stale-suppressions", "stale-suppression"),
+    ("suppression-reason", "missing-suppression-reason"),
+    ("test-only-branches", "test-only-branch"),
+    ("test-only-dependencies", "test-only-dependency"),
+    ("test-only-exports", "test-only-export"),
+    ("thin-wrappers", "thin-wrapper"),
+    ("type-only-dependencies", "type-only-dependency"),
+    ("unlisted-binaries", "unlisted-binary"),
+    ("unlisted-dependencies", "unlisted-dependency"),
+    ("unproduced-catch-tags", "unproduced-catch-tag"),
+    ("unprovided-injects", "unprovided-inject"),
+    ("unrendered-components", "unrendered-component"),
+    (
+        "unresolved-catalog-references",
+        "unresolved-catalog-reference",
+    ),
+    ("unresolved-imports", "unresolved-import"),
+    ("unused-catalog-entries", "unused-catalog-entry"),
+    ("unused-class-members", "unused-class-member"),
+    ("unused-component-emits", "unused-component-emit"),
+    ("unused-component-inputs", "unused-component-input"),
+    ("unused-component-outputs", "unused-component-output"),
+    ("unused-component-props", "unused-component-prop"),
+    ("unused-dependencies", "unused-dependency"),
+    ("unused-dependency-overrides", "unused-dependency-override"),
+    ("unused-dev-dependencies", "unused-dev-dependency"),
+    ("unused-effect-layers", "unused-effect-layer"),
+    ("unused-enum-members", "unused-enum-member"),
+    ("unused-exports", "unused-export"),
+    ("unused-files", "unused-file"),
+    ("unused-load-data-keys", "unused-load-data-key"),
+    ("unused-namespace-members", "unused-namespace-member"),
+    ("unused-optional-dependencies", "unused-optional-dependency"),
+    (
+        "unused-protected-class-members",
+        "unused-protected-class-member",
+    ),
+    ("unused-server-actions", "unused-server-action"),
+    ("unused-store-members", "unused-store-member"),
+    ("unused-svelte-events", "unused-svelte-event"),
+    ("unused-tagged-errors", "unused-tagged-error"),
+    ("unused-types", "unused-type"),
+];
+
+/// Return the exact replacement for a retired severity key.
+pub fn replacement_rule_code(input: &str) -> Option<&'static str> {
+    RETIRED_RULE_KEYS
+        .iter()
+        .find_map(|&(old, code)| (input == old).then_some(code))
+}
+
+/// Selection groups cannot set a severity. Each member needs its own key.
+pub(super) fn group_rule_codes(input: &str) -> Option<Vec<&'static str>> {
+    let group = match input {
+        "boundary-violations" => "boundaries",
+        _ => input,
+    };
+    fallow_types::rules::RULE_GROUPS
+        .iter()
+        .find(|(name, _)| *name == group)
+        .map(|(_, rules)| rules.iter().map(|rule| rule.descriptor().code).collect())
+}
 
 /// Find the closest known rule name to `input` when it is plausibly a typo.
 ///
@@ -1823,7 +1760,7 @@ pub struct UnknownRuleKey {
 /// Collect every unknown key from a `rules`-shaped JSON object.
 ///
 /// Returns an empty `Vec` when `value` is not an object or every key is
-/// recognized (canonical kebab-case or a documented alias). Called from
+/// a rule code. Called from
 /// [`crate::config::parsing`] after `extends` merge and before
 /// `serde_json::from_value::<FallowConfig>` so the error can name the section.
 #[must_use]
@@ -1837,7 +1774,7 @@ pub fn find_unknown_rule_keys(value: &serde_json::Value, context: &str) -> Vec<U
         .map(|key| UnknownRuleKey {
             context: context.to_owned(),
             key: key.clone(),
-            suggestion: closest_known_rule_name(key),
+            suggestion: replacement_rule_code(key).or_else(|| closest_known_rule_name(key)),
         })
         .collect()
 }

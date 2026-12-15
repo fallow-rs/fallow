@@ -230,7 +230,7 @@ pub(crate) fn source_token_kinds_equivalent(
 pub use crate::effective_severity::apply_duplication_stale_severities;
 
 /// `config` with the stale-marker check of clone detection turned off when
-/// the `stale-suppressions` rule of `project` is `off` for every file.
+/// the `stale-suppression` rule of `project` is `off` for every file.
 #[must_use]
 pub fn with_stale_marker_check(
     config: &DuplicationConfig,

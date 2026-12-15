@@ -506,14 +506,14 @@ fn run_circular_dep_detector(
 
 /// Thin wrapper around
 /// [`boundary_coverage::find_boundary_coverage_violations`] that gates on the
-/// shared `boundary-violation` severity. Extracted alongside
+/// `boundary-coverage` severity. Extracted alongside
 /// [`run_circular_dep_detector`].
 fn run_boundary_coverage_detector(
     graph: &ModuleGraph,
     config: &ResolvedConfig,
     suppressions: &crate::suppress::SuppressionContext<'_>,
 ) -> Vec<BoundaryCoverageViolationFinding> {
-    if config.rules.boundary_violation == Severity::Off {
+    if config.rules.boundary_coverage == Severity::Off {
         return Vec::new();
     }
     boundary_coverage::find_boundary_coverage_violations(graph, config, suppressions)
@@ -523,7 +523,7 @@ fn run_boundary_coverage_detector(
 }
 
 /// Thin wrapper around [`boundary_calls::find_boundary_call_violations`] that
-/// gates on the shared `boundary-violation` severity. Extracted alongside
+/// gates on the `boundary-call-violation` severity. Extracted alongside
 /// [`run_circular_dep_detector`].
 fn run_boundary_call_detector(
     graph: &ModuleGraph,
@@ -532,7 +532,7 @@ fn run_boundary_call_detector(
     suppressions: &crate::suppress::SuppressionContext<'_>,
     line_offsets_by_file: &LineOffsetsMap<'_>,
 ) -> Vec<BoundaryCallViolationFinding> {
-    if config.rules.boundary_violation == Severity::Off {
+    if config.rules.boundary_call_violation == Severity::Off {
         return Vec::new();
     }
     boundary_calls::find_boundary_call_violations(

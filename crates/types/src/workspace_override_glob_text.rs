@@ -13,7 +13,7 @@ pub const OVERRIDE_GLOB_REASON_PATH_NOT_FOUND: &str = "path-not-found";
 pub const OVERRIDE_GLOB_REASON_NOT_A_PATH: &str = "not-a-path";
 
 /// The rule whose finding is on the importing file, not on the import target.
-const UNRESOLVED_IMPORTS: &str = "unresolved-imports";
+const UNRESOLVED_IMPORTS: &str = "unresolved-import";
 
 impl WorkspaceDiagnosticKind {
     /// The glob, the `files` globs, the per-file rules and the reason of an
@@ -118,7 +118,7 @@ pub(super) fn override_glob_message(
         ),
     }
     sentences.push(if has_rule(rules, UNRESOLVED_IMPORTS) {
-        "An override applies to the file that has the finding. For unresolved-imports, that \
+        "An override applies to the file that has the finding. For unresolved-import, that \
          is the importing file, not the import target. To hide one import, add its specifier \
          to `ignoreUnresolvedImports`."
             .to_owned()

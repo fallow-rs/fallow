@@ -35,7 +35,7 @@ fn type_aware_leaks_follow_the_package_scope() {
     write(
         root,
         ".fallowrc.json",
-        r#"{"publicPackages":["a"],"rules":{"private-type-leaks":"warn"},"workspaces":{"changedSince":{"packages/a":"HEAD"}}}"#,
+        r#"{"publicPackages":["a"],"rules":{"private-type-leak":"warn"},"workspaces":{"changedSince":{"packages/a":"HEAD"}}}"#,
     );
     write(
         root,

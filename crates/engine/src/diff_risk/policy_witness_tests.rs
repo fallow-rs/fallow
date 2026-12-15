@@ -117,14 +117,14 @@ fn a_reorder_of_policy_overrides_counts_when_the_base_has_a_policy() {
         format!(r#"{{"boundaries": {{"zones": []}}, "overrides": [{first}, {second}]}}"#)
     };
     let wide = r#"{"files": ["src/**"], "rules": {"boundary-violation": "warn"}}"#;
-    let narrow = r#"{"files": ["src/ui/**"], "rules": {"boundary-violation": "error", "unused-files": "off"}}"#;
+    let narrow = r#"{"files": ["src/ui/**"], "rules": {"boundary-violation": "error", "unused-file": "off"}}"#;
     let plan = plan_of(&root(&config(wide, narrow)), &root(&config(narrow, wide))).expect("plan");
     assert_eq!(
         changes(&plan),
         [("overrides", false, "overrides: overrides edited")]
     );
     // An override that sets no policy severity does not count.
-    let other = r#"{"files": ["src/**"], "rules": {"unused-files": "off"}}"#;
+    let other = r#"{"files": ["src/**"], "rules": {"unused-file": "off"}}"#;
     assert!(plan_of(&root(&config(wide, other)), &root(&config(other, wide))).is_none());
     // Without a base policy, a severity change cannot lose a finding.
     let no_policy = |rules: &str| format!(r#"{{"overrides": [{rules}]}}"#);
@@ -292,19 +292,15 @@ fn a_plan_without_an_evaluator_is_unknown() {
 }
 
 #[test]
-fn each_alias_of_a_policy_rule_counts() {
-    for rule in POLICY_RULES {
-        let names = super::super::rule_severity::key_names(rule);
-        assert!(names.len() > 1, "{rule} has no alias");
-        for name in names {
-            let config = |severity: &str| {
-                format!(r#"{{"boundaries": {{"zones": []}}, "rules": {{"{name}": "{severity}"}}}}"#)
-            };
-            let plan = plan_of(&root(&config("error")), &root(&config("warn")));
-            assert!(
-                plan.is_some_and(|plan| plan.changes[0].key == "rules"),
-                "{name}"
-            );
-        }
+fn each_policy_rule_counts() {
+    for name in POLICY_RULES {
+        let config = |severity: &str| {
+            format!(r#"{{"boundaries": {{"zones": []}}, "rules": {{"{name}": "{severity}"}}}}"#)
+        };
+        let plan = plan_of(&root(&config("error")), &root(&config("warn")));
+        assert!(
+            plan.is_some_and(|plan| plan.changes[0].key == "rules"),
+            "{name}"
+        );
     }
 }

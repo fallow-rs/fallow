@@ -12,7 +12,7 @@ use crate::common::{copy_fixture, parse_analysis, run_fallow_in_root};
 
 const FIXTURE: &str = "test-only-exports";
 const INCLUDE_TYPES: &str = r#"{
-    "rules": { "test-only-exports": "error" },
+    "rules": { "test-only-export": "error" },
     "testOnlyExports": { "includeTypes": true }
 }"#;
 
@@ -276,7 +276,7 @@ fn keep_export_tags_decides_internal_exports() {
     let dir = copy_fixture(FIXTURE);
     write_config(
         dir.path(),
-        r#"{ "keepExportTags": ["public"], "rules": { "test-only-exports": "error" } }"#,
+        r#"{ "keepExportTags": ["public"], "rules": { "test-only-export": "error" } }"#,
     );
     let json = dead_code(dir.path(), &[]);
     assert!(

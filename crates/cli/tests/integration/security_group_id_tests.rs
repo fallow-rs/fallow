@@ -318,7 +318,7 @@ fn shared_module_suppression_without_a_runnable_secret_is_stale() {
             ),
             (
                 ".fallowrc.json",
-                r#"{ "rules": { "security-client-server-leak": "warn", "stale-suppressions": "warn" } }"#,
+                r#"{ "rules": { "security-client-server-leak": "warn", "stale-suppression": "warn" } }"#,
             ),
         ],
     );

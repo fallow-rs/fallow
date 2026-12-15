@@ -70,7 +70,7 @@ fn severity_key_follows_the_gating_rule() {
     );
     assert_eq!(
         rule_severity_key(by_id("fallow/unused-export")),
-        Some("unused-exports")
+        Some("unused-export")
     );
     assert_eq!(
         rule_severity_key(by_id("fallow/untested-file")),
@@ -264,7 +264,7 @@ fn check_meta_documents_per_finding_auto_fixable() {
     );
     assert!(
         note.contains("ignoreExports"),
-        "auto_fixable note must cite the duplicate-exports config-fixable flip"
+        "auto_fixable note must cite the duplicate-export config-fixable flip"
     );
     assert!(defs.contains_key("actions[]"));
 }

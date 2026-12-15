@@ -61,7 +61,7 @@ fn boundary_project(source: &str) -> tempfile::TempDir {
         root,
         ".fallowrc.json",
         r#"{
-  "rules": { "boundary-violation": "error" },
+  "rules": { "boundary-call-violation": "error" },
   "boundaries": {
     "zones": [{ "name": "d", "patterns": ["src/**"] }],
     "rules": [],
@@ -166,4 +166,89 @@ fn warm_cache_reports_each_site() {
     };
     assert_eq!(run(), vec![1, 2, 3], "cold cache");
     assert_eq!(run(), vec![1, 2, 3], "warm cache");
+}
+
+#[test]
+fn boundary_rules_have_independent_severities_and_overrides() {
+    let dir = boundary_project("import { x } from './db.js'; export const a = Date.now() + x;\n");
+    let root = dir.path();
+    write(root, "src/db.js", "export const x = 1;\n");
+    write(root, "src/b.js", "export const b = 1;\n");
+    let mut config = serde_json::json!({
+        "rules": {
+            "boundary-violation": "off",
+            "boundary-call-violation": "error",
+            "boundary-coverage": "warn"
+        },
+        "boundaries": {
+            "zones": [
+                {"name": "d", "patterns": ["src/a.js"]},
+                {"name": "db", "patterns": ["src/db.js"]}
+            ],
+            "rules": [{"from": "d", "allow": []}],
+            "coverage": {"requireAllFiles": true},
+            "calls": {"forbidden": [{"from": "d", "callee": "Date.now"}]}
+        }
+    });
+    let check = |config: &Value, exit, expected: Value| {
+        write(root, ".fallowrc.json", &config.to_string());
+        let output = architecture(root, &["--no-cache", "--boundaries"]);
+        assert_eq!(output.code, exit, "{}", output.stderr);
+        let report = crate::common::parse_json(&output);
+        let mut levels = serde_json::json!({});
+        for finding in report["findings"].as_array().unwrap() {
+            levels[finding["rule"].as_str().unwrap()] = finding["severity"].clone();
+        }
+        assert_eq!(levels, expected);
+    };
+    check(
+        &config,
+        1,
+        serde_json::json!({
+            "boundary-coverage": "warn", "boundary-call-violation": "error"
+        }),
+    );
+    config["rules"]["boundary-violation"] = "warn".into();
+    config["overrides"] = serde_json::json!([{
+        "files": ["src/a.js"], "rules": {"boundary-call-violation": "off"}
+    }]);
+    check(
+        &config,
+        0,
+        serde_json::json!({
+            "boundary-coverage": "warn", "boundary-violation": "warn"
+        }),
+    );
+
+    let raised = serde_json::json!({
+        "boundary-violation": "error",
+        "boundary-coverage": "error",
+        "boundary-call-violation": "error"
+    });
+    for code in raised.as_object().unwrap().keys() {
+        config["rules"][code] = "off".into();
+    }
+    config["overrides"] = serde_json::json!([{"files": ["src/**"], "rules": raised}]);
+    check(&config, 0, serde_json::json!({}));
+    let report = crate::common::parse_json(&run_fallow_in_root(
+        "dead-code",
+        root,
+        &["--format", "json", "--quiet"],
+    ));
+    let mut codes: Vec<_> = report["workspace_diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["reason"] == "base-rule-off")
+        .map(|item| item["rule"].as_str().unwrap())
+        .collect();
+    codes.sort_unstable();
+    assert_eq!(
+        codes,
+        [
+            "boundary-call-violation",
+            "boundary-coverage",
+            "boundary-violation"
+        ]
+    );
 }

@@ -661,6 +661,8 @@ fn mixed_severity_rules() -> RulesConfig {
         test_only_dependencies: fallow_config::Severity::Warn,
         dev_dependencies_in_production: fallow_config::Severity::Warn,
         boundary_violation: fallow_config::Severity::Warn,
+        boundary_coverage: fallow_config::Severity::Warn,
+        boundary_call_violation: fallow_config::Severity::Warn,
         coverage_gaps: fallow_config::Severity::Warn,
         feature_flags: fallow_config::Severity::Off,
         stale_suppressions: fallow_config::Severity::Warn,
@@ -690,9 +692,7 @@ fn mixed_severity_rules() -> RulesConfig {
 #[test]
 fn sarif_mixed_severity_snapshot() {
     let root = PathBuf::from("/project");
-    let results = sample_results(&root);
-    let rules = mixed_severity_rules();
-    let sarif = build_sarif(&results, &root, &rules);
+    let sarif = build_sarif(&sample_results(&root), &root, &mixed_severity_rules());
     let json_str = serde_json::to_string_pretty(&sarif).expect("should serialize");
     insta::assert_snapshot!("sarif_mixed_severity", redact_sarif_version(&json_str));
 }

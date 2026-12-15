@@ -366,52 +366,10 @@ function collectFindingRegistryRows(schema) {
 }
 
 function buildRuleDefaults(ruleRows) {
-  const seenRuleKeys = new Set();
-  const ruleDefaults = {};
-  for (const row of ruleRows.sort(
+  const rows = ruleRows.sort(
     (a, b) => a.registryIndex - b.registryIndex || a.key.localeCompare(b.key),
-  )) {
-    if (!seenRuleKeys.has(row.key)) {
-      seenRuleKeys.add(row.key);
-      ruleDefaults[row.key] = true;
-    }
-  }
-  return { ruleDefaults, seenRuleKeys };
-}
-
-function configKeyForFindingAliases(issue, seenRuleKeys) {
-  const configKey = issue.config_key;
-  if (typeof configKey !== "string" || !seenRuleKeys.has(configKey)) {
-    return null;
-  }
-  return configKey;
-}
-
-function aliasesForFinding(issue) {
-  return [issue.id, ...(Array.isArray(issue.aliases) ? issue.aliases : [])];
-}
-
-function addRuleAliases(ruleAliases, configKey, aliases) {
-  for (const alias of aliases) {
-    if (typeof alias === "string" && alias !== configKey) {
-      ruleAliases[alias] = configKey;
-    }
-  }
-}
-
-function sortedRecord(record) {
-  return Object.fromEntries(Object.entries(record).sort(([a], [b]) => a.localeCompare(b)));
-}
-
-function buildRuleAliases(schema, seenRuleKeys) {
-  const ruleAliases = {};
-  for (const issue of schema.rules ?? []) {
-    const configKey = configKeyForFindingAliases(issue, seenRuleKeys);
-    if (configKey) {
-      addRuleAliases(ruleAliases, configKey, aliasesForFinding(issue));
-    }
-  }
-  return sortedRecord(ruleAliases);
+  );
+  return Object.fromEntries(rows.map(({ key }) => [key, true]));
 }
 
 function publicDiagnosticCategories(diagnosticCategories) {
@@ -431,20 +389,18 @@ function assertFindingRegistryHasRows(ruleDefaults, diagnosticCategories) {
 
 function ruleRegistryFromCapabilitySchema(schema) {
   const { ruleRows, diagnosticCategories } = collectFindingRegistryRows(schema);
-  const { ruleDefaults, seenRuleKeys } = buildRuleDefaults(ruleRows);
+  const ruleDefaults = buildRuleDefaults(ruleRows);
   const publicCategories = publicDiagnosticCategories(diagnosticCategories);
   assertFindingRegistryHasRows(ruleDefaults, publicCategories);
 
   return {
-    ruleAliases: buildRuleAliases(schema, seenRuleKeys),
     ruleDefaults,
     diagnosticCategories: publicCategories,
   };
 }
 
 function renderRulesTs(schema) {
-  const { ruleAliases, ruleDefaults, diagnosticCategories } =
-    ruleRegistryFromCapabilitySchema(schema);
+  const { ruleDefaults, diagnosticCategories } = ruleRegistryFromCapabilitySchema(schema);
 
   const resultKeys = Object.fromEntries(
     schema.rules
@@ -459,8 +415,6 @@ export const RULE_DEFAULTS = ${JSON.stringify(ruleDefaults, null, 2)} as const;
 export type RuleKey = keyof typeof RULE_DEFAULTS;
 
 export type RuleConfig = Readonly<Record<RuleKey, boolean>>;
-
-export const RULE_ALIASES: Readonly<Record<string, RuleKey>> = ${JSON.stringify(ruleAliases, null, 2)};
 
 export interface DiagnosticCategory {
   readonly code: string;

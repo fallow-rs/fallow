@@ -472,7 +472,7 @@ pub(super) fn entry_is_unskipped_dir(entry: &std::fs::DirEntry) -> bool {
 /// grouping directory (`packages/themes`), which has no manifest, so the deeper
 /// real package (`packages/themes/my-theme`) is never discovered and every file
 /// beneath it is misattributed to the project root, producing false
-/// `unlisted-dependencies`. See issue #842.
+/// `unlisted-dependency`. See issue #842.
 ///
 /// Recovery is conservative to avoid sweeping in non-packages: children are
 /// skipped when their leaf name is in the conventional skip list (build output,

@@ -83,7 +83,7 @@ pub struct StaleSuppression {
     pub col: u32,
     /// The origin and details of the stale suppression.
     pub origin: SuppressionOrigin,
-    /// True when `rules.require-suppression-reason` reported a suppression
+    /// True when `rules.missing-suppression-reason` reported a suppression
     /// comment or tag that has no reason.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub missing_reason: bool,

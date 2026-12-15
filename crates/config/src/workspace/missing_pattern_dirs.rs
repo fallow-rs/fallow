@@ -13,7 +13,7 @@ use super::{DeclaredPattern, collect_declared_patterns, nested_project::nested_d
 /// package does not qualify either. A directory behind a link out of the
 /// project is not probed and does not qualify, whether the link target
 /// exists or not. The rule stays conservative because a match suppresses
-/// the unused-catalog-entries check for the run.
+/// the unused-catalog-entry check for the run.
 pub(super) fn missing_dir_patterns<'a>(
     root: &'a Path,
     declared: &'a [DeclaredPattern],
@@ -31,7 +31,7 @@ pub(super) fn missing_dir_patterns<'a>(
 /// Whether a declared workspace pattern names a directory that does not
 /// exist, the condition of the `workspace-pattern-dir-missing` diagnostic.
 ///
-/// The catalog analysis reads this to skip the unused-catalog-entries check,
+/// The catalog analysis reads this to skip the unused-catalog-entry check,
 /// because the packages in that directory can consume catalog entries. The
 /// audit reads it on the base run to treat those head findings as inherited
 /// (`fallow_engine::unprovable`).

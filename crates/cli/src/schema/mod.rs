@@ -129,7 +129,7 @@ pub fn build_cli_schema(cmd: &clap::Command) -> serde_json::Value {
             "default_severity": "The rule's severity under zero config (error/warn/off). null means the finding is not gated by a rules.* severity (a metric or command-driven finding, or a security-catalogue row).",
             "opt_in": "true when the rule defaults to off and reports nothing until enabled. Enabling an opt_in rule blindly is the most common way to flood a repo with findings, so treat true as a deliberate decision.",
             "frameworks": "Non-empty ONLY when the rule's DETECTOR self-gates on that framework (it does nothing unless the framework is declared). An EMPTY array does NOT mean the rule is framework-agnostic: many rules are framework-relevant (see the description) yet fire on any matching syntax, so never disable a rule solely because frameworks is empty.",
-            "config_key": "The canonical key under `rules` in the config file, i.e. rules.<config_key>. The `id` is an accepted alias, except on the complexity and file-length rows. null for findings that are not configured via a rules.* severity of their own."
+            "config_key": "Set rules.<config_key> to change the severity. Use the exact key. Selection groups and aliases are invalid. A null value means this finding has no severity key of its own."
         },
         "related_schemas": {
             "note": "This manifest lists RULES, capabilities, presets, and the taste catalog. To author a config FILE you also need its shape, which is a separate schema.",
@@ -1176,7 +1176,7 @@ mod tests {
             );
             assert_eq!(
                 row["config_key"].as_str(),
-                shared.config_key,
+                shared.config_key.map(|_| shared.code),
                 "row {id} must derive config_key from RuleDescriptor"
             );
             assert!(

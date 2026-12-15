@@ -1167,9 +1167,7 @@ mod severity_gate {
                 }),
             ),
             (
-                // Emits a `boundary-violation` code at WARNING too (shares the
-                // softer deviation; same flag applies).
-                "boundary-coverage-violation",
+                "boundary-coverage",
                 S::WARNING,
                 Box::new(|root, r| {
                     r.boundary_coverage_violations.push(

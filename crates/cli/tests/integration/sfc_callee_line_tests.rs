@@ -227,7 +227,7 @@ fn forbidden_call_in_a_vue_script_reports_the_file_line() {
         ".fallowrc.json",
         r#"{
   "entry": ["src/**/*"],
-  "rules": { "boundary-violation": "error" },
+  "rules": { "boundary-call-violation": "error" },
   "boundaries": {
     "zones": [{ "name": "z", "patterns": ["src/zone/**"] }],
     "rules": [],

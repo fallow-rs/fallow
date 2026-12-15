@@ -510,7 +510,7 @@ fn migrate_knip_without_rules_still_fails_on_unused_dev_dependency() {
         "expected exactly one severity note, got stderr: {migrate_stderr}"
     );
     assert!(
-        migrate_stderr.contains("unused-dev-dependencies"),
+        migrate_stderr.contains("unused-dev-dependency"),
         "the note must name the rules: {migrate_stderr}"
     );
 
@@ -873,9 +873,9 @@ fn migrate_v4_previews_then_applies_config_and_all_baselines() {
         serde_json::json!({"dead_code":"dead.json","health":"health.json","duplication":"dup.json"})
     );
     assert_eq!(config["duplication"]["mode"], "exact");
-    assert_eq!(config["rules"]["unused-exports"], "off");
-    assert_eq!(config["rules"]["unused-files"], "error");
-    assert_eq!(config["overrides"][0]["rules"]["unused-files"], "warn");
+    assert_eq!(config["rules"]["unused-export"], "off");
+    assert_eq!(config["rules"]["unused-file"], "error");
+    assert_eq!(config["overrides"][0]["rules"]["unused-file"], "warn");
     assert!(config.get("regression").is_none());
     let counts = json("fallow-regression.json");
     assert_eq!(counts["schema_version"], 3);
@@ -956,7 +956,7 @@ fn migrate_v4_toml_keeps_inline_settings_and_previews_by_default() {
     let value: toml::Value = fallow_config::toml_input::from_str(&result).unwrap();
     assert_eq!(value["duplication"]["mode"].as_str(), Some("exact"));
     assert_eq!(
-        value["overrides"][0]["rules"]["unused-files"].as_str(),
+        value["overrides"][0]["rules"]["unused-file"].as_str(),
         Some("warn")
     );
 }
@@ -1044,7 +1044,7 @@ fn migrate_v4_resolves_inherited_rules_without_editing_the_base() {
     assert_eq!(config["duplication"]["mode"], "exact");
     assert_eq!(config["duplication"]["ignoreSymlinks"], false);
     assert!(config["rules"].get("unused-exports").is_none());
-    assert_eq!(config["rules"]["unused-types"], "error");
+    assert_eq!(config["rules"]["unused-type"], "error");
     assert_eq!(parse_json(&run())["changes"], serde_json::json!([]));
     assert_eq!(fs::read_to_string(root.join("base.json")).unwrap(), parent);
 }

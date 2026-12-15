@@ -405,7 +405,7 @@ fn boundary_project(source: &str) -> tempfile::TempDir {
         root,
         ".fallowrc.json",
         r#"{
-  "rules": { "boundary-violation": "error" },
+  "rules": { "boundary-call-violation": "error" },
   "boundaries": {
     "zones": [{ "name": "d", "patterns": ["src/**"] }],
     "rules": [],

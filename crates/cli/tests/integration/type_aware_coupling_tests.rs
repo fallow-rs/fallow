@@ -269,11 +269,11 @@ fn combined_coupling_only_batch_passes_require_complete() {
         r#"{
             "typeAware": { "enabled": true, "require": "complete" },
             "rules": {
-                "unused-exports": "off",
-                "unused-types": "off",
-                "unused-class-members": "off",
-                "test-only-exports": "off",
-                "private-type-leaks": "off"
+                "unused-export": "off",
+                "unused-type": "off",
+                "unused-class-member": "off",
+                "test-only-export": "off",
+                "private-type-leak": "off"
             }
         }"#,
     )

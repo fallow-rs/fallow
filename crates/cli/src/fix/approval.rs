@@ -603,7 +603,7 @@ mod tests {
             "seed includes Storybook ignore pattern"
         );
         assert_eq!(
-            parsed["rules"]["unused-dependencies"], "warn",
+            parsed["rules"]["unused-dependency"], "warn",
             "seed includes test-framework rule"
         );
     }

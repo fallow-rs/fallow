@@ -44,7 +44,7 @@ fn write_project(root: &Path, entries: &str) {
         (
             ".fallowrc.json",
             format!(
-                r#"{{"entry":[{entries}],"typeAware":{{"enabled":true}},"rules":{{"test-only-exports":"warn"}}}}"#
+                r#"{{"entry":[{entries}],"typeAware":{{"enabled":true}},"rules":{{"test-only-export":"warn"}}}}"#
             ),
         ),
     ];

@@ -309,10 +309,10 @@ fn run_combined_with_coverage_gaps_rule(severity: &str, args: &[&str]) -> Comman
             r#"{{
   "rules": {{
     "coverage-gaps": "{severity}",
-    "unused-files": "off",
-    "unused-dependencies": "off",
-    "unused-exports": "off",
-    "test-only-dependencies": "off"
+    "unused-file": "off",
+    "unused-dependency": "off",
+    "unused-export": "off",
+    "test-only-dependency": "off"
   }}
 }}
 "#

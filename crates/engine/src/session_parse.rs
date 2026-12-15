@@ -507,13 +507,13 @@ export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n";
 
         let contracts = scanned_project_config(
             project.path(),
-            r#"{"rules":{"absent-component-props":"warn"}}"#,
+            r#"{"rules":{"absent-component-prop":"warn"}}"#,
         );
         assert_eq!(scan_facts(contracts), (false, true));
 
         let override_only = scanned_project_config(
             project.path(),
-            r#"{"overrides":[{"files":["src/**"],"rules":{"absent-component-props":"error"}}]}"#,
+            r#"{"overrides":[{"files":["src/**"],"rules":{"absent-component-prop":"error"}}]}"#,
         );
         assert_eq!(scan_facts(override_only), (false, true));
     }

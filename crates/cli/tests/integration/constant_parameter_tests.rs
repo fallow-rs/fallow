@@ -144,7 +144,7 @@ fn constant_parameter_errors_gate_and_stay_out_of_fix() {
     let dir = copy_fixture("constant-parameter");
     std::fs::write(
         dir.path().join(".fallowrc.json"),
-        r#"{"rules":{"constant-parameters":"error"}}"#,
+        r#"{"rules":{"constant-parameter":"error"}}"#,
     )
     .unwrap();
     let output = run_fallow_in_root(

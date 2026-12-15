@@ -1766,7 +1766,7 @@ fn push_boundary_sarif_results(
             sarif_boundary_coverage_fields(
                 &v.violation,
                 root,
-                finding_level(v, rules.boundary_violation),
+                finding_level(v, rules.boundary_coverage),
             )
         },
     );
@@ -1778,7 +1778,7 @@ fn push_boundary_sarif_results(
             sarif_boundary_call_fields(
                 &v.violation,
                 root,
-                finding_level(v, rules.boundary_violation),
+                finding_level(v, rules.boundary_call_violation),
             )
         },
     );

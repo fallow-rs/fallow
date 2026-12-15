@@ -206,7 +206,7 @@ fn audit(root: &Path) -> (CommandOutput, Value) {
 #[test]
 fn the_audit_verdict_follows_the_override_of_the_path() {
     let lowered = audit_project(&json!({
-        "rules": { "css-selector-complexity": "error", "unused-files": "off" },
+        "rules": { "css-selector-complexity": "error", "unused-file": "off" },
         "overrides": [override_for("src/styles.css", "warn")],
     }));
     let (output, json) = audit(lowered.path());
@@ -215,7 +215,7 @@ fn the_audit_verdict_follows_the_override_of_the_path() {
     assert_eq!(output.code, 0, "{json}");
 
     let raised = audit_project(&json!({
-        "rules": { "css-selector-complexity": "warn", "unused-files": "off" },
+        "rules": { "css-selector-complexity": "warn", "unused-file": "off" },
         "overrides": [override_for("src/styles.css", "error")],
     }));
     let (output, json) = audit(raised.path());

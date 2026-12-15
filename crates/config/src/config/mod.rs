@@ -108,7 +108,7 @@ pub use resolve::ResolveConfig;
 pub use rules::{
     KNOWN_RULE_NAMES, PartialRulesConfig, RulesConfig, SEMANTIC_REFINABLE_KINDS,
     SYMBOL_USE_REFINABLE_KINDS, Severity, any_symbol_use_rule_active, closest_known_rule_name,
-    default_severity_for_kind, is_opt_in_kind,
+    default_severity_for_kind, is_opt_in_kind, replacement_rule_code,
 };
 pub use run_plan::{
     AnalysisRequest, AnalysisSelection, ConfigKey, PlanSections, PlannedAnalysis, RunCommand,
@@ -230,10 +230,10 @@ impl IgnoreExportsUsedInFileConfig {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct IgnoreExportsUsedInFileByKind {
-    /// Ignore locally used value exports for `unused-exports`. This leaves `test-only-exports` and `unused-types` unchanged.
+    /// Ignore locally used value exports for `unused-export`. This leaves `test-only-export` and `unused-type` unchanged.
     #[serde(default)]
     pub unused_exports: bool,
-    /// Ignore locally used exports for `test-only-exports`. If omitted, only the `type` and `interface` settings apply to this rule. Set `rules.test-only-exports` to `warn` or `error` to enable the rule.
+    /// Ignore locally used exports for `test-only-export`. If omitted, only the `type` and `interface` settings apply to this rule. Set `rules.test-only-export` to `warn` or `error` to enable the rule.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test_only_exports: Option<bool>,
     /// If `true`, ignore type-only exports that are referenced in their own file (default: `false`). Because fallow groups type aliases and interfaces under one rule, setting either `type` or `interface` enables the same type-only suppression.
@@ -244,14 +244,14 @@ pub struct IgnoreExportsUsedInFileByKind {
     pub interface: bool,
 }
 
-/// Options for the `unused-component-props` rule.
+/// Options for the `unused-component-prop` rule.
 ///
 /// Exempts component props whose local destructured binding name matches a regex, following the leading-underscore convention for intentionally unused props (for example in Svelte 5 `$props()` or React destructuring, matching TypeScript `noUnusedParameters` and ESLint `varsIgnorePattern` or `argsIgnorePattern`). Leave `ignorePattern` unset to keep default behavior.
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct UnusedComponentPropsConfig {
-    /// Regex matched against each declared prop's local destructured binding name (such as `_stage` in `let { stage: _stage } = $props()`), falling back to the public prop name if there is no alias. Matching props are treated as intentionally unused and are not reported by `unused-component-props`.
+    /// Regex matched against each declared prop's local destructured binding name (such as `_stage` in `let { stage: _stage } = $props()`), falling back to the public prop name if there is no alias. Matching props are treated as intentionally unused and are not reported by `unused-component-prop`.
     ///
     /// Matching is unanchored (substring, like JavaScript `RegExp.test`), so anchor with `^_` to match a leading underscore. Invalid regexes fail config load. Applies to Vue, Svelte, Astro, React, and Preact props.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -266,7 +266,7 @@ impl UnusedComponentPropsConfig {
     }
 }
 
-/// Options for the `circular-dependencies` rule.
+/// Options for the `circular-dependency` rule.
 ///
 /// By default, every runtime import edge participates in cycle detection and only type-only edges are skipped.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -327,7 +327,7 @@ impl CircularDependenciesConfig {
     }
 }
 
-/// Options for the `low-signal-tests` rule.
+/// Options for the `low-signal-test` rule.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
@@ -414,7 +414,7 @@ impl FallowConfig {
     }
 }
 
-/// Options for the `test-only-exports` rule.
+/// Options for the `test-only-export` rule.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
@@ -440,7 +440,7 @@ impl TestOnlyExportsConfig {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct EffectConfig {
-    /// Report unused exported Effect schemas under `unused-types` instead of `unused-exports` (default: `false`). Because an Effect schema defines both a runtime value and a type (`typeof User.Type`), teams that keep exported types as contracts can hide unused schemas with `"unused-types": "off"`.
+    /// Report unused exported Effect schemas under `unused-type` instead of `unused-export` (default: `false`). Because an Effect schema defines both a runtime value and a type (`typeof User.Type`), teams that keep exported types as contracts can hide unused schemas with `"unused-type": "off"`.
     ///
     /// Recognized schemas include classes extending a `Schema` class factory (`Schema.Class`, `Schema.TaggedClass`, `Schema.TaggedError`, `Schema.TaggedRequest`, `Schema.Error`, `Schema.Opaque`) and `const` bindings built from `Schema` constructors, members, or `pipe` chains (`Schema.Struct({...})`, `Schema.String.pipe(Schema.brand("Id"))`). Each `pipe` argument must be a `Schema` transform or an `HttpApiSchema` transform call such as `HttpApiSchema.status(201)`.
     ///
@@ -589,7 +589,7 @@ pub struct FallowConfig {
     #[serde(default)]
     pub ignore_dependencies: Vec<String>,
 
-    /// Binary names or globs excluded from `unlisted-binaries` findings (default: `[]`). Use this for binaries provided by the operating system, CI image, or tools outside `node_modules` (for example, `["gnome-extensions", "tailscale"]`).
+    /// Binary names or globs excluded from `unlisted-binary` findings (default: `[]`). Use this for binaries provided by the operating system, CI image, or tools outside `node_modules` (for example, `["gnome-extensions", "tailscale"]`).
     ///
     /// Entries without glob characters match exact binary names; entries with `*`, `?`, `[`, or `{` match as globs, so `xcrun*` matches every binary starting with `xcrun`. Fallow already skips shell builtins and common OS tools such as `git`, `ssh-keygen`, `curl`, and `ffmpeg`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -611,7 +611,7 @@ pub struct FallowConfig {
     #[serde(default)]
     pub ignore_unresolved_imports: Vec<String>,
 
-    /// Per-file rules that exempt named exports from `unused-exports` and `duplicate-exports` findings for files matching a glob.
+    /// Per-file rules that exempt named exports from `unused-export` and `duplicate-export` findings for files matching a glob.
     ///
     /// Each entry has the form `{ file: <glob>, exports: [<name>, ...] }`, where `exports: ["*"]` exempts every export in matching files. Designed for component-library barrel files (such as shadcn, Radix, or bits-ui `index.ts`) that intentionally re-export the same short names across many files. `fallow fix` can add entries for duplicate exports. A single `*` matches within one path segment; use `**` to match across directories. An invalid `file` glob fails config load.
     #[serde(default)]
@@ -633,11 +633,11 @@ pub struct FallowConfig {
 
     /// Ignore exports used in their declaring file. The default is `false`. Set `true` for all export rules or choose individual rules and kinds. Export specifiers such as `export { foo }` and `export default foo` do not count as uses.
     ///
-    /// With `test-only-exports` enabled, `{ "testOnlyExports": true }` allows a locally used helper that tests import while `unused-exports` still reports a locally used helper that no other file imports. Set `type` or `interface` to ignore locally used types.
+    /// With `test-only-export` enabled, `{ "testOnlyExports": true }` allows a locally used helper that tests import while `unused-export` still reports a locally used helper that no other file imports. Set `type` or `interface` to ignore locally used types.
     #[serde(default)]
     pub ignore_exports_used_in_file: IgnoreExportsUsedInFileConfig,
 
-    /// JSDoc visibility tags that exempt an export from `unused-exports`: `public` (also `@api public`), `internal`, `alpha`, and `beta`, with or without a leading `@`.
+    /// JSDoc visibility tags that exempt an export from `unused-export`: `public` (also `@api public`), `internal`, `alpha`, and `beta`, with or without a leading `@`.
     ///
     /// All four tags are enabled by default, so tagged exports are not reported as unused and count as public API for re-exports that forward them. Tags omitted from this list are checked like untagged exports: set `["public"]` if `@internal`, `@alpha`, and `@beta` mark internal code (such as `/** @internal Exported for tests. */`), or `[]` to check `@public` exports too. `@expected-unused` is always active and cannot be configured.
     #[serde(default)]
@@ -687,9 +687,9 @@ pub struct FallowConfig {
     #[serde(default, skip_serializing_if = "TypeAwareConfig::is_default")]
     pub type_aware: TypeAwareConfig,
 
-    /// Per-rule severity settings keyed by kebab-case rule: `error` reports findings and fails CI (exit code 1), `warn` reports without failing, and `off` disables detection and reporting (for example, `{ "unused-files": "error", "unused-exports": "warn", "private-type-leaks": "off" }`).
+    /// Use the report code for each severity setting: `error` reports findings and fails CI (exit code 1), `warn` reports without failing, and `off` disables detection and reporting (for example, `{ "unused-file": "error", "unused-export": "warn", "private-type-leak": "off" }`).
     ///
-    /// Most rules default to `warn`. The rule descriptions give the defaults. Use singular rule IDs such as `unused-file`. Plural keys such as `unused-files` remain valid aliases.
+    /// Most rules default to `warn`. The rule descriptions give the defaults. Use only report codes such as `unused-file`. Set each member of a selection group separately.
     #[serde(default, deserialize_with = "rules::deserialize_project_rules")]
     pub rules: RulesConfig,
 
@@ -697,7 +697,7 @@ pub struct FallowConfig {
         default,
         skip_serializing_if = "UnusedComponentPropsConfig::is_default"
     )]
-    /// Options for the `unused-component-props` rule.
+    /// Options for the `unused-component-prop` rule.
     ///
     /// Sets `ignorePattern`, a regex matched against each declared prop's local destructured binding name (falling back to the public prop name if unaliased) to exempt intentionally unused props such as `{ "ignorePattern": "^_" }` for `_stage`. Matching is unanchored (substring, like JavaScript `RegExp.test`), so anchor with `^`. Invalid regexes fail config load. Applies to Vue, Svelte, Astro, React, and Preact props.
     pub unused_component_props: UnusedComponentPropsConfig,
@@ -706,7 +706,7 @@ pub struct FallowConfig {
         default,
         skip_serializing_if = "CircularDependenciesConfig::is_default"
     )]
-    /// Options for the `circular-dependencies` rule: `ignoreLazyImports` and `allow` (accepted cycles).
+    /// Options for the `circular-dependency` rule: `ignoreLazyImports` and `allow` (accepted cycles).
     ///
     /// Set `{ "ignoreLazyImports": true }` to skip import edges that load on demand or on another thread during cycle detection: `import()` inside a function, template `import()`, lazy `import.meta.glob`, worker URLs, and webpack worker loader requests like `worker-loader!./work.js`. Top-level `await import()`, `require()`, eager `import.meta.glob`, and edges that also have a static import remain in the cycle graph. Defaults to `false`.
     pub circular_dependencies: CircularDependenciesConfig,
@@ -714,18 +714,18 @@ pub struct FallowConfig {
     #[serde(default, skip_serializing_if = "EffectConfig::is_default")]
     /// Options for projects that use the Effect library, containing `schemaExportsAsTypes` (default: `false`).
     ///
-    /// Set `{ "schemaExportsAsTypes": true }` to report unused exported Effect schemas under `unused-types` instead of `unused-exports`, so `"unused-types": "off"` hides them. Recognized schemas include classes extending `Schema` class factories (`Schema.Class`, `Schema.TaggedClass`, `Schema.TaggedError`, and the other `Schema` factories), `const` schemas (`Schema.Struct({...})`, `Schema.String.pipe(Schema.brand("Id"))`), re-exports of schemas from other modules, and in modules that import Effect, chains on imported schemas (`Imported.pipe(Schema.brand("Id"))`, `Imported.annotations({...})`) and aliases (`export const Copy = Imported`).
+    /// Set `{ "schemaExportsAsTypes": true }` to report unused exported Effect schemas under `unused-type` instead of `unused-export`, so `"unused-type": "off"` hides them. Recognized schemas include classes extending `Schema` class factories (`Schema.Class`, `Schema.TaggedClass`, `Schema.TaggedError`, and the other `Schema` factories), `const` schemas (`Schema.Struct({...})`, `Schema.String.pipe(Schema.brand("Id"))`), re-exports of schemas from other modules, and in modules that import Effect, chains on imported schemas (`Imported.pipe(Schema.brand("Id"))`, `Imported.annotations({...})`) and aliases (`export const Copy = Imported`).
     ///
     /// Also recognized: calls to local or imported functions whose every `return` produces a schema (`export const User = makeUser()`), conditional expressions where both branches are schemas (`flag ? Schema.String : Schema.Number`), namespace-import members (`Imported.makeUser()`), calls to functions that return a schema argument (`identity(Schema.String)`), members of local `const` object or array literals (`schemas[0]`, `factories.make()`) and destructured exports of them, and calls to lowercase `Schema` members whose declared return type in Effect 3 or Effect 4 is a schema (`Schema.optional(...)`). Decoders, encoders, guards, and annotation IDs (such as `Schema.BrandSchemaId`) do not count. `Schema` must come from `effect`, `effect/Schema`, or `@effect/schema`.
     pub effect: EffectConfig,
 
     /// Set `includeTypes` to `true` to check type-only exports alongside values.
-    /// Enable the rule with `rules.test-only-exports` or `--only-rules test-only-export`.
+    /// Enable the rule with `rules.test-only-export` or `--only-rules test-only-export`.
     #[serde(default, skip_serializing_if = "TestOnlyExportsConfig::is_default")]
     pub test_only_exports: TestOnlyExportsConfig,
 
     #[serde(default, skip_serializing_if = "LowSignalTestsConfig::is_default")]
-    /// Options for the `low-signal-tests` rule: `categories` (subset of `smoke`, `mock-call-mirror`, `real-timer-wait`, `wall-clock-perf`, `duplicate-table-case`) and `keep` (root-relative globs whose static-import-reachable test files produce no findings).
+    /// Options for the `low-signal-test` rule: `categories` (subset of `smoke`, `mock-call-mirror`, `real-timer-wait`, `wall-clock-perf`, `duplicate-table-case`) and `keep` (root-relative globs whose static-import-reachable test files produce no findings).
     pub low_signal_tests: LowSignalTestsConfig,
 
     /// Architecture boundary configuration defining source zones and allowed imports between them. Violations report as `boundary-violation`, `boundary-coverage`, and `boundary-call-violation` findings (severity controlled by `rules.boundary-violation`, default `warn`).
@@ -734,7 +734,7 @@ pub struct FallowConfig {
     #[serde(default)]
     pub boundaries: BoundaryConfig,
 
-    /// Feature-flag detection settings. Feature-flag findings are reported only when the `feature-flags` rule is enabled (default: `off`).
+    /// Feature-flag detection settings. Feature-flag findings are reported only when the `feature-flag` rule is enabled (default: `off`).
     ///
     /// Supports `sdkPatterns` (custom call signatures `{ function, nameArg, provider? }` with zero-based `nameArg`, default `0`, merged with built-ins for LaunchDarkly, Statsig, Unleash, GrowthBook, Split, PostHog, Vercel Flags, ConfigCat, Flagsmith, Optimizely, and Eppo), `envPrefixes` (environment variable prefixes for `process.env.*` and `import.meta.env.*`, merged with built-ins), `configObjectHeuristics` (default `false`; if `true`, reports property accesses on objects whose name contains `feature`, `flag`, or `toggle` as low-confidence flags, with a higher false-positive rate), and `vendorKeyPrefix` (prefix stripped from `--flag-state` vendor keys).
     #[serde(default)]
@@ -760,7 +760,7 @@ pub struct FallowConfig {
     #[serde(default)]
     pub resolve: ResolveConfig,
 
-    /// Enable production mode, which excludes test, spec, story, and dev files from discovery and sets `unused-dev-dependencies` and `unused-optional-dependencies` to `off`.
+    /// Enable production mode, which excludes test, spec, story, and dev files from discovery and sets `unused-dev-dependency` and `unused-optional-dependency` to `off`.
     ///
     /// Accepts a boolean (`false` by default) applied to all analyses, or a per-analysis object `{ deadCode?, health?, duplication?, ignore? }`. Each analysis flag (boolean, default `false`) scopes production mode to its standalone command (`fallow dead-code`, `fallow health`, `fallow duplication`) and its pass in bare `fallow` and `fallow audit`. `ignore` adds extra globs excluded only in production mode.
     ///
@@ -802,7 +802,7 @@ pub struct FallowConfig {
 
     /// Ordered list of per-file rule severity overrides layered on top of top-level `rules`. Each entry specifies `files` (glob patterns) and `rules` (partial map of rules to `error`, `warn`, or `off`). Entries apply in order, and later entries win if multiple entries match the same file. A single `*` matches within one path segment; use `**` to match across directories.
     ///
-    /// For most rules, an override cannot enable a detector that is `off` at the top level; turn the rule on in `rules` and use an override to set `off` for excluded paths. Project-level rules ignore per-file overrides: `unused-dependencies`, `unused-dev-dependencies`, `unused-optional-dependencies`, `unlisted-dependencies`, `unlisted-binaries`, `type-only-dependencies`, `test-only-dependencies`, `dev-dependencies-in-production`, `duplicate-exports`, `re-export-cycle`, and `unused-catalog-entries`. Setting any of those in an override emits an `override-rule-ineffective` diagnostic naming the right setting to use.
+    /// For most rules, an override cannot enable a detector that is `off` at the top level; turn the rule on in `rules` and use an override to set `off` for excluded paths. Project-level rules ignore per-file overrides: `unused-dependency`, `unused-dev-dependency`, `unused-optional-dependency`, `unlisted-dependency`, `unlisted-binary`, `type-only-dependency`, `test-only-dependency`, `dev-dependency-in-production`, `duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`. Setting any of those in an override emits an `override-rule-ineffective` diagnostic naming the right setting to use.
     #[serde(default)]
     pub overrides: Vec<ConfigOverride>,
 
@@ -826,7 +826,7 @@ pub struct FallowConfig {
     #[serde(default)]
     pub sealed: bool,
 
-    /// Check exports of all entry-point files for `unused-exports` (default: `false`; CLI equivalent: `--include-entry-exports`).
+    /// Check exports of all entry-point files for `unused-export` (default: `false`; CLI equivalent: `--include-entry-exports`).
     ///
     /// When `false`, fallow treats all exports of an entry-point file as used unless a plugin `usedExports` rule matches that file (in which case unlisted exports, such as a misspelled `meatdata` instead of `metadata` in a framework route, are reported). When `true`, package entries and other unmatched entry-point files are checked too, while names listed in plugin `usedExports` stay credited.
     ///
@@ -834,7 +834,7 @@ pub struct FallowConfig {
     #[serde(default)]
     pub include_entry_exports: bool,
 
-    /// Keep `unused-exports`, `unused-types`, `unused-class-members`, `unused-enum-members`, and `namespace-escapes` findings on files that are already reported as unused files (default: `false`; CLI equivalent: `--show-cascade`). When `false`, fallow hides these cascading findings and reports their count in `cascade_hidden`, because deleting the unused file removes them.
+    /// Keep `unused-export`, `unused-type`, `unused-class-member`, `unused-enum-member`, and `namespace-escape` findings on files that are already reported as unused files (default: `false`; CLI equivalent: `--show-cascade`). When `false`, fallow hides these cascading findings and reports their count in `cascade_hidden`, because deleting the unused file removes them.
     #[serde(default)]
     pub show_cascade: bool,
 
@@ -1088,7 +1088,7 @@ impl ProductionConfig {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct PerAnalysisProductionConfig {
-    /// Enable production mode for dead-code analysis only (default: `false`). Excludes test, spec, story, and dev files and sets `unused-dev-dependencies` and `unused-optional-dependencies` to `off`, while health and duplication still analyze the full project.
+    /// Enable production mode for dead-code analysis only (default: `false`). Excludes test, spec, story, and dev files and sets `unused-dev-dependency` and `unused-optional-dependency` to `off`, while health and duplication still analyze the full project.
     pub dead_code: bool,
     /// Enable production mode for health analysis only (default: `false`). Scores only shipped code (excluding test, spec, story, and dev files), while dead-code and duplication still analyze the full project.
     pub health: bool,
@@ -1285,43 +1285,43 @@ pub struct RegressionBaseline {
     /// Baseline count across all rules.
     #[serde(default)]
     pub total_findings: usize,
-    /// Baseline count of `unused-files` findings.
+    /// Baseline count of `unused-file` findings.
     #[serde(default)]
     pub unused_files: usize,
-    /// Baseline count of `unused-exports` findings.
+    /// Baseline count of `unused-export` findings.
     #[serde(default)]
     pub unused_exports: usize,
-    /// Baseline count of `unused-types` findings.
+    /// Baseline count of `unused-type` findings.
     #[serde(default)]
     pub unused_types: usize,
-    /// Baseline count of `unused-dependencies` findings.
+    /// Baseline count of `unused-dependency` findings.
     #[serde(default)]
     pub unused_dependencies: usize,
-    /// Baseline count of `unused-dev-dependencies` findings.
+    /// Baseline count of `unused-dev-dependency` findings.
     #[serde(default)]
     pub unused_dev_dependencies: usize,
-    /// Baseline count of `unused-optional-dependencies` findings.
+    /// Baseline count of `unused-optional-dependency` findings.
     #[serde(default)]
     pub unused_optional_dependencies: usize,
-    /// Baseline count of `unused-enum-members` findings.
+    /// Baseline count of `unused-enum-member` findings.
     #[serde(default)]
     pub unused_enum_members: usize,
-    /// Baseline count of `unused-class-members` findings.
+    /// Baseline count of `unused-class-member` findings.
     #[serde(default)]
     pub unused_class_members: usize,
-    /// Baseline count of `unresolved-imports` findings.
+    /// Baseline count of `unresolved-import` findings.
     #[serde(default)]
     pub unresolved_imports: usize,
-    /// Baseline count of `unlisted-dependencies` findings.
+    /// Baseline count of `unlisted-dependency` findings.
     #[serde(default)]
     pub unlisted_dependencies: usize,
-    /// Baseline count of `unlisted-binaries` findings.
+    /// Baseline count of `unlisted-binary` findings.
     #[serde(default)]
     pub unlisted_binaries: usize,
-    /// Baseline count of `duplicate-exports` findings.
+    /// Baseline count of `duplicate-export` findings.
     #[serde(default)]
     pub duplicate_exports: usize,
-    /// Baseline count of `circular-dependencies` findings.
+    /// Baseline count of `circular-dependency` findings.
     #[serde(default)]
     pub circular_dependencies: usize,
     /// Baseline count of `re-export-cycle` findings.
@@ -1330,13 +1330,13 @@ pub struct RegressionBaseline {
     /// Baseline count of `package-cycle` findings.
     #[serde(default)]
     pub package_cycles: usize,
-    /// Baseline count of `type-only-dependencies` findings.
+    /// Baseline count of `type-only-dependency` findings.
     #[serde(default)]
     pub type_only_dependencies: usize,
-    /// Baseline count of `test-only-dependencies` findings.
+    /// Baseline count of `test-only-dependency` findings.
     #[serde(default)]
     pub test_only_dependencies: usize,
-    /// Baseline count of `dev-dependencies-in-production` findings.
+    /// Baseline count of `dev-dependency-in-production` findings.
     #[serde(default)]
     pub dev_dependencies_in_production: usize,
     /// Baseline count of `boundary-violation` findings.
@@ -1413,7 +1413,7 @@ mod tests {
             "ignoreDependencies": ["postcss"],
             "production": true,
             "plugins": ["custom-plugin.toml"],
-            "rules": {"unused-files": "warn"},
+            "rules": {"unused-file": "warn"},
             "duplication": {"enabled": false},
             "health": {"maxCyclomatic": 30}
         }"#;
@@ -1646,8 +1646,8 @@ mod tests {
                 {
                     "files": ["*.test.ts", "*.spec.ts"],
                     "rules": {
-                        "unused-exports": "off",
-                        "unused-files": "warn"
+                        "unused-export": "off",
+                        "unused-file": "warn"
                     }
                 }
             ]

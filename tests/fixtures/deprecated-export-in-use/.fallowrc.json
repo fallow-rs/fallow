@@ -1,6 +1,6 @@
 {
-  "rules": { "deprecated-exports-in-use": "warn" },
+  "rules": { "deprecated-export-in-use": "warn" },
   "overrides": [
-    { "files": ["src/lib/off/**"], "rules": { "deprecated-exports-in-use": "off" } }
+    { "files": ["src/lib/off/**"], "rules": { "deprecated-export-in-use": "off" } }
   ]
 }

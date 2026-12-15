@@ -329,9 +329,15 @@ fn prune_base_core_rules_for_head(rules: &mut fallow_config::RulesConfig, head: 
     off_if_empty(&mut rules.package_cycle, head.package_cycles.is_empty());
     off_if_empty(
         &mut rules.boundary_violation,
-        head.boundary_violations.is_empty()
-            && head.boundary_coverage_violations.is_empty()
-            && head.boundary_call_violations.is_empty(),
+        head.boundary_violations.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.boundary_coverage,
+        head.boundary_coverage_violations.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.boundary_call_violation,
+        head.boundary_call_violations.is_empty(),
     );
     off_if_empty(
         &mut rules.policy_violation,

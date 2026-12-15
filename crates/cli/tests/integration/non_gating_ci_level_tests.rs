@@ -23,7 +23,7 @@ fn run(command: &str, rule: &str, level: &str, format: &str) -> CommandOutput {
     let config = config_dir.path().join(".fallowrc.json");
     std::fs::write(
         &config,
-        format!(r#"{{"rules":{{"{rule}":"{level}","unused-dependencies":"off"}}}}"#),
+        format!(r#"{{"rules":{{"{rule}":"{level}","unused-dependency":"off"}}}}"#),
     )
     .expect("write config");
     let root = fixture_path(rule);

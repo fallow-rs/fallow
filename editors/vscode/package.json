@@ -300,30 +300,30 @@
         "fallow.rules": {
           "type": "object",
           "default": {
-            "unused-files": true,
-            "unused-exports": true,
-            "unused-types": true,
-            "private-type-leaks": true,
-            "unused-dependencies": true,
-            "unused-dev-dependencies": true,
-            "unused-optional-dependencies": true,
-            "unused-enum-members": true,
-            "unused-class-members": true,
-            "unused-protected-class-members": true,
-            "namespace-escapes": true,
-            "test-only-exports": true,
-            "low-signal-tests": true,
-            "unused-namespace-members": true,
-            "unused-store-members": true,
-            "unresolved-imports": true,
-            "unlisted-dependencies": true,
-            "unlisted-binaries": true,
-            "duplicate-exports": true,
-            "duplicate-export-aliases": true,
-            "type-only-dependencies": true,
-            "test-only-dependencies": true,
-            "dev-dependencies-in-production": true,
-            "circular-dependencies": true,
+            "unused-file": true,
+            "unused-export": true,
+            "unused-type": true,
+            "private-type-leak": true,
+            "unused-dependency": true,
+            "unused-dev-dependency": true,
+            "unused-optional-dependency": true,
+            "unused-enum-member": true,
+            "unused-class-member": true,
+            "unused-protected-class-member": true,
+            "namespace-escape": true,
+            "test-only-export": true,
+            "low-signal-test": true,
+            "unused-namespace-member": true,
+            "unused-store-member": true,
+            "unresolved-import": true,
+            "unlisted-dependency": true,
+            "unlisted-binary": true,
+            "duplicate-export": true,
+            "duplicate-export-alias": true,
+            "type-only-dependency": true,
+            "test-only-dependency": true,
+            "dev-dependency-in-production": true,
+            "circular-dependency": true,
             "re-export-cycle": true,
             "package-cycle": true,
             "boundary-violation": true,
@@ -331,104 +331,104 @@
             "invalid-client-export": true,
             "mixed-client-server-barrel": true,
             "misplaced-directive": true,
-            "unprovided-injects": true,
-            "unrendered-components": true,
-            "unused-component-props": true,
-            "absent-component-props": true,
-            "constant-parameters": true,
-            "unused-component-emits": true,
-            "unused-component-inputs": true,
-            "unused-component-outputs": true,
-            "unused-svelte-events": true,
-            "unused-server-actions": true,
-            "unused-load-data-keys": true,
-            "unused-effect-layers": true,
-            "unused-tagged-errors": true,
-            "unproduced-catch-tags": true,
+            "unprovided-inject": true,
+            "unrendered-component": true,
+            "unused-component-prop": true,
+            "absent-component-prop": true,
+            "constant-parameter": true,
+            "unused-component-emit": true,
+            "unused-component-input": true,
+            "unused-component-output": true,
+            "unused-svelte-event": true,
+            "unused-server-action": true,
+            "unused-load-data-key": true,
+            "unused-effect-layer": true,
+            "unused-tagged-error": true,
+            "unproduced-catch-tag": true,
             "route-collision": true,
             "dynamic-segment-name-conflict": true,
-            "stale-suppressions": true,
-            "unused-catalog-entries": true,
-            "empty-catalog-groups": true,
-            "unresolved-catalog-references": true,
-            "unused-dependency-overrides": true,
-            "misconfigured-dependency-overrides": true,
+            "stale-suppression": true,
+            "unused-catalog-entry": true,
+            "empty-catalog-group": true,
+            "unresolved-catalog-reference": true,
+            "unused-dependency-override": true,
+            "misconfigured-dependency-override": true,
             "prop-drilling": true,
             "thin-wrapper": true,
             "duplicate-prop-shape": true
           },
           "description": "Toggle individual rules on or off. Uses kebab-case names matching fallow's rules config.",
           "properties": {
-            "unused-files": {
+            "unused-file": {
               "type": "boolean"
             },
-            "unused-exports": {
+            "unused-export": {
               "type": "boolean"
             },
-            "unused-types": {
+            "unused-type": {
               "type": "boolean"
             },
-            "private-type-leaks": {
+            "private-type-leak": {
               "type": "boolean"
             },
-            "unused-dependencies": {
+            "unused-dependency": {
               "type": "boolean"
             },
-            "unused-dev-dependencies": {
+            "unused-dev-dependency": {
               "type": "boolean"
             },
-            "unused-optional-dependencies": {
+            "unused-optional-dependency": {
               "type": "boolean"
             },
-            "unused-enum-members": {
+            "unused-enum-member": {
               "type": "boolean"
             },
-            "unused-class-members": {
+            "unused-class-member": {
               "type": "boolean"
             },
-            "unused-protected-class-members": {
+            "unused-protected-class-member": {
               "type": "boolean"
             },
-            "namespace-escapes": {
+            "namespace-escape": {
               "type": "boolean"
             },
-            "test-only-exports": {
+            "test-only-export": {
               "type": "boolean"
             },
-            "low-signal-tests": {
+            "low-signal-test": {
               "type": "boolean"
             },
-            "unused-namespace-members": {
+            "unused-namespace-member": {
               "type": "boolean"
             },
-            "unused-store-members": {
+            "unused-store-member": {
               "type": "boolean"
             },
-            "unresolved-imports": {
+            "unresolved-import": {
               "type": "boolean"
             },
-            "unlisted-dependencies": {
+            "unlisted-dependency": {
               "type": "boolean"
             },
-            "unlisted-binaries": {
+            "unlisted-binary": {
               "type": "boolean"
             },
-            "duplicate-exports": {
+            "duplicate-export": {
               "type": "boolean"
             },
-            "duplicate-export-aliases": {
+            "duplicate-export-alias": {
               "type": "boolean"
             },
-            "type-only-dependencies": {
+            "type-only-dependency": {
               "type": "boolean"
             },
-            "test-only-dependencies": {
+            "test-only-dependency": {
               "type": "boolean"
             },
-            "dev-dependencies-in-production": {
+            "dev-dependency-in-production": {
               "type": "boolean"
             },
-            "circular-dependencies": {
+            "circular-dependency": {
               "type": "boolean"
             },
             "re-export-cycle": {
@@ -452,46 +452,46 @@
             "misplaced-directive": {
               "type": "boolean"
             },
-            "unprovided-injects": {
+            "unprovided-inject": {
               "type": "boolean"
             },
-            "unrendered-components": {
+            "unrendered-component": {
               "type": "boolean"
             },
-            "unused-component-props": {
+            "unused-component-prop": {
               "type": "boolean"
             },
-            "absent-component-props": {
+            "absent-component-prop": {
               "type": "boolean"
             },
-            "constant-parameters": {
+            "constant-parameter": {
               "type": "boolean"
             },
-            "unused-component-emits": {
+            "unused-component-emit": {
               "type": "boolean"
             },
-            "unused-component-inputs": {
+            "unused-component-input": {
               "type": "boolean"
             },
-            "unused-component-outputs": {
+            "unused-component-output": {
               "type": "boolean"
             },
-            "unused-svelte-events": {
+            "unused-svelte-event": {
               "type": "boolean"
             },
-            "unused-server-actions": {
+            "unused-server-action": {
               "type": "boolean"
             },
-            "unused-load-data-keys": {
+            "unused-load-data-key": {
               "type": "boolean"
             },
-            "unused-effect-layers": {
+            "unused-effect-layer": {
               "type": "boolean"
             },
-            "unused-tagged-errors": {
+            "unused-tagged-error": {
               "type": "boolean"
             },
-            "unproduced-catch-tags": {
+            "unproduced-catch-tag": {
               "type": "boolean"
             },
             "route-collision": {
@@ -500,22 +500,22 @@
             "dynamic-segment-name-conflict": {
               "type": "boolean"
             },
-            "stale-suppressions": {
+            "stale-suppression": {
               "type": "boolean"
             },
-            "unused-catalog-entries": {
+            "unused-catalog-entry": {
               "type": "boolean"
             },
-            "empty-catalog-groups": {
+            "empty-catalog-group": {
               "type": "boolean"
             },
-            "unresolved-catalog-references": {
+            "unresolved-catalog-reference": {
               "type": "boolean"
             },
-            "unused-dependency-overrides": {
+            "unused-dependency-override": {
               "type": "boolean"
             },
-            "misconfigured-dependency-overrides": {
+            "misconfigured-dependency-override": {
               "type": "boolean"
             },
             "prop-drilling": {

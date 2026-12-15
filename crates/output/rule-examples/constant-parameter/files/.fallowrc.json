@@ -1,5 +1,5 @@
 {
   "rules": {
-    "constant-parameters": "warn"
+    "constant-parameter": "warn"
   }
 }

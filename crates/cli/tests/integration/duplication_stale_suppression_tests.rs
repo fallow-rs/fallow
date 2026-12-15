@@ -22,7 +22,7 @@ fn function(name: &str, limit: u32) -> String {
 fn write_config(root: &Path, severity: &str) {
     std::fs::write(
         root.join(".fallowrc.json"),
-        format!(r#"{{"rules": {{"stale-suppressions": "{severity}"}}}}"#),
+        format!(r#"{{"rules": {{"stale-suppression": "{severity}"}}}}"#),
     )
     .unwrap();
 }

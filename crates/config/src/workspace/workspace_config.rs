@@ -58,8 +58,8 @@ pub struct WorkspaceConfig {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct WorkspaceSettings {
-    /// Package names or globs ignored by `unused-dependencies` and
-    /// `unlisted-dependencies` in the matched workspaces, in addition to the
+    /// Package names or globs ignored by `unused-dependency` and
+    /// `unlisted-dependency` in the matched workspaces, in addition to the
     /// global `ignoreDependencies`. Uses the same syntax as the global
     /// `ignoreDependencies`.
     ///

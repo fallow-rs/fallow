@@ -131,17 +131,17 @@ fn combined_runs_a_duplication_only_selection_with_duplication_enabled_false() {
 }
 
 /// A `code-duplication` marker that hides no clone is stale in the
-/// programmatic run too, with the severity of the `stale-suppressions` rule
+/// programmatic run too, with the severity of the `stale-suppression` rule
 /// (issue #5406).
 #[test]
 fn combined_reports_a_stale_duplication_marker_with_its_severity() {
     for (config, expected) in [
         (
-            r#"{"rules": {"stale-suppressions": "error"}}"#,
+            r#"{"rules": {"stale-suppression": "error"}}"#,
             Some("error"),
         ),
         ("{}", Some("warn")),
-        (r#"{"rules": {"stale-suppressions": "off"}}"#, None),
+        (r#"{"rules": {"stale-suppression": "off"}}"#, None),
     ] {
         let dir = project(config);
         write(

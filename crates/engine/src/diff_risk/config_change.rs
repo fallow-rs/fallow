@@ -23,7 +23,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Map, Value};
 
 use super::config_chain::{ConfigChain, Lookup};
-use super::rule_severity::{key_names, names_key};
+use super::rule_severity::names_key;
 use super::text::added_lines;
 
 /// A path segment that no real glob names as a literal. A head glob whose
@@ -190,8 +190,7 @@ fn find_line(added: &[(u32, &str)], line_match: &LineMatch, used: &FxHashSet<u32
     let free = |line: &u32| !used.contains(line);
     match line_match {
         LineMatch::Rule { key, head } => {
-            let names = key_names(key);
-            let names_rule = |text: &str| names.iter().any(|name| names_key(text, name));
+            let names_rule = |text: &str| names_key(text, key);
             let head_value = format!("\"{head}\"");
             added
                 .iter()

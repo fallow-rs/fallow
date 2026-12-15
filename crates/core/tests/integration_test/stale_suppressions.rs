@@ -534,7 +534,7 @@ fn issue_449_close_typo_explanation_includes_levenshtein_hint() {
 /// `// fallow-ignore-next-line unused-export` on the USED export `usedHelper`.
 /// Today (rule ON) this surfaces as stale because the detector runs, the
 /// export is referenced, the suppression never matches, and find_stale flags
-/// it. With `rules.unused-exports = "off"` the detector skips emission
+/// it. With `rules.unused-export = "off"` the detector skips emission
 /// entirely; the suppression documents intentional dormancy and must NOT
 /// surface as stale. See issue #482.
 #[test]
@@ -559,7 +559,7 @@ fn stale_skipped_when_kind_severity_off() {
     assert!(
         !stale_for_used_helper,
         "expected no stale-suppression for `// fallow-ignore-next-line unused-export` \
-         when rules.unused-exports is OFF. Got: {:?}",
+         when rules.unused-export is OFF. Got: {:?}",
         results.stale_suppressions
     );
 }

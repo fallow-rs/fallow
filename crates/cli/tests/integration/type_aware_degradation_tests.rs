@@ -407,7 +407,7 @@ fn failed_sidecar_does_not_confirm_class_members() {
     );
 
     let project =
-        missing_sidecar_copy(r#"{ "unused-files": "off", "unused-class-member": "error" }"#);
+        missing_sidecar_copy(r#"{ "unused-file": "off", "unused-class-member": "error" }"#);
     let output = run_in_root_without_sidecar(
         project.path(),
         &[("FALLOW_TYPE_AWARE_BIN", &sidecar_arg)],
@@ -472,7 +472,7 @@ fn severities_of(json: &serde_json::Value, key: &str) -> Vec<String> {
 /// that promotion. Every other `warn` rule is still promoted.
 #[test]
 fn missing_sidecar_cap_wins_over_fail_on_findings() {
-    let dir = missing_sidecar_copy(r#"{ "unused-files": "off" }"#);
+    let dir = missing_sidecar_copy(r#"{ "unused-file": "off" }"#);
     let output = run_in_root_without_sidecar(
         dir.path(),
         &[],
@@ -495,7 +495,7 @@ fn missing_sidecar_cap_wins_over_fail_on_findings() {
         vec!["warn".to_owned()]
     );
 
-    let dir = missing_sidecar_copy(r#"{ "unused-files": "warn" }"#);
+    let dir = missing_sidecar_copy(r#"{ "unused-file": "warn" }"#);
     let output = run_in_root_without_sidecar(
         dir.path(),
         &[],
@@ -530,7 +530,7 @@ fn missing_sidecar_cap_wins_over_fail_on_findings() {
 /// `--ci` selects SARIF and implies `--fail-on-findings` on the bare run.
 #[test]
 fn missing_sidecar_cap_wins_over_ci_on_the_bare_run() {
-    let dir = missing_sidecar_copy(r#"{ "unused-files": "off" }"#);
+    let dir = missing_sidecar_copy(r#"{ "unused-file": "off" }"#);
     let output = run_in_root_without_sidecar(dir.path(), &[], &["--ci"]);
     assert_eq!(
         output.code, 0,
@@ -538,7 +538,7 @@ fn missing_sidecar_cap_wins_over_ci_on_the_bare_run() {
         output.stdout, output.stderr
     );
 
-    let dir = missing_sidecar_copy(r#"{ "unused-files": "warn" }"#);
+    let dir = missing_sidecar_copy(r#"{ "unused-file": "warn" }"#);
     let output = run_in_root_without_sidecar(dir.path(), &[], &["--ci"]);
     assert_eq!(
         output.code, 1,
@@ -551,7 +551,7 @@ fn missing_sidecar_cap_wins_over_ci_on_the_bare_run() {
 /// checker does not confirm, so a missing sidecar lowers these findings too.
 #[test]
 fn missing_sidecar_lowers_private_type_leaks() {
-    let dir = missing_sidecar_copy(r#"{ "unused-files": "off", "private-type-leaks": "error" }"#);
+    let dir = missing_sidecar_copy(r#"{ "unused-file": "off", "private-type-leak": "error" }"#);
     std::fs::write(
         dir.path().join("src/leak.ts"),
         "type Hidden = { value: string };\n\nexport function makeHidden(): Hidden {\n  return { value: \"x\" };\n}\n",

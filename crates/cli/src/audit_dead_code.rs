@@ -342,7 +342,7 @@ pub(super) struct BaseOwnConfigInput<'a> {
 /// file of the head run, with the dead-code production mode of the head run.
 /// It returns `None` when the change did not touch it, when the base config
 /// does not resolve, and when the base config turns the `unused-files` or
-/// `unused-exports` rule off. Then the base pass with the head config is the
+/// `unused-export` rule off. Then the base pass with the head config is the
 /// only evidence. A finding of that pass in code that the
 /// base config ignores also counts as unused under the base config (see
 /// `fallow_engine::audit::audit_run::own_config_unused_code_keys`).

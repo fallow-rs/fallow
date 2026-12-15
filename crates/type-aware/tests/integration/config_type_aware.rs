@@ -289,7 +289,7 @@ fn explicit_off_credits_framework_members_as_a_syntactic_config_does() {
 const PRIVATE_LEAK_TEST: &str =
     "config_type_aware::explicit_on_turns_on_private_type_leaks_as_the_cli_does";
 
-/// A type-aware run turns the opt-in `private-type-leaks` rule on, as
+/// A type-aware run turns the opt-in `private-type-leak` rule on, as
 /// `fallow dead-code --type-aware` does, so `Some(true)` reports the
 /// exported function that returns a non-exported interface.
 #[test]
@@ -322,7 +322,7 @@ fn explicit_on_turns_on_private_type_leaks_as_the_cli_does() {
     assert_eq!(leaks("{}", None), 0);
     // A rule that the config sets keeps its severity.
     assert_eq!(
-        leaks(r#"{"rules":{"private-type-leaks":"off"}}"#, Some(true)),
+        leaks(r#"{"rules":{"private-type-leak":"off"}}"#, Some(true)),
         0
     );
 }

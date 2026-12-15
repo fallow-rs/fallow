@@ -80,7 +80,7 @@ fn boundary_violation_project(with_unrelated_override: bool) -> tempfile::TempDi
     )
     .expect("write package");
     let overrides = if with_unrelated_override {
-        r#""overrides": [{ "files": ["src/other/**"], "rules": { "unused-exports": "off" } }],"#
+        r#""overrides": [{ "files": ["src/other/**"], "rules": { "unused-export": "off" } }],"#
     } else {
         ""
     };
@@ -160,8 +160,8 @@ fn warn_with_unrelated_override_project() -> tempfile::TempDir {
         root.join(".fallowrc.json"),
         r#"{
   "entry": ["src/main.ts"],
-  "rules": { "unused-exports": "warn" },
-  "overrides": [{ "files": ["src/other/**"], "rules": { "unused-files": "off" } }]
+  "rules": { "unused-export": "warn" },
+  "overrides": [{ "files": ["src/other/**"], "rules": { "unused-file": "off" } }]
 }"#,
     )
     .expect("write config");
@@ -216,8 +216,8 @@ fn dependency_override_severity_project(base: &str, manifest: &str) -> tempfile:
         root.join(".fallowrc.json"),
         format!(
             r#"{{
-  "rules": {{ "unused-dependency-overrides": "{base}" }},
-  "overrides": [{{ "files": ["package.json"], "rules": {{ "unused-dependency-overrides": "{manifest}" }} }}]
+  "rules": {{ "unused-dependency-override": "{base}" }},
+  "overrides": [{{ "files": ["package.json"], "rules": {{ "unused-dependency-override": "{manifest}" }} }}]
 }}"#
         ),
     )
@@ -968,7 +968,7 @@ fn type_aware_leading_comment_repro_passes_complete_gate_and_schedules_zero_fixe
                 "import { live } from './lib.ts';\nconsole.log(live);\n",
             ),
         ],
-        r#"{"unused-exports":"warn"}"#,
+        r#"{"unused-export":"warn"}"#,
     );
 
     let root_arg = root.to_string_lossy();
@@ -1104,7 +1104,7 @@ fn type_aware_leading_comment_blocks_documented_exports_and_methods() {
                 "import { live } from './lib.ts';\nimport { Worker } from './worker.ts';\nconsole.log(live, new Worker());\n",
             ),
         ],
-        r#"{"unused-exports":"warn","unused-class-members":"warn"}"#,
+        r#"{"unused-export":"warn","unused-class-member":"warn"}"#,
     );
 
     let json = run_type_aware_complete_check(root);
@@ -1200,7 +1200,7 @@ fn type_aware_leading_comment_blocks_namespace_overload_and_enum_fold() {
                 "import * as lib from './lib.ts';\nconsole.log(lib.live);\n",
             ),
         ],
-        r#"{"unused-exports":"warn","unused-enum-members":"warn"}"#,
+        r#"{"unused-export":"warn","unused-enum-member":"warn"}"#,
     );
 
     let root_arg = root.to_string_lossy();
@@ -1304,7 +1304,7 @@ fn type_aware_production_scopes_test_dynamic_import_to_edit_blocker() {
                 "export async function loadFixture(mod: string): Promise<unknown> {\n  return import(mod);\n}\n",
             ),
         ],
-        r#"{"unused-exports":"warn","unused-files":"warn"}"#,
+        r#"{"unused-export":"warn","unused-file":"warn"}"#,
     );
 
     let prod_json = run_type_aware_json(
@@ -1388,7 +1388,7 @@ fn type_aware_production_retains_test_only_static_reference_under_scope_files() 
                 ),
             ),
         ],
-        r#"{"unused-exports":"warn","unused-files":"warn"}"#,
+        r#"{"unused-export":"warn","unused-file":"warn"}"#,
     );
 
     let prod_json = run_type_aware_json(
@@ -2207,14 +2207,14 @@ fn ignore_dependencies_glob_is_reported_while_any_dependency_rule_is_on() {
 
     // The glob still controls unlisted, type-only and the other dependency
     // checks, so turning off one rule keeps the entry.
-    let one_off = run(r#"{"unused-dependencies": "off"}"#);
+    let one_off = run(r#"{"unused-dependency": "off"}"#);
     assert_eq!(unmatched_config_patterns(&one_off).len(), 1, "{one_off}");
 
     let all_off = run(
-        r#"{"unused-dependencies": "off", "unused-dev-dependencies": "off",
-            "unused-optional-dependencies": "off", "unlisted-dependencies": "off",
-            "type-only-dependencies": "off", "test-only-dependencies": "off",
-            "dev-dependencies-in-production": "off"}"#,
+        r#"{"unused-dependency": "off", "unused-dev-dependency": "off",
+            "unused-optional-dependency": "off", "unlisted-dependency": "off",
+            "type-only-dependency": "off", "test-only-dependency": "off",
+            "dev-dependency-in-production": "off"}"#,
     );
     assert!(unmatched_config_patterns(&all_off).is_empty(), "{all_off}");
 }
@@ -4743,7 +4743,7 @@ fn an_ignore_dependencies_entry_that_a_production_run_needs_is_not_redundant() {
             ],
         ),
         (
-            r#""test-only-dependencies":"off""#,
+            r#""test-only-dependency":"off""#,
             vec![
                 "value-dep",
                 "tool-dep",
@@ -4755,7 +4755,7 @@ fn an_ignore_dependencies_entry_that_a_production_run_needs_is_not_redundant() {
             ],
         ),
         (
-            r#""type-only-dependencies":"off""#,
+            r#""type-only-dependency":"off""#,
             vec![
                 "value-dep",
                 "type-dep",
@@ -4794,7 +4794,7 @@ fn an_ignore_dependencies_entry_that_a_production_run_needs_is_not_redundant() {
 #[test]
 fn an_ignore_dependencies_entry_stays_redundant_when_no_production_rule_can_report_it() {
     let dir = production_only_dependency_project(
-        r#""unused-dependencies":"off","type-only-dependencies":"off""#,
+        r#""unused-dependency":"off","type-only-dependency":"off""#,
     );
     let json = parse_json(&run_fallow_in_root(
         "dead-code",
@@ -4964,7 +4964,7 @@ fn stale_suppression_project(stale_rule: &str) -> tempfile::TempDir {
     .expect("write lib");
     std::fs::write(
         root.join(".fallowrc.json"),
-        format!(r#"{{"rules":{{"stale-suppressions":"{stale_rule}"}}}}"#),
+        format!(r#"{{"rules":{{"stale-suppression":"{stale_rule}"}}}}"#),
     )
     .expect("write config");
     dir

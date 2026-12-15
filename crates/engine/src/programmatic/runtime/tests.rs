@@ -1007,7 +1007,7 @@ fn run_feature_flags_returns_typed_output_before_json() {
     assert_eq!(run.output.feature_flags[0].flag_name, "FEATURE_ALPHA");
 
     let json = serialize_feature_flags_programmatic_json(run)
-        .expect("typed feature-flags output serializes");
+        .expect("typed feature-flag output serializes");
     assert_eq!(json["kind"], "feature-flags");
     assert!(json["_meta"]["feature_flags"].is_object());
 }
@@ -1145,7 +1145,7 @@ fn programmatic_dead_code_reports_ineffective_overrides_like_the_cli() {
     std::fs::write(
         root.join(".fallowrc.json"),
         r#"{"overrides":[{"files":["src/**"],"rules":{
-            "private-type-leaks":"error","unused-dependencies":"off"}}]}"#,
+            "private-type-leak":"error","unused-dependency":"off"}}]}"#,
     )
     .expect("write config");
     let entries = |selection: Selection<RuleSet>| -> Vec<(String, String)> {
@@ -1172,8 +1172,8 @@ fn programmatic_dead_code_reports_ineffective_overrides_like_the_cli() {
     assert_eq!(
         entries(Selection::Default),
         vec![
-            ("unused-dependencies".to_owned(), "project-level".to_owned()),
-            ("private-type-leaks".to_owned(), "base-rule-off".to_owned()),
+            ("unused-dependency".to_owned(), "project-level".to_owned()),
+            ("private-type-leak".to_owned(), "base-rule-off".to_owned()),
         ]
     );
     assert!(
@@ -1820,7 +1820,7 @@ fn write_json(path: PathBuf, json: &str) {
 }
 
 /// Project with one unused export under `src/ui` and one under `src/lib`,
-/// optionally scoping `unused-exports` off for `src/ui/**`.
+/// optionally scoping `unused-export` off for `src/ui/**`.
 fn rule_override_project(with_override: bool) -> tempfile::TempDir {
     let project = tempfile::tempdir().expect("temp dir");
     let root = project.path();
@@ -1838,11 +1838,11 @@ fn rule_override_project(with_override: bool) -> tempfile::TempDir {
     std::fs::write(root.join("src/ui/kit.ts"), "export const uiDead = 1;\n").expect("kit");
     std::fs::write(root.join("src/lib/util.ts"), "export const libDead = 1;\n").expect("util");
 
-    let mut config = serde_json::json!({ "rules": { "unused-exports": "warn" } });
+    let mut config = serde_json::json!({ "rules": { "unused-export": "warn" } });
     if with_override {
         config["overrides"] = serde_json::json!([{
             "files": ["src/ui/**"],
-            "rules": { "unused-exports": "off" }
+            "rules": { "unused-export": "off" }
         }]);
     }
     write_json(

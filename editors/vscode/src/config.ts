@@ -12,7 +12,7 @@ import type {
   TraceLevel,
 } from "./types.js";
 import { getDiagnosticCategories } from "./diagnosticFilter.js";
-import { RULE_ALIASES, RULE_DEFAULTS, type RuleKey } from "./generated/rules.js";
+import { RULE_DEFAULTS, type RuleKey } from "./generated/rules.js";
 
 const SECTION = "fallow";
 
@@ -90,9 +90,8 @@ export const getRules = (): RuleConfig => {
   const configured = getConfig().get<Record<string, boolean>>("rules", {});
   const normalized: Record<RuleKey, boolean> = { ...RULE_DEFAULTS };
   for (const [key, enabled] of Object.entries(configured)) {
-    const canonical = isRuleKey(key) ? key : RULE_ALIASES[key];
-    if (canonical !== undefined) {
-      normalized[canonical] = enabled;
+    if (isRuleKey(key)) {
+      normalized[key] = enabled;
     }
   }
   return normalized;

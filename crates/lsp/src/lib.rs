@@ -267,13 +267,11 @@ fn disabled_diagnostic_codes(options: &LspInitializationOptions) -> FxHashSet<St
     fallow_types::finding_meta::diagnostic_finding_metas()
         .filter(|rule| {
             muted_categories.contains(rule.code)
-                || rule.config_key.is_some_and(|config_key| {
-                    options
-                        .rules
-                        .as_ref()
-                        .and_then(|rules| rules.get(config_key))
-                        == Some(&false)
-                })
+                || options
+                    .rules
+                    .as_ref()
+                    .and_then(|rules| rules.get(rule.code))
+                    == Some(&false)
         })
         .map(|rule| rule.code.to_string())
         .collect()

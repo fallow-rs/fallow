@@ -82,7 +82,7 @@ fn private_type_leak_rule_keeps_the_type_in_report_and_trace() {
     let dir = copy_fixture(FIXTURE);
     std::fs::write(
         dir.path().join(".fallowrc.json"),
-        r#"{ "rules": { "private-type-leaks": "warn" } }"#,
+        r#"{ "rules": { "private-type-leak": "warn" } }"#,
     )
     .expect("write config");
     assert!(!unused_type_names(dir.path(), &[]).contains(&"UsedInSignature".to_owned()));

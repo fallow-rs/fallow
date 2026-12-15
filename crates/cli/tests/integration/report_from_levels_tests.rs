@@ -18,9 +18,9 @@ use serde_json::Value;
 
 const SPLIT_CONFIG: &str = r#"{
   "entry": ["src/index.ts"],
-  "rules": { "unused-exports": "error", "unused-dependencies": "off" },
+  "rules": { "unused-export": "error", "unused-dependency": "off" },
   "overrides": [
-    { "files": ["src/legacy/**"], "rules": { "unused-exports": "warn" } }
+    { "files": ["src/legacy/**"], "rules": { "unused-export": "warn" } }
   ]
 }
 "#;
@@ -321,7 +321,7 @@ fn old_report_renders_when_the_render_config_turns_the_rule_off() {
     let old = saved_path(&store, "old.json");
     std::fs::write(&old, envelope.to_string()).expect("write old report");
     let config = store.path().join("off.json");
-    std::fs::write(&config, r#"{"rules":{"unused-exports":"off"}}"#).expect("write config");
+    std::fs::write(&config, r#"{"rules":{"unused-export":"off"}}"#).expect("write config");
 
     for format in ["sarif", "codeclimate"] {
         report_from(&old, store.path(), format, &["--config", utf8(&config)]);
@@ -347,7 +347,7 @@ fn non_gating_findings_carry_their_severity_through_report_from() {
         let config = store.path().join("config.json");
         std::fs::write(
             &config,
-            format!(r#"{{"rules":{{"{rule}":"error","unused-dependencies":"off"}}}}"#),
+            format!(r#"{{"rules":{{"{rule}":"error","unused-dependency":"off"}}}}"#),
         )
         .expect("write config");
         let fixture = fixture_path(rule);
@@ -478,7 +478,7 @@ fn old_component_report_keeps_sarif_findings_and_uses_rule_fallback() {
     let config = store.path().join("config.json");
     std::fs::write(
         &config,
-        r#"{"rules":{"thin-wrapper":"warn","unused-dependencies":"off"}}"#,
+        r#"{"rules":{"thin-wrapper":"warn","unused-dependency":"off"}}"#,
     )
     .expect("write config");
     let fixture = fixture_path("thin-wrapper");
@@ -514,7 +514,7 @@ fn old_component_report_keeps_sarif_findings_and_uses_rule_fallback() {
 
     std::fs::write(
         &config,
-        r#"{"rules":{"thin-wrapper":"error","unused-dependencies":"off"}}"#,
+        r#"{"rules":{"thin-wrapper":"error","unused-dependency":"off"}}"#,
     )
     .expect("write error config");
     let configured = report_from(

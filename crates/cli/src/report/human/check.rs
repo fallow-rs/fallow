@@ -1614,14 +1614,14 @@ fn push_architecture_sections(
     build_boundary_coverage_violations_section(
         lines,
         &results.boundary_coverage_violations,
-        severity_to_level(rules.boundary_violation),
+        severity_to_level(rules.boundary_coverage),
         root,
         total_findings,
     );
     build_boundary_call_violations_section(
         lines,
         &results.boundary_call_violations,
-        severity_to_level(rules.boundary_violation),
+        severity_to_level(rules.boundary_call_violation),
         root,
         total_findings,
     );

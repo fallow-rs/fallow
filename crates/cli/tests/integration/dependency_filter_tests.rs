@@ -80,7 +80,7 @@ fn unused_deps_counts_only_enabled_placement_findings_before_baselines() {
     assert_eq!(run(&["--misplaced-deps"]).code, 1);
     std::fs::write(
         root.join(".fallowrc.json"),
-        r#"{"rules":{"type-only-dependencies":"off"}}"#,
+        r#"{"rules":{"type-only-dependency":"off"}}"#,
     )
     .unwrap();
     let disabled = run(&["--group-by", "directory"]);

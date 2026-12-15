@@ -513,7 +513,7 @@ walk skips `node_modules`, hidden folders and the paths of `ignorePatterns`.
 The companion protocol accepts 256 entry points for each query. A list that
 selects more files fails the coupling query with an error that names the
 limit. The setting changes only the coupling scope. The API surface of the
-`private-type-leaks` rule still comes from the package entry points.
+`private-type-leak` rule still comes from the package entry points.
 
 A `symbol-use` result keeps one evidence item for each file that references the
 symbol, up to the limit of 40 items. In each file, Fallow keeps a read before a
@@ -861,11 +861,11 @@ version, an explicit compatibility decision, generated contract updates, and
 the normal semver review described in
 [`backwards-compatibility.md`](backwards-compatibility.md).
 
-Type-aware runs default the opt-in `private-type-leaks` rule to `warn` when the
+Type-aware runs default the opt-in `private-type-leak` rule to `warn` when the
 config leaves it unset, because semantic confirmation makes the findings
 trustworthy. Every surface applies this default through
 `ResolvedConfig::apply_type_aware_rule_defaults`: the CLI commands, the API
-and the language server. An explicit `"private-type-leaks": "off"` in `rules` always wins
+and the language server. An explicit `"private-type-leak": "off"` in `rules` always wins
 and disables the findings entirely, type-aware or not. When the rule is off,
 hosts also skip the API-surface semantic capability request, so the sidecar
 performs no API-surface work for a rule whose findings would be discarded.

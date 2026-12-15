@@ -68,9 +68,9 @@ fn rules_default_severities() {
 #[test]
 fn rules_deserialize_kebab_case() {
     let json_str = r#"{
-            "unused-files": "error",
-            "unused-exports": "warn",
-            "unused-types": "off"
+            "unused-file": "error",
+            "unused-export": "warn",
+            "unused-type": "off"
         }"#;
     let rules: RulesConfig = serde_json::from_str(json_str).unwrap();
     assert_eq!(rules.unused_files, Severity::Error);
@@ -129,21 +129,8 @@ fn explicit_rule_severity_still_overrides_default() {
 }
 
 #[test]
-fn package_cycle_aliases_round_trip_to_the_same_field() {
-    for alias in ["package-cycle", "package-cycles"] {
-        let json = format!(r#"{{"{alias}": "error"}}"#);
-        let partial: PartialRulesConfig = serde_json::from_str(&json)
-            .unwrap_or_else(|e| panic!("'{alias}' should deserialize: {e}"));
-        assert_eq!(partial.package_cycle, Some(Severity::Error), "{alias}");
-        let rules: RulesConfig = serde_json::from_str(&json)
-            .unwrap_or_else(|e| panic!("'{alias}' should deserialize: {e}"));
-        assert_eq!(rules.package_cycle, Severity::Error, "{alias}");
-    }
-}
-
-#[test]
-fn plural_component_rules_set_the_severity_in_both_maps() {
-    let json = r#"{"thin-wrappers":"error","duplicate-prop-shapes":"warn"}"#;
+fn component_rules_set_the_severity_in_both_maps() {
+    let json = r#"{"thin-wrapper":"error","duplicate-prop-shape":"warn"}"#;
     let rules: RulesConfig = serde_json::from_str(json).unwrap();
     let partial: PartialRulesConfig = serde_json::from_str(json).unwrap();
     assert_eq!(rules.thin_wrapper, Severity::Error);
@@ -153,7 +140,7 @@ fn plural_component_rules_set_the_severity_in_both_maps() {
 }
 
 #[test]
-fn rules_deserialize_singular_aliases_for_every_plural_rule() {
+fn rules_deserialize_report_codes() {
     let json_str = r#"{
             "unused-file": "off",
             "unused-export": "off",
@@ -169,10 +156,10 @@ fn rules_deserialize_singular_aliases_for_every_plural_rule() {
             "duplicate-export": "off",
             "type-only-dependency": "off",
             "test-only-dependency": "off",
-            "coverage-gap": "warn",
+            "coverage-gaps": "warn",
             "feature-flag": "warn",
             "stale-suppression": "off",
-            "suppression-reason": "warn",
+            "missing-suppression-reason": "warn",
             "unused-catalog-entry": "error",
             "empty-catalog-group": "error",
             "unresolved-catalog-reference": "warn"
@@ -252,10 +239,10 @@ fn apply_partial_only_some_fields() {
 }
 
 #[test]
-fn require_suppression_reason_deserializes_canonical_and_alias() {
+fn missing_suppression_reason_config_and_override() {
     let rules: RulesConfig = serde_json::from_str(
         r#"{
-                "require-suppression-reason": "error"
+                "missing-suppression-reason": "error"
             }"#,
     )
     .unwrap();
@@ -263,7 +250,7 @@ fn require_suppression_reason_deserializes_canonical_and_alias() {
 
     let partial: PartialRulesConfig = serde_json::from_str(
         r#"{
-                "suppression-reason": "warn"
+                "missing-suppression-reason": "warn"
             }"#,
     )
     .unwrap();
@@ -402,6 +389,8 @@ fn apply_partial_all_fields_set() {
         re_export_cycle: Some(Severity::Off),
         package_cycle: Some(Severity::Off),
         boundary_violation: Some(Severity::Off),
+        boundary_coverage: Some(Severity::Off),
+        boundary_call_violation: Some(Severity::Off),
         coverage_gaps: Some(Severity::Off),
         feature_flags: Some(Severity::Off),
         stale_suppressions: Some(Severity::Off),
@@ -470,44 +459,8 @@ fn severity_from_str_invalid_returns_error() {
     );
 }
 
-/// Pins the list's length only. This does NOT compare against
-/// `RulesConfig`, so it cannot catch a rule added to the struct and
-/// missing here. It exists to make an accidental deletion loud, nothing
-/// more. See the note on [`KNOWN_RULE_NAMES`].
 #[test]
-fn known_rule_names_list_length_is_pinned() {
-    assert_eq!(KNOWN_RULE_NAMES.len(), 143);
-}
-
-/// The reverse of `known_rule_names_covers_every_struct_field`. That one
-/// proves every real rule is listed; this one proves every listed name is
-/// real. A stale entry is not inert: `closest_known_rule_name` suggests
-/// from this list, so a removed or renamed rule left behind here gets
-/// offered to a user as the fix for their typo.
-#[test]
-fn known_rule_names_holds_no_unreachable_entry() {
-    let serialized = serde_json::to_value(RulesConfig::default()).expect("RulesConfig serializes");
-    let canonical = serialized
-        .as_object()
-        .expect("RulesConfig serializes to an object");
-    let source = include_str!("rules.rs");
-
-    let unreachable: Vec<&&str> = KNOWN_RULE_NAMES
-        .iter()
-        .filter(|name| !canonical.contains_key(**name))
-        .filter(|name| !source.contains(&format!("alias = \"{name}\"")))
-        .collect();
-
-    assert!(
-        unreachable.is_empty(),
-        "KNOWN_RULE_NAMES entries that are neither a serialized rule nor a declared \
-             serde alias: {unreachable:?}. closest_known_rule_name suggests from this list, \
-             so each one can be offered to a user as a rule that does not exist."
-    );
-}
-
-#[test]
-fn rule_schemas_accept_aliases_and_reject_unknown_names() {
+fn rule_schemas_accept_only_rule_codes() {
     let schema = crate::FallowConfig::json_schema();
     for section in ["RulesConfig", "PartialRulesConfig"] {
         let rules = &schema["$defs"][section];
@@ -534,67 +487,22 @@ fn known_rule_names_has_no_duplicates() {
 }
 
 #[test]
-fn known_rule_names_covers_every_serde_alias_in_source() {
-    let source = include_str!("rules.rs");
-
-    let mut aliases_found = Vec::new();
-    for line in source.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with("//") {
-            continue;
-        }
-        let Some(after) = trimmed.split("alias = \"").nth(1) else {
-            continue;
-        };
-        let Some(end) = after.find('"') else {
-            continue;
-        };
-        let alias = &after[..end];
-        if alias.is_empty() || !alias.chars().all(|c| c.is_ascii_lowercase() || c == '-') {
-            continue;
-        }
-        aliases_found.push(alias.to_owned());
-    }
-
-    assert_eq!(
-        aliases_found.len(),
-        144,
-        "expected 144 source-level alias attrs (72 per struct); got {}: {:?}",
-        aliases_found.len(),
-        aliases_found
-    );
-
-    for alias in &aliases_found {
+fn retired_rule_keys_are_errors_with_valid_replacements() {
+    for &(old, code) in RETIRED_RULE_KEYS {
+        let value = serde_json::json!({old: "off"});
         assert!(
-            KNOWN_RULE_NAMES.contains(&alias.as_str()),
-            "serde alias '{alias}' is in rules.rs source but missing from KNOWN_RULE_NAMES"
+            serde_json::from_value::<RulesConfig>(value.clone()).is_err(),
+            "{old}"
         );
-    }
-}
-
-#[test]
-fn re_export_cycle_aliases_all_round_trip_to_the_same_field() {
-    for alias in [
-        "re-export-cycle",
-        "re-export-cycles",
-        "reexport-cycle",
-        "reexport-cycles",
-    ] {
-        let json = format!(r#"{{"{alias}": "warn"}}"#);
-        let partial: PartialRulesConfig = serde_json::from_str(&json)
-            .unwrap_or_else(|e| panic!("'{alias}' should deserialize: {e}"));
+        assert!(
+            serde_json::from_value::<PartialRulesConfig>(value.clone()).is_err(),
+            "{old}"
+        );
         assert_eq!(
-            partial.re_export_cycle,
-            Some(Severity::Warn),
-            "'{alias}' should set re_export_cycle to Warn"
+            find_unknown_rule_keys(&value, "rules")[0].suggestion,
+            Some(code)
         );
-        let serialized = serde_json::to_value(&partial).unwrap();
-        let map = serialized.as_object().unwrap();
-        assert_eq!(
-            map.len(),
-            1,
-            "'{alias}' should resolve to exactly one field, got: {map:?}"
-        );
+        assert!(KNOWN_RULE_NAMES.contains(&code), "{code}");
     }
 }
 
@@ -607,6 +515,7 @@ fn every_known_rule_name_round_trips_through_partial() {
 
         let serialized = serde_json::to_value(&partial).unwrap();
         let map = serialized.as_object().unwrap();
+        assert_eq!(map[name], "warn");
         assert_eq!(
             map.len(),
             1,
@@ -629,10 +538,7 @@ fn known_rule_names_covers_every_struct_field() {
 
 #[test]
 fn closest_known_rule_name_suggests_for_obvious_typo() {
-    assert_eq!(
-        closest_known_rule_name("unsued-files"),
-        Some("unused-files")
-    );
+    assert_eq!(closest_known_rule_name("unsued-file"), Some("unused-file"));
     assert_eq!(
         closest_known_rule_name("circular-dependnecy"),
         Some("circular-dependency")
@@ -646,49 +552,25 @@ fn closest_known_rule_name_suggests_for_obvious_typo() {
 
 #[test]
 fn closest_known_rule_name_returns_none_for_exact_match() {
-    assert_eq!(closest_known_rule_name("unused-files"), None);
+    assert_eq!(closest_known_rule_name("unused-file"), None);
 }
 
 #[test]
 fn find_unknown_rule_keys_flags_typo() {
     let v = serde_json::json!({
-        "unsued-files": "warn",
-        "unused-exports": "off",
+        "unsued-file": "warn",
+        "unused-export": "off",
     });
     let unknown = find_unknown_rule_keys(&v, "rules");
     assert_eq!(unknown.len(), 1);
-    assert_eq!(unknown[0].key, "unsued-files");
+    assert_eq!(unknown[0].key, "unsued-file");
     assert_eq!(unknown[0].context, "rules");
-    assert_eq!(unknown[0].suggestion, Some("unused-files"));
-}
-
-#[test]
-fn find_unknown_rule_keys_passes_aliases() {
-    let v = serde_json::json!({
-        "unused-file": "warn",
-        "circular-dependency": "off",
-        "boundary-violations": "warn",
-    });
-    let unknown = find_unknown_rule_keys(&v, "rules");
-    assert!(
-        unknown.is_empty(),
-        "documented aliases must not flag as unknown: {unknown:?}"
-    );
-}
-
-#[test]
-fn find_unknown_rule_keys_passes_duplicate_export_alias_names() {
-    let v = serde_json::json!({
-        "duplicate-export-aliases": "off",
-        "duplicate-export-alias": "warn",
-    });
-    let unknown = find_unknown_rule_keys(&v, "rules");
-    assert!(unknown.is_empty(), "{unknown:?}");
+    assert_eq!(unknown[0].suggestion, Some("unused-file"));
 }
 
 #[test]
 fn find_unknown_rule_keys_carries_context() {
-    let v = serde_json::json!({ "unsued-files": "warn" });
+    let v = serde_json::json!({ "unsued-file": "warn" });
     let unknown = find_unknown_rule_keys(&v, "overrides[2].rules");
     assert_eq!(unknown[0].context, "overrides[2].rules");
 }
@@ -713,24 +595,24 @@ fn find_unknown_rule_keys_no_suggestion_for_novel_name() {
 #[test]
 fn partial_rules_all_fields_json() {
     let json = r#"{
-            "unused-files": "error",
-            "unused-exports": "warn",
-            "unused-types": "off",
-            "unused-dependencies": "error",
-            "unused-dev-dependencies": "warn",
-            "unused-optional-dependencies": "off",
-            "unused-enum-members": "error",
-            "unused-class-members": "warn",
-            "unresolved-imports": "off",
-            "unlisted-dependencies": "error",
-            "duplicate-exports": "warn",
-            "type-only-dependencies": "off",
-            "test-only-dependencies": "error",
-            "circular-dependencies": "warn",
+            "unused-file": "error",
+            "unused-export": "warn",
+            "unused-type": "off",
+            "unused-dependency": "error",
+            "unused-dev-dependency": "warn",
+            "unused-optional-dependency": "off",
+            "unused-enum-member": "error",
+            "unused-class-member": "warn",
+            "unresolved-import": "off",
+            "unlisted-dependency": "error",
+            "duplicate-export": "warn",
+            "type-only-dependency": "off",
+            "test-only-dependency": "error",
+            "circular-dependency": "warn",
             "boundary-violation": "off",
             "coverage-gaps": "warn",
-            "feature-flags": "error",
-            "stale-suppressions": "off"
+            "feature-flag": "error",
+            "stale-suppression": "off"
         }"#;
     let partial: PartialRulesConfig = serde_json::from_str(json).unwrap();
     assert_eq!(partial.unused_files, Some(Severity::Error));

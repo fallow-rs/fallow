@@ -329,7 +329,7 @@ describe("alignWithSidebarCount", () => {
     const params = lspParams({ totalFindings: 250, circularDependencies: 72, unusedFiles: 35 });
     const aligned = alignWithSidebarCount(params, {
       ...RULE_DEFAULTS,
-      "circular-dependencies": false,
+      "circular-dependency": false,
     });
     expect(aligned.totalFindings).toBe(35);
     expect(aligned.circularDependencies).toBe(0);
@@ -365,7 +365,7 @@ describe("alignWithSidebarCount", () => {
     const params = baseParams({ totalFindings: 250, circularDependencies: 72 });
     const aligned = alignWithSidebarCount(params, {
       ...RULE_DEFAULTS,
-      "circular-dependencies": false,
+      "circular-dependency": false,
     });
     expect(aligned.totalFindings).toBe(178);
   });

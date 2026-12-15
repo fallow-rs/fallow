@@ -1,5 +1,5 @@
 {
   "rules": {
-    "test-only-exports": "warn"
+    "test-only-export": "warn"
   }
 }

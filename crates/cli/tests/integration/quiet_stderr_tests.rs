@@ -123,8 +123,5 @@ fn quiet_reports_an_unknown_rule_as_a_json_config_error() {
         message.contains("unknown rule 'unused-filez' in rules"),
         "{message}"
     );
-    assert!(
-        message.contains("did you mean 'unused-files'?"),
-        "{message}"
-    );
+    assert!(message.contains("did you mean 'unused-file'?"), "{message}");
 }

@@ -89,7 +89,7 @@ fn type_aware_resolves_members_of_default_exported_classes() {
 
     for rules in [
         r#"{"rules":{"unused-class-member":"warn"}}"#,
-        r#"{"overrides":[{"files":["src/**"],"rules":{"unused-class-members":"warn"}}]}"#,
+        r#"{"overrides":[{"files":["src/**"],"rules":{"unused-class-member":"warn"}}]}"#,
     ] {
         std::fs::write(root.path().join(".fallowrc.json"), rules).expect("write class member rule");
         let output = run();

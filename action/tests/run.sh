@@ -998,7 +998,7 @@ cat > "$ANALYZE_TMP/bin/fallow" <<'SH'
 #!/usr/bin/env bash
 # Synthesize an audit JSON with verdict=warn, dead_code_introduced=1.
 # Mimics the warn-tier scenario from issue #302: a project with
-# `unused-exports: warn` has a PR introducing a new unused export.
+# `unused-export: warn` has a PR introducing a new unused export.
 case "$*" in
   *audit*)
     printf '%s\n' '{"command":"audit","verdict":"warn","attribution":{"gate":"new-only","dead_code_introduced":1,"dead_code_inherited":0,"complexity_introduced":0,"complexity_inherited":0,"duplication_introduced":0,"duplication_inherited":0},"summary":{"dead_code_findings":1,"dead_code_has_errors":false,"complexity_findings":0,"max_cyclomatic":null,"duplication_clone_groups":0}}'

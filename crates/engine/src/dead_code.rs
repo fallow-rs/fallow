@@ -837,7 +837,11 @@ fn apply_base_collection_rules(results: &mut AnalysisResults, rules: &RulesConfi
     }
     if rules.boundary_violation == Severity::Off {
         results.boundary_violations.clear();
+    }
+    if rules.boundary_coverage == Severity::Off {
         results.boundary_coverage_violations.clear();
+    }
+    if rules.boundary_call_violation == Severity::Off {
         results.boundary_call_violations.clear();
     }
     if rules.policy_violation == Severity::Off {
@@ -1266,13 +1270,13 @@ fn apply_boundary_override_rules(results: &mut AnalysisResults, config: &Resolve
     results.boundary_coverage_violations.retain(|v| {
         config
             .resolve_rules_for_path(&v.violation.path)
-            .boundary_violation
+            .boundary_coverage
             != Severity::Off
     });
     results.boundary_call_violations.retain(|v| {
         config
             .resolve_rules_for_path(&v.violation.path)
-            .boundary_violation
+            .boundary_call_violation
             != Severity::Off
     });
     results.policy_violations.retain(|v| {

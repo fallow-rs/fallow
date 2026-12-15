@@ -390,7 +390,7 @@ pub struct PackageFacts {
     /// argument.
     pub package_resolve_specifiers: Box<[(String, u32)]>,
     /// Literal commands from calls such as `spawn("git")` and `execSync("make
-    /// build")` for the `unlisted-binaries` rule.
+    /// build")` for the `unlisted-binary` rule.
     pub command_invocations: Vec<CommandInvocation>,
 }
 

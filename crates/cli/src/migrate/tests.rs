@@ -150,7 +150,7 @@ fn custom_filename_preserves_knip_rules_with_ignore_files() {
     )
     .unwrap();
     let migrated = migrate_from_file(&path).unwrap();
-    assert_eq!(migrated.config["rules"]["unused-files"], "off");
+    assert_eq!(migrated.config["rules"]["unused-file"], "off");
 }
 
 #[test]
@@ -307,7 +307,7 @@ fn package_knip_and_standalone_stylelint_keep_both_rule_sets() {
     .unwrap();
 
     let result = migrate_auto_detect(root).unwrap();
-    assert_eq!(result.config["rules"]["unused-files"], "off");
+    assert_eq!(result.config["rules"]["unused-file"], "off");
     assert_eq!(result.config["rules"]["css-selector-complexity"], "warn");
 }
 
@@ -732,7 +732,7 @@ fn jsonc_output_keys_ordered_correctly() {
     let result = MigrationResult {
         config: serde_json::json!({
             "duplication": {"minTokens": 50},
-            "rules": {"unused-files": "warn"},
+            "rules": {"unused-file": "warn"},
             "entry": ["src/index.ts"],
             "ignoreDependencies": ["lodash"],
             "ignoreExportsUsedInFile": true,
@@ -848,9 +848,9 @@ fn toml_full_roundtrip_with_duplicates() {
             "ignoreFindings": ["src/generated/**", "!src/generated/keep.ts"],
             "ignoreDependencies": ["lodash"],
             "rules": {
-                "unused-files": "error",
-                "unused-exports": "warn",
-                "unused-types": "off"
+                "unused-file": "error",
+                "unused-export": "warn",
+                "unused-type": "off"
             },
             "duplication": {
                 "minTokens": 75,
@@ -887,9 +887,9 @@ fn jsonc_full_roundtrip_with_all_fields() {
             "ignoreFindings": ["src/generated/**", "!src/generated/keep.ts"],
             "ignoreDependencies": ["react", "lodash"],
             "rules": {
-                "unused-files": "error",
-                "unused-exports": "off",
-                "unused-types": "warn"
+                "unused-file": "error",
+                "unused-export": "off",
+                "unused-type": "warn"
             },
             "duplication": {
                 "minTokens": 120,
@@ -1000,7 +1000,7 @@ fn glob_caveat_emitted_for_knip_with_ignore_findings() {
 #[test]
 fn glob_caveat_suppressed_for_knip_without_globs() {
     let result = MigrationResult {
-        config: serde_json::json!({"rules": {"unused-files": "warn"}}),
+        config: serde_json::json!({"rules": {"unused-file": "warn"}}),
         warnings: vec![],
         sources: vec!["knip.json".to_string()],
     };
@@ -1112,7 +1112,7 @@ fn toml_and_jsonc_output_hold_the_same_settings() {
             "ignoreBinaries": ["tsc"],
             "includeEntryExports": true,
             "ignoreExports": [{"file": "src/a.ts", "exports": ["*"]}],
-            "overrides": [{"files": ["src/b.ts"], "rules": {"unused-files": "off"}}],
+            "overrides": [{"files": ["src/b.ts"], "rules": {"unused-file": "off"}}],
             "workspaces": {"settings": {"packages/a": {"ignoreDependencies": ["lodash"]}}},
             "duplication": {"mode": "weak", "normalization": {"ignoreStringValues": false}}
         }),
@@ -1163,10 +1163,10 @@ fn knip_rule_severity_is_written_in_canonical_form() {
     }));
     assert!(warnings.is_empty(), "{warnings:?}");
     let rules = &config_map["rules"];
-    assert_eq!(rules["unused-files"], "warn");
-    assert_eq!(rules["unused-exports"], "off");
-    assert_eq!(rules["duplicate-exports"], "warn");
-    assert_eq!(rules["duplicate-export-aliases"], "warn");
+    assert_eq!(rules["unused-file"], "warn");
+    assert_eq!(rules["unused-export"], "off");
+    assert_eq!(rules["duplicate-export"], "warn");
+    assert_eq!(rules["duplicate-export-alias"], "warn");
     let result = MigrationResult {
         config: serde_json::Value::Object(config_map),
         warnings: vec![],
@@ -1183,7 +1183,7 @@ fn knip_rule_with_an_invalid_severity_warns_once_and_is_skipped() {
         "rules": {"files": 123, "exports": "loud", "duplicates": "maybe", "types": "error"}
     }));
     let rules = config_map["rules"].as_object().unwrap();
-    assert_eq!(rules["unused-types"], "error");
+    assert_eq!(rules["unused-type"], "error");
     for (rule, severity) in rules {
         let text = severity.as_str().unwrap_or_default();
         assert!(

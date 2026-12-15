@@ -1,5 +1,6 @@
 use fallow_config::{
     DuplicationConfig, KNOWN_RULE_NAMES, PartialRulesConfig, closest_known_rule_name,
+    replacement_rule_code,
 };
 use serde_json::{Map, Value, json};
 
@@ -114,9 +115,11 @@ fn correct_rules(
         .cloned()
         .collect();
     for key in unknown {
-        let suggested = closest_known_rule_name(&key).ok_or_else(|| {
-            format!("Unknown rule {context}.{key}. Correct or remove it before migration.")
-        })?;
+        let suggested = replacement_rule_code(&key)
+            .or_else(|| closest_known_rule_name(&key))
+            .ok_or_else(|| {
+                format!("Unknown rule {context}.{key}. Correct or remove it before migration.")
+            })?;
         if rules.contains_key(suggested) || effective.get(suggested).is_some() {
             return Err(format!(
                 "{context}.{key} conflicts with {suggested}. Choose one severity."
@@ -126,7 +129,13 @@ fn correct_rules(
         rules.insert(suggested.into(), severity);
         notes.push(format!("Unknown rule {context}.{key}. Suggested replacement: {suggested}. Check the severity before you write."));
     }
-    // Serde also detects a collision between a suggestion and a valid alias.
+    // A v3 boundary severity applies to all three detectors. Preserve explicit
+    // values when the project has already split its settings.
+    if let Some(level) = rules.get("boundary-violation").cloned() {
+        for code in ["boundary-coverage", "boundary-call-violation"] {
+            rules.entry(code).or_insert_with(|| level.clone());
+        }
+    }
     explicit_rules(rules, effective).map_err(|error| format!("{context}: {error}"))?;
     Ok(())
 }
@@ -159,9 +168,24 @@ fn pin_severities(config: &mut Value, effective: &Value) -> Result<(), String> {
     let defaults: Object = serde_json::from_str(include_str!("v3-severities.json"))
         .map_err(|error| error.to_string())?;
     for (name, severity) in defaults {
-        // An implicit private-type-leaks rule changes with --type-aware.
-        if name != "private-type-leaks" && explicit.get(&name).is_none() {
-            rules.entry(name).or_insert(severity);
+        let code = replacement_rule_code(&name).unwrap_or(&name);
+        // An implicit private-type-leak setting changes with --type-aware.
+        if code == "private-type-leak" {
+            continue;
+        }
+        let targets: &[&str] = if code == "boundary-violation" {
+            &[
+                "boundary-violation",
+                "boundary-coverage",
+                "boundary-call-violation",
+            ]
+        } else {
+            &[code]
+        };
+        for &target in targets {
+            if explicit.get(target).is_none() {
+                rules.entry(target).or_insert_with(|| severity.clone());
+            }
         }
     }
     Ok(())
@@ -350,18 +374,37 @@ mod tests {
     }
 
     #[test]
-    fn preserve_rules_respects_aliases_and_dynamic_defaults() {
+    fn preserve_rules_upgrades_keys_and_keeps_dynamic_defaults() {
         let value = json!({"rules":{"unused-export":"off","unused-files":"warn"}});
         let upgraded = migrate(value.clone(), true).unwrap();
         let rules = &upgraded["rules"];
         assert_eq!(rules["unused-export"], "off");
         assert!(rules.get("unused-exports").is_none());
-        assert_eq!(rules["unused-files"], "warn");
-        assert_eq!(rules["unused-types"], "error");
-        assert_eq!(rules["unused-dev-dependencies"], "warn");
+        assert_eq!(rules["unused-file"], "warn");
+        assert_eq!(rules["unused-type"], "error");
+        assert_eq!(rules["unused-dev-dependency"], "warn");
         assert_eq!(rules["security-sink"], "off");
-        assert!(rules.get("private-type-leaks").is_none());
-        assert_eq!(migrate(value.clone(), false).unwrap(), value);
+        assert!(rules.get("private-type-leak").is_none());
+        assert_eq!(
+            migrate(value, false).unwrap(),
+            json!({"rules":{"unused-export":"off","unused-file":"warn"}})
+        );
+    }
+
+    #[test]
+    fn migrate_boundary_severity_in_each_scope() {
+        let config = json!({"rules":{"boundary-violation":"off"},
+            "overrides":[{"files":["src/**"],"rules":{"boundary-violations":"error"}}]});
+        let upgraded = migrate(config, false).unwrap();
+        for code in [
+            "boundary-violation",
+            "boundary-coverage",
+            "boundary-call-violation",
+        ] {
+            assert_eq!(upgraded["rules"][code], "off");
+            assert_eq!(upgraded["overrides"][0]["rules"][code], "error");
+        }
+        assert_eq!(migrate(upgraded.clone(), false).unwrap(), upgraded);
     }
 
     #[test]

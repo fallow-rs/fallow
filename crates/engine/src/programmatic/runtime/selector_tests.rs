@@ -141,8 +141,8 @@ fn requested(rule: &str, flag: &str) -> Vec<(String, String)> {
 #[test]
 fn programmatic_dead_code_reports_a_requested_rule_that_is_off_like_the_cli() {
     let project = requested_rule_off_project(
-        r#"{"rules":{"unused-dependencies":"off","stale-suppressions":"off",
-            "private-type-leaks":"off","require-suppression-reason":"error"}}"#,
+        r#"{"rules":{"unused-dependency":"off","stale-suppression":"off",
+            "private-type-leak":"off","missing-suppression-reason":"error"}}"#,
     );
     let root = project.path();
     let entries = |selection: Selection<RuleSet>, production: bool| {
@@ -162,16 +162,16 @@ fn programmatic_dead_code_reports_a_requested_rule_that_is_off_like_the_cli() {
     assert!(entries(Selection::Default, false).is_empty());
     assert_eq!(
         entries(Selection::Only(Selector::UnusedDeps.rules()), false,),
-        requested("unused-dependencies", "--only-rules unused-deps")
+        requested("unused-dependency", "--only-rules unused-deps")
     );
     assert_eq!(
         entries(Selection::Only(Selector::UnusedDeps.rules()), true,),
-        requested("unused-dependencies", "--only-rules unused-deps"),
+        requested("unused-dependency", "--only-rules unused-deps"),
         "production mode stays silent about the two rules it forces off"
     );
     assert_eq!(
         entries(Selection::Only(Selector::StaleSuppressions.rules()), false,),
-        requested("stale-suppressions", "--only-rules suppressions")
+        requested("stale-suppression", "--only-rules suppressions")
     );
     assert!(
         entries(Selection::Only(Selector::PrivateTypeLeaks.rules()), false,).is_empty(),
@@ -197,7 +197,7 @@ fn every_registered_filter_flag_maps_to_itself_on_the_typed_route() {
 #[test]
 fn programmatic_family_runners_keep_a_requested_rule_that_is_off() {
     let project = requested_rule_off_project(
-        r#"{"rules":{"circular-dependencies":"off","boundary-violation":"off"}}"#,
+        r#"{"rules":{"circular-dependency":"off","boundary-violation":"off"}}"#,
     );
     let root = project.path();
     let circular = serialize_circular_dependencies_programmatic_json(
@@ -211,7 +211,7 @@ fn programmatic_family_runners_keep_a_requested_rule_that_is_off() {
     .expect("circular json");
     assert_eq!(
         requested_rule_off_entries(&circular),
-        requested("circular-dependencies", "--only-rules circular-dependency")
+        requested("circular-dependency", "--only-rules circular-dependency")
     );
     let boundary = serialize_boundary_violations_programmatic_json(
         run_boundary_violations(&DeadCodeOptions {
@@ -231,7 +231,7 @@ fn programmatic_family_runners_keep_a_requested_rule_that_is_off() {
 #[test]
 fn programmatic_architecture_reads_the_selectors_not_the_filters() {
     let project = requested_rule_off_project(
-        r#"{"rules":{"circular-dependencies":"off","unused-files":"off"}}"#,
+        r#"{"rules":{"circular-dependency":"off","unused-file":"off"}}"#,
     );
     let root = project.path();
     let entries = |selection| {
@@ -254,7 +254,7 @@ fn programmatic_architecture_reads_the_selectors_not_the_filters() {
     assert!(entries(Selection::Only(Selector::UnusedFiles.rules())).is_empty());
     assert_eq!(
         entries(Selection::from_architecture_flags(true, false, false)),
-        requested("circular-dependencies", "--only-rules cycles")
+        requested("circular-dependency", "--only-rules cycles")
     );
 }
 

@@ -265,6 +265,8 @@ fn apply_rules_all_off_clears_everything() {
         test_only_dependencies: Severity::Off,
         dev_dependencies_in_production: Severity::Off,
         boundary_violation: Severity::Error,
+        boundary_coverage: Severity::Error,
+        boundary_call_violation: Severity::Error,
         circular_dependencies: Severity::Off,
         re_export_cycle: Severity::Warn,
         package_cycle: Severity::Warn,
@@ -431,6 +433,8 @@ fn warn_severity_with_findings_returns_false() {
         test_only_dependencies: Severity::Warn,
         dev_dependencies_in_production: Severity::Warn,
         boundary_violation: Severity::Error,
+        boundary_coverage: Severity::Error,
+        boundary_call_violation: Severity::Error,
         circular_dependencies: Severity::Warn,
         re_export_cycle: Severity::Warn,
         package_cycle: Severity::Warn,
@@ -523,6 +527,8 @@ fn mixed_severity_returns_true_for_error_with_findings() {
         test_only_dependencies: Severity::Warn,
         dev_dependencies_in_production: Severity::Warn,
         boundary_violation: Severity::Error,
+        boundary_coverage: Severity::Error,
+        boundary_call_violation: Severity::Error,
         circular_dependencies: Severity::Warn,
         re_export_cycle: Severity::Warn,
         package_cycle: Severity::Warn,
@@ -861,7 +867,7 @@ fn apply_rules_with_override_filters_boundary_findings() {
     apply_rules(&mut results, &config);
 
     assert!(results.boundary_violations.is_empty());
-    assert!(results.boundary_coverage_violations.is_empty());
+    assert_eq!(results.boundary_coverage_violations.len(), 1);
 }
 
 #[test]
@@ -1157,11 +1163,6 @@ fn stale_suppression(path: &str, missing_reason: bool) -> StaleSuppression {
     }
 }
 
-// -------------------------------------------------------------------------
-// Lines 51-61: apply_base_collection_rules - re_export_cycle / boundary_violation
-// / policy_violation / catalog rules / dep override rules
-// -------------------------------------------------------------------------
-
 #[test]
 fn base_collection_re_export_cycle_off_clears_findings() {
     let mut results = AnalysisResults::default();
@@ -1186,7 +1187,7 @@ fn base_collection_re_export_cycle_off_clears_findings() {
 }
 
 #[test]
-fn base_collection_boundary_violation_off_clears_all_three_vecs() {
+fn disabling_boundary_imports_keeps_calls_and_coverage() {
     let mut results = AnalysisResults::default();
     results
         .boundary_violations
@@ -1213,8 +1214,8 @@ fn base_collection_boundary_violation_off_clears_all_three_vecs() {
     let config = config_with_rules(rules);
     apply_rules(&mut results, &config);
     assert!(results.boundary_violations.is_empty());
-    assert!(results.boundary_coverage_violations.is_empty());
-    assert!(results.boundary_call_violations.is_empty());
+    assert_eq!(results.boundary_coverage_violations.len(), 1);
+    assert_eq!(results.boundary_call_violations.len(), 1);
 }
 
 #[test]
@@ -1241,10 +1242,6 @@ fn base_collection_policy_violation_off_clears_findings() {
     apply_rules(&mut results, &config);
     assert!(results.policy_violations.is_empty());
 }
-
-// -------------------------------------------------------------------------
-// Lines 110-147: apply_core_dead_code_override_rules (with overrides active)
-// -------------------------------------------------------------------------
 
 #[test]
 fn override_drops_unused_types_for_matching_file() {
@@ -1387,10 +1384,6 @@ fn override_drops_unresolved_imports_for_matching_file() {
     apply_rules(&mut results, &config);
     assert!(results.unresolved_imports.is_empty());
 }
-
-// -------------------------------------------------------------------------
-// Lines 154-202: apply_component_dead_code_override_rules
-// -------------------------------------------------------------------------
 
 #[test]
 fn override_drops_unrendered_components_for_matching_file() {
@@ -1556,10 +1549,6 @@ fn override_drops_unused_load_data_keys_for_matching_file() {
     assert!(results.unused_load_data_keys.is_empty());
 }
 
-// -------------------------------------------------------------------------
-// Lines 208-240: apply_catalog_override_rules
-// -------------------------------------------------------------------------
-
 #[test]
 fn override_drops_stale_suppression_when_stale_rule_off() {
     let mut results = AnalysisResults::default();
@@ -1670,10 +1659,6 @@ fn override_drops_misconfigured_dependency_overrides_for_matching_file() {
     assert!(results.misconfigured_dependency_overrides.is_empty());
 }
 
-// -------------------------------------------------------------------------
-// Lines 246-276: apply_framework_override_rules
-// -------------------------------------------------------------------------
-
 #[test]
 fn override_drops_invalid_client_exports_for_matching_file() {
     let mut results = AnalysisResults::default();
@@ -1776,11 +1761,6 @@ fn override_drops_dynamic_segment_name_conflicts_for_matching_file() {
     apply_rules(&mut results, &config);
     assert!(results.dynamic_segment_name_conflicts.is_empty());
 }
-
-// -------------------------------------------------------------------------
-// Lines 367-388: clear_base_suppression_and_framework - stale_suppressions retain
-// and base framework Off clears
-// -------------------------------------------------------------------------
 
 #[test]
 fn base_stale_suppression_off_clears_non_missing_reason_suppressions() {
@@ -1925,11 +1905,6 @@ fn base_dynamic_segment_name_conflict_off_clears_findings() {
     assert!(results.dynamic_segment_name_conflicts.is_empty());
 }
 
-// -------------------------------------------------------------------------
-// Lines 407-419: apply_boundary_override_rules - boundary_call_violations
-// and policy_violations with override
-// -------------------------------------------------------------------------
-
 #[test]
 fn override_drops_boundary_call_violations_for_matching_file() {
     let mut results = AnalysisResults::default();
@@ -1946,7 +1921,7 @@ fn override_drops_boundary_call_violations_for_matching_file() {
             },
         ));
     let config = config_with_override_for_rule("src/ui/**", |p| {
-        p.boundary_violation = Some(Severity::Off);
+        p.boundary_call_violation = Some(Severity::Off);
     });
     apply_rules(&mut results, &config);
     assert!(results.boundary_call_violations.is_empty());
@@ -1974,11 +1949,6 @@ fn override_drops_policy_violations_for_matching_file() {
     apply_rules(&mut results, &config);
     assert!(results.policy_violations.is_empty());
 }
-
-// -------------------------------------------------------------------------
-// Lines 638-679 / 691-720: has_default_file_scoped_error and
-// has_project_level_error - stale-suppression and dep-override error arms
-// -------------------------------------------------------------------------
 
 #[test]
 fn default_file_scoped_stale_suppression_missing_reason_error() {
@@ -2055,6 +2025,8 @@ fn default_file_scoped_stale_suppression_missing_reason_warn_not_error() {
         test_only_dependencies: Severity::Warn,
         dev_dependencies_in_production: Severity::Warn,
         boundary_violation: Severity::Warn,
+        boundary_coverage: Severity::Warn,
+        boundary_call_violation: Severity::Warn,
         circular_dependencies: Severity::Warn,
         re_export_cycle: Severity::Warn,
         package_cycle: Severity::Warn,
@@ -2086,10 +2058,6 @@ fn default_file_scoped_stale_suppression_missing_reason_warn_not_error() {
         &results, &all_warn, None, false
     ));
 }
-
-// -------------------------------------------------------------------------
-// Lines 729-730: promote_policy_finding_warns
-// -------------------------------------------------------------------------
 
 #[test]
 fn promote_policy_finding_warns_flips_warn_to_error() {
