@@ -967,6 +967,18 @@ the root, through the candidate index of the discovery walk, and from a
 so the plugin probes only the root for a config file. The `graphql-codegen`
 plugin reads `graphql.config.*` too. Both results add up.
 
+The `graphql-codegen` plugin reads `documents` and `schema` at the top level
+and in each output of `generates`. A value can be a string, an array, or a
+map from a glob to its loader options. Each glob becomes an entry pattern.
+Codegen resolves a glob from its working directory, so the plugin resolves
+it from the root, not from the directory of the config file. A negated glob
+excludes files from the other globs of its scope. A top-level negated glob
+also applies to each output. Only a `schema` glob that passes the
+GraphQL-extension filter of the `graphql-config` plugin gets credit, so a
+URL, a JSON introspection file, and a TypeScript schema module get none. A
+glob that climbs out of a workspace package becomes a parent-relative entry
+pattern. An absolute path outside the root gets no credit.
+
 ## pnpm hook files
 
 The registry calls `is_enabled_with_deps` and `is_enabled_with_files`, not
