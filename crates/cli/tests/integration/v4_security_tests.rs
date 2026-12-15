@@ -276,25 +276,101 @@ fn migrate_v4_security_categories_preserves_security_findings_and_exit_code() {
 }
 
 #[test]
-fn migrate_v4_rejects_ambiguous_security_categories_edge_cases() {
-    for config in [
+fn migrate_v4_handles_empty_include_opt_in_excludes_and_dropped_category_ids() {
+    // 1. Empty include writes `security-sinks: "off"` and keeps security parity.
+    let dir = tempfile::tempdir().unwrap();
+    write_security_fixture(
+        dir.path(),
         r#"{"security": {"categories": {"include": []}}}"#,
-        r#"{"security": {"categories": {"include": ["client-server-leak"]}}}"#,
-        r#"{"security": {"categories": {"exclude": ["unknown-cat"]}}}"#,
-    ] {
-        let dir = tempfile::tempdir().unwrap();
-        write_security_fixture(dir.path(), config);
-        let out = run_fallow_raw(&[
-            "migrate",
-            "v4",
-            "--root",
-            dir.path().to_str().unwrap(),
-            "--format",
-            "json",
-            "--quiet",
-        ]);
-        assert_eq!(out.code, 2, "expected exit 2 for {config}: {}", out.stdout);
-    }
+    );
+    let (before_code, before_json) = security_json(dir.path(), &[]);
+    let before_rules = finding_rules(&before_json);
+    assert_eq!(before_rules, vec!["client-server-leak"]);
+
+    let out = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--write",
+        "--preserve-v3-defaults",
+        "--root",
+        dir.path().to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(out.code, 0, "{}\n{}", out.stdout, out.stderr);
+    let migrated: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(dir.path().join(".fallowrc.json")).unwrap())
+            .unwrap();
+    assert_eq!(migrated["rules"]["security-sinks"], "off");
+    assert_eq!(
+        migrated["security"]["candidates"],
+        serde_json::json!(["server-leaks"])
+    );
+    let (after_code, after_json) = security_json(dir.path(), &[]);
+    assert_eq!(after_code, before_code);
+    assert_eq!(finding_rules(&after_json), before_rules);
+
+    // 2. Fully excluded include also writes `security-sinks: "off"`.
+    let dir2 = tempfile::tempdir().unwrap();
+    write_security_fixture(
+        dir2.path(),
+        r#"{"security": {"categories": {"include": ["command-injection"], "exclude": ["command-injection"]}}}"#,
+    );
+    let out2 = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--write",
+        "--root",
+        dir2.path().to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(out2.code, 0, "{}\n{}", out2.stdout, out2.stderr);
+    let migrated2: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(dir2.path().join(".fallowrc.json")).unwrap())
+            .unwrap();
+    assert_eq!(migrated2["rules"]["security-sinks"], "off");
+    assert!(migrated2["rules"].get("command-injection").is_none());
+
+    // 3. Unknown and graph IDs are dropped with notes; opt-in excludes get explicit `"off"`.
+    let dir3 = tempfile::tempdir().unwrap();
+    write_security_fixture(
+        dir3.path(),
+        r#"{"security": {"categories": {"exclude": ["hardcoded-secret", "client-server-leak", "unknown-cat"]}}}"#,
+    );
+    let out3 = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--write",
+        "--root",
+        dir3.path().to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(out3.code, 0, "{}\n{}", out3.stdout, out3.stderr);
+    let notes = parse_json(&out3)["notes"].as_array().unwrap().clone();
+    assert!(
+        notes.iter().any(|n| n
+            .as_str()
+            .unwrap_or_default()
+            .contains("client-server-leak")),
+        "{notes:?}"
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.as_str().unwrap_or_default().contains("unknown-cat")),
+        "{notes:?}"
+    );
+    let migrated3: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(dir3.path().join(".fallowrc.json")).unwrap())
+            .unwrap();
+    assert_eq!(migrated3["rules"]["hardcoded-secret"], "off");
+    assert!(migrated3["rules"].get("client-server-leak").is_none());
+    assert!(migrated3["rules"].get("unknown-cat").is_none());
 }
 
 #[test]

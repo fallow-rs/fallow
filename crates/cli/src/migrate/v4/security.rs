@@ -6,8 +6,8 @@
 //! `--preserve-v3-defaults` is requested.
 
 use fallow_types::security_rules::{
-    SECURITY_SINKS_GROUP, SERVER_LEAKS_GROUP, is_security_opt_in_code, is_security_sink_code,
-    is_server_leak_code, is_v4_security_rule_name,
+    SECURITY_SINKS_GROUP, SERVER_LEAKS_GROUP, is_security_sink_code, is_server_leak_code,
+    is_v4_security_rule_name,
 };
 use rustc_hash::FxHashSet;
 use serde_json::{Map, Value, json};
@@ -131,8 +131,8 @@ fn migrate_categories(
     let map = categories
         .as_object()
         .ok_or("security.categories must be an object.")?;
-    let include = read_category_list(map.get("include"), "security.categories.include")?;
-    let exclude = read_category_list(map.get("exclude"), "security.categories.exclude")?;
+    let include = read_category_list(map.get("include"), "security.categories.include", notes)?;
+    let exclude = read_category_list(map.get("exclude"), "security.categories.exclude", notes)?;
 
     if let Some(include_list) = include {
         migrate_include_categories(config, effective, include_list, exclude.as_deref(), notes)
@@ -159,14 +159,6 @@ fn migrate_include_categories(
             surviving.push(id);
         }
     }
-    if surviving.is_empty() {
-        return Err(
-            "security.categories.include leaves no active security-sinks rules. Remove \
-             security.categories and set `rules.security-sinks: \"off\"` explicitly if you \
-             intend to disable all sink rules."
-                .into(),
-        );
-    }
     let enabled_severity = if effective["rules"]
         .get("security-sink")
         .and_then(Value::as_str)
@@ -183,11 +175,17 @@ fn migrate_include_categories(
         rules.insert(id.clone(), Value::String(enabled_severity.into()));
     }
     rewrite_override_sinks_for_include(config, &surviving);
-    notes.push(
-        "Migrated security.categories to per-code `rules` entries (`security-sinks: \"off\"` \
-         plus the included sink codes)."
-            .into(),
-    );
+    if surviving.is_empty() {
+        notes.push(
+            "Migrated empty security.categories.include to `rules.security-sinks: \"off\"`.".into(),
+        );
+    } else {
+        notes.push(
+            "Migrated security.categories to per-code `rules` entries (`security-sinks: \"off\"` \
+             plus the included sink codes)."
+                .into(),
+        );
+    }
     Ok(Some(surviving))
 }
 
@@ -196,19 +194,19 @@ fn migrate_exclude_categories(
     exclude_list: Vec<String>,
     notes: &mut Vec<String>,
 ) -> Result<(), String> {
-    let mut non_opt_in_excluded = Vec::new();
+    let mut excluded = Vec::new();
     let mut seen = FxHashSet::default();
     for id in exclude_list {
-        if !is_security_opt_in_code(&id) && seen.insert(id.clone()) {
-            non_opt_in_excluded.push(id);
+        if seen.insert(id.clone()) {
+            excluded.push(id);
         }
     }
-    if !non_opt_in_excluded.is_empty() {
+    if !excluded.is_empty() {
         let rules = ensure_object(config, "rules")?;
-        for id in &non_opt_in_excluded {
+        for id in &excluded {
             rules.insert(id.clone(), Value::String("off".into()));
         }
-        rewrite_override_sinks_for_exclude(config, &non_opt_in_excluded);
+        rewrite_override_sinks_for_exclude(config, &excluded);
     }
     notes.push(
         "Migrated security.categories.exclude to per-code `\"off\"` entries under `rules`.".into(),
@@ -216,7 +214,11 @@ fn migrate_exclude_categories(
     Ok(())
 }
 
-fn read_category_list(value: Option<&Value>, field: &str) -> Result<Option<Vec<String>>, String> {
+fn read_category_list(
+    value: Option<&Value>,
+    field: &str,
+    notes: &mut Vec<String>,
+) -> Result<Option<Vec<String>>, String> {
     let Some(value) = value.filter(|v| !v.is_null()) else {
         return Ok(None);
     };
@@ -229,15 +231,17 @@ fn read_category_list(value: Option<&Value>, field: &str) -> Result<Option<Vec<S
             .as_str()
             .ok_or_else(|| format!("{field} entries must be strings."))?;
         if id == SERVER_LEAKS_GROUP || is_server_leak_code(id) {
-            return Err(format!(
-                "{field} only filters security-sinks rules, not `{id}`. Remove `{id}` from \
-                 security.categories and configure `rules.{id}` directly before migration."
+            notes.push(format!(
+                "Dropped `{id}` from {field}. `security.categories` only filters security-sinks \
+                 rules; configure `rules.{id}` directly."
             ));
+            continue;
         }
         if !is_security_sink_code(id) {
-            return Err(format!(
-                "Unknown security category `{id}` in {field}. Correct or remove it before migration."
+            notes.push(format!(
+                "Dropped unknown security category `{id}` from {field}."
             ));
+            continue;
         }
         out.push(id.to_owned());
     }
