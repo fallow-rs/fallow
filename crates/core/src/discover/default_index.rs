@@ -6,15 +6,11 @@ use std::path::Path;
 use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSource};
 
 /// Default index patterns used when no other entry points are found.
-///
-/// A root `index.html` is the entry of a static site with no package
-/// manifest. The browser loads it, and it links the scripts and stylesheets.
 const DEFAULT_INDEX_PATTERNS: &[&str] = &[
     "src/index.{ts,tsx,js,jsx}",
     "src/main.{ts,tsx,js,jsx}",
     "index.{ts,tsx,js,jsx}",
     "main.{ts,tsx,js,jsx}",
-    "index.html",
 ];
 
 /// Process-wide matcher for the compile-time default index patterns.
@@ -171,7 +167,6 @@ mod tests {
             "main.tsx",
             "main.js",
             "main.jsx",
-            "index.html",
         ] {
             assert!(
                 matchers.is_match(path),
@@ -183,8 +178,7 @@ mod tests {
             "src/nested/index.ts",
             "packages/app/src/index.ts",
             "custom-entry.ts",
-            "src/index.html",
-            "public/index.html",
+            "index.html",
         ] {
             assert!(!matchers.is_match(path), "non-default index matched {path}");
         }
