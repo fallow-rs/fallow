@@ -31,6 +31,11 @@ use gitignore::gitignore_needs_entry;
 mod options;
 pub use options::{HookAgentArg, SetupHooksFlags, SetupHooksOptions};
 
+#[path = "setup_hooks_status.rs"]
+mod status;
+use status::HookInspection;
+pub use status::{HookSurfaceStatus, HooksStatusReport};
+
 #[path = "setup_hooks_render.rs"]
 mod render;
 #[path = "setup_hooks_script.rs"]
@@ -237,33 +242,6 @@ struct CodexTargets {
     hooks_path: PathBuf,
     script_path: PathBuf,
     user: bool,
-}
-
-#[derive(Debug, Serialize)]
-pub struct HooksStatusReport {
-    pub git: HookSurfaceStatus,
-    pub claude: HookSurfaceStatus,
-    /// The `AGENTS.md` routing block.
-    pub codex: HookSurfaceStatus,
-    /// The `.codex/hooks.json` PreToolUse gate and its script.
-    pub codex_gate: HookSurfaceStatus,
-}
-
-#[derive(Debug, Serialize)]
-pub struct HookSurfaceStatus {
-    pub installed: bool,
-    pub managed_block_present: bool,
-    pub user_edited: bool,
-    pub path: String,
-    pub script_version: Option<String>,
-    pub min_version_floor: Option<String>,
-}
-
-pub struct HookInspection {
-    pub report: HooksStatusReport,
-    /// The installed handler differs from the command for this project root.
-    pub claude_handler_stale: bool,
-    pub codex_handler_stale: bool,
 }
 
 pub fn build_hooks_status(root: &Path) -> HooksStatusReport {
