@@ -82,7 +82,7 @@ pub const MUTATION_DEFINITION_NAMES: &[&str] = &[
     "MutationBaselineFailure",
     "MutationSkippedFile",
     "MutationWorktreeCheck",
-    "MutationRunIssue",
+    "MutationRunFinding",
     "MutationTimings",
     "MutationPlanFile",
     "MutationVerdictJoin",

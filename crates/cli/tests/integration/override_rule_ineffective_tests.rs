@@ -100,7 +100,7 @@ fn issue_project() -> tempfile::TempDir {
 }
 
 #[test]
-fn issue_repro_reports_the_override_and_keeps_the_finding() {
+fn finding_repro_reports_the_override_and_keeps_the_finding() {
     let dir = issue_project();
     let output = run(dir.path(), &["dead-code", "--format", "json", "--quiet"]);
     assert_eq!(output.code, 1, "the finding still fails: {}", output.stdout);

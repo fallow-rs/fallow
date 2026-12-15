@@ -1,7 +1,7 @@
-//! `--group-by` keeps every issue type that the flat report shows.
+//! `--group-by` keeps every rule that the flat report shows.
 //!
 //! The grouping builder partitions each result list into buckets. A list the
-//! builder does not know is dropped, so the envelope `total_issues` counts
+//! builder does not know is dropped, so the envelope `total_findings` counts
 //! findings that no group lists. These tests run real fixtures flat and grouped
 //! and compare the per-type counts.
 
@@ -19,7 +19,7 @@ use tempfile::TempDir;
 /// GitLab-style CODEOWNERS for `--group-by owner` and `--group-by section`.
 const CODEOWNERS: &str = "* @root\n\n[Pages] @pages\n/app/ @pages\n\n[Components] @ui\n/src/ @ui\n";
 
-/// Fixture, result key, and human section title of each checked issue type.
+/// Fixture, result key, and human section title of each checked rule.
 const CASES: [(&str, &str, &str); 6] = [
     ("nextjs-route-tree", "route_collisions", "Route collisions"),
     (
@@ -75,7 +75,7 @@ fn json(root: &Path, config: &str, extra: &[&str]) -> serde_json::Value {
 }
 
 fn len(value: &serde_json::Value, key: &str) -> usize {
-    let rule = fallow_types::issue_meta::result_issue_metas()
+    let rule = fallow_types::finding_meta::result_finding_metas()
         .find(|meta| meta.result_key == key)
         .expect("rule for result key")
         .code;
@@ -88,7 +88,7 @@ fn len(value: &serde_json::Value, key: &str) -> usize {
 }
 
 #[test]
-fn grouped_json_lists_every_issue_type_of_the_flat_report() {
+fn grouped_json_lists_every_rule_of_the_flat_report() {
     let (_dir, config) = config();
     for (fixture, key, _) in CASES {
         let project = project(fixture);
@@ -108,11 +108,11 @@ fn grouped_json_lists_every_issue_type_of_the_flat_report() {
 
             let group_total: u64 = groups
                 .iter()
-                .map(|group| group["total_issues"].as_u64().expect("group total"))
+                .map(|group| group["total_findings"].as_u64().expect("group total"))
                 .sum();
             assert_eq!(
                 group_total,
-                grouped["total_issues"].as_u64().expect("envelope total"),
+                grouped["total_findings"].as_u64().expect("envelope total"),
                 "{fixture} --group-by {mode}: group totals must add up to the envelope total"
             );
         }
@@ -120,7 +120,7 @@ fn grouped_json_lists_every_issue_type_of_the_flat_report() {
 }
 
 #[test]
-fn grouped_human_shows_every_issue_type_of_the_flat_report() {
+fn grouped_human_shows_every_rule_of_the_flat_report() {
     let (_dir, config) = config();
     for (fixture, _, title) in CASES {
         let project = project(fixture);
@@ -140,10 +140,10 @@ fn grouped_human_shows_every_issue_type_of_the_flat_report() {
     }
 }
 
-/// Compact and markdown list the issue types that count toward
-/// `total_issues`.
+/// Compact and markdown list the rules that count toward
+/// `total_findings`.
 #[test]
-fn grouped_compact_and_markdown_show_counted_issue_types() {
+fn grouped_compact_and_markdown_show_counted_rules() {
     let cases = [
         (
             "nextjs-route-tree",
@@ -229,8 +229,8 @@ fn compact_and_markdown_show_component_health_signals() {
     }
 }
 
-/// Health signals do not count toward `total_issues`. A group that holds only
-/// health signals names them in its header, next to the issue count.
+/// Health signals do not count toward `total_findings`. A group that holds only
+/// health signals names them in its header, next to the finding count.
 #[test]
 fn grouped_header_names_the_health_signals_of_a_group() {
     let dir = TempDir::new().expect("config dir");
@@ -252,7 +252,7 @@ fn grouped_header_names_the_health_signals_of_a_group() {
     assert!(
         human
             .stdout
-            .contains("src (0 issues; 3 health signals: 3 duplicate prop shapes)"),
+            .contains("src (0 findings; 3 health signals: 3 duplicate prop shapes)"),
         "grouped human header must name the health signals:\n{}",
         human.stdout
     );
@@ -273,7 +273,7 @@ fn grouped_header_names_the_health_signals_of_a_group() {
     assert!(
         markdown
             .stdout
-            .contains("## src (0 issues; 3 health signals: 3 duplicate prop shapes)"),
+            .contains("## src (0 findings; 3 health signals: 3 duplicate prop shapes)"),
         "grouped markdown header must name the health signals:\n{}",
         markdown.stdout
     );

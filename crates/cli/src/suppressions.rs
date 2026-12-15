@@ -85,7 +85,7 @@ pub fn run_suppressions(opts: &SuppressionsOptions<'_>) -> ExitCode {
             config_override: None,
             projects: opts.type_aware_projects,
             require: opts.type_aware_require,
-            issue_filters_active: false,
+            finding_filters_active: false,
         },
         &mut config,
     ) {
@@ -221,7 +221,7 @@ fn refine_suppressed_staleness(
             group
                 .candidates
                 .iter()
-                .map(|c| c.issue_kind_kebab().to_owned())
+                .map(|c| c.finding_kind_kebab().to_owned())
         })
         .collect();
     unchecked.sort_unstable();

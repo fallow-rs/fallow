@@ -112,9 +112,9 @@ fn a_worker_failure_needs_an_isolated_retry_and_only_a_repeat_needs_a_control() 
             assert_eq!(cache.record(&outcome).stored, 0);
             assert_eq!(
                 outcome
-                    .issues
+                    .findings
                     .iter()
-                    .any(|issue| issue.code == "runner-host-failure"),
+                    .any(|finding| finding.code == "runner-host-failure"),
                 status == RuntimeError
             );
             if status == Killed {

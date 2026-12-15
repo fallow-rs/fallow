@@ -1,4 +1,4 @@
-//! `requested-rule-off`: an explicit issue-type flag asks for a rule that the
+//! `requested-rule-off`: an explicit rule flag asks for a rule that the
 //! config sets to `off`, so the requested check does not run (issue #4067).
 //!
 //! The note never changes a finding or an exit code. Each "no entry" test also
@@ -57,7 +57,7 @@ fn entry(rule: &str, flag: &str) -> (String, String) {
 const NOTE: &str = "Note: unused-dependencies is off in config, so --only-rules unused-deps did not check \
                     it. Set the rule to \"error\" or \"warn\" to run this check.";
 
-/// The project of the issue: `left-pad` is declared and nothing imports it.
+/// The project of the finding: `left-pad` is declared and nothing imports it.
 fn issue_project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("temporary project");
     let root = dir.path();
@@ -78,7 +78,7 @@ fn issue_project() -> tempfile::TempDir {
 }
 
 #[test]
-fn issue_repro_prints_one_note_and_keeps_the_exit_code() {
+fn finding_repro_prints_one_note_and_keeps_the_exit_code() {
     let dir = issue_project();
     let output = run(dir.path(), &["dead-code", "--only-rules", "unused-deps"]);
     assert_eq!(output.code, 0, "{}", output.stderr);
@@ -107,7 +107,7 @@ fn issue_repro_prints_one_note_and_keeps_the_exit_code() {
 }
 
 #[test]
-fn issue_repro_reaches_the_json_envelope() {
+fn finding_repro_reaches_the_json_envelope() {
     let dir = issue_project();
     let output = run(
         dir.path(),
@@ -122,7 +122,7 @@ fn issue_repro_reaches_the_json_envelope() {
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
     let envelope = parse_analysis(&output);
-    assert_eq!(envelope["total_issues"], 0);
+    assert_eq!(envelope["total_findings"], 0);
     let diagnostic = envelope["workspace_diagnostics"]
         .as_array()
         .expect("workspace_diagnostics")
@@ -813,7 +813,7 @@ fn the_cli_and_the_typed_route_report_the_same_entries() {
         }}),
     );
     let typed =
-        |selection: fallow_types::issue_filter_set::Selection<fallow_types::rules::RuleSet>,
+        |selection: fallow_types::finding_filter_set::Selection<fallow_types::rules::RuleSet>,
          production: bool| {
             entries(
                 &fallow_engine::programmatic::serialize_dead_code_programmatic_json(
@@ -835,7 +835,7 @@ fn the_cli_and_the_typed_route_report_the_same_entries() {
         };
     let filters = |name: &str| {
         let selector = fallow_types::rules::Selector::from_registry_selector(name).expect(name);
-        fallow_types::issue_filter_set::Selection::Only(selector.rules())
+        fallow_types::finding_filter_set::Selection::Only(selector.rules())
     };
     for (selector, args, production) in [
         (
@@ -858,7 +858,7 @@ fn the_cli_and_the_typed_route_report_the_same_entries() {
         assert!(!cli.is_empty(), "{args:?}: positive control");
         assert_eq!(typed(filters(selector), production), cli, "{args:?}");
     }
-    assert!(typed(fallow_types::issue_filter_set::Selection::Default, false).is_empty());
+    assert!(typed(fallow_types::finding_filter_set::Selection::Default, false).is_empty());
 
     let architecture = |cycles: bool| {
         entries(
@@ -870,7 +870,7 @@ fn the_cli_and_the_typed_route_report_the_same_entries() {
                             ..fallow_engine::programmatic::AnalysisOptions::default()
                         },
                         selection:
-                            fallow_types::issue_filter_set::Selection::from_architecture_flags(
+                            fallow_types::finding_filter_set::Selection::from_architecture_flags(
                                 cycles, false, false,
                             ),
                         ..fallow_engine::programmatic::ArchitectureOptions::default()

@@ -2211,7 +2211,7 @@ fn collect_component_template_units_attributes_owners_and_respects_suppression()
     let mut suppressed_module = make_module(html_id, vec![make_fc("<template>", 6, 10, 30)]);
     suppressed_module
         .suppressions
-        .push(crate::suppress::Suppression::issue(
+        .push(crate::suppress::Suppression::finding(
             1,
             0,
             crate::suppress::Rule::Complexity,

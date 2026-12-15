@@ -236,7 +236,7 @@ tests are in `crates/engine/src/changed_files.rs`,
   - `dead-code` and bare `fallow` with `--fail-on-regression` against a
     regression baseline. The baseline holds the counts of the head commit,
     or zero counts, so the gate passes in some cases and fails in others.
-  - bare `fallow` with `--fail-on-issues` and with `--report-only`.
+  - bare `fallow` with `--fail-on-findings` and with `--report-only`.
 - **Comparison**: JSON, grouped JSON and human output must return the same
   exit code. An entry with `status: "fail"` and `enforced: true` contributes
   exit 1, or 8 for `security --gate`. A run with no enforced failure exits 0.
@@ -260,7 +260,7 @@ tests are in `crates/engine/src/changed_files.rs`,
 - **Designed exceptions**:
   - `duplication` has no default exit rule. Its envelope carries `gate_outcomes`
     only when a gate armed, and an absent object means that the run passed.
-    `--fail-on-issues` and `--ci` arm `duplication-findings`.
+    `--fail-on-findings` and `--ci` arm `duplication-findings`.
   - `fallow_engine::programmatic` and the MCP typed path run no CLI gate and publish no
     `gate_outcomes`, so the harness compares verdicts only across the CLI and
     the MCP tools that return the CLI envelope.
@@ -439,7 +439,7 @@ in the issue registry. It runs both commands with flat JSON and with
   that no field counts fails the check, so a new category must get a field.
   The `enforced` fields (`enforcedPropDrillingChains`,
   `enforcedThinWrappers`, `enforcedDuplicatePropShapes`) count only the
-  findings of their component array at `error` severity, as `total_issues`
+  findings of their component array at `error` severity, as `total_findings`
   does.
 - **Designed exceptions**: `deprecated_exports_in_use`. The editor has no
   surface for it, and the extension does not count it in its total.

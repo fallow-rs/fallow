@@ -742,7 +742,7 @@ pub fn filter_configured_ignored_findings(results: &mut AnalysisResults, config:
 /// appended.
 ///
 /// When overrides are configured, per-file rule resolution is used for
-/// file-scoped issue types. Circular dependencies resolve against every file in
+/// file-scoped rules. Circular dependencies resolve against every file in
 /// the cycle. Non-file-scoped issues (unused deps, unlisted deps, duplicate
 /// exports) use the base rules only.
 pub fn apply_rule_severities(results: &mut AnalysisResults, config: &ResolvedConfig) {
@@ -771,9 +771,9 @@ pub fn apply_rule_severities(results: &mut AnalysisResults, config: &ResolvedCon
 ///
 /// A finding is hidden only when the report lists its file in
 /// `unused_files`, or when an inline `fallow-ignore-file unused-file` comment
-/// suppressed that file. A scope, an issue-type selection without unused
+/// suppressed that file. A scope, a rule selection without unused
 /// files, an `ignoreFindings` pattern or an `off` rule that removes the file
-/// from the report therefore hides nothing in that file. The issue-type
+/// from the report therefore hides nothing in that file. The rule
 /// filters clear the suppressed files too, so they must run before this pass.
 /// The baseline runs after this pass, so a baseline entry for the unused file
 /// does not make its findings visible again. `showCascade` keeps every

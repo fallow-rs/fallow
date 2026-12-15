@@ -831,7 +831,7 @@ asked for the type-aware result, so a finding that the pass could remove does
 not fail the `error-severity-findings` gate. The run lowers each `error` rule
 of these kinds to `warn`, in the base rules and in `overrides`.
 
-`--fail-on-issues` and `--ci` normally raise every `warn` finding to `error`.
+`--fail-on-findings` and `--ci` normally raise every `warn` finding to `error`.
 Without a sidecar, the `warn` cap of these kinds wins over that promotion, so
 these findings stay `warn` and do not fail the run. Every other `warn` rule is
 raised to `error` as usual.

@@ -6,7 +6,7 @@ use crate::programmatic::AnalysisOptions;
 use fallow_config::{DetectionMode, EmailMode};
 use fallow_output::EffortEstimate;
 use fallow_output::ProgrammaticError;
-use fallow_types::issue_filter_set::Selection;
+use fallow_types::finding_filter_set::Selection;
 use fallow_types::rules::{Rule, RuleSet, RuleSurface};
 use fallow_types::trace_usage::DependencyUsageQuery;
 

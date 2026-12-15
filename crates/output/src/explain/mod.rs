@@ -292,7 +292,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         id: "fallow/stale-suppression",
         category: "Suppressions",
         name: "Stale Suppressions",
-        short: "Suppression comment or tag no longer matches any issue",
+        short: "Suppression comment or tag no longer matches any finding",
         full: "A `fallow-ignore-next-line`, `fallow-ignore-file`, or `@expected-unused` suppression that does not match any active finding. The underlying problem was resolved, leaving an unused comment behind. Remove it.",
         docs_path: "rules/stale-suppression",
     },
@@ -538,7 +538,7 @@ pub fn rule_by_id(id: &str) -> Option<&'static RuleDef> {
 
 /// Every registered rule in registry order: dead-code, health, duplication,
 /// flags, security, audit, then mutation. The order is the `fallow schema`
-/// `issue_types` order and the `fallow://issue-types` resource order.
+/// `rules` order and the `fallow://rules` resource order.
 pub fn all_rules() -> impl Iterator<Item = &'static RuleDef> {
     CHECK_RULES
         .iter()
@@ -567,7 +567,7 @@ pub fn rule_command(rule: &RuleDef) -> &'static str {
         "audit"
     } else if owns(MUTATION_RULES) {
         "mutation"
-    } else if fallow_types::issue_meta::issue_meta_by_code(bare_rule_id(rule))
+    } else if fallow_types::finding_meta::finding_meta_by_code(bare_rule_id(rule))
         .is_some_and(|meta| meta.architecture_flag().is_some())
     {
         "architecture"
@@ -577,13 +577,13 @@ pub fn rule_command(rule: &RuleDef) -> &'static str {
 }
 
 /// The rule id without its `fallow/` or `security/` namespace prefix, which
-/// is the canonical issue code (`unused-export`, `sql-injection`).
+/// is the canonical finding code (`unused-export`, `sql-injection`).
 #[must_use]
 pub fn bare_rule_id(rule: &RuleDef) -> &'static str {
     rule.id.split_once('/').map_or(rule.id, |(_, bare)| bare)
 }
 
-/// The `rules.*` key of `rule` alone: the `config_key` of its issue kind, or
+/// The `rules.*` key of `rule` alone: the `config_key` of its finding kind, or
 /// for a complexity or file-length finding the `complexity-*` rule that
 /// decides if the finding fails the run. `None` when no key belongs to this
 /// rule only. `high-complexity` has none: it takes the most severe of the
@@ -591,7 +591,7 @@ pub fn bare_rule_id(rule: &RuleDef) -> &'static str {
 #[must_use]
 pub fn rule_config_key(rule: &RuleDef) -> Option<&'static str> {
     let bare = bare_rule_id(rule);
-    fallow_types::issue_meta::issue_meta_by_code(bare)
+    fallow_types::finding_meta::finding_meta_by_code(bare)
         .and_then(|meta| meta.config_key)
         .or(match bare {
             "high-cyclomatic-complexity" => Some("complexity-cyclomatic"),
@@ -612,14 +612,14 @@ pub fn rule_config_key(rule: &RuleDef) -> Option<&'static str> {
 /// yields `None` too, so every returned key resolves in
 /// [`default_rule_severities`].
 ///
-/// Shared by `fallow schema` and the `fallow://issue-types` MCP resource so
+/// Shared by `fallow schema` and the `fallow://rules` MCP resource so
 /// the two never disagree on which default severity a finding inherits.
 #[must_use]
 pub fn rule_severity_key(rule: &RuleDef) -> Option<&'static str> {
     let bare = bare_rule_id(rule);
     let candidate = rule_config_key(rule)
         .or_else(|| {
-            fallow_types::issue_meta::issue_meta_by_code(bare)
+            fallow_types::finding_meta::finding_meta_by_code(bare)
                 .and_then(|meta| meta.suppress_token())
         })
         .or_else(|| match rule_command(rule) {
@@ -643,9 +643,11 @@ pub fn rule_docs_url(rule: &RuleDef) -> String {
     crate::rule_docs_url(docs_path)
 }
 
-fn rule_result_meta(rule: &RuleDef) -> Option<&'static fallow_types::issue_meta::IssueResultMeta> {
+fn rule_result_meta(
+    rule: &RuleDef,
+) -> Option<&'static fallow_types::finding_meta::FindingResultMeta> {
     let code = rule.id.strip_prefix("fallow/")?;
-    fallow_types::issue_meta::issue_result_meta_by_code(code)
+    fallow_types::finding_meta::finding_result_meta_by_code(code)
 }
 
 fn rule_explain_name(rule: &RuleDef) -> &'static str {
@@ -656,20 +658,20 @@ fn rule_explain_summary(rule: &RuleDef) -> &'static str {
     rule_result_meta(rule).map_or(rule.short, |meta| meta.sarif_description)
 }
 
-/// Extra educational content for the standalone `fallow explain <issue-type>`
+/// Extra educational content for the standalone `fallow explain <rule>`
 /// command. Kept separate from [`RuleDef`] so SARIF and `_meta` payloads remain
 /// compact while terminal users and agents can ask for worked examples on
 /// demand.
 pub struct RuleGuide {
-    /// Worked code example illustrating the issue.
+    /// Worked code example illustrating the finding.
     pub example: &'static str,
     /// Step-by-step remediation guidance.
     pub how_to_fix: &'static str,
 }
 
-/// Look up an issue type from a user-facing token.
+/// Look up a rule from a user-facing token.
 ///
-/// Accepts canonical SARIF ids (`fallow/unused-export`), issue tokens
+/// Accepts canonical SARIF ids (`fallow/unused-export`), finding tokens
 /// (`unused-export`), and common CLI filter spellings (`unused-exports`).
 #[must_use]
 pub fn rule_by_token(token: &str) -> Option<&'static RuleDef> {
@@ -740,7 +742,7 @@ pub fn rule_by_token(token: &str) -> Option<&'static RuleDef> {
 }
 
 fn dead_code_registry_rule(normalized: &str) -> Option<&'static RuleDef> {
-    let meta = fallow_types::issue_meta::issue_meta_for_contract_token(normalized)?;
+    let meta = fallow_types::finding_meta::finding_meta_for_contract_token(normalized)?;
     CHECK_RULES
         .iter()
         .find(|rule| rule.id.strip_prefix("fallow/") == Some(meta.code))
@@ -1227,16 +1229,14 @@ fn fallback_rule_guide() -> RuleGuide {
     }
 }
 
-/// Build the typed standalone explain output for a user-facing issue token.
+/// Build the typed standalone explain output for a user-facing finding token.
 ///
 /// # Errors
 ///
 /// Returns a structured programmatic error when the token does not map to a
 /// registered rule.
-pub fn explain_issue_type(
-    issue_type: &str,
-) -> Result<crate::ExplainOutput, crate::ProgrammaticError> {
-    explain_with_labels(issue_type, |rule| {
+pub fn explain_rule(rule: &str) -> Result<crate::ExplainOutput, crate::ProgrammaticError> {
+    explain_with_labels(rule, |rule| {
         (rule_explain_name(rule), rule_explain_summary(rule))
     })
 }
@@ -1245,25 +1245,25 @@ pub fn explain_issue_type(
 ///
 /// # Errors
 ///
-/// Returns a structured error for an unknown issue token.
-pub fn explain_issue_type_for_display(
-    issue_type: &str,
+/// Returns a structured error for an unknown finding token.
+pub fn explain_rule_for_display(
+    rule: &str,
 ) -> Result<crate::ExplainOutput, crate::ProgrammaticError> {
-    explain_with_labels(issue_type, |rule| (rule.name, rule.short))
+    explain_with_labels(rule, |rule| (rule.name, rule.short))
 }
 
 fn explain_with_labels(
-    issue_type: &str,
+    rule: &str,
     labels: impl FnOnce(&RuleDef) -> (&'static str, &'static str),
 ) -> Result<crate::ExplainOutput, crate::ProgrammaticError> {
-    if matches!(issue_type, "shared-state" | "fallow/shared-state") {
+    if matches!(rule, "shared-state" | "fallow/shared-state") {
         return Ok(shared_state::explain());
     }
-    if is_mirrored_directory_token(issue_type) {
+    if is_mirrored_directory_token(rule) {
         return Ok(mirrored_directory::explain());
     }
-    let Some(rule) = rule_by_token(issue_type) else {
-        return Err(unknown_explain_error(issue_type));
+    let Some(rule) = rule_by_token(rule) else {
+        return Err(unknown_explain_error(rule));
     };
     let guide = rule_guide(rule);
     let (example_files, example_base_files) = examples::visible_example_files(rule);
@@ -1308,10 +1308,10 @@ fn is_mirrored_directory_token(token: &str) -> bool {
 /// Returns a structured programmatic error for unknown rule tokens or JSON
 /// serialization failures.
 pub fn serialize_explain_programmatic_json(
-    issue_type: &str,
+    rule: &str,
     analysis_run_id: Option<&str>,
 ) -> Result<serde_json::Value, crate::ProgrammaticError> {
-    let output = explain_issue_type(issue_type)?;
+    let output = explain_rule(rule)?;
     crate::serialize_explain_json_output(output, analysis_run_id)
         .map_err(|error| {
             crate::ProgrammaticError::new(format!("JSON serialization error: {error}"), 2)
@@ -1320,39 +1320,39 @@ pub fn serialize_explain_programmatic_json(
         .map(crate::wire::into_report)
 }
 
-/// Structured error for an unrecognized `fallow explain` issue type, with
+/// Structured error for an unrecognized `fallow explain` rule, with
 /// suggestions matched to whether the token looks security-related.
 #[must_use]
-pub fn unknown_explain_error(issue_type: &str) -> crate::ProgrammaticError {
-    if let Some(nearest) = nearest_explain_token(issue_type) {
+pub fn unknown_explain_error(rule: &str) -> crate::ProgrammaticError {
+    if let Some(nearest) = nearest_explain_token(rule) {
         return crate::ProgrammaticError::new(
-            format!("unknown issue type '{issue_type}'. Did you mean '{nearest}'?"),
+            format!("unknown rule '{rule}'. Did you mean '{nearest}'?"),
             2,
         )
-        .with_code("unknown_issue_type")
+        .with_code("unknown_rule")
         .with_help(format!("fallow explain {nearest}"));
     }
-    let message = if looks_security_explain_token(issue_type) {
+    let message = if looks_security_explain_token(rule) {
         format!(
-            "unknown issue type '{issue_type}'. Try values like tainted-sink, client-server-leak, hardcoded-secret, sql-injection, or security/sql-injection"
+            "unknown rule '{rule}'. Try values like tainted-sink, client-server-leak, hardcoded-secret, sql-injection, or security/sql-injection"
         )
     } else {
         format!(
-            "unknown issue type '{issue_type}'. Try values like unused files, unused-export, high complexity, or code duplication"
+            "unknown rule '{rule}'. Try values like unused files, unused-export, high complexity, or code duplication"
         )
     };
-    crate::ProgrammaticError::new(message, 2).with_code("unknown_issue_type")
+    crate::ProgrammaticError::new(message, 2).with_code("unknown_rule")
 }
 
 /// The registered token closest to an unrecognized one, over the same
 /// vocabulary [`rule_by_token`] accepts (bare ids and namespaced rule ids).
 /// A hardcoded example list cannot name the token that is one edit away, and
 /// that is the token the caller almost always meant.
-fn nearest_explain_token(issue_type: &str) -> Option<&'static str> {
-    let normalized = issue_type
+fn nearest_explain_token(rule: &str) -> Option<&'static str> {
+    let normalized = rule
         .trim()
         .strip_prefix("fallow/")
-        .unwrap_or_else(|| issue_type.trim())
+        .unwrap_or_else(|| rule.trim())
         .trim_start_matches("--")
         .replace('_', "-");
     if normalized.eq_ignore_ascii_case("dupes") {
@@ -1365,8 +1365,8 @@ fn nearest_explain_token(issue_type: &str) -> Option<&'static str> {
     fallow_config::levenshtein::closest_match(&normalized, candidates)
 }
 
-fn looks_security_explain_token(issue_type: &str) -> bool {
-    let normalized = issue_type.trim().to_ascii_lowercase().replace('_', "-");
+fn looks_security_explain_token(rule: &str) -> bool {
+    let normalized = rule.trim().to_ascii_lowercase().replace('_', "-");
     normalized.contains("security")
         || normalized.contains("secret")
         || normalized.contains("sink")

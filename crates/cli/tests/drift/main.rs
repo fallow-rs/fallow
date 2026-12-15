@@ -2381,7 +2381,7 @@ const VERDICT_COMMANDS: &[VerdictCommand] = &[
         shard: VerdictShard::CombinedAndRegression,
     },
     VerdictCommand {
-        args: &["--fail-on-issues"],
+        args: &["--fail-on-findings"],
         requires_object: true,
         grouped: true,
         arm: Arm::Default,

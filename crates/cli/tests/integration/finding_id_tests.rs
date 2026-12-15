@@ -2,7 +2,7 @@
 //!
 //! An id must survive edits that do not change what the finding is about
 //! (line shift, reformat, reorder) and must change when the subject changes
-//! (symbol rename, file rename, other issue type). Filters that hide other
+//! (symbol rename, file rename, other rule). Filters that hide other
 //! findings (workspace scope, baseline) must never change the id of a finding
 //! that stays in the report.
 
@@ -252,7 +252,7 @@ fn a_file_rename_gives_a_new_id_and_keeps_the_others() {
 }
 
 #[test]
-fn the_same_name_in_different_issue_types_gets_different_ids() {
+fn the_same_name_in_different_rules_gets_different_ids() {
     let dir = copy_fixture(BASIC);
     let json = dead_code_json(dir.path(), &[]);
 

@@ -75,7 +75,7 @@ pub struct DuplicationOutput<Report, Group> {
     pub grouped_by: Option<GroupByMode>,
     /// Total finding count across all groups; present only in grouped output.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub total_issues: Option<usize>,
+    pub total_findings: Option<usize>,
     /// Grouped findings; present only in grouped output.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub groups: Option<Vec<Group>>,
@@ -90,7 +90,7 @@ pub struct DuplicationOutput<Report, Group> {
     /// The verdict of every gate this run armed, keyed by name, absent when
     /// it armed none. `duplication` has no default exit rule: a run with no armed
     /// gate always exits 0, so an absent object means that the run passed.
-    /// `--fail-on-issues` and `--ci` arm `duplication-findings`, which fails
+    /// `--fail-on-findings` and `--ci` arm `duplication-findings`, which fails
     /// on any clone group. A gate fails the build when `status` is `fail` and
     /// `enforced` is true. See [`crate::GateOutcomes`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -150,7 +150,7 @@ pub struct DuplicationOutputInput<Report, Group> {
     /// Grouping mode when `--group-by` was passed.
     pub grouped_by: Option<GroupByMode>,
     /// Total finding count across all groups, for grouped output.
-    pub total_issues: Option<usize>,
+    pub total_findings: Option<usize>,
     /// Grouped findings, for grouped output.
     pub groups: Option<Vec<Group>>,
     /// This run's view of the loaded duplication baseline, for baseline runs.
@@ -184,7 +184,7 @@ pub fn build_duplication_output<Report, Group>(
         clone_families_shown: input.clone_families_shown,
         clone_families_omitted: input.clone_families_omitted,
         grouped_by: input.grouped_by,
-        total_issues: input.total_issues,
+        total_findings: input.total_findings,
         groups: input.groups,
         baseline_staleness: input.baseline_staleness,
         gate_outcomes: input.gate_outcomes,
@@ -433,7 +433,7 @@ mod tests {
             clone_families_shown: 0,
             clone_families_omitted: 0,
             grouped_by: None,
-            total_issues: None,
+            total_findings: None,
             groups: None,
             meta: None,
             workspace_diagnostics: Vec::new(),

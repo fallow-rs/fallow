@@ -10,7 +10,7 @@ use super::mutation_test_run_facts::TestRunFacts;
 use crate::mutation::dry_run_cache::DryRunCache;
 use crate::mutation::protocol::InitRequest;
 use crate::mutation::result_cache::{KeyFiles, NOT_KEYED, ResultCache};
-use crate::mutation::scheduler::{ScheduleIssue, ScheduleOutcome};
+use crate::mutation::scheduler::{ScheduleFinding, ScheduleOutcome};
 
 /// The result cache of a run. `None` with `--no-cache`.
 pub(super) fn open_result_cache(
@@ -46,7 +46,7 @@ pub(super) fn key_files(
 
 /// Stores the new results and dry-run facts of `outcome` in `cache` and
 /// `dry_cache`, and writes the cache files. A failed write adds a
-/// `cache-write-failed` issue and keeps the run result. Gives `None` with no
+/// `cache-write-failed` finding and keeps the run result. Gives `None` with no
 /// cache (`--no-cache`) and when no companion started.
 pub(super) fn store_results(
     (cache, dry_cache): (Option<&ResultCache>, Option<&DryRunCache>),
@@ -83,8 +83,8 @@ pub(super) fn store_results(
         stored
     });
     outcome
-        .issues
-        .extend(failures.into_iter().map(|message| ScheduleIssue {
+        .findings
+        .extend(failures.into_iter().map(|message| ScheduleFinding {
             code: "cache-write-failed",
             message,
             mutant_id: None,

@@ -44,7 +44,7 @@ Project inspection:
   trace             Trace a symbol, an import path or a runtime error
   decision-surface  List structural decisions introduced by a change (advisory)
   workspaces        Show monorepo workspaces and discovery diagnostics
-  explain           Explain an issue type without running analysis
+  explain           Explain a rule without running analysis
   suppressions      List active fallow-ignore suppression markers
   impact            Show what fallow has done for you (opt-in, local-only)
   viz               Generate an interactive HTML map of the codebase
@@ -403,14 +403,14 @@ pub struct GlobalArgs {
     #[arg(hide_short_help = true, long, global = true, help_heading = "Output")]
     pub summary: bool,
 
-    /// CI mode: equivalent to `--format sarif --fail-on-issues --quiet`.
+    /// CI mode: equivalent to `--format sarif --fail-on-findings --quiet`.
     #[arg(long, global = true, help_heading = "Gates")]
     pub ci: bool,
 
     /// Promote warnings to errors and fail on any clone group or security candidate.
     /// Error findings and configured thresholds already fail in every format.
     #[arg(hide_short_help = true, long, global = true, help_heading = "Gates")]
-    pub fail_on_issues: bool,
+    pub fail_on_findings: bool,
 
     /// Print findings and gate verdicts without failing the analysis on them.
     /// Invalid input, execution errors and incomplete required comparisons still fail.

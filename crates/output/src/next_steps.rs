@@ -293,7 +293,7 @@ pub fn build_dead_code_next_steps(input: DeadCodeNextStepsInput<'_>) -> Vec<Next
         return Vec::new();
     }
     let recheck = recheck_baseline(input.baseline_recheck);
-    if input.results.total_issues() == 0 {
+    if input.results.total_findings() == 0 {
         return recheck
             .into_iter()
             .chain(impact_digest_step(input.impact_digest))

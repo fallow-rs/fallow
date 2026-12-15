@@ -35,7 +35,7 @@ const SKILLS: &[SkillFiles] = &[
             "agents/openai.yaml",
             "references/cli-reference.md",
             "references/gotchas.md",
-            "references/issue-types.md",
+            "references/rules.md",
             "references/mcp.md",
             "references/node-bindings.md",
             "references/patterns.md",

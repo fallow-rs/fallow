@@ -124,11 +124,11 @@ fn a_saved_baseline_hides_every_finding_after_a_line_shift() {
     );
 
     assert!(
-        before["total_issues"].as_u64().unwrap_or(0) > 0,
+        before["total_findings"].as_u64().unwrap_or(0) > 0,
         "the fixture must report findings"
     );
     assert_eq!(
-        after["total_issues"], 0,
+        after["total_findings"], 0,
         "a line shift made findings new: {after:#}"
     );
 }

@@ -4,7 +4,7 @@
 Usage:
     python3 verify-expected.py <actual.json> <expected.json>
 
-The expected.json file contains a subset of fields. Each issue type is
+The expected.json file contains a subset of fields. Each rule is
 compared by matching (path, export_name) tuples — line numbers, columns,
 and span offsets are ignored since they may shift with code changes.
 
@@ -138,16 +138,16 @@ def main():
             if field:
                 actual.setdefault(field, []).append(finding["details"])
 
-    # Check total_issues count
-    if "total_issues" in expected:
-        actual_total = actual.get("total_issues", 0)
-        expected_total = expected["total_issues"]
+    # Check total_findings count
+    if "total_findings" in expected:
+        actual_total = actual.get("total_findings", 0)
+        expected_total = expected["total_findings"]
         if actual_total != expected_total:
             errors.append(
-                f"  total_issues: expected={expected_total}, actual={actual_total}"
+                f"  total_findings: expected={expected_total}, actual={actual_total}"
             )
 
-    # Compare each issue type
+    # Compare each rule
     comparisons = [
         ("unused_files", normalize_files),
         ("unused_dependencies", normalize_dependencies),

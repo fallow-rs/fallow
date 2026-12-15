@@ -244,7 +244,7 @@ after every gate set the exit code.
 
 The combined run enforces the same gates in every format. The CLI applies
 `--report-only` to the exit code and to each entry of `gate_outcomes`.
-`--fail-on-issues` and `--ci` still promote warnings and arm the clone count
+`--fail-on-findings` and `--ci` still promote warnings and arm the clone count
 gate. An incomplete required comparison returns 2 after any available report
 is written. This includes an automatic shallow audit against HEAD itself,
 a Git scope that could not be applied, and a required baseline check with
@@ -342,10 +342,10 @@ incomparable scopes. A valid empty diff passes.
     namespace-escape findings of that file. The detector records such files in
     `CascadeState::suppressed_unused_files`. A suppression comment therefore
     never adds a finding (drift invariant I6).
-  - An issue-type selection without unused files, a scope, an
+  - A rule selection without unused files, a scope, an
     `ignoreFindings` pattern or an `off` rule that removes the file from the
-    report hides nothing in that file. The issue-type filters clear
-    `suppressed_unused_files` too. The CLI therefore runs the issue-type
+    report hides nothing in that file. The rule filters clear
+    `suppressed_unused_files` too. The CLI therefore runs the rule
     filters before the rule pass, as the programmatic runtime does.
   - With `--changed-since` or `--workspace`, `cascade_hidden` counts only the
     findings in the scoped files, because the scope runs before the filter.
@@ -380,7 +380,7 @@ incomparable scopes. A valid empty diff passes.
   The order is fixed:
   1. The trace records the requested ids on the full result set, before the
      scope filters.
-  2. Scope, issue-type filters and rule severities run. The requested ids that
+  2. Scope, rule filters and rule severities run. The requested ids that
      disappear here go to `filtered`.
   3. Type-aware refinement runs outside a stage: a finding it removes is gone,
      not filtered.
@@ -393,7 +393,7 @@ incomparable scopes. A valid empty diff passes.
   `inconclusive_reasons`. `conclusive` is false when the run used a scope
   channel (the same set as the baseline `scope_reasons`: diff,
   `--changed-since`, `--workspace`, `--changed-workspaces`, a positional path,
-  `--file`, an issue-type filter, production mode, `includeEntryExports` from
+  `--file`, a rule filter, production mode, `includeEntryExports` from
   the flag or the config), `--baseline`, when the rule
   of a missing id is `off` in `rules` or in any `overrides[].rules`
   (`rule-off`), or when a requested id was filtered (`filtered`). Production
@@ -640,8 +640,8 @@ incomparable scopes. A valid empty diff passes.
   available endpoint avoids it.
 - Review comments close with a `fallow-fingerprint:v3:` marker. The dead-code
   fingerprint in it is the hash of the `finding_id`
-  (`crates/output/src/dead_code_codeclimate.rs::dead_code_issue`), so it holds no
-  line. `CodeClimateIssue::legacy_fingerprint` keeps the older line-based value
+  (`crates/output/src/dead_code_codeclimate.rs::dead_code_finding`), so it holds no
+  line. `CodeClimateFinding::legacy_fingerprint` keeps the older line-based value
   in memory only (it is not serialized), and the review envelope publishes it
   per comment as `legacy_fingerprint`. The CI comment and review renderers
   must take typed CodeClimate issues: a round trip through the CodeClimate
@@ -668,7 +668,7 @@ incomparable scopes. A valid empty diff passes.
   severity label, and says when the gate does not count the finding:
   `` **error** · inherited · not gated (`--gate new-only`) ``. The health
   CodeClimate builder copies the attribution and the gate exemption into
-  `CodeClimateIssue::audit` (in memory only, like `legacy_fingerprint`). The
+  `CodeClimateFinding::audit` (in memory only, like `legacy_fingerprint`). The
   dead-code builder reads the `introduced` flag of each finding. The
   duplication issues get the flag of their clone group from
   `set_duplication_audit_attribution`; for a saved audit, the flags come from
@@ -1208,9 +1208,9 @@ that root, not the absolute path of the runner. The order is:
    `gate_outcomes["mutation-min-score"]` to the envelope, so the status note,
    the summary and annotation gate lines and the decision gate rows read it.
    An input error exits 2 with `FALLOW_MUTATION_REPORT_INVALID: <message>`.
-5. `MutationEvidence::codeclimate_issues`, called once. It builds the
+5. `MutationEvidence::codeclimate_findings`, called once. It builds the
    survivor issues, applies the shared diff filter
-   (`diff_filter::filter_issues_from_env`), caps them at
+   (`diff_filter::filter_findings_from_env`), caps them at
    `MUTATION_MAX_INLINE`, and sets `inline_overflow` in the view. The filter
    runs before the cap, so a survivor outside the diff never takes an inline
    slot.
@@ -1813,7 +1813,7 @@ analysis on from the flag, the environment and the config, and with it off.
 `fallow schema` prints the capability manifest for agents. `fallow schema
 --cli-reference` prints the CLI reference: one JSON document from which a
 documentation generator writes a page per command, the option tables, the
-exit code table, the environment variable table and a page per issue type.
+exit code table, the environment variable table and a page per rule.
 `crates/cli/src/schema/cli_reference.rs` builds it. The generator commits the
 output as `docs/cli-reference.json`, and `npm run generate:contracts:check`
 fails when the file is stale.
@@ -1848,12 +1848,12 @@ The document has these top-level fields:
 - `environment_variables[]`: the registry of `fallow schema`, as `name` and
   `description` pairs.
 - `output_formats[]`: the values of `--format` with their aliases and help.
-- `issue_types[]`: the issue type rows of `fallow schema`, each with an
+- `rules[]`: the rule rows of `fallow schema`, each with an
   `explanation` object that holds the text of
   `fallow explain <id> --format json`. `example` and `how_to_fix` are null
-  for an issue type that has no guide of its own. `example_files` and
+  for a rule that has no guide of its own. `example_files` and
   `example_base_files` hold the visible files of the example project in
-  `crates/output/rule-examples/<id>/`, and are empty for an issue type that
+  `crates/output/rule-examples/<id>/`, and are empty for a rule that
   has none.
 
 Each option has `id`, `long`, `short`, `aliases[]` (each with `visible`),
@@ -1869,8 +1869,8 @@ true when the command writes JSON for each `--format`, false when it follows
 
 The help groups come from `TOP_LEVEL_AFTER_LONG_HELP`. The exit codes of a
 command come from `COMMAND_EXIT_CODES`, which names the constants of the
-command module. A test walks the clap tree and the issue type registry, so a
-command, an option or an issue type that the document misses fails the build.
+command module. A test walks the clap tree and the rule registry, so a
+command, an option or a rule that the document misses fails the build.
 Another test compares the tables of `docs/environment-variables.md` with the
 environment variable registry.
 

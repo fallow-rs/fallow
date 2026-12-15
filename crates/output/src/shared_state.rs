@@ -3,7 +3,7 @@
 use fallow_types::shared_state::{SharedStateInventory, StateSite};
 use std::fmt::Write;
 
-/// Render the inventory without representing observations as issue findings.
+/// Render the inventory without representing observations as finding findings.
 #[must_use]
 pub fn markdown(inventory: &SharedStateInventory, root: &std::path::Path) -> String {
     let mut out = String::from(

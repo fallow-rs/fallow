@@ -5,7 +5,7 @@
 //!
 //! - [`apply_effective_severities`] writes the severity onto each finding for
 //!   the CI formats (SARIF, CodeClimate, GitHub annotations);
-//! - `has_error_severity_issues` in `crates/engine/src/error_severity.rs`
+//! - `has_error_severity_findings` in `crates/engine/src/error_severity.rs`
 //!   decides the exit code, the combined verdict and the audit `all` gate;
 //! - the audit ledger in `crates/engine/src/audit/audit_keys.rs` decides the audit
 //!   `new-only` gate.
@@ -365,7 +365,7 @@ pub fn apply_component_shape_severities(results: &mut AnalysisResults, config: &
 /// Write the gate severity onto each stale `code-duplication` marker of a
 /// duplication report, and drop the markers whose rule is `off`.
 ///
-/// `promote_warns` raises `warn` to `error`, for `--fail-on-issues`.
+/// `promote_warns` raises `warn` to `error`, for `--fail-on-findings`.
 pub fn apply_duplication_stale_severities(
     stale: &mut Vec<StaleSuppression>,
     config: &ResolvedConfig,
@@ -423,7 +423,7 @@ pub fn findings_without_severity(mut results: AnalysisResults) -> usize {
     missing
 }
 
-/// Raise every `warn` gate severity to `error`, for `--fail-on-issues`.
+/// Raise every `warn` gate severity to `error`, for `--fail-on-findings`.
 ///
 /// Counted warnings become errors in every CI format. Advisory component
 /// health signals retain their saved severity. When a missing type-aware
@@ -854,7 +854,7 @@ fn tally_gated_findings(results: &AnalysisResults, tally: &mut SeverityTally<'_,
         || tally.add(unused_load_data_keys);
 }
 
-/// The rules of `config` for a strict (`--fail-on-issues`) run.
+/// The rules of `config` for a strict (`--fail-on-findings`) run.
 ///
 /// Every `warn` rule is `error`, except a rule that a missing type-aware
 /// sidecar capped at `warn` (see
@@ -1205,7 +1205,7 @@ mod tests {
     }
 
     #[test]
-    fn fail_on_issues_promotion_raises_warn_and_keeps_error() {
+    fn fail_on_findings_promotion_raises_warn_and_keeps_error() {
         let mut results = AnalysisResults::default();
         results.unused_exports.push(export("src/app.ts"));
         results.unused_exports.push(export("src/legacy/old.ts"));
@@ -1243,7 +1243,7 @@ mod tests {
         apply_effective_severities(&mut results, &config);
 
         assert_eq!(results.circular_dependencies[0].effective_severity, None);
-        assert!(!crate::error_severity::has_error_severity_issues(
+        assert!(!crate::error_severity::has_error_severity_findings(
             &results,
             &config.rules,
             Some(&config),
@@ -1346,7 +1346,7 @@ mod tests {
                 stamped_error |= finding.effective_severity() == Some(EffectiveSeverity::Error);
             });
             assert_eq!(
-                crate::error_severity::has_error_severity_issues(
+                crate::error_severity::has_error_severity_findings(
                     &results,
                     &config.rules,
                     Some(&config),

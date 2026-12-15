@@ -42,7 +42,7 @@ pub(super) fn empty_audit_result(
             incomplete: Vec::new(),
         }),
         summary: AuditSummary {
-            dead_code_issues: 0,
+            dead_code_findings: 0,
             dead_code_has_errors: false,
             dead_code_skipped: !opts
                 .analyses

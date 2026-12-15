@@ -1,10 +1,10 @@
 import {
   COUNTED_FINDING_KEYS,
-  countCheckIssues,
+  countCheckFindings,
   countEnforcedFindings,
   countFindings,
   ENFORCED_ONLY_FINDING_KEYS,
-  ISSUE_TYPE_FILTERS,
+  RULE_FILTERS,
 } from "./analysis-utils.js";
 import type { PackageBaselineStatus } from "./generated/output-contract.js";
 import { escapeMarkdownText, normalizeInlineText } from "./markdown-utils.js";
@@ -12,7 +12,7 @@ import type {
   FallowAnalysisScope,
   FallowCheckResult,
   FallowDuplicationResult,
-  IssueTypeConfig,
+  RuleConfig,
 } from "./types.js";
 
 /** Whether the LSP server applied or dropped a requested changed-since scope. */
@@ -26,7 +26,7 @@ interface ChangedSinceScopeStatus {
 }
 
 export interface AnalysisCompleteParams {
-  totalIssues: number;
+  totalFindings: number;
   unusedFiles: number;
   unusedExports: number;
   unusedTypes: number;
@@ -158,7 +158,7 @@ export const buildParamsFromCli = (
   }
   return {
     ...(counts as unknown as AnalysisCompleteParams),
-    totalIssues: countCheckIssues(check),
+    totalFindings: countCheckFindings(check),
     duplicationPercentage: duplication?.stats.duplication_percentage ?? 0,
     cloneGroups: duplication?.stats.clone_groups ?? 0,
     changedSinceScope: changedSinceScopeFromCli(scope),
@@ -167,11 +167,11 @@ export const buildParamsFromCli = (
 };
 
 /**
- * Align LSP params with the count of the sidebar and of the "found N issues"
+ * Align LSP params with the count of the sidebar and of the "found N findings"
  * notification.
  *
  * The LSP total counts every category of the run, also the categories that
- * `fallow.issueTypes` turns off and findings that the sidebar does not count.
+ * `fallow.rules` turns off and findings that the sidebar does not count.
  * Without this, each LSP run set the status bar to a higher count than the
  * sidebar showed (#5278). The function sets each disabled category to zero and
  * sums the categories of {@link COUNTED_FINDING_KEYS}. The LSP sends one
@@ -180,11 +180,11 @@ export const buildParamsFromCli = (
  */
 export const alignWithSidebarCount = (
   params: AnalysisCompleteParams,
-  issueTypes: IssueTypeConfig,
+  rules: RuleConfig,
 ): AnalysisCompleteParams => {
   const counts: Record<string, unknown> = { ...params };
   const disabled = new Set(
-    ISSUE_TYPE_FILTERS.filter(([, type]) => !issueTypes[type]).map(([key]) => paramsFieldOf(key)),
+    RULE_FILTERS.filter(([, type]) => !rules[type]).map(([key]) => paramsFieldOf(key)),
   );
   let removed = 0;
   for (const field of disabled) {
@@ -195,10 +195,10 @@ export const alignWithSidebarCount = (
     }
   }
   const values = COUNTED_PARAMS_FIELDS.map((field) => counts[field]);
-  const totalIssues = values.every((value) => typeof value === "number")
+  const totalFindings = values.every((value) => typeof value === "number")
     ? values.reduce<number>((sum, value) => sum + (value as number), 0)
-    : Math.max(0, params.totalIssues - removed);
-  return { ...(counts as unknown as AnalysisCompleteParams), totalIssues };
+    : Math.max(0, params.totalFindings - removed);
+  return { ...(counts as unknown as AnalysisCompleteParams), totalFindings };
 };
 
 interface BreakdownLine {
@@ -453,7 +453,7 @@ const PROBLEMS_PANEL_NOTE =
   "$(info) The Problems panel lists each location of a finding, so its count can differ from this total.";
 
 /**
- * Hover lines for a completed analysis: the scope, then one line per issue
+ * Hover lines for a completed analysis: the scope, then one line per finding
  * category with a non-zero count. The status bar hover adds the duplication
  * line and the other sections.
  */
@@ -468,8 +468,8 @@ export const buildAnalysisSummaryLines = (
       lines.push(`${line.icon} ${count} ${line.label}`);
     }
   }
-  if (params.totalIssues === 0) {
-    lines.push("$(check) No issues found");
+  if (params.totalFindings === 0) {
+    lines.push("$(check) No findings found");
   } else {
     lines.push(PROBLEMS_PANEL_NOTE);
   }

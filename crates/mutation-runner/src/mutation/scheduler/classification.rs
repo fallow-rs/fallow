@@ -157,9 +157,9 @@ fn checked_evidence(
 /// The evidence of one run, for the attempt history of a retried mutant.
 pub(super) fn attempt_record(attempt: &Attempt) -> MutantAttempt {
     let detail = (attempt.status == MutantStatus::RuntimeError)
-        .then_some(attempt.issue.as_ref())
+        .then_some(attempt.finding.as_ref())
         .flatten()
-        .map(|issue| first_line(&issue.message).to_owned());
+        .map(|finding| first_line(&finding.message).to_owned());
     MutantAttempt {
         status: attempt.status,
         duration_ms: attempt.duration_ms,

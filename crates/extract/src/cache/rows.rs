@@ -385,7 +385,7 @@ fn cached_suppressions_to_module(
                 )))
             } else {
                 crate::suppress::Rule::from_cache_index(suppression.kind)
-                    .map(SuppressionTarget::Issue)
+                    .map(SuppressionTarget::Finding)
             };
             crate::suppress::Suppression {
                 line: suppression.line,
@@ -692,7 +692,7 @@ fn module_suppressions_to_cached(
         .map(|suppression| {
             let (kind, policy_pack, policy_rule_id) = match &suppression.target {
                 None => (0, "", ""),
-                Some(SuppressionTarget::Issue(kind)) => (kind.cache_index(), "", ""),
+                Some(SuppressionTarget::Finding(kind)) => (kind.cache_index(), "", ""),
                 Some(SuppressionTarget::PolicyRule(target)) => (
                     crate::suppress::Rule::PolicyViolation.cache_index(),
                     target.pack.as_str(),

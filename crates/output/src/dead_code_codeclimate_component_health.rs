@@ -1,10 +1,10 @@
-use crate::{CodeClimateIssueInput, CodeClimateSeverity, codeclimate_fingerprint_hash};
+use crate::{CodeClimateFindingInput, CodeClimateSeverity, codeclimate_fingerprint_hash};
 use fallow_types::output_dead_code::EffectiveSeverity;
 
-use super::{CodeClimateBuilder, cc_path, dead_code_issue};
+use super::{CodeClimateBuilder, cc_path, dead_code_finding};
 
 impl CodeClimateBuilder<'_> {
-    pub(super) fn push_prop_drilling_issues(&mut self) {
+    pub(super) fn push_prop_drilling_findings(&mut self) {
         for finding in &self.results.prop_drilling_chains {
             if finding.effective_severity != Some(EffectiveSeverity::Error) {
                 continue;
@@ -19,11 +19,11 @@ impl CodeClimateBuilder<'_> {
                 &source.component,
                 &finding.chain.prop,
             ]);
-            self.issues.push(dead_code_issue(
+            self.cc_rows.push(dead_code_finding(
                 finding.finding_id.as_deref(),
                 finding.introduced,
                 &[],
-                CodeClimateIssueInput {
+                CodeClimateFindingInput {
                     check_name: "fallow/prop-drilling",
                     description: &format!("Prop '{}' is forwarded unchanged through {} components. Review composition, colocation or context, or suppress the source prop declaration.", finding.chain.prop, finding.chain.depth),
                     severity: CodeClimateSeverity::Major,
@@ -36,7 +36,7 @@ impl CodeClimateBuilder<'_> {
         }
     }
 
-    pub(super) fn push_component_shape_issues(&mut self) {
+    pub(super) fn push_component_shape_findings(&mut self) {
         let wrappers = self.results.thin_wrappers.iter()
             .filter(|finding| finding.effective_severity == Some(EffectiveSeverity::Error))
             .map(|finding| (finding.finding_id.as_deref(), finding.introduced, "fallow/thin-wrapper", &finding.wrapper.file,
@@ -52,11 +52,11 @@ impl CodeClimateBuilder<'_> {
         {
             let path = cc_path(file, self.root);
             let fingerprint = codeclimate_fingerprint_hash(&[code, &path, component]);
-            self.issues.push(dead_code_issue(
+            self.cc_rows.push(dead_code_finding(
                 finding_id,
                 introduced,
                 &[],
-                CodeClimateIssueInput {
+                CodeClimateFindingInput {
                     check_name: code,
                     description: &description,
                     severity: CodeClimateSeverity::Major,

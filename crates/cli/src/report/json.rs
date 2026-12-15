@@ -858,7 +858,7 @@ mod tests {
         assert_eq!(output["schema_version"], 1);
         assert!(output["version"].is_string());
         assert_eq!(output["elapsed_ms"], 123);
-        assert_eq!(output["total_issues"], 0);
+        assert_eq!(output["total_findings"], 0);
     }
 
     #[test]
@@ -1082,18 +1082,18 @@ mod tests {
         assert_eq!(keys[1], "schema_version");
         assert_eq!(keys[2], "version");
         assert_eq!(keys[3], "elapsed_ms");
-        assert_eq!(keys[4], "total_issues");
+        assert_eq!(keys[4], "total_findings");
     }
 
     #[test]
-    fn json_total_issues_matches_results() {
+    fn json_total_findings_matches_results() {
         let root = PathBuf::from("/project");
         let results = sample_results(&root);
-        let total = results.total_issues();
+        let total = results.total_findings();
         let elapsed = Duration::from_millis(0);
         let output = api_check_json_document(&results, &root, elapsed).expect("should serialize");
 
-        assert_eq!(output["total_issues"], total);
+        assert_eq!(output["total_findings"], total);
     }
 
     #[test]
@@ -1971,12 +1971,12 @@ mod tests {
     }
 
     #[test]
-    fn json_all_issue_types_have_actions() {
+    fn json_all_rules_have_actions() {
         let root = PathBuf::from("/project");
         let results = sample_results(&root);
         let output = api_check_json_document(&results, &root, Duration::ZERO).unwrap();
 
-        let issue_keys = [
+        let finding_keys = [
             "unused_files",
             "unused_exports",
             "unused_types",
@@ -1994,7 +1994,7 @@ mod tests {
             "circular_dependencies",
         ];
 
-        for key in &issue_keys {
+        for key in &finding_keys {
             let arr = output[key].as_array().unwrap();
             if !arr.is_empty() {
                 let actions = arr[0]["actions"].as_array();

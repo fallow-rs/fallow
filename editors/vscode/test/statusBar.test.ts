@@ -117,7 +117,7 @@ describe("Fallow status bar item", () => {
 
   it("renders count and grade with a codicon hover and an accessibility label", () => {
     const item = createStatusBar() as unknown as FakeItem;
-    updateStatusBarFromLsp({ ...buildParamsFromCli(null, null, null), totalIssues: 9 });
+    updateStatusBarFromLsp({ ...buildParamsFromCli(null, null, null), totalFindings: 9 });
     updateStatusBarHealth(health);
     expect(item.text).toBe("$(search) Fallow 9 · C");
     expect(item.tooltip?.supportThemeIcons).toBe(true);

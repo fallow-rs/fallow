@@ -79,9 +79,9 @@ Make the path absolute at the outer public entry point, before the recursion.
 Otherwise the inner run resolves the path against the wrong root. Test with a
 working directory, a `--root`, and a base worktree that all differ.
 
-## Attribution surfaces of a new issue type
+## Attribution surfaces of a new rule
 
-Use when: the diff adds an issue type whose finding has a path.
+Use when: the diff adds a rule whose finding has a path.
 
 The new array must appear in each of these places:
 

@@ -10,7 +10,7 @@
 //!
 //! When no sidecar was found, the dead-code run also lowers the findings that
 //! the type-aware pass can disprove to `warn` (#4606), also under
-//! `--fail-on-issues`. The project asked for the type-aware result, so a
+//! `--fail-on-findings`. The project asked for the type-aware result, so a
 //! finding that the pass could remove does not fail the gate. A sidecar that
 //! started and then failed or timed out keeps the configured severities. The
 //! LSP does not lower these findings.

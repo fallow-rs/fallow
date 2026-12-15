@@ -8,7 +8,7 @@ const DELETE_GITHUB: &str = "\n\n```suggestion\n\n```";
 /// The suggestion for the finding of `rule_id` on the 1-based `line` of a
 /// file `src/dead.ts` with `source`.
 fn suggest(provider: Provider, rule_id: &str, source: &str, line: u32) -> Option<String> {
-    suggestion_block_for_issue_line(provider, rule_id, Path::new("src/dead.ts"), source, line)
+    suggestion_block_for_finding_line(provider, rule_id, Path::new("src/dead.ts"), source, line)
 }
 
 #[test]

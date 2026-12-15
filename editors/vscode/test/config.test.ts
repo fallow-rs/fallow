@@ -43,7 +43,7 @@ import {
   getDuplicationSkipLocalOverride,
   getDuplicationThresholdOverride,
   getDiagnosticSeverity,
-  getIssueTypes,
+  getRules,
   getMutedDiagnosticCategories,
   getResolvedConfigPath,
   getProductionOverride,
@@ -119,41 +119,41 @@ describe("duplication setting overrides", () => {
   });
 });
 
-describe("issue type settings", () => {
+describe("rule settings", () => {
   beforeEach(() => {
     inspected = {};
     configured = {};
     scopedConfigured = {};
   });
 
-  it("normalizes legacy issue type aliases to registry config keys", () => {
+  it("normalizes legacy rule aliases to registry config keys", () => {
     configured = {
-      issueTypes: {
+      rules: {
         "re-export-cycles": false,
         "unused-load-data-key": false,
         "unused-store-member": false,
       },
     };
 
-    const issueTypes = getIssueTypes();
+    const rules = getRules();
 
-    expect(issueTypes["re-export-cycle"]).toBe(false);
-    expect(issueTypes["unused-load-data-keys"]).toBe(false);
-    expect(issueTypes["unused-store-members"]).toBe(false);
+    expect(rules["re-export-cycle"]).toBe(false);
+    expect(rules["unused-load-data-keys"]).toBe(false);
+    expect(rules["unused-store-members"]).toBe(false);
   });
 
-  it("keeps registry defaults for unconfigured issue types", () => {
+  it("keeps registry defaults for unconfigured rules", () => {
     configured = {
-      issueTypes: {
+      rules: {
         "unused-exports": false,
       },
     };
 
-    const issueTypes = getIssueTypes();
+    const rules = getRules();
 
-    expect(issueTypes["unused-exports"]).toBe(false);
-    expect(issueTypes["unused-files"]).toBe(true);
-    expect(issueTypes["empty-catalog-groups"]).toBe(true);
+    expect(rules["unused-exports"]).toBe(false);
+    expect(rules["unused-files"]).toBe(true);
+    expect(rules["empty-catalog-groups"]).toBe(true);
   });
 });
 

@@ -151,7 +151,7 @@ impl OwnershipResolver {
 
 /// Partition analysis results into groups by ownership or directory.
 ///
-/// Each issue is assigned to a group by extracting its primary file path
+/// Each finding is assigned to a group by extracting its primary file path
 /// and resolving the group key via the `OwnershipResolver`.
 /// Returns groups sorted alphabetically by key, with `(unowned)` last.
 pub(crate) fn group_analysis_results(
@@ -266,7 +266,7 @@ mod tests {
     }
 
     #[test]
-    fn sorts_by_issue_count_then_key() {
+    fn sorts_by_finding_count_then_key() {
         let mut results = AnalysisResults::default();
         results.unused_files.push(unused_file("/root/src/a.ts"));
         results.unused_files.push(unused_file("/root/app/a.ts"));

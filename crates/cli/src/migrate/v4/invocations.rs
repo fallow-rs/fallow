@@ -270,6 +270,16 @@ fn selects(tokens: &[Token<'_>]) -> bool {
 
 /// The changes for one Fallow invocation in `tokens` after the launcher.
 fn invocation_changes(line: &str, tokens: &[Token<'_>]) -> Result<Vec<Change>, String> {
+    let mut changes = selection_changes(line, tokens)?;
+    for token in tokens.iter().take_while(|token| token.text != "--") {
+        if token.text == "--fail-on-issues" {
+            changes.push((token.start, token.end, "--fail-on-findings".to_owned()));
+        }
+    }
+    Ok(changes)
+}
+
+fn selection_changes(line: &str, tokens: &[Token<'_>]) -> Result<Vec<Change>, String> {
     // A subcommand name right after `--only` or `--skip` is an analysis.
     let subcommand = tokens.iter().enumerate().position(|(index, token)| {
         SUBCOMMANDS.contains(&token.text)

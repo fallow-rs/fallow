@@ -923,7 +923,7 @@ mod tests {
             &[(0, 1, false)],
         );
 
-        let supps = vec![Suppression::issue(0, 1, Rule::BoundaryViolation)];
+        let supps = vec![Suppression::finding(0, 1, Rule::BoundaryViolation)];
         let mut supp_map = FxHashMap::default();
         supp_map.insert(FileId(0), supps.as_slice());
         let suppressions = SuppressionContext::from_map(supp_map);

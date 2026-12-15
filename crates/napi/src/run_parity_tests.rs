@@ -265,12 +265,12 @@ fn native_dead_code_lists_match_the_host_matrix() {
             (
                 Some(vec![name.to_owned()]),
                 None,
-                fallow_types::issue_filter_set::Selection::Only(set),
+                fallow_types::finding_filter_set::Selection::Only(set),
             ),
             (
                 None,
                 Some(vec![name.to_owned()]),
-                fallow_types::issue_filter_set::Selection::AllExcept(set),
+                fallow_types::finding_filter_set::Selection::AllExcept(set),
             ),
         ] {
             let options = DeadCodeOptions {

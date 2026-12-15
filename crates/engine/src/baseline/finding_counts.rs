@@ -1,9 +1,9 @@
 use std::path::Path;
 
-use super::{BaselineData, filter_new_issues};
+use super::{BaselineData, filter_new_findings};
 
 pub(super) fn baseline_finding_count(results: &crate::results::AnalysisResults) -> usize {
-    results.total_issues()
+    results.total_findings()
         - results.enforced_prop_drilling_count()
         - results.enforced_thin_wrapper_count()
         - results.enforced_duplicate_prop_shape_count()
@@ -27,6 +27,6 @@ pub(super) fn cascade_hidden_matches(
         return 0;
     }
     let hidden = results.cascade.hidden.to_results();
-    let before = hidden.total_issues();
-    before.saturating_sub(filter_new_issues(hidden, baseline, root).total_issues())
+    let before = hidden.total_findings();
+    before.saturating_sub(filter_new_findings(hidden, baseline, root).total_findings())
 }

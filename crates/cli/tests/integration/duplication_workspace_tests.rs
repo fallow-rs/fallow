@@ -284,7 +284,7 @@ fn combined_changed_workspaces_head_drops_all_duplication() {
     ]);
     assert_eq!(
         out.code, 0,
-        "no issues should yield exit 0, stderr={}",
+        "no findings should yield exit 0, stderr={}",
         out.stderr
     );
     let json = parse_analysis(&out);

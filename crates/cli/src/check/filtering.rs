@@ -8,10 +8,10 @@ use crate::error::emit_input_error;
 /// Scope results to the union of the given workspace roots.
 ///
 /// The full cross-workspace graph is still built (so cross-package imports
-/// are resolved), but only issues from files under any `ws_root` are reported.
+/// are resolved), but only findings from files under any `ws_root` are reported.
 ///
-/// An issue passes when `WorkspaceScope::contains` holds its path;
-/// dependency-level issues are scoped to the matching workspaces' own
+/// An finding passes when `WorkspaceScope::contains` holds its path;
+/// dependency-level findings are scoped to the matching workspaces' own
 /// `package.json` files.
 pub fn filter_to_workspaces(
     results: &mut fallow_types::results::AnalysisResults,

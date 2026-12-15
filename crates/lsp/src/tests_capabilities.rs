@@ -78,7 +78,7 @@ fn analysis_complete_params_collapses_boundary_subresults() {
     let params = analysis_complete_params_for_test(&results, &DuplicationReport::default());
 
     assert_eq!(params.boundary_violations, 3);
-    assert_eq!(params.total_issues, 3);
+    assert_eq!(params.total_findings, 3);
 
     results.boundary_call_violations.clear();
     let params = analysis_complete_params_for_test(&results, &DuplicationReport::default());

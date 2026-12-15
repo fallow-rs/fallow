@@ -111,20 +111,20 @@ fn every_shape_reports_its_chain_problem() {
             "{}",
             shape.name()
         );
-        let issue = merged.issues().first();
+        let issue = merged.findings().first();
         let expected = match shape {
             TsconfigExtendsShape::Cycle => {
-                matches!(issue, Some(TsconfigExtendsIssue::Cycle(_)))
+                matches!(issue, Some(TsconfigExtendsFinding::Cycle(_)))
             }
             TsconfigExtendsShape::MissingParent => matches!(
                 issue,
-                Some(TsconfigExtendsIssue::Missing { specifier, .. })
+                Some(TsconfigExtendsFinding::Missing { specifier, .. })
                     if specifier == "./configs/missing.json"
             ),
             TsconfigExtendsShape::MalformedParent => merged.has_malformed_parent(),
             _ => issue.is_none(),
         };
-        assert!(expected, "{}: {:?}", shape.name(), merged.issues());
+        assert!(expected, "{}: {:?}", shape.name(), merged.findings());
     }
 }
 
@@ -264,9 +264,9 @@ fn a_deep_chain_stops_at_the_depth_limit() {
     assert!(merged.compiler_option("jsx").is_none());
     assert!(
         merged
-            .issues()
+            .findings()
             .iter()
-            .any(|issue| matches!(issue, TsconfigExtendsIssue::Limit(_)))
+            .any(|issue| matches!(issue, TsconfigExtendsFinding::Limit(_)))
     );
 }
 
@@ -277,7 +277,7 @@ fn a_missing_leaf_reads_as_none() {
 }
 
 #[test]
-fn a_lattice_of_shared_parents_reports_each_issue_once() {
+fn a_lattice_of_shared_parents_reports_each_finding_once() {
     // Each layer extends both configs of the next layer, so the number of
     // paths to the bottom layer doubles with each layer.
     const LAYERS: usize = 14;
@@ -295,7 +295,7 @@ fn a_lattice_of_shared_parents_reports_each_issue_once() {
         }
     }
     let merged = MergedTsconfig::read(&project.join("c0-0.json")).expect("leaf parses");
-    assert_eq!(merged.issues().len(), 2, "{:?}", merged.issues());
+    assert_eq!(merged.findings().len(), 2, "{:?}", merged.findings());
 }
 
 #[cfg(unix)]

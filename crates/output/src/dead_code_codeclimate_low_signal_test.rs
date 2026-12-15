@@ -1,9 +1,9 @@
-//! CodeClimate issues for low-signal tests.
+//! CodeClimate findings for low-signal tests.
 
 use super::*;
 
-pub(super) fn push_low_signal_test_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+pub(super) fn push_low_signal_test_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     tests: &[fallow_types::output_dead_code::LowSignalTestFinding],
     root: &Path,
     severity: Severity,
@@ -19,11 +19,11 @@ pub(super) fn push_low_signal_test_issues(
             test.category.as_str(),
             &title_key,
         ]);
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             entry.finding_id.as_deref(),
             entry.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/low-signal-test",
                 description: &test.message(),
                 severity: level,

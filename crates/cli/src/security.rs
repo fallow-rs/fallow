@@ -225,7 +225,7 @@ pub fn run_blind_spots(opts: &SecurityOptions<'_>) -> ExitCode {
     }
 }
 
-/// Run `fallow security`. Exits 0 unless `--fail-on-issues` is set and
+/// Run `fallow security`. Exits 0 unless `--fail-on-findings` is set and
 /// findings exist, or a finding's security rule resolves to `error` for its
 /// path (top-level `rules` or a matching `overrides` entry). The rules default
 /// to `off` and the command raises them to `warn`, so the common case is
@@ -786,21 +786,21 @@ fn security_exit_code(
     crate::exit_codes::run_exit_code([code])
 }
 
-/// Whether the advisory fails the run: `--fail-on-issues` with at least one
+/// Whether the advisory fails the run: `--fail-on-findings` with at least one
 /// finding, or a finding whose rule resolves to `error` for its own path.
 fn security_advisory_failed(
     opts: &SecurityOptions<'_>,
     output: &SecurityOutput,
     advisory: SecurityAdvisoryRules,
 ) -> bool {
-    (opts.flags.contains(SecurityFlags::FAIL_ON_ISSUES) && !output.security_findings.is_empty())
+    (opts.flags.contains(SecurityFlags::FAIL_ON_FINDINGS) && !output.security_findings.is_empty())
         || advisory.has_error_finding
 }
 
-/// Whether the advisory can fail the run: `--fail-on-issues`, or an `error`
+/// Whether the advisory can fail the run: `--fail-on-findings`, or an `error`
 /// severity on a security rule at the top level or in an override.
 fn security_advisory_enforced(opts: &SecurityOptions<'_>, advisory: SecurityAdvisoryRules) -> bool {
-    opts.flags.contains(SecurityFlags::FAIL_ON_ISSUES) || advisory.can_error
+    opts.flags.contains(SecurityFlags::FAIL_ON_FINDINGS) || advisory.can_error
 }
 
 struct PreparedSecurityFindings {
@@ -3558,7 +3558,7 @@ mod tests {
     pub(super) fn run_opts(
         root: &Path,
         output: OutputFormat,
-        fail_on_issues: bool,
+        fail_on_findings: bool,
     ) -> SecurityOptions<'_> {
         SecurityOptions {
             root,
@@ -3568,7 +3568,7 @@ mod tests {
             flags: fallow_types::flag_set!(SecurityFlags {
                 NO_CACHE: true,
                 QUIET: true,
-                FAIL_ON_ISSUES: fail_on_issues,
+                FAIL_ON_FINDINGS: fail_on_findings,
             }),
             threads: 1,
             sarif_file: None,
@@ -3684,8 +3684,8 @@ mod tests {
     }
 
     #[test]
-    fn run_with_fail_on_issues_exits_one_when_candidates_found() {
-        // The fixture has real leak candidates, so --fail-on-issues raises exit 1.
+    fn run_with_fail_on_findings_exits_one_when_candidates_found() {
+        // The fixture has real leak candidates, so --fail-on-findings raises exit 1.
         let root = leak_fixture_root();
         let code = run(&run_opts(&root, OutputFormat::Human, true));
         assert_eq!(code, crate::exit_codes::exit_gate_failed());

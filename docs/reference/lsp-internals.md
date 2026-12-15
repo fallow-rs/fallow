@@ -17,7 +17,7 @@ lifecycle behavior.
   metadata projection.
 - `crates/lsp/src/server_capabilities.rs` is the source of truth for advertised
   capabilities.
-- `crates/types/src/issue_meta.rs` owns the shared issue catalogue.
+- `crates/types/src/finding_meta.rs` owns the shared issue catalogue.
 
 ## Invariants
 
@@ -57,7 +57,7 @@ lifecycle behavior.
   project-relative evidence where appropriate.
 - `initializationOptions.mutedCategories` accepts exact diagnostic codes from
   the shared issue catalogue. Known string codes are unioned with diagnostics
-  disabled through `issueTypes: false`; unknown and non-string entries are
+  disabled through `rules: false`; unknown and non-string entries are
   ignored so older servers remain permissive with newer clients.
 - Initialization options are read once during `initialize`. Clients must
   restart the language server after changing `mutedCategories` or
@@ -313,7 +313,7 @@ users to a separately installed `fallow` CLI for the complete project reports.
 When documenting CLI invocation from an editor, preserve the process contract:
 run from the project root, treat exit `1` as a successful analysis with
 findings, and treat exit `2` as a configuration, input, or execution error.
-`fallow security` is advisory unless `--fail-on-issues`, an error-severity
+`fallow security` is advisory unless `--fail-on-findings`, an error-severity
 security rule, or an explicit security gate changes its exit behavior.
 
 ## Verification

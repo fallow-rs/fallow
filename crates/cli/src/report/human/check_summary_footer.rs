@@ -292,7 +292,7 @@ fn push_summary_framework_correctness_parts(parts: &mut Vec<String>, results: &A
     );
 }
 
-/// Appends the component health parts that count toward `total_issues`.
+/// Appends the component health parts that count toward `total_findings`.
 /// Advisory entries stay out: the `--group-by` header names them as signals.
 fn push_summary_component_health_parts(parts: &mut Vec<String>, results: &AnalysisResults) {
     push_summary_part(
@@ -312,7 +312,7 @@ fn push_summary_component_health_parts(parts: &mut Vec<String>, results: &Analys
     );
 }
 
-/// Build a one-line summary footer showing counts per issue type.
+/// Build a one-line summary footer showing counts per rule.
 pub(super) fn build_summary_footer(results: &AnalysisResults) -> String {
     let mut parts = Vec::new();
     push_summary_core_parts(&mut parts, results);

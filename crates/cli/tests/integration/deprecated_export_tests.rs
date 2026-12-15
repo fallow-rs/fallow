@@ -250,7 +250,7 @@ fn default_warns_and_filter_reports_only_deprecated_exports() {
         1
     );
     assert_eq!(json["unused_exports"].as_array().unwrap().len(), 0);
-    assert_eq!(json["total_issues"], 1);
+    assert_eq!(json["total_findings"], 1);
 }
 
 #[test]

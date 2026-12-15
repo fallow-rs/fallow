@@ -83,8 +83,8 @@ such as `agents/openai.yaml` stay in the released tree.
 `scripts/generate-agent-docs.mjs` regenerates the tables in the published
 fallow skill tree from the `fallow schema` capability manifest. Identity columns
 regenerate on every run. Curated columns (command `Purpose` and `Key Flags`,
-the `Description` on issue types, MCP tools and MCP resources, and the
-dead-code filter `Issue Type`) are hand-owned: an existing cell is preserved
+the `Description` on rules, MCP tools and MCP resources, and the
+dead-code filter `Rule`) are hand-owned: an existing cell is preserved
 verbatim and only a new row is seeded from the manifest.
 
 The `Description` of a CLI flag is not curated. The generator writes it from

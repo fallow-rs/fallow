@@ -1524,10 +1524,10 @@ fn stable_inspect_file_evidence_bundle_json(c: &mut Criterion) {
 fn stable_dead_code_many_exports_json(c: &mut Criterion) {
     let input = create_fix_project();
 
-    let (status, issue_count, rendered_bytes) =
+    let (status, finding_count, rendered_bytes) =
         benchmark_dead_code_json(&input.root, bench_threads());
     assert_eq!(status, std::process::ExitCode::SUCCESS);
-    assert_eq!(issue_count, DEAD_CODE_FINDING_COUNT);
+    assert_eq!(finding_count, DEAD_CODE_FINDING_COUNT);
     assert!(rendered_bytes > 0);
 
     c.bench_function("stable_dead_code_many_exports_json", |bencher| {
@@ -1544,10 +1544,10 @@ fn stable_dead_code_many_exports_json(c: &mut Criterion) {
 fn stable_dead_code_bun_lock_many_packages_json(c: &mut Criterion) {
     let input = create_bun_lock_override_project();
 
-    let (status, issue_count, rendered_bytes) =
+    let (status, finding_count, rendered_bytes) =
         benchmark_dead_code_json(&input.root, bench_threads());
     assert_eq!(status, std::process::ExitCode::SUCCESS);
-    assert_eq!(issue_count, BUN_UNUSED_OVERRIDE_COUNT);
+    assert_eq!(finding_count, BUN_UNUSED_OVERRIDE_COUNT);
     assert!(rendered_bytes > 0);
 
     c.bench_function("stable_dead_code_bun_lock_many_packages_json", |bencher| {

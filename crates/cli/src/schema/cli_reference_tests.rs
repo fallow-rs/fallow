@@ -317,11 +317,11 @@ fn command_exit_codes_name_existing_commands() {
 }
 
 #[test]
-fn every_issue_type_carries_its_explanation() {
+fn every_rule_carries_its_explanation() {
     let doc = reference();
-    let rows = doc["issue_types"].as_array().unwrap();
-    let Value::Array(registry) = super::super::issue_types_schema() else {
-        panic!("issue types schema is not an array");
+    let rows = doc["rules"].as_array().unwrap();
+    let Value::Array(registry) = super::super::rules_schema() else {
+        panic!("rules schema is not an array");
     };
     assert_eq!(rows.len(), registry.len());
     for row in rows {
@@ -524,9 +524,9 @@ fn environment_variables_carry_a_group_and_the_code_default() {
 }
 
 #[test]
-fn every_issue_type_has_a_sentence_case_display_label() {
+fn every_rule_has_a_sentence_case_display_label() {
     let doc = reference();
-    for row in doc["issue_types"].as_array().unwrap() {
+    for row in doc["rules"].as_array().unwrap() {
         let label = row["display_label"]
             .as_str()
             .unwrap_or_else(|| panic!("{} has no display_label", row["id"]));
@@ -542,14 +542,14 @@ fn every_issue_type_has_a_sentence_case_display_label() {
                 && chars.clone().count() > 0
                 && chars.all(|c| !c.is_alphabetic() || c.is_lowercase());
             assert!(
-                !title_case || super::super::issue_labels::PROPER_NAMES.contains(&word),
+                !title_case || super::super::finding_labels::PROPER_NAMES.contains(&word),
                 "`{label}` of {} is not sentence case",
                 row["id"]
             );
         }
     }
     let label_of = |id: &str| {
-        doc["issue_types"]
+        doc["rules"]
             .as_array()
             .unwrap()
             .iter()
@@ -570,7 +570,7 @@ fn every_issue_type_has_a_sentence_case_display_label() {
 #[test]
 fn complexity_rows_name_their_rules_key() {
     let doc = reference();
-    let rows = doc["issue_types"].as_array().unwrap();
+    let rows = doc["rules"].as_array().unwrap();
     for (id, key) in [
         ("high-cyclomatic-complexity", "complexity-cyclomatic"),
         ("high-cognitive-complexity", "complexity-cognitive"),
@@ -842,11 +842,11 @@ fn group_by_help_names_every_mode() {
 
 /// Each architecture rule names its current command and flag.
 #[test]
-fn architecture_issue_types_name_the_architecture_command() {
+fn architecture_rules_name_the_architecture_command() {
     let doc = reference();
-    let rows: FxHashMap<&str, &Value> = doc["issue_types"]
+    let rows: FxHashMap<&str, &Value> = doc["rules"]
         .as_array()
-        .expect("issue_types is an array")
+        .expect("rules is an array")
         .iter()
         .map(|row| (row["id"].as_str().expect("id"), row))
         .collect();

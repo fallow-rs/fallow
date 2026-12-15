@@ -26,12 +26,12 @@ pub(super) fn gate_excluded_inherited(result: &AuditResult) -> usize {
         .saturating_sub(gated_worsened)
 }
 
-/// `issues` for the pass status line, or `introduced issues` when the gate
+/// `findings` for the pass status line, or `introduced findings` when the gate
 /// left out inherited findings that the output lists above the line.
-pub(super) fn pass_issue_noun(result: &AuditResult) -> &'static str {
+pub(super) fn pass_finding_noun(result: &AuditResult) -> &'static str {
     if gate_excluded_inherited(result) > 0 {
-        "introduced issues"
+        "introduced findings"
     } else {
-        "issues"
+        "findings"
     }
 }

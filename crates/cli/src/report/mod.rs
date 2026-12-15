@@ -228,7 +228,9 @@ impl ArchitectureLayout {
 }
 
 /// Number of findings in the architecture section of the shared analysis.
-pub(crate) fn architecture_issue_count(results: &fallow_types::results::AnalysisResults) -> usize {
+pub(crate) fn architecture_finding_count(
+    results: &fallow_types::results::AnalysisResults,
+) -> usize {
     results.circular_dependencies.len()
         + results.re_export_cycles.len()
         + results.package_cycles.len()
@@ -676,7 +678,7 @@ fn print_results_ci_comment(
     // Analysis-root-relative on purpose: the review renderer applies the
     // presentation prefix after its diff lookups, and rebasing here would
     // prefix twice and key the filter in the wrong namespace.
-    let issues = fallow_output::build_dead_code_codeclimate(results, ctx.root, ctx.rules);
+    let findings = fallow_output::build_dead_code_codeclimate(results, ctx.root, ctx.rules);
     let incomplete = ci::required_type_aware_incomplete(ctx.type_aware);
     let conclusion = incomplete.then_some(fallow_output::PrDecisionConclusion::Failure);
     let advisory =
@@ -692,7 +694,7 @@ fn print_results_ci_comment(
     );
     print_ci_comment_format_with_status(
         ctx.architecture_layout.command(),
-        &issues,
+        &findings,
         output,
         conclusion,
         ci::pr_comment::PrCommentStatus {
@@ -902,7 +904,7 @@ fn print_duplication_ci_comment(
     ctx: &ReportContext<'_>,
     grouping_dropped: Option<&str>,
 ) -> ExitCode {
-    let issues = fallow_output::duplication_output::build_duplication_codeclimate::<
+    let findings = fallow_output::duplication_output::build_duplication_codeclimate::<
         EngineCloneMetadata,
     >(report, root);
     let advisory =
@@ -917,7 +919,7 @@ fn print_duplication_ci_comment(
     );
     print_ci_comment_format_with_status(
         "duplication",
-        &issues,
+        &findings,
         output,
         None,
         ci::pr_comment::PrCommentStatus {
@@ -1012,9 +1014,9 @@ fn print_grouped_duplication_report(
     }
 }
 
-/// Dispatch a PR-comment / review CI format from precomputed CodeClimate issues.
+/// Dispatch a PR-comment / review CI format from precomputed CodeClimate findings.
 ///
-/// The issues stay typed, so the legacy fingerprint that review comments carry
+/// The findings stay typed, so the legacy fingerprint that review comments carry
 /// for one release reaches the renderer. A round trip through the CodeClimate
 /// wire shape would drop it.
 ///
@@ -1022,7 +1024,7 @@ fn print_grouped_duplication_report(
 /// for every other output format, so callers keep their exhaustive match arms.
 fn print_ci_comment_format_with_status(
     analysis: &str,
-    issues: &[fallow_output::CodeClimateIssue],
+    findings: &[fallow_output::CodeClimateFinding],
     output: OutputFormat,
     conclusion: Option<fallow_output::PrDecisionConclusion>,
     status: ci::pr_comment::PrCommentStatus<'_>,
@@ -1040,24 +1042,24 @@ fn print_ci_comment_format_with_status(
         output,
         OutputFormat::PrCommentGithub | OutputFormat::PrCommentGitlab
     ) {
-        ci::pr_comment::print_pr_comment_from_codeclimate_issues(
-            analysis, provider, issues, conclusion, status,
+        ci::pr_comment::print_pr_comment_from_codeclimate_findings(
+            analysis, provider, findings, conclusion, status,
         )
     } else {
         conclusion.map_or_else(
             || {
-                ci::review::print_review_envelope_from_codeclimate_issues(
+                ci::review::print_review_envelope_from_codeclimate_findings(
                     analysis,
                     provider,
-                    issues,
+                    findings,
                     status.into(),
                 )
             },
             |conclusion| {
-                ci::review::print_review_envelope_from_codeclimate_issues_with_conclusion(
+                ci::review::print_review_envelope_from_codeclimate_findings_with_conclusion(
                     analysis,
                     provider,
-                    issues,
+                    findings,
                     conclusion,
                     status.into(),
                 )
@@ -1293,7 +1295,7 @@ fn print_health_ci_comment(
     ctx: &ReportContext<'_>,
     grouping_dropped: Option<&str>,
 ) -> ExitCode {
-    let issues = fallow_output::build_health_codeclimate(report, root);
+    let findings = fallow_output::build_health_codeclimate(report, root);
     // Health's own summary is the carrier on the envelope, and the report in
     // hand is the same object, so read it from there rather than from the
     // context: a grouped render rebuilds the report but not the context.
@@ -1310,7 +1312,7 @@ fn print_health_ci_comment(
     );
     print_ci_comment_format_with_status(
         "health",
-        &issues,
+        &findings,
         output,
         None,
         ci::pr_comment::PrCommentStatus {

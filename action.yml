@@ -42,13 +42,10 @@ inputs:
     description: 'Combined mode only: run duplication analysis in production mode. `true` passes `--production-duplication`. `false` keeps the config value `production.duplication`, which is off by default.'
     required: false
     default: 'false'
-  fail-on-issues:
-    description: 'Exit with code 1 if fallow reports findings that fail the run. This gates on the finding count only. For dead-code, check, architecture and the dead-code and architecture sections of the combined run, only findings whose rule is error count, the same as the CLI exit code. A finding whose rule is warn stays in the `issues` output and in a warning, and does not fail the job. Every other gate fails the job independently of it, through the input that owns it: fail-on-regression, threshold, min-severity, min-score, security-gate, fail-on-stale-baseline, type-aware-require and fail-on-empty-analysis. Audit is the exception: command: audit gates on its verdict through this input, so audit with fail-on-issues: false stays a reporting configuration.'
+  fail-on-findings:
+    description: 'Exit with code 1 if fallow reports findings that fail the run. This gates on the finding count only. For dead-code, check, architecture and the dead-code and architecture sections of the combined run, only findings whose rule is error count, the same as the CLI exit code. A finding whose rule is warn stays in the `findings` output and in a warning, and does not fail the job. Every other gate fails the job independently of it, through the input that owns it: fail-on-regression, threshold, min-severity, min-score, security-gate, fail-on-stale-baseline, type-aware-require and fail-on-empty-analysis. Audit is the exception: command: audit gates on its verdict through this input, so audit with fail-on-findings: false stays a reporting configuration.'
     required: false
     default: 'true'
-  fail-on-findings:
-    description: 'Version 4 name of fail-on-issues. When set, it replaces fail-on-issues.'
-    required: false
   changed-since:
     description: 'Sets the git ref that is the base of the changed-code check. Fallow reports the findings in the files that changed since this ref. Some findings stay outside the changed files: project-level dependency findings and clone groups with one changed instance. With the default new-only gate, audit also keeps an unused file or export that the change made unused. A shallow checkout works: the action fetches the base commit when it needs it.'
     required: false
@@ -63,7 +60,7 @@ inputs:
     description: 'Save the current findings as a baseline file. The dead-code, architecture, duplication and health commands and the combined run use this input. On the combined run it saves the dead-code baseline only: save the others with `fallow health --save-baseline health-baseline.json` and `fallow duplication --save-baseline duplication-baseline.json`. The fix, audit and security commands reject it with exit 2.'
     required: false
   fail-on-stale-baseline:
-    description: 'Fail the job when an input or config baseline has stale entries. The combined run checks dead code, health and duplication. A changed-file run checks the whole project again before it decides. If this input is true and the comparison cannot run, the job exits 2 after it publishes the report. Independent of `fail-on-issues`.'
+    description: 'Fail the job when an input or config baseline has stale entries. The combined run checks dead code, health and duplication. A changed-file run checks the whole project again before it decides. If this input is true and the comparison cannot run, the job exits 2 after it publishes the report. Independent of `fail-on-findings`.'
     required: false
     default: 'false'
   version:
@@ -246,10 +243,10 @@ inputs:
     required: false
     default: 'false'
   min-severity:
-    description: 'health command only: fail when a complexity finding reaches this severity (moderate, high, critical). The fail-on-issues count gate is separate and still counts every finding; set fail-on-issues: false to gate on severity alone.'
+    description: 'health command only: fail when a complexity finding reaches this severity (moderate, high, critical). The fail-on-findings count gate is separate and still counts every finding; set fail-on-findings: false to gate on severity alone.'
     required: false
   min-score:
-    description: 'health command only: fail when the health score drops below this threshold (0-100). Implies --score, so the action also passes --complexity unless a health section input is set, keeping findings, annotations and SARIF populated; target_thresholds and hotspot_summary are not restored. When this is set the CLI turns its own findings rule off and the fail-on-issues count gate stands down with it, so the score alone decides the run.'
+    description: 'health command only: fail when the health score drops below this threshold (0-100). Implies --score, so the action also passes --complexity unless a health section input is set, keeping findings, annotations and SARIF populated; target_thresholds and hotspot_summary are not restored. When this is set the CLI turns its own findings rule off and the fail-on-findings count gate stands down with it, so the score alone decides the run.'
     required: false
   fail-on-empty-analysis:
     description: 'Fail the job when the run analyzed no source file at all, so every count it reports is zero because nothing was measured. Warns and passes by default, because a repository whose scope legitimately holds no source should keep passing.'
@@ -262,14 +259,11 @@ inputs:
     description: 'Compare current metrics against the most recent saved snapshot and show per-metric deltas. Requires a previous snapshot from save-snapshot. Works with health and bare command.'
     required: false
   # Check-specific inputs
-  issue-types:
-    description: 'Comma-separated issue types to report (dead-code and architecture commands). Valid for dead-code: unused-files, unused-exports, unused-types, unused-deps, misplaced-deps, unused-enum-members, unused-class-members, unresolved-imports, unlisted-deps, duplicate-exports. Valid for architecture: cycles, boundaries, policy.'
-    required: false
   only-rules:
-    description: 'Report only these rules for dead-code or architecture. Use comma-separated report codes or groups. Dead-code groups are unused-deps, misplaced-deps and suppressions. Architecture groups are cycles and boundaries. Cannot be combined with issue-types or skip-rules.'
+    description: 'Report only these rules for dead-code or architecture. Use comma-separated report codes or groups. Dead-code groups are unused-deps, misplaced-deps and suppressions. Architecture groups are cycles and boundaries. Cannot be combined with skip-rules.'
     required: false
   skip-rules:
-    description: 'Report every rule of the command except these (dead-code and architecture commands, comma-separated). Takes the same names as only-rules. Cannot be combined with issue-types or only-rules.'
+    description: 'Report every rule of the command except these (dead-code and architecture commands, comma-separated). Takes the same names as only-rules. Cannot be combined with only-rules.'
     required: false
   include-entry-exports:
     description: 'Report unused exports in entry files instead of auto-marking them as used. Catches framework export typos. Applied to dead-code analysis (not applied to architecture); also configurable persistently via includeEntryExports in your fallow config.'
@@ -377,9 +371,9 @@ outputs:
   sarif:
     description: 'Path to SARIF results file'
     value: ${{ steps.analyze.outputs.sarif }}
-  issues:
+  findings:
     description: 'Number of findings (dead-code and architecture), clone groups (duplication), security candidates (security), findings that the audit gate counts (audit), or fixes proposed/applied (fix). Audit count is gate-aware: with `gate: new-only` (default) it sums attribution.*_introduced, plus attribution.complexity_worsened when `worsened: error`; with `gate: all` it sums summary.* totals. Security count is gate-aware when `security-gate` is set. For audit, prefer `outputs.verdict` for severity-aware gating.'
-    value: ${{ steps.analyze.outputs.issues }}
+    value: ${{ steps.analyze.outputs.findings }}
   verdict:
     description: 'Audit verdict (pass/warn/fail). Empty when command is not audit. The threshold step gates on this for audit so warn-tier findings do not fail CI.'
     value: ${{ steps.analyze.outputs.verdict }}
@@ -465,13 +459,23 @@ outputs:
 runs:
   using: 'composite'
   steps:
-    - name: Check removed duplication inputs
+    - name: Check removed inputs
       shell: bash
       env:
+        OLD_GATE: ${{ inputs.fail-on-issues }}
+        OLD_RULES: ${{ inputs.issue-types }}
         OLD_MODE: ${{ inputs.dupes-mode }}
         OLD_BASELINE: ${{ inputs.dupes-baseline }}
         OLD_PRODUCTION: ${{ inputs.production-dupes }}
       run: |
+        if [[ -n "$OLD_GATE" ]]; then
+          echo "::error::fail-on-issues was removed. Use fail-on-findings."
+          exit 2
+        fi
+        if [[ -n "$OLD_RULES" ]]; then
+          echo "::error::issue-types was removed. Use only-rules."
+          exit 2
+        fi
         if [[ -n "$OLD_MODE$OLD_BASELINE$OLD_PRODUCTION" ]]; then
           echo "::error::Use duplication-mode, duplication-baseline and production-duplication instead of dupes-mode, dupes-baseline and production-dupes."
           exit 2
@@ -688,11 +692,9 @@ runs:
         INPUT_MIN_SEVERITY: ${{ inputs.min-severity }}
         INPUT_MIN_SCORE: ${{ inputs.min-score }}
         INPUT_FAIL_ON_EMPTY_ANALYSIS: ${{ inputs.fail-on-empty-analysis }}
-        INPUT_FAIL_ON_ISSUES: ${{ inputs.fail-on-issues }}
         INPUT_FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
         INPUT_SAVE_SNAPSHOT: ${{ inputs.save-snapshot }}
         INPUT_TREND: ${{ inputs.trend }}
-        INPUT_ISSUE_TYPES: ${{ inputs.issue-types }}
         INPUT_ONLY_RULES: ${{ inputs.only-rules }}
         INPUT_SKIP_RULES: ${{ inputs.skip-rules }}
         INPUT_INCLUDE_ENTRY_EXPORTS: ${{ inputs.include-entry-exports }}
@@ -756,7 +758,7 @@ runs:
         github.event_name == 'pull_request' &&
         inputs.command != 'security' &&
         always() &&
-        steps.analyze.outputs.issues != ''
+        steps.analyze.outputs.findings != ''
       shell: bash
       env:
         GH_TOKEN: ${{ steps.fallow-token.outputs.token || inputs.github-token }}
@@ -787,7 +789,7 @@ runs:
         inputs.check-run != 'false' &&
         inputs.command != 'fix' &&
         inputs.command != 'security' &&
-        steps.analyze.outputs.issues != '' &&
+        steps.analyze.outputs.findings != '' &&
         steps.analyze.outputs.results != '' &&
         (github.event_name == 'pull_request' ||
           github.event_name == 'merge_group' ||
@@ -820,7 +822,7 @@ runs:
         FALLOW_PRE_RENDERED_DECISION: ${{ steps.comment.outputs.decision_file }}
         # The inline annotations step marks each finding on the diff when it
         # runs, so the check run leaves out its own copy under the same rule.
-        FALLOW_WORKFLOW_ANNOTATIONS: ${{ inputs.annotations == 'true' && inputs.review-comments != 'true' && inputs.command != 'fix' && inputs.command != 'security' && steps.analyze.outputs.issues != '' && (steps.analyze.outputs.issues != '0' || steps.mutation.outputs.report_rendered == 'true') }}
+        FALLOW_WORKFLOW_ANNOTATIONS: ${{ inputs.annotations == 'true' && inputs.review-comments != 'true' && inputs.command != 'fix' && inputs.command != 'security' && steps.analyze.outputs.findings != '' && (steps.analyze.outputs.findings != '0' || steps.mutation.outputs.report_rendered == 'true') }}
         # FALLOW_DIFF_FILE and the FALLOW_MUTATION_* result paths come from
         # the scope and mutation steps through $GITHUB_ENV. Declaring them
         # here would override that value.
@@ -835,8 +837,8 @@ runs:
         inputs.review-comments != 'true' &&
         inputs.command != 'fix' &&
         inputs.command != 'security' &&
-        steps.analyze.outputs.issues != '' &&
-        (steps.analyze.outputs.issues != '0' || steps.mutation.outputs.report_rendered == 'true')
+        steps.analyze.outputs.findings != '' &&
+        (steps.analyze.outputs.findings != '0' || steps.mutation.outputs.report_rendered == 'true')
       shell: bash
       env:
         FALLOW_COMMAND: ${{ steps.analyze.outputs.command }}
@@ -851,7 +853,7 @@ runs:
       run: bash "${GITHUB_ACTION_PATH}/action/scripts/annotate.sh"
 
     - name: Job summary
-      if: always() && steps.analyze.outputs.issues != ''
+      if: always() && steps.analyze.outputs.findings != ''
       shell: bash
       env:
         FALLOW_COMMAND: ${{ steps.analyze.outputs.command }}
@@ -886,7 +888,7 @@ runs:
         inputs.command != 'fix' &&
         inputs.command != 'security' &&
         always() &&
-        steps.analyze.outputs.issues != ''
+        steps.analyze.outputs.findings != ''
       shell: bash
       env:
         GH_TOKEN: ${{ steps.fallow-token.outputs.token || inputs.github-token }}

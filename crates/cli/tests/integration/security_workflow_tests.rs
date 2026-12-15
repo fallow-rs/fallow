@@ -476,14 +476,14 @@ fn security_survivors_rejects_hidden_parent_flags() {
         &candidates,
         "--verdicts",
         &verdicts,
-        "--fail-on-issues",
+        "--fail-on-findings",
     ]);
 
     assert_eq!(output.code, 2);
     assert!(
         output
             .stderr
-            .contains("--fail-on-issues is not valid with `fallow security survivors`.")
+            .contains("--fail-on-findings is not valid with `fallow security survivors`.")
     );
 }
 
@@ -494,7 +494,7 @@ fn security_survivors_rejects_unsupported_parent_flags() {
     let sarif = dir.path().join("out.sarif").to_string_lossy().to_string();
     let cases: Vec<(Vec<&str>, &str)> = vec![
         (vec!["--ci"], "--ci"),
-        (vec!["--fail-on-issues"], "--fail-on-issues"),
+        (vec!["--fail-on-findings"], "--fail-on-findings"),
         (vec!["--sarif-file", &sarif], "--sarif-file"),
         (vec!["--summary"], "--summary"),
         (vec!["--explain"], "--explain"),
@@ -593,7 +593,7 @@ fn security_survivors_parse_errors_honor_json_format() {
 fn security_blind_spots_rejects_unsupported_parent_flags() {
     let cases: Vec<(Vec<&str>, &str)> = vec![
         (vec!["--ci"], "--ci"),
-        (vec!["--fail-on-issues"], "--fail-on-issues"),
+        (vec!["--fail-on-findings"], "--fail-on-findings"),
         (
             vec!["--sarif-file", "/tmp/fallow-blind-spots.sarif"],
             "--sarif-file",
@@ -864,7 +864,7 @@ fn security_sink_include_keeps_the_client_boundary_gate() {
         let output = run_fallow_in_root(
             "security",
             project.path(),
-            &["--format", "json", "--quiet", "--fail-on-issues"],
+            &["--format", "json", "--quiet", "--fail-on-findings"],
         );
         assert_eq!(output.code, 1, "{}", output.stdout);
         parse_json(&output)["findings"]

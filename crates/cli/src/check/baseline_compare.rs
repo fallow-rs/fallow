@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// Load a baseline file, filter out matched issues, and return this run's view
+/// Load a baseline file, filter out matched findings, and return this run's view
 /// of the loaded baseline.
 ///
 /// `fallow_engine::baseline::apply_dead_code_baseline` reads the file and
@@ -115,8 +115,8 @@ mod tests {
     use super::*;
     use fallow_types::sourced::{Origin, Scope, Source, Sourced};
 
-    fn filters(flags: &[&str]) -> IssueFilters {
-        let mut filters = IssueFilters::default();
+    fn filters(flags: &[&str]) -> FindingFilters {
+        let mut filters = FindingFilters::default();
         for flag in flags {
             assert!(filters.enable_cli_filter_flag(flag), "{flag}");
         }
@@ -153,7 +153,7 @@ mod tests {
         production: &Sourced<bool>,
         type_aware: bool,
         surface: CheckSurface,
-        filters: &IssueFilters,
+        filters: &FindingFilters,
     ) -> String {
         let identity = fallow_types::semantic::SemanticAnalysisIdentity {
             mode: if type_aware {
@@ -249,11 +249,12 @@ mod tests {
     /// the selectors that the user passed, not those filters.
     #[test]
     fn the_architecture_hint_names_the_selectors() {
-        let request =
-            fallow_types::issue_filter_set::Selection::from_architecture_flags(true, false, false);
-        let mut filters = IssueFilters {
+        let request = fallow_types::finding_filter_set::Selection::from_architecture_flags(
+            true, false, false,
+        );
+        let mut filters = FindingFilters {
             selection: request,
-            ..IssueFilters::default()
+            ..FindingFilters::default()
         };
         filters.enable(fallow_types::rules::Selector::SharedState);
         assert_eq!(

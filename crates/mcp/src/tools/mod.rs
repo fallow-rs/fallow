@@ -127,7 +127,7 @@ use std::io;
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
-pub use fallow_types::issue_meta::MCP_ISSUE_TYPE_FLAGS as ISSUE_TYPE_FLAGS;
+pub use fallow_types::finding_meta::MCP_RULE_FLAGS as RULE_FLAGS;
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -1193,7 +1193,7 @@ fn over_limit_help(context: &str, has_narrow: bool) -> String {
     let narrow = if has_narrow {
         "Call again with the parameters in `narrow` to request less output."
     } else {
-        "Narrow the requested analysis (filters, a workspace scope, a smaller issue-type set)."
+        "Narrow the requested analysis (filters, a workspace scope, a smaller rule set)."
     };
     let cap = if context == "subprocess" {
         "max_output_bytes only LOWERS the server cap, so raising it for this call cannot help."

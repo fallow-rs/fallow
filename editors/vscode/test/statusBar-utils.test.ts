@@ -14,12 +14,12 @@ import {
 import type { AnalysisCompleteParams } from "../src/statusBar-utils.js";
 import type { FallowCheckResult, FallowDuplicationResult } from "../src/types.js";
 import { emptyCheck } from "./checkFixtures.js";
-import { ISSUE_TYPE_DEFAULTS } from "../src/generated/issue-types.js";
+import { RULE_DEFAULTS } from "../src/generated/rules.js";
 
 const baseParams = (
   overrides: Partial<AnalysisCompleteParams> = {}
 ): AnalysisCompleteParams => Object.assign({
-  totalIssues: 0,
+  totalFindings: 0,
   unusedFiles: 0,
   unusedExports: 0,
   unusedTypes: 0,
@@ -61,10 +61,10 @@ const summary = (params: AnalysisCompleteParams, changedSinceRef?: string): stri
   buildAnalysisSummaryLines(params, changedSinceRef).join("\n\n");
 
 describe("buildAnalysisSummaryLines", () => {
-  it("includes only present issue categories", () => {
+  it("includes only present finding categories", () => {
     const markdown = summary(
       baseParams({
-        totalIssues: 4,
+        totalFindings: 4,
         unusedFiles: 1,
         unresolvedImports: 2,
         cloneGroups: 1,
@@ -77,10 +77,10 @@ describe("buildAnalysisSummaryLines", () => {
     expect(markdown).not.toContain("unused exports");
   });
 
-  it("shows a success message when no issues exist", () => {
+  it("shows a success message when no findings exist", () => {
     const markdown = summary(baseParams());
 
-    expect(markdown).toContain("$(check) No issues found");
+    expect(markdown).toContain("$(check) No findings found");
   });
 
   it("surfaces the changedSince ref when scoped", () => {
@@ -180,8 +180,8 @@ describe("renderStatusBarText", () => {
     expect(renderStatusBarText("$(search) Fallow", null)).toBe(
       "$(search) Fallow"
     );
-    expect(renderStatusBarText("$(search) Fallow: 5 issues", null)).toBe(
-      "$(search) Fallow: 5 issues"
+    expect(renderStatusBarText("$(search) Fallow: 5 findings", null)).toBe(
+      "$(search) Fallow: 5 findings"
     );
   });
 
@@ -196,18 +196,18 @@ describe("renderStatusBarText", () => {
     expect(renderStatusBarText("$(error) Fallow: Error", ref)).toBe(
       "$(error) Fallow: Error (since fallow-baseline)"
     );
-    expect(renderStatusBarText("$(search) Fallow: 3 issues", ref)).toBe(
-      "$(search) Fallow: 3 issues (since fallow-baseline)"
+    expect(renderStatusBarText("$(search) Fallow: 3 findings", ref)).toBe(
+      "$(search) Fallow: 3 findings (since fallow-baseline)"
     );
   });
 
   it("preserves the applied suffix from the completion notification", () => {
     expect(
-      renderStatusBarText("$(search) Fallow: 3 issues", "configured-ref", {
+      renderStatusBarText("$(search) Fallow: 3 findings", "configured-ref", {
         requestedRef: "origin/main",
         state: "applied",
       }),
-    ).toBe("$(search) Fallow: 3 issues (since origin/main)");
+    ).toBe("$(search) Fallow: 3 findings (since origin/main)");
   });
 
   it("shows reported package baselines until a reported global scope overrides them", () => {
@@ -228,12 +228,12 @@ describe("renderStatusBarText", () => {
 
   it("marks dropped scope without claiming the filter is active", () => {
     expect(
-      renderStatusBarText("$(search) Fallow: 3 issues", "missing-ref", {
+      renderStatusBarText("$(search) Fallow: 3 findings", "missing-ref", {
         requestedRef: "missing-ref",
         state: "dropped",
         reason: "git ref was not found",
       }),
-    ).toBe("$(search) Fallow: 3 issues (since missing-ref: scope dropped)");
+    ).toBe("$(search) Fallow: 3 findings (since missing-ref: scope dropped)");
   });
 
 });
@@ -323,51 +323,51 @@ const lspParams = (counts: Record<string, number>): AnalysisCompleteParams => {
 };
 
 describe("alignWithSidebarCount", () => {
-  // The status bar count must equal the sidebar count and the "found N issues"
+  // The status bar count must equal the sidebar count and the "found N findings"
   // notification (#5278).
-  it("removes the categories that fallow.issueTypes turns off", () => {
-    const params = lspParams({ totalIssues: 250, circularDependencies: 72, unusedFiles: 35 });
+  it("removes the categories that fallow.rules turns off", () => {
+    const params = lspParams({ totalFindings: 250, circularDependencies: 72, unusedFiles: 35 });
     const aligned = alignWithSidebarCount(params, {
-      ...ISSUE_TYPE_DEFAULTS,
+      ...RULE_DEFAULTS,
       "circular-dependencies": false,
     });
-    expect(aligned.totalIssues).toBe(35);
+    expect(aligned.totalFindings).toBe(35);
     expect(aligned.circularDependencies).toBe(0);
     expect(aligned.unusedFiles).toBe(35);
   });
 
   it("removes a category that has no typed field in the extension", () => {
-    const params = lspParams({ totalIssues: 7, routeCollisions: 4, unusedExports: 3 });
+    const params = lspParams({ totalFindings: 7, routeCollisions: 4, unusedExports: 3 });
     const aligned = alignWithSidebarCount(params, {
-      ...ISSUE_TYPE_DEFAULTS,
+      ...RULE_DEFAULTS,
       "route-collision": false,
     });
-    expect(aligned.totalIssues).toBe(3);
+    expect(aligned.totalFindings).toBe(3);
   });
 
   it("leaves out the findings that the sidebar does not count", () => {
     // The LSP total also counts deprecated exports in use and enforced
     // component findings. The sidebar count leaves them out.
-    const params = lspParams({ totalIssues: 12, unusedExports: 9 });
-    expect(alignWithSidebarCount(params, ISSUE_TYPE_DEFAULTS).totalIssues).toBe(9);
+    const params = lspParams({ totalFindings: 12, unusedExports: 9 });
+    expect(alignWithSidebarCount(params, RULE_DEFAULTS).totalFindings).toBe(9);
   });
 
   it("removes the boundary count once for the three boundary arrays", () => {
-    const params = lspParams({ totalIssues: 9, boundaryViolations: 5, unusedFiles: 4 });
+    const params = lspParams({ totalFindings: 9, boundaryViolations: 5, unusedFiles: 4 });
     const aligned = alignWithSidebarCount(params, {
-      ...ISSUE_TYPE_DEFAULTS,
+      ...RULE_DEFAULTS,
       "boundary-violation": false,
     });
-    expect(aligned.totalIssues).toBe(4);
+    expect(aligned.totalFindings).toBe(4);
   });
 
   it("subtracts from the total of an older LSP that sends fewer fields", () => {
-    const params = baseParams({ totalIssues: 250, circularDependencies: 72 });
+    const params = baseParams({ totalFindings: 250, circularDependencies: 72 });
     const aligned = alignWithSidebarCount(params, {
-      ...ISSUE_TYPE_DEFAULTS,
+      ...RULE_DEFAULTS,
       "circular-dependencies": false,
     });
-    expect(aligned.totalIssues).toBe(178);
+    expect(aligned.totalFindings).toBe(178);
   });
 
   it("sends a params field for each category that the sidebar counts", () => {
@@ -396,7 +396,7 @@ describe("category coverage of the status bar", () => {
     // Each field gets its own count, so each line names one field.
     const counts = Object.fromEntries(countedFields.map((field, index) => [field, index + 2]));
     const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
-    const lines = buildAnalysisSummaryLines(lspParams({ ...counts, totalIssues: total }));
+    const lines = buildAnalysisSummaryLines(lspParams({ ...counts, totalFindings: total }));
     const missing = countedFields.filter(
       (field) => !lines.some((line) => line.includes(` ${counts[field]} `)),
     );
@@ -415,7 +415,7 @@ describe("category coverage of the status bar", () => {
       const expected = field === "boundaryViolations" ? 3 : field.startsWith("enforced") ? 0 : 1;
       expect({ field, count: params[field] }).toEqual({ field, count: expected });
     }
-    expect(params.totalIssues).toBe(COUNTED_FINDING_KEYS.length);
+    expect(params.totalFindings).toBe(COUNTED_FINDING_KEYS.length);
   });
 });
 
@@ -437,19 +437,19 @@ describe("enforced component health findings", () => {
     >;
     check.thin_wrappers = [wrapper("error"), wrapper("warn")];
     const params = buildParamsFromCli(check as unknown as FallowCheckResult, null, null);
-    expect(params.totalIssues).toBe(1);
+    expect(params.totalFindings).toBe(1);
     expect(params.enforcedThinWrappers).toBe(1);
   });
 
   it("lists enforced component findings in the hover and keeps them in the aligned total", () => {
     const params = lspParams({
-      totalIssues: 2,
+      totalFindings: 2,
       unusedExports: 1,
       enforcedThinWrappers: 1,
     } as Partial<AnalysisCompleteParams> as Record<string, number>);
-    expect(alignWithSidebarCount(params, ISSUE_TYPE_DEFAULTS).totalIssues).toBe(2);
+    expect(alignWithSidebarCount(params, RULE_DEFAULTS).totalFindings).toBe(2);
     expect(
-      alignWithSidebarCount(params, { ...ISSUE_TYPE_DEFAULTS, "thin-wrapper": false }).totalIssues,
+      alignWithSidebarCount(params, { ...RULE_DEFAULTS, "thin-wrapper": false }).totalFindings,
     ).toBe(1);
     expect(buildAnalysisSummaryLines(params).some((line) => line.includes("thin wrapper"))).toBe(
       true,

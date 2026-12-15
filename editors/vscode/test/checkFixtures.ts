@@ -1,8 +1,8 @@
 import type { FallowCheckResult } from "../src/types.js";
-import { RESULT_KEYS } from "../src/generated/issue-types.js";
+import { RESULT_KEYS } from "../src/generated/rules.js";
 
 const summaryKeys = [
-  "total_issues",
+  "total_findings",
   "unused_files",
   "unused_exports",
   "unused_types",
@@ -28,16 +28,16 @@ const summaryKeys = [
 const emptySummary = (): FallowCheckResult["summary"] =>
   Object.fromEntries(summaryKeys.map((key) => [key, 0])) as unknown as FallowCheckResult["summary"];
 
-type IssueCollections = Pick<FallowCheckResult, (typeof RESULT_KEYS)[keyof typeof RESULT_KEYS]>;
+type FindingCollections = Pick<FallowCheckResult, (typeof RESULT_KEYS)[keyof typeof RESULT_KEYS]>;
 
-const emptyIssueCollections = (): IssueCollections =>
-  Object.fromEntries(Object.values(RESULT_KEYS).map((key) => [key, []])) as unknown as IssueCollections;
+const emptyFindingCollections = (): FindingCollections =>
+  Object.fromEntries(Object.values(RESULT_KEYS).map((key) => [key, []])) as unknown as FindingCollections;
 
 export const emptyCheck = (): FallowCheckResult => ({
   schema_version: 1,
   version: "0.0.0-test",
   elapsed_ms: 0,
-  total_issues: 0,
-  ...emptyIssueCollections(),
+  total_findings: 0,
+  ...emptyFindingCollections(),
   summary: emptySummary(),
 });

@@ -28,7 +28,7 @@ use std::path::Path;
 
 use fallow_output::explain::examples::{ExampleAnchor, ExampleFile, RuleExample, rule_examples};
 use fallow_output::explain::{all_rules, bare_rule_id, rule_command};
-use fallow_output::{issue_output_contract_by_code, issue_output_contracts};
+use fallow_output::{finding_output_contract_by_code, finding_output_contracts};
 use serde_json::Value;
 use tempfile::TempDir;
 
@@ -272,7 +272,7 @@ fn sarif_locations(report: &Value, rule_id: &str) -> Vec<Location> {
 /// (security), `rule` (audit) or `finding_id`. Otherwise the rule has the
 /// array at its pointer in `JSON_ROWS`.
 fn json_rule_rows<'a>(report: &'a Value, rule: &str) -> Vec<&'a Value> {
-    if let Some(contract) = issue_output_contract_by_code(rule)
+    if let Some(contract) = finding_output_contract_by_code(rule)
         && let Some(rows) = report[contract.result_key].as_array()
     {
         return rows.iter().collect();
@@ -407,7 +407,7 @@ const CODECLIMATE_CHECK_NAMES: &[(&str, &str)] =
 /// The CodeClimate check names of `rule`: the names of its output contract,
 /// the entry in `CODECLIMATE_CHECK_NAMES`, or the rule id.
 fn codeclimate_check_names(rule: &str, rule_id: &str) -> Vec<String> {
-    if let Some(contract) = issue_output_contract_by_code(rule) {
+    if let Some(contract) = finding_output_contract_by_code(rule) {
         return contract.codeclimate_check_names;
     }
     CODECLIMATE_CHECK_NAMES
@@ -751,7 +751,7 @@ const RESULT_KINDS_WITHOUT_EXAMPLE: &[&str] = &["unlisted-binary"];
 #[test]
 fn each_result_kind_has_a_rule_example() {
     let examples: BTreeSet<&str> = rule_examples().iter().map(|example| example.rule).collect();
-    let mut without: Vec<&str> = issue_output_contracts()
+    let mut without: Vec<&str> = finding_output_contracts()
         .map(|contract| contract.code)
         .filter(|code| !examples.contains(code))
         .collect();

@@ -148,7 +148,7 @@ macro_rules! findings {
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub finding_id: Option<String>,
             #[doc = field_doc!(actions, $name)]
-            pub actions: Vec<IssueAction>,
+            pub actions: Vec<FindingAction>,
             $($(
                 $(#[$attr])*
                 pub $evidence: $evidence_ty,

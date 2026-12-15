@@ -14,7 +14,7 @@ use fallow_types::workspace::WorkspaceDiagnostic;
 use super::ProgrammaticResult;
 use crate::programmatic::analysis_context::ProgrammaticAnalysisContext;
 use fallow_output::ProgrammaticError;
-use fallow_types::issue_filter_set::Selection;
+use fallow_types::finding_filter_set::Selection;
 use fallow_types::rules::RuleSet;
 
 /// What the run learned from its dead-code baseline.

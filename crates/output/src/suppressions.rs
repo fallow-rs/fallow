@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use fallow_types::results::{ActiveSuppression, StaleSuppression, SuppressionOrigin};
 use fallow_types::serde_path;
-use fallow_types::suppress::{Rule, issue_kind_to_kebab};
+use fallow_types::suppress::{Rule, finding_kind_to_kebab};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Serialize;
 
@@ -88,7 +88,7 @@ pub struct SuppressionInventorySummary {
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SuppressionKindCount {
-    /// The suppressed issue kind in kebab-case, or `null` for blanket markers
+    /// The suppressed finding kind in kebab-case, or `null` for blanket markers
     /// (rendered as "blanket" in human output; machine consumers branch on
     /// `null`).
     pub kind: Option<String>,
@@ -113,7 +113,7 @@ pub struct SuppressionInventoryFile {
 pub struct SuppressionInventoryEntry {
     /// 1-based line of the suppression comment itself; 0 only if unknown.
     pub line: u32,
-    /// The suppressed issue kind in kebab-case (e.g. `"unused-export"`), or
+    /// The suppressed finding kind in kebab-case (e.g. `"unused-export"`), or
     /// `null` for a blanket marker that suppresses every kind on its target.
     /// Human output renders the blanket case as the literal word "blanket";
     /// the JSON contract deliberately keeps `null` so machine consumers
@@ -284,7 +284,7 @@ fn build_summary(
     }
 }
 
-/// Append unique canonical kebab-case names of non-core issue kinds present
+/// Append unique canonical kebab-case names of non-core finding kinds present
 /// among effective active suppressions in scope. Dead-code stale detection
 /// skips `NON_CORE_KINDS`, and malformed range markers
 /// (`range_problem.is_some()`) have no effect.
@@ -303,7 +303,7 @@ fn extend_non_core_unchecked_kinds(
         if let Some(kind) = Rule::parse(token)
             && kind.is_non_core_stale_kind()
         {
-            let canonical = issue_kind_to_kebab(kind);
+            let canonical = finding_kind_to_kebab(kind);
             if seen.insert(canonical) {
                 stale_unchecked_kinds.push(canonical.to_owned());
             }
@@ -326,8 +326,8 @@ fn stale_join_count(sorted: &[&ActiveSuppression], stale: &[StaleSuppression]) -
         .iter()
         .filter(|entry| !entry.missing_reason)
         .filter(|entry| match &entry.origin {
-            SuppressionOrigin::Comment { issue_kind, .. } => {
-                active_keys.contains(&(entry.path.as_path(), issue_kind.as_deref()))
+            SuppressionOrigin::Comment { finding_kind, .. } => {
+                active_keys.contains(&(entry.path.as_path(), finding_kind.as_deref()))
             }
             SuppressionOrigin::JsdocTag { .. } => false,
         })
@@ -352,7 +352,7 @@ pub fn serialize_suppression_inventory_json_output(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fallow_types::output::IssueAction;
+    use fallow_types::output::FindingAction;
 
     fn active(
         path: &str,
@@ -379,7 +379,7 @@ mod tests {
             line,
             col: 0,
             origin: SuppressionOrigin::Comment {
-                issue_kind: kind.map(str::to_owned),
+                finding_kind: kind.map(str::to_owned),
                 reason: None,
                 is_file_level: false,
                 is_range: false,
@@ -389,7 +389,7 @@ mod tests {
             next_line_kinds: Vec::new(),
             next_line_blank: false,
             evidence: None,
-            actions: Vec::<IssueAction>::new(),
+            actions: Vec::<FindingAction>::new(),
             effective_severity: None,
         }
     }

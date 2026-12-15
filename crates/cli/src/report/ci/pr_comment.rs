@@ -6,14 +6,14 @@ use std::sync::OnceLock;
 #[cfg(test)]
 use fallow_output::is_project_level_rule;
 pub use fallow_output::{
-    CiIssue, CiProvider as Provider, CodeClimateIssue, PR_DECISION_SCHEMA, PR_DETAILS_SCHEMA,
+    CiFinding, CiProvider as Provider, CodeClimateFinding, PR_DECISION_SCHEMA, PR_DETAILS_SCHEMA,
     PrCommentEnvelope, PrCommentLayout, PrCommentTruncation, PrDecisionAnnotation,
     PrDecisionAnnotationLevel, PrDecisionConclusion, PrDecisionDetails, PrDecisionGate,
     PrDecisionSurface, PrDetailsArtifact, PrDetailsRow, PrDetailsSection, command_title,
-    issues_from_codeclimate,
+    findings_from_codeclimate,
 };
 use fallow_output::{
-    MutationCiView, MutationHeading, issues_from_codeclimate_issues, mutation_decision_row,
+    MutationCiView, MutationHeading, findings_from_codeclimate_findings, mutation_decision_row,
     mutation_scope_was_empty, render_mutation_section,
 };
 
@@ -93,7 +93,7 @@ pub(crate) struct MutationSurface<'a> {
     pub view: &'a MutationCiView,
     /// The survivor findings on the diff, already capped, with root-relative
     /// paths.
-    pub survivors: &'a [CodeClimateIssue],
+    pub survivors: &'a [CodeClimateFinding],
 }
 
 /// The trailing section of a comment or review body: the mutation section,
@@ -123,16 +123,16 @@ pub(crate) fn compose_trailing_section(
 pub fn render_pr_comment(
     command: &str,
     provider: Provider,
-    issues: &[CiIssue],
+    findings: &[CiFinding],
     conclusion: Option<PrDecisionConclusion>,
 ) -> String {
-    render_pr_comment_body(command, provider, issues, conclusion, None, None)
+    render_pr_comment_body(command, provider, findings, conclusion, None, None)
 }
 
 fn render_pr_comment_body(
     command: &str,
     provider: Provider,
-    issues: &[CiIssue],
+    findings: &[CiFinding],
     conclusion: Option<PrDecisionConclusion>,
     trailing_section: Option<&str>,
     status_note: Option<&str>,
@@ -141,7 +141,7 @@ fn render_pr_comment_body(
         &fallow_output::PrCommentRenderInput {
             command,
             provider,
-            issues,
+            findings,
             marker_id: sticky_marker_id(),
             max_comments: max_comments(),
             category_for_rule: &category_for_rule,
@@ -164,7 +164,7 @@ fn render_pr_comment_body(
 pub fn render_pr_comment_with_status_note(
     command: &str,
     provider: Provider,
-    issues: &[CiIssue],
+    findings: &[CiFinding],
     conclusion: Option<PrDecisionConclusion>,
     config_patterns: &[fallow_config::WorkspaceDiagnostic],
     status_message: Option<&str>,
@@ -172,7 +172,7 @@ pub fn render_pr_comment_with_status_note(
     render_pr_comment_with_mutation(
         command,
         provider,
-        issues,
+        findings,
         conclusion,
         PrCommentStatus {
             message: status_message,
@@ -188,7 +188,7 @@ pub fn render_pr_comment_with_status_note(
 fn render_pr_comment_with_mutation(
     command: &str,
     provider: Provider,
-    issues: &[CiIssue],
+    findings: &[CiFinding],
     conclusion: Option<PrDecisionConclusion>,
     status: PrCommentStatus<'_>,
     mutation: Option<&MutationCiView>,
@@ -209,7 +209,7 @@ fn render_pr_comment_with_mutation(
     render_pr_comment_body(
         command,
         provider,
-        issues,
+        findings,
         heading,
         section.as_deref(),
         status.message,
@@ -226,7 +226,7 @@ fn render_pr_comment_with_mutation(
 ///
 /// The heading follows the CLI exit only. A CI wrapper can apply its own
 /// policy on top of that exit, for example the count gate and the
-/// `fail-on-issues` input of the GitHub Action. This renderer cannot see that
+/// `fail-on-findings` input of the GitHub Action. This renderer cannot see that
 /// policy, so the job result of such a wrapper can differ from the heading.
 fn heading_conclusion(
     conclusion: Option<PrDecisionConclusion>,
@@ -326,62 +326,62 @@ fn sanitize_marker_segment(value: &str) -> String {
         .to_owned()
 }
 
-pub(crate) fn print_pr_comment_from_codeclimate_issues(
+pub(crate) fn print_pr_comment_from_codeclimate_findings(
     command: &str,
     provider: Provider,
-    codeclimate: &[CodeClimateIssue],
+    codeclimate: &[CodeClimateFinding],
     conclusion: Option<PrDecisionConclusion>,
     status: PrCommentStatus<'_>,
 ) -> ExitCode {
     print_pr_comment_with_mutation(command, provider, codeclimate, conclusion, status, None)
 }
 
-/// [`print_pr_comment_from_codeclimate_issues`] with the mutation evidence of
+/// [`print_pr_comment_from_codeclimate_findings`] with the mutation evidence of
 /// a saved render. The survivors come after the analysis findings, so the
 /// decision annotations list them after the analysis findings, inside the
 /// same cap.
 pub(crate) fn print_pr_comment_with_mutation(
     command: &str,
     provider: Provider,
-    codeclimate: &[CodeClimateIssue],
+    codeclimate: &[CodeClimateFinding],
     conclusion: Option<PrDecisionConclusion>,
     status: PrCommentStatus<'_>,
     mutation: Option<MutationSurface<'_>>,
 ) -> ExitCode {
-    let summary_issues = |issues: &[CodeClimateIssue]| {
-        rebase_issue_paths(super::diff_filter::filter_issues_for_summary(
-            issues_from_codeclimate_issues(issues),
+    let summary_findings = |findings: &[CodeClimateFinding]| {
+        rebase_finding_paths(super::diff_filter::filter_findings_for_summary(
+            findings_from_codeclimate_findings(findings),
         ))
     };
-    let mut issues = summary_issues(codeclimate);
+    let mut findings = summary_findings(codeclimate);
     if let Some(mutation) = mutation {
-        issues.extend(summary_issues(mutation.survivors));
+        findings.extend(summary_findings(mutation.survivors));
     }
-    let conclusion = conclusion.unwrap_or_else(|| issue_decision_conclusion(issues.is_empty()));
-    print_pr_comment_from_ci_issues(
+    let conclusion = conclusion.unwrap_or_else(|| finding_decision_conclusion(findings.is_empty()));
+    print_pr_comment_from_ci_findings(
         command,
         provider,
-        &issues,
+        &findings,
         conclusion,
         status,
         mutation.map(|mutation| mutation.view),
     )
 }
 
-fn rebase_issue_paths(mut issues: Vec<CiIssue>) -> Vec<CiIssue> {
+fn rebase_finding_paths(mut findings: Vec<CiFinding>) -> Vec<CiFinding> {
     let prefix = crate::report::github::report_prefix();
     if !prefix.is_empty() {
-        for issue in &mut issues {
-            issue.path = fallow_output::apply_path_prefix(prefix, &issue.path);
+        for finding in &mut findings {
+            finding.path = fallow_output::apply_path_prefix(prefix, &finding.path);
         }
     }
-    issues
+    findings
 }
 
-fn print_pr_comment_from_ci_issues(
+fn print_pr_comment_from_ci_findings(
     command: &str,
     provider: Provider,
-    issues: &[CiIssue],
+    findings: &[CiFinding],
     conclusion: PrDecisionConclusion,
     status: PrCommentStatus<'_>,
     mutation: Option<&MutationCiView>,
@@ -389,7 +389,7 @@ fn print_pr_comment_from_ci_issues(
     let body = render_pr_comment_with_mutation(
         command,
         provider,
-        issues,
+        findings,
         Some(conclusion),
         status,
         mutation,
@@ -401,20 +401,20 @@ fn print_pr_comment_from_ci_issues(
         // A failed enforced gate makes the run not clean even when the diff
         // filter drops every finding, so the post plan creates a first
         // comment that says the gate failed.
-        is_clean: issues.is_empty()
+        is_clean: findings.is_empty()
             && heading_conclusion(Some(conclusion), status.gates)
                 == Some(PrDecisionConclusion::Success),
         details_url: None,
         check_summary: Some(decision_summary_label(conclusion).to_owned()),
         truncation: PrCommentTruncation {
-            truncated: issues.len() > max_comments,
-            shown_findings: issues.len().min(max_comments),
-            total_findings: issues.len(),
+            truncated: findings.len() > max_comments,
+            shown_findings: findings.len().min(max_comments),
+            total_findings: findings.len(),
         },
     };
     let decision =
-        build_issue_decision_surface(command, issues, &envelope, conclusion, status, mutation);
-    let details = build_pr_details_artifact(command, issues);
+        build_finding_decision_surface(command, findings, &envelope, conclusion, status, mutation);
+    let details = build_pr_details_artifact(command, findings);
     write_pr_comment_envelope_sidecar(&envelope);
     write_pr_decision_sidecar(&decision);
     write_pr_details_sidecar(&details);
@@ -423,9 +423,9 @@ fn print_pr_comment_from_ci_issues(
 }
 
 #[must_use]
-fn build_issue_decision_surface(
+fn build_finding_decision_surface(
     command: &str,
-    issues: &[CiIssue],
+    findings: &[CiFinding],
     envelope: &PrCommentEnvelope,
     conclusion: PrDecisionConclusion,
     status: PrCommentStatus<'_>,
@@ -439,26 +439,26 @@ fn build_issue_decision_surface(
         id: command.to_owned(),
         label: command_title(command).to_owned(),
         status: conclusion,
-        observed: count_label(issues.len(), "finding", "findings"),
+        observed: count_label(findings.len(), "finding", "findings"),
         threshold: None,
         scope: "new code".to_owned(),
     }];
     gates.extend(mutation.map(mutation_decision_row));
     gates.extend(status.gates.iter().cloned());
     let verdict = fallow_output::pr_verdict_title(
-        issues,
+        findings,
         heading_conclusion(Some(conclusion), status.gates).map(review_conclusion),
     );
-    let summary_markdown = decision_summary_markdown(issues, &gates, status.message);
+    let summary_markdown = decision_summary_markdown(findings, &gates, status.message);
     PrDecisionSurface {
         schema: PR_DECISION_SCHEMA.to_owned(),
         title: verdict,
         conclusion,
         gates,
-        annotations: issues
+        annotations: findings
             .iter()
             .take(max_comments())
-            .map(decision_annotation_from_issue)
+            .map(decision_annotation_from_finding)
             .collect(),
         details: PrDecisionDetails {
             summary_markdown,
@@ -474,7 +474,7 @@ fn build_issue_decision_surface(
 /// advisory check into a merge blocker for every consumer with a required
 /// check. The sticky comment's verdict line answers a different question
 /// (how severe are the findings), so the two intentionally differ.
-fn issue_decision_conclusion(is_clean: bool) -> PrDecisionConclusion {
+fn finding_decision_conclusion(is_clean: bool) -> PrDecisionConclusion {
     if is_clean {
         PrDecisionConclusion::Success
     } else {
@@ -512,14 +512,14 @@ fn capitalize(text: &str) -> String {
 /// The check run summary: the status note and one row per decision gate. The
 /// verdict is the title of the check run, so the summary does not repeat it.
 fn decision_summary_markdown(
-    issues: &[CiIssue],
+    findings: &[CiFinding],
     gates: &[PrDecisionGate],
     status_message: Option<&str>,
 ) -> String {
     // The check run shows the verdict as its title, so the summary starts
     // with what the title cannot hold.
     let mut out = String::new();
-    if issues.is_empty() {
+    if findings.is_empty() {
         out.push_str("no findings for this pull request.");
     }
     if let Some(message) = status_message.filter(|message| !message.trim().is_empty()) {
@@ -549,37 +549,37 @@ fn decision_summary_markdown(
 }
 
 #[must_use]
-fn build_pr_details_artifact(command: &str, issues: &[CiIssue]) -> PrDetailsArtifact {
+fn build_pr_details_artifact(command: &str, findings: &[CiFinding]) -> PrDetailsArtifact {
     PrDetailsArtifact {
         schema: PR_DETAILS_SCHEMA.to_owned(),
         title: format!("Fallow {}", command_title(command)),
         sections: vec![PrDetailsSection {
             id: "findings".to_owned(),
             title: "Findings".to_owned(),
-            rows: issues.iter().map(pr_details_row_from_issue).collect(),
+            rows: findings.iter().map(pr_details_row_from_finding).collect(),
         }],
     }
 }
 
-fn pr_details_row_from_issue(issue: &CiIssue) -> PrDetailsRow {
+fn pr_details_row_from_finding(finding: &CiFinding) -> PrDetailsRow {
     PrDetailsRow {
-        location: format!("{}:{}", issue.path, issue.line),
-        rule: issue.rule_id.clone(),
-        description: issue.description.clone(),
-        fix: super::suggestion::fix_intent(issue).map(str::to_owned),
-        fingerprint: (!issue.fingerprint.trim().is_empty()).then(|| issue.fingerprint.clone()),
+        location: format!("{}:{}", finding.path, finding.line),
+        rule: finding.rule_id.clone(),
+        description: finding.description.clone(),
+        fix: super::suggestion::fix_intent(finding).map(str::to_owned),
+        fingerprint: (!finding.fingerprint.trim().is_empty()).then(|| finding.fingerprint.clone()),
     }
 }
 
 #[must_use]
-fn decision_annotation_from_issue(issue: &CiIssue) -> PrDecisionAnnotation {
+fn decision_annotation_from_finding(finding: &CiFinding) -> PrDecisionAnnotation {
     PrDecisionAnnotation {
-        path: issue.path.clone(),
-        line: u32::try_from(issue.line).unwrap_or(u32::MAX),
-        level: decision_level_from_severity(&issue.severity),
-        title: issue.rule_id.clone(),
-        message: fallow_output::unwrap_code_spans(&issue.description),
-        raw_details: super::suggestion::fix_intent(issue).map(str::to_owned),
+        path: finding.path.clone(),
+        line: u32::try_from(finding.line).unwrap_or(u32::MAX),
+        level: decision_level_from_severity(&finding.severity),
+        title: finding.rule_id.clone(),
+        message: fallow_output::unwrap_code_spans(&finding.description),
+        raw_details: super::suggestion::fix_intent(finding).map(str::to_owned),
     }
 }
 
@@ -659,11 +659,11 @@ pub(crate) const fn review_conclusion(
 mod tests {
     use super::*;
     use fallow_output::{
-        CodeClimateIssueKind, CodeClimateLines, CodeClimateLocation, CodeClimateSeverity,
+        CodeClimateFindingKind, CodeClimateLines, CodeClimateLocation, CodeClimateSeverity,
     };
 
     #[test]
-    fn typed_codeclimate_issues_extract_like_json_codeclimate() {
+    fn typed_codeclimate_findings_extract_like_json_codeclimate() {
         let severities = [
             (CodeClimateSeverity::Info, "info"),
             (CodeClimateSeverity::Minor, "minor"),
@@ -674,8 +674,8 @@ mod tests {
         let typed = severities
             .iter()
             .enumerate()
-            .map(|(index, (severity, _))| CodeClimateIssue {
-                kind: CodeClimateIssueKind::Issue,
+            .map(|(index, (severity, _))| CodeClimateFinding {
+                kind: CodeClimateFindingKind::Finding,
                 check_name: format!("fallow/rule-{index}"),
                 description: format!("Finding {index}"),
                 categories: vec!["Complexity".to_owned()],
@@ -698,12 +698,12 @@ mod tests {
         let value = serde_json::to_value(&typed).expect("typed fixture serializes");
 
         assert_eq!(
-            issues_from_codeclimate_issues(&typed),
-            issues_from_codeclimate(&value)
+            findings_from_codeclimate_findings(&typed),
+            findings_from_codeclimate(&value)
         );
-        let typed_labels = issues_from_codeclimate_issues(&typed)
+        let typed_labels = findings_from_codeclimate_findings(&typed)
             .into_iter()
-            .map(|issue| issue.severity)
+            .map(|finding| finding.severity)
             .collect::<Vec<_>>();
         let expected_labels = severities
             .iter()
@@ -782,8 +782,8 @@ mod tests {
     }
 
     #[test]
-    fn decision_surface_preserves_blocking_conclusion_for_issue_output() {
-        let issues = [CiIssue {
+    fn decision_surface_preserves_blocking_conclusion_for_finding_output() {
+        let findings = [CiFinding {
             path: "src/app.ts".to_owned(),
             line: 12,
             end_line: None,
@@ -808,9 +808,9 @@ mod tests {
             },
         };
 
-        let decision = build_issue_decision_surface(
+        let decision = build_finding_decision_surface(
             "audit",
-            &issues,
+            &findings,
             &envelope,
             PrDecisionConclusion::Failure,
             PrCommentStatus {
@@ -865,7 +865,7 @@ mod tests {
             scope: "this run".to_owned(),
         }];
 
-        let decision = build_issue_decision_surface(
+        let decision = build_finding_decision_surface(
             "dead-code",
             &[],
             &envelope,
@@ -897,12 +897,12 @@ mod tests {
 
     #[test]
     fn a_failed_enforced_gate_sets_the_heading_without_a_surviving_finding() {
-        let issues: Vec<CiIssue> = Vec::new();
+        let findings: Vec<CiFinding> = Vec::new();
         let gates = [gate_row(PrDecisionConclusion::Failure)];
         let body = render_pr_comment_with_mutation(
             "dead-code",
             Provider::Github,
-            &issues,
+            &findings,
             Some(PrDecisionConclusion::Success),
             PrCommentStatus {
                 message: None,
@@ -920,12 +920,12 @@ mod tests {
 
     #[test]
     fn an_unenforced_gate_failure_leaves_the_heading_alone() {
-        let issues: Vec<CiIssue> = Vec::new();
+        let findings: Vec<CiFinding> = Vec::new();
         let gates = [gate_row(PrDecisionConclusion::Neutral)];
         let body = render_pr_comment_with_mutation(
             "dead-code",
             Provider::Github,
-            &issues,
+            &findings,
             None,
             PrCommentStatus {
                 message: None,
@@ -939,16 +939,23 @@ mod tests {
 
     #[test]
     fn a_body_without_a_note_is_the_bare_render() {
-        let issues: Vec<CiIssue> = Vec::new();
+        let findings: Vec<CiFinding> = Vec::new();
         assert_eq!(
-            render_pr_comment_with_status_note("check", Provider::Github, &issues, None, &[], None),
-            render_pr_comment("check", Provider::Github, &issues, None)
+            render_pr_comment_with_status_note(
+                "check",
+                Provider::Github,
+                &findings,
+                None,
+                &[],
+                None
+            ),
+            render_pr_comment("check", Provider::Github, &findings, None)
         );
     }
 
     #[test]
     fn unmatched_config_patterns_follow_the_findings_and_precede_the_footer() {
-        let issues: Vec<CiIssue> = Vec::new();
+        let findings: Vec<CiFinding> = Vec::new();
         let root = std::path::Path::new("/project");
         let patterns = [fallow_config::WorkspaceDiagnostic::new(
             root,
@@ -960,7 +967,7 @@ mod tests {
         let body = render_pr_comment_with_status_note(
             "check",
             Provider::Github,
-            &issues,
+            &findings,
             None,
             &patterns,
             Some("Gates: passed."),
@@ -1006,12 +1013,12 @@ mod tests {
 
     #[test]
     fn a_body_without_mutation_evidence_is_the_status_note_render() {
-        let issues: Vec<CiIssue> = Vec::new();
+        let findings: Vec<CiFinding> = Vec::new();
         assert_eq!(
             render_pr_comment_with_mutation(
                 "check",
                 Provider::Github,
-                &issues,
+                &findings,
                 None,
                 PrCommentStatus {
                     message: Some("Gates: passed."),
@@ -1023,7 +1030,7 @@ mod tests {
             render_pr_comment_with_status_note(
                 "check",
                 Provider::Github,
-                &issues,
+                &findings,
                 None,
                 &[],
                 Some("Gates: passed.")
@@ -1033,7 +1040,7 @@ mod tests {
 
     #[test]
     fn the_mutation_section_precedes_the_config_patterns_and_the_footer() {
-        let issues: Vec<CiIssue> = Vec::new();
+        let findings: Vec<CiFinding> = Vec::new();
         let root = std::path::Path::new("/project");
         let patterns = [fallow_config::WorkspaceDiagnostic::new(
             root,
@@ -1046,7 +1053,7 @@ mod tests {
         let body = render_pr_comment_with_mutation(
             "check",
             Provider::Github,
-            &issues,
+            &findings,
             None,
             PrCommentStatus {
                 message: None,
@@ -1077,7 +1084,7 @@ mod tests {
             scope: "this run".to_owned(),
         }];
         let view = mutation_view();
-        let decision = build_issue_decision_surface(
+        let decision = build_finding_decision_surface(
             "dead-code",
             &[],
             &clean_envelope(),
@@ -1105,7 +1112,7 @@ mod tests {
 
     #[test]
     fn a_decision_without_mutation_evidence_has_no_mutation_row() {
-        let decision = build_issue_decision_surface(
+        let decision = build_finding_decision_surface(
             "dead-code",
             &[],
             &clean_envelope(),

@@ -105,7 +105,7 @@ Do not duplicate the full setting list in durable prose.
   `fallow.changedSince` on each render.
 - The status bar count must equal the sidebar count. The LSP total of
   `fallow/analysisComplete` counts every finding of the whole project.
-  `alignWithSidebarCount` sets the categories that `fallow.issueTypes` turns
+  `alignWithSidebarCount` sets the categories that `fallow.rules` turns
   off to zero, and sums the categories of `COUNTED_FINDING_KEYS`, the list that
   the sidebar count uses. The LSP must send a count field for each category of
   that list; `statusBar-utils.test.ts` reads `crates/lsp/src/protocol.rs` to
@@ -135,7 +135,7 @@ Do not duplicate the full setting list in durable prose.
   dependency, an unlisted binary and a duplicate export have one row for
   each site. The total counts a component health finding (prop drilling,
   thin wrapper, duplicate prop shape) only at `error` severity, as the CLI
-  `total_issues` does (`ENFORCED_ONLY_FINDING_KEYS`). Its category shows
+  `total_findings` does (`ENFORCED_ONLY_FINDING_KEYS`). Its category shows
   `advisory` when the total counts none of its findings, and `N counted`
   when the total counts some. The hover breakdown has a line for each field
   of `COUNTED_PARAMS_FIELDS`, and `buildParamsFromCli` derives its fields

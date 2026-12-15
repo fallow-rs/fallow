@@ -39,7 +39,7 @@ use super::{
     compute_brief_test_reach, compute_brief_test_reach_base_exports, diff_touched_exports,
     review_deltas, shared_diff,
 };
-use crate::check::{ArchitectureSelection, IssueFilters, RunHandover};
+use crate::check::{ArchitectureSelection, FindingFilters, RunHandover};
 use crate::health::HealthResult;
 
 /// Delta capture slots passed into HEAD's three analyses when attempting
@@ -700,9 +700,9 @@ fn prepare_base_dead_code(
         fallow_engine::dead_code::apply_scope(&mut results, &scope, &config);
     }
 
-    let filters = IssueFilters {
+    let filters = FindingFilters {
         architecture_selection: opts.analyses.architecture,
-        ..IssueFilters::default()
+        ..FindingFilters::default()
     };
     filters.apply(&mut results);
     crate::check::rules::apply_rules(&mut results, &config);

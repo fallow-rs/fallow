@@ -83,7 +83,7 @@ fn repository(audit: &str) -> tempfile::TempDir {
 fn assert_skipped(report: &Value) {
     assert_eq!(report["verdict"], "warn", "{report:#}");
     assert!(report.get("dead_code").is_none(), "{report:#}");
-    assert_eq!(report["summary"]["dead_code_issues"], 0, "{report:#}");
+    assert_eq!(report["summary"]["dead_code_findings"], 0, "{report:#}");
     assert_eq!(report["summary"]["dead_code_skipped"], true, "{report:#}");
     assert_eq!(
         report["attribution"]["complexity_introduced"], 1,

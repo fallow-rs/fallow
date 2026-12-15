@@ -24,7 +24,7 @@ Use this file when editing `crates/cli/**`.
 - Keep analysis logic out of the CLI when it belongs in `crates/engine`,
   `crates/type-aware`, `crates/similar`, `crates/core`, `crates/graph`, or `crates/extract`.
 - JSON output is an integration contract. Preserve existing fields unless the schema version and downstream consumers move together.
-- Every issue emitted to users should keep a useful `actions` array where that issue family supports actions.
+- Every finding emitted to users should keep a useful `actions` array where that finding family supports actions.
 - Error output must stay structured when `--format json` is active.
 - Paths in reports should remain project-relative unless a protocol or editor surface explicitly requires absolute paths.
 - Use deterministic ordering for any new output list, map projection, or snapshot-covered text.

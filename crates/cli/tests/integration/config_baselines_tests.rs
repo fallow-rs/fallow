@@ -365,7 +365,10 @@ fn migrate_v4_reads_the_container_and_regression_file_from_the_v3_migrator() {
         serde_json::from_slice(&std::fs::read(&counts).unwrap()).unwrap();
     assert_eq!(saved["schema_version"], 3);
     assert_eq!(saved["timestamp"], regression["timestamp"]);
-    assert_eq!(saved["dead_code"], regression["check"]);
+    assert_eq!(
+        saved["dead_code"],
+        serde_json::json!({"total_findings":1,"unused_exports":1})
+    );
     assert_eq!(saved["duplication"], regression["dupes"]);
     assert!(saved.get("dupes").is_none());
     assert!(saved.get("check").is_none());

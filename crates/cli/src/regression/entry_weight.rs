@@ -173,7 +173,7 @@ fn to_usize(bytes: u64) -> usize {
     usize::try_from(bytes).unwrap_or(usize::MAX)
 }
 
-/// Write the entry weights into `path`, keeping any issue counts the file
+/// Write the entry weights into `path`, keeping any finding counts the file
 /// already holds.
 ///
 /// # Errors
@@ -251,8 +251,8 @@ mod tests {
         }
     }
 
-    const CONFLICT_SEED: &str = "<<<<<<< HEAD\n{\"schema_version\":2,\"fallow_version\":\"0.0.0\",\"timestamp\":\"t\",\"check\":{\"total_issues\":1}}\n=======\n{\"schema_version\":2,\"fallow_version\":\"0.0.0\",\"timestamp\":\"t\",\"check\":{\"total_issues\":2}}\n>>>>>>> feature\n";
-    const NEWER_SCHEMA_SEED: &str = r#"{"schema_version":4,"fallow_version":"9.0.0","timestamp":"t","dead_code":{"total_issues":4},"future_block":{"x":1}}"#;
+    const CONFLICT_SEED: &str = "<<<<<<< HEAD\n{\"schema_version\":2,\"fallow_version\":\"0.0.0\",\"timestamp\":\"t\",\"check\":{\"total_findings\":1}}\n=======\n{\"schema_version\":2,\"fallow_version\":\"0.0.0\",\"timestamp\":\"t\",\"check\":{\"total_findings\":2}}\n>>>>>>> feature\n";
+    const NEWER_SCHEMA_SEED: &str = r#"{"schema_version":4,"fallow_version":"9.0.0","timestamp":"t","dead_code":{"total_findings":4},"future_block":{"x":1}}"#;
 
     fn save_over(seed: &str) -> (Result<(), ExitCode>, Vec<u8>) {
         let dir = tempfile::tempdir().unwrap();

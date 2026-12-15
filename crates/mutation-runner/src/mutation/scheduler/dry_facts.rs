@@ -218,7 +218,7 @@ pub(super) fn covering_tests(
     tests
 }
 
-/// Copies the test files, the duplicate test ids and their issue of the dry
+/// Copies the test files, the duplicate test ids and their finding of the dry
 /// run.
 pub(super) fn record_dry_run(outcome: &mut ScheduleOutcome, dry: &DryRunResult) {
     outcome.test_files = dry
@@ -229,8 +229,8 @@ pub(super) fn record_dry_run(outcome: &mut ScheduleOutcome, dry: &DryRunResult) 
     outcome.duplicate_test_ids = reported_duplicates(dry);
     outcome.unloaded_paths.clone_from(&dry.unloaded_paths);
     outcome
-        .issues
-        .extend(duplicate_test_ids_issue(&outcome.duplicate_test_ids));
+        .findings
+        .extend(duplicate_test_ids_finding(&outcome.duplicate_test_ids));
 }
 
 /// The duplicate test ids of the dry run, without the ids of a file that an
@@ -253,13 +253,13 @@ pub(super) fn reported_duplicates(dry: &DryRunResult) -> Vec<String> {
         .collect()
 }
 
-/// The most test ids that the duplicate issue names.
+/// The most test ids that the duplicate finding names.
 const MAX_DUPLICATE_IDS_SHOWN: usize = 5;
 
-/// The issue for tests that share a test id in the dry run. The companion
+/// The finding for tests that share a test id in the dry run. The companion
 /// numbers such tests in report order, so a kill or a survival of one of
 /// them can belong to the other. The verdicts of the other tests stay valid.
-fn duplicate_test_ids_issue(ids: &[String]) -> Option<ScheduleIssue> {
+fn duplicate_test_ids_finding(ids: &[String]) -> Option<ScheduleFinding> {
     if ids.is_empty() {
         return None;
     }
@@ -274,7 +274,7 @@ fn duplicate_test_ids_issue(ids: &[String]) -> Option<ScheduleIssue> {
     } else {
         format!(" and {more} more")
     };
-    Some(ScheduleIssue {
+    Some(ScheduleFinding {
         code: fallow_output::DUPLICATE_TEST_IDS_CODE,
         message: format!(
             "{} dry-run test ids belong to tests with the same title: {}{tail}; the runner numbers them in report order, so their kill evidence is not reliable (for example `test.each` without unique titles); give each test a unique title",

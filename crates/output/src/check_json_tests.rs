@@ -2,7 +2,7 @@ use super::*;
 use fallow_types::output_dead_code::{
     DuplicateExportFinding, UnusedExportFinding, UnusedTypeFinding,
 };
-use fallow_types::results::TOTAL_ISSUE_RESULT_KEYS;
+use fallow_types::results::TOTAL_FINDING_RESULT_KEYS;
 
 fn owned_document(input: CheckJsonOutputInput<'_>) -> serde_json::Value {
     let mut output = crate::build_check_output(CheckOutputInput {
@@ -34,7 +34,7 @@ fn every_check_finding() -> AnalysisResults {
         .replace("\"/", "\"/project/src/");
     let mut rows: serde_json::Map<String, serde_json::Value> =
         serde_json::from_str(&fixture).expect("one row per finding family");
-    for key in TOTAL_ISSUE_RESULT_KEYS {
+    for key in TOTAL_FINDING_RESULT_KEYS {
         assert!(rows.contains_key(*key), "missing fixture for {key}");
     }
     for row in rows.values_mut() {

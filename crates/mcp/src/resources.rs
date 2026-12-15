@@ -1,8 +1,8 @@
 //! MCP resources: the read-only, cacheable reference channel of the server.
 //!
 //! Every resource is compile-time reference material rendered in-process
-//! (no subprocess, no project root): the tool manifest, the issue-type
-//! registry, the explain index and per-issue-type explain documents, the
+//! (no subprocess, no project root): the tool manifest, the rule
+//! registry, the explain index and per-rule explain documents, the
 //! agent task matrix, and the three JSON Schemas. The catalogue is the shared
 //! `fallow_types::mcp_manifest::MCP_RESOURCES` manifest, so `fallow schema`,
 //! the generated skill reference, and the live server agree on URIs, names,
@@ -15,10 +15,10 @@
 use std::sync::LazyLock;
 
 use fallow_output::explain::{
-    RuleDef, all_rules, bare_rule_id, explain_issue_type, rule_command, rule_config_key,
-    rule_docs_url, rule_severity_key, serialize_explain_programmatic_json,
+    RuleDef, all_rules, bare_rule_id, explain_rule, rule_command, rule_config_key, rule_docs_url,
+    rule_severity_key, serialize_explain_programmatic_json,
 };
-use fallow_types::issue_meta::issue_is_fixable;
+use fallow_types::finding_meta::finding_is_fixable;
 use fallow_types::mcp_manifest::{
     MCP_EXPLAIN_RESOURCE_TEMPLATE, MCP_RESOURCES, MCP_TOOLS, MCP_TOOLS_KEY_PARAMS_NOTE,
     McpResourceInfo,
@@ -68,7 +68,7 @@ static STATIC_RESOURCES: LazyLock<Vec<StaticResource>> = LazyLock::new(|| {
 fn render_static_payload(uri: &str) -> Value {
     match uri {
         "fallow://tools" => tools_payload(),
-        "fallow://issue-types" => issue_types_payload(),
+        "fallow://rules" => rules_payload(),
         EXPLAIN_INDEX_URI => explain_index_payload(),
         "fallow://task-matrix" => task_matrix_payload(),
         "fallow://schema/config" => crate::schemas::config_schema(),
@@ -105,7 +105,7 @@ fn explain_uri(rule: &RuleDef) -> String {
     format!("{EXPLAIN_URI_PREFIX}{}", bare_rule_id(rule))
 }
 
-fn issue_types_payload() -> Value {
+fn rules_payload() -> Value {
     let defaults = fallow_output::explain::default_rule_severities();
     let rows: Vec<Value> = all_rules()
         .map(|rule| {
@@ -113,7 +113,7 @@ fn issue_types_payload() -> Value {
             let default_severity = rule_severity_key(rule)
                 .and_then(|key| defaults.get(key))
                 .and_then(Value::as_str);
-            let (name, summary) = explain_issue_type(rule.id).map_or_else(
+            let (name, summary) = explain_rule(rule.id).map_or_else(
                 |_| (rule.name.to_string(), rule.short.to_string()),
                 |output| (output.name, output.summary),
             );
@@ -127,22 +127,22 @@ fn issue_types_payload() -> Value {
                 "config_key": rule_config_key(rule),
                 "default_severity": default_severity,
                 "opt_in": default_severity.map(|severity| severity == "off"),
-                "fixable": issue_is_fixable(bare),
+                "fixable": finding_is_fixable(bare),
                 "docs_url": rule_docs_url(rule),
                 "explain_uri": explain_uri(rule),
             })
         })
         .collect();
     serde_json::json!({
-        "note": "default_severity is the zero-config rules.* severity of the rule that gates the finding (null when no rules.* key gates it); opt_in is true when that default is off. fallow schema issue_types carries the full projection (filter flags, suppression comments, result keys, frameworks)",
-        "issue_types": rows,
+        "note": "default_severity is the zero-config rules.* severity of the rule that gates the finding (null when no rules.* key gates it); opt_in is true when that default is off. fallow schema rules carries the full projection (filter flags, suppression comments, result keys, frameworks)",
+        "rules": rows,
     })
 }
 
 fn explain_index_payload() -> Value {
     let rows: Vec<Value> = all_rules()
         .map(|rule| {
-            let (name, summary) = explain_issue_type(rule.id).map_or_else(
+            let (name, summary) = explain_rule(rule.id).map_or_else(
                 |_| (rule.name.to_string(), rule.short.to_string()),
                 |output| (output.name, output.summary),
             );
@@ -157,8 +157,8 @@ fn explain_index_payload() -> Value {
         .collect();
     serde_json::json!({
         "template": MCP_EXPLAIN_RESOURCE_TEMPLATE,
-        "note": "Read uri for the full explain document (rationale, example, how to fix, docs URL); issue_type accepts the bare id, the namespaced rule id, and the CLI filter spelling",
-        "issue_types": rows,
+        "note": "Read uri for the full explain document (rationale, example, how to fix, docs URL); rule accepts the bare id, the namespaced rule id, and the CLI filter spelling",
+        "rules": rows,
     })
 }
 
@@ -173,7 +173,7 @@ fn task_matrix_payload() -> Value {
 fn priority_for(uri: &str) -> f32 {
     match uri {
         "fallow://tools" | "fallow://task-matrix" => PRIORITY_PRIMARY,
-        "fallow://issue-types" => PRIORITY_REGISTRY,
+        "fallow://rules" => PRIORITY_REGISTRY,
         uri if uri.starts_with("fallow://schema/") => PRIORITY_SCHEMA,
         _ => PRIORITY_EXPLAIN,
     }
@@ -218,14 +218,20 @@ pub fn list_resource_templates() -> Vec<ResourceTemplate> {
 }
 
 /// Read one resource by URI: a static catalogue entry or an expansion of the
-/// `fallow://explain/{issue_type}` template.
+/// `fallow://explain/{rule}` template.
 ///
 /// # Errors
 ///
 /// Returns a structured `resource_not_found` error carrying the known URIs for
-/// an unknown URI, or the nearest issue types for an unknown template
+/// an unknown URI, or the nearest rules for an unknown template
 /// expansion.
 pub fn read_resource(uri: &str) -> Result<ReadResourceResult, McpError> {
+    if uri == "fallow://issue-types" {
+        return Err(McpError::invalid_params(
+            "Use fallow://rules instead of fallow://issue-types",
+            None,
+        ));
+    }
     if let Some(resource) = STATIC_RESOURCES.iter().find(|r| r.info.uri == uri) {
         return Ok(json_result(
             uri,
@@ -233,11 +239,11 @@ pub fn read_resource(uri: &str) -> Result<ReadResourceResult, McpError> {
             resource.info.mime_type,
         ));
     }
-    if let Some(raw_issue_type) = uri.strip_prefix(EXPLAIN_URI_PREFIX)
-        && !raw_issue_type.is_empty()
+    if let Some(raw_rule) = uri.strip_prefix(EXPLAIN_URI_PREFIX)
+        && !raw_rule.is_empty()
     {
-        let issue_type = percent_decode(raw_issue_type);
-        return read_explain(uri, &issue_type);
+        let rule = percent_decode(raw_rule);
+        return read_explain(uri, &rule);
     }
     if let Some(raw_tool) = uri.strip_prefix(TOOL_GUIDE_URI_PREFIX)
         && !raw_tool.is_empty()
@@ -324,16 +330,16 @@ fn nearest_tool_guide_uris(token: &str) -> Vec<String> {
     .collect()
 }
 
-fn read_explain(uri: &str, issue_type: &str) -> Result<ReadResourceResult, McpError> {
-    match serialize_explain_programmatic_json(issue_type, None) {
+fn read_explain(uri: &str, rule: &str) -> Result<ReadResourceResult, McpError> {
+    match serialize_explain_programmatic_json(rule, None) {
         Ok(value) => Ok(json_result(uri, value.to_string(), "application/json")),
         Err(error) => Err(McpError::resource_not_found(
             error.message,
             Some(serde_json::json!({
                 "uri": uri,
-                "issue_type": issue_type,
+                "rule": rule,
                 "code": error.code,
-                "nearest_matches": nearest_explain_uris(issue_type),
+                "nearest_matches": nearest_explain_uris(rule),
                 "index": EXPLAIN_INDEX_URI,
             })),
         )),
@@ -399,7 +405,7 @@ fn hex_pair(high: u8, low: u8) -> Option<u8> {
     u8::try_from(digit(high)? * 16 + digit(low)?).ok()
 }
 
-/// Explain URIs for the issue types closest to an unknown token.
+/// Explain URIs for the rules closest to an unknown token.
 ///
 /// Rule ids are kebab-case word lists, so the shared word-aligned scorer in
 /// [`crate::nearest`] ranks them, exactly as it ranks the snake_case tool

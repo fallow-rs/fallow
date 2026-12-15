@@ -19,7 +19,7 @@ Read the rule file of each touched crate:
 
 [Subsystem checks](references/subsystem-checks.md) lists the checks for glob
 matching, extraction regexes, import gates, plugin discovery, project root
-rebinding, the attribution surfaces of a new issue type, and plugin fixtures.
+rebinding, the attribution surfaces of a new rule, and plugin fixtures.
 Use it when the diff meets the condition of a check.
 
 Report only high-confidence findings, in the output format of the lens.

@@ -16,7 +16,7 @@ use crate::common::{CommandOutput, commit_all, git, parse_json, run_fallow_raw};
 use serde_json::Value;
 use tempfile::TempDir;
 
-/// Invalid JSX from the issue: two sibling elements in one expression
+/// Invalid JSX from the finding: two sibling elements in one expression
 /// container. The parser stops in this file.
 const BROKEN_TSX: &str = r"import { usedOnlyByBroken } from './helper';
 
@@ -429,14 +429,14 @@ fn a_failed_gate_replaces_the_clean_status_line() {
         let output = run_fallow_raw(&args);
         assert_eq!(output.code, 1, "`{command}` stderr: {}", output.stderr);
         assert!(
-            !output.stderr.contains("No issues found"),
+            !output.stderr.contains("No findings found"),
             "`{command}` stderr: {}",
             output.stderr
         );
         assert!(
             output
                 .stderr
-                .contains("0 issues, parse-error gate failed: 1 file did not parse"),
+                .contains("0 findings, parse-error gate failed: 1 file did not parse"),
             "`{command}` stderr: {}",
             output.stderr
         );
@@ -463,14 +463,14 @@ fn a_failed_gate_replaces_the_clean_audit_status_line() {
     ]);
     assert_eq!(output.code, 1, "stderr: {}", output.stderr);
     assert!(
-        !output.stderr.contains("No issues in"),
+        !output.stderr.contains("No findings in"),
         "stderr: {}",
         output.stderr
     );
     assert!(
-        output
-            .stderr
-            .contains("0 issues in 1 changed file, parse-error gate failed: 1 file did not parse"),
+        output.stderr.contains(
+            "0 findings in 1 changed file, parse-error gate failed: 1 file did not parse"
+        ),
         "stderr: {}",
         output.stderr
     );
@@ -490,14 +490,14 @@ fn a_failed_gate_replaces_the_clean_grouped_status_line() {
     ]);
     assert_eq!(output.code, 1, "stderr: {}", output.stderr);
     assert!(
-        !output.stderr.contains("No issues found"),
+        !output.stderr.contains("No findings found"),
         "stderr: {}",
         output.stderr
     );
     assert!(
         output
             .stderr
-            .contains("0 issues, parse-error gate failed: 1 file did not parse"),
+            .contains("0 findings, parse-error gate failed: 1 file did not parse"),
         "stderr: {}",
         output.stderr
     );

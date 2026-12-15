@@ -186,7 +186,7 @@ const SUPPORTED: Support = Support::Supported;
 
 const NO_BASELINE_MESSAGE: &str = "`fallow <command>` does not load or save a baseline, so `<option>` has no effect. Use `<option>` with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow duplication` or `fallow health`, or use `fallow audit --dead-code-baseline`, `--health-baseline` or `--duplication-baseline`.";
 const AUDIT_BASELINE_MESSAGE: &str = "audit uses per-analysis baselines. Use --dead-code-baseline, --health-baseline, or --duplication-baseline (or save them with `fallow dead-code|health|duplication --save-baseline <file>`)";
-const OUTPUT_GATE_MESSAGE: &str = "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation";
+const OUTPUT_GATE_MESSAGE: &str = "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation";
 const BASELINES_MESSAGE: &str = "`fallow baselines prune` does not accept `<option>`. Name the files with --dead-code-baseline, --health-baseline and --duplication-baseline, or with the `baselines` section of the config.";
 const SECURITY_MESSAGE: &str = "<option> is not valid with `fallow security`.";
 const SUBCOMMAND_MESSAGE: &str = "<option> is not valid with `fallow <command>`.";
@@ -564,7 +564,7 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
         ],
     },
     row(
-        "--fail-on-issues",
+        "--fail-on-findings",
         &[
             OUTPUT_GATE_REJECTED,
             DOCTOR,

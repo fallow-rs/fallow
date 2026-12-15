@@ -605,7 +605,7 @@ impl ModuleInfoExtractor {
 
 /// The base test name a `mergeTests(...)` argument contributes: a bare fixture
 /// identifier (`mergeTests(testA, testB)`, issue #1210) or a factory call with a
-/// bare identifier callee (`mergeTests(billingTest(), ordersUiTest())`, issue
+/// bare identifier callee (`mergeTests(billingTest(), ordersUiTest())`, finding
 /// #1795). Other argument shapes (spreads, member-expression callees) abstain.
 fn playwright_merge_argument_base_name(argument: &Argument<'_>) -> Option<String> {
     match argument {

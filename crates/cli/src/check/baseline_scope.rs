@@ -50,7 +50,7 @@ pub(super) fn baseline_scope_reasons(
         )
         .insert_if(opts.scope.is_some(), ScopeReason::Scope)
         .insert_if(!opts.file.is_empty(), ScopeReason::File)
-        .insert_if(opts.filters.any_active(), ScopeReason::IssueTypeFilter)
+        .insert_if(opts.filters.any_active(), ScopeReason::RuleFilter)
         .insert_if(config.production(), ScopeReason::Production)
         .insert_if(
             config.include_entry_exports(),

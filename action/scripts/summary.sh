@@ -17,7 +17,7 @@ set -euo pipefail
 #               summary-fix.jq, because fix has no report kind.
 #
 # A binary with `fallow report` never uses the legacy renderers. The legacy
-# renderers do not know the issue kinds that later versions added, so a
+# renderers do not know the rules that later versions added, so a
 # fallback would hide findings. When the native and typed paths both give
 # nothing, the step writes a warning and one summary line instead.
 #
@@ -221,7 +221,7 @@ append_baseline_advisory() {
 # the native render did not run, and the summary names each gate once. `failed` lists each gate with `status: fail`,
 # which is not always a gate that failed the job. A default rule
 # (`error-severity-findings`, `health-findings`, `audit-verdict`) that the count
-# gate leaves unenforced when `fail-on-issues` is false can show as `failed` on
+# gate leaves unenforced when `fail-on-findings` is false can show as `failed` on
 # a green job. Without this line a repository that armed a gate and passed it
 # has no confirmation the input did anything.
 append_gate_summary() {
@@ -281,7 +281,7 @@ if append_typed_summary_if_available; then
 fi
 
 # A report-capable binary must not fall back to the legacy renderers: they do
-# not know newer issue kinds and would give an incomplete summary.
+# not know newer rules and would give an incomplete summary.
 if [ "${HAS_NATIVE_REPORT:-false}" = "true" ] && [ "$FALLOW_COMMAND" != "fix" ]; then
   echo "::warning::fallow could not render the job summary. The native render gave no output and no typed summary exists. See the earlier lines of this step log."
   printf '%s\n' "> **The job summary could not be rendered.** See the step log of the Job summary step." >> "$GITHUB_STEP_SUMMARY"

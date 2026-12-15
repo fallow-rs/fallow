@@ -250,8 +250,8 @@ fn reject_existing_fallow_config(root: &Path) -> Option<ExitCode> {
 }
 
 /// Scope difference between knip's `ignore` and fallow's `ignoreFindings`.
-/// knip suppresses every issue whose file path matches, including
-/// dependency and manifest issues; `ignoreFindings` only hides findings that
+/// knip suppresses every finding whose file path matches, including
+/// dependency and manifest findings; `ignoreFindings` only hides findings that
 /// a matching source file owns. Printed for every knip migration, not only
 /// when `ignore` was present, so the narrower semantics are stated before a
 /// user reaches for the key.
@@ -274,7 +274,7 @@ const KNIP_MIGRATION_DOCS_URL: &str = "https://fallow.tools/docs/migration/from-
 /// `error`. The rule names and the docs link follow.
 const KNIP_SEVERITY_NOTE: &str = "\
 Note: the migrated config sets these rules to `error`, because knip reports
-their issue types as errors. The fallow default for them is `warn`, and a
+their rules as errors. The fallow default for them is `warn`, and a
 warning does not fail a run.";
 
 /// Print the migrated-sources list, migration warnings, the knip

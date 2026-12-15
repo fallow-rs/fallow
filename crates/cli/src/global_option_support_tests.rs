@@ -241,11 +241,11 @@ fn doctor_rejects_every_option_except_project_presentation_and_ignored_noops() {
 
 #[test]
 fn commands_without_a_report_reject_the_output_and_gate_options() {
-    let message = "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation";
+    let message = "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation";
     for args in [
         &["init", "--ci"][..],
         &["schema", "--output-file", "x.json"],
-        &["schema", "config", "--fail-on-issues"],
+        &["schema", "config", "--fail-on-findings"],
         &["explain", "unused-files", "--sarif-file", "x.sarif"],
     ] {
         assert_eq!(rejection(args).as_deref(), Some(message), "{args:?}");
@@ -430,8 +430,8 @@ fn lean_applies_to_the_commands_with_a_lean_envelope() {
 
 #[test]
 fn the_impact_statusline_rejects_the_output_and_gate_options() {
-    let gate = "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation";
-    for option in ["--ci", "--fail-on-issues"] {
+    let gate = "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation";
+    for option in ["--ci", "--fail-on-findings"] {
         assert_eq!(
             rejection(&["impact", "statusline", option]).as_deref(),
             Some(gate),

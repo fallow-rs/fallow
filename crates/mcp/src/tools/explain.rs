@@ -8,7 +8,7 @@ use super::api_runtime::{json_success, programmatic_error_body};
 
 /// Run the `fallow_explain` tool through the typed programmatic API.
 pub async fn run_explain(_binary: &str, params: ExplainParams) -> Result<CallToolResult, McpError> {
-    match serialize_explain_programmatic_json(&params.issue_type, None) {
+    match serialize_explain_programmatic_json(&params.rule, None) {
         Ok(value) => Ok(json_success("fallow_explain", &value)),
         Err(error) => Ok(CallToolResult::error(vec![
             rmcp::model::ContentBlock::text(programmatic_error_body(&error)),
@@ -20,7 +20,7 @@ pub async fn run_explain(_binary: &str, params: ExplainParams) -> Result<CallToo
 pub fn build_explain_args(params: &ExplainParams) -> Vec<String> {
     vec![
         "explain".to_string(),
-        params.issue_type.clone(),
+        params.rule.clone(),
         "--format".to_string(),
         "json".to_string(),
         "--quiet".to_string(),
@@ -38,7 +38,7 @@ mod tests {
         let result = run_explain(
             "unused-binary-on-api-path",
             ExplainParams {
-                issue_type: "unused-export".to_string(),
+                rule: "unused-export".to_string(),
             },
         )
         .await
@@ -57,11 +57,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn run_explain_returns_structured_api_error_for_unknown_issue_type() {
+    async fn run_explain_returns_structured_api_error_for_unknown_rule() {
         let result = run_explain(
             "unused-binary-on-api-path",
             ExplainParams {
-                issue_type: "not-a-real-rule".to_string(),
+                rule: "not-a-real-rule".to_string(),
             },
         )
         .await
@@ -77,6 +77,6 @@ mod tests {
         let json: serde_json::Value = serde_json::from_str(&text.text).expect("json");
         assert_eq!(json["error"], true);
         assert_eq!(json["exit_code"], 2);
-        assert_eq!(json["code"], "unknown_issue_type");
+        assert_eq!(json["code"], "unknown_rule");
     }
 }

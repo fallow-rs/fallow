@@ -2377,7 +2377,7 @@ markers: `CodeDuplication` is in `NON_CORE_KINDS`.
   and no override applies, `with_stale_marker_check` sets
   `DuplicationConfig::check_stale_markers` to `false`, and the detector skips
   the check. This field is not a config key. The CLI raises `warn` to `error`
-  under `--fail-on-issues`. An entry at `error` fails the
+  under `--fail-on-findings`. An entry at `error` fails the
   `error-severity-findings` gate of `fallow duplication` and the bare run.
 
 ## Adding or changing an analyzer

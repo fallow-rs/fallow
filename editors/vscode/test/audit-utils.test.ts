@@ -60,7 +60,7 @@ const passAudit: AuditOutput = {
   elapsed_ms: 56,
   summary: {
     by_rule: {},
-    dead_code_issues: 0,
+    dead_code_findings: 0,
     dead_code_has_errors: false,
     complexity_findings: 0,
     max_cyclomatic: null,
@@ -98,7 +98,7 @@ const failAudit: AuditOutput = {
   elapsed_ms: 94,
   summary: {
     by_rule: {},
-    dead_code_issues: 1,
+    dead_code_findings: 1,
     dead_code_has_errors: true,
     complexity_findings: 0,
     max_cyclomatic: null,
@@ -296,7 +296,7 @@ describe("gatingCount", () => {
       ...failAudit,
       summary: {
         by_rule: {},
-        dead_code_issues: 4,
+        dead_code_findings: 4,
         dead_code_has_errors: true,
         complexity_findings: 2,
         max_cyclomatic: 30,
@@ -336,7 +336,7 @@ describe("gatingCount", () => {
       ...failAudit,
       summary: {
         ...failAudit.summary,
-        dead_code_issues: 0,
+        dead_code_findings: 0,
         dead_code_has_errors: false,
       },
       health: stylingHealth("error"),
@@ -358,7 +358,7 @@ describe("gatingCount with diff risk", () => {
   it("counts diff-risk findings under the all gate", () => {
     const audit: AuditOutput = {
       ...failAudit,
-      summary: { ...failAudit.summary, dead_code_issues: 0, dead_code_has_errors: false },
+      summary: { ...failAudit.summary, dead_code_findings: 0, dead_code_has_errors: false },
       attribution: { ...failAudit.attribution, diff_risk_introduced: 1 },
     };
     expect(gatingCount(audit)).toBe(1);
@@ -414,7 +414,7 @@ describe("buildAuditSummaryLines", () => {
       ...failAudit,
       summary: {
         by_rule: {},
-        dead_code_issues: 3,
+        dead_code_findings: 3,
         dead_code_has_errors: true,
         complexity_findings: 0,
         max_cyclomatic: null,
@@ -433,7 +433,7 @@ describe("buildAuditSummaryLines", () => {
       ...failAudit,
       summary: {
         ...failAudit.summary,
-        dead_code_issues: 0,
+        dead_code_findings: 0,
         dead_code_has_errors: false,
       },
       health: stylingHealth("error"),

@@ -22,7 +22,7 @@ const LSP_TIMEOUT: Duration = Duration::from_mins(3);
 
 /// Fields of the notification that are no finding count of one category.
 const NOT_CATEGORY_FIELDS: &[&str] = &[
-    "totalIssues",
+    "totalFindings",
     "duplicationPercentage",
     "changedSinceScope",
     "packageBaselines",
@@ -34,7 +34,7 @@ const NOT_CATEGORY_FIELDS: &[&str] = &[
 const NOT_SENT_ARRAYS: &[&str] = &["deprecated_exports_in_use"];
 
 /// The prefix of a field that counts only the findings of its array at
-/// `error` severity: the component health arrays, as `total_issues` counts
+/// `error` severity: the component health arrays, as `total_findings` counts
 /// them.
 const ENFORCED_PREFIX: &str = "enforced";
 

@@ -54,9 +54,9 @@ fn create_representative_types_project() -> RealSourceInput {
         r"
 export const defaultErrorMap = {};
 export const getErrorMap = () => defaultErrorMap;
-export type IssueData = { code?: string };
+export type FindingData = { code?: string };
 export type StringValidation = unknown;
-export type ZodCustomIssue = { code: string };
+export type ZodCustomFinding = { code: string };
 export class ZodError extends Error {}
 export type ZodErrorMap = unknown;
 export type ZodIssue = unknown;
@@ -80,12 +80,12 @@ export const ZodIssueCode = {};
 export const DIRTY = "dirty";
 export const INVALID = "invalid";
 export const OK = "ok";
-export const addIssueToContext = () => {};
+export const addFindingToContext = () => {};
 export const isAborted = () => false;
 export const isAsync = () => false;
 export const isDirty = () => false;
 export const isValid = () => true;
-export const makeIssue = () => ({});
+export const makeFinding = () => ({});
 export type AsyncParseReturnType<T = unknown> = Promise<T>;
 export type ParseContext = { common?: unknown };
 export type ParseInput = { data: unknown };

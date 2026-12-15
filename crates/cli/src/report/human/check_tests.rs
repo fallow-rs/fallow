@@ -1566,7 +1566,7 @@ fn off_severity_still_shows_section_when_items_present() {
 }
 
 #[test]
-fn all_issue_types_produce_output_lines() {
+fn all_rules_produce_output_lines() {
     let root = PathBuf::from("/project");
     let results = sample_results(&root);
     let rules = RulesConfig::default();
@@ -1798,7 +1798,7 @@ fn suppression_footer_names_a_stale_count_only_above_zero() {
     results.suppression_count = 2;
     assert_eq!(
         suppression_footer(&results).as_deref(),
-        Some("0 issues \u{00b7} 2 suppressed")
+        Some("0 findings \u{00b7} 2 suppressed")
     );
 
     results.stale_suppressions.push(StaleSuppression {
@@ -1806,7 +1806,7 @@ fn suppression_footer_names_a_stale_count_only_above_zero() {
         line: 1,
         col: 0,
         origin: SuppressionOrigin::Comment {
-            issue_kind: Some("unused-export".to_owned()),
+            finding_kind: Some("unused-export".to_owned()),
             reason: None,
             is_file_level: false,
             is_range: false,
@@ -1822,13 +1822,13 @@ fn suppression_footer_names_a_stale_count_only_above_zero() {
     });
     assert_eq!(
         suppression_footer(&results).as_deref(),
-        Some("1 issue \u{00b7} 2 suppressed \u{00b7} 1 stale suppression")
+        Some("1 finding \u{00b7} 2 suppressed \u{00b7} 1 stale suppression")
     );
 
     results.suppression_count = 0;
     assert_eq!(
         suppression_footer(&results).as_deref(),
-        Some("1 issue \u{00b7} 0 suppressed \u{00b7} 1 stale suppression")
+        Some("1 finding \u{00b7} 0 suppressed \u{00b7} 1 stale suppression")
     );
 }
 

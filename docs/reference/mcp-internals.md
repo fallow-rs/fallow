@@ -70,7 +70,7 @@ Sources of truth:
   (`MCP_RESOURCES`: URI, name, description, MIME type, template flag) and the
   URI scheme constants. Catalogue order is wire order.
 - `crates/mcp/src/resources.rs` renders every payload in-process and owns the
-  `fallow://explain/{issue_type}` template expansion. The logic lives in free
+  `fallow://explain/{rule}` template expansion. The logic lives in free
   functions because rmcp's `RequestContext` cannot be constructed in tests;
   the `ServerHandler` methods in `crates/mcp/src/server/mod.rs` are one-line
   delegators.
@@ -78,11 +78,11 @@ Sources of truth:
   strings served by the `fallow://tools/{name}` guide template.
 - Catalogue, explanation, task-matrix, and schema payloads use shared crates:
   `fallow_types::mcp_manifest`
-  (tools), `fallow_output::explain` plus `fallow_types::issue_meta` (issue types,
+  (tools), `fallow_output::explain` plus `fallow_types::finding_meta` (rules,
   explain index, explain documents), `fallow_types::task_matrix` (task
   matrix), and `crates/mcp/src/schemas.rs` (config, plugin, and rule-pack JSON
   Schemas, plus zero-config rule severities). `fallow schema` reads the same
-  sources, so the `mcp_resources`, `mcp_tools`, `issue_types`, and
+  sources, so the `mcp_resources`, `mcp_tools`, `rules`, and
   `task_matrix` manifest blocks and the resources agree by construction.
 
 Contract rules:
@@ -114,7 +114,7 @@ Contract rules:
   `code: "unknown_tool"` with `registered_tool: false` (correct the name).
   Membership is tested against `MCP_TOOLS`, so a new tool inherits the split
   without a resources-side change.
-- Unknown URIs and unknown issue types return a structured
+- Unknown URIs and unknown rules return a structured
   `resource_not_found` error whose `data` lists the known URIs and templates,
   or the nearest explain URIs plus the index URI. The wire code depends on the
   negotiated protocol: rmcp sends `-32002` to peers on protocol versions

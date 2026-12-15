@@ -1,5 +1,5 @@
 # Legacy renderer for fallow before 3.4.2. The action runs this file only when
-# the binary has no `fallow report`. Do not add new issue kinds: the binaries
+# the binary has no `fallow report`. Do not add new finding kinds: the binaries
 # that use this file do not emit them. Newer binaries render natively.
 
 # Job-summary renderer only. Sticky PR comments use the typed Rust renderer
@@ -60,7 +60,7 @@ def prod_hot_paths_touched: (.health.runtime_coverage.verdict // "") == "hot-pat
 def prod_hot_path_label($n):
   (if prod_hot_paths_touched then "hot path\(if $n == 1 then "" else "s" end) touched" else "hot path\(if $n == 1 then "" else "s" end)" end);
 
-(count(.check; "total_issues")) as $check |
+(count(.check; "total_findings")) as $check |
 # Visible groups plus what a presentation cap withheld, NOT `stats.clone_groups`.
 # The two differ for two unrelated reasons and only one of them belongs here:
 # a filtered combined run (`--changed-since`, a diff filter) leaves `stats`
@@ -106,12 +106,12 @@ if $total == 0 then
   "# \ud83c\udf3f Fallow\n\n" +
   (if $prod_advisory > 0 or $hot_paths > 0 then
     "> [!NOTE]\n> **Quality gate passed**\n\n" +
-    ":white_check_mark: No code issues \u00b7 :white_check_mark: No duplication \u00b7 :white_check_mark: No blocking health findings" +
+    ":white_check_mark: No code findings \u00b7 :white_check_mark: No duplication \u00b7 :white_check_mark: No blocking health findings" +
     (if $prod_advisory > 0 then " \u00b7 :information_source: **\($prod_advisory)** runtime coverage advisory finding\(if $prod_advisory == 1 then "" else "s" end)" else "" end) +
     (if $hot_paths > 0 then " \u00b7 :eyes: **\($hot_paths)** \(prod_hot_path_label($hot_paths))" else "" end)
   else
     "> [!NOTE]\n> **Quality gate passed**\n\n" +
-    ":white_check_mark: No code issues \u00b7 :white_check_mark: No duplication \u00b7 :white_check_mark: No complex functions"
+    ":white_check_mark: No code findings \u00b7 :white_check_mark: No duplication \u00b7 :white_check_mark: No complex functions"
   end) +
   (if $vitals.maintainability_avg then
     "\n\n| Metric | Value |\n|:-------|------:|\n" +
@@ -123,7 +123,7 @@ else
   "> [!WARNING]\n> **Review needed**\n\n" +
 
   # One-line status
-  (if $check > 0 then ":warning: **\($check)** code \(if $check == 1 then "issue" else "issues" end)" else ":white_check_mark: No code issues" end) +
+  (if $check > 0 then ":warning: **\($check)** code \(if $check == 1 then "finding" else "findings" end)" else ":white_check_mark: No code findings" end) +
   " \u00b7 " +
   (if $duplication > 0 then ":warning: **\($duplication)** clone \(if $duplication == 1 then "group" else "groups" end)" else ":white_check_mark: No duplication" end) +
   " \u00b7 " +
@@ -137,9 +137,9 @@ else
     "See inline review comments for per-finding details.\n\n"
   else "" end) +
 
-  # Code issues breakdown
+  # Code findings breakdown
   (if $check > 0 then
-    "<details>\n<summary><strong><a href=\"\(dead_code_docs)\">Code issues</a> (\($check))</strong></summary>\n\n" +
+    "<details>\n<summary><strong><a href=\"\(dead_code_docs)\">Code findings</a> (\($check))</strong></summary>\n\n" +
     "| Category | Count |\n|:---------|------:|\n" +
     ([
       (if (.check.unused_files | length) > 0 then "| [Unused files](\(docs("unused-files"))) | \(.check.unused_files | length) |" else null end),

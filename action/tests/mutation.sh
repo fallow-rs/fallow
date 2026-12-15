@@ -497,7 +497,7 @@ case "$*" in
   *--help*) echo "--sarif-file --format json"; exit 0 ;;
   *report*) exit 0 ;;
 esac
-printf '{"kind":"dead-code","schema_version":9,"version":"3.42.0","total_issues":0,"summary":{"total_issues":0},"unused_files":[],"unused_exports":[],"gate_outcomes":{}}\n'
+printf '{"kind":"dead-code","schema_version":9,"version":"3.42.0","total_findings":0,"summary":{"total_findings":0},"unused_files":[],"unused_exports":[],"gate_outcomes":{}}\n'
 SH
 chmod +x "$AM_GATE_WORK/bin/fallow"
 
@@ -518,7 +518,7 @@ am_gate_analyze() {
       GITHUB_STEP_SUMMARY="$run_dir/step_summary" \
       RUNNER_TEMP="$run_dir" \
       INPUT_ROOT="." INPUT_FORMAT="json" INPUT_ARTIFACTS_DIR="." \
-      INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="false" \
+      INPUT_COMMAND="dead-code" INPUT_FAIL_ON_FINDINGS="false" \
       FALLOW_MUTATION_RESULTS_FILE="$report" \
       env "$@" bash "$AM_SCRIPTS/analyze.sh" 2>&1
   )

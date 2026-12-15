@@ -44,7 +44,7 @@ pub struct LoadedBaselineStaleness {
     pub scope_reasons: fallow_output::BaselineScopeReasons,
     /// The mode the file records, for the note and the prune command.
     pub saved_mode: BaselineMode,
-    /// The categories of a dead-code file that an issue-type filter of this run
+    /// The categories of a dead-code file that a rule filter of this run
     /// does not report. Empty when no filter stops the comparison.
     pub uncovered_categories: Vec<String>,
     /// True when the file carried no key this command's baseline format
@@ -248,9 +248,9 @@ fn stand_down_note(report: &GateReport<'_>) -> String {
              Save it again with --include-entry-exports, or run without \
              --include-entry-exports, to gate on it."
         ),
-        Some(ScopeReason::IssueTypeFilter) if !report.uncovered_categories.is_empty() => format!(
+        Some(ScopeReason::RuleFilter) if !report.uncovered_categories.is_empty() => format!(
             "the baseline {path} holds {}, which this run does not report. Re-run without the \
-             issue-type filter to gate on it.",
+             rule filter to gate on it.",
             report.uncovered_categories.join(", "),
         ),
         _ => format!(

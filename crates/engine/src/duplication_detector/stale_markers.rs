@@ -45,7 +45,7 @@ impl FileMarkers {
         }
         let stale_hiders = suppressions
             .iter()
-            .filter(|s| s.issue_kind_target() == Some(Rule::StaleSuppression))
+            .filter(|s| s.finding_kind_target() == Some(Rule::StaleSuppression))
             .cloned()
             .collect();
         Some(Self {
@@ -113,7 +113,10 @@ struct MarkerUsage {
 }
 
 const fn is_duplication_marker(suppression: &Suppression) -> bool {
-    matches!(suppression.issue_kind_target(), Some(Rule::CodeDuplication))
+    matches!(
+        suppression.finding_kind_target(),
+        Some(Rule::CodeDuplication)
+    )
 }
 
 /// Whether a clone instance on the lines `start..=end` uses `marker`.
@@ -150,7 +153,7 @@ pub(super) fn stale_check_markers(suppressions: &[Suppression]) -> Vec<Suppressi
         .iter()
         .filter(|suppression| {
             is_duplication_marker(suppression)
-                || suppression.issue_kind_target() == Some(Rule::StaleSuppression)
+                || suppression.finding_kind_target() == Some(Rule::StaleSuppression)
         })
         .cloned()
         .collect()
@@ -252,7 +255,7 @@ fn stale_entry(path: &Path, marker: &Suppression) -> StaleSuppression {
         line: marker.comment_line,
         col: 0,
         origin: SuppressionOrigin::Comment {
-            issue_kind: marker.target_token(),
+            finding_kind: marker.target_token(),
             reason: marker.reason.clone(),
             is_file_level: marker.scope == SuppressionScope::File,
             is_range: marker.range_end_line().is_some(),

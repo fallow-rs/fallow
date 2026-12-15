@@ -28,7 +28,7 @@ schemars = { workspace = true, optional = true }
 # `serde_json` carries the free-form rule-object payload on
 # `AddToConfigValue::RuleObject` in the `output` module. The module is no
 # longer feature-gated (typed action wrappers in `output_dead_code` use
-# `IssueAction` at runtime), so `serde_json` ships unconditionally.
+# `FindingAction` at runtime), so `serde_json` ships unconditionally.
 serde_json = { workspace = true }
 rustc-hash = { workspace = true }
 

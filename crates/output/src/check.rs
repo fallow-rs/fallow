@@ -6,7 +6,7 @@ use fallow_types::envelope::{
     BaselineDeltas, BaselineMatch, CheckSummary, ElapsedMs, EntryPoints, Meta, RegressionResult,
     SchemaVersion, ToolVersion,
 };
-use fallow_types::output::{IssueAction, NextStep};
+use fallow_types::output::{FindingAction, NextStep};
 use fallow_types::output_health::{HealthFindingAction, HealthFindingActionType};
 use fallow_types::results::AnalysisResults;
 use fallow_types::workspace::WorkspaceDiagnostic;
@@ -106,7 +106,7 @@ pub const fn is_zero(count: &usize) -> bool {
 /// block inside the combined and audit envelopes).
 ///
 /// The body is the full `AnalysisResults` flattened into the envelope so
-/// every issue array (`unused_files`, `unused_exports`, ...) lives at the
+/// every finding array (`unused_files`, `unused_exports`, ...) lives at the
 /// top level, matching the existing wire shape. `entry_points` lifts the
 /// otherwise `#[serde(skip)]`'d `AnalysisResults::entry_point_summary` back
 /// into the JSON output. `summary` carries the per-category counts the
@@ -123,14 +123,14 @@ pub struct CheckOutput<R = AnalysisResults> {
     pub version: ToolVersion,
     /// Wall-clock analysis duration in milliseconds.
     pub elapsed_ms: ElapsedMs,
-    /// Total findings across all issue arrays; excludes `next_steps`.
-    pub total_issues: usize,
+    /// Total findings across all finding arrays; excludes `next_steps`.
+    pub total_findings: usize,
     /// Entry-point totals per source, when the analysis recorded them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entry_points: Option<EntryPoints>,
     /// Per-category finding counts.
     pub summary: CheckSummary,
-    /// Full analysis results, flattened so each issue array sits at the
+    /// Full analysis results, flattened so each finding array sits at the
     /// envelope root.
     #[serde(flatten)]
     pub results: R,
@@ -242,17 +242,17 @@ pub struct CheckOutput<R = AnalysisResults> {
     /// adjacent verification capabilities (trace, complexity breakdown, audit,
     /// workspace scoping). Each command is runnable as-is and never mutating;
     /// see [`NextStep`] for both contracts. Omitted when empty or when
-    /// `FALLOW_SUGGESTIONS=off`; does NOT contribute to `total_issues`.
+    /// `FALLOW_SUGGESTIONS=off`; does NOT contribute to `total_findings`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub next_steps: Vec<NextStep>,
 }
 
 /// Envelope emitted by `fallow dead-code --group-by ... --format json`.
 ///
-/// Issues are partitioned into resolver buckets (CODEOWNERS team, directory
+/// Findings are partitioned into resolver buckets (CODEOWNERS team, directory
 /// prefix, workspace package, or GitLab CODEOWNERS section) instead of flat
-/// arrays. Each bucket carries the same issue-array shape as the ungrouped
-/// `CheckOutput` body, plus per-group `key` / `owners` / `total_issues`.
+/// arrays. Each bucket carries the same finding-array shape as the ungrouped
+/// `CheckOutput` body, plus per-group `key` / `owners` / `total_findings`.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(
@@ -269,10 +269,10 @@ pub struct CheckGroupedOutput {
     pub version: ToolVersion,
     /// Wall-clock analysis duration in milliseconds.
     pub elapsed_ms: ElapsedMs,
-    /// Resolver the issues were grouped by.
+    /// Resolver the findings were grouped by.
     pub grouped_by: GroupByMode,
     /// Total findings across all groups.
-    pub total_issues: usize,
+    pub total_findings: usize,
     /// One bucket per resolver key.
     pub groups: Vec<CheckGroupedEntry>,
     /// `true` when the `unused-load-data-key` detector abstained for the whole
@@ -332,7 +332,7 @@ pub struct CheckGroupedOutput {
     /// URL and the rule definitions.
     #[serde(rename = "_meta", default, skip_serializing_if = "Option::is_none")]
     pub meta: Option<Meta>,
-    /// Diagnostics collected for the full analysis before issue grouping.
+    /// Diagnostics collected for the full analysis before finding grouping.
     /// See [`CheckOutput::workspace_diagnostics`] for the contract.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workspace_diagnostics: Vec<WorkspaceDiagnostic>,
@@ -354,7 +354,7 @@ pub struct CheckGroupedEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owners: Option<Vec<String>>,
     /// Findings in this group.
-    pub total_issues: usize,
+    pub total_findings: usize,
     /// Group-scoped analysis results, flattened like the ungrouped body.
     #[serde(flatten)]
     pub results: AnalysisResults,
@@ -422,7 +422,7 @@ fn check_envelope<R: std::borrow::Borrow<AnalysisResults>>(
         schema_version: SchemaVersion(input.schema_version),
         version: ToolVersion(input.version),
         elapsed_ms: ElapsedMs(input.elapsed.as_millis() as u64),
-        total_issues: results.total_issues(),
+        total_findings: results.total_findings(),
         entry_points: results
             .entry_point_summary
             .as_ref()
@@ -756,7 +756,7 @@ fn rewrite_health_suppress_line_actions(
 fn collect_action_kinds(
     path: &Path,
     line: u32,
-    actions: &[IssueAction],
+    actions: &[FindingAction],
     anchors: &mut BTreeMap<SuppressAnchor, Vec<String>>,
 ) {
     for action in actions {
@@ -789,9 +789,9 @@ fn collect_health_action_kinds(
     }
 }
 
-fn rewrite_action_comments(actions: &mut [IssueAction], comment: &str) {
+fn rewrite_action_comments(actions: &mut [FindingAction], comment: &str) {
     for action in actions {
-        if let IssueAction::SuppressLine(suppress) = action {
+        if let FindingAction::SuppressLine(suppress) = action {
             suppress.comment = comment.to_string();
         }
     }
@@ -809,9 +809,9 @@ fn suppress_anchor(path: &Path, line: u32) -> SuppressAnchor {
     (path.display().to_string(), line)
 }
 
-fn suppress_line_comment(action: &IssueAction) -> Option<&str> {
+fn suppress_line_comment(action: &FindingAction) -> Option<&str> {
     match action {
-        IssueAction::SuppressLine(action) => Some(&action.comment),
+        FindingAction::SuppressLine(action) => Some(&action.comment),
         _ => None,
     }
 }
@@ -871,7 +871,7 @@ fn suppression_kind_rank(kind: &str) -> usize {
 #[must_use]
 pub fn build_check_summary(results: &AnalysisResults) -> CheckSummary {
     CheckSummary {
-        total_issues: results.total_issues(),
+        total_findings: results.total_findings(),
         prop_drilling_chains: results.enforced_prop_drilling_count(),
         thin_wrappers: results.enforced_thin_wrapper_count(),
         duplicate_prop_shapes: results.enforced_duplicate_prop_shape_count(),
@@ -945,7 +945,7 @@ mod tests {
     use fallow_types::workspace::WorkspaceDiagnosticKind;
 
     #[test]
-    fn build_check_output_counts_issues_and_entry_points() {
+    fn build_check_output_counts_findings_and_entry_points() {
         let mut results = AnalysisResults::default();
         results
             .unused_files
@@ -965,7 +965,7 @@ mod tests {
         });
 
         assert_eq!(output.schema_version.0, 7);
-        assert_eq!(output.total_issues, 1);
+        assert_eq!(output.total_findings, 1);
         assert_eq!(output.summary.unused_files, 1);
         assert_eq!(output.elapsed_ms.0, 42);
     }
@@ -1252,7 +1252,7 @@ mod tests {
             version: ToolVersion("0.0.0".to_string()),
             elapsed_ms: ElapsedMs(1),
             grouped_by: GroupByMode::Directory,
-            total_issues: 0,
+            total_findings: 0,
             groups: Vec::new(),
             unused_load_data_keys_global_abstain: false,
             cascade_hidden: 0,
@@ -1295,7 +1295,7 @@ mod tests {
             version: ToolVersion("0.0.0".to_string()),
             elapsed_ms: ElapsedMs(1),
             grouped_by: GroupByMode::Directory,
-            total_issues: 0,
+            total_findings: 0,
             groups: Vec::new(),
             unused_load_data_keys_global_abstain: false,
             cascade_hidden: 0,
@@ -1345,9 +1345,9 @@ mod tests {
         );
     }
 
-    fn suppress_comment(actions: &[IssueAction]) -> Option<&str> {
+    fn suppress_comment(actions: &[FindingAction]) -> Option<&str> {
         actions.iter().find_map(|action| match action {
-            IssueAction::SuppressLine(action) => Some(action.comment.as_str()),
+            FindingAction::SuppressLine(action) => Some(action.comment.as_str()),
             _ => None,
         })
     }

@@ -448,14 +448,14 @@ async fn run_fallow_exit_code_1_with_stderr_returns_stdout_not_stderr() {
         "analyze",
         &[
             "-c".to_string(),
-            "echo '{\"issues\":1}'; echo 'debug warning' >&2; exit 1".to_string(),
+            "echo '{\"findings\":1}'; echo 'debug warning' >&2; exit 1".to_string(),
         ],
     )
     .await
     .unwrap();
     assert_eq!(result.is_error, Some(false));
     let text = extract_text(&result);
-    assert!(text.contains("issues"));
+    assert!(text.contains("findings"));
     assert!(!text.contains("debug warning"));
 }
 
@@ -1017,7 +1017,7 @@ async fn run_fallow_output_limit_names_the_parameters_that_narrow_the_tool() {
         .iter()
         .filter_map(serde_json::Value::as_str)
         .collect();
-    assert!(narrow.contains(&"issue_types"), "{narrow:?}");
+    assert!(narrow.contains(&"only_rules"), "{narrow:?}");
     assert!(narrow.contains(&"workspace"), "{narrow:?}");
     let help = body["help"].as_str().expect("help string");
     assert!(

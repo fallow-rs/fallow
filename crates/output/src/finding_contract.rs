@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 
 use fallow_types::envelope::{Meta, MetaMetric, MetaRule};
-pub use fallow_types::issue_meta::CODECLIMATE_RESULT_CODES;
-use fallow_types::issue_meta::{
-    IssueResultMeta, issue_meta_by_code, issue_result_meta_by_code, result_issue_metas,
+pub use fallow_types::finding_meta::CODECLIMATE_RESULT_CODES;
+use fallow_types::finding_meta::{
+    FindingResultMeta, finding_meta_by_code, finding_result_meta_by_code, result_finding_metas,
 };
 use fallow_types::results::AnalysisResults;
 
@@ -24,12 +24,12 @@ pub const ACTIONS_AUTO_FIXABLE_FIELD_DEFINITION: &str = "Evaluated PER FINDING, 
 
 /// Output-facing contract metadata for a serialized dead-code result row.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct IssueOutputContract {
-    /// Canonical issue code that owns this result array.
+pub struct FindingOutputContract {
+    /// Canonical finding code that owns this result array.
     pub code: &'static str,
-    /// Serialized `AnalysisResults` array key that carries this issue row.
+    /// Serialized `AnalysisResults` array key that carries this finding row.
     pub result_key: &'static str,
-    /// Whether `result_key` contributes to `AnalysisResults::total_issues()`.
+    /// Whether `result_key` contributes to `AnalysisResults::total_findings()`.
     pub counts_in_total: bool,
     /// Label used by CI summary tables.
     pub summary_label: &'static str,
@@ -47,10 +47,10 @@ pub struct IssueOutputContract {
     pub codeclimate_check_names: Vec<String>,
 }
 
-impl IssueOutputContract {
+impl FindingOutputContract {
     #[must_use]
-    fn from_result_meta(meta: &IssueResultMeta) -> Self {
-        let issue = issue_meta_by_code(meta.code).unwrap_or_else(|| {
+    fn from_result_meta(meta: &FindingResultMeta) -> Self {
+        let finding = finding_meta_by_code(meta.code).unwrap_or_else(|| {
             panic!(
                 "output contract must reference RuleDescriptor row: {}",
                 meta.code
@@ -65,8 +65,8 @@ impl IssueOutputContract {
             meta_name: meta.meta_name,
             meta_description: meta.meta_description,
             meta_docs_path: meta.meta_docs_path,
-            sarif_rule_ids: issue.sarif_rule_ids(),
-            codeclimate_check_names: issue.codeclimate_check_names(),
+            sarif_rule_ids: finding.sarif_rule_ids(),
+            codeclimate_check_names: finding.codeclimate_check_names(),
         }
     }
 }
@@ -75,7 +75,7 @@ impl IssueOutputContract {
 #[must_use]
 pub fn check_meta() -> Meta {
     let mut rules = BTreeMap::new();
-    for contract in issue_output_contracts() {
+    for contract in finding_output_contracts() {
         rules.insert(
             contract.code.to_string(),
             MetaRule {
@@ -89,7 +89,7 @@ pub fn check_meta() -> Meta {
         MISSING_SUPPRESSION_REASON_CODE.to_string(),
         MetaRule {
             name: Some("Missing Suppression Reason".to_string()),
-            description: Some("A fallow-ignore-next-line or fallow-ignore-file suppression omits the explanatory reason required by the requireSuppressionReason rule. Add a short reason after the suppression token, or remove the suppression if the issue is no longer intentional.".to_string()),
+            description: Some("A fallow-ignore-next-line or fallow-ignore-file suppression omits the explanatory reason required by the requireSuppressionReason rule. Add a short reason after the suppression token, or remove the suppression if the finding is no longer intentional.".to_string()),
             docs: Some(rule_docs_url("rules/missing-suppression-reason")),
         },
     );
@@ -113,7 +113,7 @@ pub fn check_meta() -> Meta {
                 name: Some("Enforced prop-drilling chains".to_string()),
                 description: Some("Number of prop-drilling chains with saved effective_severity set to error. Warning chains are excluded; the counter is omitted when zero.".to_string()),
                 range: Some("Non-negative integer".to_string()),
-                interpretation: Some("Each counted chain contributes to total_issues and CI error gates. The finding array can also contain advisory chains excluded from this counter.".to_string()),
+                interpretation: Some("Each counted chain contributes to total_findings and CI error gates. The finding array can also contain advisory chains excluded from this counter.".to_string()),
             },
         ),
         ("summary.thin_wrappers".to_owned(), component_error_metric("Thin wrappers")),
@@ -140,7 +140,7 @@ pub fn retain_reported_rules<'a>(
     results: impl IntoIterator<Item = &'a AnalysisResults>,
 ) {
     let results: Vec<&AnalysisResults> = results.into_iter().collect();
-    let reported: Vec<&'static str> = issue_output_contracts()
+    let reported: Vec<&'static str> = finding_output_contracts()
         .filter(|contract| {
             results.iter().any(|results| {
                 // A result key without a mapping keeps its rule, so a new
@@ -171,7 +171,7 @@ fn component_error_metric(name: &str) -> MetaMetric {
         name: Some(format!("Enforced {name}")),
         description: Some("Number of findings with saved effective_severity set to error. Warnings are excluded; the counter is omitted when zero.".to_owned()),
         range: Some("Non-negative integer".to_owned()),
-        interpretation: Some("Each counted finding contributes to total_issues and CI error gates. The finding array can also contain advisory warnings.".to_owned()),
+        interpretation: Some("Each counted finding contributes to total_findings and CI error gates. The finding array can also contain advisory warnings.".to_owned()),
     }
 }
 
@@ -197,7 +197,7 @@ pub const ARCHITECTURE_RESULT_KEYS: &[&str] = &[
 #[must_use]
 pub fn architecture_meta() -> Meta {
     let mut meta = check_meta();
-    let architecture_codes: Vec<&'static str> = issue_output_contracts()
+    let architecture_codes: Vec<&'static str> = finding_output_contracts()
         .filter(|contract| ARCHITECTURE_RESULT_KEYS.contains(&contract.result_key))
         .map(|contract| contract.code)
         .collect();
@@ -223,14 +223,14 @@ pub fn rule_docs_url(docs_path: &str) -> String {
 }
 
 /// Output-facing dead-code result contracts in stable registry order.
-pub fn issue_output_contracts() -> impl Iterator<Item = IssueOutputContract> {
-    result_issue_metas().map(IssueOutputContract::from_result_meta)
+pub fn finding_output_contracts() -> impl Iterator<Item = FindingOutputContract> {
+    result_finding_metas().map(FindingOutputContract::from_result_meta)
 }
 
-/// Output-facing dead-code result contract by issue code.
+/// Output-facing dead-code result contract by finding code.
 #[must_use]
-pub fn issue_output_contract_by_code(code: &str) -> Option<IssueOutputContract> {
-    issue_result_meta_by_code(code).map(IssueOutputContract::from_result_meta)
+pub fn finding_output_contract_by_code(code: &str) -> Option<FindingOutputContract> {
+    finding_result_meta_by_code(code).map(FindingOutputContract::from_result_meta)
 }
 
 #[cfg(test)]
@@ -261,7 +261,7 @@ mod tests {
     #[test]
     fn every_contract_result_key_maps_to_a_result_array() {
         let results = AnalysisResults::default();
-        for contract in issue_output_contracts() {
+        for contract in finding_output_contracts() {
             assert_eq!(
                 results.result_key_has_findings(contract.result_key),
                 Some(false),
@@ -307,7 +307,7 @@ mod tests {
     #[test]
     fn architecture_meta_lists_only_architecture_rules() {
         let meta = architecture_meta();
-        let expected: BTreeSet<&str> = issue_output_contracts()
+        let expected: BTreeSet<&str> = finding_output_contracts()
             .filter(|contract| ARCHITECTURE_RESULT_KEYS.contains(&contract.result_key))
             .map(|contract| contract.code)
             .collect();
@@ -321,13 +321,13 @@ mod tests {
 
     #[test]
     fn every_architecture_result_key_names_a_result_row() {
-        let keys: BTreeSet<&str> = issue_output_contracts()
+        let keys: BTreeSet<&str> = finding_output_contracts()
             .map(|contract| contract.result_key)
             .collect();
         for key in ARCHITECTURE_RESULT_KEYS {
             assert!(keys.contains(key), "`{key}` is not a result array key");
         }
-        let architecture_rows = issue_output_contracts()
+        let architecture_rows = finding_output_contracts()
             .filter(|contract| ARCHITECTURE_RESULT_KEYS.contains(&contract.result_key))
             .count();
         assert_eq!(architecture_rows, ARCHITECTURE_RESULT_KEYS.len());
@@ -335,8 +335,8 @@ mod tests {
 
     #[test]
     fn every_result_row_has_output_contract() {
-        let result_codes: BTreeSet<&str> = result_issue_metas().map(|meta| meta.code).collect();
-        let output_codes: BTreeSet<&str> = issue_output_contracts()
+        let result_codes: BTreeSet<&str> = result_finding_metas().map(|meta| meta.code).collect();
+        let output_codes: BTreeSet<&str> = finding_output_contracts()
             .map(|contract| contract.code)
             .collect();
         assert_eq!(result_codes, output_codes);
@@ -344,7 +344,7 @@ mod tests {
 
     #[test]
     fn summary_contracts_are_present() {
-        for contract in issue_output_contracts() {
+        for contract in finding_output_contracts() {
             assert!(!contract.summary_label.is_empty());
             assert!(!contract.summary_docs_anchor.is_empty());
             assert!(!contract.meta_name.is_empty());
@@ -369,15 +369,15 @@ mod tests {
         );
     }
 
-    /// Each `_meta.rules` key is an issue type, and the docs site has one
-    /// rule page for each issue type at `rules/<id>/`.
+    /// Each `_meta.rules` key is a rule, and the docs site has one
+    /// rule page for each rule at `rules/<id>/`.
     #[test]
     fn check_meta_links_each_rule_to_its_rule_page() {
         for (code, rule) in check_meta().rules {
             assert!(
                 code == MISSING_SUPPRESSION_REASON_CODE
-                    || issue_output_contract_by_code(&code).is_some(),
-                "_meta.rules key {code} is not an issue type"
+                    || finding_output_contract_by_code(&code).is_some(),
+                "_meta.rules key {code} is not a rule"
             );
             assert_eq!(
                 rule.docs,
@@ -389,7 +389,7 @@ mod tests {
 
     #[test]
     fn ci_format_contracts_are_present() {
-        for contract in issue_output_contracts() {
+        for contract in finding_output_contracts() {
             assert!(
                 contract
                     .sarif_rule_ids
@@ -422,7 +422,7 @@ mod tests {
     #[test]
     fn component_health_codeclimate_contracts_are_present() {
         for code in ["duplicate-prop-shape", "thin-wrapper"] {
-            let contract = issue_output_contracts()
+            let contract = finding_output_contracts()
                 .find(|contract| contract.code == code)
                 .expect("component-health contract must be present");
             let expected = format!("fallow/{code}");

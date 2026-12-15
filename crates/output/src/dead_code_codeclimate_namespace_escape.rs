@@ -1,9 +1,9 @@
-//! CodeClimate issues for namespace escapes.
+//! CodeClimate findings for namespace escapes.
 
 use super::*;
 
-pub(super) fn push_namespace_escape_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+pub(super) fn push_namespace_escape_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     escapes: &[fallow_types::output_dead_code::NamespaceEscapeFinding],
     root: &Path,
     severity: Severity,
@@ -19,11 +19,11 @@ pub(super) fn push_namespace_escape_issues(
             &escape.local_name,
             &module,
         ]);
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             entry.finding_id.as_deref(),
             entry.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/namespace-escape",
                 description: &escape.message(&module),
                 severity: level,

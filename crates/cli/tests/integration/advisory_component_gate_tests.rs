@@ -34,7 +34,7 @@ fn component_errors_enforce_dead_code_and_combined_gates() {
             for strict in [false, true] {
                 let mut args = vec!["--quiet", "--no-cache", "--format", "json"];
                 if strict {
-                    args.push("--fail-on-issues");
+                    args.push("--fail-on-findings");
                 }
                 let output = run_fallow_in_root("dead-code", project.path(), &args);
                 let report = parse_analysis(&output);
@@ -43,7 +43,7 @@ fn component_errors_enforce_dead_code_and_combined_gates() {
                     "{rule}={severity}: {}",
                     output.stdout
                 );
-                assert_eq!(report["total_issues"], expected_total);
+                assert_eq!(report["total_findings"], expected_total);
                 assert_eq!(
                     report["gate_outcomes"]["error-severity-findings"]["observed"],
                     json!(f64::from(u32::try_from(expected_total).unwrap()))
@@ -70,7 +70,7 @@ fn component_errors_enforce_dead_code_and_combined_gates() {
                     "dead-code",
                 ];
                 if strict {
-                    args.push("--fail-on-issues");
+                    args.push("--fail-on-findings");
                 }
                 let output = run_fallow_raw(&args);
                 assert_eq!(
@@ -79,7 +79,7 @@ fn component_errors_enforce_dead_code_and_combined_gates() {
                     output.stdout
                 );
                 assert_eq!(
-                    parse_analysis(&output)["check"]["total_issues"],
+                    parse_analysis(&output)["check"]["total_findings"],
                     expected_total
                 );
             }
@@ -110,7 +110,7 @@ fn component_source_overrides_control_enforcement_and_detection() {
                 serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
             config["overrides"] = json!([{"files": ["src/**"], "rules": {rule: source}}]);
             std::fs::write(path, config.to_string()).unwrap();
-            let output = dead_code(project.path(), &["--fail-on-issues"]);
+            let output = dead_code(project.path(), &["--fail-on-findings"]);
             assert_eq!(
                 output.code, expected_code,
                 "{rule} {base}/{source}: {}",
@@ -132,10 +132,10 @@ fn component_source_overrides_control_enforcement_and_detection() {
     config["overrides"] =
         json!([{"files": ["src/form.tsx"], "rules": {"duplicate-prop-shape": "error"}}]);
     std::fs::write(path, config.to_string()).unwrap();
-    let output = dead_code(project.path(), &["--fail-on-issues"]);
+    let output = dead_code(project.path(), &["--fail-on-findings"]);
     let report = parse_analysis(&output);
     assert_eq!(output.code, 1, "{}", output.stdout);
-    assert_eq!(report["total_issues"], 1);
+    assert_eq!(report["total_findings"], 1);
     assert_eq!(report["summary"]["duplicate_prop_shapes"], 1);
     assert_eq!(
         report["duplicate_prop_shapes"]
@@ -167,10 +167,10 @@ fn component_baselines_filter_reviewed_findings() {
         );
         let reviewed = dead_code(
             project.path(),
-            &["--baseline", baseline_arg, "--fail-on-issues"],
+            &["--baseline", baseline_arg, "--fail-on-findings"],
         );
         assert_eq!(reviewed.code, 0, "{}", reviewed.stdout);
-        assert_eq!(parse_analysis(&reviewed)["total_issues"], 0);
+        assert_eq!(parse_analysis(&reviewed)["total_findings"], 0);
         assert!(
             parse_analysis(&reviewed)[collection]
                 .as_array()
@@ -237,7 +237,7 @@ fn component_audit_distinguishes_inherited_and_introduced_findings() {
                 assert_eq!(report["dead_code"][collection][0]["introduced"], false);
             } else {
                 assert_eq!(report["summary"]["dead_code_has_errors"], true);
-                assert_eq!(report["summary"]["dead_code_issues"], expected);
+                assert_eq!(report["summary"]["dead_code_findings"], expected);
             }
         }
         let source = if rule == "thin-wrapper" {
@@ -302,8 +302,8 @@ fn component_ci_formats_and_saved_reports_keep_enforced_errors() {
         for historical in [false, true] {
             let mut archive = report.clone();
             if historical {
-                archive["total_issues"] = json!(0);
-                archive["summary"]["total_issues"] = json!(0);
+                archive["total_findings"] = json!(0);
+                archive["summary"]["total_findings"] = json!(0);
                 archive["summary"]
                     .as_object_mut()
                     .unwrap()
@@ -339,7 +339,7 @@ fn component_ci_formats_and_saved_reports_keep_enforced_errors() {
             }
         }
         let mut corrupt = report;
-        corrupt["total_issues"] = json!(19);
+        corrupt["total_findings"] = json!(19);
         std::fs::write(&saved, corrupt.to_string()).unwrap();
         let output = run_fallow_raw(&[
             "report",

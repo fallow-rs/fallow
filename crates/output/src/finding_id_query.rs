@@ -36,8 +36,8 @@ pub enum FindingIdQueryReason {
     Scope,
     /// One or more `--file`.
     File,
-    /// An issue-type filter such as `--only-rules unused-export`.
-    IssueTypeFilter,
+    /// A rule filter such as `--only-rules unused-export`.
+    RuleFilter,
     /// Production mode, from the flag or from the project config. It removes
     /// test, story and dev files before the analysis, so a finding in such a
     /// file is never seen. A project that sets production mode in its config
@@ -71,7 +71,7 @@ impl FindingIdQueryReason {
             Self::ChangedWorkspaces => "changed-workspaces",
             Self::Scope => "scope",
             Self::File => "file",
-            Self::IssueTypeFilter => "issue-type-filter",
+            Self::RuleFilter => "rule-filter",
             Self::Production => "production",
             Self::IncludeEntryExports => "include-entry-exports",
             Self::Baseline => "baseline",
@@ -92,7 +92,7 @@ impl From<ScopeReason> for FindingIdQueryReason {
             ScopeReason::ChangedWorkspaces => Self::ChangedWorkspaces,
             ScopeReason::Scope => Self::Scope,
             ScopeReason::File => Self::File,
-            ScopeReason::IssueTypeFilter => Self::IssueTypeFilter,
+            ScopeReason::RuleFilter => Self::RuleFilter,
             ScopeReason::Production => Self::Production,
             ScopeReason::IncludeEntryExports => Self::IncludeEntryExports,
         }
@@ -122,7 +122,7 @@ pub struct FindingIdQuery {
     /// Otherwise its state is unknown.
     pub missing: Vec<String>,
     /// The missing ids that the analysis still found before a filter of this
-    /// run (scope, baseline, issue-type filter) removed them. Such a finding
+    /// run (scope, baseline, rule filter) removed them. Such a finding
     /// still exists.
     pub filtered: Vec<String>,
     /// True when no option of this run can hide a finding without a fix, and

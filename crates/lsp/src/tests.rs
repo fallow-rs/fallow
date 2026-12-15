@@ -598,12 +598,9 @@ fn only_a_cancel_before_any_root_finished_leaves_semantic_changes_unused() {
 }
 
 #[test]
-fn diagnostic_issue_types_keep_user_order_and_labels() {
-    let issue_types = diagnostic_issue_types();
-    let codes: Vec<&str> = issue_types
-        .iter()
-        .map(|issue| issue.code.as_str())
-        .collect();
+fn diagnostic_rules_keep_user_order_and_labels() {
+    let rules = diagnostic_rules();
+    let codes: Vec<&str> = rules.iter().map(|issue| issue.code.as_str()).collect();
 
     // Editors save code filters by these codes. A change to this list is a
     // change to the editor contract, so update it on purpose only.
@@ -672,7 +669,7 @@ fn diagnostic_issue_types_keep_user_order_and_labels() {
         ]
     );
     assert_eq!(
-        issue_types
+        rules
             .iter()
             .find(|issue| issue.code == "test-only-dependency")
             .map(|issue| issue.label.as_str()),
@@ -867,9 +864,9 @@ async fn windows_initialization_publishes_uri_safe_diagnostics() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn fallow_issue_types_request_is_served() {
+async fn fallow_rules_request_is_served() {
     let (mut service, _) = LspService::build(FallowLspServer::new)
-        .custom_method("fallow/issueTypes", FallowLspServer::issue_types)
+        .custom_method("fallow/rules", FallowLspServer::rules)
         .finish();
 
     let initialize = Request::build("initialize")
@@ -886,25 +883,25 @@ async fn fallow_issue_types_request_is_served() {
         .expect("initialize request should return a response");
     assert!(response.is_ok());
 
-    let issue_types = Request::build("fallow/issueTypes").id(2).finish();
+    let rules = Request::build("fallow/rules").id(2).finish();
     let response = service
         .ready()
         .await
         .expect("service should be ready")
-        .call(issue_types)
+        .call(rules)
         .await
         .expect("custom request should be handled")
         .expect("custom request should return a response");
 
     assert!(
         response.is_ok(),
-        "fallow/issueTypes must not return method_not_found"
+        "fallow/rules must not return method_not_found"
     );
     let result = response
         .result()
-        .expect("issue type response should be ok")
+        .expect("rule response should be ok")
         .as_array()
-        .expect("issue type response should be an array");
+        .expect("rule response should be an array");
     let declared: Vec<_> = fallow_types::rules::RULES
         .iter()
         .filter_map(|row| row.hosts.lsp.binding())
@@ -975,7 +972,7 @@ fn path_text(path: &Path) -> String {
 fn parse_initialization_options_reads_full_payload() {
     let opts = json!({
         "configPath": "config/fallow.json",
-        "issueTypes": {
+        "rules": {
             "unused-exports": false
         },
         "mutedCategories": ["code-duplication", "unused-file"],
@@ -1005,9 +1002,9 @@ fn parse_initialization_options_reads_full_payload() {
     assert_eq!(parsed.config_path.as_deref(), Some("config/fallow.json"));
     assert_eq!(
         parsed
-            .issue_types
+            .rules
             .as_ref()
-            .and_then(|issue_types| issue_types.get("unused-exports")),
+            .and_then(|rules| rules.get("unused-exports")),
         Some(&false)
     );
     assert_eq!(
@@ -1079,9 +1076,9 @@ fn parse_initialization_options_is_permissive_for_missing_or_malformed_payload()
 }
 
 #[test]
-fn disabled_diagnostic_codes_union_issue_types_and_exact_muted_categories() {
+fn disabled_diagnostic_codes_union_rules_and_exact_muted_categories() {
     let options = LspInitializationOptions {
-        issue_types: Some(std::collections::BTreeMap::from([
+        rules: Some(std::collections::BTreeMap::from([
             ("unused-exports".to_string(), false),
             ("unused-files".to_string(), true),
         ])),
@@ -1098,7 +1095,7 @@ fn disabled_diagnostic_codes_union_issue_types_and_exact_muted_categories() {
     assert_eq!(
         disabled,
         FxHashSet::from_iter(["code-duplication".to_string(), "unused-export".to_string()]),
-        "muted diagnostic codes and disabled issue-type keys form a validated union",
+        "muted diagnostic codes and disabled rule keys form a validated union",
     );
 }
 
@@ -2493,7 +2490,7 @@ async fn analysis_complete_notification_reports_dropped_changed_since_scope() {
     let invalid = run_blocking_analysis(&changed_since_input(root, "definitely-not-a-ref", None))
         .expect("analysis with dropped changed-since ref succeeds");
 
-    let full_scope_issue_count = invalid.analysis.results.total_issues();
+    let full_scope_finding_count = invalid.analysis.results.total_findings();
     let (mut service, socket) = LspService::build(FallowLspServer::new).finish();
     let initialize = Request::build("initialize")
         .params(json!({"capabilities": {}}))
@@ -2532,7 +2529,7 @@ async fn analysis_complete_notification_reports_dropped_changed_since_scope() {
         "definitely-not-a-ref"
     );
     assert_eq!(params["changedSinceScope"]["state"], "dropped");
-    assert_eq!(params["totalIssues"], full_scope_issue_count);
+    assert_eq!(params["totalFindings"], full_scope_finding_count);
 }
 
 #[test]
@@ -2568,18 +2565,16 @@ fn attach_changed_since_data_leaves_non_object_data_intact() {
 }
 
 #[test]
-fn issue_type_mapping_codes_are_singular() {
-    for issue_type in fallow_types::issue_meta::diagnostic_issue_metas() {
-        let Some(config_key) = issue_type.config_key else {
+fn rule_mapping_codes_are_singular() {
+    for rule in fallow_types::finding_meta::diagnostic_finding_metas() {
+        let Some(config_key) = rule.config_key else {
             continue;
         };
         assert!(
             // `alias` is a singular word that ends in `s`.
-            !issue_type.code.ends_with('s')
-                || issue_type.code.ends_with("ss")
-                || issue_type.code.ends_with("alias"),
+            !rule.code.ends_with('s') || rule.code.ends_with("ss") || rule.code.ends_with("alias"),
             "Diagnostic code '{}' for config key '{config_key}' should be singular",
-            issue_type.code
+            rule.code
         );
     }
 }
@@ -2960,7 +2955,7 @@ async fn security_diagnostics_push_when_client_never_pulls() {
     use futures::StreamExt;
 
     // The opt-in author-time security surface must reach a client that
-    // advertises pull-diagnostics `refreshSupport` but never issues a
+    // advertises pull-diagnostics `refreshSupport` but never findings a
     // `textDocument/diagnostic` (fallow's own VS Code extension does
     // exactly this). Delivery keys on the OBSERVED pull, so the new
     // `security-sink` code rides the push path like any other. This locks
@@ -3574,7 +3569,7 @@ async fn initialization_mutes_the_same_diagnostics_for_push_and_pull() {
         .params(json!({
             "capabilities": {},
             "initializationOptions": {
-                "issueTypes": {
+                "rules": {
                     "unused-exports": false,
                     "unused-files": true
                 },

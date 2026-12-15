@@ -435,7 +435,7 @@ fn write_html(
 
     if !opts.flags.contains(VizFlags::QUIET) {
         let file_count = data.summary.total_files;
-        let issue_count = data.summary.unused_files
+        let finding_count = data.summary.unused_files
             + data.summary.unused_exports
             + data.summary.unused_deps
             + data.summary.unresolved_imports
@@ -443,7 +443,7 @@ fn write_html(
             + data.summary.clone_groups
             + data.summary.boundary_violations;
         eprintln!(
-            "Visualization generated in {:.0}ms ({file_count} files, {issue_count} findings)",
+            "Visualization generated in {:.0}ms ({file_count} files, {finding_count} findings)",
             elapsed.as_secs_f64() * 1000.0,
         );
         eprintln!("  → {}", output_path.display());

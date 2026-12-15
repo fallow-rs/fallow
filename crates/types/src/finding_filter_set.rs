@@ -39,7 +39,7 @@ pub enum Selection<S> {
 impl RuleSet {
     /// A saved suppression array can contain findings from either check.
     pub fn for_result_key(key: &str) -> Option<Self> {
-        let rule = crate::issue_meta::rule_for_result_key(key)?;
+        let rule = crate::finding_meta::rule_for_result_key(key)?;
         Some(if rule == Rule::StaleSuppression {
             Selector::StaleSuppressions.rules()
         } else {
@@ -146,7 +146,7 @@ impl Selection<RuleSet> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::issue_meta::{MCP_ISSUE_TYPE_FLAGS, issue_meta_by_code};
+    use crate::finding_meta::{MCP_RULE_FLAGS, finding_meta_by_code};
     use crate::rules::{RULES, SELECTORS, SelectorSurface};
 
     #[test]
@@ -187,7 +187,7 @@ mod tests {
         }
 
         let mut registered = SelectorSet::empty();
-        for &(name, flag) in MCP_ISSUE_TYPE_FLAGS.iter() {
+        for &(name, flag) in MCP_RULE_FLAGS.iter() {
             let filter = Selector::from_registry_selector(name).expect(name);
             assert_eq!(Selector::from_cli_flag(flag), Some(filter));
             assert_eq!(filter.surface(), SelectorSurface::Registered);
@@ -201,7 +201,7 @@ mod tests {
             .filter(|row| row.surface != SelectorSurface::Registered)
         {
             let (filter, code) = (row.selector, row.flag);
-            let meta = issue_meta_by_code(code).expect(code);
+            let meta = finding_meta_by_code(code).expect(code);
             assert_eq!(meta.filter_flag(), None);
             assert_eq!(meta.hosts.mcp.binding(), None);
             assert_eq!(Selector::from_registry_selector(code), None);

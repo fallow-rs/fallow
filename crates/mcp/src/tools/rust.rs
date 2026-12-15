@@ -657,7 +657,7 @@ mod tests {
     #[tokio::test]
     async fn a_report_with_findings_passes_through_as_a_success() {
         let dir = workspace(&[]);
-        let report = r#"{"schema_version":1,"kind":"dupes","language":"rust","total_issues":1,"gate_outcomes":{},"findings":[]}"#;
+        let report = r#"{"schema_version":1,"kind":"dupes","language":"rust","total_findings":1,"gate_outcomes":{},"findings":[]}"#;
         let stub = stub_binary(dir.path(), report, 1);
         let call = duplication_call(&FindDuplicationParams::default(), Path::new("Cargo.toml"));
         let result = run_rust_call(&stub, call).await.expect("tool result");

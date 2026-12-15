@@ -52,7 +52,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use fallow_types::extract::{EnvRead, ModuleInfo};
-use fallow_types::output::{IssueAction, SuppressFileAction, SuppressFileKind};
+use fallow_types::output::{FindingAction, SuppressFileAction, SuppressFileKind};
 use fallow_types::results::{
     SecurityCandidate, SecurityCandidateBoundary, SecurityCandidateSink, SecurityFinding,
     SecurityFindingKind, SecuritySeverity, TraceHop, TraceHopRole, TraceSecretRead,
@@ -112,14 +112,14 @@ const SERVER_ONLY_CATEGORY: &str = "server-only-import";
 /// file-level suppress action for the client file (`auto_fixable: false`).
 /// There is no auto-fix because verifying the candidate is the agent's job,
 /// not fallow's. A transitive leak also gets [`cause_suppress_action`].
-fn build_actions() -> Vec<IssueAction> {
+fn build_actions() -> Vec<FindingAction> {
     vec![suppress_file_action(
         "Suppress with a file-level comment at the top of the client file",
     )]
 }
 
-fn suppress_file_action(description: &str) -> IssueAction {
-    IssueAction::SuppressFile(SuppressFileAction {
+fn suppress_file_action(description: &str) -> FindingAction {
+    FindingAction::SuppressFile(SuppressFileAction {
         kind: SuppressFileKind::SuppressFile,
         auto_fixable: false,
         description: description.to_owned(),
@@ -130,7 +130,7 @@ fn suppress_file_action(description: &str) -> IssueAction {
 /// The suppress action for the module that brings a transitive leak into the
 /// client cone. One comment there covers every client file that reaches the
 /// sink through that module.
-fn cause_suppress_action(finding: &SecurityFinding) -> Option<IssueAction> {
+fn cause_suppress_action(finding: &SecurityFinding) -> Option<FindingAction> {
     let cause = fallow_security::client_server_leak_cause_hop(finding)?;
     let description = if cause.role == TraceHopRole::SecretSource {
         "Suppress for every client file that reaches this secret: add the file-level \

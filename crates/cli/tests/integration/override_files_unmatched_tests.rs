@@ -80,7 +80,7 @@ fn issue_project() -> tempfile::TempDir {
 
 const ISSUE_GLOB: &str = "./vuetify/lib/styles/layers.css";
 
-fn issue_override() -> Value {
+fn finding_override() -> Value {
     json!([{ "files": [ISSUE_GLOB], "rules": { "unresolved-import": "off" } }])
 }
 
@@ -88,7 +88,7 @@ fn issue_override() -> Value {
 fn an_import_target_glob_is_reported_with_the_key_that_works() {
     let project = issue_project();
     let root = project.path();
-    set_overrides(root, &issue_override());
+    set_overrides(root, &finding_override());
 
     let envelope = json_run(root, &[]);
     assert_eq!(
@@ -251,7 +251,7 @@ fn the_answer_does_not_depend_on_the_scope_of_the_run() {
 fn human_output_has_one_note_line_per_glob() {
     let project = issue_project();
     let root = project.path();
-    set_overrides(root, &issue_override());
+    set_overrides(root, &finding_override());
     let output = run(root, &["dead-code"]);
     assert!(
         output.stderr.contains(
@@ -275,7 +275,7 @@ fn human_output_has_one_note_line_per_glob() {
 fn sarif_and_markdown_carry_the_entry() {
     let project = issue_project();
     let root = project.path();
-    set_overrides(root, &issue_override());
+    set_overrides(root, &finding_override());
 
     let sarif = parse_analysis(&run(root, &["dead-code", "--format", "sarif", "--quiet"]));
     let notifications = sarif["runs"][0]["invocations"][0]["toolConfigurationNotifications"]

@@ -1,4 +1,4 @@
-//! Analysis result types for all issue categories.
+//! Analysis result types for all finding categories.
 
 use crate::sort_rows;
 use std::path::{Path, PathBuf};
@@ -10,7 +10,8 @@ use crate::extract::{
     SkippedSecurityCalleeReason,
 };
 use crate::output::{
-    FixAction, FixActionType, IssueAction, SuppressLineAction, SuppressLineKind, SuppressLineScope,
+    FindingAction, FixAction, FixActionType, SuppressLineAction, SuppressLineKind,
+    SuppressLineScope,
 };
 use crate::output_dead_code::{
     BoundaryCallViolationFinding, BoundaryCoverageViolationFinding, BoundaryViolationFinding,
@@ -110,21 +111,21 @@ pub use component_intel::*;
 /// use std::path::PathBuf;
 ///
 /// let mut results = AnalysisResults::default();
-/// assert_eq!(results.total_issues(), 0);
-/// assert!(!results.has_issues());
+/// assert_eq!(results.total_findings(), 0);
+/// assert!(!results.has_findings());
 ///
 /// results
 ///     .unused_files
 ///     .push(UnusedFileFinding::with_actions(UnusedFile {
 ///         path: PathBuf::from("src/dead.ts"),
 ///     }));
-/// assert_eq!(results.total_issues(), 1);
-/// assert!(results.has_issues());
+/// assert_eq!(results.total_findings(), 1);
+/// assert!(results.has_findings());
 /// ```
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AnalysisResults {
-    /// Optional architecture inventory, excluded from issue totals and gates.
+    /// Optional architecture inventory, excluded from finding totals and gates.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_state: Option<crate::shared_state::SharedStateInventory>,
     /// Files not reachable from any entry point. Wrapped in
@@ -281,7 +282,7 @@ pub struct AnalysisResults {
     /// its effective per-rule severity.
     #[serde(default)]
     pub policy_violations: Vec<PolicyViolationFinding>,
-    /// Suppression comments or JSDoc tags that no longer match any issue.
+    /// Suppression comments or JSDoc tags that no longer match any finding.
     #[serde(default)]
     pub stale_suppressions: Vec<StaleSuppression>,
     /// Entries in package manager catalog sections not referenced by any
@@ -483,9 +484,9 @@ pub struct AnalysisResults {
     #[serde(skip)]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub cascade: CascadeState,
-    /// Number of suppression entries that matched an issue during analysis.
+    /// Number of suppression entries that matched a finding during analysis.
     /// Human output uses this for the suppression footer; it is skipped in
-    /// machine output to avoid changing the public JSON issue contract.
+    /// machine output to avoid changing the public JSON finding contract.
     #[serde(skip)]
     pub suppression_count: usize,
     /// Number of component props exempted from `unused-component-props` this run
@@ -503,13 +504,13 @@ pub struct AnalysisResults {
     /// unchanged.
     #[serde(skip)]
     pub active_suppressions: Vec<ActiveSuppression>,
-    /// Detected feature flag patterns. Advisory output, not included in issue counts.
+    /// Detected feature flag patterns. Advisory output, not included in finding counts.
     /// Skipped during default serialization: injected separately in JSON output when enabled.
     #[serde(skip)]
     pub feature_flags: Vec<FeatureFlag>,
     /// Security candidates to verify, not verified vulnerabilities. Set only when a `security_*`
     /// rule is on (`fallow security` turns them on). Skipped in serialization and not counted in
-    /// `total_issues`, so bare `fallow` never shows them; `fallow security` has its own envelope.
+    /// `total_findings`, so bare `fallow` never shows them; `fallow security` has its own envelope.
     #[serde(skip)]
     pub security_findings: Vec<SecurityFinding>,
     /// Inline-suppressed security candidates. The stable id ordinals count them; then cleared.
@@ -535,7 +536,7 @@ pub struct AnalysisResults {
     #[serde(skip)]
     pub security_unresolved_callee_diagnostics: Vec<SecurityUnresolvedCalleeDiagnostic>,
     /// Usage counts for all exports across the project. Used by the LSP for Code Lens.
-    /// Not included in issue counts -- this is metadata, not an issue type.
+    /// Not included in finding counts -- this is metadata, not a rule.
     /// Skipped during serialization: this is internal LSP data, not part of the JSON output schema.
     #[serde(skip)]
     pub export_usages: Vec<ExportUsage>,
@@ -553,7 +554,7 @@ pub struct AnalysisResults {
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub analysis_dependency_credits: Vec<(String, crate::trace::ToolingCredit)>,
     /// Summary of detected entry points, grouped by discovery source.
-    /// Not included in issue counts -- this is informational metadata.
+    /// Not included in finding counts -- this is informational metadata.
     /// Skipped during serialization: rendered separately in JSON output.
     #[serde(skip)]
     pub entry_point_summary: Option<EntryPointSummary>,
@@ -610,7 +611,7 @@ pub struct CascadeState {
     /// Unused files whose finding an inline `fallow-ignore-file unused-file`
     /// comment suppressed. The cascade filter treats them as reported, so a
     /// suppression comment never makes a hidden finding visible again. An
-    /// issue-type selection without unused files clears this list.
+    /// rule selection without unused files clears this list.
     pub suppressed_unused_files: Vec<PathBuf>,
     /// The findings that the filter removed from the report.
     pub hidden: CascadeHiddenFindings,
@@ -976,7 +977,7 @@ impl FindingIgnorePolicy for PropDrillingChainFinding {
 /// Source-owned health families hidden by `ignoreFindings`.
 ///
 /// These live outside the unconditional counted table: only explicit error
-/// findings contribute to `total_issues`; warnings remain advisory.
+/// findings contribute to `total_findings`; warnings remain advisory.
 macro_rules! uncounted_source_owned_result_fields {
     ($callback:ident $(, $arg:expr)? ) => {
         $callback! {
@@ -1013,8 +1014,8 @@ macro_rules! counted_result_field_sum {
 #[path = "results_key_findings.rs"]
 mod result_key_findings;
 
-/// Serialized `AnalysisResults` arrays that contribute to [`AnalysisResults::total_issues`].
-pub const TOTAL_ISSUE_RESULT_KEYS: &[&str] =
+/// Serialized `AnalysisResults` arrays that contribute to [`AnalysisResults::total_findings`].
+pub const TOTAL_FINDING_RESULT_KEYS: &[&str] =
     counted_analysis_result_fields!(counted_result_key_slice);
 
 impl AnalysisResults {
@@ -1109,9 +1110,9 @@ impl AnalysisResults {
         );
     }
 
-    /// Total number of issues found.
+    /// Total number of findings found.
     ///
-    /// Sums across all issue categories (unused files, exports, types,
+    /// Sums across all finding categories (unused files, exports, types,
     /// dependencies, members, unresolved imports, unlisted deps, duplication,
     /// type-only deps, circular deps, and boundary violations).
     ///
@@ -1137,20 +1138,20 @@ impl AnalysisResults {
     ///         col: 0,
     ///         specifier_col: 0,
     ///     }));
-    /// assert_eq!(results.total_issues(), 2);
+    /// assert_eq!(results.total_findings(), 2);
     /// ```
     #[must_use]
-    pub const fn total_issues(&self) -> usize {
+    pub const fn total_findings(&self) -> usize {
         counted_analysis_result_fields!(counted_result_field_sum, self)
             + self.enforced_prop_drilling_count()
             + self.enforced_thin_wrapper_count()
             + self.enforced_duplicate_prop_shape_count()
     }
 
-    /// Whether any issues were found.
+    /// Whether any findings were found.
     #[must_use]
-    pub const fn has_issues(&self) -> bool {
-        self.total_issues() > 0
+    pub const fn has_findings(&self) -> bool {
+        self.total_findings() > 0
     }
 
     /// Merge `other` into `self`, taking the union of every field.

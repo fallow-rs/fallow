@@ -2,9 +2,9 @@
 
 use super::*;
 
-pub(super) fn unlisted_dependency(dep: &UnlistedDependency) -> Vec<IssueAction> {
+pub(super) fn unlisted_dependency(dep: &UnlistedDependency) -> Vec<FindingAction> {
     vec![
-        IssueAction::Fix(FixAction {
+        FindingAction::Fix(FixAction {
             kind: FixActionType::InstallDependency,
             auto_fixable: false,
             description: "Add this package to dependencies in package.json".to_string(),
@@ -18,10 +18,10 @@ pub(super) fn unlisted_dependency(dep: &UnlistedDependency) -> Vec<IssueAction> 
     ]
 }
 
-pub(super) fn unlisted_binary(binary: &UnlistedBinary) -> Vec<IssueAction> {
+pub(super) fn unlisted_binary(binary: &UnlistedBinary) -> Vec<FindingAction> {
     let name = &binary.binary_name;
     vec![
-        IssueAction::Fix(FixAction {
+        FindingAction::Fix(FixAction {
             kind: FixActionType::InstallDependency,
             auto_fixable: false,
             description: "Add the package that provides this binary to devDependencies"
@@ -33,7 +33,7 @@ pub(super) fn unlisted_binary(binary: &UnlistedBinary) -> Vec<IssueAction> {
             available_in_catalogs: None,
             suggested_target: None,
         }),
-        IssueAction::AddToConfig(AddToConfigAction {
+        FindingAction::AddToConfig(AddToConfigAction {
             kind: AddToConfigKind::AddToConfig,
             auto_fixable: false,
             description: format!("Add \"{name}\" to ignoreBinaries in fallow config"),
@@ -47,9 +47,9 @@ pub(super) fn unlisted_binary(binary: &UnlistedBinary) -> Vec<IssueAction> {
     ]
 }
 
-pub(super) fn type_only_dependency(dep: &TypeOnlyDependency) -> Vec<IssueAction> {
+pub(super) fn type_only_dependency(dep: &TypeOnlyDependency) -> Vec<FindingAction> {
     vec![
-        IssueAction::Fix(FixAction {
+        FindingAction::Fix(FixAction {
             kind: FixActionType::MoveToDev,
             auto_fixable: false,
             description: "Move to devDependencies (only type imports are used)".to_string(),
@@ -61,9 +61,9 @@ pub(super) fn type_only_dependency(dep: &TypeOnlyDependency) -> Vec<IssueAction>
     ]
 }
 
-pub(super) fn test_only_dependency(dep: &TestOnlyDependency) -> Vec<IssueAction> {
+pub(super) fn test_only_dependency(dep: &TestOnlyDependency) -> Vec<FindingAction> {
     vec![
-        IssueAction::Fix(FixAction {
+        FindingAction::Fix(FixAction {
             kind: FixActionType::MoveToDev,
             auto_fixable: false,
             description: "Move to devDependencies (only test files import this)".to_string(),
@@ -78,9 +78,9 @@ pub(super) fn test_only_dependency(dep: &TestOnlyDependency) -> Vec<IssueAction>
     ]
 }
 
-pub(super) fn dev_dependency_in_production(dep: &DevDependencyInProduction) -> Vec<IssueAction> {
+pub(super) fn dev_dependency_in_production(dep: &DevDependencyInProduction) -> Vec<FindingAction> {
     vec![
-        IssueAction::Fix(FixAction {
+        FindingAction::Fix(FixAction {
             kind: FixActionType::MoveToProd,
             auto_fixable: false,
             description:
@@ -97,7 +97,7 @@ pub(super) fn dev_dependency_in_production(dep: &DevDependencyInProduction) -> V
     ]
 }
 
-pub(super) fn unused_catalog_entry(entry: &UnusedCatalogEntry) -> Vec<IssueAction> {
+pub(super) fn unused_catalog_entry(entry: &UnusedCatalogEntry) -> Vec<FindingAction> {
     let is_pnpm_source = is_pnpm_catalog_source(&entry.path);
     let auto_fixable = entry.hardcoded_consumers.is_empty() && is_pnpm_source;
     let note = if is_pnpm_source {
@@ -111,7 +111,7 @@ pub(super) fn unused_catalog_entry(entry: &UnusedCatalogEntry) -> Vec<IssueActio
                 .to_string(),
         )
     };
-    let mut actions = vec![IssueAction::Fix(FixAction {
+    let mut actions = vec![FindingAction::Fix(FixAction {
         kind: FixActionType::RemoveCatalogEntry,
         auto_fixable,
         description: if is_pnpm_source {
@@ -124,7 +124,7 @@ pub(super) fn unused_catalog_entry(entry: &UnusedCatalogEntry) -> Vec<IssueActio
         suggested_target: None,
     })];
     if is_pnpm_source {
-        actions.push(IssueAction::SuppressLine(SuppressLineAction {
+        actions.push(FindingAction::SuppressLine(SuppressLineAction {
             kind: SuppressLineKind::SuppressLine,
             auto_fixable: false,
             description: "Suppress with a YAML comment above the line".to_string(),
@@ -135,9 +135,9 @@ pub(super) fn unused_catalog_entry(entry: &UnusedCatalogEntry) -> Vec<IssueActio
     actions
 }
 
-pub(super) fn empty_catalog_group(group: &EmptyCatalogGroup) -> Vec<IssueAction> {
+pub(super) fn empty_catalog_group(group: &EmptyCatalogGroup) -> Vec<FindingAction> {
     let auto_fixable = is_pnpm_catalog_source(&group.path);
-    let mut actions = vec![IssueAction::Fix(FixAction {
+    let mut actions = vec![FindingAction::Fix(FixAction {
         kind: FixActionType::RemoveEmptyCatalogGroup,
         auto_fixable,
         description: if auto_fixable {
@@ -156,7 +156,7 @@ pub(super) fn empty_catalog_group(group: &EmptyCatalogGroup) -> Vec<IssueAction>
         suggested_target: None,
     })];
     if auto_fixable {
-        actions.push(IssueAction::SuppressLine(SuppressLineAction {
+        actions.push(FindingAction::SuppressLine(SuppressLineAction {
             kind: SuppressLineKind::SuppressLine,
             auto_fixable: false,
             description: "Suppress with a YAML comment above the line".to_string(),
@@ -169,7 +169,7 @@ pub(super) fn empty_catalog_group(group: &EmptyCatalogGroup) -> Vec<IssueAction>
 
 pub(super) fn unresolved_catalog_reference(
     reference: &UnresolvedCatalogReference,
-) -> Vec<IssueAction> {
+) -> Vec<FindingAction> {
     // Normalize separators to forward slashes so the
     // `ignoreCatalogReferences.consumer` action value is portable when
     // pasted into a Windows-authored config. See
@@ -181,9 +181,9 @@ pub(super) fn unresolved_catalog_reference(
     vec![primary, fallback, suppress]
 }
 
-pub(super) fn unused_dependency_override(entry: &UnusedDependencyOverride) -> Vec<IssueAction> {
-    let mut actions: Vec<IssueAction> = Vec::with_capacity(2);
-    actions.push(IssueAction::Fix(FixAction {
+pub(super) fn unused_dependency_override(entry: &UnusedDependencyOverride) -> Vec<FindingAction> {
+    let mut actions: Vec<FindingAction> = Vec::with_capacity(2);
+    actions.push(FindingAction::Fix(FixAction {
         kind: FixActionType::RemoveDependencyOverride,
         auto_fixable: false,
         description: "Remove the package-manager override entry from its declaration source"
@@ -208,9 +208,9 @@ pub(super) fn unused_dependency_override(entry: &UnusedDependencyOverride) -> Ve
 
 pub(super) fn misconfigured_dependency_override(
     entry: &MisconfiguredDependencyOverride,
-) -> Vec<IssueAction> {
-    let mut actions: Vec<IssueAction> = Vec::with_capacity(2);
-    actions.push(IssueAction::Fix(FixAction {
+) -> Vec<FindingAction> {
+    let mut actions: Vec<FindingAction> = Vec::with_capacity(2);
+    actions.push(FindingAction::Fix(FixAction {
         kind: FixActionType::FixDependencyOverride,
         auto_fixable: false,
         description:
@@ -234,9 +234,9 @@ pub(super) fn misconfigured_dependency_override(
     actions
 }
 
-fn catalog_reference_primary_action(reference: &UnresolvedCatalogReference) -> IssueAction {
+fn catalog_reference_primary_action(reference: &UnresolvedCatalogReference) -> FindingAction {
     if reference.available_in_catalogs.is_empty() {
-        return IssueAction::Fix(FixAction {
+        return FindingAction::Fix(FixAction {
             kind: FixActionType::AddCatalogEntry,
             auto_fixable: false,
             description: format!(
@@ -254,7 +254,7 @@ fn catalog_reference_primary_action(reference: &UnresolvedCatalogReference) -> I
 
     let available = reference.available_in_catalogs.clone();
     let suggested_target = (available.len() == 1).then(|| available[0].clone());
-    IssueAction::Fix(FixAction {
+    FindingAction::Fix(FixAction {
         kind: FixActionType::UpdateCatalogReference,
         auto_fixable: false,
         description: format!(
@@ -267,8 +267,8 @@ fn catalog_reference_primary_action(reference: &UnresolvedCatalogReference) -> I
     })
 }
 
-fn remove_catalog_reference_action() -> IssueAction {
-    IssueAction::Fix(FixAction {
+fn remove_catalog_reference_action() -> FindingAction {
+    FindingAction::Fix(FixAction {
         kind: FixActionType::RemoveCatalogReference,
         auto_fixable: false,
         description: "Remove the catalog reference and pin a hardcoded version in its place"
@@ -285,7 +285,7 @@ fn remove_catalog_reference_action() -> IssueAction {
 fn suppress_catalog_reference_action(
     reference: &UnresolvedCatalogReference,
     consumer_path: String,
-) -> IssueAction {
+) -> FindingAction {
     let mut suppress_value = serde_json::Map::new();
     suppress_value.insert(
         "package".to_string(),
@@ -299,7 +299,7 @@ fn suppress_catalog_reference_action(
         "consumer".to_string(),
         serde_json::Value::String(consumer_path),
     );
-    IssueAction::AddToConfig(AddToConfigAction {
+    FindingAction::AddToConfig(AddToConfigAction {
         kind: AddToConfigKind::AddToConfig,
         auto_fixable: false,
         description: "Suppress this reference via ignoreCatalogReferences in fallow config (use when the catalog edit is intentionally landing in a separate PR or the package is a placeholder).".to_string(),
@@ -317,7 +317,7 @@ fn build_ignore_dependency_overrides_suppress(
     target_package: Option<&str>,
     raw_key: &str,
     source: DependencyOverrideSource,
-) -> Option<IssueAction> {
+) -> Option<FindingAction> {
     let package = target_package
         .filter(|s| !s.is_empty())
         .or_else(|| Some(raw_key).filter(|s| !s.is_empty()))?
@@ -328,7 +328,7 @@ fn build_ignore_dependency_overrides_suppress(
         "source".to_string(),
         serde_json::Value::String(source.as_label().to_string()),
     );
-    Some(IssueAction::AddToConfig(AddToConfigAction {
+    Some(FindingAction::AddToConfig(AddToConfigAction {
         kind: AddToConfigKind::AddToConfig,
         auto_fixable: false,
         description: "Suppress this override finding via ignoreDependencyOverrides in fallow config (use for CVE-fix overrides that target a purely-transitive package).".to_string(),

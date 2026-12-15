@@ -66,7 +66,7 @@ async fn next_analysis_complete_total(
             let params: protocol::AnalysisCompleteParams =
                 serde_json::from_value(message.params().cloned().unwrap_or_default())
                     .expect("analysisComplete params parse");
-            return Some(params.total_issues);
+            return Some(params.total_findings);
         }
     }
 }

@@ -37,7 +37,7 @@
               "type": "null"
             }
           ],
-          "description": "The verdict of every gate this run evaluated, keyed by name. The CLI\nalways emits it, with the default exit rule of each section that ran\n(`error-severity-findings`, `health-findings`). A `coverage-gaps` rule\nat `error` adds `health-coverage-gaps`. Every format exits 1 if any\nenforced gate fails. `--fail-on-issues` and `--ci` promote warnings\nand add `duplication-findings` for clone groups. `--report-only`\nkeeps the verdicts and sets `enforced` to false for every gate.\nThe typed programmatic API leaves this field absent. See [`crate::GateOutcomes`]."
+          "description": "The verdict of every gate this run evaluated, keyed by name. The CLI\nalways emits it, with the default exit rule of each section that ran\n(`error-severity-findings`, `health-findings`). A `coverage-gaps` rule\nat `error` adds `health-coverage-gaps`. Every format exits 1 if any\nenforced gate fails. `--fail-on-findings` and `--ci` promote warnings\nand add `duplication-findings` for clone groups. `--report-only`\nkeeps the verdicts and sets `enforced` to false for every gate.\nThe typed programmatic API leaves this field absent. See [`crate::GateOutcomes`]."
         },
         "request_outcomes": {
           "anyOf": [
@@ -142,7 +142,7 @@
             "schema_version": {
               "const": 1
             },
-            "total_issues": {
+            "total_findings": {
               "type": "integer",
               "minimum": 0
             },
@@ -158,7 +158,7 @@
           },
           "required": [
             "schema_version",
-            "total_issues",
+            "total_findings",
             "findings",
             "summary"
           ]
@@ -391,7 +391,7 @@
             "schema_version": {
               "const": 1
             },
-            "total_issues": {
+            "total_findings": {
               "type": "integer",
               "minimum": 0
             },
@@ -407,7 +407,7 @@
           },
           "required": [
             "schema_version",
-            "total_issues",
+            "total_findings",
             "findings",
             "summary"
           ]
@@ -466,23 +466,23 @@
       "properties": {
         "id": {
           "type": "string",
-          "description": "Issue-type identifier, e.g. `unused-export`."
+          "description": "Rule identifier, e.g. `unused-export`."
         },
         "name": {
           "type": "string",
-          "description": "Human-readable issue-type name."
+          "description": "Human-readable rule name."
         },
         "summary": {
           "type": "string",
-          "description": "One-line description of what the issue type reports."
+          "description": "One-line description of what the rule reports."
         },
         "rationale": {
           "type": "string",
-          "description": "Why the issue matters."
+          "description": "Why the finding matters."
         },
         "example": {
           "type": "string",
-          "description": "Illustrative code example of the issue."
+          "description": "Illustrative code example of the finding."
         },
         "example_files": {
           "type": "array",
@@ -504,7 +504,7 @@
         },
         "docs": {
           "type": "string",
-          "description": "Public documentation URL for the issue type."
+          "description": "Public documentation URL for the rule."
         },
         "kind": {
           "type": "string",
@@ -558,8 +558,8 @@
         "type_aware",
         "exit_code"
       ],
-      "title": "fallow explain <issue-type> --format json",
-      "description": "Envelope emitted by `fallow explain <issue-type> --format json`.\n\nStandalone rule explanation. This command does not run project analysis\nand intentionally returns a compact object without `schema_version` /\n`version` metadata; consumers that need those should call any other\nfallow JSON-producing command."
+      "title": "fallow explain <rule> --format json",
+      "description": "Envelope emitted by `fallow explain <rule> --format json`.\n\nStandalone rule explanation. This command does not run project analysis\nand intentionally returns a compact object without `schema_version` /\n`version` metadata; consumers that need those should call any other\nfallow JSON-producing command."
     },
     "CoverageSetupOutput": {
       "type": "object",
@@ -833,9 +833,9 @@
           "description": "Wall-clock analysis duration in milliseconds.",
           "$ref": "#/definitions/ElapsedMs"
         },
-        "total_issues": {
+        "total_findings": {
           "type": "integer",
-          "description": "Total findings across all issue arrays; excludes `next_steps`."
+          "description": "Total findings across all finding arrays; excludes `next_steps`."
         },
         "entry_points": {
           "anyOf": [
@@ -861,7 +861,7 @@
               "type": "null"
             }
           ],
-          "description": "Optional architecture inventory, excluded from issue totals and gates."
+          "description": "Optional architecture inventory, excluded from finding totals and gates."
         },
         "cascade_hidden": {
           "type": "integer",
@@ -981,7 +981,7 @@
           "items": {
             "$ref": "#/definitions/NextStep"
           },
-          "description": "Read-only follow-up commands computed from this run's findings, emitted\nat the JSON root so an agent acting on the output is pointed at fallow's\nadjacent verification capabilities (trace, complexity breakdown, audit,\nworkspace scoping). Each command is runnable as-is and never mutating;\nsee [`NextStep`] for both contracts. Omitted when empty or when\n`FALLOW_SUGGESTIONS=off`; does NOT contribute to `total_issues`."
+          "description": "Read-only follow-up commands computed from this run's findings, emitted\nat the JSON root so an agent acting on the output is pointed at fallow's\nadjacent verification capabilities (trace, complexity breakdown, audit,\nworkspace scoping). Each command is runnable as-is and never mutating;\nsee [`NextStep`] for both contracts. Omitted when empty or when\n`FALLOW_SUGGESTIONS=off`; does NOT contribute to `total_findings`."
         },
         "kind": {
           "type": "string",
@@ -1026,14 +1026,14 @@
         "schema_version",
         "version",
         "elapsed_ms",
-        "total_issues",
+        "total_findings",
         "summary",
         "findings",
         "protocol_version",
         "type_aware",
         "exit_code"
       ],
-      "description": "Envelope emitted by `fallow dead-code --format json` (plus the `check`\nblock inside the combined and audit envelopes).\n\nThe body is the full `AnalysisResults` flattened into the envelope so\nevery issue array (`unused_files`, `unused_exports`, ...) lives at the\ntop level, matching the existing wire shape. `entry_points` lifts the\notherwise `#[serde(skip)]`'d `AnalysisResults::entry_point_summary` back\ninto the JSON output. `summary` carries the per-category counts the\nJSON layer always emits.",
+      "description": "Envelope emitted by `fallow dead-code --format json` (plus the `check`\nblock inside the combined and audit envelopes).\n\nThe body is the full `AnalysisResults` flattened into the envelope so\nevery finding array (`unused_files`, `unused_exports`, ...) lives at the\ntop level, matching the existing wire shape. `entry_points` lifts the\notherwise `#[serde(skip)]`'d `AnalysisResults::entry_point_summary` back\ninto the JSON output. `summary` carries the per-category counts the\nJSON layer always emits.",
       "title": "fallow dead-code --format json"
     },
     "CheckGroupedOutput": {
@@ -1051,10 +1051,10 @@
           "$ref": "#/definitions/ElapsedMs"
         },
         "grouped_by": {
-          "description": "Resolver the issues were grouped by.",
+          "description": "Resolver the findings were grouped by.",
           "$ref": "#/definitions/GroupByMode"
         },
-        "total_issues": {
+        "total_findings": {
           "type": "integer",
           "description": "Total findings across all groups."
         },
@@ -1143,7 +1143,7 @@
           "items": {
             "$ref": "#/definitions/WorkspaceDiagnostic"
           },
-          "description": "Diagnostics collected for the full analysis before issue grouping.\nSee [`CheckOutput::workspace_diagnostics`] for the contract."
+          "description": "Diagnostics collected for the full analysis before finding grouping.\nSee [`CheckOutput::workspace_diagnostics`] for the contract."
         },
         "next_steps": {
           "type": "array",
@@ -1193,7 +1193,7 @@
         "version",
         "elapsed_ms",
         "grouped_by",
-        "total_issues",
+        "total_findings",
         "groups",
         "summary",
         "protocol_version",
@@ -1201,7 +1201,7 @@
         "exit_code"
       ],
       "title": "fallow dead-code --group-by <owner|directory|package|section> --format json",
-      "description": "Envelope emitted by `fallow dead-code --group-by ... --format json`.\n\nIssues are partitioned into resolver buckets (CODEOWNERS team, directory\nprefix, workspace package, or GitLab CODEOWNERS section) instead of flat\narrays. Each bucket carries the same issue-array shape as the ungrouped\n`CheckOutput` body, plus per-group `key` / `owners` / `total_issues`."
+      "description": "Envelope emitted by `fallow dead-code --group-by ... --format json`.\n\nFindings are partitioned into resolver buckets (CODEOWNERS team, directory\nprefix, workspace package, or GitLab CODEOWNERS section) instead of flat\narrays. Each bucket carries the same finding-array shape as the ungrouped\n`CheckOutput` body, plus per-group `key` / `owners` / `total_findings`."
     },
     "CheckGroupedEntry": {
       "type": "object",
@@ -1220,7 +1220,7 @@
           },
           "description": "Owners of a GitLab CODEOWNERS section; present for section grouping."
         },
-        "total_issues": {
+        "total_findings": {
           "type": "integer",
           "description": "Findings in this group."
         },
@@ -1233,7 +1233,7 @@
               "type": "null"
             }
           ],
-          "description": "Optional architecture inventory, excluded from issue totals and gates."
+          "description": "Optional architecture inventory, excluded from finding totals and gates."
         },
         "cascade_hidden": {
           "type": "integer",
@@ -1255,7 +1255,7 @@
       },
       "required": [
         "key",
-        "total_issues",
+        "total_findings",
         "findings"
       ],
       "description": "Single resolver bucket inside `CheckGroupedOutput`. Carries the group's\nidentifier, optional section owners, and a per-group flattened\n`AnalysisResults`."
@@ -3099,7 +3099,7 @@
           ],
           "description": "Grouping mode when `--group-by` was passed."
         },
-        "total_issues": {
+        "total_findings": {
           "type": [
             "integer",
             "null"
@@ -3136,7 +3136,7 @@
               "type": "null"
             }
           ],
-          "description": "The verdict of every gate this run armed, keyed by name, absent when\nit armed none. `duplication` has no default exit rule: a run with no armed\ngate always exits 0, so an absent object means that the run passed.\n`--fail-on-issues` and `--ci` arm `duplication-findings`, which fails\non any clone group. A gate fails the build when `status` is `fail` and\n`enforced` is true. See [`crate::GateOutcomes`]."
+          "description": "The verdict of every gate this run armed, keyed by name, absent when\nit armed none. `duplication` has no default exit rule: a run with no armed\ngate always exits 0, so an absent object means that the run passed.\n`--fail-on-findings` and `--ci` arm `duplication-findings`, which fails\non any clone group. A gate fails the build when `status` is `fail` and\n`enforced` is true. See [`crate::GateOutcomes`]."
         },
         "request_outcomes": {
           "anyOf": [
@@ -3318,7 +3318,7 @@
     },
     "SchemaVersion": {
       "type": "integer",
-      "description": "Schema version for this output format (independent of tool version). Bump\npolicy: Additive changes (new optional top-level fields, new optional struct\nfields, new array entries, new MCP tools, new CLI flags that map to new\noptional fields) do NOT bump the version; consumers receive new fields\nwithout breaking. Breaking changes (renamed fields, removed fields, type\nchanges, enum-variant removals, semantic changes to existing fields) DO\nbump. Additions to existing enum-valued required fields bump the affected\nenvelope version so strict JSON Schema consumers can migrate.\n`ComplexityContributionKind` is non-exhaustive so Rust consumers retain a\nwildcard. To\ndetect newly-added fields without a bump, check field presence via\nJSON-key existence rather than gating on the version. v4 was introduced\nalongside fallow-cov-protocol 0.2 (per-finding verdict, stable IDs, evidence\nblock, renamed summary fields); v5 introduced health_score formula_version 2\nwith scale-invariant scoring semantics; v6 widened `AddToConfigAction.value`\nfrom a scalar string to `oneOf: [string, array]` so the new `ignoreExports`\naction can carry a paste-ready array of `{ file, exports }` rule objects\n(the legacy `ignoreDependencies` etc. variants still emit strings, so\nconsumers that switch on `config_key` keep working unchanged). v8 added the\nrequired duplication `spread` field and changed `duplicated_tokens` to count\nredundant copies, excluding the retained copy in each group. Envelopes\nembedding health use their own version marker, so health-only contract\nchanges do not advance dead-code or unrelated sibling envelopes. The\nruntime-coverage block is extended additively as the protocol evolves\n(currently 0.3, which adds an optional capture_quality summary field). Other\nadditive examples: duplication --group-by adds optional grouped_by, total_issues,\ngroups fields without bumping."
+      "description": "Schema version for this output format (independent of tool version). Bump\npolicy: Additive changes (new optional top-level fields, new optional struct\nfields, new array entries, new MCP tools, new CLI flags that map to new\noptional fields) do NOT bump the version; consumers receive new fields\nwithout breaking. Breaking changes (renamed fields, removed fields, type\nchanges, enum-variant removals, semantic changes to existing fields) DO\nbump. Additions to existing enum-valued required fields bump the affected\nenvelope version so strict JSON Schema consumers can migrate.\n`ComplexityContributionKind` is non-exhaustive so Rust consumers retain a\nwildcard. To\ndetect newly-added fields without a bump, check field presence via\nJSON-key existence rather than gating on the version. v4 was introduced\nalongside fallow-cov-protocol 0.2 (per-finding verdict, stable IDs, evidence\nblock, renamed summary fields); v5 introduced health_score formula_version 2\nwith scale-invariant scoring semantics; v6 widened `AddToConfigAction.value`\nfrom a scalar string to `oneOf: [string, array]` so the new `ignoreExports`\naction can carry a paste-ready array of `{ file, exports }` rule objects\n(the legacy `ignoreDependencies` etc. variants still emit strings, so\nconsumers that switch on `config_key` keep working unchanged). v8 added the\nrequired duplication `spread` field and changed `duplicated_tokens` to count\nredundant copies, excluding the retained copy in each group. Envelopes\nembedding health use their own version marker, so health-only contract\nchanges do not advance dead-code or unrelated sibling envelopes. The\nruntime-coverage block is extended additively as the protocol evolves\n(currently 0.3, which adds an optional capture_quality summary field). Other\nadditive examples: duplication --group-by adds optional grouped_by, total_findings,\ngroups fields without bumping."
     },
     "ToolVersion": {
       "type": "string",
@@ -4787,7 +4787,7 @@
       ],
       "description": "Risk profile: percentage of functions in each risk bin.\n\nBins are defined by thresholds that depend on the measured property:\n- **Unit size**: low risk (1-15 LOC), medium risk (16-30), high risk (31-60), very high risk (>60)\n- **Unit interfacing**: low risk (0-2 params), medium risk (3-4), high risk (5-6), very high risk (>=7)\n\nPercentages sum to approximately 100.0 (subject to rounding)."
     },
-    "IssueAction": {
+    "FindingAction": {
       "anyOf": [
         {
           "description": "A code-change fix the user can apply (auto-fixable by `fallow fix` for\nsome variants, manual for others).",
@@ -4817,7 +4817,7 @@
         },
         "auto_fixable": {
           "type": "boolean",
-          "description": "Whether `fallow fix` can apply this fix automatically. Evaluated per\nfinding, not per action type: the same `type` may carry\n`auto_fixable: true` on one finding and `auto_fixable: false` on\nanother when per-instance guards in the applier discriminate (e.g.\n`remove-catalog-entry` flips on `hardcoded_consumers` and catalog\nsource file, the primary dependency action flips between\n`remove-dependency` / `move-dependency` on `used_in_workspaces`).\nFilter on this bool of each individual action, not on `type`. See the\n[`IssueAction`] enum-level docs for the full list of per-instance\nflips.\n\nOne flip is RUN-level rather than finding-level: a dead-code finding\ncarrying `reachability_caveats` reports `false` here, because a file\nthis run never fully read may hold the reference that credits it. Every\nmutation surface honours the same gate, so a plan built from this flag\nnever expects a write `fallow fix`, the MCP fix tools, or the LSP quick\nfix will refuse. The action stays in the array at the same position and\nnames the reason in [`Self::note`]."
+          "description": "Whether `fallow fix` can apply this fix automatically. Evaluated per\nfinding, not per action type: the same `type` may carry\n`auto_fixable: true` on one finding and `auto_fixable: false` on\nanother when per-instance guards in the applier discriminate (e.g.\n`remove-catalog-entry` flips on `hardcoded_consumers` and catalog\nsource file, the primary dependency action flips between\n`remove-dependency` / `move-dependency` on `used_in_workspaces`).\nFilter on this bool of each individual action, not on `type`. See the\n[`FindingAction`] enum-level docs for the full list of per-instance\nflips.\n\nOne flip is RUN-level rather than finding-level: a dead-code finding\ncarrying `reachability_caveats` reports `false` here, because a file\nthis run never fully read may hold the reference that credits it. Every\nmutation surface honours the same gate, so a plan built from this flag\nnever expects a write `fallow fix`, the MCP fix tools, or the LSP quick\nfix will refuse. The action stays in the array at the same position and\nnames the reason in [`Self::note`]."
         },
         "description": {
           "type": "string",
@@ -4872,7 +4872,7 @@
         },
         "comment": {
           "type": "string",
-          "description": "The inline comment to place above the line (e.g.,\n`// fallow-ignore-next-line unused-export`). When multiple\nsuppressible findings share the same path and line, this may contain a\ncomma-separated issue-kind list such as\n`// fallow-ignore-next-line unused-export, complexity`."
+          "description": "The inline comment to place above the line (e.g.,\n`// fallow-ignore-next-line unused-export`). When multiple\nsuppressible findings share the same path and line, this may contain a\ncomma-separated finding-kind list such as\n`// fallow-ignore-next-line unused-export, complexity`."
         },
         "scope": {
           "anyOf": [
@@ -4883,7 +4883,7 @@
               "type": "null"
             }
           ],
-          "description": "Present on multi-location issue types (e.g., `duplicate_exports`) to\nindicate the comment must be applied at each location."
+          "description": "Present on multi-location rules (e.g., `duplicate_exports`) to\nindicate the comment must be applied at each location."
         }
       },
       "required": [
@@ -4931,7 +4931,7 @@
         },
         "auto_fixable": {
           "type": "boolean",
-          "description": "True when `fallow fix` can apply this config action automatically.\nEvaluated per finding, not per action type: `ignoreExports`\nduplicate-export actions are auto-fixable when `fallow fix` can\nsafely write the rule, which today means either a fallow config\nfile already exists OR no config exists and the working directory\nis NOT inside a monorepo subpackage (in which case the applier\ncreates `.fallowrc.json` from `fallow init`'s framework-aware\nscaffolding). The action is `false` inside a monorepo subpackage\nwith no workspace-root config because the applier refuses to\nfragment per-package configs across the monorepo. Older scalar\nconfig-ignore actions (e.g. `ignoreDependencies` on dependency\nfindings) are always manual today. Filter on this bool of each\nindividual action, not on the `type` alone. See the [`IssueAction`]\nenum-level docs for the full list of per-instance flips."
+          "description": "True when `fallow fix` can apply this config action automatically.\nEvaluated per finding, not per action type: `ignoreExports`\nduplicate-export actions are auto-fixable when `fallow fix` can\nsafely write the rule, which today means either a fallow config\nfile already exists OR no config exists and the working directory\nis NOT inside a monorepo subpackage (in which case the applier\ncreates `.fallowrc.json` from `fallow init`'s framework-aware\nscaffolding). The action is `false` inside a monorepo subpackage\nwith no workspace-root config because the applier refuses to\nfragment per-package configs across the monorepo. Older scalar\nconfig-ignore actions (e.g. `ignoreDependencies` on dependency\nfindings) are always manual today. Filter on this bool of each\nindividual action, not on the `type` alone. See the [`FindingAction`]\nenum-level docs for the full list of per-instance flips."
         },
         "description": {
           "type": "string",
@@ -5673,7 +5673,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Issue kinds that fallow found on the target line of a stale\n`fallow-ignore-next-line` marker. The marker names another kind, so it\ndoes not suppress these findings. Absent when the list is empty."
+          "description": "rules that fallow found on the target line of a stale\n`fallow-ignore-next-line` marker. The marker names another kind, so it\ndoes not suppress these findings. Absent when the list is empty."
         },
         "next_line_blank": {
           "type": "boolean",
@@ -5700,7 +5700,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted."
         },
@@ -5723,7 +5723,7 @@
         "origin",
         "actions"
       ],
-      "description": "A suppression comment or JSDoc tag that no longer matches any issue."
+      "description": "A suppression comment or JSDoc tag that no longer matches any finding."
     },
     "UnusedCatalogEntry": {
       "type": "object",
@@ -6205,7 +6205,7 @@
         "status",
         "exceeded"
       ],
-      "description": "Result of regression detection (`--fail-on-regression`). Compares current\nissue counts against a baseline from config or an explicit file."
+      "description": "Result of regression detection (`--fail-on-regression`). Compares current\nfinding counts against a baseline from config or an explicit file."
     },
     "EntryPoints": {
       "type": "object",
@@ -6231,9 +6231,9 @@
     "CheckSummary": {
       "type": "object",
       "properties": {
-        "total_issues": {
+        "total_findings": {
           "type": "integer",
-          "description": "Total number of issues across all categories."
+          "description": "Total number of findings across all categories."
         },
         "prop_drilling_chains": {
           "type": "integer",
@@ -6269,7 +6269,7 @@
         },
         "unused_dependencies": {
           "type": "integer",
-          "description": "Combined count of unused entries across `dependencies`,\n`devDependencies`, and `optionalDependencies`. The per-section\nbreakdown lives in the individual issue arrays on `CheckOutput`."
+          "description": "Combined count of unused entries across `dependencies`,\n`devDependencies`, and `optionalDependencies`. The per-section\nbreakdown lives in the individual finding arrays on `CheckOutput`."
         },
         "unused_enum_members": {
           "type": "integer",
@@ -6472,7 +6472,7 @@
         }
       },
       "required": [
-        "total_issues",
+        "total_findings",
         "unused_files",
         "unused_exports",
         "unused_types",
@@ -6497,14 +6497,14 @@
         "misconfigured_dependency_overrides",
         "by_rule"
       ],
-      "description": "Per-category issue counts for dead-code analysis. Always present in\n`CheckOutput`; when `--summary` is used the individual issue arrays are\nomitted but this object stays populated."
+      "description": "Per-category finding counts for dead-code analysis. Always present in\n`CheckOutput`; when `--summary` is used the individual finding arrays are\nomitted but this object stays populated."
     },
     "BaselineDeltas": {
       "type": "object",
       "properties": {
         "total_delta": {
           "type": "integer",
-          "description": "Net change in total issues vs baseline (positive = more issues)."
+          "description": "Net change in total findings vs baseline (positive = more findings)."
         },
         "per_category": {
           "type": "object",
@@ -6529,29 +6529,29 @@
         },
         "matched": {
           "type": "integer",
-          "description": "Number of baseline entries that matched current issues and were\nfiltered."
+          "description": "Number of baseline entries that matched current findings and were\nfiltered."
         }
       },
       "required": [
         "entries",
         "matched"
       ],
-      "description": "Baseline match statistics. Shows how many baseline entries existed and how\nmany matched current issues. Useful for detecting stale baselines\nprogrammatically. Only present in `CheckOutput` when `--baseline` is used."
+      "description": "Baseline match statistics. Shows how many baseline entries existed and how\nmany matched current findings. Useful for detecting stale baselines\nprogrammatically. Only present in `CheckOutput` when `--baseline` is used."
     },
     "CodeClimateOutput": {
       "type": "array",
       "items": {
-        "$ref": "#/definitions/CodeClimateIssue"
+        "$ref": "#/definitions/CodeClimateFinding"
       },
       "title": "fallow --format codeclimate / gitlab-codequality",
       "description": "Envelope emitted by `fallow --format codeclimate` and\n`fallow --format gitlab-codequality`. GitLab Code Quality consumes the\nsame shape. The wire form is a bare JSON array, not an object."
     },
-    "CodeClimateIssue": {
+    "CodeClimateFinding": {
       "type": "object",
       "properties": {
         "type": {
           "description": "CodeClimate `type` discriminator; always `issue`.",
-          "$ref": "#/definitions/CodeClimateIssueKind"
+          "$ref": "#/definitions/CodeClimateFindingKind"
         },
         "check_name": {
           "type": "string",
@@ -6574,7 +6574,7 @@
         },
         "fingerprint": {
           "type": "string",
-          "description": "Stable finding fingerprint GitLab uses to track issues across pushes."
+          "description": "Stable finding fingerprint GitLab uses to track findings across pushes."
         },
         "location": {
           "description": "File and inclusive line range of the finding.",
@@ -6611,7 +6611,7 @@
         "fingerprint",
         "location"
       ],
-      "description": "Single CodeClimate-compatible issue inside [`CodeClimateOutput`]."
+      "description": "Single CodeClimate-compatible finding inside [`CodeClimateOutput`]."
     },
     "ReviewEnvelopeOutput": {
       "type": "object",
@@ -7160,7 +7160,7 @@
               "type": "null"
             }
           ],
-          "description": "Optional architecture inventory, excluded from issue totals and gates."
+          "description": "Optional architecture inventory, excluded from finding totals and gates."
         },
         "unused_files": {
           "type": "array",
@@ -7384,7 +7384,7 @@
           "items": {
             "$ref": "#/definitions/StaleSuppression"
           },
-          "description": "Suppression comments or JSDoc tags that no longer match any issue."
+          "description": "Suppression comments or JSDoc tags that no longer match any finding."
         },
         "unused_catalog_entries": {
           "type": "array",
@@ -7607,7 +7607,7 @@
         "type_only_dependencies",
         "circular_dependencies"
       ],
-      "description": "Complete analysis results.\n\n# Examples\n\n```\nuse fallow_types::output_dead_code::UnusedFileFinding;\nuse fallow_types::results::{AnalysisResults, UnusedFile};\nuse std::path::PathBuf;\n\nlet mut results = AnalysisResults::default();\nassert_eq!(results.total_issues(), 0);\nassert!(!results.has_issues());\n\nresults\n    .unused_files\n    .push(UnusedFileFinding::with_actions(UnusedFile {\n        path: PathBuf::from(\"src/dead.ts\"),\n    }));\nassert_eq!(results.total_issues(), 1);\nassert!(results.has_issues());\n```"
+      "description": "Complete analysis results.\n\n# Examples\n\n```\nuse fallow_types::output_dead_code::UnusedFileFinding;\nuse fallow_types::results::{AnalysisResults, UnusedFile};\nuse std::path::PathBuf;\n\nlet mut results = AnalysisResults::default();\nassert_eq!(results.total_findings(), 0);\nassert!(!results.has_findings());\n\nresults\n    .unused_files\n    .push(UnusedFileFinding::with_actions(UnusedFile {\n        path: PathBuf::from(\"src/dead.ts\"),\n    }));\nassert_eq!(results.total_findings(), 1);\nassert!(results.has_findings());\n```"
     },
     "DependencyLocation": {
       "oneOf": [
@@ -7668,12 +7668,12 @@
               "type": "string",
               "const": "comment"
             },
-            "issue_kind": {
+            "finding_kind": {
               "type": [
                 "string",
                 "null"
               ],
-              "description": "The issue kind token from the comment (e.g., \"unused-exports\"), or None for blanket."
+              "description": "The rule token from the comment (e.g., \"unused-exports\"), or None for blanket."
             },
             "reason": {
               "type": [
@@ -7692,7 +7692,7 @@
             },
             "kind_known": {
               "type": "boolean",
-              "description": "Whether `issue_kind` parses to a known `Rule`. False when the\ntoken is a typo or refers to a kind that was renamed or removed in\na newer fallow release. JSON consumers (CI annotations, MCP agents,\nVS Code) branch on this to choose the right next-step text.\nOmitted from the wire when `true` so producers that have not yet\nadopted the field stay byte-compatible. See issue #449."
+              "description": "Whether `finding_kind` parses to a known `Rule`. False when the\ntoken is a typo or refers to a kind that was renamed or removed in\na newer fallow release. JSON consumers (CI annotations, MCP agents,\nVS Code) branch on this to choose the right next-step text.\nOmitted from the wire when `true` so producers that have not yet\nadopted the field stay byte-compatible. See issue #449."
             }
           },
           "required": [
@@ -7757,7 +7757,7 @@
           "description": "The override value is missing, empty, or contains line breaks."
         }
       ],
-      "description": "Why a dependency-override entry is misconfigured. The active package\nmanager may fail at install time or silently no-op on these entries;\nsurfacing them statically catches the issue first."
+      "description": "Why a dependency-override entry is misconfigured. The active package\nmanager may fail at install time or silently no-op on these entries;\nsurfacing them statically catches the finding first."
     },
     "RefactoringKind": {
       "oneOf": [
@@ -8771,11 +8771,11 @@
       "properties": {
         "current": {
           "type": "integer",
-          "description": "Current issue count for this category."
+          "description": "Current finding count for this category."
         },
         "baseline": {
           "type": "integer",
-          "description": "Baseline issue count for this category."
+          "description": "Baseline finding count for this category."
         },
         "delta": {
           "type": "integer",
@@ -8794,12 +8794,12 @@
         {
           "type": "string",
           "const": "pass",
-          "description": "Issue count within tolerance."
+          "description": "Finding count within tolerance."
         },
         {
           "type": "string",
           "const": "exceeded",
-          "description": "Issue count exceeded tolerance."
+          "description": "Finding count exceeded tolerance."
         },
         {
           "type": "string",
@@ -8814,7 +8814,7 @@
         {
           "type": "string",
           "const": "absolute",
-          "description": "Tolerance is interpreted as an absolute issue-count delta."
+          "description": "Tolerance is interpreted as an absolute finding-count delta."
         },
         {
           "type": "string",
@@ -8900,17 +8900,17 @@
         {
           "type": "string",
           "const": "pass",
-          "description": "No issues in changed files."
+          "description": "No findings in changed files."
         },
         {
           "type": "string",
           "const": "warn",
-          "description": "Issues found, but all are warn-severity."
+          "description": "Findings found, but all are warn-severity."
         },
         {
           "type": "string",
           "const": "fail",
-          "description": "Error-severity issues found in changed files."
+          "description": "Error-severity findings found in changed files."
         }
       ],
       "description": "Verdict for the audit command."
@@ -8918,13 +8918,13 @@
     "AuditSummary": {
       "type": "object",
       "properties": {
-        "dead_code_issues": {
+        "dead_code_findings": {
           "type": "integer",
-          "description": "Total dead-code issues reported for the changed files."
+          "description": "Total dead-code findings reported for the changed files."
         },
         "dead_code_has_errors": {
           "type": "boolean",
-          "description": "Whether any reported dead-code issue has error severity."
+          "description": "Whether any reported dead-code finding has error severity."
         },
         "dead_code_skipped": {
           "type": "boolean",
@@ -8962,7 +8962,7 @@
         }
       },
       "required": [
-        "dead_code_issues",
+        "dead_code_findings",
         "dead_code_has_errors",
         "complexity_findings",
         "duplication_clone_groups",
@@ -9035,7 +9035,7 @@
         "duplication_demoted",
         "diff_risk_introduced"
       ],
-      "description": "New-vs-inherited issue counts for audit."
+      "description": "New-vs-inherited finding counts for audit."
     },
     "AuditGate": {
       "oneOf": [
@@ -9171,7 +9171,7 @@
       ],
       "description": "Resolver mode label for grouped envelopes (dead-code, duplication, health).\n\n`owner` groups by CODEOWNERS team, `directory` groups by top-level\ndirectory prefix, `package` groups by workspace package name, `section`\ngroups by GitLab CODEOWNERS `[Section]` header name."
     },
-    "CodeClimateIssueKind": {
+    "CodeClimateFindingKind": {
       "oneOf": [
         {
           "type": "string",
@@ -9179,7 +9179,7 @@
           "description": "The only valid CodeClimate type today."
         }
       ],
-      "description": "Discriminator value for [`CodeClimateIssue::kind`]."
+      "description": "Discriminator value for [`CodeClimateFinding::kind`]."
     },
     "CodeClimateSeverity": {
       "oneOf": [
@@ -9227,7 +9227,7 @@
         "path",
         "lines"
       ],
-      "description": "Location block inside [`CodeClimateIssue::location`]."
+      "description": "Location block inside [`CodeClimateFinding::location`]."
     },
     "CodeClimateLines": {
       "type": "object",
@@ -9913,7 +9913,7 @@
           ]
         },
         {
-          "description": "`fallow explain <issue-type> --format json`. Required `id`, `name`,\n`rationale`, `example`, `example_files`, `example_base_files`, `how_to_fix`,\n`docs`.",
+          "description": "`fallow explain <rule> --format json`. Required `id`, `name`,\n`rationale`, `example`, `example_files`, `example_base_files`, `how_to_fix`,\n`docs`.",
           "allOf": [
             {
               "$ref": "#/definitions/ExplainOutput"
@@ -10345,7 +10345,7 @@
           ]
         },
         {
-          "description": "`fallow dead-code --format json`.\nRequired `total_issues` plus `summary: CheckSummary`.",
+          "description": "`fallow dead-code --format json`.\nRequired `total_findings` plus `summary: CheckSummary`.",
           "allOf": [
             {
               "$ref": "#/definitions/CheckOutput"
@@ -10950,7 +10950,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps: a `delete-file` primary and a `suppress-file`\nsecondary. Always emitted (possibly empty for forward-compat)."
         },
@@ -11042,7 +11042,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -11162,7 +11162,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -11278,7 +11278,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -11359,7 +11359,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -11445,7 +11445,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -11531,7 +11531,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -11611,7 +11611,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -11693,7 +11693,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -11782,7 +11782,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -11843,7 +11843,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -11909,7 +11909,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -11969,7 +11969,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -12047,7 +12047,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -12142,7 +12142,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -12278,7 +12278,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -12348,7 +12348,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted."
         },
@@ -12409,7 +12409,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted."
         },
@@ -12480,7 +12480,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted; position 0 is the discriminated\nprimary (see struct docs)."
         },
@@ -12574,7 +12574,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted."
         },
@@ -12656,7 +12656,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted."
         },
@@ -13186,7 +13186,7 @@
         "suggestions",
         "actions"
       ],
-      "description": "Wire-shape envelope for a [`CloneFamily`] finding.\n\nUnlike most `*Finding` wrappers this one is NOT `#[serde(flatten)]` over\nthe bare [`CloneFamily`], because the family's nested\n`groups: Vec<CloneGroup>` field needs to carry the typed\n`CloneGroupFinding` wrapper too (so every nested clone group gets its\nown `actions[]` array, matching the legacy post-pass behavior; see issue\n#393 regression test). The wire shape stays byte-identical to the\nprevious post-pass output. No `introduced` field because `fallow audit`\nattributes clone groups (not families) when running against a base ref."
+      "description": "Wire-shape envelope for a [`CloneFamily`] finding.\n\nUnlike most `*Finding` wrappers this one is NOT `#[serde(flatten)]` over\nthe bare [`CloneFamily`], because the family's nested\n`groups: Vec<CloneGroup>` field needs to carry the typed\n`CloneGroupFinding` wrapper too (so every nested clone group gets its\nown `actions[]` array, matching the legacy post-pass behavior; see finding\n#393 regression test). The wire shape stays byte-identical to the\nprevious post-pass output. No `introduced` field because `fallow audit`\nattributes clone groups (not families) when running against a base ref."
     },
     "CloneGroupActionType": {
       "oneOf": [
@@ -14166,7 +14166,7 @@
             "kind",
             "pattern"
           ],
-          "description": "A glob in `ignoreDependencies` matched no dependency that a\n`package.json` of the project declares, so the entry had no effect in\nthis run. The usual cause is a typo in the scope or the name.\n\nThe dead-code run records it only when the unused-dependency check ran\nand the run reports dependency findings. A run filtered to other issue\ntypes (`--only-rules unused-file`) or scoped to files (`--file`) does not record\nit. An exact-name entry never produces it. `path` is the project root.\n\nNot a degraded run: the analysis measured what it was asked to, so\n`degrades_analysis` is false and no finding carries a caveat."
+          "description": "A glob in `ignoreDependencies` matched no dependency that a\n`package.json` of the project declares, so the entry had no effect in\nthis run. The usual cause is a typo in the scope or the name.\n\nThe dead-code run records it only when the unused-dependency check ran\nand the run reports dependency findings. A run filtered to other finding\ntypes (`--only-rules unused-file`) or scoped to files (`--file`) does not record\nit. An exact-name entry never produces it. `path` is the project root.\n\nNot a degraded run: the analysis measured what it was asked to, so\n`degrades_analysis` is false and no finding carries a caveat."
         },
         {
           "type": "object",
@@ -14184,7 +14184,7 @@
             "kind",
             "pattern"
           ],
-          "description": "A pattern in `ignoreFindings` matched no finding of the dead-code run,\nso the entry had no effect in this run. The usual cause is a typo in\nthe path.\n\nThe pattern is compared with every finding the analysis produced,\nbefore issue-type filters and scope filters, so a filtered run does not\nmake a pattern look unused. `path` is the project root.\n\nNot a degraded run, for the same reason as\n[`Self::IgnoreDependenciesGlobUnmatched`]."
+          "description": "A pattern in `ignoreFindings` matched no finding of the dead-code run,\nso the entry had no effect in this run. The usual cause is a typo in\nthe path.\n\nThe pattern is compared with every finding the analysis produced,\nbefore rule filters and scope filters, so a filtered run does not\nmake a pattern look unused. `path` is the project root.\n\nNot a degraded run, for the same reason as\n[`Self::IgnoreDependenciesGlobUnmatched`]."
         },
         {
           "type": "object",
@@ -14439,7 +14439,7 @@
             "rule",
             "flag"
           ],
-          "description": "An explicit issue-type selection asked for a rule that the config sets\nto `off`, so that check did not run (issue #4067). One entry per rule.\nThe opt-in flags that turn their rule on and a run with no selection\nnever report it. `path` is the root. Not degraded: the run measured\nwhat the config asked for, and no finding or exit code changes."
+          "description": "An explicit rule selection asked for a rule that the config sets\nto `off`, so that check did not run (issue #4067). One entry per rule.\nThe opt-in flags that turn their rule on and a run with no selection\nnever report it. `path` is the root. Not degraded: the run measured\nwhat the config asked for, and no finding or exit code changes."
         },
         {
           "type": "object",
@@ -14647,7 +14647,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -15203,7 +15203,7 @@
     "ImpactCounts": {
       "type": "object",
       "properties": {
-        "total_issues": {
+        "total_findings": {
           "type": "integer",
           "description": "Sum of the category counts."
         },
@@ -15221,12 +15221,12 @@
         }
       },
       "required": [
-        "total_issues",
+        "total_findings",
         "dead_code",
         "complexity",
         "duplication"
       ],
-      "description": "Per-category issue counts captured at a recorded run."
+      "description": "Per-category finding counts captured at a recorded run."
     },
     "ImpactReport": {
       "type": "object",
@@ -15302,7 +15302,7 @@
               "type": "null"
             }
           ],
-          "description": "Counts from the most recent whole-project `fallow` run. Whole-project\nscope (not changed-file), so this is the current issue total across the\nwhole repo, context next to the actionable changed-file `surfacing`\ncount. None until a full `fallow` run has been recorded. v1.6."
+          "description": "Counts from the most recent whole-project `fallow` run. Whole-project\nscope (not changed-file), so this is the current finding total across the\nwhole repo, context next to the actionable changed-file `surfacing`\ncount. None until a full `fallow` run has been recorded. v1.6."
         },
         "project_trend": {
           "anyOf": [
@@ -15422,12 +15422,12 @@
         {
           "type": "string",
           "const": "improving",
-          "description": "Issue count went down."
+          "description": "Finding count went down."
         },
         {
           "type": "string",
           "const": "declining",
-          "description": "Issue count went up."
+          "description": "Finding count went up."
         },
         {
           "type": "string",
@@ -15446,15 +15446,15 @@
         },
         "total_delta": {
           "type": "integer",
-          "description": "Signed delta in total issues, current minus previous."
+          "description": "Signed delta in total findings, current minus previous."
         },
         "previous_total": {
           "type": "integer",
-          "description": "Total issues in the earlier run."
+          "description": "Total findings in the earlier run."
         },
         "current_total": {
           "type": "integer",
-          "description": "Total issues in the later run."
+          "description": "Total findings in the later run."
         }
       },
       "required": [
@@ -15753,7 +15753,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Machine-actionable next steps. Always emitted (possibly empty for\nforward-compat). For security candidates this is a single file-level\nsuppress hint (`auto_fixable: false`); there is no auto-fix because\nverification is the agent's job, not fallow's."
         },
@@ -16270,7 +16270,7 @@
       "type": "object",
       "properties": {
         "kind": {
-          "description": "Dead-code issue kind that matched the security candidate.",
+          "description": "Dead-code rule that matched the security candidate.",
           "$ref": "#/definitions/SecurityDeadCodeKind"
         },
         "export_name": {
@@ -16311,7 +16311,7 @@
           "description": "The candidate's anchor sits on an unused export declaration."
         }
       ],
-      "description": "Dead-code issue kind linked to a security candidate."
+      "description": "Dead-code rule linked to a security candidate."
     },
     "SecurityGate": {
       "type": "object",
@@ -16914,7 +16914,7 @@
           "description": "Disable detection and reporting."
         }
       ],
-      "description": "Severity level for a rule.\n\nControls whether findings of an issue type fail the run with a non-zero\nexit code (`error`), are reported without failing the run (`warn`), or are\ndisabled (`off`). Passing `--fail-on-issues` promotes `warn` to `error`.\nThe GitHub Action's dead-code count gate also counts `warn` findings unless\nits `fail-on-issues` input is `false`."
+      "description": "Severity level for a rule.\n\nControls whether findings of a rule fail the run with a non-zero\nexit code (`error`), are reported without failing the run (`warn`), or are\ndisabled (`off`). Passing `--fail-on-findings` promotes `warn` to `error`.\nThe GitHub Action's dead-code count gate also counts `warn` findings unless\nits `fail-on-findings` input is `false`."
     },
     "SecuritySummaryOutput": {
       "type": "object",
@@ -17461,7 +17461,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps."
         },
@@ -17533,7 +17533,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps."
         },
@@ -17623,7 +17623,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps."
         },
@@ -17702,7 +17702,7 @@
         {
           "type": "string",
           "const": "warn",
-          "description": "Reported without an effect on the exit code. The dead-code count gate\nof the GitHub Action counts it unless `fail-on-issues` is `false`."
+          "description": "Reported without an effect on the exit code. The dead-code count gate\nof the GitHub Action counts it unless `fail-on-findings` is `false`."
         }
       ],
       "description": "Effective severity of a single [`PolicyViolation`]. Per-rule `severity`\noverrides the `rules.\"policy-violation\"` master; `off` rules emit nothing,\nso only `error` and `warn` appear on the wire. The exit-code gate inspects\nthis per-finding value, not the master severity."
@@ -17985,7 +17985,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -18075,7 +18075,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -18141,7 +18141,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -18304,9 +18304,9 @@
           "type": "integer",
           "description": "Lifetime commit-gate containment events across projects."
         },
-        "project_wide_issues": {
+        "project_wide_findings": {
           "type": "integer",
-          "description": "Sum of whole-project issue totals across projects that have a full-run\nbaseline, as of each project's last full `fallow` run (not a simultaneous\nsnapshot)."
+          "description": "Sum of whole-project finding totals across projects that have a full-run\nbaseline, as of each project's last full `fallow` run (not a simultaneous\nsnapshot)."
         },
         "projects_with_baseline": {
           "type": "integer",
@@ -18317,7 +18317,7 @@
         "resolved_total",
         "suppressed_total",
         "containment_count",
-        "project_wide_issues",
+        "project_wide_findings",
         "projects_with_baseline"
       ],
       "description": "Grand totals across every tracked project (including repos whose directory no\nlonger exists on disk: their past wins still count toward lifetime impact)."
@@ -18359,7 +18359,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -18437,7 +18437,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -18510,7 +18510,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -18590,7 +18590,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -18668,7 +18668,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -18738,7 +18738,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -18808,7 +18808,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -18874,7 +18874,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -18946,7 +18946,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -20058,7 +20058,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -20128,7 +20128,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -20198,7 +20198,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -20263,7 +20263,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -20350,7 +20350,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -20429,7 +20429,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -23944,7 +23944,7 @@
         "effective_severity",
         "actions"
       ],
-      "description": "One advisory styling finding: the graduation of a descriptive css candidate\ninto a first-class, severity-aware, suppressible finding surfaced in\n`fallow audit`. The styling domain's OWN finding type (not borrowed into the\ndead-code `AnalysisResults`, and not glued in the CLI). `code` is the kebab\nRule code (e.g. `css-token-drift`), so severity / inline suppression /\nSARIF / MCP all resolve via the shared `issue_meta` contract through\n`Rule::parse(code)`. One `Vec<StylingFinding>` carries every styling\nfamily; the `code` discriminates."
+      "description": "One advisory styling finding: the graduation of a descriptive css candidate\ninto a first-class, severity-aware, suppressible finding surfaced in\n`fallow audit`. The styling domain's OWN finding type (not borrowed into the\ndead-code `AnalysisResults`, and not glued in the CLI). `code` is the kebab\nRule code (e.g. `css-token-drift`), so severity / inline suppression /\nSARIF / MCP all resolve via the shared `finding_meta` contract through\n`Rule::parse(code)`. One `Vec<StylingFinding>` carries every styling\nfamily; the `code` discriminates."
     },
     "NearDuplicateThemeToken": {
       "type": "object",
@@ -24222,7 +24222,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -24384,7 +24384,7 @@
             "string",
             "null"
           ],
-          "description": "The suppressed issue kind in kebab-case, or `null` for blanket markers\n(rendered as \"blanket\" in human output; machine consumers branch on\n`null`)."
+          "description": "The suppressed finding kind in kebab-case, or `null` for blanket markers\n(rendered as \"blanket\" in human output; machine consumers branch on\n`null`)."
         },
         "count": {
           "type": "integer",
@@ -24429,7 +24429,7 @@
             "string",
             "null"
           ],
-          "description": "The suppressed issue kind in kebab-case (e.g. `\"unused-export\"`), or\n`null` for a blanket marker that suppresses every kind on its target.\nHuman output renders the blanket case as the literal word \"blanket\";\nthe JSON contract deliberately keeps `null` so machine consumers\nbranch on `null` instead of a magic string."
+          "description": "The suppressed finding kind in kebab-case (e.g. `\"unused-export\"`), or\n`null` for a blanket marker that suppresses every kind on its target.\nHuman output renders the blanket case as the literal word \"blanket\";\nthe JSON contract deliberately keeps `null` so machine consumers\nbranch on `null` instead of a magic string."
         },
         "level": {
           "description": "Whether the marker is file-wide (`fallow-ignore-file`), line-scoped\n(`fallow-ignore-next-line`), or a range (`fallow-ignore-start` /\n`fallow-ignore-end`).",
@@ -24563,7 +24563,7 @@
           "$ref": "#/definitions/AuditSummary"
         },
         "attribution": {
-          "description": "Introduced-versus-inherited issue attribution.",
+          "description": "Introduced-versus-inherited finding attribution.",
           "$ref": "#/definitions/AuditAttribution"
         },
         "_meta": {
@@ -24721,7 +24721,7 @@
             "schema_version": {
               "const": 1
             },
-            "total_issues": {
+            "total_findings": {
               "type": "integer",
               "minimum": 0
             },
@@ -24737,7 +24737,7 @@
           },
           "required": [
             "schema_version",
-            "total_issues",
+            "total_findings",
             "findings",
             "summary"
           ]
@@ -30929,7 +30929,7 @@
         },
         "change_scoped": {
           "type": "boolean",
-          "description": "True when this run cannot judge the loaded baseline, because its scope\ndiffers from the scope the file records. `scope_reasons` names each\nchannel that differs, so on `dead-code` production can appear when only\nthe file used production mode. On `duplication` and `health` this is true when\nthe run analyzed only part of the project, and production mode always\ncounts. The channels differ per command and include a diff, a base ref,\n`--changed-since`, `--workspace`, `--changed-workspaces`, `--scope`,\n`--file`, an issue-type filter, and production mode. Both `stale` and\n`gate_trips` are false whenever this is true."
+          "description": "True when this run cannot judge the loaded baseline, because its scope\ndiffers from the scope the file records. `scope_reasons` names each\nchannel that differs, so on `dead-code` production can appear when only\nthe file used production mode. On `duplication` and `health` this is true when\nthe run analyzed only part of the project, and production mode always\ncounts. The channels differ per command and include a diff, a base ref,\n`--changed-since`, `--workspace`, `--changed-workspaces`, `--scope`,\n`--file`, a rule filter, and production mode. Both `stale` and\n`gate_trips` are false whenever this is true."
         },
         "stale": {
           "type": "boolean",
@@ -30965,7 +30965,7 @@
           "items": {
             "$ref": "#/definitions/ScopeReason"
           },
-          "description": "Which channels stop this run from judging the file, present and\nnon-empty exactly when `change_scoped` is true. Both members are derived\nfrom one function, so the boolean and the array cannot disagree.\n\nOn `dead-code`, `production` and `include-entry-exports` appear only when\nthe run and the file differ on that channel, and `issue-type-filter`\nappears only when the file holds a category that the run does not report.\n\nRead it to decide whether the narrowing is removable: a run narrowed\nonly by `diff`, `changed-since`, `changed-files`, `scope`, `file` or\n`issue-type-filter` can be repeated unscoped to judge the baseline,\nwhile `production`, `workspace` and `changed-workspaces` are the\ncaller's own choice about what to analyze and an unscoped repeat would\ncontradict it.\n\nThe name set is open and the names a command can emit differ per\ncommand; see [`ScopeReason`]."
+          "description": "Which channels stop this run from judging the file, present and\nnon-empty exactly when `change_scoped` is true. Both members are derived\nfrom one function, so the boolean and the array cannot disagree.\n\nOn `dead-code`, `production` and `include-entry-exports` appear only when\nthe run and the file differ on that channel, and `rule-filter`\nappears only when the file holds a category that the run does not report.\n\nRead it to decide whether the narrowing is removable: a run narrowed\nonly by `diff`, `changed-since`, `changed-files`, `scope`, `file` or\n`rule-filter` can be repeated unscoped to judge the baseline,\nwhile `production`, `workspace` and `changed-workspaces` are the\ncaller's own choice about what to analyze and an unscoped repeat would\ncontradict it.\n\nThe name set is open and the names a command can emit differ per\ncommand; see [`ScopeReason`]."
         },
         "source": {
           "anyOf": [
@@ -31088,12 +31088,12 @@
         {
           "type": "string",
           "const": "error-severity-findings",
-          "description": "The CLI's own severity rule: any finding whose effective severity is\n`error` fails the run. This is NOT a count threshold, and\n`--fail-on-issues` only promotes warn-tier rules into it, so a project\nwith a rule set to `warn` can report findings and still exit 0.\n`observed` is the number of findings at `error` severity and\n`threshold_label` is `error`."
+          "description": "The CLI's own severity rule: any finding whose effective severity is\n`error` fails the run. This is NOT a count threshold, and\n`--fail-on-findings` only promotes warn-tier rules into it, so a project\nwith a rule set to `warn` can report findings and still exit 0.\n`observed` is the number of findings at `error` severity and\n`threshold_label` is `error`."
         },
         {
           "type": "string",
           "const": "regression",
-          "description": "`--fail-on-regression`: issue counts grew past `--tolerance` compared\nwith the regression baseline. `threshold` is the allowance in issues.\n`threshold_label` is the tolerance as the user wrote it (`\"50%\"` or\n`\"5\"`), because the grouped envelope carries no `regression` object."
+          "description": "`--fail-on-regression`: finding counts grew past `--tolerance` compared\nwith the regression baseline. `threshold` is the allowance in findings.\n`threshold_label` is the tolerance as the user wrote it (`\"50%\"` or\n`\"5\"`), because the grouped envelope carries no `regression` object."
         },
         {
           "type": "string",
@@ -31113,7 +31113,7 @@
         {
           "type": "string",
           "const": "duplication-findings",
-          "description": "`--fail-on-issues` or `--ci` on `duplication` and on the bare run: at least\none clone group remains after the baseline and suppression filters.\n`observed` is the number of clone groups and `threshold` is zero."
+          "description": "`--fail-on-findings` or `--ci` on `duplication` and on the bare run: at least\none clone group remains after the baseline and suppression filters.\n`observed` is the number of clone groups and `threshold` is zero."
         },
         {
           "type": "string",
@@ -31168,7 +31168,7 @@
         {
           "type": "string",
           "const": "type-aware-fallback",
-          "description": "A note, not a gate that can fail: the type-aware pass was requested\nunder `typeAware.require: best-effort`, and no sidecar was found. The\nrun reports the findings that the pass can disprove (`unused-export`,\n`unused-type`, `unused-class-member`, `private-type-leak`) at `warn`,\nalso under `--fail-on-issues`, so they do not fail\n`error-severity-findings`. Always `status: skipped`\nand `enforced: false`. Absent when the sidecar ran, also when it\nfailed or timed out: those runs keep the configured severities."
+          "description": "A note, not a gate that can fail: the type-aware pass was requested\nunder `typeAware.require: best-effort`, and no sidecar was found. The\nrun reports the findings that the pass can disprove (`unused-export`,\n`unused-type`, `unused-class-member`, `private-type-leak`) at `warn`,\nalso under `--fail-on-findings`, so they do not fail\n`error-severity-findings`. Always `status: skipped`\nand `enforced: false`. Absent when the sidecar ran, also when it\nfailed or timed out: those runs keep the configured severities."
         },
         {
           "type": "string",
@@ -31360,8 +31360,8 @@
         },
         {
           "type": "string",
-          "const": "issue-type-filter",
-          "description": "An active issue-type filter such as `--only-rules unused-export`, which drops\nwhole baseline categories before the comparison."
+          "const": "rule-filter",
+          "description": "An active rule filter such as `--only-rules unused-export`, which drops\nwhole baseline categories before the comparison."
         },
         {
           "type": "string",
@@ -31466,7 +31466,7 @@
           "description": "The finding is reported and does not fail the run."
         }
       ],
-      "description": "Gate severity of one finding after rule resolution.\n\nIt is the severity that `rules` and the matching `overrides[].rules` give\nthe finding for its path. `--fail-on-issues` raises `warn` to `error`. A\nfinding whose rule is `off` is not reported, so there is no `off` value.\nThe type is separate from the health `severity` band, which ranks a\nfinding and does not gate it.\n\nThe `fallow dead-code` findings gate fails when a finding is `error`.\nRegression and stale baseline gates use their own inputs. The\n`fallow audit` `new-only` gate fails only for new findings. All output\nformats use the same exit policy. Read `exit_code` for the final result.\n\nComplexity findings carry the same type. The `complexity-cyclomatic`,\n`complexity-cognitive` and `complexity-crap` rules set it, and the\n`fallow health` findings gate and the audit verdict read it."
+      "description": "Gate severity of one finding after rule resolution.\n\nIt is the severity that `rules` and the matching `overrides[].rules` give\nthe finding for its path. `--fail-on-findings` raises `warn` to `error`. A\nfinding whose rule is `off` is not reported, so there is no `off` value.\nThe type is separate from the health `severity` band, which ranks a\nfinding and does not gate it.\n\nThe `fallow dead-code` findings gate fails when a finding is `error`.\nRegression and stale baseline gates use their own inputs. The\n`fallow audit` `new-only` gate fails only for new findings. All output\nformats use the same exit policy. Read `exit_code` for the final result.\n\nComplexity findings carry the same type. The `complexity-cyclomatic`,\n`complexity-cognitive` and `complexity-crap` rules set it, and the\n`fallow health` findings gate and the audit verdict read it."
     },
     "GateFile": {
       "type": "object",
@@ -31561,7 +31561,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -32617,7 +32617,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -32726,7 +32726,7 @@
           "items": {
             "type": "string"
           },
-          "description": "The missing ids that the analysis still found before a filter of this\nrun (scope, baseline, issue-type filter) removed them. Such a finding\nstill exists."
+          "description": "The missing ids that the analysis still found before a filter of this\nrun (scope, baseline, rule filter) removed them. Such a finding\nstill exists."
         },
         "conclusive": {
           "type": "boolean",
@@ -32799,8 +32799,8 @@
         },
         {
           "type": "string",
-          "const": "issue-type-filter",
-          "description": "An issue-type filter such as `--only-rules unused-export`."
+          "const": "rule-filter",
+          "description": "A rule filter such as `--only-rules unused-export`."
         },
         {
           "type": "string",
@@ -33039,7 +33039,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -33122,10 +33122,10 @@
           "$ref": "#/definitions/ElapsedMs"
         },
         "grouped_by": {
-          "description": "Resolver the issues were grouped by.",
+          "description": "Resolver the findings were grouped by.",
           "$ref": "#/definitions/GroupByMode"
         },
-        "total_issues": {
+        "total_findings": {
           "type": "integer",
           "description": "Total findings across all groups."
         },
@@ -33214,7 +33214,7 @@
           "items": {
             "$ref": "#/definitions/WorkspaceDiagnostic"
           },
-          "description": "Diagnostics collected for the full analysis before issue grouping.\nSee [`CheckOutput::workspace_diagnostics`] for the contract."
+          "description": "Diagnostics collected for the full analysis before finding grouping.\nSee [`CheckOutput::workspace_diagnostics`] for the contract."
         },
         "next_steps": {
           "type": "array",
@@ -33264,7 +33264,7 @@
         "version",
         "elapsed_ms",
         "grouped_by",
-        "total_issues",
+        "total_findings",
         "groups",
         "summary",
         "protocol_version",
@@ -33272,7 +33272,7 @@
         "exit_code"
       ],
       "title": "fallow architecture --group-by <owner|directory|package|section> --format json",
-      "description": "Envelope emitted by `fallow architecture --group-by ... --format json`.\n\nEach group has a `key`, a `total_issues` count and a `findings` array. The grouping can use owners, directories, workspace packages or GitLab CODEOWNERS sections."
+      "description": "Envelope emitted by `fallow architecture --group-by ... --format json`.\n\nEach group has a `key`, a `total_findings` count and a `findings` array. The grouping can use owners, directories, workspace packages or GitLab CODEOWNERS sections."
     },
     "ArchitectureOutput": {
       "type": "object",
@@ -33288,9 +33288,9 @@
           "description": "Wall-clock analysis duration in milliseconds.",
           "$ref": "#/definitions/ElapsedMs"
         },
-        "total_issues": {
+        "total_findings": {
           "type": "integer",
-          "description": "Total findings across all issue arrays; excludes `next_steps`."
+          "description": "Total findings across all finding arrays; excludes `next_steps`."
         },
         "entry_points": {
           "anyOf": [
@@ -33316,7 +33316,7 @@
               "type": "null"
             }
           ],
-          "description": "Optional architecture inventory, excluded from issue totals and gates."
+          "description": "Optional architecture inventory, excluded from finding totals and gates."
         },
         "cascade_hidden": {
           "type": "integer",
@@ -33436,7 +33436,7 @@
           "items": {
             "$ref": "#/definitions/NextStep"
           },
-          "description": "Read-only follow-up commands computed from this run's findings, emitted\nat the JSON root so an agent acting on the output is pointed at fallow's\nadjacent verification capabilities (trace, complexity breakdown, audit,\nworkspace scoping). Each command is runnable as-is and never mutating;\nsee [`NextStep`] for both contracts. Omitted when empty or when\n`FALLOW_SUGGESTIONS=off`; does NOT contribute to `total_issues`."
+          "description": "Read-only follow-up commands computed from this run's findings, emitted\nat the JSON root so an agent acting on the output is pointed at fallow's\nadjacent verification capabilities (trace, complexity breakdown, audit,\nworkspace scoping). Each command is runnable as-is and never mutating;\nsee [`NextStep`] for both contracts. Omitted when empty or when\n`FALLOW_SUGGESTIONS=off`; does NOT contribute to `total_findings`."
         },
         "kind": {
           "type": "string",
@@ -33481,7 +33481,7 @@
         "schema_version",
         "version",
         "elapsed_ms",
-        "total_issues",
+        "total_findings",
         "summary",
         "findings",
         "protocol_version",
@@ -34234,7 +34234,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -34327,7 +34327,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -34424,7 +34424,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -35091,7 +35091,7 @@
         "errors": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/MutationRunIssue"
+            "$ref": "#/definitions/MutationRunFinding"
           },
           "description": "The errors that did not stop the run."
         },
@@ -36563,7 +36563,7 @@
       ],
       "description": "The git worktree check of a run: a run refuses a dirty worktree unless\n`--allow-dirty` is set, and it compares the worktree after the run."
     },
-    "MutationRunIssue": {
+    "MutationRunFinding": {
       "type": "object",
       "properties": {
         "code": {
@@ -36579,7 +36579,7 @@
             "string",
             "null"
           ],
-          "description": "The mutant of the issue."
+          "description": "The mutant of the finding."
         },
         "stderr_tail": {
           "type": [
@@ -38669,7 +38669,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -38754,7 +38754,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -38855,7 +38855,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -40327,7 +40327,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted."
         },
@@ -40550,7 +40550,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -40660,12 +40660,12 @@
         {
           "type": "string",
           "const": "missing_kind",
-          "description": "A range marker without an issue kind. A range needs\n`code-duplication`."
+          "description": "A range marker without a rule. A range needs\n`code-duplication`."
         },
         {
           "type": "string",
           "const": "unsupported_kind",
-          "description": "A range marker names an issue kind other than `code-duplication`.\nThe `code-duplication` part of the same marker still applies."
+          "description": "A range marker names a rule other than `code-duplication`.\nThe `code-duplication` part of the same marker still applies."
         },
         {
           "type": "string",
@@ -41888,7 +41888,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -42200,7 +42200,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -45457,7 +45457,7 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/IssueAction"
+            "$ref": "#/definitions/FindingAction"
           },
           "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
         },
@@ -49624,7 +49624,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Issue kinds that fallow found on the target line of a stale\n`fallow-ignore-next-line` marker. The marker names another kind, so it\ndoes not suppress these findings. Absent when the list is empty."
+          "description": "rules that fallow found on the target line of a stale\n`fallow-ignore-next-line` marker. The marker names another kind, so it\ndoes not suppress these findings. Absent when the list is empty."
         },
         "next_line_blank": {
           "type": "boolean",
@@ -49659,7 +49659,7 @@
         "col",
         "origin"
       ],
-      "description": "A suppression comment or JSDoc tag that no longer matches any issue."
+      "description": "A suppression comment or JSDoc tag that no longer matches any finding."
     },
     "UnusedCatalogEntryFindingDetails": {
       "type": "object",
@@ -50153,7 +50153,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps: a `delete-file` primary and a `suppress-file`\nsecondary. Always emitted (possibly empty for forward-compat)."
             },
@@ -50192,7 +50192,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -50231,7 +50231,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -50270,7 +50270,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -50309,7 +50309,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -50348,7 +50348,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -50387,7 +50387,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -50426,7 +50426,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -50465,7 +50465,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -50504,7 +50504,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -50543,7 +50543,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -50582,7 +50582,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -50621,7 +50621,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -50660,7 +50660,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -50699,7 +50699,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -50738,7 +50738,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -50777,7 +50777,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -50816,7 +50816,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -50855,7 +50855,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -50894,7 +50894,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -50933,7 +50933,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -50972,7 +50972,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -51011,7 +51011,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -51050,7 +51050,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -51089,7 +51089,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -51128,7 +51128,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -51167,7 +51167,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -51206,7 +51206,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -51245,7 +51245,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps."
             },
@@ -51284,7 +51284,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps."
             },
@@ -51323,7 +51323,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps."
             },
@@ -51362,7 +51362,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -51401,7 +51401,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -51440,7 +51440,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -51479,7 +51479,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -51518,7 +51518,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -51557,7 +51557,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -51596,7 +51596,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -51635,7 +51635,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted."
             },
@@ -51674,7 +51674,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -51713,7 +51713,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -51752,7 +51752,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -51791,7 +51791,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -51830,7 +51830,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -51869,7 +51869,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -51908,7 +51908,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -51947,7 +51947,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -51986,7 +51986,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -52025,7 +52025,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -52064,7 +52064,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -52106,7 +52106,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted."
             },
@@ -52145,7 +52145,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted."
             },
@@ -52184,7 +52184,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted."
             },
@@ -52223,7 +52223,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted; position 0 is the discriminated\nprimary (see struct docs)."
             },
@@ -52262,7 +52262,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted."
             },
@@ -52301,7 +52301,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted."
             },
@@ -52340,7 +52340,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -52379,7 +52379,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -52418,7 +52418,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -52773,7 +52773,7 @@
         "value",
         "effective_severity"
       ],
-      "description": "One advisory styling finding: the graduation of a descriptive css candidate\ninto a first-class, severity-aware, suppressible finding surfaced in\n`fallow audit`. The styling domain's OWN finding type (not borrowed into the\ndead-code `AnalysisResults`, and not glued in the CLI). `code` is the kebab\nRule code (e.g. `css-token-drift`), so severity / inline suppression /\nSARIF / MCP all resolve via the shared `issue_meta` contract through\n`Rule::parse(code)`. One `Vec<StylingFinding>` carries every styling\nfamily; the `code` discriminates."
+      "description": "One advisory styling finding: the graduation of a descriptive css candidate\ninto a first-class, severity-aware, suppressible finding surfaced in\n`fallow audit`. The styling domain's OWN finding type (not borrowed into the\ndead-code `AnalysisResults`, and not glued in the CLI). `code` is the kebab\nRule code (e.g. `css-token-drift`), so severity / inline suppression /\nSARIF / MCP all resolve via the shared `finding_meta` contract through\n`Rule::parse(code)`. One `Vec<StylingFinding>` carries every styling\nfamily; the `code` discriminates."
     },
     "HealthReportFinding": {
       "oneOf": [
@@ -52886,7 +52886,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
             },
@@ -53064,7 +53064,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Suggested next steps. Always emitted."
             },
@@ -53343,7 +53343,7 @@
             "actions": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/IssueAction"
+                "$ref": "#/definitions/FindingAction"
               },
               "description": "Machine-actionable next steps. Always emitted (possibly empty for\nforward-compat). For security candidates this is a single file-level\nsuppress hint (`auto_fixable: false`); there is no auto-fix because\nverification is the agent's job, not fallow's."
             },
@@ -53383,9 +53383,9 @@
     "DeadCodeSectionSummary": {
       "type": "object",
       "properties": {
-        "total_issues": {
+        "total_findings": {
           "type": "integer",
-          "description": "Total number of issues across all categories."
+          "description": "Total number of findings across all categories."
         },
         "prop_drilling_chains": {
           "type": "integer",
@@ -53421,7 +53421,7 @@
         },
         "unused_dependencies": {
           "type": "integer",
-          "description": "Combined count of unused entries across `dependencies`,\n`devDependencies`, and `optionalDependencies`. The per-section\nbreakdown lives in the individual issue arrays on `CheckOutput`."
+          "description": "Combined count of unused entries across `dependencies`,\n`devDependencies`, and `optionalDependencies`. The per-section\nbreakdown lives in the individual finding arrays on `CheckOutput`."
         },
         "unused_enum_members": {
           "type": "integer",
@@ -53596,7 +53596,7 @@
         }
       },
       "required": [
-        "total_issues",
+        "total_findings",
         "unused_files",
         "unused_exports",
         "unused_types",
@@ -53619,7 +53619,7 @@
         "misconfigured_dependency_overrides",
         "by_rule"
       ],
-      "description": "Per-category issue counts for dead-code analysis. Always present in\n`CheckOutput`; when `--summary` is used the individual issue arrays are\nomitted but this object stays populated."
+      "description": "Per-category finding counts for dead-code analysis. Always present in\n`CheckOutput`; when `--summary` is used the individual finding arrays are\nomitted but this object stays populated."
     },
     "DeadCodeSection": {
       "type": "object",
@@ -53636,9 +53636,9 @@
           "description": "Wall-clock analysis duration in milliseconds.",
           "$ref": "#/definitions/ElapsedMs"
         },
-        "total_issues": {
+        "total_findings": {
           "type": "integer",
-          "description": "Total findings across all issue arrays; excludes `next_steps`."
+          "description": "Total findings across all finding arrays; excludes `next_steps`."
         },
         "entry_points": {
           "anyOf": [
@@ -53663,7 +53663,7 @@
               "type": "null"
             }
           ],
-          "description": "Optional architecture inventory, excluded from issue totals and gates."
+          "description": "Optional architecture inventory, excluded from finding totals and gates."
         },
         "cascade_hidden": {
           "type": "integer",
@@ -53783,7 +53783,7 @@
           "items": {
             "$ref": "#/definitions/NextStep"
           },
-          "description": "Read-only follow-up commands computed from this run's findings, emitted\nat the JSON root so an agent acting on the output is pointed at fallow's\nadjacent verification capabilities (trace, complexity breakdown, audit,\nworkspace scoping). Each command is runnable as-is and never mutating;\nsee [`NextStep`] for both contracts. Omitted when empty or when\n`FALLOW_SUGGESTIONS=off`; does NOT contribute to `total_issues`."
+          "description": "Read-only follow-up commands computed from this run's findings, emitted\nat the JSON root so an agent acting on the output is pointed at fallow's\nadjacent verification capabilities (trace, complexity breakdown, audit,\nworkspace scoping). Each command is runnable as-is and never mutating;\nsee [`NextStep`] for both contracts. Omitted when empty or when\n`FALLOW_SUGGESTIONS=off`; does NOT contribute to `total_findings`."
         },
         "kind": {
           "type": "string",
@@ -53801,11 +53801,11 @@
         "schema_version",
         "version",
         "elapsed_ms",
-        "total_issues",
+        "total_findings",
         "summary",
         "findings"
       ],
-      "description": "Envelope emitted by `fallow dead-code --format json` (plus the `check`\nblock inside the combined and audit envelopes).\n\nThe body is the full `AnalysisResults` flattened into the envelope so\nevery issue array (`unused_files`, `unused_exports`, ...) lives at the\ntop level, matching the existing wire shape. `entry_points` lifts the\notherwise `#[serde(skip)]`'d `AnalysisResults::entry_point_summary` back\ninto the JSON output. `summary` carries the per-category counts the\nJSON layer always emits.",
+      "description": "Envelope emitted by `fallow dead-code --format json` (plus the `check`\nblock inside the combined and audit envelopes).\n\nThe body is the full `AnalysisResults` flattened into the envelope so\nevery finding array (`unused_files`, `unused_exports`, ...) lives at the\ntop level, matching the existing wire shape. `entry_points` lifts the\notherwise `#[serde(skip)]`'d `AnalysisResults::entry_point_summary` back\ninto the JSON output. `summary` carries the per-category counts the\nJSON layer always emits.",
       "title": "fallow dead-code --format json"
     },
     "ImpactReportPayload": {
@@ -53883,7 +53883,7 @@
               "type": "null"
             }
           ],
-          "description": "Counts from the most recent whole-project `fallow` run. Whole-project\nscope (not changed-file), so this is the current issue total across the\nwhole repo, context next to the actionable changed-file `surfacing`\ncount. None until a full `fallow` run has been recorded. v1.6."
+          "description": "Counts from the most recent whole-project `fallow` run. Whole-project\nscope (not changed-file), so this is the current finding total across the\nwhole repo, context next to the actionable changed-file `surfacing`\ncount. None until a full `fallow` run has been recorded. v1.6."
         },
         "project_trend": {
           "anyOf": [

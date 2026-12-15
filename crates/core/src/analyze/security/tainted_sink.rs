@@ -20,7 +20,7 @@ use fallow_types::extract::{
     ImportedName, ModuleInfo, SanitizedSinkArg, SanitizerScope, SecurityUrlShape, SinkSite,
     TaintedBinding,
 };
-use fallow_types::output::{IssueAction, SuppressFileAction, SuppressFileKind};
+use fallow_types::output::{FindingAction, SuppressFileAction, SuppressFileKind};
 use fallow_types::results::{
     SecurityCandidate, SecurityCandidateBoundary, SecurityCandidateSink, SecurityFinding,
     SecurityFindingKind, SecurityNetworkContext, SecuritySeverity,
@@ -122,8 +122,8 @@ pub struct TaintedSinkStats {
 
 /// Build the machine-actionable file-level suppress hint emitted on every
 /// finding (`auto_fixable: false`: verifying the candidate is the agent's job).
-pub(super) fn build_actions() -> Vec<IssueAction> {
-    vec![IssueAction::SuppressFile(SuppressFileAction {
+pub(super) fn build_actions() -> Vec<FindingAction> {
+    vec![FindingAction::SuppressFile(SuppressFileAction {
         kind: SuppressFileKind::SuppressFile,
         auto_fixable: false,
         description: "Suppress with a file-level comment at the top of the file".to_string(),

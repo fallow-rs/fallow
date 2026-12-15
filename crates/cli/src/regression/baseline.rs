@@ -90,7 +90,7 @@ pub fn save_regression_baseline_with_identity(
     analysis_identity: &fallow_types::semantic::SemanticAnalysisIdentity,
 ) -> Result<(), ExitCode> {
     // `list --entry-weight` and `flags --retirement` write their blocks into
-    // the same file, so a save of the issue counts keeps them.
+    // the same file, so a save of the finding counts keeps them.
     let existing = existing_baseline_for_replace(path, output)?;
     let (entry_weight, flags) = existing
         .map(|existing| (existing.entry_weight, existing.flags))
@@ -148,7 +148,14 @@ pub fn save_flags_regression_baseline(
 /// Unknown counts are forward compatible. A removed section would lose its counts.
 fn removed_regression_key(content: &str) -> Option<&'static str> {
     let file: serde_json::Value = serde_json::from_str(content).ok()?;
-    (file["schema_version"] == REGRESSION_SCHEMA_VERSION && file.get("dupes").is_some())
+    if file["schema_version"] != REGRESSION_SCHEMA_VERSION {
+        return None;
+    }
+    if file["dead_code"].get("total_issues").is_some() {
+        return Some("The regression baseline uses `total_issues`. Use `total_findings`.");
+    }
+    file.get("dupes")
+        .is_some()
         .then_some("The regression baseline uses `dupes`. Use `duplication`.")
 }
 
@@ -197,7 +204,7 @@ pub(super) fn existing_baseline_for_merge(
     }
 }
 
-/// The baseline that a full save of the issue counts replaces. `None`
+/// The baseline that a full save of the finding counts replaces. `None`
 /// when no file exists, and when the file does not parse. The second
 /// case prints a warning, because the save then drops the other blocks.
 ///
@@ -490,8 +497,8 @@ pub fn compare_check_regression_with_identity(
     if exclude_architecture {
         baseline_counts.exclude_architecture();
     }
-    let current_total = results.total_issues();
-    let baseline_total = baseline_counts.total_issues;
+    let current_total = results.total_findings();
+    let baseline_total = baseline_counts.total_findings;
 
     if opts.tolerance.exceeded(baseline_total, current_total) {
         let mut current_counts = CheckCounts::from_results(results);
@@ -641,7 +648,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("regression-baseline.json");
         let counts = CheckCounts {
-            total_issues: 15,
+            total_findings: 15,
             unused_files: 3,
             unused_exports: 5,
             unused_types: 2,
@@ -703,7 +710,7 @@ mod tests {
 
         assert_eq!(loaded.schema_version, REGRESSION_SCHEMA_VERSION);
         let check = loaded.dead_code.unwrap();
-        assert_eq!(check.total_issues, 15);
+        assert_eq!(check.total_findings, 15);
         assert_eq!(check.unused_files, 3);
         assert_eq!(check.unused_exports, 5);
         assert_eq!(check.unused_types, 2);
@@ -716,7 +723,7 @@ mod tests {
     }
 
     #[test]
-    fn saving_issue_counts_keeps_the_saved_entry_weights() {
+    fn saving_finding_counts_keeps_the_saved_entry_weights() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("regression-baseline.json");
         std::fs::write(
@@ -726,7 +733,7 @@ mod tests {
         )
         .unwrap();
         let counts = CheckCounts {
-            total_issues: 1,
+            total_findings: 1,
             unused_files: 1,
             ..CheckCounts::from_config_baseline(&fallow_config::RegressionBaseline::default())
         };
@@ -735,13 +742,13 @@ mod tests {
             .unwrap();
         let loaded = load_regression_baseline(&path, OutputFormat::Human).unwrap();
 
-        assert_eq!(loaded.dead_code.unwrap().total_issues, 1);
+        assert_eq!(loaded.dead_code.unwrap().total_findings, 1);
         let entries = loaded.entry_weight.expect("entry weights kept").entries;
         assert_eq!(entries[0].path, "src/main.ts");
     }
 
     #[test]
-    fn saving_flag_counts_and_issue_counts_keeps_both_blocks() {
+    fn saving_flag_counts_and_finding_counts_keeps_both_blocks() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("regression-baseline.json");
         std::fs::write(
@@ -756,7 +763,7 @@ mod tests {
             by_reason: std::collections::BTreeMap::new(),
         };
         let counts = CheckCounts {
-            total_issues: 1,
+            total_findings: 1,
             unused_files: 1,
             ..CheckCounts::from_config_baseline(&fallow_config::RegressionBaseline::default())
         };
@@ -773,7 +780,7 @@ mod tests {
             .unwrap();
         let loaded = load_regression_baseline(&path, OutputFormat::Human).unwrap();
 
-        assert_eq!(loaded.dead_code.unwrap().total_issues, 1);
+        assert_eq!(loaded.dead_code.unwrap().total_findings, 1);
         assert_eq!(loaded.flags.expect("flag counts kept").distinct_flags, 2);
         assert!(loaded.entry_weight.is_some(), "entry weights kept");
 
@@ -786,12 +793,18 @@ mod tests {
         )
         .unwrap();
         let loaded = load_regression_baseline(&path, OutputFormat::Human).unwrap();
-        assert_eq!(loaded.dead_code.expect("issue counts kept").total_issues, 1);
+        assert_eq!(
+            loaded
+                .dead_code
+                .expect("finding counts kept")
+                .total_findings,
+            1
+        );
         assert!(loaded.entry_weight.is_some(), "entry weights kept");
     }
 
-    const CONFLICT_SEED: &str = "<<<<<<< HEAD\n{\"schema_version\":2,\"fallow_version\":\"0.0.0\",\"timestamp\":\"t\",\"check\":{\"total_issues\":1}}\n=======\n{\"schema_version\":2,\"fallow_version\":\"0.0.0\",\"timestamp\":\"t\",\"check\":{\"total_issues\":2}}\n>>>>>>> feature\n";
-    const NEWER_SCHEMA_SEED: &str = r#"{"schema_version":4,"fallow_version":"9.0.0","timestamp":"t","dead_code":{"total_issues":4},"future_block":{"x":1}}"#;
+    const CONFLICT_SEED: &str = "<<<<<<< HEAD\n{\"schema_version\":2,\"fallow_version\":\"0.0.0\",\"timestamp\":\"t\",\"check\":{\"total_findings\":1}}\n=======\n{\"schema_version\":2,\"fallow_version\":\"0.0.0\",\"timestamp\":\"t\",\"check\":{\"total_findings\":2}}\n>>>>>>> feature\n";
+    const NEWER_SCHEMA_SEED: &str = r#"{"schema_version":4,"fallow_version":"9.0.0","timestamp":"t","dead_code":{"total_findings":4},"future_block":{"x":1}}"#;
 
     fn sample_flags() -> FlagsCounts {
         FlagsCounts {
@@ -803,7 +816,7 @@ mod tests {
 
     fn sample_check_counts() -> CheckCounts {
         CheckCounts {
-            total_issues: 1,
+            total_findings: 1,
             unused_files: 1,
             ..CheckCounts::from_config_baseline(&fallow_config::RegressionBaseline::default())
         }
@@ -857,7 +870,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = seed_baseline(
             dir.path(),
-            br#"{"schema_version":3,"fallow_version":"0.0.0","timestamp":"t","dead_code":{"total_issues":7}}"#,
+            br#"{"schema_version":3,"fallow_version":"0.0.0","timestamp":"t","dead_code":{"total_findings":7}}"#,
         );
 
         save_flags_regression_baseline(
@@ -871,7 +884,13 @@ mod tests {
         let loaded = load_regression_baseline(&path, OutputFormat::Human).unwrap();
 
         assert_eq!(loaded.schema_version, REGRESSION_SCHEMA_VERSION);
-        assert_eq!(loaded.dead_code.expect("issue counts kept").total_issues, 7);
+        assert_eq!(
+            loaded
+                .dead_code
+                .expect("finding counts kept")
+                .total_findings,
+            7
+        );
         assert!(loaded.flags.is_some());
     }
 
@@ -895,7 +914,7 @@ mod tests {
     }
 
     #[test]
-    fn an_issue_count_save_replaces_a_baseline_that_does_not_parse() {
+    fn an_finding_count_save_replaces_a_baseline_that_does_not_parse() {
         let dir = tempfile::tempdir().unwrap();
         let path = seed_baseline(dir.path(), CONFLICT_SEED.as_bytes());
         let counts = sample_check_counts();
@@ -904,11 +923,14 @@ mod tests {
             .unwrap();
         let loaded = load_regression_baseline(&path, OutputFormat::Human).unwrap();
 
-        assert_eq!(loaded.dead_code.expect("new issue counts").total_issues, 1);
+        assert_eq!(
+            loaded.dead_code.expect("new finding counts").total_findings,
+            1
+        );
     }
 
     #[test]
-    fn an_issue_count_save_keeps_a_baseline_that_it_cannot_read() {
+    fn an_finding_count_save_keeps_a_baseline_that_it_cannot_read() {
         let dir = tempfile::tempdir().unwrap();
         let path = seed_baseline(dir.path(), &[0xff, 0xfe, 0xfd]);
         let counts = sample_check_counts();
@@ -925,7 +947,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("nested").join("dir").join("baseline.json");
         let counts = CheckCounts {
-            total_issues: 1,
+            total_findings: 1,
             unused_files: 1,
             ..CheckCounts::from_config_baseline(&fallow_config::RegressionBaseline::default())
         };
@@ -976,7 +998,7 @@ mod tests {
         let results = AnalysisResults::default();
         let opts = make_opts(false, Tolerance::Absolute(0), false, None);
         let config_baseline = fallow_config::RegressionBaseline {
-            total_issues: 5,
+            total_findings: 5,
             ..Default::default()
         };
         let outcome = compare_check_regression(&results, &opts, Some(&config_baseline)).unwrap();
@@ -988,7 +1010,7 @@ mod tests {
         let results = AnalysisResults::default();
         let opts = make_opts(true, Tolerance::Absolute(0), true, None);
         let config_baseline = fallow_config::RegressionBaseline {
-            total_issues: 5,
+            total_findings: 5,
             ..Default::default()
         };
         let outcome = compare_check_regression(&results, &opts, Some(&config_baseline)).unwrap();
@@ -1010,7 +1032,7 @@ mod tests {
             }));
         let opts = make_opts(true, Tolerance::Absolute(0), false, None);
         let config_baseline = fallow_config::RegressionBaseline {
-            total_issues: 0,
+            total_findings: 0,
             ..Default::default()
         };
         let outcome = compare_check_regression(&results, &opts, Some(&config_baseline)).unwrap();
@@ -1037,7 +1059,7 @@ mod tests {
             }));
         let opts = make_opts(true, Tolerance::Absolute(5), false, None);
         let config_baseline = fallow_config::RegressionBaseline {
-            total_issues: 0,
+            total_findings: 0,
             ..Default::default()
         };
         let outcome = compare_check_regression(&results, &opts, Some(&config_baseline)).unwrap();
@@ -1049,7 +1071,7 @@ mod tests {
         let results = AnalysisResults::default(); // 0 issues
         let opts = make_opts(true, Tolerance::Absolute(0), false, None);
         let config_baseline = fallow_config::RegressionBaseline {
-            total_issues: 10,
+            total_findings: 10,
             unused_files: 5,
             unused_exports: 5,
             ..Default::default()
@@ -1073,7 +1095,7 @@ mod tests {
         let baseline_path = dir.path().join("baseline.json");
 
         let counts = CheckCounts {
-            total_issues: 5,
+            total_findings: 5,
             unused_files: 5,
             ..CheckCounts::from_config_baseline(&fallow_config::RegressionBaseline::default())
         };
@@ -1152,7 +1174,7 @@ mod tests {
 
         let opts = make_opts(true, Tolerance::Absolute(0), false, None);
         let config_baseline = fallow_config::RegressionBaseline {
-            total_issues: 0,
+            total_findings: 0,
             ..Default::default()
         };
         let outcome = compare_check_regression(&results, &opts, Some(&config_baseline)).unwrap();
@@ -1174,7 +1196,7 @@ mod tests {
   "fallow_version": "3.0.0",
   "timestamp": "2026-05-21T00:00:00Z",
   "dead_code": {{
-    "total_issues": 0,
+    "total_findings": 0,
     "unused_files": 0
   }}
 }}"#

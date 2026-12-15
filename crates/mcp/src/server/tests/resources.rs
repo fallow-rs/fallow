@@ -16,7 +16,7 @@ use crate::resources::{list_resource_templates, list_resources, read_resource};
 
 const STATIC_URIS: [&str; 8] = [
     "fallow://tools",
-    "fallow://issue-types",
+    "fallow://rules",
     "fallow://explain",
     "fallow://task-matrix",
     "fallow://schema/config",
@@ -59,7 +59,7 @@ fn catalogue_order_and_uris_are_pinned() {
         .collect();
     assert_eq!(
         templates,
-        ["fallow://tools/{name}", "fallow://explain/{issue_type}"]
+        ["fallow://tools/{name}", "fallow://explain/{rule}"]
     );
 }
 
@@ -160,9 +160,9 @@ fn tools_resource_mirrors_the_shared_manifest() {
 }
 
 #[test]
-fn issue_types_resource_carries_severity_fixable_and_explain_uri() {
-    let json = read_json("fallow://issue-types");
-    let rows = json["issue_types"].as_array().expect("issue_types array");
+fn rules_resource_carries_severity_fixable_and_explain_uri() {
+    let json = read_json("fallow://rules");
+    let rows = json["rules"].as_array().expect("rules array");
     let expected: usize = [
         CHECK_RULES,
         HEALTH_RULES,
@@ -193,7 +193,7 @@ fn issue_types_resource_carries_severity_fixable_and_explain_uri() {
         ] {
             assert!(
                 row.get(key).is_some(),
-                "issue type {} missing key {key}",
+                "rule {} missing key {key}",
                 row["id"]
             );
         }
@@ -244,8 +244,11 @@ fn issue_types_resource_carries_severity_fixable_and_explain_uri() {
 #[test]
 fn explain_index_lists_every_rule_with_its_template_uri() {
     let json = read_json("fallow://explain");
-    assert_eq!(json["template"], "fallow://explain/{issue_type}");
-    let rows = json["issue_types"].as_array().expect("issue_types array");
+    assert_eq!(
+        json["template"],
+        fallow_types::mcp_manifest::MCP_EXPLAIN_RESOURCE_TEMPLATE
+    );
+    let rows = json["rules"].as_array().expect("rules array");
     let listed: BTreeSet<&str> = rows.iter().filter_map(|r| r["uri"].as_str()).collect();
     for rule in fallow_output::explain::all_rules() {
         let uri = format!("fallow://explain/{}", bare_rule_id(rule));
@@ -579,7 +582,7 @@ fn unknown_uri_is_a_structured_resource_not_found_error() {
         assert_eq!(data["known_uris"], serde_json::json!(STATIC_URIS));
         assert_eq!(
             data["templates"],
-            serde_json::json!(["fallow://tools/{name}", "fallow://explain/{issue_type}"])
+            serde_json::json!(["fallow://tools/{name}", "fallow://explain/{rule}"])
         );
     }
 }
@@ -607,12 +610,12 @@ fn novel_uri_stays_silent_rather_than_guessing() {
 }
 
 #[test]
-fn unknown_issue_type_lists_nearest_matches() {
-    let error = read_resource("fallow://explain/unused-exprt").expect_err("unknown issue type");
+fn unknown_rule_lists_nearest_matches() {
+    let error = read_resource("fallow://explain/unused-exprt").expect_err("unknown rule");
     assert_eq!(error.code, ErrorCode::RESOURCE_NOT_FOUND);
     let data = error.data.expect("structured data");
-    assert_eq!(data["code"], "unknown_issue_type");
-    assert_eq!(data["issue_type"], "unused-exprt");
+    assert_eq!(data["code"], "unknown_rule");
+    assert_eq!(data["rule"], "unused-exprt");
     assert_eq!(data["index"], "fallow://explain");
     let nearest = data["nearest_matches"].as_array().expect("nearest array");
     assert!(!nearest.is_empty() && nearest.len() <= 5);
@@ -628,25 +631,24 @@ fn unknown_issue_type_lists_nearest_matches() {
             .any(|u| u == "fallow://explain/unused-export"),
         "shared kebab words rank unused-export first: {nearest:?}"
     );
-    let empty = read_resource("fallow://explain/").expect_err("empty issue type");
+    let empty = read_resource("fallow://explain/").expect_err("empty rule");
     assert_eq!(empty.code, ErrorCode::RESOURCE_NOT_FOUND);
 }
 
-/// The shared scorer answers an unknown issue type, and the only shaping this
+/// The shared scorer answers an unknown rule, and the only shaping this
 /// resource still does for it is the namespace a caller may have copied off a
 /// printed rule id or a CLI flag. `/` is not a word separator the scorer
 /// splits on, so `security/sql-injction` would otherwise align its first word
 /// against `security/sql` and match nothing; `_` and `-` it splits on itself,
 /// which is why no case folding is left here.
 #[test]
-fn an_issue_type_typo_resolves_through_any_spelling_of_the_id() {
+fn an_rule_typo_resolves_through_any_spelling_of_the_id() {
     for (token, expected) in [
         ("security/sql-injction", "fallow://explain/sql-injection"),
         ("--unused-exprt", "fallow://explain/unused-export"),
         ("unused_exprt", "fallow://explain/unused-export"),
     ] {
-        let error =
-            read_resource(&format!("fallow://explain/{token}")).expect_err("unknown issue type");
+        let error = read_resource(&format!("fallow://explain/{token}")).expect_err("unknown rule");
         let data = error.data.expect("structured data");
         let nearest = data["nearest_matches"].as_array().expect("nearest array");
         assert!(

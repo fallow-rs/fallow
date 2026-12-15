@@ -5,7 +5,7 @@ use fallow_output::{MutantFailureKind, MutantStatus, MutantTimeoutCause};
 use super::super::protocol::RunResult;
 use super::classification::matrix_evidence;
 use super::window::{round_ms, settles_loop_timeout};
-use super::{Attempt, AttemptFlags, Job, ScheduleIssue};
+use super::{Attempt, AttemptFlags, Job, ScheduleFinding};
 
 impl Attempt {
     pub(super) fn record_dropped_tests(&mut self, tests: Vec<String>) {
@@ -23,7 +23,7 @@ impl Attempt {
             flags: AttemptFlags::empty(),
             duration_ms: None,
             failure_kind: None,
-            issue: Some(Box::new(ScheduleIssue {
+            finding: Some(Box::new(ScheduleFinding {
                 code: "runtime-error",
                 message,
                 mutant_id: Some(job.id.clone()),
@@ -46,7 +46,7 @@ impl Attempt {
             flags: AttemptFlags::SETTLED,
             duration_ms: None,
             failure_kind: None,
-            issue: None,
+            finding: None,
             dropped_tests,
             host_retry: None,
             timeout_cause: None,
@@ -73,7 +73,7 @@ impl Attempt {
             flags: AttemptFlags::empty(),
             duration_ms,
             failure_kind,
-            issue: None,
+            finding: None,
             dropped_tests: Vec::new(),
             host_retry: None,
             timeout_cause,

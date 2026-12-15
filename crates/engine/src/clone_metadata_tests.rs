@@ -131,7 +131,7 @@ fn stale_marker() -> fallow_types::results::StaleSuppression {
         line: 3,
         col: 0,
         origin: fallow_types::results::SuppressionOrigin::Comment {
-            issue_kind: Some("code-duplication".to_owned()),
+            finding_kind: Some("code-duplication".to_owned()),
             reason: None,
             is_file_level: false,
             is_range: false,

@@ -5,7 +5,7 @@ import { basename, join, resolve } from "node:path";
 import { cargoFallowBin } from "./cargo-target.mjs";
 import { runCliMain } from "./cli-main.mjs";
 import { parseOptions } from "./lib/options.mjs";
-import { fallowIssueCounts, fallowIssueTotal } from "./lib/report-counts.mjs";
+import { fallowFindingCounts, fallowFindingTotal } from "./lib/report-counts.mjs";
 import { parseJsonReport, runTool } from "./lib/tool-run.mjs";
 import { pathToFileURL } from "node:url";
 
@@ -112,7 +112,7 @@ const cloneProject = (project, options) => {
 
 /**
  * Summarizes the JSON output of one Fallow command: its kind, schema version,
- * `total_issues` and the category counts of its `summary`. Throws when the
+ * `total_findings` and the category counts of its `summary`. Throws when the
  * output is not a JSON object.
  */
 export const summarizeFallowOutput = (output) => {
@@ -122,8 +122,8 @@ export const summarizeFallowOutput = (output) => {
   return {
     kind: typeof report.kind === "string" ? report.kind : null,
     schema_version: report.schema_version ?? null,
-    total_issues: fallowIssueTotal(report),
-    issue_counts: fallowIssueCounts(report),
+    total_findings: fallowFindingTotal(report),
+    finding_counts: fallowFindingCounts(report),
   };
 };
 
@@ -253,7 +253,7 @@ const markdownProjectRow = (project) =>
     project.category,
     project.status,
     project.summary?.kind ?? "-",
-    project.summary?.total_issues ?? "-",
+    project.summary?.total_findings ?? "-",
     project.reason ?? "-",
   ].join(" | ");
 
@@ -264,7 +264,7 @@ const renderMarkdown = (report) => {
     "",
     `Status: ${reportStatus(report.summary).label}`,
     "",
-    "| Project | Category | Status | Kind | Issues | Note |",
+    "| Project | Category | Status | Kind | Findings | Note |",
     "| --- | --- | --- | --- | ---: | --- |",
     ...rows.map((row) => `| ${row} |`),
     "",

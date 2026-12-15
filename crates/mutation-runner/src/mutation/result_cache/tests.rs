@@ -554,7 +554,7 @@ fn outcome(results: &[(&str, MutantStatus, bool)], keys: &[(&str, &str)]) -> Sch
         baseline_failures: Vec::new(),
         unloaded_paths: Vec::new(),
         undiscovered_test_files: Vec::new(),
-        issues: Vec::new(),
+        findings: Vec::new(),
         unretried: Vec::new(),
         capped: BTreeMap::new(),
         timings: ScheduleTimings::default(),

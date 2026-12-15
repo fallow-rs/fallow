@@ -54,14 +54,14 @@ To point Zed at a specific binary:
 }
 ```
 
-Fallow currently reads issue toggles from LSP initialization options:
+Fallow currently reads rule toggles from LSP initialization options:
 
 ```json
 {
   "lsp": {
     "fallow": {
       "initialization_options": {
-        "issueTypes": {
+        "rules": {
           "unused-files": true,
           "unused-exports": true,
           "unused-types": true,
@@ -83,7 +83,7 @@ Fallow currently reads issue toggles from LSP initialization options:
 }
 ```
 
-`issueTypes` uses Fallow config keys, which are plural for many rules. To give
+`rules` uses Fallow config keys, which are plural for many rules. To give
 the whole team the same quieter editor baseline, commit exact LSP diagnostic
 codes in `.zed/settings.json` instead:
 
@@ -176,7 +176,7 @@ rules in `.fallowrc.json`:
 ```
 
 The LSP reuses this project configuration and publishes matching candidates as
-information diagnostics. Setting the same keys to `true` under `issueTypes`
+information diagnostics. Setting the same keys to `true` under `rules`
 does not enable rules that remain `off` in the Fallow config. Candidates are
 items to verify, not confirmed vulnerabilities.
 
@@ -189,12 +189,12 @@ project root, for example in Zed's terminal:
 ```bash
 npm install --save-dev fallow
 npx fallow health
-npx fallow security --fail-on-issues
+npx fallow security --fail-on-findings
 ```
 
 For these commands, exit code `0` is a successful clean run, `1` is a
 successful run with findings, and `2` is a configuration, input, or execution
-error. Without `--fail-on-issues`, `fallow security` remains advisory and can
+error. Without `--fail-on-findings`, `fallow security` remains advisory and can
 exit `0` with candidates.
 
 The current Zed extension API does not provide contribution points for a

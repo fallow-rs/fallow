@@ -6,11 +6,11 @@
  * Targets: `<target>/SKILL.md` and, when present,
  * `<target>/references/cli-reference.md` (the command index), every
  * `<target>/references/cli/*.md` file (one per command or shared topic),
- * `<target>/references/issue-types.md` and `<target>/references/mcp.md`.
+ * `<target>/references/rules.md` and `<target>/references/mcp.md`.
  * SKILL.md sections:
  *
  *   <!-- generated:commands:start -->    ... <!-- generated:commands:end -->
- *   <!-- generated:issue-types:start --> ... <!-- generated:issue-types:end -->
+ *   <!-- generated:rules:start --> ... <!-- generated:rules:end -->
  *   <!-- generated:task-matrix:start --> ... <!-- generated:task-matrix:end -->
  *
  * references/mcp.md carries the `generated:mcp-tools:*` section (moved out of
@@ -19,7 +19,7 @@
  * catalogue the server lists under resources/list and
  * resources/templates/list). CLI reference sections use `generated:flags:*` markers for global
  * flags, bare `fallow` combined-mode flags, command-local flags, and the
- * dead-code issue filter table. The CLI reference is split over several files
+ * dead-code finding filter table. The CLI reference is split over several files
  * so that each file fits in one MCP response; a section lives in exactly one of
  * them, and a section that two files carry fails the run.
  *
@@ -34,7 +34,7 @@
  *   flag when it has one, else the short help, so the clap doc comment is the
  *   one source of flag prose.
  * - CURATED columns (`Purpose` and `Key Flags` on commands, `Description` on
- *   issue-types, mcp-tools, and mcp-resources) are hand-owned: existing cells are preserved
+ *   rules, mcp-tools, and mcp-resources) are hand-owned: existing cells are preserved
  *   across regenerations, keyed by the row id in the first column. New rows
  *   seed the curated cell from the manifest; rows whose id left the manifest
  *   are dropped. Note the asymmetry: `Key params` on mcp-tools regenerates
@@ -98,13 +98,13 @@ const SKILL_SECTION_IDS = ["task-matrix"];
 // advertised via live tool schemas, so it does not belong in the always-loaded
 // entry file. SKILL.md keeps only a short pointer section.
 const MCP_REFERENCE_SECTION_IDS = ["mcp-tools", "mcp-resources"];
-// commands and issue-types followed mcp-tools out for the same reason: both are
+// commands and rules followed mcp-tools out for the same reason: both are
 // row-per-entity catalogues an agent consults on demand, and both are already
 // reachable live (`fallow <command> --help`, `fallow schema`, `fallow explain
-// <issue-type>`, the `fallow://issue-types` resource). SKILL.md keeps the two
+// <rule>`, the `fallow://rules` resource). SKILL.md keeps the two
 // conventions an agent would otherwise invent, the dead-code filter flags and
 // the suppression comment form, plus a pointer to each catalogue.
-const ISSUE_TYPE_REFERENCE_SECTION_IDS = ["issue-types"];
+const RULE_REFERENCE_SECTION_IDS = ["rules"];
 const CLI_REFERENCE_SECTION_IDS = [
   "commands",
   "flags:global",
@@ -127,11 +127,11 @@ const CLI_REFERENCE_SECTION_IDS = [
 const SECTION_IDS = [
   ...SKILL_SECTION_IDS,
   ...MCP_REFERENCE_SECTION_IDS,
-  ...ISSUE_TYPE_REFERENCE_SECTION_IDS,
+  ...RULE_REFERENCE_SECTION_IDS,
   ...CLI_REFERENCE_SECTION_IDS,
 ];
 
-/** Security family rows kept in the SKILL.md issue-types table; the ~47
+/** Security family rows kept in the SKILL.md rules table; the ~47
  * per-CWE catalogue categories collapse under tainted-sink there. */
 const SECURITY_FAMILY_IDS = new Set(["tainted-sink", "client-server-leak", "hardcoded-secret"]);
 
@@ -150,7 +150,7 @@ const COMBINED_MODE_FLAGS = [
 const CLI_REFERENCE_FLAG_SECTIONS = {
   "flags:dead-code": {
     command: "dead-code",
-    excludeIssueFilters: true,
+    excludeFindingFilters: true,
     globalRefs: [
       "--format",
       "--quiet",
@@ -393,7 +393,7 @@ const renderCommandsSection = (schema, existing) => {
   ].join("\n");
 };
 
-const issueTypeInTable = (issue) => {
+const ruleInTable = (issue) => {
   if (issue.license === "freemium") {
     return false;
   }
@@ -403,9 +403,9 @@ const issueTypeInTable = (issue) => {
   return true;
 };
 
-const renderIssueTypesSection = (schema, existing) => {
+const renderRulesSection = (schema, existing) => {
   const headers = ["Type", "Filter flag", "Fixable", "Suppress comment", "Description"];
-  const rows = schema.issue_types.filter(issueTypeInTable).map((issue) => {
+  const rows = schema.rules.filter(ruleInTable).map((issue) => {
     const seed = issue.note ? `${issue.description}; ${issue.note}` : issue.description;
     return [
       code(issue.id),
@@ -419,7 +419,7 @@ const renderIssueTypesSection = (schema, existing) => {
   return [
     renderTable(headers, rows),
     "",
-    "Runtime-coverage verdicts and the full security sink catalogue are listed by `fallow schema` (`issue_types`).",
+    "Runtime-coverage verdicts and the full security sink catalogue are listed by `fallow schema` (`rules`).",
   ].join("\n");
 };
 
@@ -543,7 +543,7 @@ const nonArgumentFlags = (flags) => flags.filter((flag) => flag.name.startsWith(
 
 const deadCodeFilterFlags = (schema) =>
   new Set(
-    schema.issue_types
+    schema.rules
       .filter((issue) => issue.command === "dead-code" && issue.filter_flag)
       .map((issue) => issue.filter_flag),
   );
@@ -560,8 +560,8 @@ const renderCombinedFlagsSection = (schema, _existing) => {
   ].join("\n");
 };
 
-const issueFilterSet = (schema, config) => {
-  if (!config.excludeIssueFilters) {
+const findingFilterSet = (schema, config) => {
+  if (!config.excludeFindingFilters) {
     return new Set();
   }
   return deadCodeFilterFlags(schema);
@@ -581,10 +581,10 @@ const globalFlagNote = (schema, names) => {
 const renderCommandFlags = (schema, existing, sectionId) => {
   const config = CLI_REFERENCE_FLAG_SECTIONS[sectionId];
   const command = commandByName(schema, config.command);
-  const issueFilters = issueFilterSet(schema, config);
+  const findingFilters = findingFilterSet(schema, config);
   const excludedFlags = new Set(config.excludedFlags ?? []);
   const flags = currentFlags(nonArgumentFlags(command.flags ?? [])).filter(
-    (flag) => !issueFilters.has(flag.name) && !excludedFlags.has(flag.name),
+    (flag) => !findingFilters.has(flag.name) && !excludedFlags.has(flag.name),
   );
   const table = renderTable(["Flag", "Type", "Default", "Description"], flagRows(flags));
   return `${table}${globalFlagNote(schema, config.globalRefs)}`;
@@ -594,7 +594,7 @@ const renderCommandFlagsSection = (sectionId) => (schema, existing) =>
   renderCommandFlags(schema, existing, sectionId);
 
 const renderDeadCodeFiltersSection = (schema, existing) => {
-  const rows = schema.issue_types
+  const rows = schema.rules
     .filter((issue) => issue.command === "dead-code" && issue.only_rules)
     .map((issue) => {
       const name = issue.only_rules;
@@ -605,7 +605,7 @@ const renderDeadCodeFiltersSection = (schema, existing) => {
 
 const RENDERERS = {
   commands: renderCommandsSection,
-  "issue-types": renderIssueTypesSection,
+  rules: renderRulesSection,
   "mcp-tools": renderMcpToolsSection,
   "mcp-resources": renderMcpResourcesSection,
   "task-matrix": renderTaskMatrixSection,
@@ -875,11 +875,8 @@ export const regenerateCliReferenceMd = (text, schema, fileLabel = "references/c
 export const regenerateMcpReferenceMd = (text, schema, fileLabel = "references/mcp.md") =>
   regenerateSections(text, schema, fileLabel, MCP_REFERENCE_SECTION_IDS);
 
-export const regenerateIssueTypeReferenceMd = (
-  text,
-  schema,
-  fileLabel = "references/issue-types.md",
-) => regenerateSections(text, schema, fileLabel, ISSUE_TYPE_REFERENCE_SECTION_IDS);
+export const regenerateRuleReferenceMd = (text, schema, fileLabel = "references/rules.md") =>
+  regenerateSections(text, schema, fileLabel, RULE_REFERENCE_SECTION_IDS);
 
 const changedSections = (before, schema, fileLabel, sectionIds) =>
   sectionIds.filter(
@@ -918,7 +915,7 @@ export const loadSchema = ({ fallowBin, schemaPath, expectVersion }) => {
     throw new Error("pass --fallow <binary> or --schema <json file>");
   }
   const schema = JSON.parse(raw);
-  if (schema.manifest_version !== "1") {
+  if (schema.manifest_version !== "2") {
     throw new Error(`unsupported manifest_version: ${schema.manifest_version ?? "(absent)"}`);
   }
   if (expectVersion && schema.version !== expectVersion) {
@@ -1138,23 +1135,19 @@ export const main = (argv = process.argv.slice(2)) => {
       }
     }
 
-    const issueTypeReferenceFile = join(target, "references", "issue-types.md");
-    if (existsSync(issueTypeReferenceFile)) {
-      const issueTypesBefore = readFileSync(issueTypeReferenceFile, "utf8");
-      collectAdoptedSections(issueTypesBefore, ISSUE_TYPE_REFERENCE_SECTION_IDS, adoptedSections);
-      const issueTypesAfter = regenerateIssueTypeReferenceMd(
-        issueTypesBefore,
-        schema,
-        issueTypeReferenceFile,
-      );
+    const ruleReferenceFile = join(target, "references", "rules.md");
+    if (existsSync(ruleReferenceFile)) {
+      const rulesBefore = readFileSync(ruleReferenceFile, "utf8");
+      collectAdoptedSections(rulesBefore, RULE_REFERENCE_SECTION_IDS, adoptedSections);
+      const rulesAfter = regenerateRuleReferenceMd(rulesBefore, schema, ruleReferenceFile);
       if (
         processFile({
-          file: issueTypeReferenceFile,
-          outputFile: join(outputTarget, "references", "issue-types.md"),
-          before: issueTypesBefore,
-          after: issueTypesAfter,
+          file: ruleReferenceFile,
+          outputFile: join(outputTarget, "references", "rules.md"),
+          before: rulesBefore,
+          after: rulesAfter,
           schema,
-          sectionIds: ISSUE_TYPE_REFERENCE_SECTION_IDS,
+          sectionIds: RULE_REFERENCE_SECTION_IDS,
           check: opts.check,
         })
       ) {

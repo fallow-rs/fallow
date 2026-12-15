@@ -84,14 +84,14 @@ pub struct AnalyzeParams {
     /// Workspace packages to analyze: name or repo-relative path, comma-separated list, globs, `!` negation.
     pub workspace: Option<String>,
 
-    /// Issue types to include, for example `["unused-exports", "unused-files"]`;
-    /// empty or omitted means all registered issue types.
-    pub issue_types: Option<Vec<String>>,
+    /// Rules to include, for example `["unused-exports", "unused-files"]`;
+    /// empty or omitted means all registered rules.
+    pub only_rules: Option<Vec<String>>,
 
     /// Analyze only architecture boundary violations.
     pub boundary_violations: Option<bool>,
 
-    /// Compare results against a saved baseline file. Only new issues (not in
+    /// Compare results against a saved baseline file. Only new findings (not in
     /// the baseline) are reported. The response carries `baseline_staleness`:
     /// read `gate_trips` to see whether the baseline has entries that match
     /// nothing any more (re-save it with `save_baseline`), and read
@@ -111,17 +111,17 @@ pub struct AnalyzeParams {
     /// server, not against `root`, so pass an absolute path.
     pub save_baseline: Option<String>,
 
-    /// Fail if the issue count increased beyond `tolerance` compared to a
+    /// Fail if the finding count increased beyond `tolerance` compared to a
     /// regression baseline.
     pub fail_on_regression: Option<bool>,
 
-    /// Allowed issue count increase before a regression is flagged. Defaults to "0".
+    /// Allowed finding count increase before a regression is flagged. Defaults to "0".
     pub tolerance: Option<String>,
 
     /// Path to the regression baseline file.
     pub regression_baseline: Option<String>,
 
-    /// Save the current issue counts as a regression baseline file at this
+    /// Save the current finding counts as a regression baseline file at this
     /// path. An empty or absent value writes nothing: this tool cannot write the
     /// counts into the fallow config. The path must resolve inside the project
     /// root, its Git work tree, the CI workspace or a temp directory.
@@ -348,7 +348,7 @@ pub struct CheckChangedParams {
     /// Workspace packages to analyze: name or repo-relative path, comma-separated list, globs, `!` negation.
     pub workspace: Option<String>,
 
-    /// Compare results against a saved baseline file. Only new issues (not in
+    /// Compare results against a saved baseline file. Only new findings (not in
     /// the baseline) are reported. The response carries `baseline_staleness`:
     /// read `gate_trips` to see whether the baseline has entries that match
     /// nothing any more (re-save it with `save_baseline`), and read
@@ -368,17 +368,17 @@ pub struct CheckChangedParams {
     /// server, not against `root`, so pass an absolute path.
     pub save_baseline: Option<String>,
 
-    /// Fail if the issue count increased beyond `tolerance` compared to a
+    /// Fail if the finding count increased beyond `tolerance` compared to a
     /// regression baseline.
     pub fail_on_regression: Option<bool>,
 
-    /// Allowed issue count increase before a regression is flagged. Defaults to "0".
+    /// Allowed finding count increase before a regression is flagged. Defaults to "0".
     pub tolerance: Option<String>,
 
     /// Path to the regression baseline file.
     pub regression_baseline: Option<String>,
 
-    /// Save the current issue counts as a regression baseline file at this
+    /// Save the current finding counts as a regression baseline file at this
     /// path. An empty or absent value writes nothing: this tool cannot write the
     /// counts into the fallow config. The path must resolve inside the project
     /// root, its Git work tree, the CI workspace or a temp directory.
@@ -1651,7 +1651,7 @@ pub struct AuditParams {
     pub gate_test_files: Option<bool>,
 
     /// Path to a dead-code baseline file (produced by `fallow dead-code
-    /// --save-baseline`). When set, dead-code issues present in the
+    /// --save-baseline`). When set, dead-code findings present in the
     /// baseline are excluded from the audit verdict. Passed through to
     /// the CLI's `--dead-code-baseline` flag.
     pub dead_code_baseline: Option<String>,
@@ -1735,9 +1735,9 @@ pub struct AuditParams {
 
 #[derive(Default, Deserialize, JsonSchema)]
 pub struct ExplainParams {
-    /// Issue type or rule id to explain, for example "unused-export",
+    /// Rule or rule id to explain, for example "unused-export",
     /// "fallow/unused-dependency", "high-complexity", or "code-duplication".
-    pub issue_type: String,
+    pub rule: String,
 }
 
 /// Parameters for `list_boundaries`.
@@ -1960,4 +1960,17 @@ pub struct GetTokenBlastRadiusParams {
     /// Byte cap for this call's response. Lowers the server cap (default
     /// 1000000); over it the call is REFUSED (`isError`, `exit_code: 2`).
     pub max_output_bytes: Option<usize>,
+}
+
+/// Reject removed parameters before deserialization can ignore them.
+pub fn removed_parameter(
+    args: &serde_json::Map<String, serde_json::Value>,
+) -> Option<&'static str> {
+    if args.contains_key("issue_types") {
+        return Some("Use only_rules instead of issue_types");
+    }
+    if args.contains_key("issue_type") {
+        return Some("Use rule instead of issue_type");
+    }
+    None
 }

@@ -121,7 +121,7 @@ pub fn code_mode_allowlist() -> Vec<(&'static str, &'static str)> {
 }
 
 /// Free/paid nuance attached to runtime-coverage capabilities. Shared with
-/// the `fallow schema` issue-type rows so the wording cannot drift.
+/// the `fallow schema` rule rows so the wording cannot drift.
 pub const RUNTIME_COVERAGE_LICENSE_NOTE: &str = "A single local runtime-coverage capture is free; continuous or multi-capture runtime monitoring requires an active license (fallow license activate).";
 
 /// Free/paid nuance for the cloud runtime-coverage pull. Distinct from
@@ -149,7 +149,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
         description: "Full dead-code analysis: unused files, exports, types, dependencies, circular dependencies, and boundary violations, each with a stable finding_id",
         cli_command: Some("fallow dead-code --format json --quiet"),
         key_params: &[
-            "issue_types",
+            "only_rules",
             "production",
             "workspace",
             "baseline",
@@ -497,9 +497,9 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "fallow_explain",
         kind: "introspection",
-        description: "Explain an issue type (rationale, examples, and fix guidance) without running an analysis",
-        cli_command: Some("fallow explain <issue-type> --format json --quiet"),
-        key_params: &["issue_type"],
+        description: "Explain a rule (rationale, examples, and fix guidance) without running an analysis",
+        cli_command: Some("fallow explain <rule> --format json --quiet"),
+        key_params: &["rule"],
         license: McpToolLicense::Free,
         license_note: None,
         read_only: true,
@@ -758,7 +758,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
 /// Static metadata for one MCP resource (or resource template).
 ///
 /// Resources are the read-only, cacheable reference channel of the MCP
-/// server: compile-time reference material (tool manifest, issue-type
+/// server: compile-time reference material (tool manifest, rule
 /// registry, task matrix, JSON Schemas, explain documents) that an agent can
 /// list and read with no subprocess and no analysis run, cacheable by URI
 /// (clients such as Claude Code still read them through their own resource
@@ -815,8 +815,8 @@ pub const MCP_SKILLS_OFF: &str = "off";
 /// servers do; `fallow:///tools` (empty authority) is NOT the same URI.
 pub const MCP_RESOURCE_SCHEME: &str = "fallow://";
 
-/// RFC 6570 template of the per-issue-type explain resource.
-pub const MCP_EXPLAIN_RESOURCE_TEMPLATE: &str = "fallow://explain/{issue_type}";
+/// RFC 6570 template of the per-rule explain resource.
+pub const MCP_EXPLAIN_RESOURCE_TEMPLATE: &str = "fallow://explain/{rule}";
 
 /// RFC 6570 template of the per-tool long-form guide. Distinct from the
 /// `fallow://tools` catalogue: that resource stays one terse line per tool,
@@ -836,10 +836,10 @@ pub const MCP_RESOURCES: &[McpResourceInfo] = &[
         template: false,
     },
     McpResourceInfo {
-        uri: "fallow://issue-types",
-        name: "issue-types",
-        title: "Issue type registry",
-        description: "Every issue type with its command, category, config key, zero-config default severity, opt-in flag, fixable flag, docs URL, and explain resource URI",
+        uri: "fallow://rules",
+        name: "rules",
+        title: "Rule registry",
+        description: "Every rule with its command, category, config key, zero-config default severity, opt-in flag, fixable flag, docs URL, and explain resource URI",
         mime_type: "application/json",
         template: false,
     },
@@ -847,7 +847,7 @@ pub const MCP_RESOURCES: &[McpResourceInfo] = &[
         uri: "fallow://explain",
         name: "explain",
         title: "Explain index",
-        description: "Index of all explainable issue types with one-line summaries and fallow://explain/{issue_type} URIs",
+        description: "Index of all explainable rules with one-line summaries and fallow://explain/{rule} URIs",
         mime_type: "application/json",
         template: false,
     },
@@ -901,9 +901,9 @@ pub const MCP_RESOURCES: &[McpResourceInfo] = &[
     },
     McpResourceInfo {
         uri: MCP_EXPLAIN_RESOURCE_TEMPLATE,
-        name: "explain-issue-type",
-        title: "Explain one issue type",
-        description: "Explanation for an issue type (same payload as fallow explain <issue-type> --format json): name, summary, rationale, example, fix guidance, and docs URL. Accepts the bare ID (unused-export), namespaced ID (fallow/unused-export), or CLI filter name; see fallow://explain for the index",
+        name: "explain-rule",
+        title: "Explain one rule",
+        description: "Explanation for a rule (same payload as fallow explain <rule> --format json): name, summary, rationale, example, fix guidance, and docs URL. Accepts the bare ID (unused-export), namespaced ID (fallow/unused-export), or CLI filter name; see fallow://explain for the index",
         mime_type: "application/json",
         template: true,
     },
@@ -1351,12 +1351,12 @@ pub const CAPABILITY_PARITY: &[CapabilityParityRow] = &[
         ),
     },
     CapabilityParityRow {
-        capability: "issue-type explanation",
+        capability: "rule explanation",
         api_runner: None,
         napi_export: None,
         mcp_tool: Some("fallow_explain"),
         omission_note: Some(
-            "Static issue-type explanation. Served by serialize_explain_programmatic_json (a serializer, not a run_* runner) and no napi export.",
+            "Static rule explanation. Served by serialize_explain_programmatic_json (a serializer, not a run_* runner) and no napi export.",
         ),
     },
     CapabilityParityRow {

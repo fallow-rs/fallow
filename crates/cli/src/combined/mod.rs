@@ -11,7 +11,7 @@ use fallow_config::{
 
 use crate::AnalysisKind;
 use crate::check::{
-    ArchitectureSelection, CheckOptions, CheckResult, IssueFilters, TraceOptions, WalkedFilesSlot,
+    ArchitectureSelection, CheckOptions, CheckResult, FindingFilters, TraceOptions, WalkedFilesSlot,
 };
 use crate::duplication::{DuplicationOptions, DuplicationOverrides, DuplicationResult};
 use crate::health::{HealthOptions, HealthResult};
@@ -36,7 +36,7 @@ fallow_types::flag_set! {
         NO_CACHE,
         QUIET,
         ALLOW_REMOTE_EXTENDS,
-        FAIL_ON_ISSUES,
+        FAIL_ON_FINDINGS,
         /// `--no-package-baselines`: ignore `workspaces.changedSince` for this run.
         NO_PACKAGE_BASELINES,
         HEALTH_BASELINE_MODE_EXPLICIT,
@@ -218,7 +218,7 @@ pub fn run_combined(opts: &CombinedOptions<'_>) -> ExitCode {
         check: check_result,
         duplication: duplication_result,
         health: mut health_result,
-    } = match execute_sections(opts, &IssueFilters::default(), true) {
+    } = match execute_sections(opts, &FindingFilters::default(), true) {
         Ok(results) => results,
         Err(code) => return code,
     };
@@ -279,20 +279,20 @@ pub type CombinedResults =
 
 /// Run the selected analyses as `run_combined` does, but print nothing and
 /// return the results. `fallow baselines prune` reads them.
-/// `dead_code_filters` are the issue-type filters of the dead-code analysis.
+/// `dead_code_filters` are the rule filters of the dead-code analysis.
 pub fn collect_combined_results(
     opts: &CombinedOptions<'_>,
-    dead_code_filters: &IssueFilters,
+    dead_code_filters: &FindingFilters,
 ) -> Result<CombinedResults, ExitCode> {
     execute_sections(opts, dead_code_filters, false)
 }
 
 fn execute_sections(
     opts: &CombinedOptions<'_>,
-    dead_code_filters: &IssueFilters,
+    dead_code_filters: &FindingFilters,
     report: bool,
 ) -> Result<CombinedResults, ExitCode> {
-    let filters = IssueFilters {
+    let filters = FindingFilters {
         architecture_selection: opts.architecture,
         ..dead_code_filters.clone()
     };
@@ -355,7 +355,7 @@ fn execute_sections(
 
 fn build_combined_check_options<'a>(
     opts: &'a CombinedOptions<'a>,
-    filters: &'a IssueFilters,
+    filters: &'a FindingFilters,
     trace_opts: &'a TraceOptions,
     walked_files: &'a WalkedFilesSlot,
     duplication_on_parse: Option<&'a CombinedDuplicationOnParse<'a>>,
@@ -371,7 +371,7 @@ fn build_combined_check_options<'a>(
         json_style: opts.json_style,
         flags: fallow_types::flag_set!(CheckFlags {
             QUIET: opts.flags.contains(CombinedFlags::QUIET),
-            FAIL_ON_ISSUES: opts.flags.contains(CombinedFlags::FAIL_ON_ISSUES),
+            FAIL_ON_FINDINGS: opts.flags.contains(CombinedFlags::FAIL_ON_FINDINGS),
             NO_PACKAGE_BASELINES: opts.flags.contains(CombinedFlags::NO_PACKAGE_BASELINES),
             USE_SHARED_DIFF_INDEX: true,
             FAIL_ON_STALE_BASELINE: opts.flags.contains(CombinedFlags::FAIL_ON_STALE_BASELINE),
@@ -658,7 +658,7 @@ fn build_combined_duplication_options<'a>(
             NO_CACHE: opts.flags.contains(CombinedFlags::NO_CACHE),
             QUIET: opts.flags.contains(CombinedFlags::QUIET),
             FAIL_ON_STALE_BASELINE: opts.flags.contains(CombinedFlags::FAIL_ON_STALE_BASELINE),
-            FAIL_ON_ISSUES: opts.flags.contains(CombinedFlags::FAIL_ON_ISSUES),
+            FAIL_ON_FINDINGS: opts.flags.contains(CombinedFlags::FAIL_ON_FINDINGS),
             USE_SHARED_DIFF_INDEX: true,
             NO_PACKAGE_BASELINES: opts.flags.contains(CombinedFlags::NO_PACKAGE_BASELINES),
             EXPLAIN: opts.flags.contains(CombinedFlags::EXPLAIN),
@@ -764,8 +764,8 @@ fn build_health_opts<'a>(opts: &'a CombinedOptions<'a>) -> HealthOptions<'a> {
                     opts.flags.contains(CombinedFlags::FAIL_ON_PARSE_ERROR),
                 )
                 .with_value(
-                    HealthGateFlags::FAIL_ON_ISSUES,
-                    opts.flags.contains(CombinedFlags::FAIL_ON_ISSUES),
+                    HealthGateFlags::FAIL_ON_FINDINGS,
+                    opts.flags.contains(CombinedFlags::FAIL_ON_FINDINGS),
                 ),
             ..fallow_engine::health::HealthGateOptions::default()
         },

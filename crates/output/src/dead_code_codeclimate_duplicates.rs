@@ -1,9 +1,9 @@
-//! CodeClimate issues for duplicate exports.
+//! CodeClimate findings for duplicate exports.
 
 use super::*;
 
-pub(super) fn push_duplicate_export_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+pub(super) fn push_duplicate_export_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     dups: &[fallow_types::output_dead_code::DuplicateExportFinding],
     root: &Path,
     severity: Severity,
@@ -15,7 +15,7 @@ pub(super) fn push_duplicate_export_issues(
         let level = finding_codeclimate(dup, severity);
         // The finding id of a duplicate export holds the set of its paths, so
         // one more or one less location gives the finding a new id. Each
-        // issue is one location, so its fingerprint uses the part of the id
+        // finding is one location, so its fingerprint uses the part of the id
         // that stays: the rule and the export name. The location discriminator
         // adds the path. A saved finding without an id keeps the legacy
         // fingerprint.
@@ -41,11 +41,11 @@ pub(super) fn push_duplicate_export_issues(
                 &line_str,
                 &dup.export_name,
             ]);
-            issues.push(dead_code_issue(
+            cc_rows.push(dead_code_finding(
                 finding_id,
                 introduced,
                 &discriminator,
-                CodeClimateIssueInput {
+                CodeClimateFindingInput {
                     check_name: "fallow/duplicate-export",
                     description: &format!(
                         "Export '{}' appears in multiple modules",

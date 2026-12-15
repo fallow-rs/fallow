@@ -27,7 +27,7 @@ pub(super) fn build_unused_member_sections(
         .unused_enum_members
         .iter()
         .flat_map(|finding| &finding.actions)
-        .any(fallow_types::output::IssueAction::is_auto_fixable);
+        .any(fallow_types::output::FindingAction::is_auto_fixable);
     build_human_grouped_section_with_fixability(
         GroupedSectionInput {
             lines,
@@ -48,7 +48,7 @@ pub(super) fn build_unused_member_sections(
         .unused_class_members
         .iter()
         .flat_map(|finding| &finding.actions)
-        .any(fallow_types::output::IssueAction::is_auto_fixable);
+        .any(fallow_types::output::FindingAction::is_auto_fixable);
     build_human_grouped_section_with_fixability(
         GroupedSectionInput {
             lines,

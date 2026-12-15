@@ -415,7 +415,7 @@ fn file_level_suppression_is_consumed() {
     let config = make_config(root.clone(), vec![forbid("domain", "console.*")]);
     let graph = build_graph(&root, &["src/domain/rules.ts"]);
     let mut m = module(0, vec![callee("console.log", 0)], Vec::new());
-    m.suppressions.push(Suppression::issue(
+    m.suppressions.push(Suppression::finding(
         0,
         1,
         crate::suppress::Rule::BoundaryViolation,
@@ -436,7 +436,7 @@ fn line_level_suppression_is_consumed() {
     let graph = build_graph(&root, &["src/domain/rules.ts"]);
     // Offsets put span 25 on line 3; the suppression targets line 3.
     let mut m = module(0, vec![callee("console.log", 25)], Vec::new());
-    m.suppressions.push(Suppression::issue(
+    m.suppressions.push(Suppression::finding(
         3,
         2,
         crate::suppress::Rule::BoundaryViolation,

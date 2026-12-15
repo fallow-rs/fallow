@@ -107,7 +107,7 @@ fn rule_pack_reports_banned_calls_imports_and_effects_end_to_end() {
     );
 
     // Counted toward the run total.
-    assert!(results.total_issues() >= 4);
+    assert!(results.total_findings() >= 4);
 }
 
 #[test]

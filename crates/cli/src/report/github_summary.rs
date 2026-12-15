@@ -5,7 +5,7 @@
 //! action's jq renderers (`action/jq/summary-{check,duplication,health,audit,
 //! security,fix,combined}.jq`). This renderer is now the source of truth for
 //! fallow 3.4.2 and later. The action keeps the jq files as frozen legacy
-//! renderers for older binaries, so new issue kinds go here and not into the
+//! renderers for older binaries, so new finding kinds go here and not into the
 //! jq files (`summary-fix.jq` still serves `fix` on every version). Deviations
 //! from the jq layer: em dashes in
 //! the jq templates render as plain hyphens (repo style rule), and the
@@ -279,7 +279,7 @@ fn backtick_join(item: &Value, key: &str) -> String {
 }
 
 // Dead-code category table (shared by check summary and combined breakdown).
-// Labels, result keys, and issue codes come from the issue registry.
+// Labels, result keys, and finding codes come from the finding registry.
 
 const DEAD_CODE_CATEGORIES: &[(&str, &str, &str)] = &[
     ("Prop drilling", "prop_drilling_chains", "prop-drilling"),
@@ -523,7 +523,7 @@ const DEAD_CODE_CATEGORIES: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// Rule page of an issue code.
+/// Rule page of a finding code.
 fn rule_page(code: &str) -> String {
     format!("{RULES_DOCS}{code}/")
 }
@@ -691,9 +691,9 @@ fn stale_suppression_description(it: &Value) -> String {
         );
     }
     if origin.get("kind_known").and_then(Value::as_bool) == Some(false) {
-        return format!("unknown kind {}", code_cell(&origin, "issue_kind"));
+        return format!("unknown kind {}", code_cell(&origin, "finding_kind"));
     }
-    match origin.get("issue_kind").and_then(Value::as_str) {
+    match origin.get("finding_kind").and_then(Value::as_str) {
         Some(kind) => markdown_table_code_span(kind),
         None => "blanket".to_owned(),
     }
@@ -721,9 +721,9 @@ fn check_tips(env: &Value) -> String {
 }
 
 fn render_check_summary(env: &Value) -> String {
-    let total_issues = u(env, "total_issues");
-    if total_issues == 0 {
-        return "## Fallow codebase report\n\n> [!NOTE]\n> **No issues found**".to_owned();
+    let total_findings = u(env, "total_findings");
+    if total_findings == 0 {
+        return "## Fallow codebase report\n\n> [!NOTE]\n> **No findings found**".to_owned();
     }
     let mut sections = String::new();
     for group in [
@@ -738,9 +738,9 @@ fn render_check_summary(env: &Value) -> String {
     }
     sections.push_str(&prop_drilling_section(env));
     sections.push_str(&component_shape_sections(env));
-    let issue_noun = if total_issues == 1 { "issue" } else { "issues" };
+    let suffix = if total_findings == 1 { "" } else { "s" };
     format!(
-        "## Fallow codebase report\n\n> [!WARNING]\n> **{total_issues} {issue_noun}** found\n\n| Category | Count |\n|----------|------:|\n{}\n\n---\n{sections}{}",
+        "## Fallow codebase report\n\n> [!WARNING]\n> **{total_findings} finding{suffix}** found\n\n| Category | Count |\n|----------|------:|\n{}\n\n---\n{sections}{}",
         dead_code_category_table(env),
         check_tips(env),
     )
@@ -2275,12 +2275,12 @@ impl CombinedCounts {
 fn combined_counts(env: &Value) -> CombinedCounts {
     let check = env
         .get("check")
-        .map_or(0, |check| u(check, "total_issues") as usize);
+        .map_or(0, |check| u(check, "total_findings") as usize);
     // Visible groups plus what a presentation cap withheld, NOT
     // `stats.clone_groups`. The two differ for two unrelated reasons and only
     // one of them belongs here: a filtered combined run leaves `stats`
     // describing the unfiltered corpus while `clone_groups[]` holds the
-    // actionable set, and counting `stats` there reports issues a reader
+    // actionable set, and counting `stats` there reports findings a reader
     // cannot inspect (issue #1250); a presentation cap such as `--top`
     // truncates the array while `stats` stays right. `clone_groups_omitted`
     // counts only the second, and no combined envelope carries it today
@@ -2341,7 +2341,7 @@ fn combined_zero_case(env: &Value, counts: &CombinedCounts) -> String {
         .unwrap_or(Value::Null);
     let mut out = format!("{COMBINED_TITLE}> [!NOTE]\n> **Quality gate passed**\n\n");
     if counts.prod_advisory > 0 || counts.hot_paths > 0 {
-        out.push_str("No code issues, no duplication, no blocking health findings");
+        out.push_str("No code findings, no duplication, no blocking health findings");
         if counts.prod_advisory > 0 {
             let _ = write!(
                 out,
@@ -2360,7 +2360,7 @@ fn combined_zero_case(env: &Value, counts: &CombinedCounts) -> String {
         }
         out.push('.');
     } else {
-        out.push_str("No code issues, no duplication, ");
+        out.push_str("No code findings, no duplication, ");
         // A health baseline that accepts functions gets them as context, so
         // the line does not read as a project with no complex functions.
         let accepted = env
@@ -2387,7 +2387,7 @@ fn combined_zero_case(env: &Value, counts: &CombinedCounts) -> String {
     out
 }
 
-/// `4 code issues, 1 clone group, 1 health finding.`: one clause per area
+/// `4 code findings, 1 clone group, 1 health finding.`: one clause per area
 /// that has a finding, in the order of the sections below.
 fn combined_status_line(env: &Value, counts: &CombinedCounts) -> String {
     let noun = |count: usize, singular: &str, plural: &str| {
@@ -2395,7 +2395,7 @@ fn combined_status_line(env: &Value, counts: &CombinedCounts) -> String {
     };
     let mut parts = Vec::new();
     if counts.check > 0 {
-        parts.push(noun(counts.check, "code issue", "code issues"));
+        parts.push(noun(counts.check, "code finding", "code findings"));
     }
     if counts.duplication > 0 {
         parts.push(noun(counts.duplication, "clone group", "clone groups"));
@@ -2427,7 +2427,7 @@ fn combined_check_breakdown(env: &Value, counts: &CombinedCounts) -> String {
     }
     let check = env.get("check").cloned().unwrap_or(Value::Null);
     format!(
-        "<details>\n<summary><strong><a href=\"{DEAD_CODE_DOCS}\">Code issues</a> ({})</strong></summary>\n\n| Category | Count |\n|:---------|------:|\n{}\n\n</details>\n\n",
+        "<details>\n<summary><strong><a href=\"{DEAD_CODE_DOCS}\">Code findings</a> ({})</strong></summary>\n\n| Category | Count |\n|:---------|------:|\n{}\n\n</details>\n\n",
         counts.check,
         dead_code_category_table(&check),
     )

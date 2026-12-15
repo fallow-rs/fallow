@@ -262,7 +262,7 @@ enum PruneFailure {
 }
 
 pub fn run_baselines_prune(opts: &BaselinesPruneOptions<'_>) -> ExitCode {
-    let filters = saved_issue_filters(opts).unwrap_or_default();
+    let filters = saved_finding_filters(opts).unwrap_or_default();
     let results = match collect_combined_results(&combined_options(opts), &filters) {
         Ok(results) => results,
         Err(code) => return code,
@@ -330,21 +330,21 @@ pub fn run_baselines_prune(opts: &BaselinesPruneOptions<'_>) -> ExitCode {
     ExitCode::from(exit)
 }
 
-/// The issue-type filters of the save that wrote the dead-code file. A filtered
-/// save records `issue-type-filter`, and the non-empty categories of the file
+/// The rule filters of the save that wrote the dead-code file. A filtered
+/// save records `rule-filter`, and the non-empty categories of the file
 /// name its filters. The filters also select the opt-in rules and the
 /// type-aware capabilities of a run, so the prune run repeats them and records
 /// the same analysis identity as the save.
-fn saved_issue_filters(opts: &BaselinesPruneOptions<'_>) -> Option<crate::check::IssueFilters> {
+fn saved_finding_filters(opts: &BaselinesPruneOptions<'_>) -> Option<crate::check::FindingFilters> {
     let path = opts.targets.dead_code.as_deref()?;
     let content = fallow_engine::saved_file::read_saved_file(opts.root, path).ok()?;
     let filtered = fallow_engine::baseline::saved_scope_reasons(&content)
         .iter()
-        .any(|reason| reason == fallow_output::ScopeReason::IssueTypeFilter.as_str());
+        .any(|reason| reason == fallow_output::ScopeReason::RuleFilter.as_str());
     if !filtered {
         return None;
     }
-    crate::check::IssueFilters::for_saved_categories(
+    crate::check::FindingFilters::for_saved_categories(
         &fallow_engine::baseline::saved_finding_categories(&content),
     )
 }

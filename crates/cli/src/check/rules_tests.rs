@@ -1,6 +1,6 @@
 use super::*;
 use fallow_config::{RulesConfig, Severity};
-use fallow_engine::error_severity::{has_error_severity_issues, promote_warns_to_errors};
+use fallow_engine::error_severity::{has_error_severity_findings, promote_warns_to_errors};
 
 type RuleFieldSetter = fn(&mut RulesConfig);
 type ResultFieldCheck = fn(&AnalysisResults) -> bool;
@@ -191,13 +191,13 @@ fn config_with_rules(rules: RulesConfig) -> ResolvedConfig {
 fn apply_rules_preserves_enabled_findings() {
     let mut results = make_results();
     let config = config_with_rules(RulesConfig::default());
-    let original_total = results.total_issues();
+    let original_total = results.total_findings();
     apply_rules(&mut results, &config);
-    assert_eq!(results.total_issues(), original_total);
+    assert_eq!(results.total_findings(), original_total);
 }
 
 #[test]
-fn apply_rules_warn_preserves_issues() {
+fn apply_rules_warn_preserves_findings() {
     let mut results = make_results();
     let rules = RulesConfig {
         unused_exports: Severity::Warn,
@@ -294,7 +294,7 @@ fn apply_rules_all_off_clears_everything() {
     };
     let config = config_with_rules(rules);
     apply_rules(&mut results, &config);
-    assert_eq!(results.total_issues(), 0);
+    assert_eq!(results.total_findings(), 0);
 }
 
 #[test]
@@ -368,14 +368,14 @@ fn apply_rules_off_each_type_individually() {
 }
 
 #[test]
-fn error_severity_with_issues_returns_true() {
+fn error_severity_with_findings_returns_true() {
     let results = make_results();
     let rules = RulesConfig::default();
-    assert!(has_error_severity_issues(&results, &rules, None, false));
+    assert!(has_error_severity_findings(&results, &rules, None, false));
 }
 
 #[test]
-fn warn_severity_with_issues_returns_false() {
+fn warn_severity_with_findings_returns_false() {
     let results = make_results();
     let rules = RulesConfig {
         unused_files: Severity::Warn,
@@ -458,11 +458,11 @@ fn warn_severity_with_issues_returns_false() {
         introduced_clone_group: Severity::Warn,
         added_dependency: Severity::Warn,
     };
-    assert!(!has_error_severity_issues(&results, &rules, None, false));
+    assert!(!has_error_severity_findings(&results, &rules, None, false));
 }
 
 #[test]
-fn mixed_severity_returns_true_for_error_with_issues() {
+fn mixed_severity_returns_true_for_error_with_findings() {
     let mut results = AnalysisResults::default();
     results
         .unused_files
@@ -550,14 +550,14 @@ fn mixed_severity_returns_true_for_error_with_issues() {
         introduced_clone_group: Severity::Warn,
         added_dependency: Severity::Warn,
     };
-    assert!(!has_error_severity_issues(&results, &rules, None, false));
+    assert!(!has_error_severity_findings(&results, &rules, None, false));
 
     rules.unused_files = Severity::Error;
-    assert!(has_error_severity_issues(&results, &rules, None, false));
+    assert!(has_error_severity_findings(&results, &rules, None, false));
 }
 
 #[test]
-fn off_severity_with_issues_returns_false() {
+fn off_severity_with_findings_returns_false() {
     let mut results = AnalysisResults::default();
     results
         .unresolved_imports
@@ -572,7 +572,7 @@ fn off_severity_with_issues_returns_false() {
         unresolved_imports: Severity::Off,
         ..RulesConfig::default()
     };
-    assert!(!has_error_severity_issues(&results, &rules, None, false));
+    assert!(!has_error_severity_findings(&results, &rules, None, false));
 }
 
 /// Build a ResolvedConfig with overrides that turn off unused_exports for test files.
@@ -885,7 +885,7 @@ fn has_error_with_override_per_file_resolution() {
     let rules = &config.rules;
 
     assert!(
-        !has_error_severity_issues(&results, rules, Some(&config), false),
+        !has_error_severity_findings(&results, rules, Some(&config), false),
         "test file override should suppress error"
     );
 }
@@ -911,7 +911,7 @@ fn has_error_with_override_non_matching_file_still_error() {
     let rules = &config.rules;
 
     assert!(
-        has_error_severity_issues(&results, rules, Some(&config), false),
+        has_error_severity_findings(&results, rules, Some(&config), false),
         "non-test file should still have Error severity"
     );
 }
@@ -928,7 +928,7 @@ fn has_error_with_override_circular_cycle_uses_file_severity() {
     let rules = &config.rules;
 
     assert!(
-        !has_error_severity_issues(&results, rules, Some(&config), false),
+        !has_error_severity_findings(&results, rules, Some(&config), false),
         "cycle files downgraded to Warn should not produce an Error verdict"
     );
 }
@@ -945,7 +945,7 @@ fn has_error_with_override_circular_cycle_keeps_error_for_unmatched_file() {
     let rules = &config.rules;
 
     assert!(
-        has_error_severity_issues(&results, rules, Some(&config), false),
+        has_error_severity_findings(&results, rules, Some(&config), false),
         "a cycle touching any Error-severity file should still fail"
     );
 }
@@ -964,7 +964,7 @@ fn has_error_with_override_boundary_findings_use_file_severity() {
     let rules = &config.rules;
 
     assert!(
-        !has_error_severity_issues(&results, rules, Some(&config), false),
+        !has_error_severity_findings(&results, rules, Some(&config), false),
         "boundary findings downgraded to Warn should not produce an Error verdict"
     );
 }
@@ -981,12 +981,12 @@ fn has_error_with_override_promotes_per_path_warn_when_requested() {
     promote_warns_to_errors(&mut rules);
 
     assert!(
-        !has_error_severity_issues(&results, &rules, Some(&config), false),
+        !has_error_severity_findings(&results, &rules, Some(&config), false),
         "without promotion a per-path Warn stays a warning"
     );
     assert!(
-        has_error_severity_issues(&results, &rules, Some(&config), true),
-        "fail-on-issues must promote a per-path Warn after override resolution"
+        has_error_severity_findings(&results, &rules, Some(&config), true),
+        "fail-on-findings must promote a per-path Warn after override resolution"
     );
 }
 
@@ -1001,7 +1001,7 @@ fn has_error_with_override_promotion_leaves_off_alone() {
     let rules = &config.rules;
 
     assert!(
-        !has_error_severity_issues(&results, rules, Some(&config), true),
+        !has_error_severity_findings(&results, rules, Some(&config), true),
         "promotion only lifts Warn; an Off override stays silent"
     );
 }
@@ -1037,7 +1037,7 @@ fn has_error_optional_deps_warn_by_default() {
             },
         ));
     let rules = RulesConfig::default();
-    assert!(!has_error_severity_issues(&results, &rules, None, false));
+    assert!(!has_error_severity_findings(&results, &rules, None, false));
 }
 
 #[test]
@@ -1054,7 +1054,7 @@ fn has_error_type_only_deps_warn_by_default() {
             },
         ));
     let rules = RulesConfig::default();
-    assert!(!has_error_severity_issues(&results, &rules, None, false));
+    assert!(!has_error_severity_findings(&results, &rules, None, false));
 }
 
 // -------------------------------------------------------------------------
@@ -1138,7 +1138,7 @@ fn stale_suppression(path: &str, missing_reason: bool) -> StaleSuppression {
         line: 1,
         col: 0,
         origin: SuppressionOrigin::Comment {
-            issue_kind: Some("unused-exports".to_string()),
+            finding_kind: Some("unused-exports".to_string()),
             reason: if missing_reason {
                 None
             } else {
@@ -1990,7 +1990,7 @@ fn default_file_scoped_stale_suppression_missing_reason_error() {
         require_suppression_reason: Severity::Error,
         ..RulesConfig::default()
     };
-    assert!(has_error_severity_issues(&results, &rules, None, false));
+    assert!(has_error_severity_findings(&results, &rules, None, false));
 }
 
 #[test]
@@ -2082,7 +2082,9 @@ fn default_file_scoped_stale_suppression_missing_reason_warn_not_error() {
         introduced_clone_group: Severity::Warn,
         added_dependency: Severity::Warn,
     };
-    assert!(!has_error_severity_issues(&results, &all_warn, None, false));
+    assert!(!has_error_severity_findings(
+        &results, &all_warn, None, false
+    ));
 }
 
 // -------------------------------------------------------------------------

@@ -389,8 +389,8 @@ mod tests {
                 "schema_version": 7,
                 "version": "3.0.0",
                 "elapsed_ms": 0,
-                "total_issues": 0,
-                "summary": { "total_issues": 0, "unused_files": 0, "unused_exports": 2 },
+                "total_findings": 0,
+                "summary": { "total_findings": 0, "unused_files": 0, "unused_exports": 2 },
                 "unused_files": [],
                 "unused_exports": [{ "name": "a" }, { "name": "b" }],
                 "entry_points": { "total": 0 }
@@ -405,7 +405,7 @@ mod tests {
                 "schema_version": 7,
                 "version": "3.0.0",
                 "elapsed_ms": 0,
-                "total_issues": 0,
+                "total_findings": 0,
                 "summary": { "unused_exports": 2 },
                 "unused_exports": [{ "name": "a" }, { "name": "b" }],
                 "entry_points": { "total": 0 }
@@ -419,10 +419,10 @@ mod tests {
             json!({
                 "kind": "dead-code-grouped",
                 "schema_version": 7,
-                "total_issues": 1,
+                "total_findings": 1,
                 "groups": [
-                    { "key": "src", "total_issues": 1, "unused_files": [{ "path": "a" }], "unused_exports": [] },
-                    { "key": "lib", "total_issues": 0, "unused_files": [], "unused_exports": [] }
+                    { "key": "src", "total_findings": 1, "unused_files": [{ "path": "a" }], "unused_exports": [] },
+                    { "key": "lib", "total_findings": 0, "unused_files": [], "unused_exports": [] }
                 ]
             }),
             Some(LEAN_TABLE_CAP),
@@ -430,8 +430,8 @@ mod tests {
         assert_eq!(
             document["groups"],
             json!([
-                { "key": "src", "total_issues": 1, "unused_files": [{ "path": "a" }] },
-                { "key": "lib", "total_issues": 0 }
+                { "key": "src", "total_findings": 1, "unused_files": [{ "path": "a" }] },
+                { "key": "lib", "total_findings": 0 }
             ])
         );
     }
@@ -549,7 +549,7 @@ mod tests {
                 "schema_version": 1,
                 "_meta": { "telemetry": { "analysis_run_id": "run_1" } },
                 "check": {
-                    "total_issues": 0,
+                    "total_findings": 0,
                     "summary": { "unused_files": 0, "unused_exports": 0 },
                     "unused_files": []
                 },
@@ -565,7 +565,7 @@ mod tests {
         assert_eq!(document["profile"], "lean");
         assert_eq!(
             document["check"],
-            json!({ "total_issues": 0, "summary": {} })
+            json!({ "total_findings": 0, "summary": {} })
         );
         assert_eq!(
             document["duplication"],

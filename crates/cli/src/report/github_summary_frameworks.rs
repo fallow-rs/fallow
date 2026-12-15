@@ -184,7 +184,7 @@ pub(super) fn check_sections_frameworks_and_hygiene() -> Vec<SectionSpec> {
         SectionSpec {
             name: "Stale suppressions",
             key: "stale_suppressions",
-            header: "Suppression comments or JSDoc tags that no longer match any active issue.\n\n| File | Line | Description |\n|------|-----:|-------------|\n",
+            header: "Suppression comments or JSDoc tags that no longer match any active finding.\n\n| File | Line | Description |\n|------|-----:|-------------|\n",
             row: |it| {
                 format!(
                     "| {} | {} | {} |",

@@ -45,7 +45,7 @@ fn js_iteration_bindings_credit_class_member_accesses() {
 /// `writeSchemaData` / `writeGraphDiagram` / `writeSchemaTyped`. `deadMethod`
 /// stays flagged, proving the detector still fires.
 #[test]
-fn entry_script_iteration_credits_writer_methods_issue_1793() {
+fn entry_script_iteration_credits_writer_methods_finding_1793() {
     let unused = unused_members("issue-1793-entry-script-iteration");
 
     for member in [

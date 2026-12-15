@@ -1,4 +1,4 @@
-//! Tests that the issue registry rows agree with what the commands do.
+//! Tests that the finding registry rows agree with what the commands do.
 
 use clap::CommandFactory;
 use fallow_types::rules::RULES;
@@ -22,14 +22,14 @@ fn subcommand_flags(name: &str) -> FxHashSet<String> {
         .collect()
 }
 
-fn issue_row(id: &str) -> serde_json::Value {
+fn finding_row(id: &str) -> serde_json::Value {
     let schema = build_cli_schema(&Cli::command());
-    schema["issue_types"]
+    schema["rules"]
         .as_array()
-        .expect("issue_types array")
+        .expect("rules array")
         .iter()
         .find(|row| row["id"] == id)
-        .unwrap_or_else(|| panic!("no issue_types row for {id}"))
+        .unwrap_or_else(|| panic!("no rules row for {id}"))
         .clone()
 }
 
@@ -37,7 +37,7 @@ fn issue_row(id: &str) -> serde_json::Value {
 /// entry, so the row is suppressible with that YAML comment.
 #[test]
 fn unused_catalog_entry_row_gives_the_yaml_suppression_comment() {
-    let row = issue_row("unused-catalog-entry");
+    let row = finding_row("unused-catalog-entry");
     assert_eq!(row["suppressible"], true, "{row}");
     assert_eq!(
         row["suppress_comment"], "# fallow-ignore-next-line unused-catalog-entry",
@@ -50,7 +50,7 @@ fn unused_catalog_entry_row_gives_the_yaml_suppression_comment() {
 #[test]
 fn filter_flags_exist_on_live_clap_commands() {
     let schema = schema();
-    let rows = schema["issue_types"].as_array().unwrap();
+    let rows = schema["rules"].as_array().unwrap();
     let dead_code_flags = subcommand_flags("dead-code");
     let health_flags = subcommand_flags("health");
     let architecture_flags = subcommand_flags("architecture");
@@ -98,7 +98,7 @@ fn filter_flags_exist_on_live_clap_commands() {
     for flag in &registered {
         assert!(
             seen_dead_code_filters.contains(flag),
-            "shared filter flag {flag} is not represented by any issue_types row"
+            "shared filter flag {flag} is not represented by any rules row"
         );
     }
 }

@@ -33,7 +33,7 @@ use fallow_output::runtime_output::{
     ArchitectureProgrammaticOutput, BoundaryViolationsProgrammaticOutput,
     CircularDependenciesProgrammaticOutput, DeadCodeProgrammaticOutput,
 };
-use fallow_types::issue_filter_set::Selection;
+use fallow_types::finding_filter_set::Selection;
 use fallow_types::rules::{Rule, RuleSet};
 
 use super::ProgrammaticResult;
@@ -455,7 +455,7 @@ fn run_scope_reasons(
                 Selection::Only(_) => true,
                 Selection::AllExcept(skipped) => !skipped.is_empty(),
             } || family.narrows(),
-            ScopeReason::IssueTypeFilter,
+            ScopeReason::RuleFilter,
         )
         .insert_if(session.config().production(), ScopeReason::Production)
         .insert_if(
@@ -866,7 +866,7 @@ struct DeadCodeReport {
 }
 
 /// Shared reporting tail for every programmatic dead-code entry point: scope,
-/// issue-type filters, effective rule severities, the caller's family filter,
+/// rule filters, effective rule severities, the caller's family filter,
 /// type-aware refinement, and the baseline of the run.
 ///
 /// The severity pass belongs here rather than at each entry point. Spelling
@@ -1071,7 +1071,7 @@ fn build_dead_code_programmatic_output(
         meta.get_or_insert_with(Default::default).type_aware = Some(type_aware);
     }
     // A `files` run drops dependency findings, like a filter without the
-    // dependency issue types. The CLI applies the same rule.
+    // dependency rules. The CLI applies the same rule.
     let reports_dependencies =
         options.selection.selected().reports_dependency_findings() && options.files.is_empty();
     // The filters of an architecture run hold no request: no selector sets
@@ -1105,7 +1105,7 @@ fn build_dead_code_programmatic_output(
         workspace_diagnostics,
         next_steps,
     });
-    let errors = crate::error_severity::count_error_severity_issues(
+    let errors = crate::error_severity::count_error_severity_findings(
         &output.results,
         &session.config().rules,
         Some(session.config()),
@@ -1153,7 +1153,7 @@ impl ResultFamily {
         }
     }
 
-    /// True when the family drops findings, like an issue-type filter.
+    /// True when the family drops findings, like a rule filter.
     const fn narrows(self) -> bool {
         !matches!(self, Self::All)
     }

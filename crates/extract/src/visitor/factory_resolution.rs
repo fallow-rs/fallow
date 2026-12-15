@@ -392,7 +392,7 @@ impl ModuleInfoExtractor {
     /// returns `new Class()` binds `x` directly to the class so `x.member`
     /// credits it. An IMPORTED factory callee instead emits a typed
     /// `FactoryFnMemberAccess` fact so the analyze layer resolves the returned
-    /// class across the module boundary via `exported_factory_returns`. See issue
+    /// class across the module boundary via `exported_factory_returns`. See finding
     /// #1441 (Part A).
     pub(super) fn resolve_factory_return_candidates(&mut self) {
         if self.factory_return_candidates.is_empty() {

@@ -98,7 +98,7 @@ test("analysis replays raw output of a failed run inside a command pause", (t) =
   const { root, run } = fixture(t);
   writeFileSync(
     join(root, "bin", "fallow"),
-    "#!/bin/sh\nprintf 'config error\\r::warning::from-cr\\n##[set-output name=issues;]9\\n' >&2\nprintf 'not json\\n::warning::from-stdout\\n'\nexit 2\n",
+    "#!/bin/sh\nprintf 'config error\\r::warning::from-cr\\n##[set-output name=findings;]9\\n' >&2\nprintf 'not json\\n::warning::from-stdout\\n'\nexit 2\n",
     { mode: 0o755 },
   );
   const result = run("analyze.sh");
@@ -273,12 +273,12 @@ test("analysis creates and replaces regular artifacts in default and nested dire
   for (const dir of [".", "reports/nested"]) {
     for (const iteration of [1, 2]) {
       if (iteration === 2) {
-        writeFileSync(join(work, dir, "fallow-results.json"), '{"total_issues":99}');
+        writeFileSync(join(work, dir, "fallow-results.json"), '{"total_findings":99}');
       }
       const result = run("analyze.sh", { INPUT_ARTIFACTS_DIR: dir });
       assert.equal(result.status, 0, `${iteration}: ${result.stdout}${result.stderr}`);
       assert.equal(
-        JSON.parse(readFileSync(join(work, dir, "fallow-results.json"), "utf8")).total_issues,
+        JSON.parse(readFileSync(join(work, dir, "fallow-results.json"), "utf8")).total_findings,
         0,
       );
     }

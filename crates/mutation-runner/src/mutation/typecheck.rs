@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use fallow_engine::mutation::{AuthoredBinding, MutationPlan, is_component_file};
 use fallow_output::{
-    MutantResult, MutantStatus, MutationRunIssue, MutationTypecheckOutput, MutationTypecheckSkip,
+    MutantResult, MutantStatus, MutationRunFinding, MutationTypecheckOutput, MutationTypecheckSkip,
     MutationTypecheckSkipReason,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -210,14 +210,14 @@ pub fn apply_outcomes(
     output
 }
 
-/// The summary and the issue of a type check that failed. The survivors keep
+/// The summary and the finding of a type check that failed. The survivors keep
 /// the status `survived`. The `unsupported` component survivors did not
 /// depend on the companion, so the summary still counts them.
 pub fn failed_output(
     survivors: usize,
     unsupported: usize,
     message: &str,
-) -> (MutationTypecheckOutput, MutationRunIssue) {
+) -> (MutationTypecheckOutput, MutationRunFinding) {
     let skipped = if unsupported == 0 {
         Vec::new()
     } else {
@@ -235,7 +235,7 @@ pub fn failed_output(
             hinted: 0,
             skipped,
         },
-        MutationRunIssue {
+        MutationRunFinding {
             code: "typecheck-failed".to_owned(),
             message: format!(
                 "the type check of the survivors failed, so the survivors keep the status survived: {message}"
@@ -250,8 +250,8 @@ pub fn failed_output(
 pub struct TypecheckStep {
     /// The summary, `None` when the run did not check the survivors.
     pub output: Option<MutationTypecheckOutput>,
-    /// The issue of a failed check.
-    pub issue: Option<MutationRunIssue>,
+    /// The finding of a failed check.
+    pub finding: Option<MutationRunFinding>,
     /// The wall time of the check.
     pub elapsed: Duration,
 }
@@ -260,16 +260,16 @@ pub struct TypecheckStep {
 pub struct OverlayTypecheckStep {
     /// The mutant ids of the whole-file overlay edits that failed the check.
     pub compile_errors: FxHashSet<String>,
-    /// The issue when the overlay type check failed. Recorded in `errors`
+    /// The finding when the overlay type check failed. Recorded in `errors`
     /// without changing scored `typecheck` counts or `completion`.
-    pub issue: Option<MutationRunIssue>,
+    pub finding: Option<MutationRunFinding>,
     /// The wall time of the check.
     pub elapsed: Duration,
 }
 
 /// Type-checks the survivors of `results` when `enabled`, and applies the
 /// outcomes. After a failed check, `results` is unchanged and the step has
-/// an issue.
+/// a finding.
 pub fn typecheck_survivors(
     checker: Option<&dyn crate::type_aware::Typechecker>,
     root: &Path,
@@ -280,13 +280,13 @@ pub fn typecheck_survivors(
     let Some(checker) = checker else {
         return TypecheckStep {
             output: None,
-            issue: None,
+            finding: None,
             elapsed: Duration::ZERO,
         };
     };
     let request = survivor_request(plan, results);
     let survivors = request.survivors();
-    let (output, issue) = match if request.files.is_empty() {
+    let (output, finding) = match if request.files.is_empty() {
         Ok(Vec::new())
     } else {
         checker.check(root, &request.files)
@@ -296,13 +296,13 @@ pub fn typecheck_survivors(
             (apply_outcomes(results, outcomes), None)
         }
         Err(error) => {
-            let (output, issue) = failed_output(survivors, request.unsupported.len(), &error);
-            (output, Some(issue))
+            let (output, finding) = failed_output(survivors, request.unsupported.len(), &error);
+            (output, Some(finding))
         }
     };
     TypecheckStep {
         output: Some(output),
-        issue,
+        finding,
         elapsed: started.elapsed(),
     }
 }
@@ -332,7 +332,7 @@ pub fn typecheck_overlays(
     let Some(checker) = checker else {
         return OverlayTypecheckStep {
             compile_errors: FxHashSet::default(),
-            issue: None,
+            finding: None,
             elapsed: Duration::ZERO,
         };
     };
@@ -340,15 +340,15 @@ pub fn typecheck_overlays(
     if files.is_empty() {
         return OverlayTypecheckStep {
             compile_errors: FxHashSet::default(),
-            issue: None,
+            finding: None,
             elapsed: Duration::ZERO,
         };
     }
-    let (compile_errors, issue) = match checker.check(root, &files) {
+    let (compile_errors, finding) = match checker.check(root, &files) {
         Ok(outcomes) => (overlay_compile_errors(outcomes), None),
         Err(_) => (
             FxHashSet::default(),
-            Some(MutationRunIssue {
+            Some(MutationRunFinding {
                 code: "overlay-typecheck-failed".to_owned(),
                 message: "the type check of the whole-file overlay edits failed, so the overlay edits keep their test status".to_owned(),
                 mutant_id: None,
@@ -358,7 +358,7 @@ pub fn typecheck_overlays(
     };
     OverlayTypecheckStep {
         compile_errors,
-        issue,
+        finding,
         elapsed: started.elapsed(),
     }
 }
@@ -673,7 +673,7 @@ mod tests {
             &plan,
             &mut results,
         );
-        assert!(step.issue.is_none());
+        assert!(step.finding.is_none());
         let output = step.output.expect("a summary");
         assert!(output.completed);
         assert_eq!(output.survivors, 1);
@@ -689,8 +689,8 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_check_reports_an_issue() {
-        let (output, issue) = failed_output(3, 1, "the companion exited with code 1");
+    fn a_failed_check_reports_an_finding() {
+        let (output, finding) = failed_output(3, 1, "the companion exited with code 1");
         assert!(!output.completed);
         assert_eq!(output.survivors, 3);
         assert_eq!(
@@ -700,8 +700,12 @@ mod tests {
                 count: 1,
             }]
         );
-        assert_eq!(issue.code, "typecheck-failed");
-        assert!(issue.message.ends_with("the companion exited with code 1"));
+        assert_eq!(finding.code, "typecheck-failed");
+        assert!(
+            finding
+                .message
+                .ends_with("the companion exited with code 1")
+        );
     }
 
     #[test]
@@ -784,7 +788,7 @@ mod tests {
             &plan,
             &mut results,
         );
-        assert!(scored.issue.is_none());
+        assert!(scored.finding.is_none());
         let output = scored.output.expect("a summary");
         assert!(output.completed);
         assert_eq!(output.survivors, 1);
@@ -798,7 +802,10 @@ mod tests {
         );
         assert!(overlay.compile_errors.is_empty());
         assert_eq!(
-            overlay.issue.as_ref().map(|issue| issue.code.as_str()),
+            overlay
+                .finding
+                .as_ref()
+                .map(|finding| finding.code.as_str()),
             Some("overlay-typecheck-failed")
         );
     }

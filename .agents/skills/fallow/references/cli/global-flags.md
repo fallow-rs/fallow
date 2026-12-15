@@ -36,8 +36,8 @@ Available on all commands:
 | `--explain` | `bool` | `false` | Include metric definitions and rule descriptions in the output. JSON output adds the definitions under `_meta`. Human output prints a `Description:` line under each section header. |
 | `--explain-skipped` | `bool` | `false` | Show per-pattern counts of skipped files: default duplicate ignores on `duplication` and `audit`, and built-in discovery ignores on `dead-code`, `audit`, and bare `fallow` |
 | `--summary` | `bool` | `false` | Show only category counts without individual findings |
-| `--ci` | `bool` | `false` | CI mode: equivalent to `--format sarif --fail-on-issues --quiet` |
-| `--fail-on-issues` | `bool` | `false` | Promote warnings to errors and fail on any clone group or security candidate. Error findings and configured thresholds already fail in every format |
+| `--ci` | `bool` | `false` | CI mode: equivalent to `--format sarif --fail-on-findings --quiet` |
+| `--fail-on-findings` | `bool` | `false` | Promote warnings to errors and fail on any clone group or security candidate. Error findings and configured thresholds already fail in every format |
 | `--report-only` | `bool` | `false` | Print findings and gate verdicts without failing the analysis on them. Invalid input, execution errors and incomplete required comparisons still fail |
 | `--sarif-file` | `string` | - | Write SARIF output to a file in addition to the primary `--format` output. Supported by bare `fallow`, `dead-code`, `architecture`, and `security`. The path must resolve inside the project root, its Git work tree, the CI workspace, or a temp directory |
 | `--json-file` | `string` | - | Write the JSON report to a file in addition to the primary `--format` output, for example to keep the full report as a CI artifact while the log shows `human` output. The file holds what `--format json` prints; `--pretty` indents it, `--lean` changes stdout only. Supported by bare `fallow`, `dead-code`, `architecture`, `duplication`, `health`, `audit`, and `security`. The path must resolve inside the project root, its Git work tree, the CI workspace, or a temp directory |

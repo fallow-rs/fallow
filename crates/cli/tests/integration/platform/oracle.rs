@@ -29,7 +29,7 @@ const REPORT_FORMATS: [&str; 12] = [
 
 /// The pairs whose output carries the CodeClimate fingerprint of a clone
 /// instance. The review formats merge by that fingerprint, and the PR comment
-/// formats sort by it when two issues share a path and a line. `audit` adds
+/// formats sort by it when two findings share a path and a line. `audit` adds
 /// the clone groups of the change to the same formats.
 const CLONE_FINGERPRINT_PAIRS: [(&str, &str); 8] = [
     ("duplication", "codeclimate"),

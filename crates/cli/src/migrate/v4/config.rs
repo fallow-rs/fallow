@@ -5,6 +5,18 @@ use serde_json::{Map, Value, json};
 
 type Object = Map<String, Value>;
 
+pub(super) fn embedded_baseline(
+    mut value: Value,
+) -> Result<fallow_config::RegressionBaseline, String> {
+    if let Some(counts) = value.as_object_mut()
+        && let Some(total) = counts.remove("totalIssues")
+        && counts.insert("totalFindings".into(), total).is_some()
+    {
+        return Err("Conflicting totalIssues and totalFindings regression counts".into());
+    }
+    serde_json::from_value(value).map_err(|e| e.to_string())
+}
+
 pub(super) fn upgrade(
     config: &mut Value,
     effective: &Value,
@@ -45,13 +57,13 @@ pub(super) fn upgrade(
         .pointer("/regression/baseline")
         .filter(|v| !v.is_null())
     {
-        let baseline: fallow_config::RegressionBaseline =
-            serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+        let baseline = embedded_baseline(value.clone())?;
         let known = json!(baseline);
         if let Some(fields) = config["regression"]["baseline"].as_object()
-            && let Some(key) = fields
-                .keys()
-                .find(|k| known.get(*k).is_none() && *k != "constantParameters")
+            && let Some(key) = fields.keys().find(|k| {
+                known.get(*k).is_none()
+                    && !matches!(k.as_str(), "constantParameters" | "totalIssues")
+            })
         {
             return Err(format!(
                 "Unknown count regression.baseline.{key}. Check this value before migration."

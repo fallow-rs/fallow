@@ -54,7 +54,7 @@ export type {
   HealthScorePenalties,
   HotspotFinding,
   ImportSite,
-  IssueAction,
+  FindingAction,
   MisconfiguredDependencyOverrideFinding,
   PrivateTypeLeakFinding,
   RefactoringSuggestion,
@@ -102,11 +102,11 @@ export type FallowInspectResult = Extract<FallowOutput, { kind: "inspect_target"
 export type {
   DiagnosticSeveritySetting,
   DuplicationMode,
-  IssueTypeConfig,
+  RuleConfig,
   TraceLevel,
 } from "./settings.js";
-export type { IssueCategory } from "./labels.js";
-export { ISSUE_CATEGORY_LABELS } from "./labels.js";
+export type { FindingCategory } from "./labels.js";
+export { FINDING_CATEGORY_LABELS } from "./labels.js";
 export type { FallowFixResult, FixAction } from "./fix-types.js";
 export type {
   LicenseActionResult,

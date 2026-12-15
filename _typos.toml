@@ -52,7 +52,7 @@ chekc = "chekc"
 # Intentional misspelling in the MCP unknown-tool did-you-mean tests.
 # `check_helth` is the close-typo fixture the suggestion path must resolve.
 helth = "helth"
-# Intentional misspelling in the MCP unknown-issue-type did-you-mean test.
+# Intentional misspelling in the MCP unknown-rule did-you-mean test.
 # `unused-exort` is the close-typo fixture the suggestion path must resolve.
 exort = "exort"
 # `unparseable` is a valid variant spelling used in VS Code license parsing.

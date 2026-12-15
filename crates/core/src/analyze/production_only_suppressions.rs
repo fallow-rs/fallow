@@ -185,7 +185,7 @@ fn is_member_needed_in_production(
     kinds.any(|kind| {
         unused_members_of_kind(&view.unused, kind).any(|member| {
             member.path == module.path
-                && suppression.matches_issue_kind(member.line, kind)
+                && suppression.matches_finding_kind(member.line, kind)
                 && !candidate_covers_member(covered_candidates, kind, member)
                 && module.exports.iter().any(|export| {
                     export.name.to_string() == member.parent_name
@@ -247,7 +247,7 @@ fn production_reachable_modules(graph: &ModuleGraph, config: &ResolvedConfig) ->
 fn targets_kind(suppression: &Suppression, kind: Rule) -> bool {
     match &suppression.target {
         None => true,
-        Some(SuppressionTarget::Issue(target)) => *target == kind,
+        Some(SuppressionTarget::Finding(target)) => *target == kind,
         Some(SuppressionTarget::PolicyRule(_)) => false,
     }
 }
@@ -364,7 +364,7 @@ fn is_needed_in_production(
         } else {
             Rule::UnusedExport
         };
-        suppression.matches_issue_kind(line, kind)
+        suppression.matches_finding_kind(line, kind)
             && is_referenced_only_by_production_excluded_files(graph, config, export)
             && !is_re_exported_by_production_entry(graph, config, file_id, &export.name)
     })

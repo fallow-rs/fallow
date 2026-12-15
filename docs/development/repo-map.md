@@ -123,7 +123,7 @@ Find the first incorrect stage before editing:
 - `crates/output/src/explain/` contains rule descriptions and examples.
 - `crates/output/src/released_skills.rs` reads the skills that
   `crates/output/build/embed_skills.rs` embeds for the CLI and MCP.
-- `crates/output/src/issue_contract.rs`: output-facing issue metadata.
+- `crates/output/src/finding_contract.rs`: output-facing issue metadata.
 - `crates/output/src/root_envelopes.rs`: root envelope policy.
 
 ### Integrations

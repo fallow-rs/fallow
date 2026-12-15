@@ -19,9 +19,9 @@ pub(super) fn prepare_check_config(
         config_override: opts.type_aware_config_override,
         projects: opts.type_aware_projects,
         require: opts.type_aware_require,
-        issue_filters_active: matches!(
+        finding_filters_active: matches!(
             opts.filters.selection,
-            fallow_types::issue_filter_set::Selection::Only(_)
+            fallow_types::finding_filter_set::Selection::Only(_)
         ),
     };
     let values = type_aware_values(
@@ -39,7 +39,7 @@ pub(super) fn prepare_check_config(
         rules: Some(rules),
         type_aware: Some(values.into_section(&config.type_aware)),
         flags: fallow_types::flag_set!(SessionAdjustmentsFlags {
-            APPLY_TYPE_AWARE_DEFAULTS: !request.issue_filters_active,
+            APPLY_TYPE_AWARE_DEFAULTS: !request.finding_filters_active,
             SHARED_STATE: opts
                 .filters
                 .selection
@@ -66,9 +66,9 @@ pub struct TypeAwareRequest<'a> {
     pub projects: &'a [PathBuf],
     /// `--type-aware-require`.
     pub require: Option<fallow_config::TypeAwareRequire>,
-    /// Whether `--<issue-type>` filter flags select the reported issue
+    /// Whether `--<rule>` filter flags select the reported finding
     /// types. See [`ResolvedConfig::apply_type_aware_rule_defaults`].
-    pub issue_filters_active: bool,
+    pub finding_filters_active: bool,
 }
 
 /// The type-aware settings of one command.
@@ -250,6 +250,6 @@ pub fn apply_type_aware_overrides_from(
     let values = type_aware_values(run, request, &config.type_aware, &config.root)
         .map_err(|message| emit_input_error(&message, output))?;
     config.type_aware = values.into_section(&config.type_aware);
-    config.apply_type_aware_rule_defaults(request.issue_filters_active);
+    config.apply_type_aware_rule_defaults(request.finding_filters_active);
     Ok(())
 }

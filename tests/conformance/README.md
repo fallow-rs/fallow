@@ -68,21 +68,21 @@ Both scripts output:
 
 The report breaks down findings into three categories:
 
-- **Agreed**: Issues found by both fallow and knip. Agreement does not independently establish that these are real issues.
-- **Fallow-only**: Issues found by fallow but not knip. Could be:
+- **Agreed**: Findings found by both fallow and knip. Agreement does not independently establish that these are real issues.
+- **Fallow-only**: Findings found by fallow but not knip. Could be:
   - True positives that knip misses (fallow wins)
   - False positives in fallow (needs investigation)
-- **Knip-only**: Issues found by knip but not fallow. Could be:
+- **Knip-only**: Findings found by knip but not fallow. Could be:
   - True positives that fallow misses (needs implementation)
   - False positives in knip (fallow correctly ignores them)
 
-The agreement percentage is calculated as `agreed / total_unique_issues * 100`.
+The agreement percentage is calculated as `agreed / total_unique_findings * 100`.
 
 ## Adjudication Register
 
 The agreement percentage does not establish which tool is correct. The report
 joins every disagreement row against `adjudications.json`, keyed on
-`(project, issue_type, path, export_name)`. Each record has a `verdict`
+`(project, rule, path, export_name)`. Each record has a `verdict`
 (`fallow_wrong`, `knip_wrong`, or `model_difference`), a `cause` from the
 pipeline vocabulary the `debug-false-positive` skill uses, plus the
 `knip_version`, `corpus_ref`, `reviewed_on` date, and the tracking `issue`.
@@ -100,7 +100,7 @@ only in session context or the ignored `.plans/` directory.
 The register does not gate CI. The lane stays `continue-on-error: true` while
 the unadjudicated count settles.
 
-## Issue Type Mapping
+## Rule Mapping
 
 | Fallow                    | Knip            |
 |---------------------------|-----------------|

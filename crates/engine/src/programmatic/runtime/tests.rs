@@ -24,7 +24,7 @@ use fallow_output::runtime_output::{
     DeadCodeProgrammaticOutput, HEALTH_SCHEMA_VERSION, HealthJsonReportInput,
     serialize_health_report_json,
 };
-use fallow_types::issue_filter_set::Selection;
+use fallow_types::finding_filter_set::Selection;
 use fallow_types::rules::{RuleSet, Selector};
 
 struct FakeHealthRunner {
@@ -1325,8 +1325,8 @@ fn run_dead_code_family_helpers_return_typed_filtered_output() {
     assert!(boundary.boundary_violations().is_empty());
     assert!(boundary.boundary_coverage_violations().is_empty());
     assert!(boundary.boundary_call_violations().is_empty());
-    assert_eq!(circular.output.total_issues, 0);
-    assert_eq!(boundary.output.total_issues, 0);
+    assert_eq!(circular.output.total_findings, 0);
+    assert_eq!(boundary.output.total_findings, 0);
 }
 
 #[test]
@@ -1622,7 +1622,7 @@ fn serialized_circular_dependencies_keeps_dead_code_envelope_but_filters_other_f
     .expect("circular helper succeeds");
 
     assert_eq!(json["kind"], "dead-code");
-    assert_eq!(json["total_issues"], 0);
+    assert_eq!(json["total_findings"], 0);
     assert!(json.get("circular_dependencies").is_none());
     assert!(
         !json["findings"]
@@ -1645,7 +1645,7 @@ fn serialized_boundary_violations_keeps_only_boundary_family() {
     .expect("boundary helper succeeds");
 
     assert_eq!(json["kind"], "dead-code");
-    assert_eq!(json["total_issues"], 0);
+    assert_eq!(json["total_findings"], 0);
     assert!(json.get("boundary_violations").is_none());
     assert!(
         !json["findings"]

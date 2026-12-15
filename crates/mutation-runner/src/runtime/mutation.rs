@@ -48,8 +48,8 @@ use crate::mutation::node_args::node_test_args;
 use crate::mutation::protocol::{InitOptions, InitRequest};
 use crate::mutation::recorded_args::RecordPass;
 use crate::mutation::report::{
-    CompletionFacts, baseline_failures, completion, function_results, issues, kebab, plan_counts,
-    plan_files, plan_mutants, skipped_files, skipped_tests_issue, tool_version, unmatched_paths,
+    CompletionFacts, baseline_failures, completion, findings, function_results, kebab, plan_counts,
+    plan_files, plan_mutants, skipped_files, skipped_tests_finding, tool_version, unmatched_paths,
 };
 use crate::mutation::result_cache::ResultCache;
 use crate::mutation::run_dir::{RunDir, RunFile};
@@ -58,7 +58,7 @@ use crate::mutation::runner_version::{plan_runner, runner_version_help};
 use crate::mutation::scheduler::clock::SystemClock;
 use crate::mutation::scheduler::modes::ModeUse;
 use crate::mutation::scheduler::{
-    OutcomeJournal, ScheduleConfig, ScheduleError, ScheduleIssue, ScheduleOutcome,
+    OutcomeJournal, ScheduleConfig, ScheduleError, ScheduleFinding, ScheduleOutcome,
     run_schedule_with_progress, with_listed_test_files,
 };
 use crate::mutation::setup_timeout::longer_setup_timeout;
@@ -1029,7 +1029,7 @@ fn start_journal(
     })
 }
 
-/// The resume facts of a `--resume` run, and the issue of a journal that
+/// The resume facts of a `--resume` run, and the finding of a journal that
 /// was not written.
 fn settle_journal(
     options: &MutationRunOptions,
@@ -1037,7 +1037,7 @@ fn settle_journal(
     outcome: &mut ScheduleOutcome,
 ) -> Option<MutationResumeOutput> {
     if let Some(message) = run_journal.journal.write_error() {
-        outcome.issues.push(ScheduleIssue {
+        outcome.findings.push(ScheduleFinding {
             code: "journal-write-failed",
             message: format!(
                 "the outcome journal was not written, so an interrupted run cannot resume each result: {message}"
@@ -1265,17 +1265,17 @@ fn execute(
     })
 }
 
-/// The errors of a finished run: the scheduler issues and the worktree facts.
-fn run_issues(
+/// The errors of a finished run: the scheduler findings and the worktree facts.
+fn run_findings(
     plan: &MutationPlan,
     outcome: Option<&ScheduleOutcome>,
     changed_paths: &[String],
     check_error: Option<String>,
-) -> Vec<fallow_output::MutationRunIssue> {
-    let mut errors = issues(outcome);
-    errors.extend(skipped_tests_issue(plan));
+) -> Vec<fallow_output::MutationRunFinding> {
+    let mut errors = findings(outcome);
+    errors.extend(skipped_tests_finding(plan));
     if !changed_paths.is_empty() {
-        errors.push(fallow_output::MutationRunIssue {
+        errors.push(fallow_output::MutationRunFinding {
             code: "worktree-changed".to_owned(),
             message: format!(
                 "the run changed {} worktree {}; a mutant or a test wrote to the project",
@@ -1287,7 +1287,7 @@ fn run_issues(
         });
     }
     if let Some(message) = check_error {
-        errors.push(fallow_output::MutationRunIssue {
+        errors.push(fallow_output::MutationRunFinding {
             code: "worktree-check-failed".to_owned(),
             message: format!(
                 "the end-of-run worktree check failed, so stray writes are unknown: {message}"
@@ -1463,16 +1463,16 @@ pub fn run_with_typechecker(
             WORKTREE_UNCHECKED: check_error.is_some(),
             UNRETRIED: outcome.is_some_and(|outcome| has_unretried(plan, outcome)),
             INTERRUPTED: outcome.is_some_and(|outcome| outcome.interrupted),
-            TYPECHECK_FAILED: after.typecheck.issue.is_some(),
+            TYPECHECK_FAILED: after.typecheck.finding.is_some(),
         }),
         unloaded_paths: outcome.map_or(&[], |outcome| outcome.unloaded_paths.as_slice()),
         undiscovered_test_files: outcome
             .map_or(&[], |outcome| outcome.undiscovered_test_files.as_slice()),
         promoted: outcome.map_or(&[], |outcome| outcome.promoted.as_slice()),
     });
-    let mut errors = run_issues(plan, outcome, &changed_paths, check_error);
-    errors.extend(after.typecheck.issue);
-    errors.extend(after.overlay_typecheck.issue);
+    let mut errors = run_findings(plan, outcome, &changed_paths, check_error);
+    errors.extend(after.typecheck.finding);
+    errors.extend(after.overlay_typecheck.finding);
     let timings = run_timings(
         outcome,
         execution.setup_ms,

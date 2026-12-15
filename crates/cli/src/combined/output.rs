@@ -15,7 +15,7 @@ use crate::report::colorize::Colorize;
 use fallow_config::OutputFormat;
 use fallow_output::combined_output::{CombinedCheckJsonSection, CombinedJsonOutputInput};
 use fallow_output::duplication_output::DuplicationReportPayload;
-use fallow_output::{CodeClimateIssue, codeclimate_issues_to_value};
+use fallow_output::{CodeClimateFinding, codeclimate_findings_to_value};
 
 use crate::check::CheckResult;
 use crate::duplication::DuplicationResult;
@@ -84,7 +84,7 @@ pub(super) fn print_combined_report(
         health_result,
         CombinedGateFlags {
             fail_on_stale_baseline: opts.flags.contains(CombinedFlags::FAIL_ON_STALE_BASELINE),
-            fail_on_issues: opts.flags.contains(CombinedFlags::FAIL_ON_ISSUES),
+            fail_on_findings: opts.flags.contains(CombinedFlags::FAIL_ON_FINDINGS),
         },
     ))
 }
@@ -331,8 +331,9 @@ fn print_combined_review(
         ..
     } = input;
     let status_note = combined_status_note(input, opts.output)?;
-    let issues = build_combined_codeclimate_issues(check_result, duplication_result, health_result);
-    let code = report::ci::review::print_review_envelope_from_codeclimate_issues(
+    let issues =
+        build_combined_codeclimate_findings(check_result, duplication_result, health_result);
+    let code = report::ci::review::print_review_envelope_from_codeclimate_findings(
         "combined",
         combined_provider(github),
         &issues,
@@ -385,7 +386,7 @@ fn print_human_sections(
         );
     }
 
-    let has_any_findings = check_result.is_some_and(|result| result.results.total_issues() > 0)
+    let has_any_findings = check_result.is_some_and(|result| result.results.total_findings() > 0)
         || duplication_result.is_some_and(|result| !result.report.clone_groups.is_empty())
         || health_result.is_some_and(|result| !result.report.findings.is_empty());
     print_combined_hints(
@@ -429,7 +430,7 @@ fn print_combined_hints(
 
     println!(
         "{}",
-        "Tip: run `fallow explain <issue label>`; spaces and hyphens both work, e.g. `fallow explain unused files`."
+        "Tip: run `fallow explain <rule>`; spaces and hyphens both work, e.g. `fallow explain unused files`."
             .dimmed()
     );
     println!();
@@ -571,7 +572,7 @@ pub(super) fn print_combined_exit_reason(
     crate::gates::print_exit_reason(&crate::gates::ExitReason {
         gates: Some(gates),
         code: fallow_output::exit_code::EXIT_GATE_FAILED,
-        fail_on_issues: opts.flags.contains(CombinedFlags::FAIL_ON_ISSUES),
+        fail_on_findings: opts.flags.contains(CombinedFlags::FAIL_ON_FINDINGS),
         quiet: opts.flags.contains(CombinedFlags::QUIET),
         output: opts.output,
         own_lines: &own_lines,
@@ -635,7 +636,7 @@ pub(super) fn handle_regression_and_summary(
 /// The analyses of a bare run with a gate that fails the run.
 ///
 /// A section with findings does not always fail the run: clone groups fail it
-/// only above the duplication threshold or with `--fail-on-issues`, and a
+/// only above the duplication threshold or with `--fail-on-findings`, and a
 /// health baseline can accept every complexity finding. The `Failed:` line
 /// names only the analyses that this function marks.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -657,7 +658,7 @@ fn failed_analyses(
         health_result,
         CombinedGateFlags {
             fail_on_stale_baseline: opts.flags.contains(CombinedFlags::FAIL_ON_STALE_BASELINE),
-            fail_on_issues: opts.flags.contains(CombinedFlags::FAIL_ON_ISSUES),
+            fail_on_findings: opts.flags.contains(CombinedFlags::FAIL_ON_FINDINGS),
         },
     );
     gates
@@ -716,8 +717,8 @@ fn failure_summary_parts(
     if failed.dead_code
         && let Some(r) = check_result
     {
-        let all = r.results.total_issues();
-        let architecture = report::architecture_issue_count(&r.results);
+        let all = r.results.total_findings();
+        let architecture = report::architecture_finding_count(&r.results);
         let dead = all - architecture;
         let delta = r.baseline_deltas.as_ref().map(|d| d.total_delta);
         for (section, issues) in [("dead-code", dead), ("architecture", architecture)] {
@@ -763,7 +764,7 @@ fn health_failure_label(blocking: usize) -> String {
     }
 }
 
-/// `<section> (<n> issue[s][, <delta> since baseline])` for the `Failed:` line.
+/// `<section> (<n> finding[s][, <delta> since baseline])` for the `Failed:` line.
 fn check_failure_label(section: &str, issues: usize, total_delta: Option<i64>) -> String {
     let delta_suffix = total_delta.map_or_else(String::new, |delta| match delta.cmp(&0) {
         std::cmp::Ordering::Greater => format!(", +{delta} since baseline"),
@@ -772,7 +773,7 @@ fn check_failure_label(section: &str, issues: usize, total_delta: Option<i64>) -
     });
     format!(
         "{section} ({}{delta_suffix})",
-        count_label(issues, "issue", "issues")
+        count_label(issues, "finding", "findings")
     )
 }
 
@@ -875,7 +876,7 @@ fn combined_json_input<'a>(
             || fallow_engine::project_config::find_config_file(opts.root).is_some(),
         gate_flags: CombinedGateFlags {
             fail_on_stale_baseline: opts.flags.contains(CombinedFlags::FAIL_ON_STALE_BASELINE),
-            fail_on_issues: opts.flags.contains(CombinedFlags::FAIL_ON_ISSUES),
+            fail_on_findings: opts.flags.contains(CombinedFlags::FAIL_ON_FINDINGS),
         },
     }
 }
@@ -886,8 +887,8 @@ fn combined_json_input<'a>(
 struct CombinedGateFlags {
     /// `--fail-on-stale-baseline`.
     fail_on_stale_baseline: bool,
-    /// `--fail-on-issues` or `--ci`.
-    fail_on_issues: bool,
+    /// `--fail-on-findings` or `--ci`.
+    fail_on_findings: bool,
 }
 
 fn print_combined_json(
@@ -1164,7 +1165,7 @@ fn combined_gate_outcomes(
                 .then_some(result.coverage_gaps_has_error_findings)
         }),
         parse_error: combined_parse_error_outcome(check_result, health_result),
-        fail_on_issues: flags.fail_on_issues,
+        fail_on_findings: flags.fail_on_findings,
     })
 }
 
@@ -1176,11 +1177,11 @@ fn combined_error_findings(
     duplication_result: Option<&DuplicationResult>,
 ) -> Option<usize> {
     let check = check_result.map(|result| {
-        crate::check::rules::count_error_severity_issues(
+        crate::check::rules::count_error_severity_findings(
             &result.results,
             &crate::check::effective_check_rules(result),
             Some(&result.config),
-            result.flags.contains(CheckResultFlags::FAIL_ON_ISSUES),
+            result.flags.contains(CheckResultFlags::FAIL_ON_FINDINGS),
         )
     });
     let stale_markers = duplication_result
@@ -1344,25 +1345,25 @@ fn build_combined_codeclimate(
     duplication: Option<&DuplicationResult>,
     health: Option<&HealthResult>,
 ) -> serde_json::Value {
-    let mut all_issues = build_combined_codeclimate_issues(check, duplication, health);
-    // Rebase at the wire boundary only: the same issues feed the sticky summary,
+    let mut all_findings = build_combined_codeclimate_findings(check, duplication, health);
+    // Rebase at the wire boundary only: the same findings feed the sticky summary,
     // whose diff filter matches on analysis-root-relative paths.
-    crate::report::codeclimate::rebase_codeclimate_paths(&mut all_issues);
-    codeclimate_issues_to_value(&all_issues)
+    crate::report::codeclimate::rebase_codeclimate_paths(&mut all_findings);
+    codeclimate_findings_to_value(&all_findings)
 }
 
 /// Analysis-root-relative CodeClimate issues for every enabled analysis.
 ///
 /// Deliberately un-rebased: the sticky summary filters these against the diff,
 /// and the presentation prefix belongs at the wire boundary.
-fn build_combined_codeclimate_issues(
+fn build_combined_codeclimate_findings(
     check: Option<&CheckResult>,
     duplication: Option<&DuplicationResult>,
     health: Option<&HealthResult>,
-) -> Vec<CodeClimateIssue> {
-    let mut all_issues: Vec<CodeClimateIssue> = Vec::new();
+) -> Vec<CodeClimateFinding> {
+    let mut all_findings: Vec<CodeClimateFinding> = Vec::new();
     if let Some(result) = check {
-        all_issues.extend(fallow_output::build_dead_code_codeclimate(
+        all_findings.extend(fallow_output::build_dead_code_codeclimate(
             &result.results,
             &result.config.root,
             &result.config.rules,
@@ -1370,7 +1371,7 @@ fn build_combined_codeclimate_issues(
     }
 
     if let Some(result) = duplication {
-        all_issues.extend(
+        all_findings.extend(
             fallow_output::duplication_output::build_duplication_codeclimate::<EngineCloneMetadata>(
                 &result.report,
                 &result.config.root,
@@ -1379,13 +1380,13 @@ fn build_combined_codeclimate_issues(
     }
 
     if let Some(result) = health {
-        all_issues.extend(fallow_output::build_health_codeclimate(
+        all_findings.extend(fallow_output::build_health_codeclimate(
             &result.report,
             &result.config.root,
         ));
     }
 
-    all_issues
+    all_findings
 }
 
 #[cfg(test)]
@@ -1412,7 +1413,7 @@ mod tests {
     }
 
     #[test]
-    fn empty_combined_codeclimate_output_is_an_empty_issue_list() {
+    fn empty_combined_codeclimate_output_is_an_empty_finding_list() {
         assert_eq!(
             build_combined_codeclimate(None, None, None),
             serde_json::json!([])
@@ -1523,7 +1524,7 @@ mod tests {
             Some(&health),
             super::CombinedGateFlags {
                 fail_on_stale_baseline: false,
-                fail_on_issues: false,
+                fail_on_findings: false,
             },
         );
         let entry = gates
@@ -1560,23 +1561,23 @@ mod tests {
         use super::check_failure_label;
         assert_eq!(
             check_failure_label("dead-code", 1, None),
-            "dead-code (1 issue)"
+            "dead-code (1 finding)"
         );
         assert_eq!(
             check_failure_label("architecture", 3, None),
-            "architecture (3 issues)"
+            "architecture (3 findings)"
         );
         assert_eq!(
             check_failure_label("dead-code", 2, Some(1)),
-            "dead-code (2 issues, +1 since baseline)"
+            "dead-code (2 findings, +1 since baseline)"
         );
         assert_eq!(
             check_failure_label("dead-code", 1, Some(0)),
-            "dead-code (1 issue, \u{00b1}0 since baseline)"
+            "dead-code (1 finding, \u{00b1}0 since baseline)"
         );
         assert_eq!(
             check_failure_label("dead-code", 4, Some(-2)),
-            "dead-code (4 issues, -2 since baseline)"
+            "dead-code (4 findings, -2 since baseline)"
         );
     }
 

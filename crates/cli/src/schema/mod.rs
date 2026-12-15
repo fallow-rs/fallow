@@ -2,12 +2,12 @@ mod cli_reference;
 pub mod deprecations;
 mod environment;
 mod exit_code_table;
+mod finding_labels;
+mod finding_selection;
 #[cfg(test)]
 mod global_flags_tests;
-mod issue_labels;
 #[cfg(test)]
-mod issue_registry_tests;
-mod issue_selection;
+mod rule_registry_tests;
 
 use std::process::ExitCode;
 
@@ -15,8 +15,8 @@ use std::process::ExitCode;
 use clap::CommandFactory;
 use clap::ValueEnum;
 use environment::ENVIRONMENT_VARIABLES;
-use fallow_output::issue_output_contract_by_code;
-use fallow_types::issue_meta::{issue_is_fixable, issue_meta_by_code};
+use fallow_output::finding_output_contract_by_code;
+use fallow_types::finding_meta::{finding_is_fixable, finding_meta_by_code};
 use fallow_types::mcp_manifest::{MCP_RESOURCES, MCP_TOOLS, RUNTIME_COVERAGE_LICENSE_NOTE};
 use fallow_types::rules::RULES;
 use fallow_types::suppress::Rule;
@@ -109,17 +109,17 @@ pub fn build_cli_schema(cmd: &clap::Command) -> serde_json::Value {
     serde_json::json!({
         "name": cmd.get_name(),
         "version": env!("CARGO_PKG_VERSION"),
-        "manifest_version": "1",
+        "manifest_version": "2",
         "description": cmd.get_about().map(std::string::ToString::to_string),
         "global_flags": global_flags,
         "commands": commands,
         "default_command": null,
         "default_behavior": "Runs dead code, architecture, duplication and health. Use --only-analyses or --skip-analyses to select.",
-        "issue_types": issue_types_schema(),
+        "rules": rules_schema(),
         "suppression_comments": {
-            "next_line": "// fallow-ignore-next-line [issue-type]",
-            "file": "// fallow-ignore-file [issue-type]",
-            "note": "Omit [issue-type] to suppress all issue types. Unknown tokens are silently ignored."
+            "next_line": "// fallow-ignore-next-line [rule]",
+            "file": "// fallow-ignore-file [rule]",
+            "note": "Omit [rule] to suppress all rules. Unknown tokens are silently ignored."
         },
         "output_formats": output_formats_schema(),
         "exit_codes": exit_codes_schema(),
@@ -189,8 +189,8 @@ fn task_matrix_schema() -> serde_json::Value {
 }
 
 fallow_types::flag_set! {
-    /// Flags for [`IssueTypeMeta`].
-    struct IssueTypeMetaFlags {
+    /// Flags for [`RuleMeta`].
+    struct RuleMetaFlags {
         LSP,
         COUNTS_IN_TOTAL,
         FIXABLE,
@@ -198,19 +198,19 @@ fallow_types::flag_set! {
     }
 }
 
-/// Per-issue-type metadata that cannot be derived from the explain rule
+/// Per-rule metadata that cannot be derived from the explain rule
 /// registry: CLI filter flag, suppression-comment shape, and caveats.
-/// Fixability comes from the shared `FIXABLE_ISSUE_CODES` list. A rule without
+/// Fixability comes from the shared `FIXABLE_FINDING_CODES` list. A rule without
 /// an arm in the per-command meta functions below gets safe defaults (no
 /// filter flag, not suppressible); add an arm when a new rule has any of those
 /// capabilities.
 #[derive(Default)]
-struct IssueTypeMeta {
+struct RuleMeta {
     label: Option<&'static str>,
     config_key: Option<&'static str>,
     registry_index: Option<usize>,
     aliases: &'static [&'static str],
-    flags: IssueTypeMetaFlags,
+    flags: RuleMetaFlags,
     filter_flag: Option<&'static str>,
     result_key: Option<&'static str>,
     summary_label: Option<&'static str>,
@@ -224,28 +224,27 @@ struct IssueTypeMeta {
     note: Option<&'static str>,
 }
 
-impl IssueTypeMeta {
+impl RuleMeta {
     fn from_shared(bare_id: &str) -> Self {
         let mut meta = Self {
-            flags: IssueTypeMetaFlags::empty()
-                .with_value(IssueTypeMetaFlags::FIXABLE, issue_is_fixable(bare_id)),
+            flags: RuleMetaFlags::empty()
+                .with_value(RuleMetaFlags::FIXABLE, finding_is_fixable(bare_id)),
             ..Self::default()
         };
-        if let Some(shared) = issue_meta_by_code(bare_id) {
+        if let Some(shared) = finding_meta_by_code(bare_id) {
             meta.label = Some(shared.label);
             meta.config_key = shared.config_key;
             meta.registry_index = Some(shared.rule as usize);
             meta.aliases = shared.aliases;
-            meta.flags = meta.flags.with_value(
-                IssueTypeMetaFlags::LSP,
-                shared.hosts.lsp.binding().is_some(),
-            );
+            meta.flags = meta
+                .flags
+                .with_value(RuleMetaFlags::LSP, shared.hosts.lsp.binding().is_some());
             meta.filter_flag = shared.filter_flag();
             if let Some(token) = shared.suppress_token() {
                 meta.suppress = Some((token, shared.suppress_file_level()));
             }
         }
-        if let Some(contract) = issue_output_contract_by_code(bare_id) {
+        if let Some(contract) = finding_output_contract_by_code(bare_id) {
             meta.result_key = Some(contract.result_key);
             meta.summary_label = Some(contract.summary_label);
             meta.summary_docs_anchor = Some(contract.summary_docs_anchor);
@@ -253,10 +252,9 @@ impl IssueTypeMeta {
             if !contract.codeclimate_check_names.is_empty() {
                 meta.codeclimate_check_names = Some(contract.codeclimate_check_names);
             }
-            meta.flags = meta.flags.with_value(
-                IssueTypeMetaFlags::COUNTS_IN_TOTAL,
-                contract.counts_in_total,
-            );
+            meta.flags = meta
+                .flags
+                .with_value(RuleMetaFlags::COUNTS_IN_TOTAL, contract.counts_in_total);
         }
         meta
     }
@@ -286,32 +284,32 @@ fn security_categories_schema() -> serde_json::Value {
     })
 }
 
-fn issue_types_schema() -> serde_json::Value {
+fn rules_schema() -> serde_json::Value {
     // A flat map of config_key -> default severity string, serialized ONCE from
     // RulesConfig::default() through the shared fallow-output accessor. It covers
     // every rule with a config key, including rules that share a suppression.
     let default_severities = fallow_output::explain::default_rule_severities();
     let mut rows = Vec::new();
     for rule in CHECK_RULES {
-        rows.push(issue_type_row(rule, "dead-code", &default_severities));
+        rows.push(rule_row(rule, "dead-code", &default_severities));
     }
     for rule in HEALTH_RULES {
-        rows.push(issue_type_row(rule, "health", &default_severities));
+        rows.push(rule_row(rule, "health", &default_severities));
     }
     for rule in DUPLICATION_RULES {
-        rows.push(issue_type_row(rule, "duplication", &default_severities));
+        rows.push(rule_row(rule, "duplication", &default_severities));
     }
     for rule in FLAGS_RULES {
-        rows.push(issue_type_row(rule, "flags", &default_severities));
+        rows.push(rule_row(rule, "flags", &default_severities));
     }
     for rule in SECURITY_RULES {
-        rows.push(issue_type_row(rule, "security", &default_severities));
+        rows.push(rule_row(rule, "security", &default_severities));
     }
     for rule in AUDIT_RULES {
-        rows.push(issue_type_row(rule, "audit", &default_severities));
+        rows.push(rule_row(rule, "audit", &default_severities));
     }
     for rule in MUTATION_RULES {
-        rows.push(issue_type_row(rule, "mutation", &default_severities));
+        rows.push(rule_row(rule, "mutation", &default_severities));
     }
     serde_json::Value::Array(rows)
 }
@@ -337,18 +335,18 @@ fn frameworks_for_kind(kind: Rule) -> &'static [&'static str] {
     }
 }
 
-fn issue_type_row(
+fn rule_row(
     rule: &RuleDef,
     command: &str,
     default_severities: &serde_json::Value,
 ) -> serde_json::Value {
     let bare_id = rule.id.split_once('/').map_or(rule.id, |(_, bare)| bare);
-    let meta = issue_type_meta(bare_id, command);
+    let meta = rule_meta(bare_id, command);
     let shared = meta.registry_index.and_then(|i| RULES.get(i));
     let kind = shared.map(|m| m.rule);
-    let selection = issue_selection::issue_type_selection(command, meta.filter_flag, shared);
+    let selection = finding_selection::rule_selection(command, meta.filter_flag, shared);
     // Default severity comes from the rule that GATES this finding (see
-    // `fallow_output::explain::rule_severity_key`, shared with the MCP issue-type resource).
+    // `fallow_output::explain::rule_severity_key`, shared with the MCP rule resource).
     // This lets opt-in command families (security, coverage) expose
     // default_severity/opt_in like any other rule instead of reading as null.
     // Stays null only for findings with no `rules.*` gate at all (complexity,
@@ -373,7 +371,7 @@ fn issue_type_row(
         "config_key": fallow_output::explain::rule_config_key(rule),
         "registry_index": meta.registry_index,
         "aliases": meta.aliases,
-        "lsp": meta.flags.contains(IssueTypeMetaFlags::LSP),
+        "lsp": meta.flags.contains(RuleMetaFlags::LSP),
         "filter_flag": selection.filter_flag,
         "only_rules": selection.only_rules,
         "result_key": meta.result_key,
@@ -381,8 +379,8 @@ fn issue_type_row(
         "summary_docs_anchor": meta.summary_docs_anchor,
         "sarif_rule_ids": meta.sarif_rule_ids,
         "codeclimate_check_names": meta.codeclimate_check_names,
-        "counts_in_total": meta.flags.contains(IssueTypeMetaFlags::COUNTS_IN_TOTAL),
-        "fixable": meta.flags.contains(IssueTypeMetaFlags::FIXABLE),
+        "counts_in_total": meta.flags.contains(RuleMetaFlags::COUNTS_IN_TOTAL),
+        "fixable": meta.flags.contains(RuleMetaFlags::FIXABLE),
         "suppressible": meta.suppress.is_some(),
         "suppress_comment": suppress_comment,
         // Zero-config default severity for this rule (error/warn/off). Null only
@@ -396,8 +394,8 @@ fn issue_type_row(
         // "commonly relevant to X"; see frameworks_for_kind.
         "frameworks": frameworks,
         "note": meta.note,
-        "license": if meta.flags.contains(IssueTypeMetaFlags::FREEMIUM) { "freemium" } else { "free" },
-        "license_note": meta.flags.contains(IssueTypeMetaFlags::FREEMIUM).then_some(RUNTIME_COVERAGE_LICENSE_NOTE),
+        "license": if meta.flags.contains(RuleMetaFlags::FREEMIUM) { "freemium" } else { "free" },
+        "license_note": meta.flags.contains(RuleMetaFlags::FREEMIUM).then_some(RUNTIME_COVERAGE_LICENSE_NOTE),
         "docs_url": rule_docs_url(rule),
     })
 }
@@ -412,7 +410,7 @@ fn suppress_comment_marker(bare_id: &str) -> &'static str {
     }
 }
 
-/// The paste-ready suppression comment of an issue type.
+/// The paste-ready suppression comment of a rule.
 fn suppress_comment(bare_id: &str, token: &str, file_level: bool) -> String {
     let marker = suppress_comment_marker(bare_id);
     let directive = if file_level {
@@ -423,24 +421,24 @@ fn suppress_comment(bare_id: &str, token: &str, file_level: bool) -> String {
     format!("{marker} {directive} {token}")
 }
 
-fn issue_type_meta(bare_id: &str, command: &str) -> IssueTypeMeta {
-    let mut meta = IssueTypeMeta::from_shared(bare_id);
+fn rule_meta(bare_id: &str, command: &str) -> RuleMeta {
+    let mut meta = RuleMeta::from_shared(bare_id);
     match command {
-        "dead-code" => apply_dead_code_issue_meta(bare_id, &mut meta),
-        "health" => apply_health_issue_meta(bare_id, &mut meta),
-        "security" => apply_security_issue_meta(bare_id, &mut meta),
-        _ => apply_standalone_issue_meta(bare_id, &mut meta),
+        "dead-code" => apply_dead_code_finding_meta(bare_id, &mut meta),
+        "health" => apply_health_finding_meta(bare_id, &mut meta),
+        "security" => apply_security_finding_meta(bare_id, &mut meta),
+        _ => apply_standalone_finding_meta(bare_id, &mut meta),
     }
     meta
 }
 
-fn apply_dead_code_issue_meta(bare_id: &str, m: &mut IssueTypeMeta) {
-    apply_source_issue_meta(bare_id, m);
-    apply_dependency_issue_meta(bare_id, m);
-    apply_architecture_issue_meta(bare_id, m);
+fn apply_dead_code_finding_meta(bare_id: &str, m: &mut RuleMeta) {
+    apply_source_finding_meta(bare_id, m);
+    apply_dependency_finding_meta(bare_id, m);
+    apply_architecture_finding_meta(bare_id, m);
 }
 
-fn apply_source_issue_meta(bare_id: &str, m: &mut IssueTypeMeta) -> bool {
+fn apply_source_finding_meta(bare_id: &str, m: &mut RuleMeta) -> bool {
     match bare_id {
         "constant-parameter" => {
             m.note = Some(
@@ -497,7 +495,7 @@ fn apply_source_issue_meta(bare_id: &str, m: &mut IssueTypeMeta) -> bool {
         | "unused-load-data-key" => {}
         "prop-drilling" => {
             m.note = Some(
-                "Opt-in: error gates CI; warn remains advisory even with --fail-on-issues. Defaults to off. Source-hop overrides decide severity.",
+                "Opt-in: error gates CI; warn remains advisory even with --fail-on-findings. Defaults to off. Source-hop overrides decide severity.",
             );
         }
         "thin-wrapper" => {
@@ -522,7 +520,7 @@ fn apply_source_issue_meta(bare_id: &str, m: &mut IssueTypeMeta) -> bool {
     true
 }
 
-fn apply_dependency_issue_meta(bare_id: &str, m: &mut IssueTypeMeta) -> bool {
+fn apply_dependency_finding_meta(bare_id: &str, m: &mut RuleMeta) -> bool {
     match bare_id {
         "unused-dependency" | "unused-dev-dependency" | "unused-optional-dependency" => {
             m.note = Some(
@@ -547,7 +545,7 @@ fn apply_dependency_issue_meta(bare_id: &str, m: &mut IssueTypeMeta) -> bool {
     true
 }
 
-fn apply_architecture_issue_meta(bare_id: &str, m: &mut IssueTypeMeta) -> bool {
+fn apply_architecture_finding_meta(bare_id: &str, m: &mut RuleMeta) -> bool {
     match bare_id {
         "package-cycle" => {
             m.note = Some("Requires a workspace with two or more packages.");
@@ -577,7 +575,7 @@ fn apply_architecture_issue_meta(bare_id: &str, m: &mut IssueTypeMeta) -> bool {
     true
 }
 
-fn apply_health_issue_meta(bare_id: &str, m: &mut IssueTypeMeta) {
+fn apply_health_finding_meta(bare_id: &str, m: &mut RuleMeta) {
     match bare_id {
         "high-cyclomatic-complexity"
         | "high-cognitive-complexity"
@@ -602,7 +600,7 @@ fn apply_health_issue_meta(bare_id: &str, m: &mut IssueTypeMeta) {
         | "runtime-low-traffic"
         | "runtime-coverage-unavailable"
         | "runtime-coverage" => {
-            m.flags = m.flags.with(IssueTypeMetaFlags::FREEMIUM);
+            m.flags = m.flags.with(RuleMetaFlags::FREEMIUM);
             m.note =
                 Some("Requires --runtime-coverage input (V8 directory, V8 JSON, or Istanbul map)");
         }
@@ -610,14 +608,14 @@ fn apply_health_issue_meta(bare_id: &str, m: &mut IssueTypeMeta) {
         | "coverage-intelligence-delete"
         | "coverage-intelligence-review"
         | "coverage-intelligence-refactor" => {
-            m.flags = m.flags.with(IssueTypeMetaFlags::FREEMIUM);
+            m.flags = m.flags.with(RuleMetaFlags::FREEMIUM);
             m.note = Some("Produced by fallow coverage analyze");
         }
         _ => {}
     }
 }
 
-fn apply_standalone_issue_meta(bare_id: &str, m: &mut IssueTypeMeta) {
+fn apply_standalone_finding_meta(bare_id: &str, m: &mut RuleMeta) {
     match bare_id {
         "code-duplication" => {
             m.suppress = Some(("code-duplication", false));
@@ -631,7 +629,7 @@ fn apply_standalone_issue_meta(bare_id: &str, m: &mut IssueTypeMeta) {
     }
 }
 
-fn apply_security_issue_meta(bare_id: &str, m: &mut IssueTypeMeta) {
+fn apply_security_finding_meta(bare_id: &str, m: &mut RuleMeta) {
     match bare_id {
         "client-server-leak" => {
             m.suppress = Some(("security-client-server-leak", true));
@@ -750,8 +748,8 @@ fn build_arg_schema(arg: &clap::Arg) -> serde_json::Value {
 
 #[cfg(test)]
 mod tests {
-    use fallow_types::results::TOTAL_ISSUE_RESULT_KEYS;
-    use fallow_types::suppress::{KNOWN_ISSUE_KIND_NAMES, Rule};
+    use fallow_types::results::TOTAL_FINDING_RESULT_KEYS;
+    use fallow_types::suppress::{KNOWN_FINDING_KIND_NAMES, Rule};
     use rustc_hash::FxHashSet;
 
     use super::*;
@@ -918,7 +916,7 @@ mod tests {
         let schema = schema();
         assert_eq!(schema["name"], "fallow");
         assert!(schema["version"].is_string());
-        assert_eq!(schema["manifest_version"], "1");
+        assert_eq!(schema["manifest_version"], "2");
     }
 
     #[test]
@@ -946,23 +944,23 @@ mod tests {
     }
 
     #[test]
-    fn schema_has_issue_types() {
+    fn schema_has_rules() {
         let schema = schema();
-        let issue_types = schema["issue_types"].as_array().unwrap();
-        assert!(!issue_types.is_empty());
-        for issue_type in issue_types {
-            assert!(issue_type["id"].is_string());
-            assert!(issue_type["description"].is_string());
+        let rules = schema["rules"].as_array().unwrap();
+        assert!(!rules.is_empty());
+        for rule in rules {
+            assert!(rule["id"].is_string());
+            assert!(rule["description"].is_string());
         }
     }
 
-    /// The docs site builds one rule page for each `issue_types` row, at
+    /// The docs site builds one rule page for each `rules` row, at
     /// `rules/<id>/`. Each docs link of a row must name that page, so each
     /// link resolves to a rule id of this contract.
     #[test]
-    fn issue_type_docs_urls_name_a_rule_page_of_the_contract() {
+    fn rule_docs_urls_name_a_rule_page_of_the_contract() {
         let schema = schema();
-        let rows = schema["issue_types"].as_array().unwrap();
+        let rows = schema["rules"].as_array().unwrap();
         let ids: FxHashSet<&str> = rows.iter().map(|r| r["id"].as_str().unwrap()).collect();
         for row in rows {
             let id = row["id"].as_str().unwrap();
@@ -985,12 +983,12 @@ mod tests {
     }
 
     /// Row-source completeness: every rule in every explain slice gets
-    /// exactly one issue_types row, so the manifest cannot drift behind
+    /// exactly one rules row, so the manifest cannot drift behind
     /// the rule registry again.
     #[test]
-    fn issue_types_cover_every_explain_rule() {
+    fn rules_cover_every_explain_rule() {
         let schema = schema();
-        let rows = schema["issue_types"].as_array().unwrap();
+        let rows = schema["rules"].as_array().unwrap();
         let expected = CHECK_RULES.len()
             + HEALTH_RULES.len()
             + DUPLICATION_RULES.len()
@@ -998,17 +996,13 @@ mod tests {
             + SECURITY_RULES.len()
             + AUDIT_RULES.len()
             + MUTATION_RULES.len();
-        assert_eq!(rows.len(), expected, "one issue_types row per explain rule");
+        assert_eq!(rows.len(), expected, "one rules row per explain rule");
 
         let row_rule_ids: FxHashSet<&str> = rows
             .iter()
             .map(|r| r["rule_id"].as_str().unwrap())
             .collect();
-        assert_eq!(
-            row_rule_ids.len(),
-            rows.len(),
-            "duplicate rule_id in issue_types"
-        );
+        assert_eq!(row_rule_ids.len(), rows.len(), "duplicate rule_id in rules");
         for rule in CHECK_RULES
             .iter()
             .chain(HEALTH_RULES)
@@ -1020,7 +1014,7 @@ mod tests {
         {
             assert!(
                 row_rule_ids.contains(rule.id),
-                "explain rule {} has no issue_types row",
+                "explain rule {} has no rules row",
                 rule.id
             );
         }
@@ -1031,7 +1025,7 @@ mod tests {
     #[test]
     fn finding_kinds_have_rows_and_inventory_stays_suppression_only() {
         let schema = schema();
-        let rows = schema["issue_types"].as_array().unwrap();
+        let rows = schema["rules"].as_array().unwrap();
 
         let mut covered: FxHashSet<Rule> = FxHashSet::default();
         for row in rows {
@@ -1051,14 +1045,14 @@ mod tests {
             !covered.contains(&Rule::SharedState),
             "shared-state inventory must not appear in finding rows"
         );
-        for name in KNOWN_ISSUE_KIND_NAMES.iter() {
+        for name in KNOWN_FINDING_KIND_NAMES.iter() {
             let kind = Rule::parse(name).unwrap();
             if kind == Rule::SharedState {
                 continue;
             }
             assert!(
                 covered.contains(&kind),
-                "Rule for token '{name}' has no issue_types row (neither id nor suppress token)"
+                "Rule for token '{name}' has no rules row (neither id nor suppress token)"
             );
         }
     }
@@ -1067,9 +1061,9 @@ mod tests {
     /// token `Rule::parse` accepts, otherwise agents copy a silent
     /// no-op suppression.
     #[test]
-    fn suppress_comments_round_trip_through_issue_kind_parse() {
+    fn suppress_comments_round_trip_through_finding_kind_parse() {
         let schema = schema();
-        for row in schema["issue_types"].as_array().unwrap() {
+        for row in schema["rules"].as_array().unwrap() {
             let suppressible = row["suppressible"].as_bool().unwrap();
             let comment = &row["suppress_comment"];
             assert_eq!(
@@ -1103,15 +1097,15 @@ mod tests {
     }
 
     #[test]
-    fn dead_code_schema_issue_contracts_follow_issue_kind_meta() {
+    fn dead_code_schema_finding_contracts_follow_finding_kind_meta() {
         let schema = schema();
-        for row in schema["issue_types"].as_array().unwrap() {
+        for row in schema["rules"].as_array().unwrap() {
             if !in_dead_code_envelope(row) {
                 continue;
             }
 
             let id = row["id"].as_str().unwrap();
-            let shared = issue_meta_by_code(id)
+            let shared = finding_meta_by_code(id)
                 .unwrap_or_else(|| panic!("dead-code row {id} has no RuleDescriptor"));
 
             assert_eq!(
@@ -1143,11 +1137,11 @@ mod tests {
     }
 
     #[test]
-    fn issue_type_registry_fields_follow_issue_kind_meta() {
+    fn rule_registry_fields_follow_finding_kind_meta() {
         let schema = schema();
-        for row in schema["issue_types"].as_array().unwrap() {
+        for row in schema["rules"].as_array().unwrap() {
             let id = row["id"].as_str().unwrap();
-            let Some(shared) = issue_meta_by_code(id) else {
+            let Some(shared) = finding_meta_by_code(id) else {
                 assert!(
                     row["label"].is_null(),
                     "unregistered row {id} must not invent a label"
@@ -1170,7 +1164,7 @@ mod tests {
                 assert_eq!(
                     row["lsp"].as_bool(),
                     Some(false),
-                    "unregistered row {id} must not be exposed as an LSP issue type"
+                    "unregistered row {id} must not be exposed as an LSP rule"
                 );
                 continue;
             };
@@ -1215,10 +1209,10 @@ mod tests {
     /// `coverage-gaps`). Null only for findings with no `rules.*` gate at all
     /// (complexity, duplication metrics).
     #[test]
-    fn issue_type_default_severity_and_opt_in_track_the_gating_rule() {
+    fn rule_default_severity_and_opt_in_track_the_gating_rule() {
         let defaults = serde_json::to_value(fallow_config::RulesConfig::default()).unwrap();
         let schema = schema();
-        for row in schema["issue_types"].as_array().unwrap() {
+        for row in schema["rules"].as_array().unwrap() {
             let id = row["id"].as_str().unwrap();
             // The gating rule: own config_key, else the suppression token's rule.
             let suppress_rule = row["suppress_comment"]
@@ -1264,7 +1258,7 @@ mod tests {
     fn opt_in_command_findings_expose_opt_in() {
         let schema = schema();
         let opt_in = |id: &str| {
-            schema["issue_types"]
+            schema["rules"]
                 .as_array()
                 .unwrap()
                 .iter()
@@ -1286,7 +1280,7 @@ mod tests {
     #[test]
     fn opt_in_rows_are_the_off_default_rules() {
         let schema = schema();
-        let mut opt_in_ids: Vec<&str> = schema["issue_types"]
+        let mut opt_in_ids: Vec<&str> = schema["rules"]
             .as_array()
             .unwrap()
             .iter()
@@ -1315,7 +1309,7 @@ mod tests {
     #[test]
     fn only_self_gating_rules_carry_frameworks() {
         let schema = schema();
-        for row in schema["issue_types"].as_array().unwrap() {
+        for row in schema["rules"].as_array().unwrap() {
             let id = row["id"].as_str().unwrap();
             let frameworks: Vec<&str> = row["frameworks"]
                 .as_array()
@@ -1363,9 +1357,9 @@ mod tests {
     /// Nullable fields are ALWAYS present (null when not applicable), so
     /// consumers never face absent-vs-null ambiguity.
     #[test]
-    fn issue_type_nullable_fields_are_always_present() {
+    fn rule_nullable_fields_are_always_present() {
         let schema = schema();
-        for row in schema["issue_types"].as_array().unwrap() {
+        for row in schema["rules"].as_array().unwrap() {
             let obj = row.as_object().unwrap();
             for key in [
                 "filter_flag",
@@ -1404,11 +1398,11 @@ mod tests {
     }
 
     #[test]
-    fn dead_code_result_keys_match_total_issue_contract() {
+    fn dead_code_result_keys_match_total_finding_contract() {
         let schema = schema();
-        let rows = schema["issue_types"].as_array().unwrap();
+        let rows = schema["rules"].as_array().unwrap();
 
-        let expected: FxHashSet<&str> = TOTAL_ISSUE_RESULT_KEYS.iter().copied().collect();
+        let expected: FxHashSet<&str> = TOTAL_FINDING_RESULT_KEYS.iter().copied().collect();
         assert!(expected.contains("duplicate_prop_shapes"));
         assert!(expected.contains("thin_wrappers"));
         let mut counted = FxHashSet::default();
@@ -1444,7 +1438,7 @@ mod tests {
                 assert_eq!(
                     row["counts_in_total"].as_bool(),
                     Some(false),
-                    "non dead-code row {} must not count in total_issues",
+                    "non dead-code row {} must not count in total_findings",
                     row["id"]
                 );
                 continue;
@@ -1491,7 +1485,7 @@ mod tests {
             } else {
                 assert!(
                     !counts,
-                    "dead-code row {} counts in total_issues but has no result_key",
+                    "dead-code row {} counts in total_findings but has no result_key",
                     row["id"]
                 );
             }
@@ -1504,7 +1498,7 @@ mod tests {
     #[test]
     fn dead_code_codeclimate_contract_is_explicit() {
         let schema = schema();
-        let rows = schema["issue_types"].as_array().unwrap();
+        let rows = schema["rules"].as_array().unwrap();
 
         let missing: FxHashSet<&str> = rows
             .iter()
@@ -1555,7 +1549,7 @@ mod tests {
     #[test]
     fn dependency_selectors_cover_distinct_kinds() {
         let schema = schema();
-        let rows = schema["issue_types"].as_array().unwrap();
+        let rows = schema["rules"].as_array().unwrap();
         let kinds = |flag: &str| {
             let mut ids = rows
                 .iter()
@@ -1745,7 +1739,7 @@ mod tests {
         }
         let template = resources
             .iter()
-            .find(|r| r["uri"] == "fallow://explain/{issue_type}")
+            .find(|r| r["uri"] == "fallow://explain/{rule}")
             .expect("explain template in mcp_resources");
         assert_eq!(template["template"], true);
     }

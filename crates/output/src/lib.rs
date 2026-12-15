@@ -53,6 +53,7 @@ mod entry_weight;
 pub mod exit_code;
 pub mod explain;
 mod feature_flags;
+mod finding_contract;
 mod finding_id_query;
 mod fix;
 mod gate_outcomes;
@@ -81,7 +82,6 @@ mod health_vital_signs;
 pub mod host;
 mod impact;
 mod inspect_envelopes;
-mod issue_contract;
 pub mod json_output;
 mod json_paths;
 mod json_paths_stream;
@@ -250,13 +250,14 @@ pub use check::{
     serialize_check_grouped_json_output, serialize_check_json_output,
 };
 pub use ci_output::{
-    CiIssue, CiLocation, CiProvider, GroupedReviewIssues, MARKER_PREFIX_V3, MARKER_SUFFIX_V3,
+    CiFinding, CiLocation, CiProvider, GroupedReviewFindings, MARKER_PREFIX_V3, MARKER_SUFFIX_V3,
     MAX_COMMENT_BODY_BYTES, PROJECT_LEVEL_RULE_IDS, PrCommentRenderInput, ReviewCommentRenderInput,
     ReviewEnvelopeRenderInput, ReviewEnvelopeRenderResult, ReviewEnvelopeTruncation,
-    ReviewGitlabDiffRefs, apply_path_prefix, command_title, github_check_conclusion,
-    group_review_issues_by_path_line, is_file_scoped_rule, is_project_level_rule,
-    issues_from_codeclimate, issues_from_codeclimate_issues, pr_verdict_title, render_pr_comment,
-    render_pr_comment_with_verdict, render_review_comment_for_group, render_review_envelope,
+    ReviewGitlabDiffRefs, apply_path_prefix, command_title, findings_from_codeclimate,
+    findings_from_codeclimate_findings, github_check_conclusion,
+    group_review_findings_by_path_line, is_file_scoped_rule, is_project_level_rule,
+    pr_verdict_title, render_pr_comment, render_pr_comment_with_verdict,
+    render_review_comment_for_group, render_review_envelope,
     render_review_envelope_with_conclusion, render_scoped_review_envelope,
     render_scoped_review_envelope_with_conclusion, summary_label,
 };
@@ -265,10 +266,10 @@ pub use clone_sarif_grade::{
     CloneGroupSarifGrade, audit_clone_sarif_grades, audit_gate_is_new_only,
 };
 pub use codeclimate::{
-    CodeClimateAnnotationField, CodeClimateIssue, CodeClimateIssueInput, CodeClimateIssueKind,
-    CodeClimateLines, CodeClimateLocation, CodeClimateOutput, CodeClimateSeverity,
-    annotate_codeclimate_issues, build_codeclimate_issue, codeclimate_fingerprint_hash,
-    codeclimate_issues_to_value,
+    CodeClimateAnnotationField, CodeClimateFinding, CodeClimateFindingInput,
+    CodeClimateFindingKind, CodeClimateLines, CodeClimateLocation, CodeClimateOutput,
+    CodeClimateSeverity, annotate_codeclimate_findings, build_codeclimate_finding,
+    codeclimate_findings_to_value, codeclimate_fingerprint_hash,
 };
 pub use coverage_envelopes::{
     CoverageAnalyzeOutput, CoverageAnalyzeSchemaVersion, CoverageSetupCi, CoverageSetupCiProvider,
@@ -315,6 +316,12 @@ pub use feature_flags::{
     FeatureFlagsKindMeta, FeatureFlagsMeta, FeatureFlagsMetaDetails, FeatureFlagsOutput,
     FeatureFlagsOutputInput, build_feature_flags_output, feature_flags_meta, reported_sdk_name,
     serialize_feature_flags_json_output,
+};
+pub use finding_contract::{
+    ACTIONS_AUTO_FIXABLE_FIELD_DEFINITION, ACTIONS_FIELD_DEFINITION, ARCHITECTURE_DOCS,
+    ARCHITECTURE_RESULT_KEYS, CHECK_DOCS, CODECLIMATE_RESULT_CODES, FindingOutputContract,
+    architecture_meta, check_meta, finding_output_contract_by_code, finding_output_contracts,
+    retain_reported_rules, rule_docs_url,
 };
 pub use finding_id_query::{FindingIdQuery, FindingIdQueryReason};
 pub use fix::{
@@ -436,12 +443,6 @@ pub use inspect_envelopes::{
     InspectSectionStatus, InspectSymbolIdentity, InspectTargetDescriptor,
     serialize_explain_json_output, serialize_inspect_json_output,
 };
-pub use issue_contract::{
-    ACTIONS_AUTO_FIXABLE_FIELD_DEFINITION, ACTIONS_FIELD_DEFINITION, ARCHITECTURE_DOCS,
-    ARCHITECTURE_RESULT_KEYS, CHECK_DOCS, CODECLIMATE_RESULT_CODES, IssueOutputContract,
-    architecture_meta, check_meta, issue_output_contract_by_code, issue_output_contracts,
-    retain_reported_rules, rule_docs_url,
-};
 pub use json_output::{CheckJsonExtraOutputs, CheckJsonPayloadInput, serialize_check_json_payload};
 pub use json_paths::{normalize_uri, strip_root_prefix};
 pub use lean_pass::{LEAN_TABLE_CAP, apply_lean_profile};
@@ -480,7 +481,7 @@ pub use mutation::{
     MutationPlanOutput, MutationPlanRunner, MutationPlanSchemaVersion, MutationReachAudit,
     MutationReachSelectionMode, MutationReachSelectionOutput, MutationReachSelectionSource,
     MutationReachViolation, MutationRecheck, MutationRecheckMutant, MutationRecheckOutcome,
-    MutationReport, MutationResumeOutput, MutationRetryScopeOutput, MutationRunIssue,
+    MutationReport, MutationResumeOutput, MutationRetryScopeOutput, MutationRunFinding,
     MutationRunnerOutput, MutationRuntimeOutput, MutationSchemaVersion, MutationScopeKind,
     MutationScopeOutput, MutationSkippedFile, MutationStaleReason, MutationStatusCounts,
     MutationSummary, MutationTargetOnlyKill, MutationTask, MutationTasksOutput,

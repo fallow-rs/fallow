@@ -35,9 +35,9 @@ Complete codebase hygiene audit.
 fallow dead-code --format json --quiet
 ```
 
-### Step 2: Review issue counts
+### Step 2: Review finding counts
 
-Parse `total_issues` and individual arrays (`unused_files`, `unused_exports`, etc.) to understand the scope.
+Parse `total_findings` and individual arrays (`unused_files`, `unused_exports`, etc.) to understand the scope.
 
 ### Step 3: Find duplication
 
@@ -72,12 +72,12 @@ Report dead-code findings in files changed by a pull request.
 ### Step 1: Analyze changed files
 
 ```bash
-fallow dead-code --format json --quiet --changed-since main --fail-on-issues
+fallow dead-code --format json --quiet --changed-since main --fail-on-findings
 ```
 
-With `--fail-on-issues`, reported warn-severity and error-severity findings exit 1. Existing findings in changed files can also fail this check. Use `fallow audit --gate new-only` when the gate should fail only on introduced findings.
+With `--fail-on-findings`, reported warn-severity and error-severity findings exit 1. Existing findings in changed files can also fail this check. Use `fallow audit --gate new-only` when the gate should fail only on introduced findings.
 
-### Step 2: If issues found, show specifics
+### Step 2: If findings found, show specifics
 
 ```bash
 fallow dead-code --format json --quiet --changed-since main
@@ -93,7 +93,7 @@ Parse the JSON to list reported files and exports. This command does not disting
 
 ```yaml
 - name: Dead code check
-  run: npx fallow dead-code --fail-on-issues --quiet
+  run: npx fallow dead-code --fail-on-findings --quiet
 ```
 
 ### GitHub Actions: With SARIF Upload
@@ -101,7 +101,7 @@ Parse the JSON to list reported files and exports. This command does not disting
 ```yaml
 - name: Fallow analysis
   run: npx fallow dead-code --ci > fallow.sarif
-  continue-on-error: true  # --ci sets --fail-on-issues; continue to upload SARIF even if issues found
+  continue-on-error: true  # --ci sets --fail-on-findings; continue to upload SARIF even if findings found
 
 - name: Upload SARIF
   uses: github/codeql-action/upload-sarif@v3
@@ -115,13 +115,13 @@ Parse the JSON to list reported files and exports. This command does not disting
 - uses: fallow-rs/fallow@v3
   with:
     command: dead-code
-    fail-on-issues: true
+    fail-on-findings: true
     changed-since: main
 ```
 
 ### GitHub Actions: Security Delta Gate
 
-Fail a PR only when it introduces new security candidates (or makes existing ones newly reachable). Gated failures exit with code 8; the `issues` output counts only matching gate candidates. PR comment and review renderers skip security envelopes.
+Fail a PR only when it introduces new security candidates (or makes existing ones newly reachable). Gated failures exit with code 8; the `findings` output counts only matching gate candidates. PR comment and review renderers skip security envelopes.
 
 ```yaml
 - uses: fallow-rs/fallow@v3
@@ -150,12 +150,12 @@ Computes a health score (0-100 with letter grade) in combined mode and enables t
   with:
     command: audit
     gate: new-only        # default; fails only on findings introduced by this PR
-    fail-on-issues: true
+    fail-on-findings: true
 ```
 
 Runs `fallow audit` to combine dead-code + complexity + duplication scoped to changed files. The gate respects rule severity from `.fallowrc.json`, so `unused-exports: warn` projects do not fail when a PR touches a file with pre-existing warn-tier findings. Use `gate: all` to fail on every finding in changed files.
 
-The action exposes `outputs.verdict` (`pass`/`warn`/`fail`) and `outputs.gate` for downstream conditionals; `outputs.issues` holds the introduced count under `gate: new-only` and the total count under `gate: all`.
+The action exposes `outputs.verdict` (`pass`/`warn`/`fail`) and `outputs.gate` for downstream conditionals; `outputs.findings` holds the introduced count under `gate: new-only` and the total count under `gate: all`.
 
 ```yaml
 - uses: fallow-rs/fallow@v3
@@ -189,7 +189,7 @@ Annotations appear as inline warnings on the PR diff. They work with all command
 
 ```yaml
 - name: Check for new dead code
-  run: npx fallow dead-code --format json --quiet --changed-since ${{ github.event.pull_request.base.sha }} --fail-on-issues
+  run: npx fallow dead-code --format json --quiet --changed-since ${{ github.event.pull_request.base.sha }} --fail-on-findings
 ```
 
 ### GitHub Actions: Duplication Gate
@@ -220,7 +220,7 @@ fallow:
   extends: .fallow
   variables:
     FALLOW_COMMAND: "dead-code"
-    FALLOW_FAIL_ON_ISSUES: "true"
+    FALLOW_FAIL_ON_FINDINGS: "true"
 ```
 
 Generates Code Quality reports (inline MR annotations) automatically. In MR pipelines, `--changed-since` is automatically set to the target branch; no manual configuration needed.
@@ -246,7 +246,7 @@ fallow:
     FALLOW_PR_COMMENT_LAYOUT: "gate-only"
 ```
 
-Posts a summary comment on the MR with issue counts and findings. In MR pipelines, `--changed-since` is auto-detected from `$CI_MERGE_REQUEST_TARGET_BRANCH_NAME`, so only issues from changed files are reported. `FALLOW_SUMMARY_SCOPE: "diff"` also hides project-level dependency/catalog/override findings whose anchor line is outside the diff. `FALLOW_PR_COMMENT_LAYOUT: "gate-only"` keeps the sticky comment compact when GitLab Code Quality is the primary review surface. Requires `GITLAB_TOKEN` CI/CD variable (project access token with `api` scope); `CI_JOB_TOKEN` is read-only for MR notes in the official GitLab API.
+Posts a summary comment on the MR with finding counts and findings. In MR pipelines, `--changed-since` is auto-detected from `$CI_MERGE_REQUEST_TARGET_BRANCH_NAME`, so only findings from changed files are reported. `FALLOW_SUMMARY_SCOPE: "diff"` also hides project-level dependency/catalog/override findings whose anchor line is outside the diff. `FALLOW_PR_COMMENT_LAYOUT: "gate-only"` keeps the sticky comment compact when GitLab Code Quality is the primary review surface. Requires `GITLAB_TOKEN` CI/CD variable (project access token with `api` scope); `CI_JOB_TOKEN` is read-only for MR notes in the official GitLab API.
 
 ### GitLab CI: With Inline Code Review Comments
 
@@ -277,7 +277,7 @@ fallow:
     FALLOW_PR_COMMENT_LAYOUT: "gate-only"
     FALLOW_REVIEW: "true"
     FALLOW_REVIEW_GUIDANCE: "true"
-    FALLOW_FAIL_ON_ISSUES: "true"
+    FALLOW_FAIL_ON_FINDINGS: "true"
 ```
 
 Posts both a summary comment and inline review comments on the MR. `FALLOW_SUMMARY_SCOPE: "diff"` and `FALLOW_PR_COMMENT_LAYOUT` only affect the sticky summary; inline review comments remain anchored to diff lines. The template auto-detects the package manager (npm/pnpm/yarn) from lockfiles, so review comments show the correct commands for the project (e.g., `pnpm remove` instead of `npm uninstall`).
@@ -304,7 +304,7 @@ Computes the health score and compares against saved snapshots. The MR comment i
 fallow:
   image: node:20-slim
   script:
-    - npx fallow dead-code --fail-on-issues --quiet --format json > fallow-results.json
+    - npx fallow dead-code --fail-on-findings --quiet --format json > fallow-results.json
   artifacts:
     paths:
       - fallow-results.json
@@ -329,15 +329,15 @@ git add fallow-baselines/dead-code.json
 git commit -m "chore: add fallow baseline"
 ```
 
-### Step 3: CI only fails on NEW issues
+### Step 3: CI only fails on NEW findings
 
 ```bash
-fallow dead-code --format json --quiet --baseline fallow-baselines/dead-code.json --fail-on-issues
+fallow dead-code --format json --quiet --baseline fallow-baselines/dead-code.json --fail-on-findings
 ```
 
 ### Step 4: Gradually fix and prune the baseline
 
-As you fix existing issues or lower the severity of baselined health findings, update the baseline with prune. Prune removes entries that match no current finding, tightens downgraded health severity buckets, and never adds an entry, so a new finding stays visible:
+As you fix existing findings or lower the severity of baselined health findings, update the baseline with prune. Prune removes entries that match no current finding, tightens downgraded health severity buckets, and never adds an entry, so a new finding stays visible:
 
 ```bash
 fallow baselines prune --only-analyses dead-code --dead-code-baseline fallow-baselines/dead-code.json --format json --quiet
@@ -372,15 +372,15 @@ Fallow auto-detects workspaces from `package.json` workspaces or `pnpm-workspace
 fallow dead-code --format json --quiet --workspace my-package
 ```
 
-Full cross-workspace graph is built (so imports between packages are resolved), but only issues in `my-package` are reported.
+Full cross-workspace graph is built (so imports between packages are resolved), but only findings in `my-package` are reported.
 
 ### Per-package CI
 
 Run analysis for each workspace package separately:
 
 ```bash
-fallow dead-code --format json --quiet --workspace package-a --fail-on-issues
-fallow dead-code --format json --quiet --workspace package-b --fail-on-issues
+fallow dead-code --format json --quiet --workspace package-a --fail-on-findings
+fallow dead-code --format json --quiet --workspace package-b --fail-on-findings
 ```
 
 ### List all discovered files across workspaces
@@ -450,7 +450,7 @@ Creates `.fallowrc.json` with mapped settings:
   are preserved; multi-source findings stay visible unless every source owner
   matches)
 - knip `ignoreDependencies` → fallow `ignoreDependencies` (a regex such as `@org/.+` becomes the glob `@org/*` when the glob matches the same packages; other regexes are skipped with a warning)
-- knip `ignoreExportsUsedInFile` → fallow `ignoreExportsUsedInFile` (boolean and `{ type, interface }` object form both supported; fallow groups type aliases and interfaces under one issue, so the two type-kind fields behave identically)
+- knip `ignoreExportsUsedInFile` → fallow `ignoreExportsUsedInFile` (boolean and `{ type, interface }` object form both supported; fallow groups type aliases and interfaces under one finding, so the two type-kind fields behave identically)
 - Unmappable fields generate warnings with suggestions
 
 ### Step 3: Compare results
@@ -715,7 +715,7 @@ fallow dead-code --format sarif --quiet > fallow.sarif
 fallow dead-code --ci > fallow.sarif
 ```
 
-The `--ci` flag is equivalent to `--format sarif --fail-on-issues --quiet`. Exit code 1 means findings exist. Capture that status, let the SARIF upload step run, then reapply the captured status in a final gate step. Do not discard every outcome, because validation and execution failures need to remain distinguishable from findings.
+The `--ci` flag is equivalent to `--format sarif --fail-on-findings --quiet`. Exit code 1 means findings exist. Capture that status, let the SARIF upload step run, then reapply the captured status in a final gate step. Do not discard every outcome, because validation and execution failures need to remain distinguishable from findings.
 
 ---
 

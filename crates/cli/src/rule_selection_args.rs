@@ -1,7 +1,7 @@
 //! Rule lists on the two standalone analysis commands.
 
 use clap::{Arg, ArgAction, ArgMatches, Args, Command, Error, FromArgMatches};
-use fallow_types::issue_filter_set::Selection;
+use fallow_types::finding_filter_set::Selection;
 use fallow_types::rules::{RuleSet, RuleSurface, SELECTORS, SelectorSurface, resolve_rule_names};
 
 const HEADING: &str = "Rules";

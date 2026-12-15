@@ -191,8 +191,8 @@ fn host_failure(job: &Job) -> Attempt {
         "The test worker failed outside a test.".to_owned(),
         None,
     );
-    if let Some(issue) = &mut attempt.issue {
-        issue.code = "runner-host-failure";
+    if let Some(finding) = &mut attempt.finding {
+        finding.code = "runner-host-failure";
     }
     attempt.flags = attempt.flags.with(AttemptFlags::SETTLED);
     attempt

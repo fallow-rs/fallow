@@ -47,7 +47,7 @@ test("eventsFromWire gets each event kind from the two directions", () => {
   const serverToClient = Buffer.concat([
     frame(logMessage("Running fallow analysis")),
     frame(logMessage("Cancelled a fallow analysis")),
-    frame({ method: "fallow/analysisComplete", params: { totalIssues: 3 } }),
+    frame({ method: "fallow/analysisComplete", params: { totalFindings: 3 } }),
   ]);
   const events = eventsFromWire(clientToServer, serverToClient);
   assert.deepEqual(
@@ -64,7 +64,7 @@ test("eventsFromTrace reads a multiline trace entry", () => {
     'Params: {"changes": [{"uri": "file:///ws/.fallowrc.json", "type": 2}]}',
     "2026-11-25 10:00:01.000 [info] Running fallow analysis",
     "2026-11-25 10:00:02.000 [trace] Received notification 'fallow/analysisComplete'.",
-    'Params: {"totalIssues": 7}',
+    'Params: {"totalFindings": 7}',
   ].join("\n");
   const events = eventsFromTrace(text);
   assert.deepEqual(

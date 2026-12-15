@@ -1,30 +1,32 @@
 use std::path::{Path, PathBuf};
 
 use fallow_engine::fix_plan::{FixSelection, PlanRequest, plan_at};
-use fallow_output::{CiIssue, CiProvider as Provider};
+use fallow_output::{CiFinding, CiProvider as Provider};
 use fallow_types::output_dead_code::description_carries_caveat;
 
 #[must_use]
-pub fn suggestion_block(provider: Provider, issue: &CiIssue) -> Option<String> {
-    let mut block = fix_intent(issue).map(fix_intent_block).unwrap_or_default();
-    if issue.rule_id.contains("unused-file") {
+pub fn suggestion_block(provider: Provider, finding: &CiFinding) -> Option<String> {
+    let mut block = fix_intent(finding)
+        .map(fix_intent_block)
+        .unwrap_or_default();
+    if finding.rule_id.contains("unused-file") {
         block.push_str(&unused_file_hint());
         return Some(block);
     }
-    if issue.line == 0 {
+    if finding.line == 0 {
         return (!block.is_empty()).then_some(block);
     }
 
     let root = std::env::var_os("FALLOW_ROOT").map_or_else(|| PathBuf::from("."), PathBuf::from);
-    let Some(source) = read_finding_source(&root, Path::new(&issue.path)) else {
+    let Some(source) = read_finding_source(&root, Path::new(&finding.path)) else {
         return (!block.is_empty()).then_some(block);
     };
     if let Some(suggestion) = suggestion_or_withheld_hint(
         provider,
-        issue,
-        Path::new(&issue.path),
+        finding,
+        Path::new(&finding.path),
         &source,
-        u32::try_from(issue.line).unwrap_or(u32::MAX),
+        u32::try_from(finding.line).unwrap_or(u32::MAX),
     ) {
         block.push_str(&suggestion);
     }
@@ -62,13 +64,14 @@ fn read_finding_source(root: &Path, path: &Path) -> Option<String> {
 #[must_use]
 fn suggestion_or_withheld_hint(
     provider: Provider,
-    issue: &CiIssue,
+    finding: &CiFinding,
     path: &Path,
     source: &str,
     line: u32,
 ) -> Option<String> {
-    let suggestion = suggestion_block_for_issue_line(provider, &issue.rule_id, path, source, line)?;
-    Some(if description_carries_caveat(&issue.description) {
+    let suggestion =
+        suggestion_block_for_finding_line(provider, &finding.rule_id, path, source, line)?;
+    Some(if description_carries_caveat(&finding.description) {
         withheld_suggestion_hint()
     } else {
         suggestion
@@ -76,8 +79,8 @@ fn suggestion_or_withheld_hint(
 }
 
 #[must_use]
-pub fn fix_intent(issue: &CiIssue) -> Option<&'static str> {
-    match issue.rule_id.as_str() {
+pub fn fix_intent(finding: &CiFinding) -> Option<&'static str> {
+    match finding.rule_id.as_str() {
         "fallow/unused-file" => Some("Delete the file, or import it from an entry point."),
         "fallow/unused-export" => Some("Remove the export, or keep it when it is public API."),
         "fallow/code-duplication" => Some("Move the repeated code into one shared function."),
@@ -104,7 +107,7 @@ fn fix_intent_block(intent: &str) -> String {
 /// the parser confirms that the edit of the one line changes exactly the
 /// statement or the member of the finding.
 #[must_use]
-pub fn suggestion_block_for_issue_line(
+pub fn suggestion_block_for_finding_line(
     provider: Provider,
     rule_id: &str,
     path: &Path,
@@ -177,7 +180,7 @@ mod tests {
 
     /// The suggestion for the member on line 2 of a file `src/dead.ts`.
     fn member_suggestion(provider: Provider, rule_id: &str, source: &str) -> Option<String> {
-        super::suggestion_block_for_issue_line(
+        super::suggestion_block_for_finding_line(
             provider,
             rule_id,
             Path::new("src/dead.ts"),
@@ -187,18 +190,24 @@ mod tests {
     }
 
     /// The suggestion for a file `src/dead.ts` whose whole text is `line`.
-    fn suggestion_block_for_issue_line(
+    fn suggestion_block_for_finding_line(
         provider: Provider,
         rule_id: &str,
         line: &str,
     ) -> Option<String> {
-        super::suggestion_block_for_issue_line(provider, rule_id, Path::new("src/dead.ts"), line, 1)
+        super::suggestion_block_for_finding_line(
+            provider,
+            rule_id,
+            Path::new("src/dead.ts"),
+            line,
+            1,
+        )
     }
 
     #[test]
     fn renders_github_suggestion() {
         assert_eq!(
-            suggestion_block_for_issue_line(
+            suggestion_block_for_finding_line(
                 Provider::Github,
                 "fallow/unused-export",
                 "export const value = 1;"
@@ -211,7 +220,7 @@ mod tests {
     #[test]
     fn renders_gitlab_suggestion() {
         assert_eq!(
-            suggestion_block_for_issue_line(
+            suggestion_block_for_finding_line(
                 Provider::Gitlab,
                 "fallow/unused-export",
                 "export default thing;"
@@ -220,7 +229,7 @@ mod tests {
             "an edit to `thing;` changes what the module does"
         );
         assert_eq!(
-            suggestion_block_for_issue_line(
+            suggestion_block_for_finding_line(
                 Provider::Gitlab,
                 "fallow/unused-export",
                 "export default function thing() {}"
@@ -233,7 +242,7 @@ mod tests {
     #[test]
     fn renders_unused_type_export_suggestion() {
         assert_eq!(
-            suggestion_block_for_issue_line(
+            suggestion_block_for_finding_line(
                 Provider::Github,
                 "fallow/unused-type",
                 "export type Legacy = { id: string };"
@@ -242,7 +251,7 @@ mod tests {
             Some("\n\n```suggestion\ntype Legacy = { id: string };\n```")
         );
         assert_eq!(
-            suggestion_block_for_issue_line(
+            suggestion_block_for_finding_line(
                 Provider::Gitlab,
                 "fallow/unused-type",
                 "export interface Legacy { id: string }"
@@ -254,7 +263,7 @@ mod tests {
 
     #[test]
     fn fix_intent_names_common_review_actions() {
-        let issue = CiIssue {
+        let finding = CiFinding {
             rule_id: "fallow/code-duplication".to_owned(),
             description: "clone".to_owned(),
             severity: "minor".to_owned(),
@@ -268,14 +277,14 @@ mod tests {
         };
 
         assert_eq!(
-            fix_intent(&issue),
+            fix_intent(&finding),
             Some("Move the repeated code into one shared function.")
         );
     }
 
     #[test]
     fn fix_intent_of_a_complexity_finding_does_not_ask_for_a_split() {
-        let issue = |rule_id: &str| CiIssue {
+        let finding = |rule_id: &str| CiFinding {
             rule_id: rule_id.to_owned(),
             description: "complex".to_owned(),
             severity: "major".to_owned(),
@@ -288,14 +297,14 @@ mod tests {
             audit: None,
         };
 
-        let crap = fix_intent(&issue("fallow/high-crap-score")).expect("a fix line");
+        let crap = fix_intent(&finding("fallow/high-crap-score")).expect("a fix line");
         assert!(crap.starts_with("Add tests"), "{crap}");
         assert!(
             crap.contains("full coverage cannot clear"),
             "the line must cover a score that tests alone cannot clear: {crap}"
         );
         assert!(!crap.to_lowercase().contains("split"), "{crap}");
-        let complexity = fix_intent(&issue("fallow/high-complexity")).expect("a fix line");
+        let complexity = fix_intent(&finding("fallow/high-complexity")).expect("a fix line");
         assert!(complexity.contains("easier to read"), "{complexity}");
         assert!(!complexity.to_lowercase().contains("split"), "{complexity}");
     }
@@ -303,7 +312,7 @@ mod tests {
     #[test]
     fn unused_type_suggestion_is_conservative() {
         assert_eq!(
-            suggestion_block_for_issue_line(
+            suggestion_block_for_finding_line(
                 Provider::Github,
                 "fallow/unused-type",
                 "  export type Indented = string;"
@@ -311,7 +320,7 @@ mod tests {
             None
         );
         assert_eq!(
-            suggestion_block_for_issue_line(
+            suggestion_block_for_finding_line(
                 Provider::Github,
                 "fallow/unused-type",
                 "type Local = string;"
@@ -319,7 +328,7 @@ mod tests {
             None
         );
         assert_eq!(
-            suggestion_block_for_issue_line(
+            suggestion_block_for_finding_line(
                 Provider::Github,
                 "fallow/unused-type",
                 "const used = 1; export type Legacy = string;"
@@ -331,7 +340,7 @@ mod tests {
     #[test]
     fn renders_unused_import_delete_suggestion() {
         assert_eq!(
-            suggestion_block_for_issue_line(
+            suggestion_block_for_finding_line(
                 Provider::Github,
                 "fallow/unused-import",
                 "import { unused } from './module';"
@@ -344,7 +353,7 @@ mod tests {
     #[test]
     fn skips_side_effect_imports() {
         assert_eq!(
-            suggestion_block_for_issue_line(
+            suggestion_block_for_finding_line(
                 Provider::Github,
                 "fallow/unused-import",
                 "import './setup';"
@@ -356,7 +365,7 @@ mod tests {
     #[test]
     fn skips_mixed_import_bindings() {
         assert_eq!(
-            suggestion_block_for_issue_line(
+            suggestion_block_for_finding_line(
                 Provider::Github,
                 "fallow/unused-import",
                 "import { used, unused } from './module';"
@@ -391,7 +400,7 @@ mod tests {
     fn store_members_never_offer_unverified_line_deletions() {
         for provider in [Provider::Github, Provider::Gitlab] {
             assert!(
-                suggestion_block_for_issue_line(
+                suggestion_block_for_finding_line(
                     provider,
                     "fallow/unused-store-member",
                     "  reset: () => set({ count: 0 }),"
@@ -414,8 +423,8 @@ mod tests {
         );
     }
 
-    fn issue(rule_id: &str, description: &str) -> CiIssue {
-        CiIssue {
+    fn finding(rule_id: &str, description: &str) -> CiFinding {
+        CiFinding {
             rule_id: rule_id.to_owned(),
             description: description.to_owned(),
             severity: "major".to_owned(),
@@ -433,7 +442,7 @@ mod tests {
     fn unused_file_hint_uses_text_not_suggestion_block() {
         let body = suggestion_block(
             Provider::Github,
-            &issue("fallow/unused-file", "File is not reachable"),
+            &finding("fallow/unused-file", "File is not reachable"),
         )
         .expect("hint");
         assert!(!body.contains("```suggestion"), "must not be a code block");
@@ -463,7 +472,7 @@ mod tests {
             for provider in [Provider::Github, Provider::Gitlab] {
                 let body = suggestion_or_withheld_hint(
                     provider,
-                    &issue(
+                    &finding(
                         rule,
                         "Something is never referenced (caveat: incomplete import graph)",
                     ),
@@ -491,7 +500,7 @@ mod tests {
         assert_eq!(
             suggestion_or_withheld_hint(
                 Provider::Github,
-                &issue(
+                &finding(
                     "fallow/unused-class-member",
                     "Class member 'Widget.legacyMethod' is never referenced"
                 ),
@@ -513,7 +522,7 @@ mod tests {
         assert_eq!(
             suggestion_or_withheld_hint(
                 Provider::Github,
-                &issue(
+                &finding(
                     "fallow/unused-dependency",
                     "Dependency 'lodash' is never imported (caveat: incomplete import graph)"
                 ),
@@ -534,7 +543,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let source = dir.path().join("age.ts");
         std::fs::write(&source, "export const isAdult = (age) => age >= 18;\n").expect("write");
-        let finding = |rule_id: &str| CiIssue {
+        let finding = |rule_id: &str| CiFinding {
             rule_id: rule_id.to_owned(),
             description: "Changing >= to > in isAdult made no test fail. Mutant 9f3c2a1b."
                 .to_owned(),
@@ -565,7 +574,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let outside = dir.path().join("other.ts");
         std::fs::write(&outside, "export const otherValue = 1;\n").expect("write");
-        let finding = CiIssue {
+        let finding = CiFinding {
             rule_id: "fallow/unused-export".to_owned(),
             description: "Export 'otherValue' is never imported".to_owned(),
             severity: "minor".to_owned(),

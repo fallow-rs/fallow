@@ -539,7 +539,7 @@ fn build_toml_config(info: &ProjectInfo) -> String {
     lines.push(String::new());
 
     lines.push(
-        "# Per-issue-type severity: \"error\" (fail CI), \"warn\" (report only), \"off\" (ignore)"
+        "# Per-rule severity: \"error\" (fail CI), \"warn\" (report only), \"off\" (ignore)"
             .to_string(),
     );
     lines.push("[rules]".to_string());

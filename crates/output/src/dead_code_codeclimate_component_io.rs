@@ -1,15 +1,15 @@
-//! CodeClimate issues for unused Svelte events and unused Angular inputs
+//! CodeClimate findings for unused Svelte events and unused Angular inputs
 //! and outputs.
 
 use std::path::Path;
 
-use crate::{CodeClimateIssue, CodeClimateIssueInput, codeclimate_fingerprint_hash};
+use crate::{CodeClimateFinding, CodeClimateFindingInput, codeclimate_fingerprint_hash};
 use fallow_config::Severity;
 
-use super::{cc_path, dead_code_issue, finding_codeclimate};
+use super::{cc_path, dead_code_finding, finding_codeclimate};
 
-pub(super) fn push_unused_svelte_event_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+pub(super) fn push_unused_svelte_event_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     findings: &[fallow_types::output_dead_code::UnusedSvelteEventFinding],
     root: &Path,
     severity: Severity,
@@ -32,11 +32,11 @@ pub(super) fn push_unused_svelte_event_issues(
             "event `{}` is dispatched by component `{}` but listened to nowhere in the project (remove it or listen for it)",
             e.event_name, e.component_name
         );
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             entry.finding_id.as_deref(),
             entry.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/unused-svelte-event",
                 description: &message,
                 severity: level,
@@ -49,8 +49,8 @@ pub(super) fn push_unused_svelte_event_issues(
     }
 }
 
-pub(super) fn push_unused_component_input_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+pub(super) fn push_unused_component_input_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     findings: &[fallow_types::output_dead_code::UnusedComponentInputFinding],
     root: &Path,
     severity: Severity,
@@ -73,11 +73,11 @@ pub(super) fn push_unused_component_input_issues(
             "input `{}` is declared but referenced nowhere in component `{}` (remove it or use it)",
             i.input_name, i.component_name
         );
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             entry.finding_id.as_deref(),
             entry.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/unused-component-input",
                 description: &message,
                 severity: level,
@@ -90,8 +90,8 @@ pub(super) fn push_unused_component_input_issues(
     }
 }
 
-pub(super) fn push_unused_component_output_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+pub(super) fn push_unused_component_output_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     findings: &[fallow_types::output_dead_code::UnusedComponentOutputFinding],
     root: &Path,
     severity: Severity,
@@ -114,11 +114,11 @@ pub(super) fn push_unused_component_output_issues(
             "output `{}` is declared but emitted nowhere in component `{}` (remove it or emit it)",
             o.output_name, o.component_name
         );
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             entry.finding_id.as_deref(),
             entry.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/unused-component-output",
                 description: &message,
                 severity: level,

@@ -13,7 +13,7 @@ use fallow_config::{EffectKind, ResolvedConfig, RulePackRule, RulePackRuleKind, 
 use fallow_types::extract::{
     CalleeUse, ImportLoadKind, ImportedName, ModuleInfo, SemanticFact, SinkShape,
 };
-use fallow_types::output::IssueAction;
+use fallow_types::output::FindingAction;
 use fallow_types::output_dead_code::PolicyViolationFinding;
 use fallow_types::results::{PolicyRuleKind, PolicyViolation, PolicyViolationSeverity};
 use fallow_types::security_sinks::node_binding_module;
@@ -786,7 +786,7 @@ pub(super) fn policy_finding(
     });
     let mut finding = PolicyViolationFinding::with_actions(violation);
     if let Some(note) = note
-        && let Some(IssueAction::Fix(fix)) = finding.actions.first_mut()
+        && let Some(FindingAction::Fix(fix)) = finding.actions.first_mut()
     {
         fix.note = Some(note);
     }

@@ -138,7 +138,7 @@ fn health_findings_label_template_complexity_entries() {
     assert!(text.contains("Functions and synthetic template or component entries"));
 }
 
-/// Minimal complexity violation for the issue-2163 disclosure tests.
+/// Minimal complexity violation for the finding-2163 disclosure tests.
 fn disclosure_violation(
     path: PathBuf,
     name: &str,

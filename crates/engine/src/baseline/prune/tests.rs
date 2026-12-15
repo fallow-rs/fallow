@@ -9,7 +9,7 @@ use super::super::tests::{
 use super::*;
 use crate::baseline::{
     BaselineData, DuplicationBaselineData, HealthBaselineData, apply_dead_code_baseline,
-    filter_new_clone_groups, filter_new_health_findings, filter_new_issues,
+    filter_new_clone_groups, filter_new_findings, filter_new_health_findings,
 };
 
 fn duplication_file(data: &DuplicationBaselineData) -> serde_json::Result<String> {
@@ -155,8 +155,8 @@ fn dead_code_prune_removes_a_fixed_finding_and_hides_the_same_findings() {
         .unwrap();
     let root = Path::new(ROOT);
     assert_eq!(
-        filter_new_issues(current.clone(), &original, root).total_issues(),
-        filter_new_issues(current.clone(), &rewritten, root).total_issues(),
+        filter_new_findings(current.clone(), &original, root).total_findings(),
+        filter_new_findings(current.clone(), &rewritten, root).total_findings(),
     );
 
     let mut applied = current;
@@ -229,7 +229,7 @@ fn cascade_hidden_findings_keep_their_baseline_entries_fresh() {
     let staleness = outcome;
     assert_eq!(staleness.stale_entries(), 0, "{staleness:?}");
     assert!(!staleness.trips_gate(), "{staleness:?}");
-    assert_eq!(current.total_issues(), 0);
+    assert_eq!(current.total_findings(), 0);
 }
 
 #[test]
@@ -278,7 +278,7 @@ fn cascade_hidden_namespace_escapes_stay_fresh_in_baseline_and_prune() {
     let staleness = outcome;
     assert_eq!(staleness.stale_entries(), 0, "{staleness:?}");
     assert!(!staleness.trips_gate(), "{staleness:?}");
-    assert_eq!(current.total_issues(), 0);
+    assert_eq!(current.total_findings(), 0);
 }
 
 #[test]
@@ -587,7 +587,7 @@ fn health_prune_removes_a_placeholder_slot_that_no_function_uses() {
     ];
     let baseline = HealthBaselineData::from_findings(&saved, &[], &[], root);
     let content = health_content(&baseline);
-    let current = vec![finding("fetchIssue", FindingSeverity::High)];
+    let current = vec![finding("fetchFinding", FindingSeverity::High)];
 
     let pruned = prune_health_baseline(&content, &current, root, &health_settings()).unwrap();
     let identity_removed: usize = pruned

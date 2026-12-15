@@ -1,5 +1,5 @@
 # Legacy renderer for fallow before 3.4.2. The action runs this file only when
-# the binary has no `fallow report`. Do not add new issue kinds: the binaries
+# the binary has no `fallow report`. Do not add new finding kinds: the binaries
 # that use this file do not emit them. Newer binaries render natively.
 
 def plural(n; word): "\(n) \(word)\(if n == 1 then "" else "s" end)";
@@ -105,7 +105,7 @@ def styling_rows:
 (.verdict // "pass") as $verdict |
 (.summary // {}) as $summary |
 (.attribution // {}) as $attr |
-($summary.dead_code_issues // 0) as $dead |
+($summary.dead_code_findings // 0) as $dead |
 ($summary.complexity_findings // 0) as $complex |
 (if (.duplication.clone_regions // null) != null then (.duplication.clone_regions | length)
  else ($summary.duplication_clone_groups // 0) end) as $duplication |

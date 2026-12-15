@@ -167,7 +167,7 @@ fn join(gates: &[&GateLine]) -> String {
 /// Informational on purpose. Whether a tripped gate should fail the build is
 /// the consumer's decision, not this renderer's: `enforced` describes the
 /// CLI's own exit code, and the GitHub Action deliberately does not pass
-/// `--fail-on-issues` to the CLI, so the action can fail a job on a gate that
+/// `--fail-on-findings` to the CLI, so the action can fail a job on a gate that
 /// the CLI did not enforce. The line therefore says only what each gate
 /// concluded, never whether it fails the run; the job status says that.
 pub fn summary_line(envelope: &Value) -> Option<String> {
@@ -232,7 +232,7 @@ const GATES_WITH_OWN_LINE: [&str; 5] = [
 /// `--quiet` show no report, so without this line a CI log shows exit 1 and no
 /// cause.
 ///
-/// `fail_on_issues` is true under `--fail-on-issues` and `--ci`. Those flags
+/// `fail_on_findings` is true under `--fail-on-findings` and `--ci`. Those flags
 /// promote a `warn` rule to `error`, so the line then names the flag instead of
 /// the advice to set a rule to `warn`.
 ///
@@ -242,7 +242,7 @@ const GATES_WITH_OWN_LINE: [&str; 5] = [
 pub fn exit_reason_line(
     gates: Option<&fallow_output::GateOutcomes>,
     code: u8,
-    fail_on_issues: bool,
+    fail_on_findings: bool,
     own_lines: &[fallow_output::GateName],
 ) -> Option<String> {
     if code == 0 {
@@ -265,10 +265,10 @@ pub fn exit_reason_line(
     let refs: Vec<&GateLine> = failed.iter().collect();
     let noun = if refs.len() == 1 { "gate" } else { "gates" };
     let mut line = format!("Exit code {code}: {noun} {} failed.", join(&refs));
-    if fail_on_issues {
+    if fail_on_findings {
         if failed.iter().any(|gate| exit_hint(&gate.name).is_some()) {
             line.push(' ');
-            line.push_str(FAIL_ON_ISSUES_HINT);
+            line.push_str(FAIL_ON_FINDINGS_HINT);
         }
         return Some(line);
     }
@@ -279,9 +279,9 @@ pub fn exit_reason_line(
     Some(line)
 }
 
-/// The hint for a findings gate under `--fail-on-issues` or `--ci`. A rule
+/// The hint for a findings gate under `--fail-on-findings` or `--ci`. A rule
 /// set to `warn` does not help there, because the flag promotes it to `error`.
-const FAIL_ON_ISSUES_HINT: &str = "Under --fail-on-issues (also set by --ci), a rule set to \
+const FAIL_ON_FINDINGS_HINT: &str = "Under --fail-on-findings (also set by --ci), a rule set to \
      \"warn\" also fails the run. To report findings without a failure, remove the flag and set \
      the rules to \"warn\".";
 
@@ -318,7 +318,7 @@ pub fn summary_line_for_gates(gates: Option<&fallow_output::GateOutcomes>) -> Op
 ///
 /// Always `::notice::`, never `::error::`. The render cannot know whether the
 /// consumer armed the gate through its own inputs, and `audit-verdict` is
-/// always enforced by the CLI while `command: audit` with `fail-on-issues:
+/// always enforced by the CLI while `command: audit` with `fail-on-findings:
 /// false` is a passing reporting job, so an error-level line here paints a red
 /// annotation on a green run. The integration owns the `::error::` and the
 /// failing exit; this line owns the fact.
@@ -483,7 +483,7 @@ mod tests {
 
     /// The render never escalates. `enforced` is the CLI's statement about its
     /// own exit code, and the integrations deliberately do not pass
-    /// `--fail-on-issues` to the CLI, so an error-level annotation here would
+    /// `--fail-on-findings` to the CLI, so an error-level annotation here would
     /// paint a red line on a job the repository configured to pass.
     #[test]
     fn a_file_judging_gate_names_each_file_and_caps_the_list() {
@@ -971,7 +971,7 @@ mod tests {
     }
 
     #[test]
-    fn under_fail_on_issues_the_exit_reason_names_the_flag_not_the_warn_advice() {
+    fn under_fail_on_findings_the_exit_reason_names_the_flag_not_the_warn_advice() {
         use fallow_output::{GateName, GateOutcome, GateStatus};
         let gates = typed_gates(&[
             (
@@ -984,10 +984,10 @@ mod tests {
             ),
         ]);
         let line = exit_reason_line(Some(&gates), 1, true, &[]).expect("two gates failed");
-        assert!(line.contains("--fail-on-issues"), "{line}");
+        assert!(line.contains("--fail-on-findings"), "{line}");
         assert!(!line.contains("set its rule"), "{line}");
         assert!(!line.contains("--report-only"), "{line}");
-        assert_eq!(line.matches("--fail-on-issues").count(), 1, "{line}");
+        assert_eq!(line.matches("--fail-on-findings").count(), 1, "{line}");
         assert!(line.contains("remove the flag"), "{line}");
     }
 

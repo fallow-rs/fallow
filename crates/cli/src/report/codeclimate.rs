@@ -6,8 +6,8 @@ use std::process::ExitCode;
 use fallow_config::Severity;
 use fallow_config::{OutputFormat, RulesConfig};
 use fallow_output::{
-    CodeClimateIssue, CodeClimateIssueKind, CodeClimateLines, CodeClimateLocation,
-    CodeClimateSeverity, HealthReport, codeclimate_fingerprint_hash, codeclimate_issues_to_value,
+    CodeClimateFinding, CodeClimateFindingKind, CodeClimateLines, CodeClimateLocation,
+    CodeClimateSeverity, HealthReport, codeclimate_findings_to_value, codeclimate_fingerprint_hash,
 };
 use fallow_types::duplication::DuplicationReport;
 use fallow_types::results::AnalysisResults;
@@ -25,7 +25,7 @@ use saved_grouping::{
     annotate_saved_dead_code, annotate_saved_fallback_grouping, saved_clone_group_flags,
 };
 
-/// Rebase every issue path onto the repository root.
+/// Rebase every finding path onto the repository root.
 ///
 /// CI platforms address files by repo-root-relative path: GitLab's Code
 /// Quality widget matches `location.path` against the MR diff, and the review
@@ -33,52 +33,52 @@ use saved_grouping::{
 /// builders emit analysis-root-relative paths, which only coincide with the
 /// repo root for a single-package repo.
 ///
-/// The review and sticky-summary formats derive their paths from these issues,
+/// The review and sticky-summary formats derive their paths from these findings,
 /// so rebasing here covers every CI surface but `github-annotations`, which
 /// renders from JSON and applies the same rebase itself.
-pub fn rebase_codeclimate_paths(issues: &mut [CodeClimateIssue]) {
+pub fn rebase_codeclimate_paths(cc_rows: &mut [CodeClimateFinding]) {
     let prefix = report_prefix();
     if prefix.is_empty() {
         return;
     }
-    for issue in issues {
-        issue.location.path = fallow_output::apply_path_prefix(prefix, &issue.location.path);
-        for location in &mut issue.other_locations {
+    for cc_row in cc_rows {
+        cc_row.location.path = fallow_output::apply_path_prefix(prefix, &cc_row.location.path);
+        for location in &mut cc_row.other_locations {
             location.path = fallow_output::apply_path_prefix(prefix, &location.path);
         }
     }
 }
 
-/// Rebase, then serialize. The single point where CodeClimate issues leave as
+/// Rebase, then serialize. The single point where CodeClimate findings leave as
 /// the CodeClimate wire format; everything upstream keeps analysis-root-relative
 /// paths so diff lookups and CODEOWNERS resolution stay in one namespace.
-fn emit_codeclimate(mut issues: Vec<CodeClimateIssue>) -> ExitCode {
-    rebase_codeclimate_paths(&mut issues);
-    let value = codeclimate_issues_to_value(&issues);
+fn emit_codeclimate(mut cc_rows: Vec<CodeClimateFinding>) -> ExitCode {
+    rebase_codeclimate_paths(&mut cc_rows);
+    let value = codeclimate_findings_to_value(&cc_rows);
     emit_json(&value, "CodeClimate")
 }
 
-/// Re-render a stored JSON envelope as a CodeClimate issue array without
+/// Re-render a stored JSON envelope as a CodeClimate finding array without
 /// repeating analysis. Semantic provenance stays in the paired JSON artifact.
 ///
 /// `survivors` are the survivor findings of a mutation report, already
-/// filtered to the diff. They follow the analysis issues.
+/// filtered to the diff. They follow the analysis findings.
 pub fn print_envelope_codeclimate_with_config(
     kind: EnvelopeKind,
     envelope: &serde_json::Value,
     root: &Path,
     report_config: ConfigFlags<'_>,
     resolver: Option<&OwnershipResolver>,
-    survivors: &[CodeClimateIssue],
+    survivors: &[CodeClimateFinding],
 ) -> ExitCode {
-    let mut issues = match envelope_codeclimate_issues_with_config(
+    let mut cc_rows = match envelope_codeclimate_findings_with_config(
         kind,
         envelope,
         root,
         report_config,
         resolver,
     ) {
-        Ok(issues) => issues,
+        Ok(cc_rows) => cc_rows,
         Err(error) => {
             return crate::emit_known_failure(
                 &error,
@@ -88,34 +88,34 @@ pub fn print_envelope_codeclimate_with_config(
             );
         }
     };
-    issues.extend_from_slice(survivors);
-    emit_codeclimate(issues)
+    cc_rows.extend_from_slice(survivors);
+    emit_codeclimate(cc_rows)
 }
 
 #[cfg(test)]
-fn envelope_codeclimate_issues(
+fn envelope_codeclimate_findings(
     kind: EnvelopeKind,
     envelope: &serde_json::Value,
     root: &Path,
-) -> Vec<CodeClimateIssue> {
-    envelope_codeclimate_issues_with_config(kind, envelope, root, ConfigFlags::default(), None)
-        .expect("test envelope should reconstruct as CodeClimate issues")
+) -> Vec<CodeClimateFinding> {
+    envelope_codeclimate_findings_with_config(kind, envelope, root, ConfigFlags::default(), None)
+        .expect("test envelope should reconstruct as CodeClimate findings")
 }
 
-/// Reconstruct the typed CodeClimate issues stored in a saved native envelope.
+/// Reconstruct the typed CodeClimate findings stored in a saved native envelope.
 ///
 /// Paths remain analysis-root-relative here. Presentation renderers apply the
 /// repository prefix once at their existing output boundary.
-pub fn envelope_codeclimate_issues_with_config(
+pub fn envelope_codeclimate_findings_with_config(
     kind: EnvelopeKind,
     envelope: &serde_json::Value,
     root: &Path,
     report_config: ConfigFlags<'_>,
     resolver: Option<&OwnershipResolver>,
-) -> Result<Vec<CodeClimateIssue>, String> {
+) -> Result<Vec<CodeClimateFinding>, String> {
     validate_saved_schema(kind, envelope)?;
-    match saved_native_codeclimate_issues(kind, envelope, root, report_config, resolver) {
-        Ok(issues) => Ok(issues),
+    match saved_native_codeclimate_findings(kind, envelope, root, report_config, resolver) {
+        Ok(cc_rows) => Ok(cc_rows),
         Err(native_error)
             // `architecture` has no legacy schema: it first shipped with its
             // own envelope, so a saved architecture file is never legacy.
@@ -128,27 +128,27 @@ pub fn envelope_codeclimate_issues_with_config(
                     | EnvelopeKind::Combined
             ) && saved_schema_is_legacy(kind, envelope) =>
         {
-            let issues =
-                saved_annotation_codeclimate_issues(kind, envelope, root, report_config, resolver);
-            if issues.is_empty() {
+            let cc_rows =
+                saved_annotation_codeclimate_findings(kind, envelope, root, report_config, resolver);
+            if cc_rows.is_empty() {
                 Err(native_error)
             } else {
-                Ok(issues)
+                Ok(cc_rows)
             }
         }
         Err(error) => Err(error),
     }
 }
 
-fn saved_annotation_codeclimate_issues(
+fn saved_annotation_codeclimate_findings(
     kind: EnvelopeKind,
     envelope: &serde_json::Value,
     root: &Path,
     report_config: ConfigFlags<'_>,
     resolver: Option<&OwnershipResolver>,
-) -> Vec<CodeClimateIssue> {
+) -> Vec<CodeClimateFinding> {
     let options = resolve_render_options(root);
-    let mut issues = collect_annotations(kind, envelope, options.pm)
+    let mut cc_rows = collect_annotations(kind, envelope, options.pm)
         .into_iter()
         .map(|annotation| {
             let path = annotation.path;
@@ -174,8 +174,8 @@ fn saved_annotation_codeclimate_issues(
                 annotation_codeclimate_severity(annotation.level)
             };
             let fingerprint = envelope_fingerprint(&rule_id, &path, line, &annotation.message);
-            CodeClimateIssue {
-                kind: CodeClimateIssueKind::Issue,
+            CodeClimateFinding {
+                kind: CodeClimateFindingKind::Finding,
                 check_name: rule_id.clone(),
                 description: format!("{}: {}", annotation.title, annotation.message),
                 categories: vec![native_category(&rule_id).to_owned()],
@@ -196,17 +196,17 @@ fn saved_annotation_codeclimate_issues(
             }
         })
         .collect::<Vec<_>>();
-    annotate_saved_fallback_grouping(&mut issues, kind, resolver);
-    issues
+    annotate_saved_fallback_grouping(&mut cc_rows, kind, resolver);
+    cc_rows
 }
 
-fn saved_native_codeclimate_issues(
+fn saved_native_codeclimate_findings(
     kind: EnvelopeKind,
     envelope: &serde_json::Value,
     root: &Path,
     report_config: ConfigFlags<'_>,
     resolver: Option<&OwnershipResolver>,
-) -> Result<Vec<CodeClimateIssue>, String> {
+) -> Result<Vec<CodeClimateFinding>, String> {
     let rules = super::sarif::saved_report_rules(root, report_config);
     match kind {
         EnvelopeKind::DeadCode | EnvelopeKind::Architecture => {
@@ -214,13 +214,13 @@ fn saved_native_codeclimate_issues(
                 parse_saved_section::<AnalysisResults>(envelope, "dead-code envelope")?;
             if !saved_schema_is_legacy(kind, envelope) {
                 let declared_total = envelope
-                    .get("total_issues")
+                    .get("total_findings")
                     .and_then(serde_json::Value::as_u64)
                     .ok_or_else(|| {
-                        "saved dead-code envelope is missing a non-negative integer `total_issues`"
+                        "saved dead-code envelope is missing a non-negative integer `total_findings`"
                             .to_owned()
                     })?;
-                let actual_total = u64::try_from(results.total_issues()).unwrap_or(u64::MAX);
+                let actual_total = u64::try_from(results.total_findings()).unwrap_or(u64::MAX);
                 if declared_total != actual_total {
                     return Err(format!(
                         "saved dead-code envelope declares {declared_total} findings but contains {actual_total}"
@@ -231,30 +231,30 @@ fn saved_native_codeclimate_issues(
             // analyzer's canonical order before building any presentation surface
             // so owner/section grouping cannot reorder otherwise identical findings.
             results.sort();
-            let mut issues = fallow_output::build_dead_code_codeclimate(&results, root, &rules);
-            annotate_dead_code_owner(&mut issues, resolver);
-            Ok(issues)
+            let mut cc_rows = fallow_output::build_dead_code_codeclimate(&results, root, &rules);
+            annotate_dead_code_owner(&mut cc_rows, resolver);
+            Ok(cc_rows)
         }
         EnvelopeKind::Duplication => {
             let report =
                 parse_saved_section::<DuplicationReport>(envelope, "duplication envelope")?;
-            let mut issues = fallow_output::duplication_output::build_duplication_codeclimate::<
+            let mut cc_rows = fallow_output::duplication_output::build_duplication_codeclimate::<
                 EngineCloneMetadata,
             >(&report, root);
-            annotate_duplication_groups(&mut issues, &report, root, resolver);
-            Ok(issues)
+            annotate_duplication_groups(&mut cc_rows, &report, root, resolver);
+            Ok(cc_rows)
         }
         EnvelopeKind::Health => {
             let report =
                 fallow_output::health_report_from_saved_value(envelope).ok_or_else(|| {
                     "saved health envelope is incompatible with this Fallow version".to_owned()
                 })?;
-            let mut issues = fallow_output::build_health_codeclimate(&report, root);
-            annotate_health_groups(&mut issues, resolver);
-            Ok(issues)
+            let mut cc_rows = fallow_output::build_health_codeclimate(&report, root);
+            annotate_health_groups(&mut cc_rows, resolver);
+            Ok(cc_rows)
         }
         EnvelopeKind::Audit => {
-            let mut issues = saved_multi_analysis_codeclimate(
+            let mut cc_rows = saved_multi_analysis_codeclimate(
                 envelope,
                 root,
                 &rules,
@@ -267,11 +267,11 @@ fn saved_native_codeclimate_issues(
             if let Some(diff_risk) =
                 parse_optional_section::<fallow_output::DiffRiskReport>(envelope, "/diff_risk")?
             {
-                issues.extend(fallow_output::audit_output::build_diff_risk_codeclimate(
+                cc_rows.extend(fallow_output::audit_output::build_diff_risk_codeclimate(
                     &diff_risk,
                 ));
             }
-            Ok(issues)
+            Ok(cc_rows)
         }
         EnvelopeKind::Combined => saved_multi_analysis_codeclimate(
             envelope,
@@ -285,7 +285,7 @@ fn saved_native_codeclimate_issues(
         ),
         EnvelopeKind::Fix => Ok(Vec::new()),
         EnvelopeKind::Security => Err(format!(
-            "saved {} envelopes cannot be rendered as CodeClimate issues",
+            "saved {} envelopes cannot be rendered as CodeClimate findings",
             envelope_kind_label(kind)
         )),
     }
@@ -551,11 +551,11 @@ fn validate_current_dead_code_envelope(
     let declared_total_value = require_saved_field(
         kind,
         envelope,
-        "total_issues",
+        "total_findings",
         SavedFieldType::UnsignedInteger,
     )?;
     let declared_total = declared_total_value.as_u64().ok_or_else(|| {
-        "saved dead-code envelope field `total_issues` must be a non-negative integer".to_owned()
+        "saved dead-code envelope field `total_findings` must be a non-negative integer".to_owned()
     })?;
     if envelope
         .get(crate::cli_report::NORMALIZED_GROUPED_DEAD_CODE_MARKER)
@@ -565,7 +565,7 @@ fn validate_current_dead_code_envelope(
         require_saved_field(kind, envelope, "summary", SavedFieldType::Object)?;
     }
     let results = parse_saved_section::<AnalysisResults>(envelope, "dead-code envelope")?;
-    let actual_total = u64::try_from(results.total_issues()).unwrap_or(u64::MAX);
+    let actual_total = u64::try_from(results.total_findings()).unwrap_or(u64::MAX);
     if declared_total != actual_total {
         return Err(format!(
             "saved dead-code envelope declares {declared_total} findings but contains {actual_total}"
@@ -687,7 +687,7 @@ fn validate_current_audit_envelope(
 
     let summary = require_saved_field(kind, envelope, "summary", SavedFieldType::Object)?;
     for field in [
-        "dead_code_issues",
+        "dead_code_findings",
         "complexity_findings",
         "duplication_clone_groups",
     ] {
@@ -821,7 +821,7 @@ fn saved_multi_analysis_codeclimate(
     health_pointer: &str,
     resolver: Option<&OwnershipResolver>,
     clone_grades: &[fallow_output::CloneGroupSarifGrade],
-) -> Result<Vec<CodeClimateIssue>, String> {
+) -> Result<Vec<CodeClimateFinding>, String> {
     let dead_code = parse_optional_section::<AnalysisResults>(envelope, dead_code_pointer)?;
     let duplication = parse_optional_section::<DuplicationReport>(envelope, duplication_pointer)?;
     let health = match envelope.pointer(health_pointer) {
@@ -833,39 +833,44 @@ fn saved_multi_analysis_codeclimate(
         Some(_) | None => None,
     };
 
-    let mut issues = Vec::new();
+    let mut cc_rows = Vec::new();
     if let Some(results) = dead_code {
-        let mut dead_code_issues =
+        let mut dead_code_findings =
             fallow_output::build_dead_code_codeclimate(&results, root, rules);
-        annotate_saved_dead_code(&mut dead_code_issues, envelope, dead_code_pointer, resolver);
-        issues.extend(dead_code_issues);
+        annotate_saved_dead_code(
+            &mut dead_code_findings,
+            envelope,
+            dead_code_pointer,
+            resolver,
+        );
+        cc_rows.extend(dead_code_findings);
     }
     if let Some(report) = duplication {
-        let mut duplication_issues =
+        let mut duplication_findings =
             fallow_output::duplication_output::build_duplication_codeclimate::<EngineCloneMetadata>(
                 &report, root,
             );
         if let Some(introduced) = saved_clone_group_flags(envelope, duplication_pointer) {
             fallow_output::duplication_output::set_duplication_audit_attribution(
-                &mut duplication_issues,
+                &mut duplication_findings,
                 &report,
                 introduced,
             );
         }
         fallow_output::duplication_output::set_duplication_audit_grades(
-            &mut duplication_issues,
+            &mut duplication_findings,
             &report,
             clone_grades,
         );
-        annotate_duplication_groups(&mut duplication_issues, &report, root, resolver);
-        issues.extend(duplication_issues);
+        annotate_duplication_groups(&mut duplication_findings, &report, root, resolver);
+        cc_rows.extend(duplication_findings);
     }
     if let Some(report) = health {
-        let mut health_issues = fallow_output::build_health_codeclimate(&report, root);
-        annotate_health_groups(&mut health_issues, resolver);
-        issues.extend(health_issues);
+        let mut health_findings = fallow_output::build_health_codeclimate(&report, root);
+        annotate_health_groups(&mut health_findings, resolver);
+        cc_rows.extend(health_findings);
     }
-    Ok(issues)
+    Ok(cc_rows)
 }
 
 fn parse_optional_section<T: serde::de::DeserializeOwned>(
@@ -956,20 +961,20 @@ pub(super) fn print_codeclimate(
     ))
 }
 
-/// Print CodeClimate output with owner properties added to each issue.
+/// Print CodeClimate output with owner properties added to each finding.
 ///
-/// Calls `fallow_output::build_dead_code_codeclimate` to produce the standard CodeClimate issues, then
+/// Calls `fallow_output::build_dead_code_codeclimate` to produce the standard CodeClimate findings, then
 /// annotates each entry with `"owner": "@team"` by resolving the
-/// issue's location path through the `OwnershipResolver`.
+/// finding's location path through the `OwnershipResolver`.
 pub(super) fn print_grouped_codeclimate(
     results: &AnalysisResults,
     root: &Path,
     rules: &RulesConfig,
     resolver: &OwnershipResolver,
 ) -> ExitCode {
-    let mut issues = fallow_output::build_dead_code_codeclimate(results, root, rules);
-    annotate_dead_code_owner(&mut issues, Some(resolver));
-    emit_codeclimate(issues)
+    let mut cc_rows = fallow_output::build_dead_code_codeclimate(results, root, rules);
+    annotate_dead_code_owner(&mut cc_rows, Some(resolver));
+    emit_codeclimate(cc_rows)
 }
 
 /// Print health analysis results in CodeClimate format.
@@ -977,11 +982,11 @@ pub(super) fn print_health_codeclimate(report: &HealthReport, root: &Path) -> Ex
     emit_codeclimate(fallow_output::build_health_codeclimate(report, root))
 }
 
-/// Print health CodeClimate output with a per-issue `group` field.
+/// Print health CodeClimate output with a per-finding `group` field.
 ///
 /// Mirrors the dead-code grouped CodeClimate pattern
 /// (`print_grouped_codeclimate`): build the standard payload first, then
-/// post-process each issue to attach a `group` key derived from the
+/// post-process each finding to attach a `group` key derived from the
 /// `OwnershipResolver`. Lets GitLab Code Quality and other CodeClimate
 /// consumers partition findings per team / package without re-parsing the
 /// project structure.
@@ -990,9 +995,9 @@ pub(super) fn print_grouped_health_codeclimate(
     root: &Path,
     resolver: &OwnershipResolver,
 ) -> ExitCode {
-    let mut issues = fallow_output::build_health_codeclimate(report, root);
-    annotate_health_groups(&mut issues, Some(resolver));
-    emit_codeclimate(issues)
+    let mut cc_rows = fallow_output::build_health_codeclimate(report, root);
+    annotate_health_groups(&mut cc_rows, Some(resolver));
+    emit_codeclimate(cc_rows)
 }
 
 /// Print duplication analysis results in CodeClimate format.
@@ -1004,11 +1009,11 @@ pub(super) fn print_duplication_codeclimate(report: &DuplicationReport, root: &P
     )
 }
 
-/// Print duplication CodeClimate output with a per-issue `group` field.
+/// Print duplication CodeClimate output with a per-finding `group` field.
 ///
 /// Mirrors [`print_grouped_health_codeclimate`]: each clone group is attributed
 /// to its largest owner ([`super::duplication_grouping::largest_owner`]) and every
-/// CodeClimate issue emitted for that clone group's instances carries the same
+/// CodeClimate finding emitted for that clone group's instances carries the same
 /// top-level `group` key. Lets GitLab Code Quality and other CodeClimate
 /// consumers partition findings per team / package / directory without
 /// re-parsing the project structure.
@@ -1017,11 +1022,11 @@ pub(super) fn print_grouped_duplication_codeclimate(
     root: &Path,
     resolver: &OwnershipResolver,
 ) -> ExitCode {
-    let mut issues = fallow_output::duplication_output::build_duplication_codeclimate::<
+    let mut cc_rows = fallow_output::duplication_output::build_duplication_codeclimate::<
         EngineCloneMetadata,
     >(report, root);
-    annotate_duplication_groups(&mut issues, report, root, Some(resolver));
-    emit_codeclimate(issues)
+    annotate_duplication_groups(&mut cc_rows, report, root, Some(resolver));
+    emit_codeclimate(cc_rows)
 }
 
 #[cfg(test)]

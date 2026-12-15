@@ -435,7 +435,7 @@ fn the_filtered_dead_code_runners_apply_the_dead_code_key() {
         .and_then(fallow_engine::programmatic::serialize_boundary_violations_programmatic_json)
         .map(crate::common::analysis)
         .expect("boundaries apply the key");
-    // Each runner keeps one finding family, like an issue-type filter. The
+    // Each runner keeps one finding family, like a rule filter. The
     // `unused_exports` entry of the file is outside that family, so the run
     // cannot judge the file and does not call it stale.
     for report in [&cycles, &boundaries] {
@@ -444,7 +444,7 @@ fn the_filtered_dead_code_runners_apply_the_dead_code_key() {
         assert_eq!(staleness["change_scoped"], true, "{report:#}");
         assert_eq!(
             staleness["scope_reasons"],
-            serde_json::json!(["issue-type-filter"]),
+            serde_json::json!(["rule-filter"]),
             "{report:#}"
         );
     }

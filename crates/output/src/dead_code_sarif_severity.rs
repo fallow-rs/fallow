@@ -2,8 +2,8 @@
 
 use super::*;
 
-pub(super) fn dead_code_rule_severity(rules: &RulesConfig, issue_code: &str) -> Option<Severity> {
-    let severity = match issue_code {
+pub(super) fn dead_code_rule_severity(rules: &RulesConfig, finding_code: &str) -> Option<Severity> {
+    let severity = match finding_code {
         "unused-file" => rules.unused_files,
         "unused-export" => rules.unused_exports,
         "unused-type" => rules.unused_types,

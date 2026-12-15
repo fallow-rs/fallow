@@ -24,7 +24,7 @@ fn targets(parsed: &ParsedSuppressions) -> Vec<(u32, u32, Option<Rule>)> {
     parsed
         .suppressions
         .iter()
-        .map(|s| (s.comment_line, s.line, s.issue_kind_target()))
+        .map(|s| (s.comment_line, s.line, s.finding_kind_target()))
         .collect()
 }
 

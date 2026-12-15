@@ -169,7 +169,7 @@ mod git_hook_location_tests;
 mod github_format_tests;
 mod global_option_support_tests;
 mod group_by_footer_tests;
-mod group_by_issue_types_tests;
+mod group_by_rules_tests;
 mod grouping_fallback_tests;
 mod guard_tests;
 mod harness_tests;

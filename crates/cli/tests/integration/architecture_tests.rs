@@ -108,7 +108,7 @@ fn run(command: &str, root: &Path, args: &[&str]) -> CommandOutput {
 
 fn array_len(json: &serde_json::Value, key: &str) -> usize {
     if let Some(rows) = json["findings"].as_array() {
-        let rule = fallow_types::issue_meta::result_issue_metas()
+        let rule = fallow_types::finding_meta::result_finding_metas()
             .find(|m| m.result_key == key)
             .expect("registered result")
             .code;
@@ -125,10 +125,13 @@ fn combined_sections_match_standalone_findings_and_totals() {
     for (section, command) in [("dead_code", "dead-code"), ("architecture", "architecture")] {
         let standalone = parse_json(&run(command, dir.path(), &args));
         assert_eq!(bare[section]["findings"], standalone["findings"]);
-        assert_eq!(bare[section]["total_issues"], standalone["total_issues"]);
         assert_eq!(
-            bare[section]["summary"]["total_issues"],
-            standalone["total_issues"]
+            bare[section]["total_findings"],
+            standalone["total_findings"]
+        );
+        assert_eq!(
+            bare[section]["summary"]["total_findings"],
+            standalone["total_findings"]
         );
         assert_eq!(
             bare[section]["summary"]["by_rule"],
@@ -143,10 +146,10 @@ fn combined_sections_match_standalone_findings_and_totals() {
         assert!(bare["dead_code"]["summary"].get(key).is_none());
     }
     let mut invalid = bare;
-    invalid["dead_code"]["total_issues"] =
-        (invalid["dead_code"]["total_issues"].as_u64().unwrap() + 1).into();
-    invalid["architecture"]["total_issues"] =
-        (invalid["architecture"]["total_issues"].as_u64().unwrap() - 1).into();
+    invalid["dead_code"]["total_findings"] =
+        (invalid["dead_code"]["total_findings"].as_u64().unwrap() + 1).into();
+    invalid["architecture"]["total_findings"] =
+        (invalid["architecture"]["total_findings"].as_u64().unwrap() - 1).into();
     assert!(fallow_output::wire::read_report(&mut invalid).is_err());
 }
 
@@ -507,8 +510,8 @@ fn bare_dead_code_selection_is_independent_of_architecture() {
             dir.path(),
             &[selector, "dead-code", "--format", "json", "--quiet"],
         ));
-        assert_eq!(report["dead_code"]["total_issues"], dead);
-        assert_eq!(report["architecture"]["total_issues"], architecture);
+        assert_eq!(report["dead_code"]["total_findings"], dead);
+        assert_eq!(report["architecture"]["total_findings"], architecture);
     }
 }
 
@@ -667,7 +670,7 @@ fn shared_state_inventory_selection_and_format_refusal() {
             "--format",
             "json",
             "--quiet",
-            "--fail-on-issues",
+            "--fail-on-findings",
         ],
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
@@ -969,18 +972,18 @@ fn prior_schema_saved_reports_preserve_strict_validation() {
                 valid.stderr
             );
             assert_eq!(parse_json(&valid), expected);
-            archive["total_issues"] = 999.into();
+            archive["total_findings"] = 999.into();
             assert_eq!(
                 render(&archive).code,
                 2,
                 "{command}, grouped={grouped}: corrupt total"
             );
             if grouped {
-                archive["total_issues"] = archive["groups"]
+                archive["total_findings"] = archive["groups"]
                     .as_array()
                     .unwrap()
                     .iter()
-                    .map(|group| group["total_issues"].as_u64().unwrap())
+                    .map(|group| group["total_findings"].as_u64().unwrap())
                     .sum::<u64>()
                     .into();
                 archive["groups"][0].as_object_mut().unwrap().remove("key");

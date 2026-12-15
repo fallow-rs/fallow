@@ -35,7 +35,7 @@ export interface LspTypeAwareInitializationOptions {
 }
 
 export interface LspInitializationOptions {
-  readonly issueTypes: Record<string, boolean>;
+  readonly rules: Record<string, boolean>;
   readonly mutedCategories?: readonly string[];
   readonly changedSince: string;
   readonly packageBaselines?: boolean;

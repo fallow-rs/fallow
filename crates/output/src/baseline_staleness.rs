@@ -52,9 +52,9 @@ pub enum ScopeReason {
     Scope,
     /// One or more `--file`.
     File,
-    /// An active issue-type filter such as `--only-rules unused-export`, which drops
+    /// An active rule filter such as `--only-rules unused-export`, which drops
     /// whole baseline categories before the comparison.
-    IssueTypeFilter,
+    RuleFilter,
     /// Production mode, from the flag or the resolved project config. It drops
     /// test, story and dev files at discovery.
     Production,
@@ -75,7 +75,7 @@ impl ScopeReason {
         Self::ChangedWorkspaces,
         Self::Scope,
         Self::File,
-        Self::IssueTypeFilter,
+        Self::RuleFilter,
         Self::Production,
         Self::IncludeEntryExports,
     ];
@@ -93,7 +93,7 @@ impl ScopeReason {
             Self::ChangedWorkspaces => "changed-workspaces",
             Self::Scope => "scope",
             Self::File => "file",
-            Self::IssueTypeFilter => "issue-type-filter",
+            Self::RuleFilter => "rule-filter",
             Self::Production => "production",
             Self::IncludeEntryExports => "include-entry-exports",
         }
@@ -102,7 +102,7 @@ impl ScopeReason {
     /// Whether repeating the run without this channel judges the same project.
     ///
     /// A channel the caller added for one run, a diff, a base ref, a path or an
-    /// issue-type filter, is removable: dropping it widens the run to the whole
+    /// rule filter, is removable: dropping it widens the run to the whole
     /// project, which is exactly what judging a whole-project baseline needs.
     /// Production mode and workspace scoping are the caller's own statement
     /// about what the project is, and they resolve from the project config and
@@ -124,7 +124,7 @@ impl ScopeReason {
             | Self::ChangedFiles
             | Self::Scope
             | Self::File
-            | Self::IssueTypeFilter => true,
+            | Self::RuleFilter => true,
             Self::Workspace
             | Self::ChangedWorkspaces
             | Self::Production
@@ -430,7 +430,7 @@ pub struct BaselineStaleness {
     /// the run analyzed only part of the project, and production mode always
     /// counts. The channels differ per command and include a diff, a base ref,
     /// `--changed-since`, `--workspace`, `--changed-workspaces`, `--scope`,
-    /// `--file`, an issue-type filter, and production mode. Both `stale` and
+    /// `--file`, a rule filter, and production mode. Both `stale` and
     /// `gate_trips` are false whenever this is true.
     pub change_scoped: bool,
     /// True exactly when the advisory stderr warning fired: not change-scoped,
@@ -510,12 +510,12 @@ pub struct BaselineStaleness {
     /// from one function, so the boolean and the array cannot disagree.
     ///
     /// On `dead-code`, `production` and `include-entry-exports` appear only when
-    /// the run and the file differ on that channel, and `issue-type-filter`
+    /// the run and the file differ on that channel, and `rule-filter`
     /// appears only when the file holds a category that the run does not report.
     ///
     /// Read it to decide whether the narrowing is removable: a run narrowed
     /// only by `diff`, `changed-since`, `changed-files`, `scope`, `file` or
-    /// `issue-type-filter` can be repeated unscoped to judge the baseline,
+    /// `rule-filter` can be repeated unscoped to judge the baseline,
     /// while `production`, `workspace` and `changed-workspaces` are the
     /// caller's own choice about what to analyze and an unscoped repeat would
     /// contradict it.
@@ -565,14 +565,14 @@ mod tests {
     fn reasons_serialize_in_declaration_order_whatever_the_insertion_order() {
         let forwards = BaselineScopeReasons::empty()
             .with(ScopeReason::Diff)
-            .with(ScopeReason::IssueTypeFilter)
+            .with(ScopeReason::RuleFilter)
             .with(ScopeReason::Production);
         let backwards = BaselineScopeReasons::empty()
             .with(ScopeReason::Production)
-            .with(ScopeReason::IssueTypeFilter)
+            .with(ScopeReason::RuleFilter)
             .with(ScopeReason::Diff);
 
-        let expected = serde_json::json!(["diff", "issue-type-filter", "production"]);
+        let expected = serde_json::json!(["diff", "rule-filter", "production"]);
         assert_eq!(
             serde_json::to_value(forwards).expect("reasons serialize"),
             expected
@@ -629,7 +629,7 @@ mod tests {
             ScopeReason::ChangedWorkspaces,
             ScopeReason::Scope,
             ScopeReason::File,
-            ScopeReason::IssueTypeFilter,
+            ScopeReason::RuleFilter,
             ScopeReason::Production,
         ] {
             let reasons = BaselineScopeReasons::empty().with(reason);
@@ -659,7 +659,7 @@ mod tests {
                 "changed-files",
                 "scope",
                 "file",
-                "issue-type-filter"
+                "rule-filter"
             ]
         );
     }

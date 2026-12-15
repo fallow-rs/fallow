@@ -124,7 +124,7 @@ fn the_filter_reports_exactly_the_requested_ids() {
 
     let expected: BTreeSet<String> = [export.clone(), tie.clone()].into_iter().collect();
     assert_eq!(reported_ids(&run.json), expected);
-    assert_eq!(run.json["total_issues"], 2);
+    assert_eq!(run.json["total_findings"], 2);
     let query = query(&run.json);
     assert_eq!(
         strings(&query["requested"]),
@@ -164,7 +164,7 @@ fn an_unknown_id_is_missing_and_conclusive_on_a_full_run() {
     let run = dead_code(dir.path(), &["--finding-id", UNKNOWN_ID]);
 
     assert!(reported_ids(&run.json).is_empty());
-    assert_eq!(run.json["total_issues"], 0);
+    assert_eq!(run.json["total_findings"], 0);
     let query = query(&run.json);
     assert!(strings(&query["found"]).is_empty());
     assert_eq!(strings(&query["missing"]), vec![UNKNOWN_ID.to_owned()]);

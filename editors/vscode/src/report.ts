@@ -1,4 +1,4 @@
-import { RESULT_KEYS } from "./generated/issue-types.js";
+import { RESULT_KEYS } from "./generated/rules.js";
 import type * as Wire from "./generated/output-contract.js";
 
 type CheckRow = Wire.CheckFinding;
@@ -8,7 +8,7 @@ type CheckRows = {
       CheckRow,
       { rule: R extends "stale-suppression" ? R | "missing-suppression-reason" : R }
     >["details"] & {
-      actions: Wire.IssueAction[];
+      actions: Wire.FindingAction[];
       finding_id: string;
     }
   >;
@@ -55,6 +55,16 @@ function expand({ details, actions, finding_id }: Row) {
 // rows in the health view. Older CLI builds already return that view.
 export function parseReport(text: string): unknown {
   const report = JSON.parse(text);
+  for (const section of [report, report.check, report.dead_code, report.architecture]) {
+    for (const counts of [section, section?.summary]) {
+      if (!counts || !Object.hasOwn(counts, "total_issues")) continue;
+      if (report.protocol_version !== undefined || Object.hasOwn(counts, "total_findings")) {
+        throw new Error("This report uses total_issues. Update Fallow to use total_findings.");
+      }
+      counts.total_findings = counts.total_issues;
+      delete counts.total_issues;
+    }
+  }
   if (report.protocol_version === undefined) {
     // The v3 CLI returns the grouped clone view directly.
     if (Object.hasOwn(report, "dupes")) {

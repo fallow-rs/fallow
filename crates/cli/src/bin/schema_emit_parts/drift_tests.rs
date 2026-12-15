@@ -628,7 +628,7 @@ fn committed_definitions_match_derived_property_keys() {
     }
     assert!(
         failures.is_empty(),
-        "schema drift detected ({} issue{}):\n\n  - {}\n\nRegenerate the in-scope `definitions` blocks with:\n    cargo run -p fallow-cli --features schema-emit --bin fallow-schema-emit > /tmp/emitted-schema.json\nthen reconcile the relevant entries in `docs/output-schema.json` against the derived shape, or update the Rust source if the schema change was the intended source of truth.",
+        "schema drift detected ({} finding{}):\n\n  - {}\n\nRegenerate the in-scope `definitions` blocks with:\n    cargo run -p fallow-cli --features schema-emit --bin fallow-schema-emit > /tmp/emitted-schema.json\nthen reconcile the relevant entries in `docs/output-schema.json` against the derived shape, or update the Rust source if the schema change was the intended source of truth.",
         failures.len(),
         if failures.len() == 1 { "" } else { "s" },
         failures.join("\n  - "),
@@ -673,7 +673,7 @@ fn committed_property_refs_match_derived_property_refs() {
 
     assert!(
         failures.is_empty(),
-        "schema `$ref` drift detected ({} issue{}):\n\n  - {}\n\nThe wire format produced by the Rust source disagrees with the type the committed schema documents. Either update `docs/output-schema.json` to point at the type the wire actually emits, or change the runtime to produce the documented shape.",
+        "schema `$ref` drift detected ({} finding{}):\n\n  - {}\n\nThe wire format produced by the Rust source disagrees with the type the committed schema documents. Either update `docs/output-schema.json` to point at the type the wire actually emits, or change the runtime to produce the documented shape.",
         failures.len(),
         if failures.len() == 1 { "" } else { "s" },
         failures.join("\n  - "),
@@ -778,13 +778,13 @@ fn committed_definitions_match_derived_structurally() {
     for name in committed.keys() {
         if !derived.contains_key(name) && !prune::is_hand_maintained(name) {
             failures.push(format!(
-                    "orphan in `docs/output-schema.json`: definition `{name}` is not produced by `derived_definitions()`. Run `npm run generate:contracts` to prune the stale entry, or register the type via `subschema_for::<{name}>()` in `derived_definitions`. (If the entry is hand-maintained pending another #384 item, add it to `HAND_MAINTAINED_ALLOW_LIST` in `schema_emit_parts/prune.rs` with a reason linking the issue.)"
+                    "orphan in `docs/output-schema.json`: definition `{name}` is not produced by `derived_definitions()`. Run `npm run generate:contracts` to prune the stale entry, or register the type via `subschema_for::<{name}>()` in `derived_definitions`. (If the entry is hand-maintained pending another #384 item, add it to `HAND_MAINTAINED_ALLOW_LIST` in `schema_emit_parts/prune.rs` with a reason linking the finding.)"
                 ));
         }
     }
     assert!(
         failures.is_empty(),
-        "{} structural drift issue{}:\n\n{}",
+        "{} structural drift finding{}:\n\n{}",
         failures.len(),
         if failures.len() == 1 { "" } else { "s" },
         failures.join("\n\n"),

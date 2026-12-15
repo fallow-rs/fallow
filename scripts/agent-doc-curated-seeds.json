@@ -174,13 +174,13 @@
       "section": "commands",
       "row": "explain",
       "column": "Key Flags",
-      "seed": "`issue_type`"
+      "seed": "`rule`"
     },
     {
       "section": "commands",
       "row": "explain",
       "column": "Purpose",
-      "seed": "Explain an issue type without running analysis"
+      "seed": "Explain a rule without running analysis"
     },
     {
       "section": "commands",
@@ -408,7 +408,7 @@
       "section": "commands",
       "row": "schema",
       "column": "Purpose",
-      "seed": "Dump fallow's capability manifest (commands, flags, issue types, MCP tools, plugins, and environment variables) as JSON."
+      "seed": "Dump fallow's capability manifest (commands, flags, rules, MCP tools, plugins, and environment variables) as JSON."
     },
     {
       "section": "commands",
@@ -636,7 +636,7 @@
       "section": "flags:dead-code-filters",
       "row": "stale-suppression",
       "column": "Description",
-      "seed": "Suppression comment or tag no longer matches any issue"
+      "seed": "Suppression comment or tag no longer matches any finding"
     },
     {
       "section": "flags:dead-code-filters",
@@ -837,538 +837,22 @@
       "seed": "Type export is never imported"
     },
     {
-      "section": "issue-types",
-      "row": "absent-component-prop",
-      "column": "Description",
-      "seed": "Known reachable callers omit an optional prop consumed inside its component; Opt-in manual review candidate; defaults to off. Inspect caller evidence and defaults before changing the component. No automatic fix."
-    },
-    {
-      "section": "issue-types",
-      "row": "added-dependency",
-      "column": "Description",
-      "seed": "The change adds a dependency"
-    },
-    {
-      "section": "issue-types",
-      "row": "added-suppression",
-      "column": "Description",
-      "seed": "The change adds a suppression comment"
-    },
-    {
-      "section": "issue-types",
-      "row": "boundary-call-violation",
-      "column": "Description",
-      "seed": "Zoned file calls a callee its zone forbids; Requires boundaries.calls.forbidden patterns."
-    },
-    {
-      "section": "issue-types",
-      "row": "boundary-coverage",
-      "column": "Description",
-      "seed": "Source file matches no configured architecture boundary zone; Requires boundaries.coverage.requireAllFiles."
-    },
-    {
-      "section": "issue-types",
-      "row": "boundary-violation",
-      "column": "Description",
-      "seed": "Import crosses a configured architecture boundary; Requires configured boundary zones (boundaries config)."
-    },
-    {
-      "section": "issue-types",
-      "row": "circular-dependency",
-      "column": "Description",
-      "seed": "Circular dependency chain detected"
-    },
-    {
-      "section": "issue-types",
-      "row": "client-server-leak",
-      "column": "Description",
-      "seed": "Client-bound code reaches a non-public env read"
-    },
-    {
-      "section": "issue-types",
-      "row": "code-duplication",
-      "column": "Description",
-      "seed": "Duplicated code block; Reported by fallow duplication (and bare fallow / fallow audit)"
-    },
-    {
-      "section": "issue-types",
-      "row": "constant-parameter",
-      "column": "Description",
-      "seed": "Each visible call passes a function parameter in the same way; Opt-in manual review candidate; defaults to off. Inspect the calls and the intent of the parameter before changing the function. No automatic fix."
-    },
-    {
-      "section": "issue-types",
-      "row": "css-broken-reference",
-      "column": "Description",
-      "seed": "CSS or CSS-in-JS reference resolves to no stylesheet definition"
-    },
-    {
-      "section": "issue-types",
-      "row": "css-dead-surface",
-      "column": "Description",
-      "seed": "CSS or CSS-in-JS surface appears unused"
-    },
-    {
-      "section": "issue-types",
-      "row": "css-duplicate-block",
-      "column": "Description",
-      "seed": "CSS or CSS-in-JS declaration block is duplicated across rules"
-    },
-    {
-      "section": "issue-types",
-      "row": "css-selector-complexity",
-      "column": "Description",
-      "seed": "CSS selector, nesting, or important usage is structurally complex"
-    },
-    {
-      "section": "issue-types",
-      "row": "css-token-drift",
-      "column": "Description",
-      "seed": "CSS or CSS-in-JS hardcoded styling value bypasses the design token system"
-    },
-    {
-      "section": "issue-types",
-      "row": "deprecated-export-in-use",
-      "column": "Description",
-      "seed": "Export marked @deprecated is still referenced"
-    },
-    {
-      "section": "issue-types",
-      "row": "dev-dependency-in-production",
-      "column": "Description",
-      "seed": "devDependency imported by production code with a runtime import"
-    },
-    {
-      "section": "issue-types",
-      "row": "diverged-clone-sibling",
-      "column": "Description",
-      "seed": "The change edits one copy of duplicated code but not its siblings"
-    },
-    {
-      "section": "issue-types",
-      "row": "duplicate-export",
-      "column": "Description",
-      "seed": "Export name appears in multiple modules; fallow fix can add an ignoreExports rule to the fallow config instead of editing source"
-    },
-    {
-      "section": "issue-types",
-      "row": "duplicate-export-alias",
-      "column": "Description",
-      "seed": "One module exports one binding under two or more names"
-    },
-    {
-      "section": "issue-types",
-      "row": "duplicate-prop-shape",
-      "column": "Description",
-      "seed": "Three or more React/Preact components across two or more files declare an identical prop-name set (a missing shared Props type); Opt-in: set rules.duplicate-prop-shape to warn or error to enable. Defaults to off."
-    },
-    {
-      "section": "issue-types",
-      "row": "dynamic-segment-name-conflict",
-      "column": "Description",
-      "seed": "Sibling Next.js dynamic route segments use different slug names at the same position"
-    },
-    {
-      "section": "issue-types",
-      "row": "empty-catalog-group",
-      "column": "Description",
-      "seed": "Named catalog group has no entries"
-    },
-    {
-      "section": "issue-types",
-      "row": "feature-flag",
-      "column": "Description",
-      "seed": "Detected feature flag pattern; Reported by fallow flags"
-    },
-    {
-      "section": "issue-types",
-      "row": "flag-retirement-candidate",
-      "column": "Description",
-      "seed": "Feature flag is a retirement candidate"
-    },
-    {
-      "section": "issue-types",
-      "row": "hardcoded-secret",
-      "column": "Description",
-      "seed": "Provider-prefixed or contextual secret literals require verification; Include-required category: enable via security.categories.include"
-    },
-    {
-      "section": "issue-types",
-      "row": "high-cognitive-complexity",
-      "column": "Description",
-      "seed": "Function has high cognitive complexity"
-    },
-    {
-      "section": "issue-types",
-      "row": "high-complexity",
-      "column": "Description",
-      "seed": "Function exceeds both complexity thresholds"
-    },
-    {
-      "section": "issue-types",
-      "row": "high-crap-score",
-      "column": "Description",
-      "seed": "Function has a high CRAP score (complexity combined with low coverage)"
-    },
-    {
-      "section": "issue-types",
-      "row": "high-cyclomatic-complexity",
-      "column": "Description",
-      "seed": "Function has high cyclomatic complexity"
-    },
-    {
-      "section": "issue-types",
-      "row": "invalid-client-export",
-      "column": "Description",
-      "seed": "\"use client\" file exports a server-only / route-config name; Requires the project to declare next"
-    },
-    {
-      "section": "issue-types",
-      "row": "long-file",
-      "column": "Description",
-      "seed": "File has more lines than the file-length threshold"
-    },
-    {
-      "section": "issue-types",
-      "row": "low-signal-test",
-      "column": "Description",
-      "seed": "Test provides weak or noisy verification signal; Opt-in check for test files; the rule defaults to off. Production mode skips test files."
-    },
-    {
-      "section": "issue-types",
-      "row": "misconfigured-dependency-override",
-      "column": "Description",
-      "seed": "Package-manager override has an unparsable key or value"
-    },
-    {
-      "section": "issue-types",
-      "row": "misplaced-directive",
-      "column": "Description",
-      "seed": "\"use client\" / \"use server\" directive is not in the leading position and is ignored; Requires the project to declare a React Server Components bundler, such as next, waku or @vitejs/plugin-rsc"
-    },
-    {
-      "section": "issue-types",
-      "row": "missing-suppression-reason",
-      "column": "Description",
-      "seed": "Suppression comment omits a required reason"
-    },
-    {
-      "section": "issue-types",
-      "row": "mixed-client-server-barrel",
-      "column": "Description",
-      "seed": "Barrel re-exports both a \"use client\" module and a server-only module; Requires the project to declare a React Server Components bundler, such as next, waku or @vitejs/plugin-rsc"
-    },
-    {
-      "section": "issue-types",
-      "row": "mutation-survived",
-      "column": "Description",
-      "seed": "A small code change made no test fail"
-    },
-    {
-      "section": "issue-types",
-      "row": "namespace-escape",
-      "column": "Description",
-      "seed": "Namespace binding is used as a whole value, so its exports are not checked; Opt-in coverage check of unused exports; the rule defaults to off"
-    },
-    {
-      "section": "issue-types",
-      "row": "package-cycle",
-      "column": "Description",
-      "seed": "Two or more workspace packages import each other in a loop; Requires a workspace with two or more packages."
-    },
-    {
-      "section": "issue-types",
-      "row": "policy-violation",
-      "column": "Description",
-      "seed": "Usage violates a configured rule-pack or bannedDependencies policy; Requires a configured rule pack (rulePacks config)."
-    },
-    {
-      "section": "issue-types",
-      "row": "private-type-leak",
-      "column": "Description",
-      "seed": "Exported signature references a private type; Opt-in API hygiene check; the rule defaults to off"
-    },
-    {
-      "section": "issue-types",
-      "row": "prop-drilling",
-      "column": "Description",
-      "seed": "A React/Preact prop is forwarded unchanged through 2 or more components to a distant consumer; Opt-in: error gates CI; warn remains advisory even with --fail-on-issues. Defaults to off. Source-hop overrides decide severity."
-    },
-    {
-      "section": "issue-types",
-      "row": "re-export-cycle",
-      "column": "Description",
-      "seed": "Two or more barrel files re-export from each other in a loop"
-    },
-    {
-      "section": "issue-types",
-      "row": "refactoring-target",
-      "column": "Description",
-      "seed": "File identified as a high-priority refactoring candidate"
-    },
-    {
-      "section": "issue-types",
-      "row": "route-collision",
-      "column": "Description",
-      "seed": "Two or more Next.js App Router route files resolve to the same URL"
-    },
-    {
-      "section": "issue-types",
-      "row": "shallow-directory",
-      "column": "Description",
-      "seed": "Directory shows as many interface items as it hides"
-    },
-    {
-      "section": "issue-types",
-      "row": "stale-suppression",
-      "column": "Description",
-      "seed": "Suppression comment or tag no longer matches any issue; Fix by removing the stale suppression marker itself"
-    },
-    {
-      "section": "issue-types",
-      "row": "tainted-sink",
-      "column": "Description",
-      "seed": "Syntactic security sink candidates require verification"
-    },
-    {
-      "section": "issue-types",
-      "row": "test-only-branch",
-      "column": "Description",
-      "seed": "The change adds a test-environment branch to source code"
-    },
-    {
-      "section": "issue-types",
-      "row": "test-only-dependency",
-      "column": "Description",
-      "seed": "Production dependency only imported by test files; --only-rules misplaced-deps excludes this kind in --production mode"
-    },
-    {
-      "section": "issue-types",
-      "row": "test-only-export",
-      "column": "Description",
-      "seed": "Export is used only by test-side files; Opt-in check for default-scope runs; the rule defaults to off. No automatic fix, because a removal breaks the test-side importers."
-    },
-    {
-      "section": "issue-types",
-      "row": "thin-wrapper",
-      "column": "Description",
-      "seed": "A React/Preact component whose whole body is a single spread-forwarded child render (a candidate for inlining); Opt-in: set rules.thin-wrapper to warn or error to enable. Defaults to off."
-    },
-    {
-      "section": "issue-types",
-      "row": "type-only-dependency",
-      "column": "Description",
-      "seed": "Production dependency only used via type-only imports; --only-rules misplaced-deps reports this kind only in --production mode"
-    },
-    {
-      "section": "issue-types",
-      "row": "unlisted-binary",
-      "column": "Description",
-      "seed": "Binary used but provided by no installed package; Needs installed dependencies; a project without a root node_modules reports none"
-    },
-    {
-      "section": "issue-types",
-      "row": "unlisted-dependency",
-      "column": "Description",
-      "seed": "Dependency used but not in package.json"
-    },
-    {
-      "section": "issue-types",
-      "row": "unproduced-catch-tag",
-      "column": "Description",
-      "seed": "A catchTag handler names a project error tag that no code produces"
-    },
-    {
-      "section": "issue-types",
-      "row": "unprovided-inject",
-      "column": "Description",
-      "seed": "inject() / getContext() reads a key that no provide() / setContext() supplies"
-    },
-    {
-      "section": "issue-types",
-      "row": "unrendered-component",
-      "column": "Description",
-      "seed": "A component is reachable through a barrel but rendered nowhere"
-    },
-    {
-      "section": "issue-types",
-      "row": "unresolved-catalog-reference",
-      "column": "Description",
-      "seed": "package.json references a catalog that does not declare the package"
-    },
-    {
-      "section": "issue-types",
-      "row": "unresolved-import",
-      "column": "Description",
-      "seed": "Import could not be resolved"
-    },
-    {
-      "section": "issue-types",
-      "row": "untested-export",
-      "column": "Description",
-      "seed": "Runtime-reachable export has no test dependency path"
-    },
-    {
-      "section": "issue-types",
-      "row": "untested-file",
-      "column": "Description",
-      "seed": "Runtime-reachable file has no test dependency path"
-    },
-    {
-      "section": "issue-types",
-      "row": "unused-catalog-entry",
-      "column": "Description",
-      "seed": "Catalog entry not referenced by any workspace package"
-    },
-    {
-      "section": "issue-types",
-      "row": "unused-class-member",
-      "column": "Description",
-      "seed": "Class member is never referenced; The default is error when type-aware analysis confirms no static references with complete reachability evidence."
-    },
-    {
-      "section": "issue-types",
-      "row": "unused-component-emit",
-      "column": "Description",
-      "seed": "A Vue <script setup> defineEmits event is emitted nowhere in its own component"
-    },
-    {
-      "section": "issue-types",
-      "row": "unused-component-input",
-      "column": "Description",
-      "seed": "An Angular @Input() / signal input() / model() input is read nowhere in its own component"
-    },
-    {
-      "section": "issue-types",
-      "row": "unused-component-output",
-      "column": "Description",
-      "seed": "An Angular @Output() / signal output() output is emitted nowhere in its own component"
-    },
-    {
-      "section": "issue-types",
-      "row": "unused-component-prop",
-      "column": "Description",
-      "seed": "A Vue, Svelte, or React component prop is referenced nowhere in its own component"
-    },
-    {
-      "section": "issue-types",
-      "row": "unused-dependency",
-      "column": "Description",
-      "seed": "Dependency listed but never imported; --only-rules unused-deps selects unused packages. Use --only-rules unused-deps,misplaced-deps for the v3 selection."
-    },
-    {
-      "section": "issue-types",
-      "row": "unused-dependency-override",
-      "column": "Description",
-      "seed": "Package-manager override target is not declared or resolved"
-    },
-    {
-      "section": "issue-types",
-      "row": "unused-dev-dependency",
-      "column": "Description",
-      "seed": "Dev dependency listed but never imported; --only-rules unused-deps selects unused packages. Use --only-rules unused-deps,misplaced-deps for the v3 selection."
-    },
-    {
-      "section": "issue-types",
-      "row": "unused-effect-layer",
-      "column": "Description",
-      "seed": "An Effect layer is composed only into layers that nothing uses"
-    },
-    {
-      "section": "issue-types",
-      "row": "unused-enum-member",
-      "column": "Description",
-      "seed": "Enum member is never referenced"
-    },
-    {
-      "section": "issue-types",
-      "row": "unused-export",
-      "column": "Description",
-      "seed": "Export is never imported"
-    },
-    {
-      "section": "issue-types",
-      "row": "unused-file",
-      "column": "Description",
-      "seed": "File is not reachable from any entry point"
-    },
-    {
-      "section": "issue-types",
-      "row": "unused-load-data-key",
-      "column": "Description",
-      "seed": "A SvelteKit load() or React Router / Remix loader return-object key is read by no consumer"
-    },
-    {
-      "section": "issue-types",
-      "row": "unused-namespace-member",
-      "column": "Description",
-      "seed": "Namespace member is never referenced"
-    },
-    {
-      "section": "issue-types",
-      "row": "unused-optional-dependency",
-      "column": "Description",
-      "seed": "Optional dependency listed but never imported; --only-rules unused-deps selects unused packages. Use --only-rules unused-deps,misplaced-deps for the v3 selection."
-    },
-    {
-      "section": "issue-types",
-      "row": "unused-protected-class-member",
-      "column": "Description",
-      "seed": "Protected class member is never referenced"
-    },
-    {
-      "section": "issue-types",
-      "row": "unused-server-action",
-      "column": "Description",
-      "seed": "A Next.js Server Action exported from a \"use server\" file is referenced by no code in the project"
-    },
-    {
-      "section": "issue-types",
-      "row": "unused-store-member",
-      "column": "Description",
-      "seed": "Store member is never accessed by any consumer"
-    },
-    {
-      "section": "issue-types",
-      "row": "unused-svelte-event",
-      "column": "Description",
-      "seed": "A Svelte component dispatches a createEventDispatcher event whose name is listened to nowhere in the project"
-    },
-    {
-      "section": "issue-types",
-      "row": "unused-tagged-error",
-      "column": "Description",
-      "seed": "An Effect tagged error class is referenced only as a type or a catchTag string, and no code constructs or fails with it"
-    },
-    {
-      "section": "issue-types",
-      "row": "unused-type",
-      "column": "Description",
-      "seed": "Type export is never imported"
-    },
-    {
-      "section": "issue-types",
-      "row": "weakened-tests",
-      "column": "Description",
-      "seed": "The change weakens tests or a coverage threshold"
-    },
-    {
       "section": "mcp-resources",
       "row": "fallow://explain",
       "column": "Description",
-      "seed": "Index of all explainable issue types with one-line summaries and fallow://explain/{issue_type} URIs"
+      "seed": "Index of all explainable rules with one-line summaries and fallow://explain/{rule} URIs"
     },
     {
       "section": "mcp-resources",
-      "row": "fallow://explain/{issue_type}",
+      "row": "fallow://explain/{rule}",
       "column": "Description",
-      "seed": "Explanation for an issue type (same payload as fallow explain <issue-type> --format json): name, summary, rationale, example, fix guidance, and docs URL. Accepts the bare ID (unused-export), namespaced ID (fallow/unused-export), or CLI filter name; see fallow://explain for the index"
+      "seed": "Explanation for a rule (same payload as fallow explain <rule> --format json): name, summary, rationale, example, fix guidance, and docs URL. Accepts the bare ID (unused-export), namespaced ID (fallow/unused-export), or CLI filter name; see fallow://explain for the index"
     },
     {
       "section": "mcp-resources",
-      "row": "fallow://issue-types",
+      "row": "fallow://rules",
       "column": "Description",
-      "seed": "Every issue type with its command, category, config key, zero-config default severity, opt-in flag, fixable flag, docs URL, and explain resource URI"
+      "seed": "Every rule with its command, category, config key, zero-config default severity, opt-in flag, fixable flag, docs URL, and explain resource URI"
     },
     {
       "section": "mcp-resources",
@@ -1464,7 +948,7 @@
       "section": "mcp-tools",
       "row": "fallow_explain",
       "column": "Description",
-      "seed": "Explain an issue type (rationale, examples, and fix guidance) without running an analysis"
+      "seed": "Explain a rule (rationale, examples, and fix guidance) without running an analysis"
     },
     {
       "section": "mcp-tools",
@@ -1681,6 +1165,522 @@
       "row": "trace_symbol",
       "column": "Description",
       "seed": "Trace a TypeScript symbol with type-checker references, namespace identity, aliases, and re-export hops. Root trace fields show syntactic context, while semantic.references, semantic.status, and semantic.identity give exact type-checked evidence scoped to semantic.target.namespace (extra root references reflect broader syntactic matches). Reports project-wide reference evidence for Fallow decisions."
+    },
+    {
+      "section": "rules",
+      "row": "absent-component-prop",
+      "column": "Description",
+      "seed": "Known reachable callers omit an optional prop consumed inside its component; Opt-in manual review candidate; defaults to off. Inspect caller evidence and defaults before changing the component. No automatic fix."
+    },
+    {
+      "section": "rules",
+      "row": "added-dependency",
+      "column": "Description",
+      "seed": "The change adds a dependency"
+    },
+    {
+      "section": "rules",
+      "row": "added-suppression",
+      "column": "Description",
+      "seed": "The change adds a suppression comment"
+    },
+    {
+      "section": "rules",
+      "row": "boundary-call-violation",
+      "column": "Description",
+      "seed": "Zoned file calls a callee its zone forbids; Requires boundaries.calls.forbidden patterns."
+    },
+    {
+      "section": "rules",
+      "row": "boundary-coverage",
+      "column": "Description",
+      "seed": "Source file matches no configured architecture boundary zone; Requires boundaries.coverage.requireAllFiles."
+    },
+    {
+      "section": "rules",
+      "row": "boundary-violation",
+      "column": "Description",
+      "seed": "Import crosses a configured architecture boundary; Requires configured boundary zones (boundaries config)."
+    },
+    {
+      "section": "rules",
+      "row": "circular-dependency",
+      "column": "Description",
+      "seed": "Circular dependency chain detected"
+    },
+    {
+      "section": "rules",
+      "row": "client-server-leak",
+      "column": "Description",
+      "seed": "Client-bound code reaches a non-public env read"
+    },
+    {
+      "section": "rules",
+      "row": "code-duplication",
+      "column": "Description",
+      "seed": "Duplicated code block; Reported by fallow duplication (and bare fallow / fallow audit)"
+    },
+    {
+      "section": "rules",
+      "row": "constant-parameter",
+      "column": "Description",
+      "seed": "Each visible call passes a function parameter in the same way; Opt-in manual review candidate; defaults to off. Inspect the calls and the intent of the parameter before changing the function. No automatic fix."
+    },
+    {
+      "section": "rules",
+      "row": "css-broken-reference",
+      "column": "Description",
+      "seed": "CSS or CSS-in-JS reference resolves to no stylesheet definition"
+    },
+    {
+      "section": "rules",
+      "row": "css-dead-surface",
+      "column": "Description",
+      "seed": "CSS or CSS-in-JS surface appears unused"
+    },
+    {
+      "section": "rules",
+      "row": "css-duplicate-block",
+      "column": "Description",
+      "seed": "CSS or CSS-in-JS declaration block is duplicated across rules"
+    },
+    {
+      "section": "rules",
+      "row": "css-selector-complexity",
+      "column": "Description",
+      "seed": "CSS selector, nesting, or important usage is structurally complex"
+    },
+    {
+      "section": "rules",
+      "row": "css-token-drift",
+      "column": "Description",
+      "seed": "CSS or CSS-in-JS hardcoded styling value bypasses the design token system"
+    },
+    {
+      "section": "rules",
+      "row": "deprecated-export-in-use",
+      "column": "Description",
+      "seed": "Export marked @deprecated is still referenced"
+    },
+    {
+      "section": "rules",
+      "row": "dev-dependency-in-production",
+      "column": "Description",
+      "seed": "devDependency imported by production code with a runtime import"
+    },
+    {
+      "section": "rules",
+      "row": "diverged-clone-sibling",
+      "column": "Description",
+      "seed": "The change edits one copy of duplicated code but not its siblings"
+    },
+    {
+      "section": "rules",
+      "row": "duplicate-export",
+      "column": "Description",
+      "seed": "Export name appears in multiple modules; fallow fix can add an ignoreExports rule to the fallow config instead of editing source"
+    },
+    {
+      "section": "rules",
+      "row": "duplicate-export-alias",
+      "column": "Description",
+      "seed": "One module exports one binding under two or more names"
+    },
+    {
+      "section": "rules",
+      "row": "duplicate-prop-shape",
+      "column": "Description",
+      "seed": "Three or more React/Preact components across two or more files declare an identical prop-name set (a missing shared Props type); Opt-in: set rules.duplicate-prop-shape to warn or error to enable. Defaults to off."
+    },
+    {
+      "section": "rules",
+      "row": "dynamic-segment-name-conflict",
+      "column": "Description",
+      "seed": "Sibling Next.js dynamic route segments use different slug names at the same position"
+    },
+    {
+      "section": "rules",
+      "row": "empty-catalog-group",
+      "column": "Description",
+      "seed": "Named catalog group has no entries"
+    },
+    {
+      "section": "rules",
+      "row": "feature-flag",
+      "column": "Description",
+      "seed": "Detected feature flag pattern; Reported by fallow flags"
+    },
+    {
+      "section": "rules",
+      "row": "flag-retirement-candidate",
+      "column": "Description",
+      "seed": "Feature flag is a retirement candidate"
+    },
+    {
+      "section": "rules",
+      "row": "hardcoded-secret",
+      "column": "Description",
+      "seed": "Provider-prefixed or contextual secret literals require verification; Include-required category: enable via security.categories.include"
+    },
+    {
+      "section": "rules",
+      "row": "high-cognitive-complexity",
+      "column": "Description",
+      "seed": "Function has high cognitive complexity"
+    },
+    {
+      "section": "rules",
+      "row": "high-complexity",
+      "column": "Description",
+      "seed": "Function exceeds both complexity thresholds"
+    },
+    {
+      "section": "rules",
+      "row": "high-crap-score",
+      "column": "Description",
+      "seed": "Function has a high CRAP score (complexity combined with low coverage)"
+    },
+    {
+      "section": "rules",
+      "row": "high-cyclomatic-complexity",
+      "column": "Description",
+      "seed": "Function has high cyclomatic complexity"
+    },
+    {
+      "section": "rules",
+      "row": "invalid-client-export",
+      "column": "Description",
+      "seed": "\"use client\" file exports a server-only / route-config name; Requires the project to declare next"
+    },
+    {
+      "section": "rules",
+      "row": "long-file",
+      "column": "Description",
+      "seed": "File has more lines than the file-length threshold"
+    },
+    {
+      "section": "rules",
+      "row": "low-signal-test",
+      "column": "Description",
+      "seed": "Test provides weak or noisy verification signal; Opt-in check for test files; the rule defaults to off. Production mode skips test files."
+    },
+    {
+      "section": "rules",
+      "row": "misconfigured-dependency-override",
+      "column": "Description",
+      "seed": "Package-manager override has an unparsable key or value"
+    },
+    {
+      "section": "rules",
+      "row": "misplaced-directive",
+      "column": "Description",
+      "seed": "\"use client\" / \"use server\" directive is not in the leading position and is ignored; Requires the project to declare a React Server Components bundler, such as next, waku or @vitejs/plugin-rsc"
+    },
+    {
+      "section": "rules",
+      "row": "missing-suppression-reason",
+      "column": "Description",
+      "seed": "Suppression comment omits a required reason"
+    },
+    {
+      "section": "rules",
+      "row": "mixed-client-server-barrel",
+      "column": "Description",
+      "seed": "Barrel re-exports both a \"use client\" module and a server-only module; Requires the project to declare a React Server Components bundler, such as next, waku or @vitejs/plugin-rsc"
+    },
+    {
+      "section": "rules",
+      "row": "mutation-survived",
+      "column": "Description",
+      "seed": "A small code change made no test fail"
+    },
+    {
+      "section": "rules",
+      "row": "namespace-escape",
+      "column": "Description",
+      "seed": "Namespace binding is used as a whole value, so its exports are not checked; Opt-in coverage check of unused exports; the rule defaults to off"
+    },
+    {
+      "section": "rules",
+      "row": "package-cycle",
+      "column": "Description",
+      "seed": "Two or more workspace packages import each other in a loop; Requires a workspace with two or more packages."
+    },
+    {
+      "section": "rules",
+      "row": "policy-violation",
+      "column": "Description",
+      "seed": "Usage violates a configured rule-pack or bannedDependencies policy; Requires a configured rule pack (rulePacks config)."
+    },
+    {
+      "section": "rules",
+      "row": "private-type-leak",
+      "column": "Description",
+      "seed": "Exported signature references a private type; Opt-in API hygiene check; the rule defaults to off"
+    },
+    {
+      "section": "rules",
+      "row": "prop-drilling",
+      "column": "Description",
+      "seed": "A React/Preact prop is forwarded unchanged through 2 or more components to a distant consumer; Opt-in: error gates CI; warn remains advisory even with --fail-on-findings. Defaults to off. Source-hop overrides decide severity."
+    },
+    {
+      "section": "rules",
+      "row": "re-export-cycle",
+      "column": "Description",
+      "seed": "Two or more barrel files re-export from each other in a loop"
+    },
+    {
+      "section": "rules",
+      "row": "refactoring-target",
+      "column": "Description",
+      "seed": "File identified as a high-priority refactoring candidate"
+    },
+    {
+      "section": "rules",
+      "row": "route-collision",
+      "column": "Description",
+      "seed": "Two or more Next.js App Router route files resolve to the same URL"
+    },
+    {
+      "section": "rules",
+      "row": "shallow-directory",
+      "column": "Description",
+      "seed": "Directory shows as many interface items as it hides"
+    },
+    {
+      "section": "rules",
+      "row": "stale-suppression",
+      "column": "Description",
+      "seed": "Suppression comment or tag no longer matches any finding; Fix by removing the stale suppression marker itself"
+    },
+    {
+      "section": "rules",
+      "row": "tainted-sink",
+      "column": "Description",
+      "seed": "Syntactic security sink candidates require verification"
+    },
+    {
+      "section": "rules",
+      "row": "test-only-branch",
+      "column": "Description",
+      "seed": "The change adds a test-environment branch to source code"
+    },
+    {
+      "section": "rules",
+      "row": "test-only-dependency",
+      "column": "Description",
+      "seed": "Production dependency only imported by test files; --only-rules misplaced-deps excludes this kind in --production mode"
+    },
+    {
+      "section": "rules",
+      "row": "test-only-export",
+      "column": "Description",
+      "seed": "Export is used only by test-side files; Opt-in check for default-scope runs; the rule defaults to off. No automatic fix, because a removal breaks the test-side importers."
+    },
+    {
+      "section": "rules",
+      "row": "thin-wrapper",
+      "column": "Description",
+      "seed": "A React/Preact component whose whole body is a single spread-forwarded child render (a candidate for inlining); Opt-in: set rules.thin-wrapper to warn or error to enable. Defaults to off."
+    },
+    {
+      "section": "rules",
+      "row": "type-only-dependency",
+      "column": "Description",
+      "seed": "Production dependency only used via type-only imports; --only-rules misplaced-deps reports this kind only in --production mode"
+    },
+    {
+      "section": "rules",
+      "row": "unlisted-binary",
+      "column": "Description",
+      "seed": "Binary used but provided by no installed package; Needs installed dependencies; a project without a root node_modules reports none"
+    },
+    {
+      "section": "rules",
+      "row": "unlisted-dependency",
+      "column": "Description",
+      "seed": "Dependency used but not in package.json"
+    },
+    {
+      "section": "rules",
+      "row": "unproduced-catch-tag",
+      "column": "Description",
+      "seed": "A catchTag handler names a project error tag that no code produces"
+    },
+    {
+      "section": "rules",
+      "row": "unprovided-inject",
+      "column": "Description",
+      "seed": "inject() / getContext() reads a key that no provide() / setContext() supplies"
+    },
+    {
+      "section": "rules",
+      "row": "unrendered-component",
+      "column": "Description",
+      "seed": "A component is reachable through a barrel but rendered nowhere"
+    },
+    {
+      "section": "rules",
+      "row": "unresolved-catalog-reference",
+      "column": "Description",
+      "seed": "package.json references a catalog that does not declare the package"
+    },
+    {
+      "section": "rules",
+      "row": "unresolved-import",
+      "column": "Description",
+      "seed": "Import could not be resolved"
+    },
+    {
+      "section": "rules",
+      "row": "untested-export",
+      "column": "Description",
+      "seed": "Runtime-reachable export has no test dependency path"
+    },
+    {
+      "section": "rules",
+      "row": "untested-file",
+      "column": "Description",
+      "seed": "Runtime-reachable file has no test dependency path"
+    },
+    {
+      "section": "rules",
+      "row": "unused-catalog-entry",
+      "column": "Description",
+      "seed": "Catalog entry not referenced by any workspace package"
+    },
+    {
+      "section": "rules",
+      "row": "unused-class-member",
+      "column": "Description",
+      "seed": "Class member is never referenced; The default is error when type-aware analysis confirms no static references with complete reachability evidence."
+    },
+    {
+      "section": "rules",
+      "row": "unused-component-emit",
+      "column": "Description",
+      "seed": "A Vue <script setup> defineEmits event is emitted nowhere in its own component"
+    },
+    {
+      "section": "rules",
+      "row": "unused-component-input",
+      "column": "Description",
+      "seed": "An Angular @Input() / signal input() / model() input is read nowhere in its own component"
+    },
+    {
+      "section": "rules",
+      "row": "unused-component-output",
+      "column": "Description",
+      "seed": "An Angular @Output() / signal output() output is emitted nowhere in its own component"
+    },
+    {
+      "section": "rules",
+      "row": "unused-component-prop",
+      "column": "Description",
+      "seed": "A Vue, Svelte, or React component prop is referenced nowhere in its own component"
+    },
+    {
+      "section": "rules",
+      "row": "unused-dependency",
+      "column": "Description",
+      "seed": "Dependency listed but never imported; --only-rules unused-deps selects unused packages. Use --only-rules unused-deps,misplaced-deps for the v3 selection."
+    },
+    {
+      "section": "rules",
+      "row": "unused-dependency-override",
+      "column": "Description",
+      "seed": "Package-manager override target is not declared or resolved"
+    },
+    {
+      "section": "rules",
+      "row": "unused-dev-dependency",
+      "column": "Description",
+      "seed": "Dev dependency listed but never imported; --only-rules unused-deps selects unused packages. Use --only-rules unused-deps,misplaced-deps for the v3 selection."
+    },
+    {
+      "section": "rules",
+      "row": "unused-effect-layer",
+      "column": "Description",
+      "seed": "An Effect layer is composed only into layers that nothing uses"
+    },
+    {
+      "section": "rules",
+      "row": "unused-enum-member",
+      "column": "Description",
+      "seed": "Enum member is never referenced"
+    },
+    {
+      "section": "rules",
+      "row": "unused-export",
+      "column": "Description",
+      "seed": "Export is never imported"
+    },
+    {
+      "section": "rules",
+      "row": "unused-file",
+      "column": "Description",
+      "seed": "File is not reachable from any entry point"
+    },
+    {
+      "section": "rules",
+      "row": "unused-load-data-key",
+      "column": "Description",
+      "seed": "A SvelteKit load() or React Router / Remix loader return-object key is read by no consumer"
+    },
+    {
+      "section": "rules",
+      "row": "unused-namespace-member",
+      "column": "Description",
+      "seed": "Namespace member is never referenced"
+    },
+    {
+      "section": "rules",
+      "row": "unused-optional-dependency",
+      "column": "Description",
+      "seed": "Optional dependency listed but never imported; --only-rules unused-deps selects unused packages. Use --only-rules unused-deps,misplaced-deps for the v3 selection."
+    },
+    {
+      "section": "rules",
+      "row": "unused-protected-class-member",
+      "column": "Description",
+      "seed": "Protected class member is never referenced"
+    },
+    {
+      "section": "rules",
+      "row": "unused-server-action",
+      "column": "Description",
+      "seed": "A Next.js Server Action exported from a \"use server\" file is referenced by no code in the project"
+    },
+    {
+      "section": "rules",
+      "row": "unused-store-member",
+      "column": "Description",
+      "seed": "Store member is never accessed by any consumer"
+    },
+    {
+      "section": "rules",
+      "row": "unused-svelte-event",
+      "column": "Description",
+      "seed": "A Svelte component dispatches a createEventDispatcher event whose name is listened to nowhere in the project"
+    },
+    {
+      "section": "rules",
+      "row": "unused-tagged-error",
+      "column": "Description",
+      "seed": "An Effect tagged error class is referenced only as a type or a catchTag string, and no code constructs or fails with it"
+    },
+    {
+      "section": "rules",
+      "row": "unused-type",
+      "column": "Description",
+      "seed": "Type export is never imported"
+    },
+    {
+      "section": "rules",
+      "row": "weakened-tests",
+      "column": "Description",
+      "seed": "The change weakens tests or a coverage threshold"
     }
   ]
 }

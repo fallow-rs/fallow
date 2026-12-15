@@ -1085,7 +1085,7 @@ fn finish_audit_result(
     }
     let summary = outcome.summary;
     let findings =
-        summary.dead_code_issues + summary.complexity_findings + summary.duplication_clone_groups;
+        summary.dead_code_findings + summary.complexity_findings + summary.duplication_clone_groups;
     crate::run_facts::observe(|facts| facts.note_final_result_count(findings));
     let AuditShas { base_sha, head_sha } = input.shas;
     let AuditReports {

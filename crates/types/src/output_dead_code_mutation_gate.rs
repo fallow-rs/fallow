@@ -117,13 +117,13 @@ fn every_finding_type() -> Vec<GatedPair> {
 /// Erases the finding type down to what a mutation surface needs: the gate,
 /// the actions it gates, and the annotation-pass write.
 trait Gated {
-    fn actions(&self) -> &[IssueAction];
+    fn actions(&self) -> &[FindingAction];
     fn gate_allows_mutation(&self) -> bool;
     fn stamp(&mut self, caveats: Vec<ReachabilityCaveat>);
 }
 
 impl<T: MutationEvidence + CaveatedFinding + HasActions> Gated for T {
-    fn actions(&self) -> &[IssueAction] {
+    fn actions(&self) -> &[FindingAction] {
         HasActions::actions(self)
     }
     fn gate_allows_mutation(&self) -> bool {
@@ -135,12 +135,12 @@ impl<T: MutationEvidence + CaveatedFinding + HasActions> Gated for T {
 }
 
 trait HasActions {
-    fn actions(&self) -> &[IssueAction];
+    fn actions(&self) -> &[FindingAction];
 }
 
 macro_rules! has_actions {
         ($($ty:ty),+ $(,)?) => { $( impl HasActions for $ty {
-            fn actions(&self) -> &[IssueAction] { &self.actions }
+            fn actions(&self) -> &[FindingAction] { &self.actions }
         } )+ };
     }
 has_actions!(
@@ -196,7 +196,7 @@ fn an_uncaveated_finding_keeps_its_auto_fix() {
         );
         if auto_fixable_types.contains(&name) {
             assert!(
-                clean.actions().iter().any(IssueAction::is_auto_fixable),
+                clean.actions().iter().any(FindingAction::is_auto_fixable),
                 "{name}: the gate must not withhold a mutation the run has the evidence for"
             );
         }
@@ -213,7 +213,7 @@ fn the_gate_downgrades_a_mutation_without_removing_it() {
     caveated.set_reachability_caveats(BOTH.to_vec());
 
     assert_eq!(caveated.actions.len(), clean.actions.len());
-    let IssueAction::Fix(fix) = &caveated.actions[0] else {
+    let FindingAction::Fix(fix) = &caveated.actions[0] else {
         panic!("position 0 stays the fix action");
     };
     assert!(!fix.auto_fixable);
@@ -234,7 +234,7 @@ fn a_gated_mutation_keeps_the_note_it_already_had() {
     let mut finding = UnusedExportFinding::with_actions(re_export);
     finding.set_reachability_caveats(vec![ReachabilityCaveat::IncompleteImportGraph]);
 
-    let IssueAction::Fix(fix) = &finding.actions[0] else {
+    let FindingAction::Fix(fix) = &finding.actions[0] else {
         panic!("position 0 stays the fix action");
     };
     let note = fix.note.as_deref().expect("note present");
@@ -255,20 +255,20 @@ fn a_gated_mutation_keeps_the_note_it_already_had() {
 fn a_store_member_exposes_no_mutation_at_all() {
     let store = UnusedStoreMemberFinding::with_actions(member("total"));
     assert!(
-        !store.actions.iter().any(IssueAction::is_auto_fixable),
+        !store.actions.iter().any(FindingAction::is_auto_fixable),
         "a store member must expose no automatically applicable mutation"
     );
     assert!(
         !store
             .actions
             .iter()
-            .any(|action| matches!(action, IssueAction::Fix(_))),
+            .any(|action| matches!(action, FindingAction::Fix(_))),
         "and no fix action at all"
     );
 
     let class = UnusedClassMemberFinding::with_actions(class_member("helper"));
     assert!(
-        !class.actions.iter().any(IssueAction::is_auto_fixable),
+        !class.actions.iter().any(FindingAction::is_auto_fixable),
         "a class member's syntactic removal stays withheld until semantic evidence opens it"
     );
 }
@@ -315,7 +315,7 @@ fn a_complete_semantic_verdict_cannot_reopen_a_caveated_mutation() {
     let mut clean = UnusedExportFinding::with_actions(export("helper"));
     clean.set_semantic_decision(complete_negative());
     assert!(
-        clean.actions.iter().any(IssueAction::is_auto_fixable),
+        clean.actions.iter().any(FindingAction::is_auto_fixable),
         "a complete negative verdict on a clean run still enables the fix"
     );
 
@@ -323,7 +323,7 @@ fn a_complete_semantic_verdict_cannot_reopen_a_caveated_mutation() {
     caveated.set_reachability_caveats(vec![ReachabilityCaveat::IncompleteImportGraph]);
     caveated.set_semantic_decision(complete_negative());
     assert!(
-        !caveated.actions.iter().any(IssueAction::is_auto_fixable),
+        !caveated.actions.iter().any(FindingAction::is_auto_fixable),
         "the semantic pass must ask the gate too"
     );
 }
@@ -373,7 +373,7 @@ fn a_complete_semantic_verdict_cannot_reopen_a_caveated_class_member() {
     let mut clean = UnusedClassMemberFinding::with_actions(class_member("legacyMethod"));
     clean.set_semantic_decision(eligible());
     assert!(
-        clean.actions.iter().any(IssueAction::is_auto_fixable),
+        clean.actions.iter().any(FindingAction::is_auto_fixable),
         "a closed-world verdict on a run that read every file still opens the removal"
     );
 
@@ -381,10 +381,10 @@ fn a_complete_semantic_verdict_cannot_reopen_a_caveated_class_member() {
     caveated.set_reachability_caveats(vec![ReachabilityCaveat::IncompleteImportGraph]);
     caveated.set_semantic_decision(eligible());
     assert!(
-        !caveated.actions.iter().any(IssueAction::is_auto_fixable),
+        !caveated.actions.iter().any(FindingAction::is_auto_fixable),
         "the class-member semantic pass must ask the gate too"
     );
-    let IssueAction::Fix(fix) = &caveated.actions[0] else {
+    let FindingAction::Fix(fix) = &caveated.actions[0] else {
         panic!("position 0 stays the fix action");
     };
     assert_eq!(
@@ -439,7 +439,7 @@ fn edit_blockers_withhold_auto_fixable_on_exports_types_and_class_members() {
         !export_finding
             .actions
             .iter()
-            .any(IssueAction::is_auto_fixable)
+            .any(FindingAction::is_auto_fixable)
     );
 
     let mut type_finding = UnusedTypeFinding::with_actions(export("DocType"));
@@ -448,7 +448,7 @@ fn edit_blockers_withhold_auto_fixable_on_exports_types_and_class_members() {
         !type_finding
             .actions
             .iter()
-            .any(IssueAction::is_auto_fixable)
+            .any(FindingAction::is_auto_fixable)
     );
 
     let mut member_finding = UnusedClassMemberFinding::with_actions(class_member("documented"));
@@ -457,6 +457,6 @@ fn edit_blockers_withhold_auto_fixable_on_exports_types_and_class_members() {
         !member_finding
             .actions
             .iter()
-            .any(IssueAction::is_auto_fixable)
+            .any(FindingAction::is_auto_fixable)
     );
 }

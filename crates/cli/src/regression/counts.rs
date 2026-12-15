@@ -1,12 +1,12 @@
 use fallow_types::results::AnalysisResults;
 
-/// Regression baseline: stores issue counts per type for comparison.
+/// Regression baseline: stores finding counts per type for comparison.
 ///
-/// Unlike `BaselineData` which stores individual issue identities for suppression,
+/// Unlike `BaselineData` which stores individual finding identities for suppression,
 /// this stores counts for "did the total go up?" regression detection.
 ///
 /// `schema_version` is the forward-compatibility gate; unknown fields are tolerated
-/// intentionally (see `CheckCounts` `#[serde(default)]`) so adding a new issue type
+/// intentionally (see `CheckCounts` `#[serde(default)]`) so adding a new rule
 /// stays backwards-compatible with existing baselines. Bumping `schema_version`
 /// signals "this baseline cannot be safely loaded by older fallow builds" and
 /// causes the loader to reject the file and suggest a recovery command.
@@ -24,7 +24,7 @@ pub struct RegressionBaseline {
     /// Compatibility identity for the analysis that produced these counts.
     #[serde(default)]
     pub analysis_identity: fallow_types::semantic::SemanticAnalysisIdentity,
-    /// Dead code issue counts.
+    /// Dead code finding counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dead_code: Option<CheckCounts>,
     /// Duplication counts.
@@ -85,7 +85,7 @@ impl EntryWeightCounts {
 
 pub const REGRESSION_SCHEMA_VERSION: u32 = 3;
 
-/// Per-type issue counts for dead code analysis.
+/// Per-type finding counts for dead code analysis.
 ///
 #[expect(
     clippy::trivially_copy_pass_by_ref,
@@ -96,12 +96,12 @@ const fn is_zero(count: &usize) -> bool {
 }
 
 /// All fields use `#[serde(default)]` for forward compatibility: when fallow adds a new
-/// issue type, old baselines will deserialize with the new field defaulting to zero
+/// rule, old baselines will deserialize with the new field defaulting to zero
 /// instead of failing.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct CheckCounts {
     #[serde(default)]
-    pub total_issues: usize,
+    pub total_findings: usize,
     #[serde(default)]
     pub unused_files: usize,
     #[serde(default)]
@@ -203,14 +203,14 @@ impl CheckCounts {
             &mut self.boundary_call_violations,
             &mut self.policy_violations,
         ] {
-            self.total_issues = self.total_issues.saturating_sub(std::mem::take(count));
+            self.total_findings = self.total_findings.saturating_sub(std::mem::take(count));
         }
     }
 
     #[must_use]
     pub const fn from_results(results: &AnalysisResults) -> Self {
         Self {
-            total_issues: results.total_issues(),
+            total_findings: results.total_findings(),
             unused_files: results.unused_files.len(),
             unused_exports: results.unused_exports.len(),
             unused_types: results.unused_types.len(),
@@ -261,7 +261,7 @@ impl CheckCounts {
     #[must_use]
     pub const fn from_config_baseline(b: &fallow_config::RegressionBaseline) -> Self {
         Self {
-            total_issues: b.total_issues,
+            total_findings: b.total_findings,
             unused_files: b.unused_files,
             unused_exports: b.unused_exports,
             unused_types: b.unused_types,
@@ -341,7 +341,7 @@ impl CheckCounts {
     pub fn to_config_baseline(&self) -> fallow_config::RegressionBaseline {
         fallow_config::RegressionBaseline {
             analysis_identity: fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
-            total_issues: self.total_issues,
+            total_findings: self.total_findings,
             absent_component_props: self.absent_component_props,
             constant_parameters: self.constant_parameters,
             unused_files: self.unused_files,
@@ -490,7 +490,7 @@ mod tests {
                 deprecated_reason: None,
             }));
         let counts = CheckCounts::from_results(&results);
-        assert_eq!(counts.total_issues, 2);
+        assert_eq!(counts.total_findings, 2);
         assert_eq!(counts.unused_files, 1);
         assert_eq!(counts.unused_exports, 1);
         assert_eq!(counts.unused_types, 0);
@@ -517,7 +517,7 @@ mod tests {
         results.absent_component_props.push(finding.clone());
         let counts = CheckCounts::from_results(&results);
         assert_eq!(counts.absent_component_props, 1);
-        assert_eq!(counts.total_issues, 1);
+        assert_eq!(counts.total_findings, 1);
         let saved = RegressionBaseline {
             schema_version: REGRESSION_SCHEMA_VERSION,
             fallow_version: "3.31.0".into(),
@@ -537,12 +537,12 @@ mod tests {
         let config: fallow_config::RegressionBaseline = serde_json::from_str(&config_json).unwrap();
         let config_counts = CheckCounts::from_config_baseline(&config);
         assert_eq!(config_counts.absent_component_props, 1);
-        assert_eq!(config_counts.total_issues, 1);
+        assert_eq!(config_counts.total_findings, 1);
         let mut second = finding;
         second.prop.component_name = "Other".into();
         results.absent_component_props.push(second);
         let current = CheckCounts::from_results(&results);
-        assert_eq!(current.total_issues, 2);
+        assert_eq!(current.total_findings, 2);
         assert_eq!(
             config_counts.deltas(&current),
             vec![("absent_component_props", 1)]
@@ -554,7 +554,7 @@ mod tests {
     #[test]
     fn deltas_reports_changes_only() {
         let baseline = CheckCounts {
-            total_issues: 10,
+            total_findings: 10,
             unused_files: 5,
             unused_exports: 3,
             unused_types: 2,
@@ -614,7 +614,7 @@ mod tests {
     #[test]
     fn check_counts_config_roundtrip() {
         let counts = CheckCounts {
-            total_issues: 42,
+            total_findings: 42,
             unused_files: 5,
             unused_exports: 20,
             unused_types: 8,
@@ -661,7 +661,7 @@ mod tests {
         };
         let config_baseline = counts.to_config_baseline();
         let roundtripped = CheckCounts::from_config_baseline(&config_baseline);
-        assert_eq!(roundtripped.total_issues, 42);
+        assert_eq!(roundtripped.total_findings, 42);
         assert_eq!(roundtripped.unused_files, 5);
         assert_eq!(roundtripped.unused_exports, 20);
         assert_eq!(roundtripped.unused_types, 8);
@@ -681,7 +681,7 @@ mod tests {
     #[test]
     fn deltas_empty_when_identical() {
         let counts = CheckCounts {
-            total_issues: 10,
+            total_findings: 10,
             unused_files: 5,
             unused_exports: 3,
             unused_types: 2,
@@ -733,7 +733,7 @@ mod tests {
     #[test]
     fn deltas_all_categories_changed() {
         let baseline = CheckCounts {
-            total_issues: 0,
+            total_findings: 0,
             unused_files: 0,
             unused_exports: 0,
             unused_types: 0,
@@ -779,7 +779,7 @@ mod tests {
             policy_violations: 0,
         };
         let current = CheckCounts {
-            total_issues: 15,
+            total_findings: 15,
             unused_files: 1,
             unused_exports: 1,
             unused_types: 1,
@@ -838,7 +838,7 @@ mod tests {
             "fallow_version": "3.0.0",
             "timestamp": "2026-03-27T10:00:00Z",
             "dead_code": {
-                "total_issues": 10,
+                "total_findings": 10,
                 "unused_files": 2,
                 "some_future_field": 99
             }
@@ -846,6 +846,6 @@ mod tests {
         let loaded: Result<RegressionBaseline, _> = serde_json::from_str(json);
         assert!(loaded.is_ok());
         let loaded = loaded.unwrap();
-        assert_eq!(loaded.dead_code.as_ref().unwrap().total_issues, 10);
+        assert_eq!(loaded.dead_code.as_ref().unwrap().total_findings, 10);
     }
 }

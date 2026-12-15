@@ -110,7 +110,7 @@ fn error_no_package_json_produces_empty_results() {
     let results = crate::run(&config).expect("analysis should succeed");
 
     assert_eq!(
-        results.total_issues(),
+        results.total_findings(),
         0,
         "no package.json should produce empty results"
     );

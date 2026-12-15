@@ -25,7 +25,7 @@ fn write(root: &Path, relative: &str, contents: &str) {
     std::fs::write(path, contents).unwrap();
 }
 
-/// The issue repro: `src/index.js` is the runtime root, `tools/report.js` is a
+/// The finding repro: `src/index.js` is the runtime root, `tools/report.js` is a
 /// support entry. `onlyTools` and `src/tool-helper.js` have tool readers only.
 fn support_tools_fixture(config: &str) -> TempDir {
     let dir = tempfile::tempdir().expect("temp dir");

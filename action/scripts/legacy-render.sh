@@ -3,7 +3,7 @@
 #
 # summary.sh and annotate.sh source this file. The legacy renderers serve only
 # fallow binaries before NATIVE_VERSION, which have no `fallow report`. They get
-# no updates for new issue kinds, because those binaries do not emit them.
+# no updates for new rules, because those binaries do not emit them.
 #
 # Optional env: FALLOW_BIN
 

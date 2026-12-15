@@ -35,7 +35,7 @@ fn json_report_is_compact_by_default() {
         &["--format", "json", "--quiet"],
     );
 
-    assert_eq!(output.code, 1, "fixture should report issues");
+    assert_eq!(output.code, 1, "fixture should report findings");
     assert!(
         output.stdout.ends_with('\n') && !output.stdout.ends_with("\n\n"),
         "JSON output should end in exactly one line feed"
@@ -276,7 +276,7 @@ fn output_file_preserves_the_selected_json_style_and_one_line_feed() {
             args.push("--pretty");
         }
         let output = run_fallow_raw(&args);
-        assert_eq!(output.code, 1, "fixture should still report issues");
+        assert_eq!(output.code, 1, "fixture should still report findings");
         assert!(
             output.stdout.is_empty(),
             "reports should be redirected to the file"
@@ -609,7 +609,7 @@ fn pre_dispatch_json_errors_honor_pretty() {
         "--format",
         "json",
         "--pretty",
-        "--fail-on-issues",
+        "--fail-on-findings",
     ]);
 
     assert_eq!(

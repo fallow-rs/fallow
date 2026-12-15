@@ -22,7 +22,7 @@ Supply one or more rule codes or groups. Repeat the option or use commas. Use `-
   "type_aware": { "enabled": false, "version": null },
   "version": "3.58.0",
   "elapsed_ms": 45,
-  "total_issues": 1,
+  "total_findings": 1,
   "summary": { "by_rule": { "circular-dependency": 1 } },
   "findings": [
     {

@@ -1,12 +1,12 @@
-//! CodeClimate issues for circular dependencies, re-export cycles and
+//! CodeClimate findings for circular dependencies, re-export cycles and
 //! package cycles.
 
 use crate::{CodeClimateLines, CodeClimateLocation};
 
 use super::*;
 
-pub(super) fn push_circular_dep_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+pub(super) fn push_circular_dep_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     cycles: &[fallow_types::output_dead_code::CircularDependencyFinding],
     root: &Path,
     severity: Severity,
@@ -29,11 +29,11 @@ pub(super) fn push_circular_dep_issues(
         } else {
             None
         };
-        let mut issue = dead_code_issue(
+        let mut cc_row = dead_code_finding(
             entry.finding_id.as_deref(),
             entry.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/circular-dependency",
                 description: &format!(
                     "Circular dependency{}: {}",
@@ -54,13 +54,13 @@ pub(super) fn push_circular_dep_issues(
         // The imports of the other member files. A change to any member file
         // keeps the cycle in a diff-scoped analysis, and the PR summary needs
         // these files to keep it too.
-        issue.other_locations = cycle
+        cc_row.other_locations = cycle
             .edges
             .iter()
             .skip(1)
             .map(|edge| point_location(cc_path(&edge.path, root), edge.line))
             .collect();
-        issues.push(issue);
+        cc_rows.push(cc_row);
     }
 }
 
@@ -77,8 +77,8 @@ fn point_location(path: String, line: u32) -> CodeClimateLocation {
     }
 }
 
-pub(super) fn push_re_export_cycle_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+pub(super) fn push_re_export_cycle_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     cycles: &[fallow_types::output_dead_code::ReExportCycleFinding],
     root: &Path,
     severity: Severity,
@@ -104,11 +104,11 @@ pub(super) fn push_re_export_cycle_issues(
             fallow_types::results::ReExportCycleKind::MultiNode => "",
         };
         let fp = codeclimate_fingerprint_hash(&["fallow/re-export-cycle", kind_token, &chain_str]);
-        let mut issue = dead_code_issue(
+        let mut cc_row = dead_code_finding(
             entry.finding_id.as_deref(),
             entry.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/re-export-cycle",
                 description: &format!("Re-export cycle{}: {}", kind_tag, chain.join(" <-> ")),
                 severity: level,
@@ -118,17 +118,17 @@ pub(super) fn push_re_export_cycle_issues(
                 fingerprint: &fp,
             },
         );
-        issue.other_locations = chain
+        cc_row.other_locations = chain
             .iter()
             .skip(1)
             .map(|member| point_location(member.clone(), 0))
             .collect();
-        issues.push(issue);
+        cc_rows.push(cc_row);
     }
 }
 
-pub(super) fn push_package_cycle_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+pub(super) fn push_package_cycle_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     cycles: &[fallow_types::output_dead_code::PackageCycleFinding],
     root: &Path,
     severity: Severity,
@@ -150,7 +150,7 @@ pub(super) fn push_package_cycle_issues(
         } else {
             String::new()
         };
-        let mut issue = build_codeclimate_issue(CodeClimateIssueInput {
+        let mut cc_row = build_codeclimate_finding(CodeClimateFindingInput {
             check_name: "fallow/package-cycle",
             description: &format!("Package cycle: {}{note}", cycle.chain(" \u{2192} ")),
             severity: level,
@@ -159,15 +159,15 @@ pub(super) fn push_package_cycle_issues(
             begin_line: (anchor.line > 0).then_some(anchor.line),
             fingerprint: &fp,
         });
-        issue.audit = entry
+        cc_row.audit = entry
             .introduced
             .map(|AuditIntroduced(introduced)| audit_review_context(introduced));
-        issue.other_locations = cycle
+        cc_row.other_locations = cycle
             .edges
             .iter()
             .skip(1)
             .map(|edge| point_location(cc_path(&edge.path, root), edge.line))
             .collect();
-        issues.push(issue);
+        cc_rows.push(cc_row);
     }
 }

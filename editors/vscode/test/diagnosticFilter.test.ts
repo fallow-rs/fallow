@@ -657,8 +657,8 @@ describe("DiagnosticFilter onDidChange", () => {
 describe("DIAGNOSTIC_CATEGORIES", () => {
   it("includes every diagnostic code emitted by fallow-lsp", () => {
     // Fallback list for older LSPs. Keep it in sync with
-    // `DIAGNOSTIC_ISSUE_TYPES` / `fallow/issueTypes` in `crates/lsp/src/main.rs`
-    // plus any diagnostics emitted outside the issue-type catalog.
+    // `DIAGNOSTIC_RULES` / `fallow/rules` in `crates/lsp/src/main.rs`
+    // plus any diagnostics emitted outside the rule catalog.
     const expected = [
       "unused-file",
       "unused-export",
@@ -705,7 +705,7 @@ describe("DIAGNOSTIC_CATEGORIES", () => {
 });
 
 describe("dynamic diagnostic categories", () => {
-  it("parses the fallow/issueTypes response shape", () => {
+  it("parses the fallow/rules response shape", () => {
     const parsed = parseDiagnosticCategories([
       { code: "future-rule", label: "Future Rule" },
       { code: "unused-export", label: "Unused Exports" },
@@ -716,7 +716,7 @@ describe("dynamic diagnostic categories", () => {
     ]);
   });
 
-  it("rejects malformed fallow/issueTypes responses", () => {
+  it("rejects malformed fallow/rules responses", () => {
     expect(parseDiagnosticCategories(null)).toBeNull();
     expect(parseDiagnosticCategories([])).toBeNull();
     expect(parseDiagnosticCategories([{ code: "missing-label" }])).toBeNull();

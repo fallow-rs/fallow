@@ -952,7 +952,7 @@ pub fn merge_test_source_with_all_fields() -> EditorAnalysisResults {
             line: 15,
             col: 0,
             origin: super::editor_results::SuppressionOrigin::Comment {
-                issue_kind: None,
+                finding_kind: None,
                 reason: None,
                 is_file_level: false,
                 is_range: false,

@@ -8,9 +8,9 @@ expression: "json_str.replace(&format!(\"\\\"version\\\": \\\"{}\\\"\", env!(\"C
   "schema_version": 1,
   "version": "[VERSION]",
   "elapsed_ms": 42,
-  "total_issues": 28,
+  "total_findings": 28,
   "summary": {
-    "total_issues": 28,
+    "total_findings": 28,
     "unused_files": 1,
     "unused_exports": 1,
     "unused_types": 1,

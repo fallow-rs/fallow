@@ -61,7 +61,7 @@ jobs:
         checkCommand: "fixture",
         docs: [],
         publicStability: "stable",
-        newIssueKind: true,
+        newFindingKind: true,
       },
     ],
     { filterName: "rust" },

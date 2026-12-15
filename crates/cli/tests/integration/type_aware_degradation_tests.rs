@@ -467,11 +467,11 @@ fn severities_of(json: &serde_json::Value, key: &str) -> Vec<String> {
         .collect()
 }
 
-/// `--fail-on-issues` promotes `warn` findings to `error`. Without a sidecar,
+/// `--fail-on-findings` promotes `warn` findings to `error`. Without a sidecar,
 /// the `warn` cap of the kinds that the type-aware pass can disprove wins over
 /// that promotion. Every other `warn` rule is still promoted.
 #[test]
-fn missing_sidecar_cap_wins_over_fail_on_issues() {
+fn missing_sidecar_cap_wins_over_fail_on_findings() {
     let dir = missing_sidecar_copy(r#"{ "unused-files": "off" }"#);
     let output = run_in_root_without_sidecar(
         dir.path(),
@@ -481,7 +481,7 @@ fn missing_sidecar_cap_wins_over_fail_on_issues() {
             "--format",
             "json",
             "--quiet",
-            "--fail-on-issues",
+            "--fail-on-findings",
         ],
     );
     assert_eq!(
@@ -504,7 +504,7 @@ fn missing_sidecar_cap_wins_over_fail_on_issues() {
             "--format",
             "json",
             "--quiet",
-            "--fail-on-issues",
+            "--fail-on-findings",
         ],
     );
     assert_eq!(
@@ -527,7 +527,7 @@ fn missing_sidecar_cap_wins_over_fail_on_issues() {
     );
 }
 
-/// `--ci` selects SARIF and implies `--fail-on-issues` on the bare run.
+/// `--ci` selects SARIF and implies `--fail-on-findings` on the bare run.
 #[test]
 fn missing_sidecar_cap_wins_over_ci_on_the_bare_run() {
     let dir = missing_sidecar_copy(r#"{ "unused-files": "off" }"#);

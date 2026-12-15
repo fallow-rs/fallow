@@ -59,12 +59,12 @@ jobs:
         with:
           root: tests/fixtures/basic-project
           format: sarif
-          fail-on-issues: false
+          fail-on-findings: false
 
       - name: Verify SARIF output exists and is valid
         env:
           SARIF_PATH: ${{ steps.fallow.outputs.sarif }}
-          ISSUES: ${{ steps.fallow.outputs.issues }}
+          FINDINGS: ${{ steps.fallow.outputs.findings }}
         run: |
           if [ ! -f "$SARIF_PATH" ]; then
             echo "::error::SARIF output file not found"
@@ -82,11 +82,11 @@ jobs:
           echo "SARIF schema/version: $SCHEMA"
 
           # Verify issues count
-          if [ -z "$ISSUES" ] || [ "$ISSUES" -eq 0 ]; then
-            echo "::error::Expected issues > 0 for basic-project fixture, got: $ISSUES"
+          if [ -z "$FINDINGS" ] || [ "$FINDINGS" -eq 0 ]; then
+            echo "::error::Expected issues > 0 for basic-project fixture, got: $FINDINGS"
             exit 1
           fi
-          echo "Found $ISSUES issues (expected > 0)"
+          echo "Found $FINDINGS issues (expected > 0)"
 
   test-json:
     name: Test JSON output
@@ -112,12 +112,12 @@ jobs:
           command: dead-code
           root: tests/fixtures/basic-project
           format: json
-          fail-on-issues: false
+          fail-on-findings: false
 
       - name: Verify JSON results
         env:
           RESULTS_PATH: ${{ steps.fallow.outputs.results }}
-          ISSUES: ${{ steps.fallow.outputs.issues }}
+          FINDINGS: ${{ steps.fallow.outputs.findings }}
         run: |
           if [ ! -f "$RESULTS_PATH" ]; then
             echo "::error::Results output file not found"
@@ -128,18 +128,18 @@ jobs:
           jq empty "$RESULTS_PATH"
 
           # Verify expected fields
-          jq -e '.total_issues' "$RESULTS_PATH" > /dev/null
+          jq -e '.total_findings' "$RESULTS_PATH" > /dev/null
           jq -e '(.findings // .unused_files) | type == "array"' "$RESULTS_PATH" > /dev/null
           jq -e '(.findings // .unused_exports) | type == "array"' "$RESULTS_PATH" > /dev/null
           echo "JSON structure validated"
 
           # Verify issues output matches JSON
-          JSON_ISSUES=$(jq -r '.total_issues' "$RESULTS_PATH")
-          if [ "$ISSUES" != "$JSON_ISSUES" ]; then
-            echo "::error::Output issues ($ISSUES) does not match JSON total_issues ($JSON_ISSUES)"
+          JSON_FINDINGS=$(jq -r '.total_findings' "$RESULTS_PATH")
+          if [ "$FINDINGS" != "$JSON_FINDINGS" ]; then
+            echo "::error::Output issues ($FINDINGS) does not match JSON total_findings ($JSON_FINDINGS)"
             exit 1
           fi
-          echo "Issues match: $ISSUES"
+          echo "Findings match: $FINDINGS"
 
   test-native-annotations:
     name: Test native annotation fastpath
@@ -166,19 +166,19 @@ jobs:
           root: tests/fixtures/basic-project
           format: json
           annotations: true
-          fail-on-issues: false
+          fail-on-findings: false
 
       - name: Verify native annotation fastpath ran
         env:
           RESULTS_PATH: ${{ steps.fallow.outputs.results }}
-          ISSUES: ${{ steps.fallow.outputs.issues }}
+          FINDINGS: ${{ steps.fallow.outputs.findings }}
         run: |
           if [ ! -f "$RESULTS_PATH" ]; then
             echo "::error::Results output file not found"
             exit 1
           fi
-          if [ -z "$ISSUES" ] || [ "$ISSUES" -eq 0 ]; then
-            echo "::error::Expected issues > 0 for basic-project fixture, got: $ISSUES"
+          if [ -z "$FINDINGS" ] || [ "$FINDINGS" -eq 0 ]; then
+            echo "::error::Expected issues > 0 for basic-project fixture, got: $FINDINGS"
             exit 1
           fi
 
@@ -203,7 +203,7 @@ jobs:
             echo "::error::native annotation stream emitted no ::warning or ::error lines"
             exit 1
           fi
-          echo "Native annotation fastpath verified ($ISSUES issues)"
+          echo "Native annotation fastpath verified ($FINDINGS issues)"
 
   test-zero-issues:
     name: Test clean project (zero issues)
@@ -242,16 +242,16 @@ jobs:
         with:
           root: /tmp/clean-project
           format: json
-          fail-on-issues: true
+          fail-on-findings: true
           auto-changed-since: false
 
       - name: Verify zero issues
         env:
-          ISSUES: ${{ steps.fallow.outputs.issues }}
+          FINDINGS: ${{ steps.fallow.outputs.findings }}
           RESULTS_PATH: ${{ steps.fallow.outputs.results }}
         run: |
-          if [ "$ISSUES" != "0" ]; then
-            echo "::error::Expected 0 issues for clean project, got: $ISSUES"
+          if [ "$FINDINGS" != "0" ]; then
+            echo "::error::Expected 0 issues for clean project, got: $FINDINGS"
             [ -f "$RESULTS_PATH" ] && cat "$RESULTS_PATH"
             exit 1
           fi
@@ -281,12 +281,12 @@ jobs:
           command: duplication
           root: tests/fixtures/duplicate-code
           format: json
-          fail-on-issues: false
+          fail-on-findings: false
 
       - name: Verify duplication JSON results
         env:
           RESULTS_PATH: ${{ steps.fallow.outputs.results }}
-          ISSUES: ${{ steps.fallow.outputs.issues }}
+          FINDINGS: ${{ steps.fallow.outputs.findings }}
         run: |
           if [ ! -f "$RESULTS_PATH" ]; then
             echo "::error::Results output file not found"
@@ -300,13 +300,13 @@ jobs:
           jq -e '.stats.total_files' "$RESULTS_PATH" > /dev/null
           echo "Duplication JSON structure validated"
 
-          # Issues output should match clone_groups
+          # Findings output should match clone_groups
           JSON_GROUPS=$(jq -r '.stats.clone_groups' "$RESULTS_PATH")
-          if [ "$ISSUES" != "$JSON_GROUPS" ]; then
-            echo "::error::Output issues ($ISSUES) does not match stats.clone_groups ($JSON_GROUPS)"
+          if [ "$FINDINGS" != "$JSON_GROUPS" ]; then
+            echo "::error::Output issues ($FINDINGS) does not match stats.clone_groups ($JSON_GROUPS)"
             exit 1
           fi
-          echo "Clone groups: $ISSUES"
+          echo "Clone groups: $FINDINGS"
 
   test-fix:
     name: Test fix command (dry-run)
@@ -332,13 +332,13 @@ jobs:
           command: fix
           root: tests/fixtures/basic-project
           format: json
-          fail-on-issues: false
+          fail-on-findings: false
           dry-run: true
 
       - name: Verify fix JSON results
         env:
           RESULTS_PATH: ${{ steps.fallow.outputs.results }}
-          ISSUES: ${{ steps.fallow.outputs.issues }}
+          FINDINGS: ${{ steps.fallow.outputs.findings }}
         run: |
           if [ ! -f "$RESULTS_PATH" ]; then
             echo "::error::Results output file not found"
@@ -383,21 +383,21 @@ jobs:
           command: dead-code
           root: tests/fixtures/basic-project
           format: json
-          fail-on-issues: false
+          fail-on-findings: false
 
       - name: Verify dead-code alias produces valid output
         env:
           RESULTS_PATH: ${{ steps.fallow.outputs.results }}
-          ISSUES: ${{ steps.fallow.outputs.issues }}
+          FINDINGS: ${{ steps.fallow.outputs.findings }}
         run: |
           if [ ! -f "$RESULTS_PATH" ]; then
             echo "::error::Results file not found"
             exit 1
           fi
           jq empty "$RESULTS_PATH"
-          jq -e '.total_issues' "$RESULTS_PATH" > /dev/null
+          jq -e '.total_findings' "$RESULTS_PATH" > /dev/null
           jq -e '(.findings // .unused_exports) | type == "array"' "$RESULTS_PATH" > /dev/null
-          echo "dead-code alias: JSON validated, $ISSUES issues"
+          echo "dead-code alias: JSON validated, $FINDINGS issues"
 
   test-bare-combined:
     name: Test bare invocation (combined JSON)
@@ -422,12 +422,12 @@ jobs:
         with:
           root: tests/fixtures/basic-project
           format: json
-          fail-on-issues: false
+          fail-on-findings: false
 
       - name: Verify combined JSON structure
         env:
           RESULTS_PATH: ${{ steps.fallow.outputs.results }}
-          ISSUES: ${{ steps.fallow.outputs.issues }}
+          FINDINGS: ${{ steps.fallow.outputs.findings }}
         run: |
           if [ ! -f "$RESULTS_PATH" ]; then
             echo "::error::Results file not found"
@@ -441,10 +441,10 @@ jobs:
           jq -e '.health' "$RESULTS_PATH" > /dev/null
 
           # Verify nested structure
-          jq -e '(.dead_code // .check).total_issues' "$RESULTS_PATH" > /dev/null
+          jq -e '(.dead_code // .check).total_findings' "$RESULTS_PATH" > /dev/null
           jq -e '.duplication.stats.clone_groups' "$RESULTS_PATH" > /dev/null
           jq -e '.health.summary.functions_above_threshold' "$RESULTS_PATH" > /dev/null
-          echo "Combined JSON validated: check + duplication + health, $ISSUES total issues"
+          echo "Combined JSON validated: check + duplication + health, $FINDINGS total issues"
 
   test-comment:
     name: Test PR comment
@@ -472,7 +472,7 @@ jobs:
         with:
           root: tests/fixtures/basic-project
           format: json
-          fail-on-issues: false
+          fail-on-findings: false
           comment: true
           comment-id: action-smoke-test
 

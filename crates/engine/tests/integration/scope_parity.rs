@@ -18,7 +18,7 @@ use fallow_engine::programmatic::{
     run_duplication, serialize_combined_programmatic_json, serialize_dead_code_programmatic_json,
     serialize_duplication_programmatic_json,
 };
-use fallow_types::issue_filter_set::Selection;
+use fallow_types::finding_filter_set::Selection;
 use fallow_types::rules::Selector;
 use serde_json::Value;
 

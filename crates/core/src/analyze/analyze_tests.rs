@@ -475,7 +475,7 @@ mod orchestration {
         let graph = ModuleGraph::build(&resolved, &entry_points, &files);
 
         let modules = vec![ModuleInfo {
-            suppressions: vec![Suppression::issue(0, 1, Rule::UnusedFile)],
+            suppressions: vec![Suppression::finding(0, 1, Rule::UnusedFile)],
             ..ModuleInfo::empty(FileId(1))
         }];
 

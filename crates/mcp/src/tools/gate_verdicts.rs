@@ -178,7 +178,7 @@ fn verdict_warnings(root: &Map<String, Value>) -> Vec<String> {
         && hidden > 0
     {
         warnings.push(format!(
-            "unused-deps excluded {hidden} misplaced dependency findings before baselines. Add misplaced-deps to issue_types to keep the v3 selection."
+            "unused-deps excluded {hidden} misplaced dependency findings before baselines. Add misplaced-deps to only_rules to keep the v3 selection."
         ));
     }
     warnings.extend(inert_flag_warning(root));
@@ -210,9 +210,6 @@ const DIAGNOSTIC_SITES: &[&[&str]] = &[
 /// section's; the entry names the analysis separately.
 fn noun(root: &Map<String, Value>) -> &'static str {
     match root.get("kind").and_then(Value::as_str) {
-        Some("dead-code" | "dead-code-grouped" | "architecture" | "architecture-grouped") => {
-            "issue"
-        }
         Some("duplication") => "clone group",
         _ => "finding",
     }
@@ -423,7 +420,7 @@ fn gate_warning(gate: &fallow_output::GateVerdict) -> Option<String> {
 /// The numbers the gate compared, when it compared any.
 ///
 /// `threshold_label` is carried alongside `threshold` rather than instead of
-/// it: on `regression` the number is the allowance in issues while the label
+/// it: on `regression` the number is the allowance in findings while the label
 /// is the tolerance as the user spelled it, and dropping either loses half the
 /// verdict. The number text comes from `fallow_output`, so the CLI line shows
 /// the same numbers.
@@ -683,12 +680,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn architecture_envelope_counts_issues_like_dead_code() {
+    fn architecture_envelope_counts_findings_like_dead_code() {
         for (kind, expected) in [
-            ("dead-code", "issue"),
-            ("architecture", "issue"),
-            ("dead-code-grouped", "issue"),
-            ("architecture-grouped", "issue"),
+            ("dead-code", "finding"),
+            ("architecture", "finding"),
+            ("dead-code-grouped", "finding"),
+            ("architecture-grouped", "finding"),
             ("duplication", "clone group"),
             ("health", "finding"),
         ] {
@@ -1048,7 +1045,7 @@ mod tests {
         }));
 
         assert_eq!(warnings.len(), 1, "{warnings:?}");
-        assert!(warnings[0].contains("has 2 entries but matched 0 current issues"));
+        assert!(warnings[0].contains("has 2 entries but matched 0 current findings"));
         assert!(warnings[0].contains("--fail-on-stale-baseline fails a run in this state"));
         assert!(warnings[0].contains("save_baseline"));
     }
@@ -1072,7 +1069,8 @@ mod tests {
 
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(
-            warnings[0].contains("2 of 8 entries in the loaded baseline matched no current issue"),
+            warnings[0]
+                .contains("2 of 8 entries in the loaded baseline matched no current finding"),
             "{warnings:?}"
         );
         assert!(warnings[0].contains("protects less than what was saved"));
@@ -1482,7 +1480,7 @@ mod tests {
     fn an_envelope_with_no_verdict_is_passed_through_unchanged() {
         let clean = serde_json::json!({
             "schema_version": 1,
-            "total_issues": 0,
+            "total_findings": 0,
             "workspace_diagnostics": [{ "kind": "boundaries-not-configured" }],
         })
         .to_string();
@@ -1497,7 +1495,7 @@ mod tests {
     fn a_pre_gate_outcomes_envelope_produces_nothing() {
         let older = serde_json::json!({
             "schema_version": 1,
-            "total_issues": 4,
+            "total_findings": 4,
             "regression": { "exceeded": true },
             "workspace_diagnostics": [{ "kind": "node-modules-missing" }],
         })

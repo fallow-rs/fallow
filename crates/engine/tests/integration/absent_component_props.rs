@@ -39,7 +39,7 @@ fn options(root: &std::path::Path, selected: bool) -> DeadCodeOptions {
         ..Default::default()
     };
     if selected {
-        options.selection = fallow_types::issue_filter_set::Selection::Only(
+        options.selection = fallow_types::finding_filter_set::Selection::Only(
             fallow_types::rules::Selector::AbsentComponentProps.rules(),
         );
     }
@@ -87,7 +87,7 @@ fn explicit_selection_enables_candidates_with_root_relative_manual_evidence() {
             .all(|action| action["auto_fixable"] == false)
     );
     assert_eq!(report["summary"]["absent_component_props"], 2);
-    assert_eq!(report["total_issues"], 2);
+    assert_eq!(report["total_findings"], 2);
     assert!(report["summary"]["by_rule"].get("unused-export").is_none());
 }
 

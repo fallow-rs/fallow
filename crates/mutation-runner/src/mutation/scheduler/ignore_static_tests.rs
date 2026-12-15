@@ -118,7 +118,7 @@ fn ignore_static_frees_max_mutants_slots_and_prunes_pending_static_mutants() {
 }
 
 #[test]
-fn ignore_static_skips_unreached_static_map_miss_and_keeps_the_issue() {
+fn ignore_static_skips_unreached_static_map_miss_and_keeps_the_finding() {
     let spawner = FakeSpawner::new(script(
         |_| DryRunResult {
             static_hits: vec!["m0".to_owned()],
@@ -137,11 +137,13 @@ fn ignore_static_skips_unreached_static_map_miss_and_keeps_the_issue() {
         Some(fallow_output::IGNORED_STATIC_REASON)
     );
     assert!(
-        outcome.issues.iter().any(
-            |issue| issue.code == "static-map-miss" && issue.mutant_id.as_deref() == Some("m0")
-        ),
-        "static map miss issue stays visible: {:?}",
-        outcome.issues
+        outcome
+            .findings
+            .iter()
+            .any(|finding| finding.code == "static-map-miss"
+                && finding.mutant_id.as_deref() == Some("m0")),
+        "static map miss finding stays visible: {:?}",
+        outcome.findings
     );
 }
 

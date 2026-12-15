@@ -3,7 +3,7 @@
 import * as vscode from "vscode";
 import {
   buildCleanAnalysisSummary,
-  countCheckIssues,
+  countCheckFindings,
   countDuplicationGroups,
 } from "./analysis-utils.js";
 import { runBaselineCommand } from "./baselineCommand.js";
@@ -25,7 +25,7 @@ import {
   getMutedDiagnosticCategories,
   getComplexityBreakdownEnabled,
   getComplexityAfterText,
-  getIssueTypes,
+  getRules,
   onConfigChange,
 } from "./config.js";
 import { ComplexityDecorationController } from "./complexityDecorations.js";
@@ -241,7 +241,7 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
     if (sidebarAnalysisCompleted && resolveActiveWorkspaceScope(context) !== "") {
       return;
     }
-    updateStatusBarFromLsp(alignWithSidebarCount(params, getIssueTypes()));
+    updateStatusBarFromLsp(alignWithSidebarCount(params, getRules()));
   };
 
   const syncFindingsVisibility = (): void => {
@@ -320,7 +320,7 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
   interface CliAnalysisRunOptions extends CliAnalysisTriggerOptions {
     /**
      * A refresh after an LSP run: progress in the window status area, no
-     * "found N issues" notification, and the failure backoff of automatic
+     * "found N findings" notification, and the failure backoff of automatic
      * runs.
      */
     readonly quiet?: boolean;
@@ -354,13 +354,13 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
             return true;
           }
 
-          const issueCount = countCheckIssues(check);
+          const findingCount = countCheckFindings(check);
           const duplicateGroupCount = countDuplicationGroups(duplication);
 
-          if (issueCount > 0) {
+          if (findingCount > 0) {
             void vscode.window
               .showInformationMessage(
-                `Fallow: found ${issueCount} issue${issueCount === 1 ? "" : "s"}. Open the Fallow sidebar to explore.`,
+                `Fallow: found ${findingCount} finding${findingCount === 1 ? "" : "s"}. Open the Fallow sidebar to explore.`,
                 "Open Sidebar",
               )
               .then((choice) => {

@@ -13,7 +13,7 @@ use fallow_types::output_dead_code::{
 };
 use fallow_types::results::*;
 
-/// Build an `AnalysisResults` populated with one issue of every type.
+/// Build an `AnalysisResults` populated with one finding of every type.
 ///
 /// Shared across all report format tests for consistency.
 #[expect(
@@ -273,7 +273,7 @@ pub fn sample_results(root: &Path) -> AnalysisResults {
         line: 5,
         col: 0,
         origin: SuppressionOrigin::Comment {
-            issue_kind: Some("unused-exports".to_string()),
+            finding_kind: Some("unused-exports".to_string()),
             reason: None,
             is_file_level: false,
             is_range: false,

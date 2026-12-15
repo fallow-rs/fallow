@@ -27,7 +27,7 @@ expression: "json_str.replace(&format!(\"\\\"version\\\": \\\"{}\\\"\", env!(\"C
   "clone_families_shown": 0,
   "clone_families_omitted": 0,
   "grouped_by": "directory",
-  "total_issues": 2,
+  "total_findings": 2,
   "next_steps": [
     {
       "id": "trace-clone",

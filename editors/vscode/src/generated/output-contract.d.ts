@@ -269,7 +269,7 @@ export type BaselineStalenessAdvisory = ("none" | "zero-overlap" | "partial")
  * `--workspace` and `--changed-workspaces` for the same reason. A consumer
  * must therefore not assume a given command emits a given name.
  */
-export type ScopeReason = ("diff" | "changed-since" | "package-baselines" | "changed-files" | "workspace" | "changed-workspaces" | "scope" | "file" | "issue-type-filter" | "production" | "include-entry-exports")
+export type ScopeReason = ("diff" | "changed-since" | "package-baselines" | "changed-files" | "workspace" | "changed-workspaces" | "scope" | "file" | "rule-filter" | "production" | "include-entry-exports")
 /**
  * Where the path of a loaded baseline came from.
  *
@@ -284,7 +284,7 @@ export type BaselineSource = ("flag" | "config" | "audit_config")
  * name this build does not emit means "some reason", not an error, and the
  * query stays inconclusive.
  */
-export type FindingIdQueryReason = ("diff" | "changed-since" | "package-baselines" | "changed-files" | "workspace" | "changed-workspaces" | "scope" | "file" | "issue-type-filter" | "production" | "include-entry-exports" | "baseline" | "rule-off" | "filtered")
+export type FindingIdQueryReason = ("diff" | "changed-since" | "package-baselines" | "changed-files" | "workspace" | "changed-workspaces" | "scope" | "file" | "rule-filter" | "production" | "include-entry-exports" | "baseline" | "rule-off" | "filtered")
 /**
  * Status of a regression-check pass.
  */
@@ -848,7 +848,7 @@ severity: EffectiveSeverity
  * Suggested next steps: a `delete-file` primary and a `suppress-file`
  * secondary. Always emitted (possibly empty for forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -862,7 +862,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -876,7 +876,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -890,7 +890,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -904,7 +904,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -918,7 +918,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -932,7 +932,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -946,7 +946,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -960,7 +960,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -974,7 +974,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -988,7 +988,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1002,7 +1002,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1016,7 +1016,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1030,7 +1030,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1044,7 +1044,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1058,7 +1058,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1072,7 +1072,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1086,7 +1086,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1100,7 +1100,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1114,7 +1114,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1128,7 +1128,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1142,7 +1142,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1156,7 +1156,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1170,7 +1170,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1184,7 +1184,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1198,7 +1198,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1212,7 +1212,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1226,7 +1226,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1239,7 +1239,7 @@ severity: EffectiveSeverity
 /**
  * Suggested next steps.
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1252,7 +1252,7 @@ severity: EffectiveSeverity
 /**
  * Suggested next steps.
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1265,7 +1265,7 @@ severity: EffectiveSeverity
 /**
  * Suggested next steps.
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1279,7 +1279,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1293,7 +1293,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1307,7 +1307,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1321,7 +1321,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1335,7 +1335,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1349,7 +1349,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1363,7 +1363,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1376,7 +1376,7 @@ severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted.
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1390,7 +1390,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1404,7 +1404,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1418,7 +1418,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1432,7 +1432,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1446,7 +1446,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1460,7 +1460,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1474,7 +1474,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1488,7 +1488,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1502,7 +1502,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1516,7 +1516,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1530,7 +1530,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1543,7 +1543,7 @@ severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted.
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1556,7 +1556,7 @@ severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted.
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1569,7 +1569,7 @@ severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted.
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1583,7 +1583,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted; position 0 is the discriminated
  * primary (see struct docs).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1596,7 +1596,7 @@ severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted.
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1609,7 +1609,7 @@ severity: EffectiveSeverity
 /**
  * Suggested next steps. Always emitted.
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1623,7 +1623,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1637,7 +1637,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1651,7 +1651,7 @@ severity: EffectiveSeverity
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -1661,7 +1661,7 @@ details: DuplicatePropShapeFindingDetails
  * Gate severity of one finding after rule resolution.
  *
  * It is the severity that `rules` and the matching `overrides[].rules` give
- * the finding for its path. `--fail-on-issues` raises `warn` to `error`. A
+ * the finding for its path. `--fail-on-findings` raises `warn` to `error`. A
  * finding whose rule is `off` is not reported, so there is no `off` value.
  * The type is separate from the health `severity` band, which ranks a
  * finding and does not gate it.
@@ -1737,7 +1737,7 @@ export type EffectiveSeverity = ("error" | "warn")
  * future auto-applier (e.g. an LLM-driven suppression writer) can promote
  * individual variants without a schema bump.
  */
-export type IssueAction = (FixAction | SuppressLineAction | SuppressFileAction | AddToConfigAction)
+export type FindingAction = (FixAction | SuppressLineAction | SuppressFileAction | AddToConfigAction)
 /**
  * Discriminant string for [`FixAction`]. Kebab-case per the JSON output
  * contract.
@@ -1888,9 +1888,9 @@ export type EffectLayerKind = ("top_level" | "static_member")
 export type SuppressionOrigin = ({
 type: "comment"
 /**
- * The issue kind token from the comment (e.g., "unused-exports"), or None for blanket.
+ * The rule token from the comment (e.g., "unused-exports"), or None for blanket.
  */
-issue_kind?: (string | null)
+finding_kind?: (string | null)
 /**
  * Human-authored reason after `--`, when present.
  */
@@ -1905,7 +1905,7 @@ is_file_level: boolean
  */
 is_range?: boolean
 /**
- * Whether `issue_kind` parses to a known `Rule`. False when the
+ * Whether `finding_kind` parses to a known `Rule`. False when the
  * token is a typo or refers to a kind that was renamed or removed in
  * a newer fallow release. JSON consumers (CI annotations, MCP agents,
  * VS Code) branch on this to choose the right next-step text.
@@ -1937,7 +1937,7 @@ export type DependencyOverrideSource = ("pnpm-workspace.yaml" | "package.json")
 /**
  * Why a dependency-override entry is misconfigured. The active package
  * manager may fail at install time or silently no-op on these entries;
- * surfacing them statically catches the issue first.
+ * surfacing them statically catches the finding first.
  */
 export type DependencyOverrideMisconfigReason = ("unparsable-key" | "empty-value")
 /**
@@ -2007,7 +2007,7 @@ severity: string
 /**
  * Suggested next steps. Always emitted.
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -2351,7 +2351,7 @@ severity: string
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -2640,11 +2640,11 @@ export type SecuritySchemaVersion = 1
 /**
  * Severity level for a rule.
  *
- * Controls whether findings of an issue type fail the run with a non-zero
+ * Controls whether findings of a rule fail the run with a non-zero
  * exit code (`error`), are reported without failing the run (`warn`), or are
- * disabled (`off`). Passing `--fail-on-issues` promotes `warn` to `error`.
+ * disabled (`off`). Passing `--fail-on-findings` promotes `warn` to `error`.
  * The GitHub Action's dead-code count gate also counts `warn` findings unless
- * its `fail-on-issues` input is `false`.
+ * its `fail-on-findings` input is `false`.
  */
 export type Severity = ("error" | "warn" | "off")
 /**
@@ -2689,7 +2689,7 @@ severity: string
  * suppress hint (`auto_fixable: false`); there is no auto-fix because
  * verification is the agent's job, not fallow's.
  */
-actions: IssueAction[]
+actions: FindingAction[]
 attribution?: {
 
 }
@@ -2706,7 +2706,7 @@ export type SecurityFindingKind = ("client-server-leak" | "tainted-sink")
  */
 export type SecuritySeverity = ("high" | "medium" | "low")
 /**
- * Dead-code issue kind linked to a security candidate.
+ * Dead-code rule linked to a security candidate.
  */
 export type SecurityDeadCodeKind = ("unused-file" | "unused-export")
 /**
@@ -3119,9 +3119,9 @@ export type MutationVerifyTestVerdict = ("fail-to-pass" | "passes-on-base" | "fa
  */
 export type MutationVerifyFileRun = ("no_tests" | "timeout" | "error")
 /**
- * Discriminator value for [`CodeClimateIssue::kind`].
+ * Discriminator value for [`CodeClimateFinding::kind`].
  */
-export type CodeClimateIssueKind = "issue"
+export type CodeClimateFindingKind = "issue"
 /**
  * CodeClimate severity scale.
  */
@@ -3131,7 +3131,7 @@ export type CodeClimateSeverity = ("info" | "minor" | "major" | "critical" | "bl
  * `fallow --format gitlab-codequality`. GitLab Code Quality consumes the
  * same shape. The wire form is a bare JSON array, not an object.
  */
-export type CodeClimateOutput = CodeClimateIssue[]
+export type CodeClimateOutput = CodeClimateFinding[]
 
 /**
  * `fallow audit --format json` envelope.
@@ -3257,7 +3257,7 @@ baseline_staleness?: {
 }
 architecture?: {
 schema_version: 1
-total_issues: number
+total_findings: number
 findings: CheckFinding[]
 summary: RuleSummary
 }
@@ -3273,11 +3273,11 @@ exit_code: number
  */
 export interface AuditSummary {
 /**
- * Total dead-code issues reported for the changed files.
+ * Total dead-code findings reported for the changed files.
  */
-dead_code_issues: number
+dead_code_findings: number
 /**
- * Whether any reported dead-code issue has error severity.
+ * Whether any reported dead-code finding has error severity.
  */
 dead_code_has_errors: boolean
 /**
@@ -3322,7 +3322,7 @@ by_rule: {
 }
 }
 /**
- * New-vs-inherited issue counts for audit.
+ * New-vs-inherited finding counts for audit.
  */
 export interface AuditAttribution {
 gate: AuditGate
@@ -4522,7 +4522,7 @@ docs?: (string | null)
  * block inside the combined and audit envelopes).
  *
  * The body is the full `AnalysisResults` flattened into the envelope so
- * every issue array (`unused_files`, `unused_exports`, ...) lives at the
+ * every finding array (`unused_files`, `unused_exports`, ...) lives at the
  * top level, matching the existing wire shape. `entry_points` lifts the
  * otherwise `#[serde(skip)]`'d `AnalysisResults::entry_point_summary` back
  * into the JSON output. `summary` carries the per-category counts the
@@ -4533,16 +4533,16 @@ schema_version: CheckSchemaVersion
 version: ToolVersion
 elapsed_ms: ElapsedMs
 /**
- * Total findings across all issue arrays; excludes `next_steps`.
+ * Total findings across all finding arrays; excludes `next_steps`.
  */
-total_issues: number
+total_findings: number
 /**
  * Entry-point totals per source, when the analysis recorded them.
  */
 entry_points?: (EntryPoints | null)
 summary: DeadCodeSectionSummary
 /**
- * Optional architecture inventory, excluded from issue totals and gates.
+ * Optional architecture inventory, excluded from finding totals and gates.
  */
 shared_state?: (SharedStateInventory | null)
 /**
@@ -4681,7 +4681,7 @@ workspace_diagnostics?: WorkspaceDiagnostic[]
  * adjacent verification capabilities (trace, complexity breakdown, audit,
  * workspace scoping). Each command is runnable as-is and never mutating;
  * see [`NextStep`] for both contracts. Omitted when empty or when
- * `FALLOW_SUGGESTIONS=off`; does NOT contribute to `total_issues`.
+ * `FALLOW_SUGGESTIONS=off`; does NOT contribute to `total_findings`.
  */
 next_steps?: NextStep[]
 /**
@@ -4709,15 +4709,15 @@ sources: {
 }
 }
 /**
- * Per-category issue counts for dead-code analysis. Always present in
- * `CheckOutput`; when `--summary` is used the individual issue arrays are
+ * Per-category finding counts for dead-code analysis. Always present in
+ * `CheckOutput`; when `--summary` is used the individual finding arrays are
  * omitted but this object stays populated.
  */
 export interface DeadCodeSectionSummary {
 /**
- * Total number of issues across all categories.
+ * Total number of findings across all categories.
  */
-total_issues: number
+total_findings: number
 /**
  * Prop chains whose saved effective severity explicitly enforces error policy.
  */
@@ -4753,7 +4753,7 @@ deprecated_exports_in_use: number
 /**
  * Combined count of unused entries across `dependencies`,
  * `devDependencies`, and `optionalDependencies`. The per-section
- * breakdown lives in the individual issue arrays on `CheckOutput`.
+ * breakdown lives in the individual finding arrays on `CheckOutput`.
  */
 unused_dependencies: number
 /**
@@ -5073,7 +5073,7 @@ operation: StateOperation
  */
 export interface BaselineDeltas {
 /**
- * Net change in total issues vs baseline (positive = more issues).
+ * Net change in total findings vs baseline (positive = more findings).
  */
 total_delta: number
 /**
@@ -5088,11 +5088,11 @@ per_category: {
  */
 export interface BaselineCategoryDelta {
 /**
- * Current issue count for this category.
+ * Current finding count for this category.
  */
 current: number
 /**
- * Baseline issue count for this category.
+ * Baseline finding count for this category.
  */
 baseline: number
 /**
@@ -5102,7 +5102,7 @@ delta: number
 }
 /**
  * Baseline match statistics. Shows how many baseline entries existed and how
- * many matched current issues. Useful for detecting stale baselines
+ * many matched current findings. Useful for detecting stale baselines
  * programmatically. Only present in `CheckOutput` when `--baseline` is used.
  */
 export interface BaselineMatch {
@@ -5111,7 +5111,7 @@ export interface BaselineMatch {
  */
 entries: number
 /**
- * Number of baseline entries that matched current issues and were
+ * Number of baseline entries that matched current findings and were
  * filtered.
  */
 matched: number
@@ -5191,7 +5191,7 @@ remaining_findings?: (number | null)
  * the run analyzed only part of the project, and production mode always
  * counts. The channels differ per command and include a diff, a base ref,
  * `--changed-since`, `--workspace`, `--changed-workspaces`, `--scope`,
- * `--file`, an issue-type filter, and production mode. Both `stale` and
+ * `--file`, a rule filter, and production mode. Both `stale` and
  * `gate_trips` are false whenever this is true.
  */
 change_scoped: boolean
@@ -5269,12 +5269,12 @@ format?: string
  * from one function, so the boolean and the array cannot disagree.
  *
  * On `dead-code`, `production` and `include-entry-exports` appear only when
- * the run and the file differ on that channel, and `issue-type-filter`
+ * the run and the file differ on that channel, and `rule-filter`
  * appears only when the file holds a category that the run does not report.
  *
  * Read it to decide whether the narrowing is removable: a run narrowed
  * only by `diff`, `changed-since`, `changed-files`, `scope`, `file` or
- * `issue-type-filter` can be repeated unscoped to judge the baseline,
+ * `rule-filter` can be repeated unscoped to judge the baseline,
  * while `production`, `workspace` and `changed-workspaces` are the
  * caller's own choice about what to analyze and an unscoped repeat would
  * contradict it.
@@ -5321,7 +5321,7 @@ found: string[]
 missing: string[]
 /**
  * The missing ids that the analysis still found before a filter of this
- * run (scope, baseline, issue-type filter) removed them. Such a finding
+ * run (scope, baseline, rule filter) removed them. Such a finding
  * still exists.
  */
 filtered: string[]
@@ -5362,7 +5362,7 @@ analysis_fingerprint: string
 }
 /**
  * Result of regression detection (`--fail-on-regression`). Compares current
- * issue counts against a baseline from config or an explicit file.
+ * finding counts against a baseline from config or an explicit file.
  */
 export interface RegressionResult {
 status: RegressionStatus
@@ -5590,7 +5590,7 @@ type: FixActionType
  * source file, the primary dependency action flips between
  * `remove-dependency` / `move-dependency` on `used_in_workspaces`).
  * Filter on this bool of each individual action, not on `type`. See the
- * [`IssueAction`] enum-level docs for the full list of per-instance
+ * [`FindingAction`] enum-level docs for the full list of per-instance
  * flips.
  *
  * One flip is RUN-level rather than finding-level: a dead-code finding
@@ -5645,12 +5645,12 @@ description: string
  * The inline comment to place above the line (e.g.,
  * `// fallow-ignore-next-line unused-export`). When multiple
  * suppressible findings share the same path and line, this may contain a
- * comma-separated issue-kind list such as
+ * comma-separated finding-kind list such as
  * `// fallow-ignore-next-line unused-export, complexity`.
  */
 comment: string
 /**
- * Present on multi-location issue types (e.g., `duplicate_exports`) to
+ * Present on multi-location rules (e.g., `duplicate_exports`) to
  * indicate the comment must be applied at each location.
  */
 scope?: (SuppressLineScope | null)
@@ -5693,7 +5693,7 @@ type: AddToConfigKind
  * fragment per-package configs across the monorepo. Older scalar
  * config-ignore actions (e.g. `ignoreDependencies` on dependency
  * findings) are always manual today. Filter on this bool of each
- * individual action, not on the `type` alone. See the [`IssueAction`]
+ * individual action, not on the `type` alone. See the [`FindingAction`]
  * enum-level docs for the full list of per-instance flips.
  */
 auto_fixable: boolean
@@ -8317,7 +8317,7 @@ introduced?: (AuditIntroduced | null)
 effective_severity?: (EffectiveSeverity | null)
 }
 /**
- * A suppression comment or JSDoc tag that no longer matches any issue.
+ * A suppression comment or JSDoc tag that no longer matches any finding.
  */
 export interface StaleSuppressionDetails {
 /**
@@ -8339,7 +8339,7 @@ origin: SuppressionOrigin
  */
 missing_reason?: boolean
 /**
- * Issue kinds that fallow found on the target line of a stale
+ * rules that fallow found on the target line of a stale
  * `fallow-ignore-next-line` marker. The marker names another kind, so it
  * does not suppress these findings. Absent when the list is empty.
  */
@@ -8990,7 +8990,7 @@ end_comment?: (string | null)
  * the bare [`CloneFamily`], because the family's nested
  * `groups: Vec<CloneGroup>` field needs to carry the typed
  * `CloneGroupFinding` wrapper too (so every nested clone group gets its
- * own `actions[]` array, matching the legacy post-pass behavior; see issue
+ * own `actions[]` array, matching the legacy post-pass behavior; see finding
  * #393 regression test). The wire shape stays byte-identical to the
  * previous post-pass output. No `introduced` field because `fallow audit`
  * attributes clone groups (not families) when running against a base ref.
@@ -14267,7 +14267,7 @@ head: number
  * `fallow audit`. The styling domain's OWN finding type (not borrowed into the
  * dead-code `AnalysisResults`, and not glued in the CLI). `code` is the kebab
  * Rule code (e.g. `css-token-drift`), so severity / inline suppression /
- * SARIF / MCP all resolve via the shared `issue_meta` contract through
+ * SARIF / MCP all resolve via the shared `finding_meta` contract through
  * `Rule::parse(code)`. One `Vec<StylingFinding>` carries every styling
  * family; the `code` discriminates.
  */
@@ -14322,7 +14322,7 @@ fix_hint?: (string | null)
 introduced?: (boolean | null)
 }
 /**
- * Envelope emitted by `fallow explain <issue-type> --format json`.
+ * Envelope emitted by `fallow explain <rule> --format json`.
  *
  * Standalone rule explanation. This command does not run project analysis
  * and intentionally returns a compact object without `schema_version` /
@@ -14331,23 +14331,23 @@ introduced?: (boolean | null)
  */
 export interface ExplainOutput {
 /**
- * Issue-type identifier, e.g. `unused-export`.
+ * Rule identifier, e.g. `unused-export`.
  */
 id: string
 /**
- * Human-readable issue-type name.
+ * Human-readable rule name.
  */
 name: string
 /**
- * One-line description of what the issue type reports.
+ * One-line description of what the rule reports.
  */
 summary: string
 /**
- * Why the issue matters.
+ * Why the finding matters.
  */
 rationale: string
 /**
- * Illustrative code example of the issue.
+ * Illustrative code example of the finding.
  */
 example: string
 /**
@@ -14366,7 +14366,7 @@ example_base_files: ExplainExampleFile[]
  */
 how_to_fix: string
 /**
- * Public documentation URL for the issue type.
+ * Public documentation URL for the rule.
  */
 docs: string
 /**
@@ -17282,7 +17282,7 @@ grouped_by?: (GroupByMode | null)
 /**
  * Total finding count across all groups; present only in grouped output.
  */
-total_issues?: (number | null)
+total_findings?: (number | null)
 /**
  * Grouped findings; present only in grouped output.
  */
@@ -17300,7 +17300,7 @@ baseline_staleness?: (BaselineStaleness | null)
  * The verdict of every gate this run armed, keyed by name, absent when
  * it armed none. `duplication` has no default exit rule: a run with no armed
  * gate always exits 0, so an absent object means that the run passed.
- * `--fail-on-issues` and `--ci` arm `duplication-findings`, which fails
+ * `--fail-on-findings` and `--ci` arm `duplication-findings`, which fails
  * on any clone group. A gate fails the build when `status` is `fail` and
  * `enforced` is true. See [`crate::GateOutcomes`].
  */
@@ -17480,10 +17480,10 @@ owner: string
 /**
  * Envelope emitted by `fallow dead-code --group-by ... --format json`.
  *
- * Issues are partitioned into resolver buckets (CODEOWNERS team, directory
+ * Findings are partitioned into resolver buckets (CODEOWNERS team, directory
  * prefix, workspace package, or GitLab CODEOWNERS section) instead of flat
- * arrays. Each bucket carries the same issue-array shape as the ungrouped
- * `CheckOutput` body, plus per-group `key` / `owners` / `total_issues`.
+ * arrays. Each bucket carries the same finding-array shape as the ungrouped
+ * `CheckOutput` body, plus per-group `key` / `owners` / `total_findings`.
  */
 export interface CheckGroupedOutput {
 schema_version: CheckSchemaVersion
@@ -17493,7 +17493,7 @@ grouped_by: GroupByMode
 /**
  * Total findings across all groups.
  */
-total_issues: number
+total_findings: number
 /**
  * One bucket per resolver key.
  */
@@ -17557,7 +17557,7 @@ package_baselines?: PackageBaselineStatus[]
  */
 _meta?: (Meta | null)
 /**
- * Diagnostics collected for the full analysis before issue grouping.
+ * Diagnostics collected for the full analysis before finding grouping.
  * See [`CheckOutput::workspace_diagnostics`] for the contract.
  */
 workspace_diagnostics?: WorkspaceDiagnostic[]
@@ -17595,9 +17595,9 @@ owners?: (string[] | null)
 /**
  * Findings in this group.
  */
-total_issues: number
+total_findings: number
 /**
- * Optional architecture inventory, excluded from issue totals and gates.
+ * Optional architecture inventory, excluded from finding totals and gates.
  */
 shared_state?: (SharedStateInventory | null)
 /**
@@ -17622,7 +17622,7 @@ findings: CheckFinding[]
 /**
  * Envelope emitted by `fallow architecture --group-by ... --format json`.
  *
- * Each group has a `key`, a `total_issues` count and a `findings` array. The grouping can use owners, directories, workspace packages or GitLab CODEOWNERS sections.
+ * Each group has a `key`, a `total_findings` count and a `findings` array. The grouping can use owners, directories, workspace packages or GitLab CODEOWNERS sections.
  */
 export interface ArchitectureGroupedOutput {
 schema_version: ArchitectureSchemaVersion
@@ -17632,7 +17632,7 @@ grouped_by: GroupByMode
 /**
  * Total findings across all groups.
  */
-total_issues: number
+total_findings: number
 /**
  * One bucket per resolver key.
  */
@@ -17696,7 +17696,7 @@ package_baselines?: PackageBaselineStatus[]
  */
 _meta?: (Meta | null)
 /**
- * Diagnostics collected for the full analysis before issue grouping.
+ * Diagnostics collected for the full analysis before finding grouping.
  * See [`CheckOutput::workspace_diagnostics`] for the contract.
  */
 workspace_diagnostics?: WorkspaceDiagnostic[]
@@ -17765,7 +17765,7 @@ surfacing?: (ImpactCounts | null)
 trend?: (TrendSummary | null)
 /**
  * Counts from the most recent whole-project `fallow` run. Whole-project
- * scope (not changed-file), so this is the current issue total across the
+ * scope (not changed-file), so this is the current finding total across the
  * whole repo, context next to the actionable changed-file `surfacing`
  * count. None until a full `fallow` run has been recorded. v1.6.
  */
@@ -17836,13 +17836,13 @@ version: (string | null)
 exit_code: number
 }
 /**
- * Per-category issue counts captured at a recorded run.
+ * Per-category finding counts captured at a recorded run.
  */
 export interface ImpactCounts {
 /**
  * Sum of the category counts.
  */
-total_issues: number
+total_findings: number
 /**
  * Dead-code findings.
  */
@@ -17862,15 +17862,15 @@ duplication: number
 export interface TrendSummary {
 direction: ImpactTrendDirection
 /**
- * Signed delta in total issues, current minus previous.
+ * Signed delta in total findings, current minus previous.
  */
 total_delta: number
 /**
- * Total issues in the earlier run.
+ * Total findings in the earlier run.
  */
 previous_total: number
 /**
- * Total issues in the later run.
+ * Total findings in the later run.
  */
 current_total: number
 }
@@ -18061,11 +18061,11 @@ suppressed_total: number
  */
 containment_count: number
 /**
- * Sum of whole-project issue totals across projects that have a full-run
+ * Sum of whole-project finding totals across projects that have a full-run
  * baseline, as of each project's last full `fallow` run (not a simultaneous
  * snapshot).
  */
-project_wide_issues: number
+project_wide_findings: number
 /**
  * Projects that have recorded at least one full `fallow` run.
  */
@@ -18140,7 +18140,7 @@ surfacing?: (ImpactCounts | null)
 trend?: (TrendSummary | null)
 /**
  * Counts from the most recent whole-project `fallow` run. Whole-project
- * scope (not changed-file), so this is the current issue total across the
+ * scope (not changed-file), so this is the current finding total across the
  * whole repo, context next to the actionable changed-file `surfacing`
  * count. None until a full `fallow` run has been recorded. v1.6.
  */
@@ -19229,7 +19229,7 @@ trace: TraceHop[]
  * suppress hint (`auto_fixable: false`); there is no auto-fix because
  * verification is the agent's job, not fallow's.
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Dead-code cross-link when the same sink candidate sits in code fallow also
  * reports as removable. Agents should verify the dead-code finding and delete
@@ -19343,7 +19343,7 @@ sampled_count: number
  * block inside the combined and audit envelopes).
  *
  * The body is the full `AnalysisResults` flattened into the envelope so
- * every issue array (`unused_files`, `unused_exports`, ...) lives at the
+ * every finding array (`unused_files`, `unused_exports`, ...) lives at the
  * top level, matching the existing wire shape. `entry_points` lifts the
  * otherwise `#[serde(skip)]`'d `AnalysisResults::entry_point_summary` back
  * into the JSON output. `summary` carries the per-category counts the
@@ -19354,16 +19354,16 @@ schema_version: CheckSchemaVersion
 version: ToolVersion
 elapsed_ms: ElapsedMs
 /**
- * Total findings across all issue arrays; excludes `next_steps`.
+ * Total findings across all finding arrays; excludes `next_steps`.
  */
-total_issues: number
+total_findings: number
 /**
  * Entry-point totals per source, when the analysis recorded them.
  */
 entry_points?: (EntryPoints | null)
 summary: CheckSummary
 /**
- * Optional architecture inventory, excluded from issue totals and gates.
+ * Optional architecture inventory, excluded from finding totals and gates.
  */
 shared_state?: (SharedStateInventory | null)
 /**
@@ -19502,7 +19502,7 @@ workspace_diagnostics?: WorkspaceDiagnostic[]
  * adjacent verification capabilities (trace, complexity breakdown, audit,
  * workspace scoping). Each command is runnable as-is and never mutating;
  * see [`NextStep`] for both contracts. Omitted when empty or when
- * `FALLOW_SUGGESTIONS=off`; does NOT contribute to `total_issues`.
+ * `FALLOW_SUGGESTIONS=off`; does NOT contribute to `total_findings`.
  */
 next_steps?: NextStep[]
 /**
@@ -19518,15 +19518,15 @@ version: (string | null)
 exit_code: number
 }
 /**
- * Per-category issue counts for dead-code analysis. Always present in
- * `CheckOutput`; when `--summary` is used the individual issue arrays are
+ * Per-category finding counts for dead-code analysis. Always present in
+ * `CheckOutput`; when `--summary` is used the individual finding arrays are
  * omitted but this object stays populated.
  */
 export interface CheckSummary {
 /**
- * Total number of issues across all categories.
+ * Total number of findings across all categories.
  */
-total_issues: number
+total_findings: number
 /**
  * Prop chains whose saved effective severity explicitly enforces error policy.
  */
@@ -19562,7 +19562,7 @@ deprecated_exports_in_use: number
 /**
  * Combined count of unused entries across `dependencies`,
  * `devDependencies`, and `optionalDependencies`. The per-section
- * breakdown lives in the individual issue arrays on `CheckOutput`.
+ * breakdown lives in the individual finding arrays on `CheckOutput`.
  */
 unused_dependencies: number
 /**
@@ -19791,16 +19791,16 @@ schema_version: ArchitectureSchemaVersion
 version: ToolVersion
 elapsed_ms: ElapsedMs
 /**
- * Total findings across all issue arrays; excludes `next_steps`.
+ * Total findings across all finding arrays; excludes `next_steps`.
  */
-total_issues: number
+total_findings: number
 /**
  * Entry-point totals per source, when the analysis recorded them.
  */
 entry_points?: (EntryPoints | null)
 summary: CheckSummary
 /**
- * Optional architecture inventory, excluded from issue totals and gates.
+ * Optional architecture inventory, excluded from finding totals and gates.
  */
 shared_state?: (SharedStateInventory | null)
 /**
@@ -19939,7 +19939,7 @@ workspace_diagnostics?: WorkspaceDiagnostic[]
  * adjacent verification capabilities (trace, complexity breakdown, audit,
  * workspace scoping). Each command is runnable as-is and never mutating;
  * see [`NextStep`] for both contracts. Omitted when empty or when
- * `FALLOW_SUGGESTIONS=off`; does NOT contribute to `total_issues`.
+ * `FALLOW_SUGGESTIONS=off`; does NOT contribute to `total_findings`.
  */
 next_steps?: NextStep[]
 /**
@@ -19966,7 +19966,7 @@ elapsed_ms: ElapsedMs
  * always emits it, with the default exit rule of each section that ran
  * (`error-severity-findings`, `health-findings`). A `coverage-gaps` rule
  * at `error` adds `health-coverage-gaps`. Every format exits 1 if any
- * enforced gate fails. `--fail-on-issues` and `--ci` promote warnings
+ * enforced gate fails. `--fail-on-findings` and `--ci` promote warnings
  * and add `duplication-findings` for clone groups. `--report-only`
  * keeps the verdicts and sets `enforced` to false for every gate.
  * The typed programmatic API leaves this field absent. See [`crate::GateOutcomes`].
@@ -20035,7 +20035,7 @@ baseline_staleness?: {
 }
 architecture?: {
 schema_version: 1
-total_issues: number
+total_findings: number
 findings: CheckFinding[]
 summary: RuleSummary
 }
@@ -20744,7 +20744,7 @@ baseline_staleness?: {
 }
 architecture?: {
 schema_version: 1
-total_issues: number
+total_findings: number
 findings: CheckFinding[]
 summary: RuleSummary
 }
@@ -22766,7 +22766,7 @@ by_kind: SuppressionKindCount[]
  */
 export interface SuppressionKindCount {
 /**
- * The suppressed issue kind in kebab-case, or `null` for blanket markers
+ * The suppressed finding kind in kebab-case, or `null` for blanket markers
  * (rendered as "blanket" in human output; machine consumers branch on
  * `null`).
  */
@@ -22798,7 +22798,7 @@ export interface SuppressionInventoryEntry {
  */
 line: number
 /**
- * The suppressed issue kind in kebab-case (e.g. `"unused-export"`), or
+ * The suppressed finding kind in kebab-case (e.g. `"unused-export"`), or
  * `null` for a blanket marker that suppresses every kind on its target.
  * Human output renders the blanket case as the literal word "blanket";
  * the JSON contract deliberately keeps `null` so machine consumers
@@ -23803,7 +23803,7 @@ worktree: MutationWorktreeCheck
 /**
  * The errors that did not stop the run.
  */
-errors: MutationRunIssue[]
+errors: MutationRunFinding[]
 timings: MutationTimings
 /**
  * The mutated files with their SHA-256 digest at plan time, sorted by
@@ -24952,7 +24952,7 @@ changed_paths: string[]
 /**
  * An error of a run that did not stop the run.
  */
-export interface MutationRunIssue {
+export interface MutationRunFinding {
 /**
  * A stable kebab-case code: `cache-write-failed`,
  * `duplicate-test-ids`, `journal-write-failed`,
@@ -24966,7 +24966,7 @@ code: string
  */
 message: string
 /**
- * The mutant of the issue.
+ * The mutant of the finding.
  */
 mutant_id?: (string | null)
 /**
@@ -26729,10 +26729,10 @@ head: MutationClaimSide
 base?: (MutationClaimSide | null)
 }
 /**
- * Single CodeClimate-compatible issue inside [`CodeClimateOutput`].
+ * Single CodeClimate-compatible finding inside [`CodeClimateOutput`].
  */
-export interface CodeClimateIssue {
-type: CodeClimateIssueKind
+export interface CodeClimateFinding {
+type: CodeClimateFindingKind
 /**
  * Fallow rule identifier, e.g. `fallow/unused-file`.
  */
@@ -26747,7 +26747,7 @@ description: string
 categories: string[]
 severity: CodeClimateSeverity
 /**
- * Stable finding fingerprint GitLab uses to track issues across pushes.
+ * Stable finding fingerprint GitLab uses to track findings across pushes.
  */
 fingerprint: string
 location: CodeClimateLocation
@@ -26768,7 +26768,7 @@ owner?: (string | null)
 group?: (string | null)
 }
 /**
- * Location block inside [`CodeClimateIssue::location`].
+ * Location block inside [`CodeClimateFinding::location`].
  */
 export interface CodeClimateLocation {
 /**
@@ -27009,7 +27009,7 @@ worsened_metrics?: WorsenedMetric[]
 gate_exemption?: (AuditGateExemption | null)
 }
 /**
- * A suppression comment or JSDoc tag that no longer matches any issue.
+ * A suppression comment or JSDoc tag that no longer matches any finding.
  */
 export interface StaleSuppression {
 /**
@@ -27031,7 +27031,7 @@ origin: SuppressionOrigin
  */
 missing_reason?: boolean
 /**
- * Issue kinds that fallow found on the target line of a stale
+ * rules that fallow found on the target line of a stale
  * `fallow-ignore-next-line` marker. The marker names another kind, so it
  * does not suppress these findings. Absent when the list is empty.
  */
@@ -27058,7 +27058,7 @@ finding_id?: (string | null)
 /**
  * Suggested next steps. Always emitted.
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Gate severity of this finding after `rules` and `overrides[].rules`
  * resolve for its path. CI formats read it for the annotation, SARIF
@@ -27090,7 +27090,7 @@ finding_id?: (string | null)
  * Suggested next steps: a `delete-file` primary and a `suppress-file`
  * secondary. Always emitted (possibly empty for forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base. `None` when serialized directly from Rust.
@@ -27170,7 +27170,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Type-aware evidence for this exact candidate when requested.
  */
@@ -27263,7 +27263,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Type-aware evidence for this exact candidate when requested.
  */
@@ -27342,7 +27342,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -27400,7 +27400,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -27467,7 +27467,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -27533,7 +27533,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -27595,7 +27595,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -27659,7 +27659,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Type-aware evidence for this exact candidate when requested.
  */
@@ -27727,7 +27727,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -27768,7 +27768,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -27818,7 +27818,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -27863,7 +27863,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -27925,7 +27925,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -28001,7 +28001,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -28049,7 +28049,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -28104,7 +28104,7 @@ finding_id?: (string | null)
 /**
  * Suggested next steps. Always emitted.
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -28147,7 +28147,7 @@ finding_id?: (string | null)
 /**
  * Suggested next steps. Always emitted.
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -28212,7 +28212,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted; position 0 is the discriminated
  * primary (see struct docs).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -28289,7 +28289,7 @@ finding_id?: (string | null)
 /**
  * Suggested next steps. Always emitted.
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -28353,7 +28353,7 @@ finding_id?: (string | null)
 /**
  * Suggested next steps. Always emitted.
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -28448,7 +28448,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -28491,7 +28491,7 @@ finding_id?: (string | null)
 /**
  * Suggested next steps.
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -28547,7 +28547,7 @@ finding_id?: (string | null)
 /**
  * Suggested next steps.
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -28615,7 +28615,7 @@ finding_id?: (string | null)
 /**
  * Suggested next steps.
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -28664,7 +28664,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -28720,7 +28720,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -28771,7 +28771,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -28830,7 +28830,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -28894,7 +28894,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -28951,7 +28951,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -29012,7 +29012,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -29076,7 +29076,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -29129,7 +29129,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -29182,7 +29182,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -29231,7 +29231,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -29286,7 +29286,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -29339,7 +29339,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -29392,7 +29392,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -29446,7 +29446,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -29495,7 +29495,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -29547,7 +29547,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -29613,7 +29613,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -29634,7 +29634,7 @@ effective_severity?: (EffectiveSeverity | null)
  * `fallow audit`. The styling domain's OWN finding type (not borrowed into the
  * dead-code `AnalysisResults`, and not glued in the CLI). `code` is the kebab
  * Rule code (e.g. `css-token-drift`), so severity / inline suppression /
- * SARIF / MCP all resolve via the shared `issue_meta` contract through
+ * SARIF / MCP all resolve via the shared `finding_meta` contract through
  * `Rule::parse(code)`. One `Vec<StylingFinding>` carries every styling
  * family; the `code` discriminates.
  */
@@ -29724,7 +29724,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -29804,7 +29804,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -29866,7 +29866,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -29935,7 +29935,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -29987,7 +29987,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -30042,7 +30042,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -30093,7 +30093,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -30151,7 +30151,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -30190,7 +30190,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -30247,7 +30247,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -30361,7 +30361,7 @@ finding_id?: (string | null)
 /**
  * Suggested next steps. Always emitted.
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -30416,7 +30416,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -30484,7 +30484,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -30546,7 +30546,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -30622,7 +30622,7 @@ finding_id?: (string | null)
  * Suggested next steps. Always emitted (possibly empty for
  * forward-compat).
  */
-actions: IssueAction[]
+actions: FindingAction[]
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.

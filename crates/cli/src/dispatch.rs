@@ -22,7 +22,7 @@ mod cache;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use crate::check::{CheckOptions, IssueFilters, TraceOptions};
+use crate::check::{CheckOptions, FindingFilters, TraceOptions};
 use crate::cli_agent::{AgentCli, run_agent_command};
 use crate::cli_args::{
     AuditGateArg, AuditWorsenedArg, BaselinesCli, CiTemplateCli, Cli, Command, CrapCoverageArg,
@@ -207,8 +207,8 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
             )
         }
         Command::Suppressions { file } => dispatch_suppressions_command(dispatch, &file),
-        Command::Explain { issue_type } => {
-            explain::run_explain(&issue_type.join(" "), output, dispatch.json_style)
+        Command::Explain { rule } => {
+            explain::run_explain(&rule.join(" "), output, dispatch.json_style)
         }
         Command::Audit(args) => dispatch_audit_command(*args, dispatch),
         Command::Cache { subcommand } => cache::run(dispatch, &subcommand),
@@ -312,7 +312,7 @@ fn dispatch_check_command(
     args: crate::cli_args::CheckArgs,
     dispatch: &DispatchContext<'_>,
 ) -> ExitCode {
-    let filters = check_issue_filters(&args);
+    let filters = check_finding_filters(&args);
     let crate::cli_args::CheckArgs {
         include_duplication,
         trace,
@@ -368,8 +368,8 @@ fn dispatch_check_command(
 #[path = "dispatch_architecture.rs"]
 mod architecture;
 use architecture::dispatch_architecture_command;
-pub fn check_issue_filters(args: &crate::cli_args::CheckArgs) -> IssueFilters {
-    IssueFilters {
+pub fn check_finding_filters(args: &crate::cli_args::CheckArgs) -> FindingFilters {
+    FindingFilters {
         selection: args.selectors.0,
         architecture_selection: check::ArchitectureSelection::Exclude,
     }
@@ -537,7 +537,7 @@ fn run_security_blind_spots_or_default(
                 NO_CACHE: dispatch.cli.no_cache,
                 QUIET: dispatch.quiet,
                 ALLOW_REMOTE_EXTENDS: dispatch.cli.allow_remote_extends,
-                FAIL_ON_ISSUES: dispatch.fail_on_issues,
+                FAIL_ON_FINDINGS: dispatch.fail_on_findings,
                 SUMMARY: dispatch.cli.summary,
                 USE_SHARED_DIFF_INDEX: true,
                 CANDIDATES: blind_spots || derived_flags.candidates,
@@ -968,7 +968,7 @@ fn dispatch_guard_command(dispatch: &DispatchContext<'_>, files: &[String]) -> E
 }
 
 struct CheckDispatchArgs {
-    filters: IssueFilters,
+    filters: FindingFilters,
     trace_opts: TraceOptions,
     include_duplication: bool,
     type_aware: Option<bool>,
@@ -1071,7 +1071,7 @@ fn dispatch_check_run(
         json_style: dispatch.json_style,
         flags: fallow_types::flag_set!(CheckFlags {
             QUIET: dispatch.quiet,
-            FAIL_ON_ISSUES: dispatch.fail_on_issues,
+            FAIL_ON_FINDINGS: dispatch.fail_on_findings,
             NO_PACKAGE_BASELINES: cli.no_package_baselines,
             USE_SHARED_DIFF_INDEX: true,
             FAIL_ON_STALE_BASELINE: cli.fail_on_stale_baseline,
@@ -1176,7 +1176,7 @@ fn dispatch_duplication_run(
             NO_CACHE: cli.no_cache,
             QUIET: quiet,
             FAIL_ON_STALE_BASELINE: cli.fail_on_stale_baseline,
-            FAIL_ON_ISSUES: dispatch.fail_on_issues,
+            FAIL_ON_FINDINGS: dispatch.fail_on_findings,
             USE_SHARED_DIFF_INDEX: true,
             NO_PACKAGE_BASELINES: cli.no_package_baselines,
             EXPLAIN: cli.explain,
@@ -1665,12 +1665,12 @@ fn run_health_dispatch(
     baseline: Option<&Path>,
 ) -> ExitCode {
     let cli = dispatch.cli;
-    let (output, quiet, fail_on_issues) =
-        (dispatch.output, dispatch.quiet, dispatch.fail_on_issues);
+    let (output, quiet, fail_on_findings) =
+        (dispatch.output, dispatch.quiet, dispatch.fail_on_findings);
     let mut run = resolved.run;
     run.gates.flags = run.gates.flags.with_value(
-        fallow_engine::health::HealthGateFlags::FAIL_ON_ISSUES,
-        fail_on_issues,
+        fallow_engine::health::HealthGateFlags::FAIL_ON_FINDINGS,
+        fail_on_findings,
     );
     let sections = run.sections;
     let health = match crate::cli_production::required_runnable(

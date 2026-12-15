@@ -1355,7 +1355,9 @@ fn print_flags_codeclimate(
         })
         .collect();
     if let Some(report) = retirement {
-        issues.extend(crate::flags_retirement_formats::codeclimate_issues(report));
+        issues.extend(crate::flags_retirement_formats::codeclimate_findings(
+            report,
+        ));
     }
 
     println!(

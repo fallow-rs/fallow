@@ -25,7 +25,7 @@ import {
   generateMutationCompanion,
   generateMutationRunnerProtocol,
   generateTypeAwareProtocol,
-  issueRegistry,
+  ruleRegistry,
   jsLiteral,
   parseArgs,
 } from "./generate-all.mjs";
@@ -114,9 +114,9 @@ test("parseArgs rejects the first unknown argument", () => {
   assert.throws(() => parseArgs(["--check", "--write", "extra"]), /unknown argument: --write/u);
 });
 
-test("issueRegistry orders issue types by registry index, then by id", () => {
+test("ruleRegistry orders rules by registry index, then by id", () => {
   const schema = JSON.stringify({
-    issue_types: [
+    rules: [
       { id: "zeta" },
       { id: "beta", registry_index: 2 },
       { id: "alpha" },
@@ -124,13 +124,13 @@ test("issueRegistry orders issue types by registry index, then by id", () => {
       { id: "delta", registry_index: 2 },
     ],
   });
-  const text = issueRegistry(schema);
+  const text = ruleRegistry(schema);
   assert.ok(text.endsWith("}\n"));
   const parsed = JSON.parse(text);
   assert.equal(parsed.schema_version, 1);
-  assert.equal(parsed.source, "fallow schema issue_types");
+  assert.equal(parsed.source, "fallow schema rules");
   assert.deepEqual(
-    parsed.issue_types.map(({ id }) => id),
+    parsed.rules.map(({ id }) => id),
     ["gamma", "beta", "delta", "alpha", "zeta"],
   );
 });

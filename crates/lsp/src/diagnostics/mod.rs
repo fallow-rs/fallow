@@ -17,7 +17,7 @@ use ls_types::{CodeDescription, Diagnostic, Position, Range, Uri};
 use crate::editor::{
     EditorAnalysisResults as AnalysisResults, EditorDuplicationReport as DuplicationReport,
 };
-use fallow_types::issue_meta::issue_meta_by_code;
+use fallow_types::finding_meta::finding_meta_by_code;
 
 use crate::position::PositionMapper;
 
@@ -32,9 +32,9 @@ fn severity_or_warning(
     }
 }
 
-/// Build a `CodeDescription` with the rule page URL of the given issue code.
+/// Build a `CodeDescription` with the rule page URL of the given rule.
 fn doc_link_for_code(code: &str) -> Option<CodeDescription> {
-    let code = issue_meta_by_code(code)?.code;
+    let code = finding_meta_by_code(code)?.code;
     doc_link_for_rule(&format!("fallow/{code}"))
 }
 
@@ -287,7 +287,7 @@ mod tests {
     }
 
     #[test]
-    fn multiple_issues_same_file_aggregate() {
+    fn multiple_findings_same_file_aggregate() {
         let root = test_root();
         let mut results = AnalysisResults::default();
         let path = root.join("src/mod.ts");
@@ -421,7 +421,7 @@ mod tests {
 
     #[test]
     fn lsp_doc_links_name_the_rule_page() {
-        for meta in fallow_types::issue_meta::diagnostic_issue_metas() {
+        for meta in fallow_types::finding_meta::diagnostic_finding_metas() {
             if meta.docs_anchor().is_none() {
                 continue;
             }
@@ -601,7 +601,7 @@ mod severity_gate {
             suppression_count: _,
             unused_component_props_exempted: _,
             active_suppressions: _,
-            // Advisory metadata: feature flags are not an issue type; export
+            // Advisory metadata: feature flags are not a rule; export
             // usages drive Code Lens; entry points are informational.
             feature_flags: _,
             export_usages: _,
@@ -1237,7 +1237,7 @@ mod severity_gate {
                             line: 1,
                             col: 0,
                             origin: crate::editor::editor_results::SuppressionOrigin::Comment {
-                                issue_kind: None,
+                                finding_kind: None,
                                 reason: None,
                                 is_file_level: false,
                                 is_range: false,

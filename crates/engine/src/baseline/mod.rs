@@ -425,7 +425,7 @@ impl BaselineData {
     }
 }
 
-fn filter_new_issues(
+fn filter_new_findings(
     mut results: crate::results::AnalysisResults,
     baseline: &BaselineData,
     root: &Path,
@@ -491,7 +491,7 @@ pub fn apply_dead_code_baseline(
         .is_less_complete_than(saved_identity.completeness);
     let before = baseline_finding_count(results);
     let hidden_matched = cascade_hidden_matches(results, &baseline, root);
-    *results = filter_new_issues(std::mem::take(results), &baseline, root);
+    *results = filter_new_findings(std::mem::take(results), &baseline, root);
     Ok(BaselineStaleness {
         entries: baseline.total_entries(),
         matched: before.saturating_sub(baseline_finding_count(results)) + hidden_matched,

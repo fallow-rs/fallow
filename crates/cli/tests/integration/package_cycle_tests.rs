@@ -80,7 +80,7 @@ fn cycles_flag_scopes_the_report() {
     assert_eq!(output.code, 0, "{}", output.stderr);
     let json = parse_analysis(&output);
     assert_eq!(json["package_cycles"].as_array().unwrap().len(), 1);
-    assert_eq!(json["total_issues"], 1);
+    assert_eq!(json["total_findings"], 1);
 }
 
 #[test]
@@ -129,7 +129,7 @@ fn per_file_off_on_every_importing_file_hides_the_cycle() {
     assert_eq!(output.code, 0, "{}", output.stderr);
     let json = parse_analysis(&output);
     assert_eq!(json["package_cycles"].as_array().map_or(0, Vec::len), 0);
-    assert_eq!(json["total_issues"], 0);
+    assert_eq!(json["total_findings"], 0);
 }
 
 /// The hop from `@repro/a` to `@repro/b` has one import. A per-file `off`
@@ -235,11 +235,11 @@ fn group_by_directory_puts_the_cycle_in_a_group_as_json() {
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
     let json = parse_analysis(&output);
-    assert_eq!(json["total_issues"], 1);
+    assert_eq!(json["total_findings"], 1);
     let groups = json["groups"].as_array().unwrap();
     assert_eq!(groups.len(), 1, "{}", output.stdout);
     assert_eq!(groups[0]["key"], "packages");
-    assert_eq!(groups[0]["total_issues"], 1);
+    assert_eq!(groups[0]["total_findings"], 1);
     let cycles = groups[0]["package_cycles"].as_array().unwrap();
     assert_eq!(cycles.len(), 1);
     assert_eq!(
@@ -286,7 +286,7 @@ fn group_by_directory_puts_the_re_export_cycle_in_a_group_as_json() {
         ],
     );
     let json = crate::common::parse_json(&output);
-    assert_eq!(json["total_issues"], 2, "{}", output.stdout);
+    assert_eq!(json["total_findings"], 2, "{}", output.stdout);
     let groups = json["groups"].as_array().unwrap();
     assert_eq!(groups.len(), 1, "{}", output.stdout);
     assert_eq!(groups[0]["key"], "src");
@@ -298,10 +298,10 @@ fn group_by_directory_puts_the_re_export_cycle_in_a_group_as_json() {
 fn bare_failure_names_the_package_cycle_section() {
     let dir = copy_fixture(FIXTURE);
     let output =
-        crate::common::run_fallow_raw_in_dir(dir.path(), &["--no-cache", "--fail-on-issues"]);
+        crate::common::run_fallow_raw_in_dir(dir.path(), &["--no-cache", "--fail-on-findings"]);
     assert_eq!(output.code, 1, "{}", output.stderr);
     assert!(
-        output.stderr.contains("Failed: architecture (1 issue)"),
+        output.stderr.contains("Failed: architecture (1 finding)"),
         "{}",
         output.stderr
     );

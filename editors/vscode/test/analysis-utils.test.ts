@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildAnalysisArgs,
   buildCleanAnalysisSummary,
-  countCheckIssues,
+  countCheckFindings,
   countDuplicationGroups,
   describeAnalysisFailure,
   parseUnexpectedArgument,
@@ -324,11 +324,11 @@ describe("buildCleanAnalysisSummary", () => {
     const summary = buildCleanAnalysisSummary(emptyCheck(), duplicationResult(0, 63, 0));
 
     expect(summary.notification).toBe(
-      "Fallow: no issues found in analyzed JS/TS files (63 analyzed JS/TS files).",
+      "Fallow: no findings found in analyzed JS/TS files (63 analyzed JS/TS files).",
     );
     expect(summary.outputLines).toEqual([
       "Fallow analysis summary:",
-      "- Dead code: no issues found in analyzed JS/TS files.",
+      "- Dead code: no findings found in analyzed JS/TS files.",
       "- Duplication: no duplicate-code groups found across 63 analyzed JS/TS files (0% duplicated lines).",
     ]);
   });
@@ -337,7 +337,7 @@ describe("buildCleanAnalysisSummary", () => {
     const summary = buildCleanAnalysisSummary(emptyCheck(), null);
 
     expect(summary.notification).toBe(
-      "Fallow: no dead-code issues found in analyzed JS/TS files. Duplication summary unavailable.",
+      "Fallow: no dead-code findings found in analyzed JS/TS files. Duplication summary unavailable.",
     );
     expect(summary.outputLines).toContain("- Duplication: summary unavailable.");
   });
@@ -352,9 +352,9 @@ describe("buildCleanAnalysisSummary", () => {
   });
 });
 
-describe("countCheckIssues", () => {
+describe("countCheckFindings", () => {
   it("returns zero without a check result", () => {
-    expect(countCheckIssues(null)).toBe(0);
+    expect(countCheckFindings(null)).toBe(0);
   });
 
   it("counts arrays that an older CLI omits as zero", () => {
@@ -366,7 +366,7 @@ describe("countCheckIssues", () => {
       unused_optional_dependencies: undefined,
     } as unknown as FallowCheckResult;
 
-    expect(countCheckIssues(check)).toBe(3);
+    expect(countCheckFindings(check)).toBe(3);
   });
 
   it("does not count advisory arrays", () => {
@@ -378,7 +378,7 @@ describe("countCheckIssues", () => {
       duplicate_prop_shapes: [{}],
     } as unknown as FallowCheckResult;
 
-    expect(countCheckIssues(check)).toBe(1);
+    expect(countCheckFindings(check)).toBe(1);
   });
 });
 

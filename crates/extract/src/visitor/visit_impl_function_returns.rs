@@ -103,7 +103,7 @@ impl<'a> ModuleInfoExtractor {
     /// boundary. The stored class name is the factory module's own LOCAL name,
     /// resolved at analyze time through this module's imports to the real class
     /// export. Only strict entries qualify, bounding over-credit. Must run after
-    /// `resolve_factory_return_aliases` has populated the strict map. See issue
+    /// `resolve_factory_return_aliases` has populated the strict map. See finding
     /// #1441 (Part A).
     pub(in crate::visitor) fn collect_exported_factory_returns(&self) -> Vec<FactoryReturnExport> {
         if self.strict_factory_return_functions.is_empty()

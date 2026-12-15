@@ -545,7 +545,7 @@ SH
 chmod +x "$MUT_GL_BIN/fallow"
 
 MUT_ENVELOPE="$MUT_TMP/analysis.json"
-printf '%s\n' '{"kind":"dead-code","schema_version":9,"version":"3.42.0","total_issues":0,"summary":{"total_issues":0},"unused_files":[],"unused_exports":[]}' \
+printf '%s\n' '{"kind":"dead-code","schema_version":9,"version":"3.42.0","total_findings":0,"summary":{"total_findings":0},"unused_files":[],"unused_exports":[]}' \
   > "$MUT_ENVELOPE"
 jq '.gate_outcomes = {"mutation-min-score": {"status": "fail", "enforced": true, "observed": 50.0, "threshold": 90.0}}' \
   "$FIXTURES/mutation-partial.json" > "$MUT_TMP/mutation-gate.json"

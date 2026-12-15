@@ -1,9 +1,9 @@
-use fallow_types::results::{AnalysisResults, TOTAL_ISSUE_RESULT_KEYS};
+use fallow_types::results::{AnalysisResults, TOTAL_FINDING_RESULT_KEYS};
 use serde_json::Value;
 
 use super::build_summary_footer;
 
-/// One finding for each array in [`TOTAL_ISSUE_RESULT_KEYS`]. The fixture is
+/// One finding for each array in [`TOTAL_FINDING_RESULT_KEYS`]. The fixture is
 /// JSON so that one test can fill any array from its key.
 const ONE_FINDING_PER_KEY: &str = include_str!("check_summary_footer_fixture.json");
 
@@ -17,16 +17,16 @@ fn results_with(key: &str, copies: usize) -> AnalysisResults {
     serde_json::from_value(results).unwrap()
 }
 
-/// A finding type that `total_issues` counts and the footer does not name
+/// A finding type that `total_findings` counts and the footer does not name
 /// prints a status line with an empty label, for example `⚠  (0.02s)`.
 #[test]
 fn every_counted_finding_type_has_a_status_line_label() {
-    let unlabeled: Vec<&str> = TOTAL_ISSUE_RESULT_KEYS
+    let unlabeled: Vec<&str> = TOTAL_FINDING_RESULT_KEYS
         .iter()
         .copied()
         .filter(|key| {
             let results = results_with(key, 1);
-            assert_eq!(results.total_issues(), 1, "fixture entry for `{key}`");
+            assert_eq!(results.total_findings(), 1, "fixture entry for `{key}`");
             !build_summary_footer(&results).starts_with("1 ")
         })
         .collect();
@@ -101,7 +101,7 @@ fn status_line_labels_use_the_singular_and_the_plural() {
     }
 }
 
-/// `total_issues` leaves out component health findings without an explicit
+/// `total_findings` leaves out component health findings without an explicit
 /// error severity, so the footer must leave them out too.
 #[test]
 fn status_line_leaves_out_advisory_component_health_findings() {
@@ -118,6 +118,6 @@ fn status_line_leaves_out_advisory_component_health_findings() {
         ..AnalysisResults::default()
     };
 
-    assert_eq!(results.total_issues(), 0);
+    assert_eq!(results.total_findings(), 0);
     assert_eq!(build_summary_footer(&results), "");
 }

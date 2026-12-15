@@ -47,7 +47,7 @@ fn type_aware_override_precedence_is_cli_then_scoped_config_then_config() {
                 config_override: scoped,
                 projects: &[],
                 require: None,
-                issue_filters_active: false,
+                finding_filters_active: false,
             },
             &mut config,
         )
@@ -62,7 +62,7 @@ fn type_aware_override_precedence_is_cli_then_scoped_config_then_config() {
 /// Every command that decides type-aware analysis through
 /// `apply_type_aware_overrides_from` (check, watch, fix, inspect) gets the
 /// rule default of a type-aware run. Only a run whose filter flags select the
-/// reported issue types keeps the rule off.
+/// reported rules keeps the rule off.
 #[test]
 fn the_type_aware_decision_applies_the_private_type_leak_default() {
     for (enabled, filters, expected) in [
@@ -77,7 +77,7 @@ fn the_type_aware_decision_applies_the_private_type_leak_default() {
             fallow_config::OutputFormat::Json,
             &TypeAwareRequest {
                 enabled,
-                issue_filters_active: filters,
+                finding_filters_active: filters,
                 ..TypeAwareRequest::default()
             },
             &mut config,
@@ -93,7 +93,7 @@ fn the_type_aware_decision_applies_the_private_type_leak_default() {
 #[test]
 fn dependency_findings_are_reported_without_filters_or_with_a_dependency_filter() {
     let reports =
-        |filters: &IssueFilters| filters.selection.selected().reports_dependency_findings();
+        |filters: &FindingFilters| filters.selection.selected().reports_dependency_findings();
     assert!(reports(&no_filters()));
     let mut files_only = no_filters();
     files_only.enable(Selector::UnusedFiles);
@@ -106,8 +106,8 @@ fn dependency_findings_are_reported_without_filters_or_with_a_dependency_filter(
     assert!(reports(&unused));
 }
 
-fn no_filters() -> IssueFilters {
-    IssueFilters::default()
+fn no_filters() -> FindingFilters {
+    FindingFilters::default()
 }
 
 #[test]
@@ -356,7 +356,7 @@ fn save_baseline_writes_trailing_newline() {
             output: OutputFormat::Json,
             analysis_identity: &fallow_types::semantic::SemanticAnalysisIdentity::default(),
             scope_reasons: fallow_output::BaselineScopeReasons::empty(),
-            filters: &IssueFilters::default(),
+            filters: &FindingFilters::default(),
             selectors: &[],
             production: &fallow_types::sourced::Sourced::new(
                 false,
@@ -379,11 +379,11 @@ fn no_filters_means_none_active() {
 
 #[test]
 fn every_registry_filter_flag_registers_as_active() {
-    for flag in fallow_types::issue_meta::DEAD_CODE_FILTER_FLAGS.iter() {
+    for flag in fallow_types::finding_meta::DEAD_CODE_FILTER_FLAGS.iter() {
         let mut f = no_filters();
         assert!(
             f.enable_cli_filter_flag(flag),
-            "registry filter flag {flag} has no CLI IssueFilters mapping"
+            "registry filter flag {flag} has no CLI FindingFilters mapping"
         );
         assert!(
             f.any_active(),
@@ -395,9 +395,9 @@ fn every_registry_filter_flag_registers_as_active() {
 #[test]
 fn apply_no_active_filters_preserves_all_results() {
     let mut results = make_results();
-    let original_total = results.total_issues();
+    let original_total = results.total_findings();
     no_filters().apply(&mut results);
-    assert_eq!(results.total_issues(), original_total);
+    assert_eq!(results.total_findings(), original_total);
 }
 
 #[test]
@@ -581,15 +581,15 @@ fn apply_all_filter_types_simultaneously() {
         ),
     );
 
-    let f = IssueFilters {
-        selection: fallow_types::issue_filter_set::Selection::Only(
-            fallow_types::issue_filter_set::Selection::Default.selected(),
+    let f = FindingFilters {
+        selection: fallow_types::finding_filter_set::Selection::Only(
+            fallow_types::finding_filter_set::Selection::Default.selected(),
         ),
-        ..IssueFilters::default()
+        ..FindingFilters::default()
     };
-    let total_before = results.total_issues();
+    let total_before = results.total_findings();
     f.apply(&mut results);
-    assert_eq!(results.total_issues(), total_before);
+    assert_eq!(results.total_findings(), total_before);
 }
 
 #[test]

@@ -11,9 +11,9 @@ pub fn benchmark_dead_code_json(
     let run =
         crate::cli_production::benchmark_run(root, fallow_config::CommandKind::DeadCode, threads)?;
     let dead_code = crate::cli_production::dead_code_runnable(&run, OutputFormat::Json)?;
-    let filters = IssueFilters {
+    let filters = FindingFilters {
         architecture_selection: ArchitectureSelection::Exclude,
-        ..IssueFilters::default()
+        ..FindingFilters::default()
     };
     let trace_opts = TraceOptions {
         trace_export: None,
@@ -81,5 +81,5 @@ pub fn benchmark_dead_code_json(
         json_style: crate::json_style::JsonStyle::Compact,
     })
     .map_err(|_| exit_invalid_input())?;
-    Ok((result.results.total_issues(), rendered.len()))
+    Ok((result.results.total_findings(), rendered.len()))
 }

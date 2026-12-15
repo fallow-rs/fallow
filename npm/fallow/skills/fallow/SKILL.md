@@ -11,13 +11,13 @@ Fallow analyzes code and styles for changed-code risk, cleanup opportunities, ci
 
 ## When to Use
 - Find cleanup opportunities: unused files, exports, types, members, dependencies, or feature flags that guard unused exports.
-- Detect code duplication, circular dependencies, architecture boundary issues, and complexity hotspots.
+- Detect code duplication, circular dependencies, architecture boundary findings, and complexity hotspots.
 - Find functions that may implement the same intent despite different names, syntax, or control flow (`fallow similar-code`).
 - Check styling consistency, CSS dead surface, and design-token drift.
 - Audit changed code before a commit, PR, release, or refactor.
 - Set up CI quality gates, duplication thresholds, and regression baselines.
 - Auto-fix supported unused exports and dependencies after `--dry-run`.
-- Investigate why a specific export, dependency, file, or issue type was reported.
+- Investigate why a specific export, dependency, file, or rule was reported.
 - Surface local security candidates for an agent to verify (`fallow security`).
 - Find untested but runtime-reachable code (`fallow health --coverage-gaps`).
 - Improve or check the tests of a change: find the small code changes (mutants) that no test detects (`fallow mutation`, opt-in, because a run executes the project tests).
@@ -80,7 +80,7 @@ For complete agent onboarding, use the `fallow-setup` skill: preview `fallow age
 
 Offer `fallow impact enable` for local value tracking. Impact is separate from telemetry. Also offer it once on an already-configured project when `fallow impact status --format json` has `enabled: false` and `explicit_decision: false`. Record a decline with `fallow impact disable --quiet`.
 
-Report value when there is evidence. If the agent gate blocked a commit or push and a later retry succeeded, describe the issues that caused the block. When `next_steps` has id `impact-report`, run its command and report the non-zero numbers in one line. On request, summarize non-zero Impact counts.
+Report value when there is evidence. If the agent gate blocked a commit or push and a later retry succeeded, describe the findings that caused the block. When `next_steps` has id `impact-report`, run its command and report the non-zero numbers in one line. On request, summarize non-zero Impact counts.
 
 Ask about telemetry only after one of these events, and only if `fallow telemetry status --format json` has `explicit_decision: false`. Never run `fallow telemetry enable`.
 
@@ -107,7 +107,7 @@ Route by intent before reaching for the big analysis commands. Same matrix as `f
 | check which architecture rules apply to a file before changing it | `fallow guard <files>` |
 | check import cycles, boundaries and policy rules after changing code | `fallow architecture` |
 | surface security candidates | `fallow security` |
-| understand a finding | `fallow explain <issue-type>` |
+| understand a finding | `fallow explain <rule>` |
 | scope a monorepo | `--workspace <glob> / --changed-workspaces <ref>`; global flags, prefix any command |
 <!-- generated:task-matrix:end -->
 
@@ -117,7 +117,7 @@ Route by intent before reaching for the big analysis commands. Same matrix as `f
 
 Full command catalogue, one row per command: **[references/cli-reference.md](references/cli-reference.md)**. Each command and each shared topic has its own file with the complete flag specifications. Read only the file that you need: [agent](references/cli/agent.md), [architecture](references/cli/architecture.md), [audit](references/cli/audit.md), [ci](references/cli/ci.md), [ci-integration](references/cli/ci-integration.md), [cloud](references/cli/cloud.md), [config](references/cli/config.md), [configuration](references/cli/configuration.md), [coverage](references/cli/coverage.md), [dead-code](references/cli/dead-code.md), [decision-surface](references/cli/decision-surface.md), [duplication](references/cli/duplication.md), [environment-variables](references/cli/environment-variables.md), [explain](references/cli/explain.md), [fix](references/cli/fix.md), [flags](references/cli/flags.md), [global-flags](references/cli/global-flags.md), [health](references/cli/health.md), [hooks](references/cli/hooks.md), [impact](references/cli/impact.md), [init](references/cli/init.md), [inline-suppression](references/cli/inline-suppression.md), [inspect](references/cli/inspect.md), [json-output](references/cli/json-output.md), [license](references/cli/license.md), [list](references/cli/list.md), [migrate](references/cli/migrate.md), [mutation](references/cli/mutation.md), [output-formats](references/cli/output-formats.md), [plugin-check](references/cli/plugin-check.md), [schema](references/cli/schema.md), [security](references/cli/security.md), [telemetry](references/cli/telemetry.md), [trace](references/cli/trace.md).
 
-## Issue Types
+## Rules
 
 | Scope | Include | Exclude |
 |---|---|---|
@@ -130,17 +130,17 @@ Copy the exact code from `findings[].rule`, for example `--only-rules unused-exp
 
 Run `fallow architecture --only-rules cycles,boundaries,policy-violation` to report import cycles, boundaries and rule-pack policy violations. The JSON output has `kind: "architecture"` and a `findings` array. The `dead-code` command excludes these rules. To gate both sets of findings, run bare `fallow` or run both commands. Run `fallow guard <files>` before an edit and `fallow architecture` after it. In bare `fallow`, `--only-analyses architecture` reports only these findings and `--skip-analyses architecture` removes them.
 
-For suppressible findings, use the placement listed in the issue catalogue: `// fallow-ignore-next-line <issue-type>` above the finding, or `// fallow-ignore-file <issue-type>` at the top of the file. Some types support only file-level suppression; others have no suppression comment. A bare supported form without a type suppresses all matching findings at that placement. Put `-- <reason>` after the types to record why. Always give a reason on a `security-sink` or `security-client-server-leak` suppression: `fallow audit` marks an added security suppression without a reason with `suppression.security_without_reason: true`. A blanket comment without a kind does not set this flag. To list existing suppressions without a reason, run `fallow suppressions --format json` and select `reason_present: false`.
+For suppressible findings, use the placement listed in the rule catalogue: `// fallow-ignore-next-line <rule>` above the finding, or `// fallow-ignore-file <rule>` at the top of the file. Some types support only file-level suppression; others have no suppression comment. A bare supported form without a type suppresses all matching findings at that placement. Put `-- <reason>` after the types to record why. Always give a reason on a `security-sink` or `security-client-server-leak` suppression: `fallow audit` marks an added security suppression without a reason with `suppression.security_without_reason: true`. A blanket comment without a kind does not set this flag. To list existing suppressions without a reason, run `fallow suppressions --format json` and select `reason_present: false`.
 
-`fallow explain <issue-type>` describes one type without running analysis, and the MCP server serves the same catalogue as the `fallow://issue-types` resource.
+`fallow explain <rule>` describes one rule without running analysis, and the MCP server serves the same catalogue as the `fallow://rules` resource.
 
-Full catalogue, one row per type: **[references/issue-types.md](references/issue-types.md)**.
+Full catalogue, one row per rule: **[references/rules.md](references/rules.md)**.
 
 ## MCP server
 
 Fallow ships an MCP server (`fallow-mcp`) that exposes these same analyses as agent tools. When the server is connected, its tools are already in your context with typed params and structured JSON returns, and each maps to a CLI fallback command. Prefer them when you want JSON without shelling out, or `code_execute` (Code Mode) to compose several read-only analyses in one sandboxed snippet (no single-call CLI equivalent). Otherwise use the CLI.
 
-The server also serves read-only reference resources (no subprocess, no analysis run, cacheable by URI; your client reads them through its own resource tool): `fallow://tools`, `fallow://issue-types`, `fallow://explain/{issue_type}`, `fallow://task-matrix`, and the config, plugin, and rule-pack JSON Schemas. Every resource payload is JSON. Each content item carries the server version in `_meta.fallow_version`.
+The server also serves read-only reference resources (no subprocess, no analysis run, cacheable by URI; your client reads them through its own resource tool): `fallow://tools`, `fallow://rules`, `fallow://explain/{rule}`, `fallow://task-matrix`, and the config, plugin, and rule-pack JSON Schemas. Every resource payload is JSON. Each content item carries the server version in `_meta.fallow_version`.
 
 Fallow Cloud also runs a hosted MCP server at `POST https://api.fallow.cloud/mcp` (Bearer read-only or live API key). It serves production data with no local install, and has tools that `fallow-mcp` does not have, such as `get_file_context`, `verify_deployment`, and `list_errors`. Details: [references/mcp.md](references/mcp.md#hosted-fallow-cloud-mcp-server).
 
@@ -149,7 +149,7 @@ Full tool catalogue, resource catalogue, key params, runtime source-map confiden
 ## References
 - [CLI Reference](references/cli-reference.md): the command catalogue and an index of the per-command files under `references/cli/`, with complete flag specifications, global flags, and configuration field details
 - [MCP Tools](references/mcp.md): MCP server tool and resource catalogues, CLI fallbacks, params, and agent dispatch guidance
-- [Issue Types](references/issue-types.md): every issue type with its filter flag, fixability, and suppression comment
+- [Rules](references/rules.md): every rule with its filter flag, fixability, and suppression comment
 - [Gotchas](references/gotchas.md): common pitfalls, edge cases, and correct usage patterns
 - [Patterns](references/patterns.md): workflow recipes for CI, monorepos, migration, and incremental adoption
 - [Similar Code](references/similar-code.md): snapshot-stable discovery, inspection, and verdict workflow
@@ -164,7 +164,7 @@ To set up or modernize the code-quality tooling of a repository (package install
 fallow dead-code --format json --quiet
 ```
 
-Parse the JSON output. It contains arrays for each issue type (`unused_files`, `unused_exports`, `unused_types`, `unused_dependencies`, etc.) plus `total_issues` and `elapsed_ms` metadata. Each issue object includes an `actions` array with structured fix suggestions (action type, `auto_fixable` flag, description, and optional suppression comment). For dependency findings, a non-empty `used_in_workspaces` array means the package is imported elsewhere in the monorepo; treat it as a workspace placement issue and do not auto-remove it.
+Parse the JSON output. It contains arrays for each rule (`unused_files`, `unused_exports`, `unused_types`, `unused_dependencies`, etc.) plus `total_findings` and `elapsed_ms` metadata. Each finding object includes an `actions` array with structured fix suggestions (action type, `auto_fixable` flag, description, and optional suppression comment). For dependency findings, a non-empty `used_in_workspaces` array means the package is imported elsewhere in the monorepo; treat it as a workspace placement finding and do not auto-remove it.
 
 ### Find only unused exports (smaller output)
 ```bash
@@ -176,7 +176,7 @@ fallow dead-code --format json --quiet --only-rules unused-export
 fallow audit --format json --quiet --base main
 ```
 
-Returns a pass/warn/fail verdict for issues introduced by the PR. Only analyzes files changed since the `main` branch.
+Returns a pass/warn/fail verdict for findings introduced by the PR. Only analyzes files changed since the `main` branch.
 
 ### Review a change and let fallow check the verdict
 ```bash
@@ -264,7 +264,7 @@ Scopes output while keeping the full cross-workspace graph. Patterns are tested 
 fallow dead-code --format json --quiet --file src/utils.ts --file src/helpers.ts
 ```
 
-Only reports issues in the specified files. Project-wide dependency issues are suppressed. Warns on non-existent paths.
+Only reports findings in the specified files. Project-wide dependency findings are suppressed. Warns on non-existent paths.
 
 ### Catch typos in entry file exports
 ```bash
@@ -335,9 +335,9 @@ Adds a per-decision-point `contributions[]` array to every complexity finding (e
 
 ### Gate CI on regressions (baselines)
 ```bash
-# 1. Save the current issue counts as a regression baseline
+# 1. Save the current finding counts as a regression baseline
 fallow dead-code --format json --quiet --save-regression-baseline counts.json
-# 2. In CI: fail only if issues increase beyond tolerance
+# 2. In CI: fail only if findings increase beyond tolerance
 fallow dead-code --format json --quiet --regression-baseline counts.json --fail-on-regression --tolerance 0
 # Compare finding identities to detect new findings
 fallow dead-code --format json --quiet --save-baseline fallow-baselines/dead-code.json
@@ -348,13 +348,13 @@ Commit the baseline file. Do not save it in `.fallow/`: fallow tells Git to igno
 
 The regression flags gate on counts, and `--save-baseline` / `--baseline` gate on finding identity ([which commands take which flags](references/patterns.md#baseline-flags)).
 
-### Explain an issue type without running analysis
+### Explain a rule without running analysis
 ```bash
 fallow explain unused-export --format json
 fallow explain code-duplication
 ```
 
-The issue type is a positional argument and accepts forms like `unused-export`, `fallow/unused-export`, `unused exports`, or `code duplication`. It runs no analysis and returns the rule rationale, a worked example, fix guidance, and the docs URL.
+The rule is a positional argument and accepts forms like `unused-export`, `fallow/unused-export`, `unused exports`, or `code duplication`. It runs no analysis and returns the rule rationale, a worked example, fix guidance, and the docs URL.
 
 ### Show what fallow has surfaced over time (Impact)
 ```bash

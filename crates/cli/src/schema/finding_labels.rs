@@ -1,4 +1,4 @@
-//! The sentence-case display label of an issue type in the CLI reference.
+//! The sentence-case display label of a rule in the CLI reference.
 
 use serde_json::Value;
 
@@ -10,7 +10,7 @@ pub(super) const PROPER_NAMES: &[&str] = &[
     "Angular", "Buffer", "Effect", "Electron", "Next.js", "Router", "Svelte",
 ];
 
-/// The display label of an issue type row: the summary label of the human
+/// The display label of a rule row: the summary label of the human
 /// output when the row has one, else its registry label, else the name of
 /// its explanation, in sentence case.
 pub(super) fn display_label(row: &Value) -> Value {

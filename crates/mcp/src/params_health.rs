@@ -130,7 +130,7 @@ pub struct HealthParams {
     /// server, not against `root`, so pass an absolute path.
     pub save_snapshot: Option<String>,
 
-    /// Compare results against a saved baseline file. Only new issues (not in the baseline) are reported.
+    /// Compare results against a saved baseline file. Only new findings (not in the baseline) are reported.
     /// `summary.baseline_staleness` reports how much of the baseline still matches: read `gate_trips`
     /// to see whether entries have gone stale (re-save with `save_baseline`), and read `change_scoped`
     /// first, because a narrowed run can report `matched_entries: 0` on a healthy baseline.

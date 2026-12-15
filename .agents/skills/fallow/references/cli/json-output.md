@@ -20,8 +20,8 @@ sections keys its baselines by section. Abstention flags are in `_meta`.
   "type_aware": { "enabled": false, "version": null },
   "version": "3.58.0",
   "elapsed_ms": 45,
-  "total_issues": 1,
-  "summary": { "total_issues": 1, "by_rule": { "unused-export": 1 } },
+  "total_findings": 1,
+  "summary": { "total_findings": 1, "by_rule": { "unused-export": 1 } },
   "findings": [
     {
       "rule": "unused-export",
@@ -39,7 +39,7 @@ For dependency findings, `used_in_workspaces` means the package is imported by a
 
 ### `actions` Array
 
-Every issue in `dead-code` JSON output includes an `actions` array with structured fix suggestions. Each action has:
+Every finding in `dead-code` JSON output includes an `actions` array with structured fix suggestions. Each action has:
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
@@ -75,7 +75,7 @@ Example:
 }
 ```
 
-Dependency issues use `add-to-config` with `config_key` and `value`:
+Dependency findings use `add-to-config` with `config_key` and `value`:
 
 ```json
 {

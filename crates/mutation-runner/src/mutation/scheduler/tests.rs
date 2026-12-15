@@ -693,9 +693,9 @@ fn fail_closed_a_survived_claim_without_full_evidence_is_a_runtime_error() {
         );
         assert!(
             outcome
-                .issues
+                .findings
                 .iter()
-                .any(|issue| issue.mutant_id.as_deref() == Some("m2")),
+                .any(|finding| finding.mutant_id.as_deref() == Some("m2")),
             "{name}: the reason is reported"
         );
     }
@@ -807,12 +807,12 @@ fn two_runtime_errors_stay_a_runtime_error_with_the_stderr_tail() {
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
     assert_eq!(status(&outcome, "m1"), MutantStatus::RuntimeError);
     assert_eq!(spawner.runs().len(), 2);
-    let issue = outcome
-        .issues
+    let finding = outcome
+        .findings
         .iter()
-        .find(|issue| issue.mutant_id.as_deref() == Some("m1"))
-        .expect("the m1 issue");
-    assert_eq!(issue.stderr_tail.as_deref(), Some("out of memory"));
+        .find(|finding| finding.mutant_id.as_deref() == Some("m1"))
+        .expect("the m1 finding");
+    assert_eq!(finding.stderr_tail.as_deref(), Some("out of memory"));
 }
 
 #[test]
@@ -1798,22 +1798,22 @@ fn a_dry_run_hit_on_a_statically_unreached_mutant_runs_it_and_reports_the_miss()
     assert_eq!(status(&outcome, "m4"), MutantStatus::Killed);
     assert!(!outcome.results.contains_key("m5"));
     let missed: Vec<&str> = outcome
-        .issues
+        .findings
         .iter()
-        .filter(|issue| issue.code == "static-map-miss")
-        .filter_map(|issue| issue.mutant_id.as_deref())
+        .filter(|finding| finding.code == "static-map-miss")
+        .filter_map(|finding| finding.mutant_id.as_deref())
         .collect();
     assert_eq!(missed, vec!["m3", "m4"]);
-    for issue in outcome
-        .issues
+    for finding in outcome
+        .findings
         .iter()
-        .filter(|issue| issue.code == "static-map-miss")
+        .filter(|finding| finding.code == "static-map-miss")
     {
-        let id = issue.mutant_id.as_deref().unwrap_or_default();
+        let id = finding.mutant_id.as_deref().unwrap_or_default();
         assert!(
-            !issue.message.contains(&format!("`{id}`")),
-            "the issue carries the id, so the message leaves it out: {}",
-            issue.message
+            !finding.message.contains(&format!("`{id}`")),
+            "the finding carries the id, so the message leaves it out: {}",
+            finding.message
         );
     }
 }
@@ -1848,21 +1848,24 @@ fn without_a_test_filter_a_mutant_runs_each_passing_test_of_its_covering_files()
 }
 
 #[test]
-fn a_planned_test_file_that_the_runner_does_not_list_is_a_run_issue() {
+fn a_planned_test_file_that_the_runner_does_not_list_is_a_run_finding() {
     let spawner = FakeSpawner::new(script(
         |_| standard_dry(),
         |_, run| Ok(run_result(run, RunStatus::Killed, Some(&run.test_ids[0]))),
     ));
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
-    let issues: Vec<(&str, &str)> = outcome
-        .issues
+    let findings: Vec<(&str, &str)> = outcome
+        .findings
         .iter()
-        .map(|issue| (issue.code, issue.message.as_str()))
+        .map(|finding| (finding.code, finding.message.as_str()))
         .collect();
-    assert_eq!(issues.len(), 1, "{issues:?}");
-    assert_eq!(issues[0].0, "test-files-not-discovered");
-    assert!(issues[0].1.contains("test/types.test-d.ts"), "{issues:?}");
-    assert!(!issues[0].1.contains("test/a.test.ts"), "{issues:?}");
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0].0, "test-files-not-discovered");
+    assert!(
+        findings[0].1.contains("test/types.test-d.ts"),
+        "{findings:?}"
+    );
+    assert!(!findings[0].1.contains("test/a.test.ts"), "{findings:?}");
     assert_eq!(
         outcome.undiscovered_test_files,
         vec!["test/types.test-d.ts".to_owned()],
@@ -1919,8 +1922,8 @@ fn a_test_file_of_an_unselected_project_is_not_undiscovered() {
         vec!["test/types.test-d.ts".to_owned()],
         "a file that only an unselected project lists stays out of the warning"
     );
-    assert_eq!(outcome.issues.len(), 1, "{:?}", outcome.issues);
-    assert!(!outcome.issues[0].message.contains("test/other.test.ts"));
+    assert_eq!(outcome.findings.len(), 1, "{:?}", outcome.findings);
+    assert!(!outcome.findings[0].message.contains("test/other.test.ts"));
     assert_eq!(
         spawner.requests_of(0)[..3],
         ["init", "list_unselected", "dry_run"],
@@ -2055,13 +2058,13 @@ fn a_covering_test_that_fails_in_a_respawned_dry_run_is_a_baseline_failure() {
         "the report keeps each covering test of the first dry run"
     );
     assert_eq!(status(&outcome, "m3"), MutantStatus::RuntimeError);
-    let m3_issue = outcome
-        .issues
+    let m3_finding = outcome
+        .findings
         .iter()
-        .find(|issue| issue.mutant_id.as_deref() == Some("m3"))
-        .expect("m3 issue");
+        .find(|finding| finding.mutant_id.as_deref() == Some("m3"))
+        .expect("m3 finding");
     assert_eq!(
-        m3_issue.message,
+        m3_finding.message,
         format!(
             "no covering test passed in the dry run of the restarted companion (1 test: {})",
             tid("t2")
@@ -2251,15 +2254,15 @@ fn a_survivor_without_a_dropped_covering_test_is_not_a_runtime_error() {
         status(&outcome, "m2"),
         MutantStatus::Survived,
         "{:?}",
-        outcome.issues
+        outcome.findings
     );
     assert!(
         outcome
-            .issues
+            .findings
             .iter()
-            .all(|issue| issue.mutant_id.as_deref() != Some("m2")),
+            .all(|finding| finding.mutant_id.as_deref() != Some("m2")),
         "{:?}",
-        outcome.issues
+        outcome.findings
     );
     assert!(
         !outcome.cache_keys.contains_key("m2"),
@@ -2335,15 +2338,15 @@ fn a_restarted_companion_setup_timeout_names_the_setup_timeout_flag() {
     });
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
     assert_eq!(status(&outcome, "m1"), MutantStatus::RuntimeError);
-    let issue = outcome
-        .issues
+    let finding = outcome
+        .findings
         .iter()
-        .find(|issue| issue.mutant_id.as_deref() == Some("m1"))
-        .expect("the m1 issue");
+        .find(|finding| finding.mutant_id.as_deref() == Some("m1"))
+        .expect("the m1 finding");
     assert!(
-        issue.message.contains("--setup-timeout"),
+        finding.message.contains("--setup-timeout"),
         "{}",
-        issue.message
+        finding.message
     );
 }
 
@@ -2757,9 +2760,12 @@ fn a_mutant_that_throws_at_module_load_stays_killed_when_its_tests_pass_without_
         "the self-check, then one control run for the shared test set of m2 and m3"
     );
     assert!(
-        outcome.issues.iter().all(|issue| issue.mutant_id.is_none()),
+        outcome
+            .findings
+            .iter()
+            .all(|finding| finding.mutant_id.is_none()),
         "{:?}",
-        outcome.issues
+        outcome.findings
     );
 }
 
@@ -2835,18 +2841,18 @@ fn a_zero_test_kill_whose_tests_fail_without_the_mutant_is_a_runtime_error() {
     assert_eq!(status(&outcome, "m1"), MutantStatus::Killed);
     assert_eq!(status(&outcome, "m2"), MutantStatus::RuntimeError);
     assert_eq!(status(&outcome, "m3"), MutantStatus::Killed);
-    let issue = outcome
-        .issues
+    let finding = outcome
+        .findings
         .iter()
-        .find(|issue| issue.mutant_id.as_deref() == Some("m2"))
-        .expect("an issue");
-    assert_eq!(issue.code, "runtime-error");
+        .find(|finding| finding.mutant_id.as_deref() == Some("m2"))
+        .expect("a finding");
+    assert_eq!(finding.code, "runtime-error");
     assert!(
-        issue
+        finding
             .message
             .contains("the same tests do not pass in a control run with no active mutant"),
         "{}",
-        issue.message
+        finding.message
     );
     let m2_runs = spawner
         .runs()
@@ -3097,11 +3103,11 @@ fn a_mutant_whose_covering_tests_all_fail_in_a_mid_run_control_is_no_coverage_wi
     assert!(outcome.results["m3"].covering_tests.is_empty());
     assert!(
         outcome
-            .issues
+            .findings
             .iter()
-            .all(|issue| issue.mutant_id.as_deref() != Some("m3")),
+            .all(|finding| finding.mutant_id.as_deref() != Some("m3")),
         "{:?}",
-        outcome.issues
+        outcome.findings
     );
     let ran: Vec<String> = spawner
         .runs()
@@ -3247,17 +3253,17 @@ fn a_hanging_control_set_costs_one_control_run_for_each_load_kill_mutant_with_it
     let mut reasons = Vec::new();
     for id in ["m2", "m3"] {
         assert_eq!(status(&outcome, id), MutantStatus::RuntimeError, "{id}");
-        let issue = outcome
-            .issues
+        let finding = outcome
+            .findings
             .iter()
-            .find(|issue| issue.mutant_id.as_deref() == Some(id))
-            .expect("an issue");
+            .find(|finding| finding.mutant_id.as_deref() == Some(id))
+            .expect("a finding");
         assert!(
-            issue.message.contains("the control run timed out"),
+            finding.message.contains("the control run timed out"),
             "{}",
-            issue.message
+            finding.message
         );
-        reasons.push(issue.message.clone());
+        reasons.push(finding.message.clone());
     }
     assert_eq!(reasons[0], reasons[1], "the same reason");
     let set_controls = spawner

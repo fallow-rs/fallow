@@ -268,7 +268,7 @@ test("worker handles dynamic categories, per-repo deduplication, JSONC strings, 
 if cmd == "dead-code":
     if root.endswith("repo-knip"):
         out = {
-            "total_issues": 4,
+            "total_findings": 4,
             "unused_files": [{"path": "examples/demo.ts"}],
             "unused_dev_dependencies": [
                 {"package": "packages/a/package.json", "package_name": "publint"},
@@ -277,7 +277,7 @@ if cmd == "dead-code":
             "unused_catalog_entries": [{"package": "pnpm-workspace.yaml", "name": "old-dep"}],
         }
     else:
-        out = {"total_issues": 1, "unused_files": [{"path": "legacy.ts"}]}
+        out = {"total_findings": 1, "unused_files": [{"path": "legacy.ts"}]}
     print(json.dumps(out))
     raise SystemExit(1)
 `,
@@ -298,21 +298,21 @@ if cmd == "dead-code":
     if root.endswith("repo-fallow"):
         if cfg:
             out = {
-                "total_issues": 2,
+                "total_findings": 2,
                 "unused_files": [{"path": "app/router.tsx"}],
                 "unused_dev_dependencies": [{"package": "package.json", "package_name": "publint"}],
                 "workspace_diagnostics": [{"code": "node-modules-missing", "degrades_analysis": True}],
             }
             print(json.dumps(out))
             raise SystemExit(1)
-        print(json.dumps({"total_issues": 0, "workspace_diagnostics": [{"code": "node-modules-missing", "degrades_analysis": True}]}))
+        print(json.dumps({"total_findings": 0, "workspace_diagnostics": [{"code": "node-modules-missing", "degrades_analysis": True}]}))
         raise SystemExit(0)
     if root.endswith("repo-obsolete"):
-        print(json.dumps({"total_issues": 0}))
+        print(json.dumps({"total_findings": 0}))
         raise SystemExit(0)
     if root.endswith("repo-knip"):
         out = {
-            "total_issues": 3,
+            "total_findings": 3,
             "unused_files": [{"path": "examples/demo.ts"}],
             "unused_dev_dependencies": [
                 {"package": "packages/a/package.json", "package_name": "publint"},

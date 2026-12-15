@@ -32,7 +32,7 @@ A run scoped to changed files cannot judge a whole-project baseline. Entries out
 
 The re-read removes narrowing and writing flags. It writes no baseline, snapshot, or SARIF, and its findings do not feed comments, annotations, or summaries. The step log reports the re-read and its wall time.
 
-Set `fail-on-stale-baseline: true` to fail the job on a stale baseline. This gate is independent of `fail-on-issues`, so it can fail even when a clean project has no remaining issues. The gate reads `baseline_staleness.gate_trips` from the analysis output. It does not use the CLI exit code.
+Set `fail-on-stale-baseline: true` to fail the job on a stale baseline. This gate is independent of `fail-on-findings`, so it can fail even when a clean project has no remaining findings. The gate reads `baseline_staleness.gate_trips` from the analysis output. It does not use the CLI exit code.
 
 The action can still be unable to judge the baseline with `production: true`, `workspace`, `changed-workspaces`, or a positional path in `args`. It emits a `::warning::` when the gate was requested, or a `::notice::` otherwise.
 
@@ -65,18 +65,18 @@ is marked as enforced.
 | `parse-error` | none: the entry exists only when `failOnParseError` in config or `--fail-on-parse-error` in `args` armed it, so an enforced failure always fails the job |
 | `guardrail-weakening` | none: the entry exists only when `audit.failOnWeakening` in config or `--fail-on-weakening` in `args` armed it, so an enforced failure always fails the job |
 | `error-severity-findings` | none: it is the CLI's own severity rule, reported in the outputs and never in the log |
-| `audit-verdict` | `fail-on-issues`, through the count gate |
+| `audit-verdict` | `fail-on-findings`, through the count gate |
 
-Each is independent of `fail-on-issues`, which keeps its own job: it gates on
-the issue count and nothing else. `command: audit` is the exception and still
-gates on its verdict through `fail-on-issues`, so an audit job with
-`fail-on-issues: false` stays a reporting configuration.
+Each is independent of `fail-on-findings`, which keeps its own job: it gates on
+the finding count and nothing else. `command: audit` is the exception and still
+gates on its verdict through `fail-on-findings`, so an audit job with
+`fail-on-findings: false` stays a reporting configuration.
 
 For dead code, the count follows rule severity, the same as the CLI exit code.
 On `dead-code`, `check`, `architecture` and the dead-code part of the combined
 run, the action counts only the findings whose rule is `error`. It reads that
 number from `gate_outcomes["error-severity-findings"].observed`. A finding
-whose rule is `warn` stays in the `issues` output and in a `::warning::`, and
+whose rule is `warn` stays in the `findings` output and in a `::warning::`, and
 does not fail the job. Fallow 3.29.0 to 3.31.x publish the entry without
 `observed`. There a `pass` status counts as 0, and a `fail` status lets every
 finding count. A fallow older than 3.29.0 publishes no such entry, so there
@@ -90,7 +90,7 @@ compare with.
 
 A gate that concluded `fail` without its input being set produces a
 `::warning::` and never fails the job, so a flag passed through `args:` cannot
-override `fail-on-issues: false`. A gate that stood down without judging the run
+override `fail-on-findings: false`. A gate that stood down without judging the run
 produces a `::warning::` when its input asked for it and a `::notice::`
 otherwise. Each failing gate prints its own `::error::`. The step exits after
 writing outputs and artifacts, so comments, annotations, and summaries still
@@ -102,7 +102,7 @@ without failing the job.
 
 The CLI reports the default rule of the command (`error-severity-findings`,
 `health-findings`, `audit-verdict`) on every run. A run with findings therefore
-names that rule in `gates-failed`, also when `fail-on-issues: false` keeps the
+names that rule in `gates-failed`, also when `fail-on-findings: false` keeps the
 job green. To act on one gate, read its name in these outputs. Do not treat a
 non-empty `gates-failed` as a failed job.
 
@@ -112,15 +112,15 @@ selector, so the action adds `--complexity` unless you selected a health section
 yourself; without that the annotations, the SARIF upload and the pull-request
 comment would all render empty. `target_thresholds` and `hotspot_summary` are
 not restored by that. When `min-score` is set the CLI turns its own findings
-rule off, and the action follows: the `fail-on-issues` count gate stands down
+rule off, and the action follows: the `fail-on-findings` count gate stands down
 for that run, so the score is the only thing that decides it. That is what
 `--min-score` means by "complexity findings become informational".
 
 By default, combined mode (no `command`) leaves the duplication threshold
 unenforced and reports that in the analysis output. The action warns about an
 unenforced duplication gate without failing on that gate. Other gates can still
-fail the job. Passing `--fail-on-issues` through `args:` can enforce the combined
-threshold; the action fails on it only when its `fail-on-issues` input is true.
+fail the job. Passing `--fail-on-findings` through `args:` can enforce the combined
+threshold; the action fails on it only when its `fail-on-findings` input is true.
 Use `command: duplication` to enforce the threshold directly.
 
 On a fallow older than 3.27.0 the envelope carries no gate verdicts. The action
@@ -152,7 +152,7 @@ failure there is reported by the SARIF warning instead.
 ### Upgrading from an earlier action
 
 The inline `Check threshold` step moved into the analyze step. Its gates are
-independent of `fail-on-issues`. Update workflows that referenced the old step
+independent of `fail-on-findings`. Update workflows that referenced the old step
 through `continue-on-error` or `steps.*.outcome`. The result is now on the
 analyze step, and `gates-failed` lists the failed gates.
 

@@ -276,7 +276,7 @@ fn explain_rules_are_absent_when_nothing_is_reported() {
     );
     assert_eq!(output.code, 0, "clean project: {}", output.stdout);
     let document = parse(&output.stdout);
-    assert_eq!(document["total_issues"], 0);
+    assert_eq!(document["total_findings"], 0);
     assert!(
         document["_meta"].get("rules").is_none(),
         "a run without findings lists no rules: {}",
@@ -453,12 +453,12 @@ fn lean_dead_code_drops_empty_arrays_and_zero_counts() {
         "schema_version",
         "version",
         "elapsed_ms",
-        "total_issues",
+        "total_findings",
     ] {
         assert!(lean.get(key).is_some(), "lean keeps {key}");
     }
     assert_eq!(lean["schema_version"], full["schema_version"]);
-    assert_eq!(lean["total_issues"], full["total_issues"]);
+    assert_eq!(lean["total_findings"], full["total_findings"]);
     assert_no_empty_arrays(&lean, "root");
     assert_eq!(
         non_empty_array_keys(&lean)
@@ -565,7 +565,7 @@ fn lean_grouped_dead_code_drops_empty_group_arrays() {
     for (lean_group, full_group) in lean_groups.iter().zip(full_groups) {
         assert_no_empty_arrays(lean_group, "groups[]");
         assert_eq!(lean_group["key"], full_group["key"]);
-        assert_eq!(lean_group["total_issues"], full_group["total_issues"]);
+        assert_eq!(lean_group["total_findings"], full_group["total_findings"]);
     }
     assert_actions_restore(&full, &lean);
 }
@@ -660,8 +660,8 @@ fn lean_combined_trims_every_section() {
         HEALTH_FIXTURE_FILES - 10
     );
     assert_eq!(
-        lean["dead_code"]["total_issues"],
-        full["dead_code"]["total_issues"]
+        lean["dead_code"]["total_findings"],
+        full["dead_code"]["total_findings"]
     );
 
     let full_tables = combined_json(project.path(), &["--lean", "--full-tables"]);

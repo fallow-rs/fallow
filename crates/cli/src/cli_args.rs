@@ -263,15 +263,15 @@ pub enum Command {
         file: Vec<std::path::PathBuf>,
     },
 
-    /// Explain an issue type without running analysis.
+    /// Explain a rule without running analysis.
     ///
     /// Prints the rationale, an example, fix guidance, and the docs URL.
     /// Accepts names such as `unused-export`, `fallow/unused-export`,
     /// `unused exports`, or `code duplication`.
     Explain {
-        /// Issue type, label, or rule ID to explain.
-        #[arg(required = true, num_args = 1.., value_name = "ISSUE_TYPE")]
-        issue_type: Vec<String>,
+        /// Rule, label, or rule ID to explain.
+        #[arg(required = true, num_args = 1.., value_name = "RULE")]
+        rule: Vec<String>,
     },
 
     /// Audit changed files for dead code, complexity, duplication, and styling.
@@ -369,7 +369,7 @@ pub enum Command {
     /// and public prefixes such as `NEXT_PUBLIC_` and `VITE_` are ignored.
     /// Supports `--root`, `--format` (`human`, `json`, `sarif`),
     /// `--changed-since`, `--file`, `--gate`, `--diff-file`, `--diff-stdin`,
-    /// `--workspace`, `--changed-workspaces`, `--ci`, `--fail-on-issues`,
+    /// `--workspace`, `--changed-workspaces`, `--ci`, `--fail-on-findings`,
     /// `--sarif-file`, `--summary`, `--explain`, and `--surface`.
     Security(Box<SecurityArgs>),
 
@@ -396,7 +396,7 @@ pub enum Command {
         #[arg(long, value_name = "REASON", conflicts_with = "mutation_report")]
         mutation_not_run: Option<MutationNotRunArg>,
     },
-    /// Dump fallow's capability manifest (commands, flags, issue types, MCP
+    /// Dump fallow's capability manifest (commands, flags, rules, MCP
     /// tools, plugins, and environment variables) as JSON. Always outputs JSON
     /// regardless of `--format`.
     Schema(crate::schema::SchemaArgs),

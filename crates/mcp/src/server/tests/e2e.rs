@@ -89,8 +89,8 @@ async fn e2e_analyze_returns_json_on_basic_project() {
         "analyze output should have schema_version"
     );
     assert!(
-        json.get("total_issues").is_some(),
-        "analyze output should have total_issues"
+        json.get("total_findings").is_some(),
+        "analyze output should have total_findings"
     );
 }
 
@@ -158,7 +158,7 @@ fn e2e_code_execute_batches_real_analyses_and_reuses_the_memo() {
             code: r#"
             const batch = fallow.all([
                 { tool: "project_info", params: { files: true } },
-                { tool: "analyze", params: { issue_types: ["unused-exports"] } },
+                { tool: "analyze", params: { only_rules: ["unused-exports"] } },
                 { tool: "find_duplication", params: {} },
                 { tool: "project_info", params: { files: true } }
             ]);
@@ -258,12 +258,12 @@ fn e2e_code_execute_rejects_fix_apply() {
 }
 
 #[tokio::test]
-async fn e2e_analyze_with_issue_type_filter() {
+async fn e2e_analyze_with_rule_filter() {
     let bin = fallow_binary();
     let root = fixture_path("basic-project");
     let params = crate::params::AnalyzeParams {
         root: Some(root.to_string_lossy().to_string()),
-        issue_types: Some(vec!["unused-files".to_string()]),
+        only_rules: Some(vec!["unused-files".to_string()]),
         ..Default::default()
     };
     let args = build_analyze_args(&params).unwrap();
@@ -1257,13 +1257,13 @@ async fn e2e_find_duplication_ignore_symlinks_reaches_the_engine() {
     );
 }
 
-/// Run the typed `analyze` route with one set of issue types and return the
+/// Run the typed `analyze` route with one set of rules and return the
 /// number of findings for one rule.
-async fn typed_analyze_count(fixture: &str, issue_types: &[&str], rule: &str) -> usize {
+async fn typed_analyze_count(fixture: &str, only_rules: &[&str], rule: &str) -> usize {
     let root = fixture_path(fixture);
     let params = crate::params::AnalyzeParams {
         root: Some(root.to_string_lossy().to_string()),
-        issue_types: Some(issue_types.iter().map(|t| (*t).to_string()).collect()),
+        only_rules: Some(only_rules.iter().map(|t| (*t).to_string()).collect()),
         no_cache: Some(true),
         ..Default::default()
     };
@@ -1281,7 +1281,7 @@ async fn typed_analyze_count(fixture: &str, issue_types: &[&str], rule: &str) ->
 }
 
 /// The fixture has one unused file with three export findings and one true
-/// finding in a reachable file. Without `unused-files` in `issue_types`, the
+/// finding in a reachable file. Without `unused-files` in `only_rules`, the
 /// report does not list the file, so nothing is hidden.
 #[tokio::test]
 async fn typed_analyze_hides_cascade_findings_only_with_unused_files() {
@@ -1293,7 +1293,7 @@ async fn typed_analyze_hides_cascade_findings_only_with_unused_files() {
 }
 
 #[tokio::test]
-async fn typed_analyze_keeps_cycle_findings_for_each_cycle_issue_type() {
+async fn typed_analyze_keeps_cycle_findings_for_each_cycle_rule() {
     assert_eq!(
         typed_analyze_count(
             "re-export-cycle-2-node",
@@ -1302,7 +1302,7 @@ async fn typed_analyze_keeps_cycle_findings_for_each_cycle_issue_type() {
         )
         .await,
         1,
-        "issue_types [re-export-cycles] must return the re-export cycle"
+        "only_rules [re-export-cycles] must return the re-export cycle"
     );
     assert_eq!(
         typed_analyze_count(
@@ -1312,7 +1312,7 @@ async fn typed_analyze_keeps_cycle_findings_for_each_cycle_issue_type() {
         )
         .await,
         1,
-        "issue_types [package-cycles] must return the package cycle"
+        "only_rules [package-cycles] must return the package cycle"
     );
     assert_eq!(
         typed_analyze_count(
@@ -1322,7 +1322,7 @@ async fn typed_analyze_keeps_cycle_findings_for_each_cycle_issue_type() {
         )
         .await,
         1,
-        "issue_types [circular-deps, package-cycles] must return the package cycle"
+        "only_rules [circular-deps, package-cycles] must return the package cycle"
     );
 }
 

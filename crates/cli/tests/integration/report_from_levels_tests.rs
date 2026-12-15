@@ -491,7 +491,7 @@ fn old_component_report_keeps_sarif_findings_and_uses_rule_fallback() {
             .is_empty(),
         "the fixture must have a thin-wrapper finding"
     );
-    assert_eq!(envelope["total_issues"], 0);
+    assert_eq!(envelope["total_findings"], 0);
     assert!(envelope["summary"].get("thin_wrappers").is_none());
     // Warning findings preserve the uncounted shape of historical component reports.
     strip_severity(&mut envelope);

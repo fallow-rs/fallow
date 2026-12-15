@@ -58,38 +58,38 @@ fn restarted_setup_faults_suggest_serial_runs_only_for_parallel_phases() {
                 assert_eq!(result.status, MutantStatus::RuntimeError);
                 assert!(!result.flags.contains(MutantOutcomeFlags::RETRIED));
                 assert!(result.attempts.is_empty());
-                let issue = outcome
-                    .issues
+                let finding = outcome
+                    .findings
                     .iter()
-                    .find(|issue| issue.mutant_id.as_deref() == Some(*id))
-                    .expect("runtime issue");
-                assert_eq!(issue.code, "runtime-error");
+                    .find(|finding| finding.mutant_id.as_deref() == Some(*id))
+                    .expect("runtime finding");
+                assert_eq!(finding.code, "runtime-error");
                 if stage == "timeout" {
                     assert!(
-                        issue.message.contains("--setup-timeout"),
+                        finding.message.contains("--setup-timeout"),
                         "{}",
-                        issue.message
+                        finding.message
                     );
                 } else {
                     assert!(
-                        issue
+                        finding
                             .message
                             .contains("internal: UNIQUE constraint failed: users.id"),
                         "{}",
-                        issue.message
+                        finding.message
                     );
                 }
                 assert_eq!(
-                    issue.message.contains("--concurrency 1"),
+                    finding.message.contains("--concurrency 1"),
                     workers > 1,
                     "{}",
-                    issue.message
+                    finding.message
                 );
                 assert_eq!(
-                    issue.message.contains("mutation.concurrency"),
+                    finding.message.contains("mutation.concurrency"),
                     workers > 1,
                     "{}",
-                    issue.message
+                    finding.message
                 );
             }
             assert!(outcome.baseline_failures.is_empty());
@@ -134,21 +134,21 @@ fn restarted_baseline_mismatches_suggest_serial_runs_only_for_parallel_phases() 
                 assert_eq!(status(&outcome, "m2"), MutantStatus::Killed);
                 assert_eq!(outcome.results["m2"].killed_by, Some(tid("t2")));
             }
-            let issue = outcome
-                .issues
+            let finding = outcome
+                .findings
                 .iter()
-                .find(|issue| issue.mutant_id.as_deref() == Some("m1"))
-                .expect("runtime issue");
+                .find(|finding| finding.mutant_id.as_deref() == Some("m1"))
+                .expect("runtime finding");
             assert!(
-                issue.message.starts_with("no covering test passed"),
+                finding.message.starts_with("no covering test passed"),
                 "{}",
-                issue.message
+                finding.message
             );
             assert_eq!(
-                issue.message.contains("--concurrency 1"),
+                finding.message.contains("--concurrency 1"),
                 workers > 1,
                 "{}",
-                issue.message
+                finding.message
             );
             assert_eq!(outcome.baseline_failures.len(), 1);
             let failure = &outcome.baseline_failures[0];
@@ -269,16 +269,16 @@ fn retry_diagnostics_use_the_retry_phase_worker_count() {
                     MutantStatus::Killed
                 }
             );
-            let issue = outcome
-                .issues
+            let finding = outcome
+                .findings
                 .iter()
-                .find(|issue| issue.mutant_id.as_deref() == Some("m1"))
-                .expect("retry issue");
+                .find(|finding| finding.mutant_id.as_deref() == Some("m1"))
+                .expect("retry finding");
             assert_eq!(
-                issue.message.contains("--concurrency 1"),
+                finding.message.contains("--concurrency 1"),
                 all_survive,
                 "{}",
-                issue.message
+                finding.message
             );
             if baseline_mismatch {
                 let message = outcome.baseline_failures[0]

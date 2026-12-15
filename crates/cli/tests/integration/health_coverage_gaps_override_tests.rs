@@ -18,7 +18,7 @@ fn write(root: &Path, path: &str, content: &str) {
     std::fs::write(path, content).expect("write file");
 }
 
-/// The project of the issue: `src/greet.js` and `src/index.js` have no test.
+/// The project of the finding: `src/greet.js` and `src/index.js` have no test.
 fn issue_project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("temporary project");
     let root = dir.path();
@@ -268,7 +268,7 @@ fn the_combined_run_applies_the_override_to_its_gate() {
         "--format",
         "json",
         "--quiet",
-        "--fail-on-issues",
+        "--fail-on-findings",
     ]);
     let json = parse_json(&output);
     assert_eq!(gate(&json)["status"], "pass", "{json}");

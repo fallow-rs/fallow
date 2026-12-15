@@ -632,7 +632,7 @@ fn verdict_flags(
 /// same rule that decides the exit code of `fallow dead-code`.
 fn dead_code_has_errors(view: &AuditAnalysesView<'_>) -> bool {
     view.dead_code.as_ref().is_some_and(|dead_code| {
-        crate::error_severity::has_error_severity_issues(
+        crate::error_severity::has_error_severity_findings(
             dead_code.results,
             &dead_code.config.rules,
             Some(dead_code.config),
@@ -669,7 +669,7 @@ fn attribution(
 
 fn summary(view: &AuditAnalysesView<'_>, comparison: &AuditComparison) -> AuditSummary {
     AuditSummary {
-        dead_code_issues: comparison.dead_code.visible_count(),
+        dead_code_findings: comparison.dead_code.visible_count(),
         dead_code_has_errors: dead_code_has_errors(view),
         dead_code_skipped: view.dead_code.is_none(),
         complexity_skipped: view.health.is_none(),

@@ -295,7 +295,7 @@ fn report_path_prefix() -> Option<&'static str> {
 /// The presentation prefix for this run, resolved once.
 ///
 /// `report_rebase` shells out to `git rev-parse --show-toplevel`; the emitters
-/// need the answer on every issue, and the review renderer has no `root` to
+/// need the answer on every finding, and the review renderer has no `root` to
 /// re-derive it from.
 static RESOLVED_REPORT_PREFIX: OnceLock<String> = OnceLock::new();
 

@@ -236,10 +236,10 @@ pub struct IgnoreExportsUsedInFileByKind {
     /// Ignore locally used exports for `test-only-exports`. If omitted, only the `type` and `interface` settings apply to this rule. Set `rules.test-only-exports` to `warn` or `error` to enable the rule.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test_only_exports: Option<bool>,
-    /// If `true`, ignore type-only exports that are referenced in their own file (default: `false`). Because fallow groups type aliases and interfaces under one issue type, setting either `type` or `interface` enables the same type-only suppression.
+    /// If `true`, ignore type-only exports that are referenced in their own file (default: `false`). Because fallow groups type aliases and interfaces under one rule, setting either `type` or `interface` enables the same type-only suppression.
     #[serde(default, rename = "type")]
     pub type_: bool,
-    /// If `true`, ignore type-only exports that are referenced in their own file (default: `false`). Fallow groups interfaces and type aliases under one issue type, so `interface` behaves identically to `type`: setting either key enables type-only same-file suppression.
+    /// If `true`, ignore type-only exports that are referenced in their own file (default: `false`). Fallow groups interfaces and type aliases under one rule, so `interface` behaves identically to `type`: setting either key enables type-only same-file suppression.
     #[serde(default)]
     pub interface: bool,
 }
@@ -687,7 +687,7 @@ pub struct FallowConfig {
     #[serde(default, skip_serializing_if = "TypeAwareConfig::is_default")]
     pub type_aware: TypeAwareConfig,
 
-    /// Per-issue-type severity settings keyed by kebab-case issue type: `error` reports findings and fails CI (exit code 1), `warn` reports without failing, and `off` disables detection and reporting (for example, `{ "unused-files": "error", "unused-exports": "warn", "private-type-leaks": "off" }`).
+    /// Per-rule severity settings keyed by kebab-case rule: `error` reports findings and fails CI (exit code 1), `warn` reports without failing, and `off` disables detection and reporting (for example, `{ "unused-files": "error", "unused-exports": "warn", "private-type-leaks": "off" }`).
     ///
     /// Most rules default to `warn`. The rule descriptions give the defaults. Use singular rule IDs such as `unused-file`. Plural keys such as `unused-files` remain valid aliases.
     #[serde(default, deserialize_with = "rules::deserialize_project_rules")]
@@ -800,7 +800,7 @@ pub struct FallowConfig {
     #[cfg_attr(feature = "schema", schemars(extend("default" = [])))]
     pub markup_extensions: Vec<String>,
 
-    /// Ordered list of per-file rule severity overrides layered on top of top-level `rules`. Each entry specifies `files` (glob patterns) and `rules` (partial map of issue types to `error`, `warn`, or `off`). Entries apply in order, and later entries win if multiple entries match the same file. A single `*` matches within one path segment; use `**` to match across directories.
+    /// Ordered list of per-file rule severity overrides layered on top of top-level `rules`. Each entry specifies `files` (glob patterns) and `rules` (partial map of rules to `error`, `warn`, or `off`). Entries apply in order, and later entries win if multiple entries match the same file. A single `*` matches within one path segment; use `**` to match across directories.
     ///
     /// For most rules, an override cannot enable a detector that is `off` at the top level; turn the rule on in `rules` and use an override to set `off` for excluded paths. Project-level rules ignore per-file overrides: `unused-dependencies`, `unused-dev-dependencies`, `unused-optional-dependencies`, `unlisted-dependencies`, `unlisted-binaries`, `type-only-dependencies`, `test-only-dependencies`, `dev-dependencies-in-production`, `duplicate-exports`, `re-export-cycle`, and `unused-catalog-entries`. Setting any of those in an override emits an `override-rule-ineffective` diagnostic naming the right setting to use.
     #[serde(default)]
@@ -1266,7 +1266,7 @@ const fn is_zero_count(count: &usize) -> bool {
     *count == 0
 }
 
-/// Saved per-issue-type finding counts written by `--save-regression-baseline` and compared by `--fail-on-regression`. Missing fields default to `0` so trimmed baselines remain valid.
+/// Saved per-rule finding counts written by `--save-regression-baseline` and compared by `--fail-on-regression`. Missing fields default to `0` so trimmed baselines remain valid.
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -1282,9 +1282,9 @@ pub struct RegressionBaseline {
     /// Compatibility identity for the analysis that produced these counts. Missing values in existing config files are treated as syntactic.
     #[serde(default)]
     pub analysis_identity: fallow_types::semantic::SemanticAnalysisIdentity,
-    /// Baseline count across all issue types.
+    /// Baseline count across all rules.
     #[serde(default)]
-    pub total_issues: usize,
+    pub total_findings: usize,
     /// Baseline count of `unused-files` findings.
     #[serde(default)]
     pub unused_files: usize,

@@ -87,7 +87,7 @@ fn expected(rows: &[(u64, &str)]) -> Vec<(u64, String)> {
 }
 
 #[test]
-fn issue_repro_reports_only_the_unlisted_name() {
+fn finding_repro_reports_only_the_unlisted_name() {
     let source = "import { Vector3 } from 'three';\nimport { Mesh } from 'three';\n\nexport const up = new Vector3(0, 1, 0);\nexport const body = Mesh;\n";
     assert_eq!(check(source, MATHS_ONLY), expected(&[(2, "three: Mesh")]));
 }

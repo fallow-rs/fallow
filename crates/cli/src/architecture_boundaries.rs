@@ -750,11 +750,11 @@ fn framework_health_reuses_pipeline_workspaces() {
 }
 
 #[test]
-fn explain_dead_code_aliases_route_through_issue_registry() {
+fn explain_dead_code_aliases_route_through_rule_registry() {
     let source = read_source_without_line_comments("crates/output/src/explain/mod.rs")
         .expect("read explain source");
     assert!(
-        source.contains("issue_meta_for_contract_token"),
+        source.contains("finding_meta_for_contract_token"),
         "fallow explain must resolve dead-code tokens through RuleDescriptor"
     );
     assert!(
@@ -765,7 +765,7 @@ fn explain_dead_code_aliases_route_through_issue_registry() {
             && source.contains(
                 "rule_result_meta(rule).map_or(rule.docs_path, |meta| meta.meta_docs_path)"
             ),
-        "standalone explain output must derive shared contract fields from IssueResultMeta"
+        "standalone explain output must derive shared contract fields from FindingResultMeta"
     );
     assert!(
         !source.contains("dead_code_alias_id(") && !source.contains("catalog_alias_id("),
@@ -774,16 +774,16 @@ fn explain_dead_code_aliases_route_through_issue_registry() {
 }
 
 #[test]
-fn sarif_rule_descriptions_live_in_issue_result_registry() {
-    let source = read_source_without_line_comments("crates/types/src/issue_meta.rs")
-        .expect("read issue metadata source");
+fn sarif_rule_descriptions_live_in_finding_result_registry() {
+    let source = read_source_without_line_comments("crates/types/src/finding_meta.rs")
+        .expect("read finding metadata source");
     assert!(
         source.contains("pub sarif_description: &'static str"),
-        "IssueResultMeta must own SARIF short descriptions"
+        "FindingResultMeta must own SARIF short descriptions"
     );
     assert!(
-        source.contains("issue_result_meta_by_code(code).map(|meta| meta.sarif_description)"),
-        "SARIF rule descriptions must resolve from IssueResultMeta"
+        source.contains("finding_result_meta_by_code(code).map(|meta| meta.sarif_description)"),
+        "SARIF rule descriptions must resolve from FindingResultMeta"
     );
     assert!(
         !source.contains("\"unused-file\" => Some(")
@@ -794,7 +794,7 @@ fn sarif_rule_descriptions_live_in_issue_result_registry() {
 }
 
 #[test]
-fn vscode_tree_labels_route_through_generated_issue_registry() {
+fn vscode_tree_labels_route_through_generated_rule_registry() {
     let source = std::fs::read_to_string(workspace_root().join("editors/vscode/src/labels.ts"))
         .expect("read vscode labels");
     assert!(
@@ -805,7 +805,7 @@ fn vscode_tree_labels_route_through_generated_issue_registry() {
         !source.contains("\"Unused Files\"")
             && !source.contains("\"Unused Exports\"")
             && !source.contains("\"Code Duplication\""),
-        "VS Code tree labels must not mirror issue labels as a hand-maintained string table"
+        "VS Code tree labels must not mirror rules as a hand-maintained string table"
     );
 }
 
@@ -1727,7 +1727,7 @@ fn hidden_dir_path_extraction_copies_keep_the_same_guards() {
     }
 }
 
-/// Issues #2366, #2392, and #2396: only the session may fold its own discovery
+/// Findings #2366, #2392, and #2396: only the session may fold its own discovery
 /// diagnostics with the filtered process-registry leg. Output routes receive
 /// the diagnostics owned by the stage they serialize and must not re-read the
 /// process registry, otherwise call order can leak stale analysis-stage state.

@@ -73,7 +73,7 @@ pub struct CheckJsonPayloadInput<'a> {
 pub struct CheckJsonExtraOutputs {
     /// Applied refs for exact workspace package roots.
     pub package_baselines: Vec<crate::PackageBaselineStatus>,
-    /// Per-category issue count changes against the matched baseline.
+    /// Per-category finding count changes against the matched baseline.
     pub baseline_deltas: Option<BaselineDeltas>,
     /// Which baseline snapshot the run was compared against.
     pub baseline: Option<BaselineMatch>,
@@ -121,7 +121,7 @@ pub struct GroupedCheckJsonOutputInput<'a> {
 
     /// Results already partitioned into groups, in output order.
     pub groups: &'a [ResultGroup],
-    /// Ungrouped results, used for the envelope's `total_issues` count.
+    /// Ungrouped results, used for the envelope's `total_findings` count.
     pub original: &'a AnalysisResults,
     /// Project root; its prefix is stripped from every path in the output.
     pub root: &'a Path,
@@ -294,7 +294,7 @@ pub fn serialize_grouped_check_json(
             CheckGroupedEntry {
                 key: group.key.clone(),
                 owners: group.owners.clone(),
-                total_issues: results.total_issues(),
+                total_findings: results.total_findings(),
                 results,
             }
         })
@@ -311,7 +311,7 @@ pub fn serialize_grouped_check_json(
         version: ToolVersion(env!("CARGO_PKG_VERSION").to_string()),
         elapsed_ms: ElapsedMs(input.elapsed.as_millis() as u64),
         grouped_by: input.grouped_by,
-        total_issues: input.original.total_issues(),
+        total_findings: input.original.total_findings(),
         groups: entries,
         unused_load_data_keys_global_abstain: input.original.unused_load_data_keys_global_abstain,
         cascade_hidden: input.original.cascade_hidden,
@@ -407,7 +407,7 @@ fn build_duplication_json_envelope<M: CloneMetadata>(
             clone_families_shown: input.report.clone_families_shown(),
             clone_families_omitted: input.report.clone_families_omitted(),
             grouped_by: None,
-            total_issues: None,
+            total_findings: None,
             groups: None,
             baseline_staleness: input.baseline_staleness,
             meta: input.meta,
@@ -455,7 +455,7 @@ pub fn grouped_duplication_with_payload_render_model<M: CloneMetadata>(
             clone_families_shown: input.report.clone_families_shown(),
             clone_families_omitted: input.report.clone_families_omitted(),
             grouped_by: Some(group_by_mode_from_label(input.grouping.mode)),
-            total_issues: Some(input.report.clone_groups.len()),
+            total_findings: Some(input.report.clone_groups.len()),
             groups: None,
             baseline_staleness: input.baseline_staleness,
             meta: input.meta,

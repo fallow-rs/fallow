@@ -119,8 +119,8 @@ fn inline_suppression_drops_react_prop_and_is_not_stale() {
         .stale_suppressions
         .iter()
         .filter_map(|s| match &s.origin {
-            fallow_types::results::SuppressionOrigin::Comment { issue_kind, .. } => {
-                issue_kind.as_deref()
+            fallow_types::results::SuppressionOrigin::Comment { finding_kind, .. } => {
+                finding_kind.as_deref()
             }
             fallow_types::results::SuppressionOrigin::JsdocTag { .. } => None,
         })

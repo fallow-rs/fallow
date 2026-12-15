@@ -1053,19 +1053,19 @@ fn entry_weight_growth_is_report_only_unless_fail_on_regression_is_set() {
 }
 
 #[test]
-fn entry_weight_baseline_save_keeps_the_saved_issue_counts() {
+fn entry_weight_baseline_save_keeps_the_saved_finding_counts() {
     let dir = tempfile::tempdir().expect("create temp dir");
     let path = dir.path().join("regression-baseline.json");
     fs::write(
         &path,
-        r#"{"schema_version":3,"fallow_version":"0.0.0","timestamp":"t","dead_code":{"total_issues":3,"unused_files":3}}"#,
+        r#"{"schema_version":3,"fallow_version":"0.0.0","timestamp":"t","dead_code":{"total_findings":3,"unused_files":3}}"#,
     )
     .unwrap();
     let save = run_entry_weight(&["--save-regression-baseline", &path.to_string_lossy()]);
     assert_eq!(save.code, 0, "stderr: {}", save.stderr);
     let saved: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(saved["dead_code"]["total_issues"], 3);
+    assert_eq!(saved["dead_code"]["total_findings"], 3);
     assert!(saved["entry_weight"]["entries"].is_array());
 }
 

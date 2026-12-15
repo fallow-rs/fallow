@@ -91,7 +91,7 @@ fn retain_actionable(result: &mut AuditResult) {
         comparison
             .dead_code
             .retain_introduced_results(&mut check.results);
-        result.summary.dead_code_issues = comparison.dead_code.visible_introduced_count();
+        result.summary.dead_code_findings = comparison.dead_code.visible_introduced_count();
     }
     if let Some(duplication) = result.duplication.as_mut() {
         let mut introduced = comparison.duplication.introduced();

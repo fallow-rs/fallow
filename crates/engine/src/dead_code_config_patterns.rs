@@ -26,7 +26,7 @@ use fallow_config::{
 ///
 /// The `ignoreDependencies` entries need `reports_dependencies`. A surface
 /// passes `reports_dependencies = false` when its run does not report
-/// dependency findings (an issue-type filter without the dependency types, or
+/// dependency findings (a rule filter without the dependency types, or
 /// a file scope), because a dependency entry is then not relevant to what the
 /// run shows. A `--production` run checks fewer files and dependency
 /// sections, so it reports no redundant entry (issue #3824), no unmatched

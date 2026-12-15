@@ -305,7 +305,7 @@ fn the_caveat_does_not_move_the_sarif_fingerprint() {
 }
 
 #[test]
-fn sarif_rule_list_is_backed_by_issue_contracts() {
+fn sarif_rule_list_is_backed_by_finding_contracts() {
     let sarif = build_dead_code_sarif(
         &AnalysisResults::default(),
         Path::new("."),
@@ -327,7 +327,7 @@ fn sarif_rule_list_is_backed_by_issue_contracts() {
                 .map(str::to_owned)
         })
         .collect::<BTreeSet<_>>();
-    let expected_ids = issue_output_contracts()
+    let expected_ids = finding_output_contracts()
         .flat_map(|contract| contract.sarif_rule_ids)
         .collect::<BTreeSet<_>>();
 
@@ -344,7 +344,7 @@ fn sarif_rule_list_is_backed_by_issue_contracts() {
             .expect("SARIF rule should have short description");
         assert_eq!(
             description,
-            issue_sarif_rule_description(id).expect("SARIF rule description should resolve")
+            finding_sarif_rule_description(id).expect("SARIF rule description should resolve")
         );
     }
 }

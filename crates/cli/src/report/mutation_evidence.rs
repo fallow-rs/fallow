@@ -13,10 +13,10 @@ use std::path::Path;
 
 use fallow_output::ProgrammaticError;
 use fallow_output::{
-    CiIssue, CodeClimateIssue, CodeClimateIssueInput, CodeClimateSeverity, GateOutcome, GateStatus,
-    MutantChange, MutantStatus, MutationCiLocation, MutationCiState, MutationCiView,
+    CiFinding, CodeClimateFinding, CodeClimateFindingInput, CodeClimateSeverity, GateOutcome,
+    GateStatus, MutantChange, MutantStatus, MutationCiLocation, MutationCiState, MutationCiView,
     MutationCompletion, MutationIncompleteReason, MutationNotRunReason, MutationScopeKind,
-    build_codeclimate_issue, codeclimate_fingerprint_hash, issues_from_codeclimate_issues,
+    build_codeclimate_finding, codeclimate_fingerprint_hash, findings_from_codeclimate_findings,
     survived_description,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -110,7 +110,7 @@ impl SurvivorFinding {
         (&self.file, self.line, self.column, &self.mutant_id)
     }
 
-    fn codeclimate_issue(&self) -> CodeClimateIssue {
+    fn codeclimate_finding(&self) -> CodeClimateFinding {
         let description = survived_description(
             &self.operator,
             self.change.as_ref(),
@@ -123,7 +123,7 @@ impl SurvivorFinding {
             &self.operator,
             &self.mutant_id,
         ]);
-        build_codeclimate_issue(CodeClimateIssueInput {
+        build_codeclimate_finding(CodeClimateFindingInput {
             check_name: MUTATION_SURVIVED_RULE,
             description: &description,
             severity: CodeClimateSeverity::Minor,
@@ -332,40 +332,40 @@ impl MutationEvidence {
     /// view counts the survivors over the cap as `inline_overflow`.
     ///
     /// Paths are root-relative. The caller adds the report path prefix, as
-    /// for the analysis issues.
-    pub fn codeclimate_issues(&mut self) -> Vec<CodeClimateIssue> {
-        self.filtered_issues(super::ci::diff_filter::filter_issues_from_env)
+    /// for the analysis findings.
+    pub fn codeclimate_findings(&mut self) -> Vec<CodeClimateFinding> {
+        self.filtered_findings(super::ci::diff_filter::filter_findings_from_env)
     }
 
-    fn filtered_issues(
+    fn filtered_findings(
         &mut self,
-        diff_filter: impl FnOnce(Vec<CiIssue>) -> Vec<CiIssue>,
-    ) -> Vec<CodeClimateIssue> {
-        let issues = self.survivor_issues();
-        let kept: FxHashSet<String> = diff_filter(issues_from_codeclimate_issues(&issues))
+        diff_filter: impl FnOnce(Vec<CiFinding>) -> Vec<CiFinding>,
+    ) -> Vec<CodeClimateFinding> {
+        let findings = self.survivor_findings();
+        let kept: FxHashSet<String> = diff_filter(findings_from_codeclimate_findings(&findings))
             .into_iter()
-            .map(|issue| issue.fingerprint)
+            .map(|finding| finding.fingerprint)
             .collect();
-        let total = issues.len();
-        let on_diff: Vec<CodeClimateIssue> = issues
+        let total = findings.len();
+        let on_diff: Vec<CodeClimateFinding> = findings
             .into_iter()
-            .filter(|issue| kept.contains(&issue.fingerprint))
+            .filter(|finding| kept.contains(&finding.fingerprint))
             .collect();
         self.view.off_diff_hidden = total - on_diff.len();
         self.cap_inline(on_diff)
     }
 
-    fn survivor_issues(&self) -> Vec<CodeClimateIssue> {
+    fn survivor_findings(&self) -> Vec<CodeClimateFinding> {
         self.survivors
             .iter()
-            .map(SurvivorFinding::codeclimate_issue)
+            .map(SurvivorFinding::codeclimate_finding)
             .collect()
     }
 
-    fn cap_inline(&mut self, mut issues: Vec<CodeClimateIssue>) -> Vec<CodeClimateIssue> {
-        self.view.inline_overflow = issues.len().saturating_sub(MUTATION_MAX_INLINE);
-        issues.truncate(MUTATION_MAX_INLINE);
-        issues
+    fn cap_inline(&mut self, mut findings: Vec<CodeClimateFinding>) -> Vec<CodeClimateFinding> {
+        self.view.inline_overflow = findings.len().saturating_sub(MUTATION_MAX_INLINE);
+        findings.truncate(MUTATION_MAX_INLINE);
+        findings
     }
 
     /// Adds the `mutation-min-score` and `mutation-min-coverage` entries of
@@ -811,16 +811,16 @@ mod tests {
             mutant("o2", "src/other.ts", 2, 1, "survived"),
         ];
         let mut evidence = parse(&report(&mutants), dir.path()).unwrap();
-        let on_age = |issues: Vec<CiIssue>| -> Vec<CiIssue> {
-            issues
+        let on_age = |findings: Vec<CiFinding>| -> Vec<CiFinding> {
+            findings
                 .into_iter()
-                .filter(|issue| issue.path == "src/age.ts")
+                .filter(|finding| finding.path == "src/age.ts")
                 .collect()
         };
 
-        assert_eq!(evidence.filtered_issues(on_age).len(), 1);
+        assert_eq!(evidence.filtered_findings(on_age).len(), 1);
         assert_eq!(evidence.view.off_diff_hidden, 2);
-        assert_eq!(evidence.filtered_issues(|issues| issues).len(), 3);
+        assert_eq!(evidence.filtered_findings(|findings| findings).len(), 3);
         assert_eq!(evidence.view.off_diff_hidden, 0);
     }
 
@@ -932,7 +932,7 @@ mod tests {
     }
 
     #[test]
-    fn a_survivor_issue_has_the_rule_the_severity_and_a_line_free_fingerprint() {
+    fn a_survivor_finding_has_the_rule_the_severity_and_a_line_free_fingerprint() {
         let dir = project();
         let at = |line: u32, id: &str| {
             let evidence = parse(
@@ -940,19 +940,19 @@ mod tests {
                 dir.path(),
             )
             .unwrap();
-            evidence.survivor_issues().remove(0)
+            evidence.survivor_findings().remove(0)
         };
-        let issue = at(14, "9f3c2a1b");
-        assert_eq!(issue.check_name, MUTATION_SURVIVED_RULE);
-        assert_eq!(issue.severity, CodeClimateSeverity::Minor);
-        assert_eq!(issue.location.path, "src/age.ts");
-        assert_eq!(issue.location.lines.begin, 14);
+        let finding = at(14, "9f3c2a1b");
+        assert_eq!(finding.check_name, MUTATION_SURVIVED_RULE);
+        assert_eq!(finding.severity, CodeClimateSeverity::Minor);
+        assert_eq!(finding.location.path, "src/age.ts");
+        assert_eq!(finding.location.lines.begin, 14);
         assert_eq!(
-            issue.description,
+            finding.description,
             "Changing `>=` to `>` in `isAdult` made no test fail. Mutant `9f3c2a1b`."
         );
         assert_eq!(
-            issue.fingerprint,
+            finding.fingerprint,
             fallow_output::codeclimate_fingerprint_hash(&[
                 MUTATION_SURVIVED_RULE,
                 "src/age.ts",
@@ -960,8 +960,8 @@ mod tests {
                 "9f3c2a1b",
             ])
         );
-        assert_eq!(at(20, "9f3c2a1b").fingerprint, issue.fingerprint);
-        assert_ne!(at(14, "0a1b2c3d").fingerprint, issue.fingerprint);
+        assert_eq!(at(20, "9f3c2a1b").fingerprint, finding.fingerprint);
+        assert_ne!(at(14, "0a1b2c3d").fingerprint, finding.fingerprint);
     }
 
     #[test]
@@ -971,8 +971,8 @@ mod tests {
             .map(|line| mutant(&format!("m{line:02}"), "src/age.ts", line, 1, "survived"))
             .collect();
         let mut evidence = parse(&report(&mutants), dir.path()).unwrap();
-        let issues = evidence.survivor_issues();
-        let kept = evidence.cap_inline(issues);
+        let findings = evidence.survivor_findings();
+        let kept = evidence.cap_inline(findings);
         assert_eq!(kept.len(), MUTATION_MAX_INLINE);
         assert_eq!(evidence.view.inline_overflow, 5);
         assert_eq!(kept[0].location.lines.begin, 1);
@@ -989,23 +989,26 @@ mod tests {
             (1..=5).map(|line| mutant(&format!("o{line}"), "src/other.ts", line, 1, "survived")),
         );
         let mut evidence = parse(&report(&mutants), dir.path()).unwrap();
-        let on_age = |issues: Vec<CiIssue>| -> Vec<CiIssue> {
-            issues
+        let on_age = |findings: Vec<CiFinding>| -> Vec<CiFinding> {
+            findings
                 .into_iter()
-                .filter(|issue| issue.path == "src/age.ts")
+                .filter(|finding| finding.path == "src/age.ts")
                 .collect()
         };
 
-        let issues = evidence.filtered_issues(on_age);
-        assert_eq!(issues.len(), MUTATION_MAX_INLINE);
+        let findings = evidence.filtered_findings(on_age);
+        assert_eq!(findings.len(), MUTATION_MAX_INLINE);
         assert!(
-            issues
+            findings
                 .iter()
-                .all(|issue| issue.location.path == "src/age.ts")
+                .all(|finding| finding.location.path == "src/age.ts")
         );
         assert_eq!(evidence.view.inline_overflow, 2);
 
-        assert_eq!(evidence.filtered_issues(on_age).len(), MUTATION_MAX_INLINE);
+        assert_eq!(
+            evidence.filtered_findings(on_age).len(),
+            MUTATION_MAX_INLINE
+        );
         assert_eq!(evidence.view.inline_overflow, 2);
     }
 
@@ -1034,9 +1037,9 @@ mod tests {
         assert_eq!(forward.view, backward.view);
         let fingerprints = |evidence: &MutationEvidence| -> Vec<String> {
             evidence
-                .survivor_issues()
+                .survivor_findings()
                 .into_iter()
-                .map(|issue| issue.fingerprint)
+                .map(|finding| finding.fingerprint)
                 .collect()
         };
         assert_eq!(fingerprints(&forward), fingerprints(&backward));

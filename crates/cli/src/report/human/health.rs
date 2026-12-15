@@ -1012,7 +1012,7 @@ fn health_explain_for_header(line: &str) -> Option<String> {
     }
     if line.contains("Health score:") {
         return Some(
-            "The score starts at 100 and subtracts capped penalties for available metrics. N/A means a metric was unavailable and added no deduction; it does not mean the project has no issue in that area. Duplication adds no penalty through 5%, then subtracts one point per percentage point above 5%, up to 10 points."
+            "The score starts at 100 and subtracts capped penalties for available metrics. N/A means a metric was unavailable and added no deduction; it does not mean the project has no finding in that area. Duplication adds no penalty through 5%, then subtracts one point per percentage point above 5%, up to 10 points."
                 .to_string(),
         );
     }
@@ -1869,7 +1869,7 @@ fn finding_override_thresholds_line(
 /// max effect deps come from the cached `hook_uses` IR (component-scope hooks
 /// only) and are shown only when a profile was attributed; `react_hook_count`
 /// stays the headline so the documented breakdown-vs-total divergence is a
-/// non-issue.
+/// non-finding.
 fn render_react_context(finding: &fallow_output::ComplexityViolation) -> Option<String> {
     if finding.react_prop_count == 0
         && finding.react_hook_count == 0

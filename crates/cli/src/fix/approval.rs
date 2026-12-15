@@ -441,7 +441,7 @@ pub(super) fn configured_run<'a>(
             require: opts.type_aware_require,
             // `fix` removes no private type leak, so the companion does no
             // API-surface work for the rule.
-            issue_filters_active: true,
+            finding_filters_active: true,
         },
         &mut config,
     )?;

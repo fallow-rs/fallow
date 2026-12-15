@@ -77,7 +77,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
-pub enum IssueAction {
+pub enum FindingAction {
     /// A code-change fix the user can apply (auto-fixable by `fallow fix` for
     /// some variants, manual for others).
     Fix(FixAction),
@@ -95,7 +95,7 @@ pub enum IssueAction {
     AddToConfig(AddToConfigAction),
 }
 
-impl IssueAction {
+impl FindingAction {
     /// Whether the current finding-specific action can be applied by
     /// `fallow fix`.
     #[must_use]
@@ -125,7 +125,7 @@ pub struct FixAction {
     /// source file, the primary dependency action flips between
     /// `remove-dependency` / `move-dependency` on `used_in_workspaces`).
     /// Filter on this bool of each individual action, not on `type`. See the
-    /// [`IssueAction`] enum-level docs for the full list of per-instance
+    /// [`FindingAction`] enum-level docs for the full list of per-instance
     /// flips.
     ///
     /// One flip is RUN-level rather than finding-level: a dead-code finding
@@ -309,10 +309,10 @@ pub struct SuppressLineAction {
     /// The inline comment to place above the line (e.g.,
     /// `// fallow-ignore-next-line unused-export`). When multiple
     /// suppressible findings share the same path and line, this may contain a
-    /// comma-separated issue-kind list such as
+    /// comma-separated finding-kind list such as
     /// `// fallow-ignore-next-line unused-export, complexity`.
     pub comment: String,
-    /// Present on multi-location issue types (e.g., `duplicate_exports`) to
+    /// Present on multi-location rules (e.g., `duplicate_exports`) to
     /// indicate the comment must be applied at each location.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<SuppressLineScope>,
@@ -382,7 +382,7 @@ pub struct AddToConfigAction {
     /// fragment per-package configs across the monorepo. Older scalar
     /// config-ignore actions (e.g. `ignoreDependencies` on dependency
     /// findings) are always manual today. Filter on this bool of each
-    /// individual action, not on the `type` alone. See the [`IssueAction`]
+    /// individual action, not on the `type` alone. See the [`FindingAction`]
     /// enum-level docs for the full list of per-instance flips.
     pub auto_fixable: bool,
     /// Human-readable description of the config change.

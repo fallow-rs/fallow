@@ -2,7 +2,7 @@
 
 | Setting | What it does |
 |---------|-------------|
-| **Issue Types** | Toggle individual checks on/off (unused files, exports, deps, etc.) |
+| **Rules** | Toggle individual checks on/off (unused files, exports, deps, etc.) |
 | **Production mode** | Only analyze production code, exclude test/dev files |
 | **Duplication mode** | Choose strictness: `strict`, `mild`, `weak`, or `semantic` |
 | **Duplication threshold** | Minimum lines for a block to count as duplicate (default: 5) |

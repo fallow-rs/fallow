@@ -40,9 +40,8 @@ impl BaselineKind {
     #[must_use]
     pub const fn entry_noun(self) -> &'static str {
         match self {
-            Self::DeadCode => "issue",
+            Self::DeadCode | Self::Health => "finding",
             Self::Duplication => "clone group",
-            Self::Health => "finding",
         }
     }
 

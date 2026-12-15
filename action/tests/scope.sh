@@ -32,7 +32,7 @@ if [ "${1:-}" = "config" ]; then
 fi
 case "$*" in
   *"--help"*) printf '%s\n' 'Usage: fallow dead-code --sarif-file <PATH>' ;;
-  *) printf '%s\n' '{"total_issues":0}' ;;
+  *) printf '%s\n' '{"total_findings":0}' ;;
 esac
 SH
 chmod +x "$SC_BIN/fallow"
@@ -628,13 +628,13 @@ for arg in "$@"; do
 done
 case "$*" in
   *audit*) ;;
-  *) printf '{"total_issues":0}\n'; exit 0 ;;
+  *) printf '{"total_findings":0}\n'; exit 0 ;;
 esac
 if [ -n "$base" ] && ! git merge-base "$base" HEAD >/dev/null 2>&1; then
   printf '{"error":true,"message":"could not determine changed files for base ref %s: no merge base","exit_code":2}\n' "$base"
   exit 2
 fi
-printf '%s\n' '{"command":"audit","verdict":"pass","attribution":{"gate":"new-only","dead_code_introduced":0,"dead_code_inherited":0,"complexity_introduced":0,"complexity_inherited":0,"duplication_introduced":0,"duplication_inherited":0},"summary":{"dead_code_issues":0,"dead_code_has_errors":false,"complexity_findings":0,"max_cyclomatic":null,"duplication_clone_groups":0}}'
+printf '%s\n' '{"command":"audit","verdict":"pass","attribution":{"gate":"new-only","dead_code_introduced":0,"dead_code_inherited":0,"complexity_introduced":0,"complexity_inherited":0,"duplication_introduced":0,"duplication_inherited":0},"summary":{"dead_code_findings":0,"dead_code_has_errors":false,"complexity_findings":0,"max_cyclomatic":null,"duplication_clone_groups":0}}'
 SH
 chmod +x "$MB_TMP/bin/fallow"
 

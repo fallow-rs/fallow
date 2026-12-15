@@ -3,6 +3,15 @@
 # invocation, but this script handles errors explicitly with if-guards.
 set +e -o pipefail
 
+if [[ -v INPUT_ISSUE_TYPES ]]; then
+  echo "::error::issue-types was removed. Use only-rules."
+  exit 2
+fi
+if [[ -v INPUT_FAIL_ON_ISSUES ]]; then
+  echo "::error::fail-on-issues was removed. Use fail-on-findings."
+  exit 2
+fi
+
 # shellcheck source=artifacts.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/artifacts.sh"
 # shellcheck source=workflow-command.sh
@@ -28,7 +37,7 @@ artifact_path() {
 # shellcheck source=scope.sh
 . "$(dirname "${BASH_SOURCE[0]}")/scope.sh"
 
-# `count_noun 1 issue issues` prints "1 issue"; any other count takes the
+# `count_noun 1 finding findings` prints "1 finding"; any other count takes the
 # plural.
 count_noun() {
   if [ "$1" = "1" ]; then
@@ -69,9 +78,9 @@ normalize_changed_path() {
 # --- Shared argument building functions ---
 # Uses global ARGS array (avoids bash nameref compatibility issues)
 
-# Issue-type filter flags this script added, recorded so the stale-baseline
+# Rule filter flags this script added, recorded so the stale-baseline
 # gate's unscoped re-run can remove exactly what the action put in.
-ISSUE_TYPE_FLAGS=()
+RULE_FLAGS=()
 
 for analyses in "${INPUT_ONLY:-}" "${INPUT_SKIP:-}" "${INPUT_ONLY_ANALYSES:-}" "${INPUT_SKIP_ANALYSES:-}"; do
   if [[ ",${analyses// /}," == *,dupes,* ]]; then
@@ -93,13 +102,10 @@ if [ -n "${INPUT_SKIP_ANALYSES:-}" ]; then
   fi
   INPUT_SKIP_ANALYSES="${INPUT_SKIP_ANALYSES// /}"
 fi
-if [ -n "${INPUT_FAIL_ON_FINDINGS:-}" ]; then
-  INPUT_FAIL_ON_ISSUES="$INPUT_FAIL_ON_FINDINGS"
-fi
 
 # Add `--only-rules` or `--skip-rules` for the dead-code and architecture
 # commands. The value goes in one argument so that the stale-baseline gate can
-# drop it as one issue-type filter.
+# drop it as one rule filter.
 add_rule_list_args() {
   local only=${INPUT_ONLY_RULES:-} skip=${INPUT_SKIP_RULES:-}
   only=${only// /}
@@ -109,14 +115,10 @@ add_rule_list_args() {
     printf '%s\n' "::error::Set only-rules or skip-rules, not both."
     exit 2
   fi
-  if [ -n "${INPUT_ISSUE_TYPES:-}" ]; then
-    printf '%s\n' "::error::Set only-rules or skip-rules instead of issue-types, not together."
-    exit 2
-  fi
   local flag
   if [ -n "$only" ]; then flag="--only-rules=${only}"; else flag="--skip-rules=${skip}"; fi
   ARGS+=("$flag")
-  ISSUE_TYPE_FLAGS+=("$flag")
+  RULE_FLAGS+=("$flag")
 }
 
 build_common_args() {
@@ -173,27 +175,6 @@ build_command_args() {
       if [ "${INPUT_FORMAT:-}" = "sarif" ] && [ "${HAS_SARIF_FILE:-false}" = "true" ]; then
         ARGS+=(--sarif-file "$SARIF_FILE")
       fi
-      if [ -n "${INPUT_ISSUE_TYPES:-}" ]; then
-        IFS=',' read -ra TYPES <<< "$INPUT_ISSUE_TYPES"
-        for t in "${TYPES[@]}"; do
-          t="$(echo "$t" | xargs)"
-          case "$t" in
-            circular-deps|re-export-cycles|package-cycles) selector=cycles ;;
-            boundary-violations) selector=boundaries ;;
-            policy-violations) selector=policy ;;
-            *) selector="" ;;
-          esac
-          if [ -n "$selector" ]; then
-            echo "::error::Use command: architecture with issue-types: $selector for '$t'."
-            exit 2
-          fi
-          ARGS+=("--${t}")
-          # An issue-type filter narrows the run, which stands the
-          # stale-baseline gate down. Remember the exact flags so the gate's
-          # own unscoped re-run can drop them again.
-          ISSUE_TYPE_FLAGS+=("--${t}")
-        done
-      fi
       add_rule_list_args
       [ "${INPUT_INCLUDE_ENTRY_EXPORTS:-}" = "true" ] && ARGS+=(--include-entry-exports)
       [ "${INPUT_FAIL_ON_REGRESSION:-}" = "true" ] && ARGS+=(--fail-on-regression)
@@ -202,27 +183,8 @@ build_command_args() {
       [ -n "${INPUT_SAVE_REGRESSION_BASELINE:-}" ] && ARGS+=(--save-regression-baseline "$INPUT_SAVE_REGRESSION_BASELINE")
       ;;
     architecture)
-      # Same analysis as dead-code, with its own `architecture` envelope. The
-      # issue-types values are the
-      # architecture filters (cycles, boundaries, policy). The command has no
-      # unused-export filter, so include-entry-exports does not apply.
       if [ "${INPUT_FORMAT:-}" = "sarif" ] && [ "${HAS_SARIF_FILE:-false}" = "true" ]; then
         ARGS+=(--sarif-file "$SARIF_FILE")
-      fi
-      if [ -n "${INPUT_ISSUE_TYPES:-}" ]; then
-        IFS=',' read -ra TYPES <<< "$INPUT_ISSUE_TYPES"
-        for t in "${TYPES[@]}"; do
-          t="$(echo "$t" | xargs)"
-          case "$t" in
-            cycles|boundaries|policy) ;;
-            *)
-              printf '%s\n' "::error::Invalid issue-types value for the architecture command: '${t}'. Valid values: cycles, boundaries, policy."
-              exit 2
-              ;;
-          esac
-          ARGS+=("--${t}")
-          ISSUE_TYPE_FLAGS+=("--${t}")
-        done
       fi
       add_rule_list_args
       [ "${INPUT_FAIL_ON_REGRESSION:-}" = "true" ] && ARGS+=(--fail-on-regression)
@@ -894,7 +856,7 @@ read_all_staleness_fields "$RESULTS_FILE"
 # the script into a re-read that comes back narrowed anyway. A binary that
 # predates the member falls back to the input-based guess, which is the only
 # reading available there.
-BASELINE_REMOVABLE_SCOPE_REASONS="diff changed-since package-baselines changed-files scope file issue-type-filter"
+BASELINE_REMOVABLE_SCOPE_REASONS="diff changed-since package-baselines changed-files scope file rule-filter"
 
 # An argument replaces the `baseline` input's reasons, for a bare-run section
 # baseline that carries its own staleness object.
@@ -1000,7 +962,7 @@ build_stale_gate_args() {
         ;;
     esac
     local dropped=false flag
-    for flag in ${ISSUE_TYPE_FLAGS[@]+"${ISSUE_TYPE_FLAGS[@]}"}; do
+    for flag in ${RULE_FLAGS[@]+"${RULE_FLAGS[@]}"}; do
       if [ "$arg" = "$flag" ]; then
         dropped=true
         break
@@ -1417,7 +1379,7 @@ fi
 #
 # A gate fails the job only when all three hold: the input that owns it asked
 # for it, its status is `fail`, and the CLI marked it `enforced`. The first
-# condition is what keeps `fail-on-issues: false` authoritative: a flag that
+# condition is what keeps `fail-on-findings: false` authoritative: a flag that
 # arrived through `args:` produces a warning, never a failure. One exception is
 # deliberate: `parse-error` has no input, and its entry exists only when
 # `failOnParseError` or `--fail-on-parse-error` armed it, so a flag in `args:`
@@ -1517,7 +1479,7 @@ gate_detail() {
       current=$(jq_debug -r '(.regression.current_total // .dead_code.regression.current_total // .check.regression.current_total // "") | tostring' "$RESULTS_FILE" || true)
       delta=$(jq_debug -r '(.regression.delta // .dead_code.regression.delta // .check.regression.delta // "") | tostring' "$RESULTS_FILE" || true)
       if [ -n "$delta" ]; then
-        printf 'issue count rose from %s to %s (delta %s, tolerance %s)' \
+        printf 'finding count rose from %s to %s (delta %s, tolerance %s)' \
           "${baseline:-?}" "${current:-?}" "$delta" "${INPUT_TOLERANCE:-0}"
       fi
       ;;
@@ -1670,11 +1632,11 @@ record_gate_failure() {
   fi
 }
 
-# The fail-on-issues setting controls the combined threshold in this job.
-combined_gate_needs_fail_on_issues() {
+# The fail-on-findings setting controls the combined threshold in this job.
+combined_gate_needs_fail_on_findings() {
   [ -z "${INPUT_COMMAND:-}" ] \
     && [ "$1" = "duplication-threshold" ] \
-    && [ "${INPUT_FAIL_ON_ISSUES:-}" != "true" ]
+    && [ "${INPUT_FAIL_ON_FINDINGS:-}" != "true" ]
 }
 
 # Classify every gate the envelope reports. `skipped` is neither a pass nor a
@@ -1687,26 +1649,26 @@ classify_gate() {
     fail)
       GATE_FAILED_NAMES+=("$gate")
       if gate_is_owned "$gate" && [ "$enforced" = "true" ] \
-        && ! combined_gate_needs_fail_on_issues "$gate"; then
+        && ! combined_gate_needs_fail_on_findings "$gate"; then
         record_gate_failure "$gate"
       elif [ "$gate" = "error-severity-findings" ] || [ "$gate" = "health-findings" ] || [ "$gate" = "audit-verdict" ] || [ "$gate" = "duplication-findings" ]; then
-        # These four gates are governed by fail-on-issues rather than by an
+        # These four gates are governed by fail-on-findings rather than by an
         # input of their own. `error-severity-findings`, `health-findings`
         # and `audit-verdict` are default exit rules, so every envelope
         # carries them. `duplication-findings` is not a default rule: only
-        # `--fail-on-issues` or `--ci` in `args:` arms it.
+        # `--fail-on-findings` or `--ci` in `args:` arms it.
         # The count gate below owns all four. It reads the error count of
         # `error-severity-findings`, applies `audit-verdict`, counts clone
         # groups for `duplication-findings`, and stands down when
         # `health-findings` is skipped. An audit job
-        # with fail-on-issues: false is a deliberate reporting configuration.
+        # with fail-on-findings: false is a deliberate reporting configuration.
         # All four are reported in the outputs and never in the log.
         :
       elif gate_is_owned "$gate" && [ "$enforced" = "true" ]; then
         # The CLI enforces this threshold. The integration can opt out.
         local detail
         detail=$(gate_detail "$gate")
-        echo "::warning::Fallow ${gate} gate reports a failure${detail:+: ${detail}}. It does not fail this job: fail-on-issues is off for the combined run."
+        echo "::warning::Fallow ${gate} gate reports a failure${detail:+: ${detail}}. It does not fail this job: fail-on-findings is off for the combined run."
       elif gate_is_owned "$gate"; then
         # Keep advisory verdicts from --report-only and older clients.
         local detail
@@ -1862,7 +1824,7 @@ fi
 # The CLI migration note goes to the debug log. Show it in the job log too.
 HIDDEN_MISPLACED=$(jq_debug -r '.misplaced_dependencies_hidden | numbers | select(. > 0)' "$RESULTS_FILE" || true)
 if [ -n "$HIDDEN_MISPLACED" ]; then
-  echo "::warning::Fallow excluded ${HIDDEN_MISPLACED} misplaced dependency findings before baselines. Set issue-types to unused-deps,misplaced-deps to keep the v3 selection."
+  echo "::warning::Fallow excluded ${HIDDEN_MISPLACED} misplaced dependency findings before baselines. Set only-rules to unused-deps,misplaced-deps to keep the v3 selection."
 fi
 # --- Requested checks whose rule is off (issue #4067) ---
 #
@@ -2021,10 +1983,10 @@ if [ -s "$STDERR_FILE" ]; then
   done < "$STDERR_FILE"
 fi
 
-# --- Extract verdict / gate (audit only) and issue count ---
+# --- Extract verdict / gate (audit only) and finding count ---
 # Audit's verdict (pass/warn/fail) is the load-bearing severity-aware signal:
-# warn means "warn-tier issues only, do not fail CI". Threshold step gates on
-# verdict for audit; raw issue counts only gate non-audit commands.
+# warn means "warn-tier findings only, do not fail CI". Threshold step gates on
+# verdict for audit; raw finding counts only gate non-audit commands.
 
 VERDICT=""
 GATE=""
@@ -2053,53 +2015,53 @@ fi
 # remaining_findings is the count after the baseline and before --top, so
 # it is the count when a baseline is loaded.
 case "$INPUT_COMMAND" in
-  dead-code|check|architecture) ISSUES=$(jq -r '.total_issues' "$RESULTS_FILE") ;;
-  duplication)           ISSUES=$(jq -r '.stats.clone_groups' "$RESULTS_FILE") ;;
-  health)          ISSUES=$(jq -r '((.baseline_staleness.remaining_findings // .summary.baseline_staleness.remaining_findings // .summary.functions_above_threshold // 0) + ((.runtime_coverage.findings // []) | map(select(.verdict == "safe_to_delete" or .verdict == "review_required" or .verdict == "low_traffic")) | length))' "$RESULTS_FILE") ;;
-  audit)           ISSUES=$(jq -r 'if (.attribution.gate // "new-only") == "all" then ((.summary.dead_code_issues // 0) + (.summary.complexity_findings // 0) + (.summary.duplication_clone_groups // 0) + ((.health.findings // [] | map(select(.rule | startswith("css-"))) | length) + ((.complexity.styling_findings // []) | length)) + (.attribution.diff_risk_introduced // 0)) else ((.attribution.dead_code_introduced // 0) + (.attribution.complexity_introduced // 0) + (if (.attribution.worsened // "warn") == "error" then (.attribution.complexity_worsened // 0) else 0 end) + (.attribution.duplication_introduced // 0) + (.attribution.styling_introduced // 0) + (.attribution.diff_risk_introduced // 0)) end' "$RESULTS_FILE") ;;
-  security)        ISSUES=$(jq -r 'if .gate then (.gate.new_count // 0) else (.summary.security_findings // ((.findings // .security_findings // []) | length)) end' "$RESULTS_FILE") ;;
-  fix)             ISSUES=$(jq -r '(.fixes | length)' "$RESULTS_FILE") ;;
-  "")              ISSUES=$(jq -r '(((.dead_code.total_issues // .check.total_issues // 0) + (.architecture.total_issues // 0)) + ((.duplication.summary.by_rule["code-duplication"] // ((.duplication.clone_groups // []) | length)) + (.duplication.clone_groups_omitted // 0)) + (.baseline_staleness.health.remaining_findings // .health.summary.baseline_staleness.remaining_findings // .health.summary.functions_above_threshold // 0) + ((.health.runtime_coverage.findings // []) | map(select(.verdict == "safe_to_delete" or .verdict == "review_required" or .verdict == "low_traffic")) | length))' "$RESULTS_FILE") ;;
+  dead-code|check|architecture) FINDINGS=$(jq -r '.total_findings' "$RESULTS_FILE") ;;
+  duplication)           FINDINGS=$(jq -r '.stats.clone_groups' "$RESULTS_FILE") ;;
+  health)          FINDINGS=$(jq -r '((.baseline_staleness.remaining_findings // .summary.baseline_staleness.remaining_findings // .summary.functions_above_threshold // 0) + ((.runtime_coverage.findings // []) | map(select(.verdict == "safe_to_delete" or .verdict == "review_required" or .verdict == "low_traffic")) | length))' "$RESULTS_FILE") ;;
+  audit)           FINDINGS=$(jq -r 'if (.attribution.gate // "new-only") == "all" then ((.summary.dead_code_findings // 0) + (.summary.complexity_findings // 0) + (.summary.duplication_clone_groups // 0) + ((.health.findings // [] | map(select(.rule | startswith("css-"))) | length) + ((.complexity.styling_findings // []) | length)) + (.attribution.diff_risk_introduced // 0)) else ((.attribution.dead_code_introduced // 0) + (.attribution.complexity_introduced // 0) + (if (.attribution.worsened // "warn") == "error" then (.attribution.complexity_worsened // 0) else 0 end) + (.attribution.duplication_introduced // 0) + (.attribution.styling_introduced // 0) + (.attribution.diff_risk_introduced // 0)) end' "$RESULTS_FILE") ;;
+  security)        FINDINGS=$(jq -r 'if .gate then (.gate.new_count // 0) else (.summary.security_findings // ((.findings // .security_findings // []) | length)) end' "$RESULTS_FILE") ;;
+  fix)             FINDINGS=$(jq -r '(.fixes | length)' "$RESULTS_FILE") ;;
+  "")              FINDINGS=$(jq -r '(((.dead_code.total_findings // .check.total_findings // 0) + (.architecture.total_findings // 0)) + ((.duplication.summary.by_rule["code-duplication"] // ((.duplication.clone_groups // []) | length)) + (.duplication.clone_groups_omitted // 0)) + (.baseline_staleness.health.remaining_findings // .health.summary.baseline_staleness.remaining_findings // .health.summary.functions_above_threshold // 0) + ((.health.runtime_coverage.findings // []) | map(select(.verdict == "safe_to_delete" or .verdict == "review_required" or .verdict == "low_traffic")) | length))' "$RESULTS_FILE") ;;
 esac
 
-if ! [[ "$ISSUES" =~ ^[0-9]+$ ]]; then
-  echo "::error::Unexpected issue count: ${ISSUES}"
+if ! [[ "$FINDINGS" =~ ^[0-9]+$ ]]; then
+  echo "::error::Unexpected finding count: ${FINDINGS}"
   exit 2
 fi
 
-# The count that fail-on-issues gates on follows rule severity, the same as the
+# The count that fail-on-findings gates on follows rule severity, the same as the
 # CLI exit code. For dead code, the CLI publishes the number of findings whose
 # rule is `error` as `gate_outcomes["error-severity-findings"].observed`. A
-# finding whose rule is `warn` stays in `issues` and in the advisory line, and
+# finding whose rule is `warn` stays in `findings` and in the advisory line, and
 # does not fail the job. Fallow 3.29.0 to 3.31.x publish the entry without
 # `observed`: a `pass` status there means 0 findings at error severity. A
 # `fail` status without `observed`, or a fallow older than 3.29.0 with no such
-# entry, gates on the full count. The other commands keep `issues` as the count.
+# entry, gates on the full count. The other commands keep `findings` as the count.
 ERROR_SEVERITY_OBSERVED='.gate_outcomes | objects | .["error-severity-findings"] | objects | ((.observed | numbers | floor) // (select(.status == "pass") | 0))'
 case "$INPUT_COMMAND" in
   dead-code|check|architecture)
-    GATE_ISSUES=$(jq_debug -r "(${ERROR_SEVERITY_OBSERVED}) // .total_issues" "$RESULTS_FILE") ;;
+    GATE_FINDINGS=$(jq_debug -r "(${ERROR_SEVERITY_OBSERVED}) // .total_findings" "$RESULTS_FILE") ;;
   "")
     # Apply the shared gate to dead code and architecture. Clone groups and
     # health findings keep their count.
-    GATE_ISSUES=$(jq_debug -r --argjson issues "$ISSUES" \
-      "\$issues - ((.dead_code.total_issues // .check.total_issues // 0) + (.architecture.total_issues // 0)) + ((${ERROR_SEVERITY_OBSERVED}) // ((.dead_code.total_issues // .check.total_issues // 0) + (.architecture.total_issues // 0)))" \
+    GATE_FINDINGS=$(jq_debug -r --argjson findings "$FINDINGS" \
+      "\$findings - ((.dead_code.total_findings // .check.total_findings // 0) + (.architecture.total_findings // 0)) + ((${ERROR_SEVERITY_OBSERVED}) // ((.dead_code.total_findings // .check.total_findings // 0) + (.architecture.total_findings // 0)))" \
       "$RESULTS_FILE") ;;
-  *) GATE_ISSUES=$ISSUES ;;
+  *) GATE_FINDINGS=$FINDINGS ;;
 esac
-if ! [[ "$GATE_ISSUES" =~ ^[0-9]+$ ]]; then
-  echo "::error::Unexpected issue count at error severity: ${GATE_ISSUES}"
+if ! [[ "$GATE_FINDINGS" =~ ^[0-9]+$ ]]; then
+  echo "::error::Unexpected finding count at error severity: ${GATE_FINDINGS}"
   exit 2
 fi
 # Name the error count in the failure when warn findings are also present.
-GATE_ISSUES_LABEL=""
-if [ "$GATE_ISSUES" != "$ISSUES" ]; then
-  GATE_ISSUES_LABEL=" at error severity (${ISSUES} in total)"
+GATE_FINDINGS_LABEL=""
+if [ "$GATE_FINDINGS" != "$FINDINGS" ]; then
+  GATE_FINDINGS_LABEL=" at error severity (${FINDINGS} in total)"
 fi
 
 {
   printf '%s\n' \
-    "issues=${ISSUES}" \
+    "findings=${FINDINGS}" \
     "results=${RESULTS_FILE}" \
     "command=${INPUT_COMMAND}" \
     "verdict=${VERDICT}" \
@@ -2134,50 +2096,50 @@ fi
 # run; this is the last thing the script does.
 #
 # The count gate lives here too. An inline `run:` block in action.yml that
-# returns early when `fail-on-issues` is not true makes the security gate
-# unreachable for anyone who sets `fail-on-issues: false` (issue #2685).
+# returns early when `fail-on-findings` is not true makes the security gate
+# unreachable for anyone who sets `fail-on-findings: false` (issue #2685).
 COUNT_FAILURES_BEFORE=${#GATE_FAILURES[@]}
-if [ "${INPUT_FAIL_ON_ISSUES:-}" = "true" ]; then
+if [ "${INPUT_FAIL_ON_FINDINGS:-}" = "true" ]; then
   if [ "$INPUT_COMMAND" = "audit" ]; then
     # Audit gates on rule severity. The verdict already encodes the gate
-    # decision: pass means no issues, warn means warn-tier only and does not
+    # decision: pass means no findings, warn means warn-tier only and does not
     # fail, fail means error-tier. Counting introduced findings instead would
     # re-introduce the bug issue #302 was filed to fix.
     if [ "$VERDICT" = "fail" ]; then
-      GATE_FAILURES+=("Fallow audit failed (gate: ${INPUT_GATE:-new-only}, ${ISSUES} finding(s) at error severity in changed files).")
+      GATE_FAILURES+=("Fallow audit failed (gate: ${INPUT_GATE:-new-only}, ${FINDINGS} finding(s) at error severity in changed files).")
     fi
-  elif [ "$GATE_ISSUES" -gt 0 ] && [ "$(read_gate_member health-findings status)" != "skipped" ]; then
+  elif [ "$GATE_FINDINGS" -gt 0 ] && [ "$(read_gate_member health-findings status)" != "skipped" ]; then
     # `--min-score` turns the CLI's findings rule off ("complexity findings
     # become informational"), and the envelope says so with
     # `health-findings: skipped`. Counting them here would fail a run the CLI
     # deliberately passed, which is the inversion issue #2682 describes.
     case "$INPUT_COMMAND" in
-      dead-code|check) GATE_FAILURES+=("Fallow found $(count_noun "$GATE_ISSUES" "unused code issue" "unused code issues")${GATE_ISSUES_LABEL}.") ;;
-      architecture)    GATE_FAILURES+=("Fallow found $(count_noun "$GATE_ISSUES" "architecture issue" "architecture issues")${GATE_ISSUES_LABEL}.") ;;
-      duplication)           GATE_FAILURES+=("Fallow found $(count_noun "$ISSUES" "clone group" "clone groups").") ;;
-      health)          GATE_FAILURES+=("Fallow found $(count_noun "$ISSUES" "health finding" "health findings").") ;;
-      security)        GATE_FAILURES+=("Fallow found $(count_noun "$ISSUES" "security candidate" "security candidates").") ;;
-      fix)             GATE_FAILURES+=("Fallow found $(count_noun "$ISSUES" "fixable issue" "fixable issues").") ;;
-      "")              GATE_FAILURES+=("Fallow found $(count_noun "$GATE_ISSUES" issue issues)${GATE_ISSUES_LABEL}.") ;;
+      dead-code|check) GATE_FAILURES+=("Fallow found $(count_noun "$GATE_FINDINGS" "unused code finding" "unused code findings")${GATE_FINDINGS_LABEL}.") ;;
+      architecture)    GATE_FAILURES+=("Fallow found $(count_noun "$GATE_FINDINGS" "architecture finding" "architecture findings")${GATE_FINDINGS_LABEL}.") ;;
+      duplication)           GATE_FAILURES+=("Fallow found $(count_noun "$FINDINGS" "clone group" "clone groups").") ;;
+      health)          GATE_FAILURES+=("Fallow found $(count_noun "$FINDINGS" "health finding" "health findings").") ;;
+      security)        GATE_FAILURES+=("Fallow found $(count_noun "$FINDINGS" "security candidate" "security candidates").") ;;
+      fix)             GATE_FAILURES+=("Fallow found $(count_noun "$FINDINGS" "fixable finding" "fixable findings").") ;;
+      "")              GATE_FAILURES+=("Fallow found $(count_noun "$GATE_FINDINGS" finding findings)${GATE_FINDINGS_LABEL}.") ;;
     esac
   fi
 fi
 
 # The advisory count line, for runs whose count produced no error. Keying on
-# `fail-on-issues` alone left two paths reporting the count neither way: a
+# `fail-on-findings` alone left two paths reporting the count neither way: a
 # health run with `min-score` set, where the count gate stands down because the
 # CLI turned its own findings rule off, and an audit run whose verdict is `warn`,
 # which the count gate deliberately does not fail on.
-if [ "$ISSUES" -gt 0 ] && [ ${#GATE_FAILURES[@]} -eq "$COUNT_FAILURES_BEFORE" ]; then
+if [ "$FINDINGS" -gt 0 ] && [ ${#GATE_FAILURES[@]} -eq "$COUNT_FAILURES_BEFORE" ]; then
   case "$INPUT_COMMAND" in
-    dead-code|check) echo "::warning::Fallow found $(count_noun "$ISSUES" "unused code issue" "unused code issues")" ;;
-    architecture)    echo "::warning::Fallow found $(count_noun "$ISSUES" "architecture issue" "architecture issues")" ;;
-    duplication)           echo "::warning::Fallow found $(count_noun "$ISSUES" "clone group" "clone groups")" ;;
-    health)          echo "::warning::Fallow found $(count_noun "$ISSUES" "complex function" "complex functions")" ;;
-    audit)           echo "::warning::Fallow audit found $(count_noun "$ISSUES" "introduced issue" "introduced issues") in changed files" ;;
-    security)        echo "::warning::Fallow found $(count_noun "$ISSUES" "security candidate" "security candidates")" ;;
-    fix)             echo "::warning::Fallow proposed $(count_noun "$ISSUES" fix fixes)" ;;
-    "")              echo "::warning::Fallow found $(count_noun "$ISSUES" issue issues)" ;;
+    dead-code|check) echo "::warning::Fallow found $(count_noun "$FINDINGS" "unused code finding" "unused code findings")" ;;
+    architecture)    echo "::warning::Fallow found $(count_noun "$FINDINGS" "architecture finding" "architecture findings")" ;;
+    duplication)           echo "::warning::Fallow found $(count_noun "$FINDINGS" "clone group" "clone groups")" ;;
+    health)          echo "::warning::Fallow found $(count_noun "$FINDINGS" "complex function" "complex functions")" ;;
+    audit)           echo "::warning::Fallow audit found $(count_noun "$FINDINGS" "introduced finding" "introduced findings") in changed files" ;;
+    security)        echo "::warning::Fallow found $(count_noun "$FINDINGS" "security candidate" "security candidates")" ;;
+    fix)             echo "::warning::Fallow proposed $(count_noun "$FINDINGS" fix fixes)" ;;
+    "")              echo "::warning::Fallow found $(count_noun "$FINDINGS" issue issues)" ;;
   esac
 fi
 

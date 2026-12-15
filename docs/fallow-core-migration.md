@@ -127,7 +127,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let output = run_dead_code(&options)?;
-    let total = output.output.summary.total_issues;
+    let total = output.output.summary.total_findings;
     println!("{total} issues");
     Ok(())
 }

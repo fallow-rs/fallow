@@ -1,7 +1,7 @@
 //! The finding count of an in-process tool result, for opt-in telemetry.
 //!
 //! The CLI notes one count per analysis workflow, for example the total
-//! issues of a dead-code run or the clone groups of a duplication run. The
+//! findings of a dead-code run or the clone groups of a duplication run. The
 //! telemetry event turns that count into `findings_present` and a coarse
 //! `result_count_bucket`. For a tool call that runs in the server process,
 //! this module reads the same count from the JSON result, so the event of
@@ -15,10 +15,10 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 
 /// `analyze`, `check_changed` and `check_architecture`: the CLI notes
-/// `total_issues`.
+/// `total_findings`.
 #[derive(Deserialize)]
 struct DeadCode {
-    total_issues: usize,
+    total_findings: usize,
 }
 
 /// `find_duplication`: the CLI notes the clone groups after `top`, which the JSON
@@ -52,7 +52,7 @@ struct Audit {
 
 #[derive(Deserialize)]
 struct AuditSummary {
-    dead_code_issues: usize,
+    dead_code_findings: usize,
     complexity_findings: usize,
     duplication_clone_groups: usize,
 }
@@ -66,14 +66,14 @@ pub(super) fn result_count(tool: &str, text: &str) -> Option<usize> {
         "analyze" | "check_changed" | "check_architecture" => {
             serde_json::from_str::<DeadCode>(text)
                 .ok()
-                .map(|out| out.total_issues)
+                .map(|out| out.total_findings)
         }
         "find_duplication" => serde_json::from_str::<Duplication>(text)
             .ok()
             .map(|out| out.clone_groups_shown),
         "check_health" => health_count(serde_json::from_str(text).ok()?),
         "audit" => serde_json::from_str::<Audit>(text).ok().map(|out| {
-            out.summary.dead_code_issues
+            out.summary.dead_code_findings
                 + out.summary.complexity_findings
                 + out.summary.duplication_clone_groups
         }),
@@ -110,8 +110,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dead_code_tools_count_the_total_issues() {
-        let text = r#"{"kind":"dead-code","total_issues":7,"summary":{"total_issues":7}}"#;
+    fn dead_code_tools_count_the_total_findings() {
+        let text = r#"{"kind":"dead-code","total_findings":7,"summary":{"total_findings":7}}"#;
         for tool in ["analyze", "check_changed", "check_architecture"] {
             assert_eq!(result_count(tool, text), Some(7), "{tool}");
         }
@@ -139,24 +139,27 @@ mod tests {
 
     #[test]
     fn audit_adds_the_three_analysis_counts() {
-        let text = r#"{"summary":{"dead_code_issues":11,"complexity_findings":1,"duplication_clone_groups":2,"max_cyclomatic":17}}"#;
+        let text = r#"{"summary":{"dead_code_findings":11,"complexity_findings":1,"duplication_clone_groups":2,"max_cyclomatic":17}}"#;
         assert_eq!(result_count("audit", text), Some(14));
     }
 
     #[test]
     fn an_unrelated_field_of_another_type_does_not_drop_the_count() {
-        let text = r#"{"total_issues":2,"summary":"text","stats":[1],"findings":3}"#;
+        let text = r#"{"total_findings":2,"summary":"text","stats":[1],"findings":3}"#;
         assert_eq!(result_count("analyze", text), Some(2));
     }
 
     #[test]
     fn no_count_for_other_tools_or_unexpected_results() {
-        assert_eq!(result_count("project_info", r#"{"total_issues":3}"#), None);
+        assert_eq!(
+            result_count("project_info", r#"{"total_findings":3}"#),
+            None
+        );
         assert_eq!(result_count("feature_flags", r#"{"total_flags":3}"#), None);
         assert_eq!(result_count("analyze", "not json"), None);
         assert_eq!(result_count("analyze", r#"{"error":true}"#), None);
         assert_eq!(
-            result_count("audit", r#"{"summary":{"dead_code_issues":1}}"#),
+            result_count("audit", r#"{"summary":{"dead_code_findings":1}}"#),
             None
         );
         assert!(!has_count("feature_flags"));

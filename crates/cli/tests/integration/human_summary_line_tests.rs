@@ -4,7 +4,7 @@
 //! the count of a health status line follow the findings that the reader
 //! sees, so a finding that a baseline hides does not count. `health --css`
 //! counts the styling findings, and an audit with inherited findings in its
-//! changed files says that it found no introduced issues.
+//! changed files says that it found no introduced findings.
 
 use std::fs;
 use std::path::Path;
@@ -277,7 +277,7 @@ fn health_css_status_line_counts_styling_findings() {
 }
 
 #[test]
-fn audit_with_only_inherited_findings_says_no_introduced_issues() {
+fn audit_with_only_inherited_findings_says_no_introduced_findings() {
     let dir = project();
     let root = dir.path();
     git(root, &["init", "-b", "main"]);
@@ -312,6 +312,10 @@ fn audit_with_only_inherited_findings_says_no_introduced_issues() {
         .lines()
         .find(|line| line.starts_with('\u{2713}') && line.contains("changed file"))
         .unwrap_or_default();
-    assert!(status.contains("No introduced issues"), "{}", output.stderr);
+    assert!(
+        status.contains("No introduced findings"),
+        "{}",
+        output.stderr
+    );
     insta::assert_snapshot!("audit_status_line_with_inherited", redact_elapsed(status));
 }

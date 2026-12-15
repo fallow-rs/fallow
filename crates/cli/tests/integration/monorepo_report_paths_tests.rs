@@ -649,7 +649,7 @@ fn unambiguous_diff_base_stays_quiet() {
     );
 }
 
-/// The review / sticky-summary filter matches issues against the diff. Its keys
+/// The review / sticky-summary filter matches findings against the diff. Its keys
 /// must come from the analysis-root-relative path and the diff's own base, never
 /// from the rendered path, or `--report-path-prefix` would silently decide which
 /// inline comments survive.

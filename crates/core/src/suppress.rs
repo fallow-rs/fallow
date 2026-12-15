@@ -5,8 +5,8 @@ use fallow_config::{ResolvedConfig, RulesConfig, Severity};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub use fallow_types::suppress::{
-    PolicyRuleSuppression, Rule, Suppression, UnknownSuppressionKind, is_file_suppressed,
-    is_suppressed, issue_kind_to_kebab,
+    PolicyRuleSuppression, Rule, Suppression, UnknownSuppressionKind, finding_kind_to_kebab,
+    is_file_suppressed, is_suppressed,
 };
 use fallow_types::suppress::{RangeMarkerProblem, RangeMarkerProblemKind, SuppressionScope};
 
@@ -183,19 +183,19 @@ impl<'a> SuppressionContext<'a> {
         };
         let mut other_kind_markers: Vec<usize> = Vec::new();
         for (i, s) in supps.iter().enumerate() {
-            if s.matches_issue_kind(line, kind) {
+            if s.matches_finding_kind(line, kind) {
                 used[i].store(true, Ordering::Relaxed);
                 // Blanket markers (without an explicit issue kind) may also
                 // suppress health, duplication, or other non-core findings that
                 // check `&module.suppressions` outside this context, so only
                 // kind-scoped markers enter type-aware stale refinement.
-                if self.collect_refinable && s.issue_kind_target().is_some() {
+                if self.collect_refinable && s.finding_kind_target().is_some() {
                     self.record_refinable_candidate(file_id, i, make_candidate());
                 }
                 return true;
             }
             if s.scope == SuppressionScope::Line
-                && s.issue_kind_target().is_some()
+                && s.finding_kind_target().is_some()
                 && s.applies_to_line(line)
             {
                 other_kind_markers.push(i);
@@ -203,9 +203,9 @@ impl<'a> SuppressionContext<'a> {
         }
         if let Some(compat) = compat_kind {
             for (i, s) in supps.iter().enumerate() {
-                if s.matches_issue_kind(line, compat) {
+                if s.matches_finding_kind(line, compat) {
                     used[i].store(true, Ordering::Relaxed);
-                    if self.collect_refinable && s.issue_kind_target().is_some() {
+                    if self.collect_refinable && s.finding_kind_target().is_some() {
                         self.record_refinable_candidate(file_id, i, make_candidate());
                     }
                     return true;
@@ -244,14 +244,14 @@ impl<'a> SuppressionContext<'a> {
         let non_refinable = &self.non_refinable_used[&file_id];
         let mut other_kind_markers: Vec<usize> = Vec::new();
         for (i, s) in supps.iter().enumerate() {
-            if s.matches_issue_kind(line, kind) {
+            if s.matches_finding_kind(line, kind) {
                 used[i].store(true, Ordering::Relaxed);
                 non_refinable[i].store(true, Ordering::Relaxed);
                 return true;
             }
             if record
                 && s.scope == SuppressionScope::Line
-                && s.issue_kind_target().is_some()
+                && s.finding_kind_target().is_some()
                 && s.applies_to_line(line)
             {
                 other_kind_markers.push(i);
@@ -291,7 +291,7 @@ impl<'a> SuppressionContext<'a> {
         };
         let non_refinable = &self.non_refinable_used[&file_id];
         for (i, s) in supps.iter().enumerate() {
-            if s.scope == SuppressionScope::File && s.matches_issue_kind(0, kind) {
+            if s.scope == SuppressionScope::File && s.matches_finding_kind(0, kind) {
                 used[i].store(true, Ordering::Relaxed);
                 non_refinable[i].store(true, Ordering::Relaxed);
                 return true;
@@ -308,7 +308,7 @@ impl<'a> SuppressionContext<'a> {
         self.by_file.get(&file_id).is_some_and(|supps| {
             supps
                 .iter()
-                .any(|s| s.scope == SuppressionScope::File && s.matches_issue_kind(0, kind))
+                .any(|s| s.scope == SuppressionScope::File && s.matches_finding_kind(0, kind))
         })
     }
 
@@ -449,7 +449,7 @@ impl<'a> SuppressionContext<'a> {
             .filter(|(_, supps)| {
                 supps
                     .iter()
-                    .any(|s| s.issue_kind_target() == Some(Rule::StaleSuppression))
+                    .any(|s| s.finding_kind_target() == Some(Rule::StaleSuppression))
             })
             .map(|(&file_id, _)| (graph.modules()[file_id.0 as usize].path.as_path(), file_id))
             .collect();
@@ -527,7 +527,7 @@ impl<'a> SuppressionContext<'a> {
             // Blanket markers may protect findings from other surfaces (health
             // complexity, duplication, feature flags) that do not record usage
             // on dead-code's `SuppressionContext`.
-            if s.issue_kind_target().is_none() {
+            if s.finding_kind_target().is_none() {
                 continue;
             }
             let path = &graph.modules()[file_id.0 as usize].path;
@@ -540,7 +540,7 @@ impl<'a> SuppressionContext<'a> {
             // Drop candidates whose actual rule kind is disabled for this file
             // (for example, per-file overrides or compatibility aliases).
             candidates.retain(|candidate| {
-                file_rules.severity_for_kind(candidate_issue_kind(candidate)) != Severity::Off
+                file_rules.severity_for_kind(candidate_finding_kind(candidate)) != Severity::Off
             });
             if candidates.is_empty() || is_needed(file_id, s, &candidates) {
                 continue;
@@ -591,7 +591,7 @@ impl<'a> SuppressionContext<'a> {
                     line: s.comment_line,
                     col: 0,
                     origin: SuppressionOrigin::Comment {
-                        issue_kind: s.target_token(),
+                        finding_kind: s.target_token(),
                         reason: None,
                         is_file_level: s.scope == SuppressionScope::File,
                         is_range: s.range_end_line().is_some(),
@@ -620,7 +620,7 @@ impl<'a> SuppressionContext<'a> {
                     line: u.comment_line,
                     col: 0,
                     origin: SuppressionOrigin::Comment {
-                        issue_kind: Some(u.token.clone()),
+                        finding_kind: Some(u.token.clone()),
                         reason: None,
                         is_file_level: u.is_file_level,
                         is_range: false,
@@ -707,7 +707,7 @@ fn add_next_line_hint(
     if !kinds.is_empty() {
         let mut tokens: Vec<String> = kinds
             .iter()
-            .map(|&kind| issue_kind_to_kebab(kind).to_string())
+            .map(|&kind| finding_kind_to_kebab(kind).to_string())
             .collect();
         tokens.sort_unstable();
         entry.next_line_kinds = tokens;
@@ -739,13 +739,13 @@ fn range_problem_kind_token(problem: &RangeMarkerProblem) -> Option<String> {
         | RangeMarkerProblemKind::UnmatchedEnd
         | RangeMarkerProblemKind::NestedStart
         | RangeMarkerProblemKind::NotOwnLine => {
-            Some(issue_kind_to_kebab(Rule::CodeDuplication).to_string())
+            Some(finding_kind_to_kebab(Rule::CodeDuplication).to_string())
         }
     }
 }
 
 /// Map a suppressed semantic candidate to the rule kind that produced it.
-const fn candidate_issue_kind(candidate: &SuppressedSemanticCandidate) -> Rule {
+const fn candidate_finding_kind(candidate: &SuppressedSemanticCandidate) -> Rule {
     match candidate {
         SuppressedSemanticCandidate::ClassMember(_) => Rule::UnusedClassMember,
         SuppressedSemanticCandidate::UnusedExport(_) => Rule::UnusedExport,
@@ -765,13 +765,13 @@ fn stale_entry_for_suppression(
     s: &Suppression,
     warned: &mut FxHashSet<(String, String)>,
 ) -> Option<StaleSuppression> {
-    if let Some(kind) = s.issue_kind_target()
+    if let Some(kind) = s.finding_kind_target()
         && kind.is_non_core_stale_kind()
     {
         return None;
     }
 
-    if let Some(kind) = s.issue_kind_target()
+    if let Some(kind) = s.finding_kind_target()
         && file_rules.severity_for_kind(kind) == Severity::Off
     {
         return None;
@@ -781,7 +781,7 @@ fn stale_entry_for_suppression(
     // marker. The marker stays valid for the default-scope run.
     if config.production()
         && matches!(
-            s.issue_kind_target(),
+            s.finding_kind_target(),
             Some(Rule::TestOnlyExport | Rule::LowSignalTest)
         )
     {
@@ -813,7 +813,7 @@ fn stale_entry_for_suppression(
         line: s.comment_line,
         col: 0,
         origin: SuppressionOrigin::Comment {
-            issue_kind: s.target_token(),
+            finding_kind: s.target_token(),
             reason: s.reason.clone(),
             is_file_level: s.scope == SuppressionScope::File,
             is_range: s.range_end_line().is_some(),
@@ -841,7 +841,7 @@ fn unknown_kind_stale_entry(
         line: u.comment_line,
         col: 0,
         origin: SuppressionOrigin::Comment {
-            issue_kind: Some(u.token.clone()),
+            finding_kind: Some(u.token.clone()),
             reason: if missing_reason {
                 None
             } else {
@@ -919,14 +919,14 @@ mod tests {
             ),
             (
                 "file-wide kind, same kind",
-                vec![Suppression::issue(0, 1, export)],
+                vec![Suppression::finding(0, 1, export)],
                 5,
                 export,
                 true,
             ),
             (
                 "file-wide kind, other kind",
-                vec![Suppression::issue(0, 1, export)],
+                vec![Suppression::finding(0, 1, export)],
                 5,
                 Rule::UnusedType,
                 false,
@@ -947,14 +947,14 @@ mod tests {
             ),
             (
                 "kind next-line, other kind",
-                vec![Suppression::issue(5, 4, export)],
+                vec![Suppression::finding(5, 4, export)],
                 5,
                 Rule::UnusedType,
                 false,
             ),
             (
                 "kind next-line, other line",
-                vec![Suppression::issue(5, 4, export)],
+                vec![Suppression::finding(5, 4, export)],
                 6,
                 export,
                 false,
@@ -962,8 +962,8 @@ mod tests {
             (
                 "two kinds on one line, second kind",
                 vec![
-                    Suppression::issue(5, 4, export),
-                    Suppression::issue(5, 4, Rule::UnusedType),
+                    Suppression::finding(5, 4, export),
+                    Suppression::finding(5, 4, Rule::UnusedType),
                 ],
                 5,
                 Rule::UnusedType,
@@ -972,8 +972,8 @@ mod tests {
             (
                 "two kinds on one line, third kind",
                 vec![
-                    Suppression::issue(5, 4, export),
-                    Suppression::issue(5, 4, Rule::UnusedType),
+                    Suppression::finding(5, 4, export),
+                    Suppression::finding(5, 4, Rule::UnusedType),
                 ],
                 5,
                 Rule::UnusedFile,
@@ -1006,7 +1006,7 @@ mod tests {
             ),
             (
                 "file-wide kind, other kind",
-                vec![Suppression::issue(0, 1, Rule::UnusedFile)],
+                vec![Suppression::finding(0, 1, Rule::UnusedFile)],
                 Rule::UnusedExport,
                 false,
             ),
@@ -1031,7 +1031,7 @@ mod tests {
     /// An unclassified kind makes `find_stale` report every suppression of
     /// that kind as stale.
     #[test]
-    fn all_issue_kinds_classified_for_stale_detection() {
+    fn all_finding_kinds_classified_for_stale_detection() {
         let core_kinds = [
             Rule::UnusedFile,
             Rule::UnusedExport,
@@ -1117,13 +1117,13 @@ mod tests {
         );
         let supps = [
             // 0: single refinable class-member marker (kept)
-            Suppression::issue(4, 3, Rule::UnusedClassMember),
+            Suppression::finding(4, 3, Rule::UnusedClassMember),
             // 1: blanket marker consumed by both refinable and non-refinable (excluded)
             Suppression::all(8, 7),
             // 2: marker hidden by stale-suppression comment on line 11 (excluded)
-            Suppression::issue(13, 12, Rule::UnusedClassMember),
+            Suppression::finding(13, 12, Rule::UnusedClassMember),
             // 3: hider for marker 2
-            Suppression::issue(12, 11, Rule::StaleSuppression),
+            Suppression::finding(12, 11, Rule::StaleSuppression),
         ];
         let mut by_file = FxHashMap::default();
         by_file.insert(FileId(0), supps.as_slice());
@@ -1199,9 +1199,9 @@ mod tests {
             // 0: blanket marker consumed only by a refinable class member (must stay excluded)
             Suppression::all(4, 3),
             // 1: compat-alias unused-export marker covering an UnusedType disabled by per-file override
-            Suppression::issue(9, 8, Rule::UnusedExport),
+            Suppression::finding(9, 8, Rule::UnusedExport),
             // 2: explicit unused-class-member marker on an active rule (kept)
-            Suppression::issue(14, 13, Rule::UnusedClassMember),
+            Suppression::finding(14, 13, Rule::UnusedClassMember),
         ];
         let mut by_file = FxHashMap::default();
         by_file.insert(FileId(0), supps.as_slice());

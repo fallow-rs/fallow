@@ -929,7 +929,7 @@ fn confirmed_used_failed_owner_results(root: &Path) -> AnalysisResults {
                 line: 1,
                 col: 0,
                 origin: SuppressionOrigin::Comment {
-                    issue_kind: Some("unused-export".to_string()),
+                    finding_kind: Some("unused-export".to_string()),
                     reason: Some("test".to_string()),
                     is_file_level: false,
                     is_range: false,

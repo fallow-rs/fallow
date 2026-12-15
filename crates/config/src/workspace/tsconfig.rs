@@ -7,7 +7,7 @@ mod merged;
 
 use merged::ExtendsWalk;
 pub use merged::{
-    MergedTsconfig, SourceLoader, TsconfigExtendsIssue, TsconfigFileSet, TsconfigPaths,
+    MergedTsconfig, SourceLoader, TsconfigExtendsFinding, TsconfigFileSet, TsconfigPaths,
     TsconfigPattern, TsconfigValue,
 };
 #[cfg(any(test, feature = "testing"))]

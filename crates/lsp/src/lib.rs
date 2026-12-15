@@ -208,8 +208,7 @@ use protocol::analysis_complete_params_for_test;
 #[cfg(test)]
 use protocol::config_load_error_detail;
 use protocol::{
-    AnalysisComplete, AnalysisCompleteInput, IssueTypeInfo, analysis_complete_params,
-    diagnostic_issue_types,
+    AnalysisComplete, AnalysisCompleteInput, RuleInfo, analysis_complete_params, diagnostic_rules,
 };
 use publish::{DiagnosticCache, PlannedPublish, PublishContext, plan_clears, plan_new_diagnostics};
 use schedule::{RunOutcome, RunScheduler};
@@ -265,18 +264,18 @@ fn disabled_diagnostic_codes(options: &LspInitializationOptions) -> FxHashSet<St
         .map(String::as_str)
         .collect();
 
-    fallow_types::issue_meta::diagnostic_issue_metas()
-        .filter(|issue_type| {
-            muted_categories.contains(issue_type.code)
-                || issue_type.config_key.is_some_and(|config_key| {
+    fallow_types::finding_meta::diagnostic_finding_metas()
+        .filter(|rule| {
+            muted_categories.contains(rule.code)
+                || rule.config_key.is_some_and(|config_key| {
                     options
-                        .issue_types
+                        .rules
                         .as_ref()
-                        .and_then(|issue_types| issue_types.get(config_key))
+                        .and_then(|rules| rules.get(config_key))
                         == Some(&false)
                 })
         })
-        .map(|issue_type| issue_type.code.to_string())
+        .map(|rule| rule.code.to_string())
         .collect()
 }
 
@@ -354,7 +353,7 @@ struct FallowLspServer {
     /// documents and project state are ready. The first open or save runs the
     /// initial analysis instead.
     startup_analysis_started: Arc<AtomicBool>,
-    /// Diagnostic codes suppressed by `initializationOptions.issueTypes` or
+    /// Diagnostic codes suppressed by `initializationOptions.rules` or
     /// `initializationOptions.mutedCategories`.
     disabled_diagnostic_codes: Arc<RwLock<FxHashSet<String>>>,
     /// Optional git ref from `initializationOptions.changedSince`. When set,
@@ -440,6 +439,15 @@ struct FallowLspServer {
 
 impl LanguageServer for FallowLspServer {
     async fn initialize(&self, params: InitializeParams) -> Result<InitializeResult> {
+        if params
+            .initialization_options
+            .as_ref()
+            .is_some_and(|options| options.get("issueTypes").is_some())
+        {
+            return Err(tower_lsp_server::jsonrpc::Error::invalid_params(
+                "Use initializationOptions.rules instead of initializationOptions.issueTypes",
+            ));
+        }
         let root = params
             .workspace_folders
             .as_deref()
@@ -881,8 +889,8 @@ impl FallowLspServer {
         clippy::unused_async,
         reason = "tower-lsp-server custom_method handlers are async methods"
     )]
-    async fn issue_types(&self) -> Result<Vec<IssueTypeInfo>> {
-        Ok(diagnostic_issue_types())
+    async fn rules(&self) -> Result<Vec<RuleInfo>> {
+        Ok(diagnostic_rules())
     }
 
     /// Re-drive `workspace/diagnostic/refresh` on demand.
@@ -1853,7 +1861,12 @@ async fn serve_stdio() {
     let stdout = tokio::io::stdout();
 
     let (service, socket) = LspService::build(FallowLspServer::new)
-        .custom_method("fallow/issueTypes", FallowLspServer::issue_types)
+        .custom_method("fallow/rules", FallowLspServer::rules)
+        .custom_method("fallow/issueTypes", |_: &FallowLspServer| async {
+            Err::<(), _>(tower_lsp_server::jsonrpc::Error::invalid_params(
+                "Use fallow/rules instead of fallow/issueTypes",
+            ))
+        })
         .custom_method(
             "fallow/refreshDiagnostics",
             FallowLspServer::refresh_diagnostics,

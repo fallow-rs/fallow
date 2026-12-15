@@ -85,7 +85,7 @@ pub(super) fn recognizes_config(value: &serde_json::Value) -> bool {
     {
         return true;
     }
-    // Knip also accepts ignoreFiles, but its issue types have neither
+    // Knip also accepts ignoreFiles, but its rules have neither
     // hyphens (Stylelint rules) nor slashes (Stylelint plugin rules).
     let has_ignore_files = value.get("ignoreFiles").is_some();
     rules.as_object().is_some_and(|rules| {
