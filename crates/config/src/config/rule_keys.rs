@@ -59,7 +59,7 @@ pub(super) fn canonicalize_remote_value(
 ///
 /// Returns a message for two names of one rule with different severities, or
 /// for a boundary code without the other two boundary keys.
-pub(super) fn canonicalize_rule_keys(value: &mut Value) -> Result<(), String> {
+fn canonicalize_rule_keys(value: &mut Value) -> Result<(), String> {
     if let Some(rules) = value.get_mut("rules") {
         canonicalize_rules_object(rules, "rules")?;
     }
