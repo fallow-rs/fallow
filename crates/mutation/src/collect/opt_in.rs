@@ -13,7 +13,7 @@ use oxc_ast_visit::{Visit, walk};
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::scope::ScopeFlags;
 
-use super::{Candidate, Collector, has_optional_link, is_skipped_call, pair};
+use super::{Candidate, Collector, Edit, has_optional_link, is_skipped_call, pair};
 use crate::{MutantChange, Operator};
 
 /// The StrykerJS method pairs. A method with `None` is removed with its
@@ -251,7 +251,7 @@ impl Collector<'_> {
             it.span,
             Operator::NullishFallback,
             (token_start, it.right.span().end),
-            String::new(),
+            Edit::keep((it.span.start, token_start)),
             MutantChange::new(MutantChange::FALLBACK, ""),
         );
     }
@@ -267,7 +267,7 @@ impl Collector<'_> {
             it.span,
             Operator::ArrayLiteral,
             pair(it.span),
-            replacement.to_owned(),
+            replacement,
             change,
         );
     }
@@ -279,7 +279,7 @@ impl Collector<'_> {
                 it.span,
                 Operator::ObjectLiteral,
                 pair(it.span),
-                "{}".to_owned(),
+                "{}",
                 MutantChange::new(MutantChange::OBJECT, "{}"),
             );
         }
@@ -311,7 +311,7 @@ impl Collector<'_> {
                 it.span,
                 Operator::MethodExpression,
                 pair(member.property.span),
-                other.to_owned(),
+                other,
                 MutantChange::new(name, other),
             );
             return;
@@ -324,7 +324,7 @@ impl Collector<'_> {
             it.span,
             Operator::MethodExpression,
             (start, it.span.end),
-            String::new(),
+            Edit::keep((it.span.start, start)),
             MutantChange::new(MutantChange::CALL, ""),
         );
     }
@@ -344,7 +344,7 @@ impl Collector<'_> {
             it.span,
             Operator::CallExpression,
             span,
-            "(void 0)".to_owned(),
+            "(void 0)",
             MutantChange::new(MutantChange::CALL, "void 0"),
         );
     }
@@ -395,19 +395,13 @@ impl Collector<'_> {
         &mut self,
         region: (u32, u32),
         operator: Operator,
-        replacement: &str,
+        replacement: &'static str,
         change: MutantChange,
     ) {
         self.add_site(
             Span::new(region.0, region.1),
             true,
-            Candidate {
-                operator,
-                region,
-                replacement: replacement.to_owned(),
-                change,
-                in_logger_call: false,
-            },
+            Candidate::new(self.source, operator, region, replacement, change),
         );
     }
 }

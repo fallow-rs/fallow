@@ -517,11 +517,11 @@ fn instrument_text(
 
     let mut mutants = Vec::new();
     let mut emit_sites = Vec::new();
-    for site in collected.sites {
+    for mut site in collected.sites {
         if protected.excludes(site.span) {
             continue;
         }
-        let kept = select_candidates(source, &site, &collected.statement_starts, options);
+        let kept = select_candidates(source, &mut site, &collected.statement_starts, options);
         if kept.is_empty() {
             continue;
         }
@@ -708,18 +708,18 @@ fn add_reverts(
     let mut skipped = found.skipped;
     let mut facts = RevertFacts::default();
     for revert in found.candidates {
-        if !fits(input, revert.region, &revert.replacement) {
+        let candidate = collect::Candidate::new(
+            input.source,
+            Operator::RevertedChange,
+            revert.region,
+            revert.edit,
+            MutantChange::new(MutantChange::FUNCTION_BODY, MutantChange::BASE_BODY),
+        );
+        if !fits(input, revert.region, &candidate.replacement) {
             skipped.push((revert.function, RevertSkipReason::BaseDoesNotFit));
             continue;
         }
         facts.base_spans.insert(revert.region, revert.base_span);
-        let candidate = collect::Candidate {
-            operator: Operator::RevertedChange,
-            region: revert.region,
-            replacement: revert.replacement,
-            change: MutantChange::new(MutantChange::FUNCTION_BODY, MutantChange::BASE_BODY),
-            in_logger_call: false,
-        };
         collected.add_external(revert.region, revert.statement, revert.function, candidate);
     }
     skipped.sort_by_key(|(function, _)| function.span);
@@ -1097,14 +1097,14 @@ fn slice(source: &str, span: (u32, u32)) -> &str {
 /// the original text or the same text as an earlier candidate of the site.
 fn select_candidates(
     source: &str,
-    site: &collect::Site,
+    site: &mut collect::Site,
     statement_starts: &std::collections::BTreeSet<u32>,
     options: &MutationOptions,
 ) -> Vec<collect::Candidate> {
     let original = slice(source, site.span);
     let mut texts = std::collections::BTreeSet::new();
     let mut kept = Vec::new();
-    for candidate in &site.candidates {
+    for candidate in site.candidates.drain(..) {
         if !options.operators.contains(&candidate.operator) {
             continue;
         }
@@ -1120,7 +1120,12 @@ fn select_candidates(
         if !in_range {
             continue;
         }
-        let replacement = guard_statement_start(source, statement_starts, candidate);
+        let replacement = guard_statement_start(
+            source,
+            statement_starts,
+            candidate.region,
+            candidate.replacement,
+        );
         let mutated = format!(
             "{}{}{}",
             slice(source, (site.span.0, start)),
@@ -1136,11 +1141,9 @@ fn select_candidates(
             continue;
         }
         kept.push(collect::Candidate {
-            operator: candidate.operator,
-            region: candidate.region,
+            edit: candidate.edit,
             replacement,
-            change: candidate.change,
-            in_logger_call: candidate.in_logger_call,
+            ..candidate
         });
     }
     kept
@@ -1172,14 +1175,14 @@ fn starts_with_asi_hazard(text: &str) -> bool {
 fn guard_statement_start(
     source: &str,
     statement_starts: &std::collections::BTreeSet<u32>,
-    candidate: &collect::Candidate,
+    (start, end): (u32, u32),
+    replacement: String,
 ) -> String {
-    let (start, end) = candidate.region;
     let guarded = statement_starts.contains(&start)
-        && starts_with_asi_hazard(&candidate.replacement)
+        && starts_with_asi_hazard(&replacement)
         && !starts_with_asi_hazard(slice(source, (start, end)));
     if !guarded {
-        return candidate.replacement.clone();
+        return replacement;
     }
     // `do!f()` has no space after the keyword; `dovoid` would be a name.
     let joins = source
@@ -1187,7 +1190,7 @@ fn guard_statement_start(
         .get((start as usize).wrapping_sub(1))
         .is_some_and(|&byte| is_identifier_byte(byte));
     let prefix = if joins { " void 0, " } else { "void 0, " };
-    format!("{prefix}{}", candidate.replacement)
+    format!("{prefix}{replacement}")
 }
 
 fn unique_id(
