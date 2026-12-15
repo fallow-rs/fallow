@@ -145,19 +145,7 @@ pub fn save_flags_regression_baseline(
     write_regression_baseline(path, root, &baseline, output)
 }
 
-/// Unknown counts are forward compatible. A removed section would lose its counts.
-fn removed_regression_key(content: &str) -> Option<&'static str> {
-    let file: serde_json::Value = serde_json::from_str(content).ok()?;
-    if file["schema_version"] != REGRESSION_SCHEMA_VERSION {
-        return None;
-    }
-    if file["dead_code"].get("total_issues").is_some() {
-        return Some("The regression baseline uses `total_issues`. Use `total_findings`.");
-    }
-    file.get("dupes")
-        .is_some()
-        .then_some("The regression baseline uses `dupes`. Use `duplication`.")
-}
+use fallow_engine::programmatic::gates::baseline::removed_regression_key;
 
 /// Parse a baseline with the version rule of the loader.
 fn parse_existing_baseline(content: &str) -> Result<RegressionBaseline, String> {
@@ -337,57 +325,35 @@ pub(super) fn load_regression_baseline_for(
     output: OutputFormat,
     command: BaselineCommand<'_>,
 ) -> Result<RegressionBaseline, ExitCode> {
-    let content = match command.root_flag() {
-        Some(root) => fallow_engine::saved_file::read_saved_file(root, path),
-        None => fallow_engine::saved_file::read_saved_file_in_cwd(path),
-    };
-    let content = content.map_err(|e| {
-        if e.is_not_found() {
-            emit_input_error(
-                &format!(
-                    "no regression baseline found at '{}'.\n{}",
-                    path.display(),
-                    command.save_hint("Create it on your main branch with", Some(path))
-                ),
-                output,
-            )
-        } else {
-            emit_input_error(
-                &format!(
-                    "failed to read regression baseline '{}': {e}",
-                    path.display()
-                ),
-                output,
-            )
-        }
-    })?;
-    if let Some(hint) = removed_regression_key(&content) {
-        return Err(emit_input_error(hint, output));
-    }
-    let baseline: RegressionBaseline = serde_json::from_str(&content).map_err(|e| {
-        let message = if e.to_string().contains("missing field `schema_version`") {
-            format_missing_schema_version_error(path, command)
-        } else {
-            format!(
-                "failed to parse regression baseline '{}': {}.\n{}",
+    use fallow_engine::programmatic::gates::baseline::{self, LoadError};
+    baseline::load(command.root_flag(), path).map_err(|error| {
+        let message = match error {
+            LoadError::Read(error) if error.is_not_found() => format!(
+                "no regression baseline found at '{}'.\n{}",
                 path.display(),
-                fallow_engine::saved_file::json_error_position(&e),
+                command.save_hint("Create it on your main branch with", Some(path))
+            ),
+            LoadError::Read(error) => format!(
+                "failed to read regression baseline '{}': {error}",
+                path.display()
+            ),
+            LoadError::RemovedKey(hint) => hint.to_owned(),
+            LoadError::MissingVersion => format_missing_schema_version_error(path, command),
+            LoadError::Parse(position) => format!(
+                "failed to parse regression baseline '{}': {position}.\n{}",
+                path.display(),
                 command.regenerate(path)
-            )
+            ),
+            LoadError::Version(version, writer) => format_schema_mismatch_error(
+                path,
+                REGRESSION_SCHEMA_VERSION,
+                version,
+                &writer,
+                command,
+            ),
         };
         emit_input_error(&message, output)
-    })?;
-    if !is_supported_schema_version(baseline.schema_version) {
-        let message = format_schema_mismatch_error(
-            path,
-            REGRESSION_SCHEMA_VERSION,
-            baseline.schema_version,
-            &baseline.fallow_version,
-            command,
-        );
-        return Err(emit_input_error(&message, output));
-    }
-    Ok(baseline)
+    })
 }
 
 /// Compare counts only when the stored and live semantic identities match.
@@ -421,8 +387,7 @@ pub fn compare_check_regression_with_identity(
 
     if opts.scoped {
         crate::requests::incomplete_comparison();
-        let reason = "--changed-since or --workspace is active; regression check skipped \
-                      (counts not comparable to full-project baseline)";
+        let reason = fallow_engine::programmatic::gates::SCOPED_REGRESSION;
         if !opts.quiet {
             eprintln!("Error: {reason}");
         }
@@ -438,7 +403,7 @@ pub fn compare_check_regression_with_identity(
         },
         args: opts.args,
     };
-    let mut baseline_counts = if let Some(baseline_path) = opts.regression_baseline_file {
+    let baseline_counts = if let Some(baseline_path) = opts.regression_baseline_file {
         let baseline = load_regression_baseline_for(baseline_path, opts.output, command)?;
         ensure_regression_identity(
             &baseline.analysis_identity,
@@ -484,42 +449,15 @@ pub fn compare_check_regression_with_identity(
         ));
     };
 
-    if results.misplaced_dependencies_hidden.is_some()
-        && (baseline_counts.type_only_dependencies > 0
-            || baseline_counts.test_only_dependencies > 0
-            || baseline_counts.dev_dependencies_in_production > 0)
-    {
-        return Err(emit_input_error(
-            "The regression baseline includes misplaced dependencies. Use --only-rules unused-deps,misplaced-deps for the v3 selection or save a new baseline with --only-rules unused-deps.",
-            opts.output,
-        ));
-    }
-    if exclude_architecture {
-        baseline_counts.exclude_architecture();
-    }
-    let current_total = results.total_findings();
-    let baseline_total = baseline_counts.total_findings;
-
-    if opts.tolerance.exceeded(baseline_total, current_total) {
-        let mut current_counts = CheckCounts::from_results(results);
-        if opts.regression_baseline_file.is_none() {
-            // Config baselines store only a subset of the per-kind counts.
-            current_counts =
-                CheckCounts::from_config_baseline(&current_counts.to_config_baseline());
-        }
-        let type_deltas = baseline_counts.deltas(&current_counts);
-        Ok(Some(RegressionOutcome::Exceeded {
-            baseline_total,
-            current_total,
-            tolerance: opts.tolerance,
-            type_deltas,
-        }))
-    } else {
-        Ok(Some(RegressionOutcome::Pass {
-            baseline_total,
-            current_total,
-        }))
-    }
+    fallow_engine::programmatic::gates::compare_counts(
+        results,
+        baseline_counts,
+        opts.tolerance,
+        opts.regression_baseline_file.is_none(),
+        exclude_architecture,
+    )
+    .map(Some)
+    .map_err(|message| emit_input_error(message, opts.output))
 }
 
 fn ensure_regression_identity(

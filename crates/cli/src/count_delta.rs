@@ -1,21 +1,6 @@
-//! Signed difference between two finding counts.
-
-/// Returns `current - previous` as an `i64`, saturated at the `i64` bounds.
-///
-/// Counts are `usize`, so a plain `as i64` cast can wrap on a 64-bit target.
-pub fn signed_delta(current: usize, previous: usize) -> i64 {
-    if current >= previous {
-        i64::try_from(current - previous).unwrap_or(i64::MAX)
-    } else {
-        i64::try_from(previous - current).map_or(i64::MIN, |gap| -gap)
-    }
-}
-
-/// Converts a count to `i64`, saturated at `i64::MAX`.
-pub fn count_to_i64(count: usize) -> i64 {
-    i64::try_from(count).unwrap_or(i64::MAX)
-}
-
+#[cfg(test)]
+use fallow_engine::programmatic::gates::count_to_i64;
+pub use fallow_engine::programmatic::gates::signed_delta;
 #[cfg(test)]
 mod tests {
     use super::*;

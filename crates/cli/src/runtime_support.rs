@@ -167,50 +167,13 @@ pub fn build_ownership_resolver_for_mode(
     workspace_patterns: &[String],
     output: OutputFormat,
 ) -> Result<Option<crate::report::OwnershipResolver>, ExitCode> {
-    let Some(mode) = group_by else {
-        return Ok(None);
-    };
-    match mode {
-        GroupByMode::Owner => match crate::codeowners::CodeOwners::load(root, codeowners_path) {
-            Ok(co) => Ok(Some(crate::report::OwnershipResolver::Owner(co))),
-            Err(e) => Err(crate::error::emit_input_error(&e, output)),
-        },
-        GroupByMode::Section => match crate::codeowners::CodeOwners::load(root, codeowners_path) {
-            Ok(co) => {
-                if co.has_sections() {
-                    Ok(Some(crate::report::OwnershipResolver::Section(co)))
-                } else {
-                    Err(crate::error::emit_input_error(
-                        "--group-by section requires a GitLab-style CODEOWNERS file \
-                         with `[Section]` headers. This CODEOWNERS has no sections; \
-                         use --group-by owner instead.",
-                        output,
-                    ))
-                }
-            }
-            Err(e) => Err(crate::error::emit_input_error(&e, output)),
-        },
-        GroupByMode::Directory => Ok(Some(crate::report::OwnershipResolver::Directory)),
-        GroupByMode::Package => {
-            let workspaces = fallow_engine::discover::discover_workspace_packages_with_patterns(
-                root,
-                workspace_patterns,
-            );
-            if workspaces.is_empty() {
-                Err(crate::error::emit_input_error(
-                    "--group-by package requires a monorepo with workspace packages \
-                     (package.json workspaces, pnpm-workspace.yaml, tsconfig references, \
-                     or \"workspaces.patterns\" in the fallow config). \
-                     For single-package projects try --group-by directory instead.",
-                    output,
-                ))
-            } else {
-                Ok(Some(crate::report::OwnershipResolver::Package(
-                    crate::report::grouping::PackageResolver::new(root, &workspaces),
-                )))
-            }
-        }
-    }
+    fallow_engine::programmatic::gates::grouping::resolve_grouping(
+        group_by,
+        root,
+        codeowners_path,
+        workspace_patterns,
+    )
+    .map_err(|message| crate::error::emit_input_error(&message, output))
 }
 
 /// Emit a terse `"loaded config: <path>"` line on stderr so users can verify

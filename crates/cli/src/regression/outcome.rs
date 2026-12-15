@@ -1,33 +1,5 @@
 use super::Tolerance;
-
-/// Result of a regression check.
-#[derive(Debug)]
-pub enum RegressionOutcome {
-    /// No regression — current findings are within tolerance.
-    Pass {
-        baseline_total: usize,
-        current_total: usize,
-    },
-    /// Regression exceeded tolerance.
-    Exceeded {
-        baseline_total: usize,
-        current_total: usize,
-        tolerance: Tolerance,
-        /// Per-type deltas for human output.
-        type_deltas: Vec<(&'static str, i64)>,
-    },
-    /// Regression check was skipped (e.g., --changed-since active).
-    Skipped { reason: &'static str },
-}
-
-impl RegressionOutcome {
-    /// Whether this outcome should cause a non-zero exit code.
-    #[must_use]
-    pub const fn is_failure(&self) -> bool {
-        matches!(self, Self::Exceeded { .. })
-    }
-}
-
+pub use fallow_engine::programmatic::gates::RegressionOutcome;
 /// Print regression outcome to stderr (human-readable summary).
 pub fn print_regression_outcome(outcome: &RegressionOutcome) {
     match outcome {

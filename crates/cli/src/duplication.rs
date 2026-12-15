@@ -185,8 +185,10 @@ fn build_duplication_config(
 
 /// Check whether duplication percentage exceeds the configured threshold.
 ///
-pub fn exceeds_threshold(threshold: f64, duplication_percentage: f64) -> bool {
-    duplication_percentage > threshold
+#[cfg(test)]
+fn exceeds_threshold(threshold: f64, duplication_percentage: f64) -> bool {
+    fallow_output::duplication_threshold_outcome(Some(threshold), duplication_percentage, true)
+        .is_some_and(|outcome| outcome.fails_run())
 }
 
 /// Result of executing duplication analysis without printing.
@@ -712,12 +714,13 @@ fn print_duplication_result_with_grouping(input: DuplicationResultGroupingInput<
         return report_code;
     }
 
-    // Standalone and combined output share this gate so both enforce `--threshold` (#2009).
-    let exceeded = result
-        .threshold
-        .filter(|&limit| exceeds_threshold(limit, result.report.stats.duplication_percentage));
-    let threshold_exceeded = exceeded.is_some();
-    if let Some(limit) = exceeded {
+    let threshold = ctx
+        .gate_outcomes
+        .as_ref()
+        .and_then(|gates| gates.get(&fallow_output::GateName::DuplicationThreshold))
+        .filter(|gate| gate.status == fallow_output::GateStatus::Fail)
+        .and_then(|gate| gate.threshold);
+    if let Some(limit) = threshold {
         eprintln!(
             "Duplication ({:.1}%) exceeds threshold ({:.1}%)",
             result.report.stats.duplication_percentage, limit
@@ -728,7 +731,7 @@ fn print_duplication_result_with_grouping(input: DuplicationResultGroupingInput<
     // percentage is printed in the report, a stale baseline is not, so
     // returning on the threshold first would exit 1 without a word about the
     // baseline the user explicitly gated on.
-    let stale_baseline_failed = crate::baseline_gate::gate_failed(
+    crate::baseline_gate::gate_failed(
         result.baseline_staleness.as_ref(),
         result
             .flags
@@ -737,20 +740,7 @@ fn print_duplication_result_with_grouping(input: DuplicationResultGroupingInput<
         &result.config.root,
     );
 
-    let code = [
-        analysis::duplication_findings_exit_code(result),
-        crate::exit_codes::gate_failed_exit_code(
-            fallow_output::GateName::DuplicationThreshold,
-            threshold_exceeded,
-        ),
-        crate::exit_codes::gate_failed_exit_code(
-            fallow_output::GateName::StaleBaseline,
-            stale_baseline_failed,
-        ),
-    ]
-    .into_iter()
-    .max()
-    .unwrap_or(0);
+    let code = fallow_engine::programmatic::gates::exit_code(ctx.gate_outcomes.as_ref());
     // Only the standalone command owns its exit code. `audit` owns its own,
     // and the bare run prints one line for all its sections.
     if matches!(input.opt_out_scope, DuplicationOptOutScope::Subcommand) {

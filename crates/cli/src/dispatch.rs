@@ -1638,14 +1638,10 @@ fn derive_health_dispatch_run<'a>(
             runtime_coverage,
         },
     );
-    if args.flags.contains(HealthDispatchArgsFlags::TYPE_COUPLING)
-        && !run
-            .sections
-            .contains(fallow_engine::health::DerivedHealthSections::ANY_SECTION)
-    {
-        run.sections = fallow_engine::health::DerivedHealthSections::NONE
-            .with(fallow_engine::health::DerivedHealthSections::ANY_SECTION);
-    }
+    run.sections = fallow_engine::programmatic::gates::health::with_type_coupling(
+        run.sections,
+        args.flags.contains(HealthDispatchArgsFlags::TYPE_COUPLING),
+    );
     run
 }
 

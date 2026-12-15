@@ -191,6 +191,8 @@ pub struct ProjectAnalysisArtifacts {
     /// The clone groups that `duplication.ignoredClones` hid from
     /// `duplication`.
     pub ignored_clone_groups: Vec<duplication::IgnoredCloneGroup>,
+    /// Files skipped by each default duplication ignore pattern.
+    pub default_ignore_skips: duplication::DefaultIgnoreSkips,
     /// Diff scope the run was limited to, when one was resolved.
     pub changed_files: Option<FxHashSet<PathBuf>>,
     /// Per-file source fingerprints for downstream cache invalidation.

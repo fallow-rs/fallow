@@ -15,11 +15,7 @@ use crate::baseline_gate::LoadedBaselineStaleness;
 use crate::process_clock::{self, ProcessSpan};
 use crate::regression::{self, RegressionOpts, RegressionOutcome};
 use crate::report;
-use crate::{
-    error::emit_input_error,
-    exit_codes::{exit_invalid_input, gate_failed_exit_code},
-};
-use fallow_output::GateName;
+use crate::{error::emit_input_error, exit_codes::exit_invalid_input};
 
 mod baseline_notes;
 #[expect(
@@ -58,32 +54,7 @@ pub use public_signatures::PublicApiSignatures;
 use type_aware_summary::format_type_aware_summary;
 use type_aware_summary::print_type_aware_summary;
 
-/// Which dead-code findings a bare `fallow` run reports.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ArchitectureSelection {
-    /// Every dead-code finding (the default).
-    #[default]
-    All,
-    /// Only the architecture findings (`--only-analyses architecture`).
-    Only,
-    /// Every finding except the architecture findings (`--skip-analyses architecture`).
-    Exclude,
-}
-
-impl ArchitectureSelection {
-    /// Remove the findings the selection leaves out of the report.
-    pub fn apply(self, results: &mut fallow_types::results::AnalysisResults) {
-        match self {
-            Self::All => {}
-            Self::Only => {
-                let selected =
-                    fallow_engine::programmatic::ArchitectureOptions::default().dead_code_filters();
-                fallow_types::finding_filter_set::Selection::Only(selected).apply(results);
-            }
-            Self::Exclude => results.exclude_architecture(),
-        }
-    }
-}
+pub use fallow_engine::programmatic::ArchitectureSelection;
 
 pub struct TraceOptions {
     pub trace_export: Option<String>,
@@ -1325,11 +1296,6 @@ pub struct PrintCheckOptions {
 fallow_types::flag_set! {
     /// Flags for [`PreparedPrintCheck`].
     struct PreparedPrintCheckFlags {
-        /// The severity rule's verdict, evaluated once. Both the published
-        /// `error-severity-findings` entry and the exit code read this, so the
-        /// single-source claim is structural rather than two calls that happen to
-        /// agree, and the findings arrays are walked once instead of twice.
-        HAS_ERROR_SEVERITY,
         REGRESSION_JSON,
         QUIET,
         EXIT_REASON,
@@ -1352,7 +1318,6 @@ fn prepare_print_check(result: &CheckResult, opts: PrintCheckOptions) -> Prepare
         Some(&result.config),
         result.flags.contains(CheckResultFlags::FAIL_ON_FINDINGS),
     );
-    let has_error_severity = error_findings > 0;
     let baseline_staleness = envelope_baseline_staleness(result);
     let degraded_files =
         crate::gates::parse_degraded_files(&result.config.root, &result.workspace_diagnostics);
@@ -1386,7 +1351,6 @@ fn prepare_print_check(result: &CheckResult, opts: PrintCheckOptions) -> Prepare
     });
     PreparedPrintCheck {
         flags: fallow_types::flag_set!(PreparedPrintCheckFlags {
-            HAS_ERROR_SEVERITY: has_error_severity,
             REGRESSION_JSON: opts.flags.contains(PrintCheckFlags::REGRESSION_JSON),
             QUIET: opts.flags.contains(PrintCheckFlags::QUIET),
             EXIT_REASON: opts.flags.contains(PrintCheckFlags::EXIT_REASON),
@@ -1466,14 +1430,15 @@ pub fn print_check_result(result: &CheckResult, opts: PrintCheckOptions) -> Exit
     // failure would otherwise leave an opted-in stale baseline unmentioned.
     // Evaluation order, and with it the order the lines print, is unchanged,
     // and so is exit precedence.
-    let type_aware_failed = type_aware_completeness_failed(
+    print_type_aware_completeness_failure(
         result,
         prepared.flags.contains(PreparedPrintCheckFlags::QUIET),
     );
-    let regression_failed = check_regression_failed(
-        result.regression.as_ref(),
-        prepared.flags.contains(PreparedPrintCheckFlags::QUIET),
-    );
+    if !prepared.flags.contains(PreparedPrintCheckFlags::QUIET)
+        && let Some(outcome) = result.regression.as_ref()
+    {
+        regression::print_regression_outcome(outcome);
+    }
 
     print_load_data_key_abstain_note(
         result,
@@ -1492,7 +1457,7 @@ pub fn print_check_result(result: &CheckResult, opts: PrintCheckOptions) -> Exit
         prepared.flags.contains(PreparedPrintCheckFlags::QUIET),
     );
 
-    let stale_baseline_failed = crate::baseline_gate::gate_failed(
+    crate::baseline_gate::gate_failed(
         result.baseline_staleness.as_ref(),
         result
             .flags
@@ -1508,21 +1473,8 @@ pub fn print_check_result(result: &CheckResult, opts: PrintCheckOptions) -> Exit
         crate::gates::print_parse_error_gate_failure(&outcome.files);
     }
 
-    let code = [
-        gate_failed_exit_code(GateName::TypeAwareRequire, type_aware_failed),
-        gate_failed_exit_code(GateName::Regression, regression_failed),
-        gate_failed_exit_code(GateName::StaleBaseline, stale_baseline_failed),
-        gate_failed_exit_code(GateName::ParseError, parse_error_failed),
-        gate_failed_exit_code(
-            GateName::ErrorSeverityFindings,
-            prepared
-                .flags
-                .contains(PreparedPrintCheckFlags::HAS_ERROR_SEVERITY),
-        ),
-    ]
-    .into_iter()
-    .max()
-    .unwrap_or(0);
+    let code =
+        fallow_engine::programmatic::gates::exit_code(prepared.report_ctx.gate_outcomes.as_ref());
     if prepared
         .flags
         .contains(PreparedPrintCheckFlags::EXIT_REASON)
@@ -1555,11 +1507,8 @@ fn envelope_baseline_staleness(result: &CheckResult) -> Option<fallow_output::Ba
         .map(|loaded| loaded.to_envelope(0))
 }
 
-fn type_aware_completeness_failed(result: &CheckResult, quiet: bool) -> bool {
-    if !type_aware_completeness_incomplete(result) {
-        return false;
-    }
-    if !quiet {
+fn print_type_aware_completeness_failure(result: &CheckResult, quiet: bool) {
+    if !quiet && type_aware_completeness_incomplete(result) {
         eprintln!(
             "{}",
             crate::report::human_status_line(
@@ -1568,7 +1517,6 @@ fn type_aware_completeness_failed(result: &CheckResult, quiet: bool) -> bool {
             )
         );
     }
-    true
 }
 
 /// Whether the type-aware completeness gate of this dead-code result fails.
@@ -1594,16 +1542,6 @@ fn print_type_aware_warnings(result: &CheckResult, quiet: bool) {
             )
         );
     }
-}
-
-fn check_regression_failed(outcome: Option<&RegressionOutcome>, quiet: bool) -> bool {
-    let Some(outcome) = outcome else {
-        return false;
-    };
-    if !quiet {
-        regression::print_regression_outcome(outcome);
-    }
-    outcome.is_failure()
 }
 
 fn print_load_data_key_abstain_note(result: &CheckResult, quiet: bool) {

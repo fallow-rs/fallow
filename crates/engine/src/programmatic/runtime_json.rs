@@ -16,10 +16,10 @@ use fallow_output::runtime_output::{
     serialize_health_report_json,
 };
 use fallow_output::{
-    AUDIT_SCHEMA_VERSION, AuditVerdict, CheckOutput, GateName, GateOutcome, GateOutcomes,
-    GateStatus, GroupByMode, build_decision_surface_output, serialize_architecture_json_output,
-    serialize_check_json_output, serialize_decision_surface_json_output,
-    serialize_duplication_json_output, serialize_feature_flags_json_output, strip_root_prefix,
+    AUDIT_SCHEMA_VERSION, CheckOutput, GroupByMode, build_decision_surface_output,
+    serialize_architecture_json_output, serialize_check_json_output,
+    serialize_decision_surface_json_output, serialize_duplication_json_output,
+    serialize_feature_flags_json_output, strip_root_prefix,
 };
 use fallow_types::envelope::{ElapsedMs, SchemaVersion, ToolVersion};
 use fallow_types::workspace::{WorkspaceDiagnostic, merge_workspace_diagnostics};
@@ -28,15 +28,6 @@ use std::path::Path;
 use std::time::Duration;
 
 type ProgrammaticResult<T> = Result<T, ProgrammaticError>;
-
-fn health_gate(report: &fallow_output::HealthReport) -> GateOutcome {
-    let errors = report
-        .findings
-        .iter()
-        .filter(|finding| finding.blocks())
-        .count();
-    fallow_output::health_findings_outcome(errors, true)
-}
 
 /// Serialize typed combined output into the stable JSON compatibility contract.
 ///
@@ -47,6 +38,8 @@ pub fn serialize_combined_programmatic_json(
     output: CombinedProgrammaticOutput<EngineCloneMetadata>,
 ) -> ProgrammaticResult<serde_json::Value> {
     let CombinedProgrammaticOutput {
+        gate_outcomes: gates,
+        exit_code: _,
         dead_code,
         duplication,
         health,
@@ -60,30 +53,7 @@ pub fn serialize_combined_programmatic_json(
     } = output;
     let workspace_diagnostics =
         combined_workspace_diagnostics(dead_code.as_ref(), health.as_ref(), duplication.as_ref());
-    let mut gates = dead_code
-        .as_ref()
-        .and_then(|run| run.output.gate_outcomes.clone())
-        .unwrap_or_default();
-    if let Some(duplication) = duplication
-        .as_ref()
-        .and_then(|run| run.output.gate_outcomes.as_ref())
-    {
-        gates.insert_if(
-            GateName::DuplicationThreshold,
-            duplication.get(&GateName::DuplicationThreshold).cloned(),
-        );
-        if let Some(stale) = duplication.get(&GateName::ErrorSeverityFindings) {
-            let mut merged = stale.clone();
-            if let Some(errors) = gates.get(&GateName::ErrorSeverityFindings) {
-                merged.observed =
-                    Some(errors.observed.unwrap_or_default() + stale.observed.unwrap_or_default());
-            }
-            gates.insert(GateName::ErrorSeverityFindings, merged);
-        }
-    }
-    if let Some(run) = &health {
-        gates.insert(GateName::HealthFindings, health_gate(&run.report));
-    }
+
     fallow_output::combined_output::combined_render_model(
         fallow_output::combined_output::CombinedJsonOutputInput {
             package_baselines: crate::change_scope::first_package_baselines([
@@ -94,7 +64,7 @@ pub fn serialize_combined_programmatic_json(
                     .as_ref()
                     .map(|run| run.output.package_baselines.as_slice()),
             ]),
-            gate_outcomes: gates.into_option(),
+            gate_outcomes: gates,
             request_outcomes,
             check: dead_code.as_ref().map(|dead_code| {
                 fallow_output::combined_output::CombinedCheckJsonSection {
@@ -104,6 +74,7 @@ pub fn serialize_combined_programmatic_json(
                     config_fixable: dead_code.config_fixable,
                     extras: fallow_output::json_output::CheckJsonExtraOutputs {
                         baseline: dead_code.output.baseline,
+                        regression: dead_code.output.regression.clone(),
                         baseline_staleness: dead_code.output.baseline_staleness,
                         ..fallow_output::json_output::CheckJsonExtraOutputs::default()
                     },
@@ -116,7 +87,10 @@ pub fn serialize_combined_programmatic_json(
             root: &root,
             elapsed,
             explain,
-            type_aware: None,
+            type_aware: dead_code
+                .as_ref()
+                .and_then(|section| section.output.meta.as_ref())
+                .and_then(|meta| meta.type_aware.clone()),
             health_type_aware: None,
             workspace_diagnostics,
             next_steps,
@@ -141,6 +115,15 @@ pub fn serialize_combined_programmatic_json(
             .with_context("combined")
     })
     .map(fallow_output::wire::into_report)
+    .map(with_regression_status)
+}
+
+/// A scoped regression comparison is incomplete even if every other gate passes.
+pub(super) fn with_regression_status(mut report: serde_json::Value) -> serde_json::Value {
+    if report["gate_outcomes"]["regression"]["status"] == "skipped" {
+        report["exit_code"] = 2.into();
+    }
+    report
 }
 
 /// Union the combined run's workspace diagnostics across its typed sections.
@@ -224,16 +207,10 @@ pub fn serialize_audit_programmatic_json(
         .map(|complexity| serialize_audit_complexity(complexity, base_snapshot))
         .transpose()?;
 
-    let mut gates = GateOutcomes::new();
-    let status = match output.verdict {
-        AuditVerdict::Pass => GateStatus::Pass,
-        AuditVerdict::Warn => GateStatus::Warn,
-        AuditVerdict::Fail => GateStatus::Fail,
-    };
-    gates.insert(GateName::AuditVerdict, GateOutcome::new(status, true));
+    let gates = output.gate_outcomes;
     fallow_output::audit_output::audit_render_model(
         fallow_output::audit_output::AuditJsonOutputInput {
-            gate_outcomes: gates.into_option(),
+            gate_outcomes: gates,
             header: fallow_output::audit_output::AuditJsonHeaderInput {
                 schema_version: SchemaVersion(AUDIT_SCHEMA_VERSION),
                 version: ToolVersion(env!("CARGO_PKG_VERSION").to_string()),
@@ -249,7 +226,15 @@ pub fn serialize_audit_programmatic_json(
                 summary: output.summary,
                 attribution: output.attribution,
             },
-            meta: None,
+            meta: output
+                .dead_code
+                .as_ref()
+                .and_then(|check| check.output.meta.as_ref())
+                .and_then(|meta| meta.type_aware.clone())
+                .map(|type_aware| fallow_types::envelope::Meta {
+                    type_aware: Some(type_aware),
+                    ..Default::default()
+                }),
             dead_code,
             duplication,
             complexity,
@@ -429,11 +414,22 @@ pub fn serialize_dead_code_programmatic_json(
     output: DeadCodeProgrammaticOutput,
 ) -> ProgrammaticResult<serde_json::Value> {
     let DeadCodeProgrammaticOutput {
+        grouping,
+        exit_code: _,
         output,
         root,
         config_fixable: _,
         telemetry_analysis_run_id,
     } = output;
+    if let Some(grouping) = grouping {
+        return super::gates::grouping::serialize_grouped(
+            output,
+            &root,
+            fallow_output::CheckEnvelope::DeadCode,
+            &grouping,
+            telemetry_analysis_run_id.as_deref(),
+        );
+    }
     serialize_check_programmatic_output(
         output,
         &root,
@@ -477,10 +473,21 @@ pub fn serialize_architecture_programmatic_json(
     output: ArchitectureProgrammaticOutput,
 ) -> ProgrammaticResult<serde_json::Value> {
     let ArchitectureProgrammaticOutput {
+        grouping,
+        exit_code: _,
         output,
         root,
         telemetry_analysis_run_id,
     } = output;
+    if let Some(grouping) = grouping {
+        return super::gates::grouping::serialize_grouped(
+            output,
+            &root,
+            fallow_output::CheckEnvelope::Architecture,
+            &grouping,
+            telemetry_analysis_run_id.as_deref(),
+        );
+    }
     let mut json = serialize_architecture_json_output(output, telemetry_analysis_run_id.as_deref())
         .map_err(|err| {
             ProgrammaticError::new(format!("failed to serialize architecture report: {err}"), 2)
@@ -530,7 +537,7 @@ fn serialize_check_programmatic_output(
         })?;
     let root_prefix = format!("{}/", root.display());
     strip_root_prefix(&mut json, &root_prefix);
-    Ok(json)
+    Ok(with_regression_status(json))
 }
 
 /// Serialize typed duplication output into the JSON compatibility contract.
@@ -542,6 +549,8 @@ pub fn serialize_duplication_programmatic_json(
     output: DuplicationProgrammaticOutput<EngineCloneMetadata>,
 ) -> ProgrammaticResult<serde_json::Value> {
     let DuplicationProgrammaticOutput {
+        exit_code: _,
+        default_ignore_skips: _,
         output,
         root,
         threshold: _,
@@ -702,6 +711,9 @@ pub fn serialize_health_programmatic_json(
     output: HealthProgrammaticOutput,
 ) -> ProgrammaticResult<serde_json::Value> {
     let HealthProgrammaticOutput {
+        type_aware,
+        gate_outcomes,
+        exit_code: _,
         report,
         grouping,
         root,
@@ -720,16 +732,14 @@ pub fn serialize_health_programmatic_json(
             grouping.filter,
         )
     });
-    let mut gates = GateOutcomes::new();
-    gates.insert(GateName::HealthFindings, health_gate(&report));
     serialize_health_report_json(HealthJsonReportInput {
-        gate_outcomes: gates.into_option(),
+        gate_outcomes,
         request_outcomes,
         report,
         root: &root,
         elapsed,
         explain,
-        type_aware: None,
+        type_aware,
         grouped_by,
         groups,
         group_filter,
@@ -745,7 +755,7 @@ pub fn serialize_health_programmatic_json(
     .map(fallow_output::wire::into_report)
 }
 
-fn group_by_mode_from_label(label: &str) -> Option<GroupByMode> {
+pub(super) fn group_by_mode_from_label(label: &str) -> Option<GroupByMode> {
     match label {
         "owner" => Some(GroupByMode::Owner),
         "directory" => Some(GroupByMode::Directory),
@@ -779,6 +789,8 @@ mod tests {
         workspace_diagnostics: Vec<WorkspaceDiagnostic>,
     ) -> DeadCodeProgrammaticOutput {
         DeadCodeProgrammaticOutput {
+            grouping: None,
+            exit_code: 0,
             output: build_check_output(CheckOutputInput {
                 schema_version: CHECK_SCHEMA_VERSION,
                 version: "0.0.0-test".to_owned(),
@@ -832,6 +844,9 @@ mod tests {
         workspace_diagnostics: Vec<WorkspaceDiagnostic>,
     ) -> HealthProgrammaticOutput {
         HealthProgrammaticOutput {
+            exit_code: 0,
+            gate_outcomes: None,
+            type_aware: None,
             report: HealthReport::default(),
             grouping: None,
             root: root.to_path_buf(),
@@ -850,6 +865,8 @@ mod tests {
         workspace_diagnostics: Vec<WorkspaceDiagnostic>,
     ) -> DuplicationProgrammaticOutput<EngineCloneMetadata> {
         DuplicationProgrammaticOutput {
+            exit_code: 0,
+            default_ignore_skips: None,
             output: build_duplication_output(DuplicationOutputInput {
                 gate_outcomes: None,
                 request_outcomes: None,
@@ -893,6 +910,8 @@ mod tests {
         duplication: Option<DuplicationProgrammaticOutput<EngineCloneMetadata>>,
     ) -> CombinedProgrammaticOutput<EngineCloneMetadata> {
         CombinedProgrammaticOutput {
+            exit_code: 0,
+            gate_outcomes: None,
             dead_code,
             duplication,
             health,

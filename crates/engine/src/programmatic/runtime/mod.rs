@@ -1,6 +1,6 @@
 //! Programmatic runtime entry points that avoid depending on `fallow-cli`.
 
-use crate::health::HealthExecutionFlags;
+use crate::health::{HealthExecutionFlags, HealthGateFlags};
 use crate::programmatic::ComplexityFlags;
 use std::path::{Path, PathBuf};
 
@@ -27,6 +27,7 @@ mod dead_code_baseline;
 mod decision_surface;
 mod duplication;
 mod feature_flags;
+pub mod gates;
 mod trace;
 mod type_aware_config;
 
@@ -161,6 +162,10 @@ pub struct ProgrammaticHealthNextStepFacts {
 /// The engine owns execution, but this type is the public runner contract so
 /// embedders do not have to construct or depend on engine result structs.
 pub struct ProgrammaticHealthAnalysis {
+    /// Verdicts for the selected health sections.
+    pub gate_outcomes: Option<fallow_output::GateOutcomes>,
+    /// Semantic evidence of the health run.
+    pub type_aware: Option<fallow_types::envelope::TypeAwareMeta>,
     /// Typed health report produced by the engine.
     pub report: HealthReport,
     /// Grouped findings when a grouping mode was requested.
@@ -177,8 +182,11 @@ pub struct ProgrammaticHealthAnalysis {
 impl ProgrammaticHealthAnalysis {
     fn from_engine<GroupResolver>(
         analysis: crate::health::HealthAnalysisResult<GroupResolver>,
+        gate_outcomes: Option<fallow_output::GateOutcomes>,
     ) -> Self {
         Self {
+            gate_outcomes,
+            type_aware: analysis.type_aware_meta,
             root: analysis.config.root,
             report: analysis.report,
             grouping: analysis.grouping,
@@ -320,14 +328,22 @@ fn run_programmatic_health_on_engine(
     }
     resolved.record_changed_since_from_runner(result.changed_files_analyzed.as_deref());
 
-    Ok(programmatic_health_run_from_engine_result(result, resolved))
+    Ok(programmatic_health_run_from_engine_result(
+        result,
+        resolved,
+        &health_options.gates,
+    ))
 }
 
 fn programmatic_health_run_from_engine_result<GroupResolver>(
     mut result: crate::health::HealthAnalysisResult<GroupResolver>,
     resolved: &ProgrammaticAnalysisContext,
+    options: &crate::health::HealthGateOptions,
 ) -> ProgrammaticHealthRun {
     annotate_health_baseline(resolved, &mut result.report);
+    let effective = gates::health::standalone_gate_options(options, &result);
+    let inputs = gates::health::inputs(&result, &effective);
+    let gate_outcomes = gates::health_gate_outcomes(&inputs, None, inputs.report_only);
     let request_outcomes = resolved.request_outcomes();
     let root = result.config.root.clone();
     let next_step_facts = ProgrammaticHealthNextStepFacts {
@@ -338,7 +354,10 @@ fn programmatic_health_run_from_engine_result<GroupResolver>(
     };
     ProgrammaticHealthRun {
         workspace_diagnostics: result.workspace_diagnostics.clone(),
-        analysis: ProgrammaticHealthAnalysis::from_engine(result.without_group_resolver()),
+        analysis: ProgrammaticHealthAnalysis::from_engine(
+            result.without_group_resolver(),
+            gate_outcomes,
+        ),
         next_step_facts,
         telemetry_analysis_run_id: None,
         request_outcomes,
@@ -379,7 +398,7 @@ pub(super) fn run_health_with_session_artifacts(
 
     Ok(assemble_health_programmatic_output(
         options,
-        programmatic_health_run_from_engine_result(result, resolved),
+        programmatic_health_run_from_engine_result(result, resolved, &health_options.gates),
     ))
 }
 
@@ -427,8 +446,10 @@ fn programmatic_health_error(
 ///
 /// Returns a structured programmatic error for invalid options or analysis
 /// failures.
-pub fn run_health(options: &ComplexityOptions) -> ProgrammaticResult<HealthProgrammaticOutput> {
-    run_health_with_runner(options, &EngineHealthRunner)
+pub fn run_health(
+    options: &impl gates::health::HealthRequest,
+) -> ProgrammaticResult<HealthProgrammaticOutput> {
+    options.execute_health()
 }
 
 #[must_use]
@@ -436,8 +457,18 @@ fn derive_programmatic_health_execution_options<'a>(
     resolved: &'a ProgrammaticAnalysisContext,
     options: &'a ComplexityOptions,
 ) -> crate::health::HealthExecutionOptions<'a> {
-    let run = crate::programmatic::derive_complexity_run_options(options);
+    health_execution_options(
+        resolved,
+        options,
+        &crate::programmatic::derive_complexity_run_options(options),
+    )
+}
 
+fn health_execution_options<'a>(
+    resolved: &'a ProgrammaticAnalysisContext,
+    options: &'a ComplexityOptions,
+    run: &crate::programmatic::ComplexityRunOptions<'a>,
+) -> crate::health::HealthExecutionOptions<'a> {
     crate::health::HealthExecutionOptions {
         root: resolved.root(),
         config_path: resolved.config_path(),
@@ -445,6 +476,9 @@ fn derive_programmatic_health_execution_options<'a>(
         flags: fallow_types::flag_set!(HealthExecutionFlags {
             NO_CACHE: resolved.no_cache(),
             QUIET: true,
+            SHALLOW_DIRECTORIES: run
+                .sections
+                .contains(crate::programmatic::DerivedComplexityOptions::SHALLOW_DIRECTORIES),
             COMPLEXITY_BREAKDOWN: run.complexity_breakdown,
             PRODUCTION: resolved.production_override().unwrap_or(false),
             ALLOW_REMOTE_EXTENDS: resolved.allow_remote_extends(),
@@ -502,7 +536,14 @@ fn derive_programmatic_health_execution_options<'a>(
         save_baseline: None,
         baseline_mode: crate::baseline::HealthBaselineMode::Identity,
         effort: run.effort.map(crate::programmatic::target_effort_to_output),
-        gates: crate::health::HealthGateOptions::default(),
+        gates: crate::health::HealthGateOptions {
+            flags: fallow_types::flag_set!(HealthGateFlags {
+                FAIL_ON_STALE_BASELINE: options.analysis.gates.fail_on_stale_baseline,
+                FAIL_ON_FINDINGS: options.analysis.gates.fail_on_findings,
+                REPORT_ONLY: options.analysis.gates.report_only,
+            }),
+            ..Default::default()
+        },
         since: run.since,
         min_commits: run.min_commits,
         save_snapshot: None,
@@ -627,6 +668,13 @@ fn assemble_health_programmatic_output(
             None,
         ));
     HealthProgrammaticOutput {
+        exit_code: gates::status_with_baseline(
+            analysis.gate_outcomes.as_ref(),
+            analysis.report.summary.baseline_staleness.as_ref(),
+            options.analysis.gates.fail_on_stale_baseline,
+        ),
+        gate_outcomes: analysis.gate_outcomes,
+        type_aware: analysis.type_aware,
         report: analysis.report,
         grouping: analysis.grouping,
         root,

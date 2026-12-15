@@ -22,7 +22,7 @@ pub(super) fn options_with_audit_config(
         gate,
         worsened,
         fail_on_warnings,
-        // The typed API runs no exit gate, so this CLI gate does not apply.
+        // The guardrail comparison uses the CLI audit backend.
         fail_on_weakening: _,
         gate_test_files,
         // The run plan reads these keys.
@@ -35,27 +35,35 @@ pub(super) fn options_with_audit_config(
         // snapshot cache that this key ages out.
         cache_max_age_days: _,
         cache_max_size_mb: _,
-        // `type_aware_config::reject_config_type_aware` refuses this key when
-        // it turns on type-aware analysis.
+        // The resolved run supplies the semantic settings.
         type_aware: _,
         // `diff_risk` reads approved additions directly from `ResolvedConfig::audit`.
         approved_dependencies: _,
     } = config;
     let css = options.css != Some(false) && css.unwrap_or(true);
     let css_deep = css && options.css_deep.or(*css_deep).unwrap_or(true);
+    let mut analysis = options.analysis.clone();
+    let command = fallow_config::RunCommand::Audit;
+    let request = if let Some(lists) = analysis.gates.selection(fallow_config::CommandKind::Audit) {
+        analysis.gates.architecture = lists.architecture;
+        fallow_config::RunRequest::from_lists(command, &lists.only, &lists.skip)
+    } else {
+        fallow_config::RunRequest::from_options(
+            command,
+            options.dead_code,
+            options.duplication,
+            options.health,
+        )
+    };
     let plan = fallow_config::plan_run(
         fallow_config::PlanSections {
             duplication,
             audit: config,
         },
-        fallow_config::RunRequest::from_options(
-            fallow_config::RunCommand::Audit,
-            options.dead_code,
-            options.duplication,
-            options.health,
-        ),
+        request,
     );
     AuditOptions {
+        analysis,
         gate: Some(options.gate.unwrap_or(*gate)),
         worsened: Some(options.worsened.unwrap_or(*worsened)),
         fail_on_warnings: Some(
