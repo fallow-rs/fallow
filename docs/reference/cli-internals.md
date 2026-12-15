@@ -1214,9 +1214,9 @@ that root, not the absolute path of the runner. The order is:
    slot.
 6. `print_saved_target` renders the target.
 
-`crates/cli/src/report/mutation_evidence.rs` reads the report with the
-`SavedReport` type of `mutation_inspect.rs`, so the two readers cannot
-disagree. It checks the SHA-256 digest of each file under the resolved root.
+`crates/cli/src/report/mutation_evidence.rs` and the mutation runner use
+`SavedReport` from `fallow_engine::programmatic::mutation_report`.
+The evidence reader checks the SHA-256 digest of each file under the resolved root.
 A survivor in a changed or missing file is dropped and counted in
 `stale_hidden`. A file that is not valid JSON, or a `mutation` report that
 does not parse, is the `Unreadable` state with a stderr warning and exit 0,

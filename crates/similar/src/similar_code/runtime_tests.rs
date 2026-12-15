@@ -294,7 +294,12 @@ fn snapshot_inspect_survives_ranking_crowd_out_and_rejects_stale_source() {
         },
         snapshot: snapshot.clone(),
     };
-    let inspected = inspect_similar_code(&inspect_options).unwrap();
+    let inspected = inspect_similar_code_input(
+        inspect_options.analysis.clone(),
+        &candidate_id,
+        SimilarCodeInspectInput::Snapshot(&serde_json::to_vec(&snapshot).unwrap()),
+    )
+    .unwrap();
     assert_eq!(inspected.candidate.candidate_id, candidate_id);
 
     let stale_path = project.join(&snapshot.candidate.left.path);

@@ -62,16 +62,15 @@ use std::path::{Path, PathBuf};
 use fallow_io::path_guard::CacheTarget;
 use std::time::Duration;
 
-pub(crate) use authored::validate_authored_mutants;
 pub use authored::{
-    AuthoredMutantSpec, MAX_AUTHORED_INPUT_BYTES, authored_patch_sha256, authored_region,
-    parse_authored_mutants,
+    AuthoredMutantSpec, MAX_AUTHORED_INPUT_BYTES, authored_patch_sha256, parse_authored_mutants,
 };
+pub(crate) use authored::{authored_region, validate_authored_mutants};
 pub use claims::MAX_CLAIMS_INPUT_BYTES;
 pub use fallow_engine::mutation::Operator;
+pub(crate) use last_report::mutation_witness_store;
 pub use last_report::{
-    MutationWitnessStore, last_mutation_report_path, mutation_witness_store,
-    remove_finished_mutation_journal, save_last_mutation_report,
+    last_mutation_report_path, remove_finished_mutation_journal, save_last_mutation_report,
 };
 pub use laws::MAX_LAWS_INPUT_BYTES;
 pub use report::{baseline_blocked_run_error, complete_file_digests};

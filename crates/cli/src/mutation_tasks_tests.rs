@@ -1,8 +1,12 @@
 #![expect(clippy::unwrap_used, reason = "tests unwrap to keep assertions short")]
 
 use super::*;
+use crate::mutation_authored_saved::AuthoredDocument;
+use crate::mutation_inspect::{SavedReport, sha256_hex};
 use fallow_mutation::{MutationOptions, SourceKind, instrument};
+use fallow_mutation_runner::mutation_tasks::{covering_test_files, tasks};
 use fallow_output::MutationStaleReason;
+use std::path::Path;
 
 const SOURCE: &str = "export function add(a: number, b: number) {\n  return a + b;\n}\n\nexport function isPositive(n: number) {\n  return n > 0;\n}\n";
 

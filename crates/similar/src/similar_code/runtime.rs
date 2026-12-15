@@ -24,18 +24,18 @@ use fallow_engine::{
 };
 use fallow_output::{
     ProgrammaticError, SimilarCodeAction, SimilarCodeActionType, SimilarCodeCacheStatus,
-    SimilarCodeCacheSummary, SimilarCodeCandidate, SimilarCodeCandidateSnapshot,
-    SimilarCodeCompletion, SimilarCodeCompletionStatus, SimilarCodeDiagnostic,
-    SimilarCodeDiagnosticDomain, SimilarCodeDomainOutcome, SimilarCodeEnrichmentAvailability,
-    SimilarCodeEnrichmentState, SimilarCodeGeneration, SimilarCodeGenerationParameters,
-    SimilarCodeInspectOutput, SimilarCodeInspectPacket, SimilarCodeInspectSchemaVersion,
-    SimilarCodeLimits, SimilarCodeLocation, SimilarCodeModelProvenance, SimilarCodeNamedReference,
-    SimilarCodeOutput, SimilarCodePhase, SimilarCodePhaseCompletion, SimilarCodePhaseStatus,
-    SimilarCodeProvider, SimilarCodeProviderProvenance, SimilarCodeReviewOutput,
-    SimilarCodeReviewProvenance, SimilarCodeReviewSchemaVersion, SimilarCodeReviewedCandidate,
-    SimilarCodeSchemaVersion, SimilarCodeScopeProvenance, SimilarCodeSideEffectHint,
-    SimilarCodeSideEvidence, SimilarCodeSimilarityBand, SimilarCodeSkip, SimilarCodeSkipReason,
-    SimilarCodeVerdictInput, SimilarCodeVerdictMatch, SimilarCodeVerificationStatus,
+    SimilarCodeCacheSummary, SimilarCodeCandidate, SimilarCodeCompletion,
+    SimilarCodeCompletionStatus, SimilarCodeDiagnostic, SimilarCodeDiagnosticDomain,
+    SimilarCodeDomainOutcome, SimilarCodeEnrichmentAvailability, SimilarCodeEnrichmentState,
+    SimilarCodeGeneration, SimilarCodeGenerationParameters, SimilarCodeInspectOutput,
+    SimilarCodeInspectPacket, SimilarCodeInspectSchemaVersion, SimilarCodeLimits,
+    SimilarCodeLocation, SimilarCodeModelProvenance, SimilarCodeNamedReference, SimilarCodeOutput,
+    SimilarCodePhase, SimilarCodePhaseCompletion, SimilarCodePhaseStatus, SimilarCodeProvider,
+    SimilarCodeProviderProvenance, SimilarCodeReviewOutput, SimilarCodeReviewProvenance,
+    SimilarCodeReviewSchemaVersion, SimilarCodeReviewedCandidate, SimilarCodeSchemaVersion,
+    SimilarCodeScopeProvenance, SimilarCodeSideEffectHint, SimilarCodeSideEvidence,
+    SimilarCodeSimilarityBand, SimilarCodeSkip, SimilarCodeSkipReason, SimilarCodeVerdictInput,
+    SimilarCodeVerdictMatch, SimilarCodeVerificationStatus,
 };
 use fallow_types::envelope::{ElapsedMs, ToolVersion};
 use globset::{GlobSet, GlobSetBuilder};
@@ -57,6 +57,14 @@ use fallow_engine::programmatic::similar_code::{
     read_inspect_source,
 };
 use fallow_engine::programmatic::{SimilarCodeInspectOptions, SimilarCodeOptions};
+
+#[path = "inspect_input.rs"]
+mod inspect_input;
+pub use inspect_input::{
+    MAX_CANDIDATE_INPUT_BYTES, SimilarCodeInspectInput, inspect_similar_code_input,
+    parse_similar_code_candidate_snapshot, read_bounded_candidate_file,
+    select_similar_code_candidate_snapshot,
+};
 
 const MAX_FILES: usize = 20_000;
 const MAX_RUN_TIMEOUT_MS: u64 = 15 * 60 * 1_000;
@@ -135,75 +143,6 @@ pub fn run_similar_code(options: &SimilarCodeOptions) -> ProgrammaticResult<Simi
         )
         .map_err(provider_error)?;
     resolved.install(|| run_similar_code_inner(options, &resolved, &provider))
-}
-
-/// Select one bounded candidate snapshot from raw discovery JSON.
-///
-/// # Errors
-///
-/// Returns an error for oversized or malformed discovery JSON, duplicate
-/// candidate identities, or an unknown requested candidate.
-pub fn select_similar_code_candidate_snapshot(
-    candidate_json: &[u8],
-    candidate_id: &str,
-) -> ProgrammaticResult<SimilarCodeCandidateSnapshot> {
-    if candidate_json.len() > MAX_REVIEW_INPUT_BYTES {
-        return Err(candidate_input_error(
-            "similar-code candidate input exceeded the 16 MiB limit",
-        ));
-    }
-    if candidate_id.trim().is_empty() {
-        return Err(candidate_input_error("candidate_id must not be empty"));
-    }
-    let raw = parse_candidate_document(candidate_json).map_err(|error| {
-        candidate_input_error(format!(
-            "invalid similar-code candidate document: {}",
-            error.message
-        ))
-    })?;
-    let mut candidates = raw
-        .candidates
-        .into_iter()
-        .filter(|candidate| candidate.candidate_id == candidate_id);
-    let candidate = candidates.next().ok_or_else(|| {
-        candidate_input_error("candidate_id was not present in the discovery document")
-    })?;
-    if candidates.next().is_some() {
-        return Err(candidate_input_error(
-            "candidate document contains duplicate candidate_id values",
-        ));
-    }
-    Ok(SimilarCodeCandidateSnapshot {
-        schema_version: raw.schema_version,
-        generation: raw.generation,
-        candidate,
-        completion: raw.completion,
-        diagnostics: raw.diagnostics,
-    })
-}
-
-/// Validate one inline bounded candidate snapshot.
-///
-/// # Errors
-///
-/// Returns an error for oversized, malformed, or identity-mismatched input.
-pub fn parse_similar_code_candidate_snapshot(
-    snapshot_json: &[u8],
-    candidate_id: &str,
-) -> ProgrammaticResult<SimilarCodeCandidateSnapshot> {
-    if snapshot_json.len() > MAX_REVIEW_INPUT_BYTES {
-        return Err(candidate_input_error(
-            "similar-code candidate snapshot exceeded the 16 MiB limit",
-        ));
-    }
-    let snapshot: SimilarCodeCandidateSnapshot = serde_json::from_slice(snapshot_json)
-        .map_err(|error| candidate_input_error(format!("invalid candidate snapshot: {error}")))?;
-    if candidate_id.trim().is_empty() || snapshot.candidate.candidate_id != candidate_id {
-        return Err(candidate_input_error(
-            "candidate snapshot identity does not match candidate_id",
-        ));
-    }
-    Ok(snapshot)
 }
 
 /// Validate and inspect one exact candidate snapshot without rerunning global

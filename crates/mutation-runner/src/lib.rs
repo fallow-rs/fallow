@@ -5,6 +5,9 @@
 )]
 
 pub mod mutation;
+pub mod mutation_authored_saved;
+pub mod mutation_inspect;
+pub mod mutation_tasks;
 mod runtime;
 pub mod type_aware;
 
@@ -13,8 +16,7 @@ pub use fallow_engine::programmatic::{AnalysisOptions, ProgrammaticError};
 use fallow_engine::programmatic::{audit_base as audit_run, run};
 pub use mutation::MutationVerifyTestsOptions;
 pub use mutation::{
-    AuthoredMutantSpec, MAX_AUTHORED_INPUT_BYTES, authored_patch_sha256, authored_region,
-    parse_authored_mutants,
+    AuthoredMutantSpec, MAX_AUTHORED_INPUT_BYTES, authored_patch_sha256, parse_authored_mutants,
 };
 pub use mutation::{MAX_CLAIMS_INPUT_BYTES, MutationClaimsOptions};
 pub use mutation::{MAX_LAWS_INPUT_BYTES, MutationLawsOptions};
