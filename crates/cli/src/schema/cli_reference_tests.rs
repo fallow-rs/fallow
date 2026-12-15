@@ -631,7 +631,7 @@ const HELP_HEADINGS: &[&str] = &[
     "Project",
     "Scope",
     "Detection",
-    "Issue types",
+    "Rules",
     "Sections",
     "Tracing",
     "Coverage",

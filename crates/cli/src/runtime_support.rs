@@ -96,10 +96,11 @@ pub fn warn_unknown_security_categories(security: &fallow_config::SecurityConfig
     }
 }
 
-/// Analysis types for --only/--skip selection.
+/// Analysis types for `--only-analyses` and `--skip-analyses`.
 #[derive(Clone, PartialEq, Eq, clap::ValueEnum)]
 pub enum AnalysisKind {
     DeadCode,
+    #[value(name = "duplication", alias = "dupes")]
     Dupes,
     Health,
     /// The architecture findings of the dead-code analysis: import cycles,

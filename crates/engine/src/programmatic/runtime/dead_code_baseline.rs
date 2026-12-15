@@ -15,7 +15,7 @@ use super::ProgrammaticResult;
 use crate::programmatic::analysis_context::ProgrammaticAnalysisContext;
 use fallow_output::ProgrammaticError;
 use fallow_types::issue_filter_set::Selection;
-use fallow_types::rules::SelectorSet;
+use fallow_types::rules::RuleSet;
 
 /// What the run learned from its dead-code baseline.
 pub(super) struct LoadedDeadCodeBaseline {
@@ -114,10 +114,7 @@ pub(super) fn apply_run_dead_code_baseline(
 }
 
 /// Use the same rule ownership as result filtering.
-pub(super) fn reports_baseline_category(
-    selection: &Selection<SelectorSet>,
-    category: &str,
-) -> bool {
-    fallow_types::issue_meta::rule_for_result_key(category)
-        .is_none_or(|rule| selection.reports(rule.descriptor().selector))
+pub(super) fn reports_baseline_category(selection: &Selection<RuleSet>, category: &str) -> bool {
+    RuleSet::for_result_key(category)
+        .is_none_or(|rules| !selection.selected().intersection(rules).is_empty())
 }

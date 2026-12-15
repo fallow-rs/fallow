@@ -348,7 +348,7 @@
       "$ref": "#/$defs/EffectConfig"
     },
     "testOnlyExports": {
-      "description": "Set `includeTypes` to `true` to check type-only exports alongside values.\nEnable the rule with `rules.test-only-exports` or `--test-only-exports`.",
+      "description": "Set `includeTypes` to `true` to check type-only exports alongside values.\nEnable the rule with `rules.test-only-exports` or `--only-rules test-only-export`.",
       "$ref": "#/$defs/TestOnlyExportsConfig"
     },
     "lowSignalTests": {

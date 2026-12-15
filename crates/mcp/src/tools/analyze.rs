@@ -351,13 +351,13 @@ mod tests {
             options
                 .selection
                 .explicit()
-                .contains(Selector::ConstantParameters)
+                .includes(Selector::ConstantParameters)
         );
         assert!(
             !options
                 .selection
                 .explicit()
-                .contains(Selector::AbsentComponentProps)
+                .includes(Selector::AbsentComponentProps)
         );
         let fallback_params = AnalyzeParams {
             group_by: Some("directory".to_string()),
@@ -379,13 +379,13 @@ mod tests {
             options
                 .selection
                 .explicit()
-                .contains(Selector::NamespaceEscapes)
+                .includes(Selector::NamespaceEscapes)
         );
         assert!(
             !options
                 .selection
                 .explicit()
-                .contains(Selector::ConstantParameters)
+                .includes(Selector::ConstantParameters)
         );
         let fallback_params = AnalyzeParams {
             group_by: Some("directory".to_string()),
@@ -407,13 +407,13 @@ mod tests {
             options
                 .selection
                 .explicit()
-                .contains(Selector::TestOnlyExports)
+                .includes(Selector::TestOnlyExports)
         );
         assert!(
             !options
                 .selection
                 .explicit()
-                .contains(Selector::NamespaceEscapes)
+                .includes(Selector::NamespaceEscapes)
         );
         let fallback_params = AnalyzeParams {
             group_by: Some("directory".to_string()),
@@ -435,13 +435,13 @@ mod tests {
             options
                 .selection
                 .explicit()
-                .contains(Selector::LowSignalTests)
+                .includes(Selector::LowSignalTests)
         );
         assert!(
             !options
                 .selection
                 .explicit()
-                .contains(Selector::TestOnlyExports)
+                .includes(Selector::TestOnlyExports)
         );
         let fallback_params = AnalyzeParams {
             group_by: Some("directory".to_string()),
@@ -463,13 +463,13 @@ mod tests {
             options
                 .selection
                 .explicit()
-                .contains(Selector::AbsentComponentProps)
+                .includes(Selector::AbsentComponentProps)
         );
         assert!(
             !options
                 .selection
                 .explicit()
-                .contains(Selector::UnusedComponentProps)
+                .includes(Selector::UnusedComponentProps)
         );
         assert!(!requires_cli_fallback(&params));
         let fallback_params = AnalyzeParams {
@@ -564,13 +564,13 @@ mod tests {
             options
                 .selection
                 .explicit()
-                .contains(Selector::UnusedExports)
+                .includes(Selector::UnusedExports)
         );
         assert!(
             options
                 .selection
                 .explicit()
-                .contains(Selector::CircularDeps)
+                .includes(Selector::CircularDeps)
         );
         assert_eq!(options.files, vec![PathBuf::from("src/index.ts")]);
         assert!(options.include_entry_exports);
@@ -972,7 +972,7 @@ mod tests {
                     ..AnalyzeParams::default()
                 },
                 "unused-dependencies",
-                "--unused-deps",
+                "--only-rules unused-deps",
             ),
             (
                 AnalyzeParams {
@@ -980,7 +980,7 @@ mod tests {
                     ..AnalyzeParams::default()
                 },
                 "circular-dependencies",
-                "--circular-deps",
+                "--only-rules circular-dependency",
             ),
             (
                 AnalyzeParams {
@@ -988,7 +988,7 @@ mod tests {
                     ..AnalyzeParams::default()
                 },
                 "boundary-violation",
-                "--boundary-violations",
+                "--only-rules boundaries",
             ),
         ];
         for (params, rule, flag) in cases {

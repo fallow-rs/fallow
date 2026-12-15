@@ -706,7 +706,7 @@ pub enum WorkspaceDiagnosticKind {
     ///
     /// The dead-code run records it only when the unused-dependency check ran
     /// and the run reports dependency findings. A run filtered to other issue
-    /// types (`--unused-files`) or scoped to files (`--file`) does not record
+    /// types (`--only-rules unused-file`) or scoped to files (`--file`) does not record
     /// it. An exact-name entry never produces it. `path` is the project root.
     ///
     /// Not a degraded run: the analysis measured what it was asked to, so
@@ -840,7 +840,7 @@ pub enum WorkspaceDiagnosticKind {
     RequestedRuleOff {
         /// The canonical rule name in `rules`.
         rule: String,
-        /// The canonical CLI selector of the request, such as `--unused-deps`.
+        /// The canonical CLI selector of the request, such as `--only-rules unused-deps`.
         /// A typed API or MCP request reports the same selector.
         flag: String,
     },

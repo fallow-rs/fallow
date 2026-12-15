@@ -403,7 +403,8 @@ export const keep = [utc, S3];
         "dead-code",
         root,
         &[
-            "--stale-suppressions",
+            "--only-rules",
+            "stale-suppression",
             "--format",
             "json",
             "--quiet",

@@ -1,4 +1,3 @@
-use fallow_engine::programmatic::ArchitectureFlags;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -119,11 +118,7 @@ pub(super) fn architecture_options_from_params(
         .filter(|value| filled(Some(value)))
         .map(str::to_string);
     ArchitectureOptions {
-        flags: fallow_types::flag_set!(ArchitectureFlags {
-            CYCLES: params.cycles == Some(true),
-            BOUNDARIES: params.boundaries == Some(true),
-            POLICY: params.policy == Some(true),
-        }),
+        shared_state: false,
         analysis: AnalysisOptions {
             changed_since,
             workspace: workspace_patterns_from_param(params.workspace.as_deref()),
@@ -139,12 +134,16 @@ pub(super) fn architecture_options_from_params(
             .filter(|path| !path.is_empty())
             .map(PathBuf::from)
             .collect(),
+        selection: fallow_types::issue_filter_set::Selection::from_architecture_flags(
+            params.cycles.unwrap_or(false),
+            params.boundaries.unwrap_or(false),
+            params.policy.unwrap_or(false),
+        ),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use fallow_engine::programmatic::ArchitectureFlags;
     use rmcp::model::ContentBlock;
 
     use super::*;
@@ -198,7 +197,7 @@ mod tests {
             selected["warnings"],
             serde_json::json!([
                 "Requested checks did not run because their rules are off in config: \
-                 circular-dependencies (--cycles). A zero count for these rules measures nothing."
+                 circular-dependencies (--only-rules cycles). A zero count for these rules measures nothing."
             ])
         );
         assert!(
@@ -208,7 +207,7 @@ mod tests {
                 .iter()
                 .any(|entry| entry["kind"] == "requested-rule-off"
                     && entry["rule"] == "circular-dependencies"
-                    && entry["flag"] == "--cycles"),
+                    && entry["flag"] == "--only-rules cycles"),
             "{selected}"
         );
     }
@@ -274,10 +273,9 @@ mod tests {
             None,
             EnvSnapshot::capture(),
         );
-        assert!(
-            options.flags.contains(ArchitectureFlags::BOUNDARIES)
-                && !options.flags.contains(ArchitectureFlags::CYCLES)
-                && !options.flags.contains(ArchitectureFlags::POLICY)
+        assert_eq!(
+            options.selection.explicit(),
+            fallow_types::rules::Selector::BoundaryViolations.rules()
         );
         assert!(options.analysis.explain);
     }

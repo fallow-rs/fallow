@@ -9,7 +9,6 @@
 
 use fallow_engine::duplicates::EngineCloneMetadata;
 use fallow_engine::programmatic as api;
-use fallow_engine::programmatic::ArchitectureFlags;
 use fallow_engine::programmatic::ComplexityFlags;
 use fallow_engine::programmatic::run::{EnvSnapshot, HostInputs, Surface};
 use napi::bindgen_prelude::{AsyncTask, JsObjectValue, ToNapiValue, Unknown};
@@ -440,18 +439,17 @@ fn parse_selectors(
 impl DeadCodeOptions {
     fn selection(
         &self,
-    ) -> napi::Result<fallow_types::issue_filter_set::Selection<fallow_types::rules::SelectorSet>>
-    {
+    ) -> napi::Result<fallow_types::issue_filter_set::Selection<fallow_types::rules::RuleSet>> {
         match (&self.only, &self.skip) {
             (Some(_), Some(_)) => Err(napi::Error::new(
                 Status::InvalidArg,
                 "Use either `only` or `skip` for dead-code selectors.",
             )),
             (Some(names), None) => Ok(fallow_types::issue_filter_set::Selection::Only(
-                parse_selectors("only", names)?,
+                parse_selectors("only", names)?.rules(),
             )),
             (None, Some(names)) => Ok(fallow_types::issue_filter_set::Selection::AllExcept(
-                parse_selectors("skip", names)?,
+                parse_selectors("skip", names)?.rules(),
             )),
             (None, None) => Ok(fallow_types::issue_filter_set::Selection::Default),
         }
@@ -503,11 +501,7 @@ impl ToApiOptions for ArchitectureOptions {
     fn to_api(self, env: EnvSnapshot) -> napi::Result<api::ArchitectureOptions> {
         let value = self;
         Ok(api::ArchitectureOptions {
-            flags: fallow_types::flag_set!(ArchitectureFlags {
-                CYCLES: value.cycles.unwrap_or(false),
-                BOUNDARIES: value.boundaries.unwrap_or(false),
-                POLICY: value.policy.unwrap_or(false),
-            }),
+            shared_state: false,
             analysis: map_common_options(
                 CommonOptionsInput {
                     root: value.root,
@@ -533,6 +527,11 @@ impl ToApiOptions for ArchitectureOptions {
                 .into_iter()
                 .map(std::path::PathBuf::from)
                 .collect(),
+            selection: fallow_types::issue_filter_set::Selection::from_architecture_flags(
+                value.cycles.unwrap_or(false),
+                value.boundaries.unwrap_or(false),
+                value.policy.unwrap_or(false),
+            ),
         })
     }
 }
@@ -1058,7 +1057,7 @@ mod tests {
 
     #[test]
     fn empty_only_selects_nothing_and_skip_does_not_opt_in() {
-        let empty = fallow_types::rules::SelectorSet::empty();
+        let empty = fallow_types::rules::RuleSet::empty();
         assert_eq!(
             DeadCodeOptions::default().selection().unwrap(),
             fallow_types::issue_filter_set::Selection::Default
@@ -1079,7 +1078,7 @@ mod tests {
         assert_eq!(
             selection,
             fallow_types::issue_filter_set::Selection::AllExcept(
-                empty.with(fallow_types::rules::Selector::UnusedFiles)
+                fallow_types::rules::Selector::UnusedFiles.rules()
             )
         );
         assert!(selection.explicit().is_empty());
@@ -1143,6 +1142,7 @@ mod tests {
                 fallow_types::rules::SelectorSet::empty()
                     .with(fallow_types::rules::Selector::UnusedFiles)
                     .with(fallow_types::rules::Selector::UnusedDeps)
+                    .rules()
             )
         );
         assert_eq!(
@@ -1421,7 +1421,8 @@ mod tests {
             },
             selection: fallow_types::issue_filter_set::Selection::Only(
                 fallow_types::rules::SelectorSet::empty()
-                    .with(fallow_types::rules::Selector::UnusedExports),
+                    .with(fallow_types::rules::Selector::UnusedExports)
+                    .rules(),
             ),
             ..api::DeadCodeOptions::default()
         };

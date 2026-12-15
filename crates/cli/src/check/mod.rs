@@ -64,9 +64,9 @@ pub enum ArchitectureSelection {
     /// Every dead-code finding (the default).
     #[default]
     All,
-    /// Only the architecture findings (`--only architecture`).
+    /// Only the architecture findings (`--only-analyses architecture`).
     Only,
-    /// Every finding except the architecture findings (`--skip architecture`).
+    /// Every finding except the architecture findings (`--skip-analyses architecture`).
     Exclude,
 }
 
@@ -122,7 +122,7 @@ pub enum CheckSurface {
     #[default]
     DeadCode,
     /// `fallow architecture`: cycles, boundaries and rule-pack policy rules.
-    Architecture(requested_rules::ArchitectureSelectors),
+    Architecture(fallow_types::issue_filter_set::Selection<fallow_types::rules::RuleSet>),
 }
 
 impl CheckSurface {
@@ -587,7 +587,7 @@ fn apply_rules_and_filters(
         && (hidden > 0 || opts.regression_opts.fail_on_regression)
     {
         eprintln!(
-            "Note: --unused-deps excludes misplaced dependencies ({hidden} before baseline comparison). Use --unused-deps --misplaced-deps to keep the v3 selection."
+            "Note: This selection excludes misplaced dependencies ({hidden} before baseline comparison). Use --only-rules unused-deps,misplaced-deps to keep the v3 selection."
         );
     }
     rules::apply_rules(results, config);
@@ -623,7 +623,7 @@ fn warn_scoped_regression_save(opts: &CheckOptions<'_>) {
     }
     eprintln!(
         "Warning: saving regression baseline from a scoped run (--changed-since, \
-         --workspace, --changed-workspaces, a path, or --only/--skip architecture). \
+         --workspace, --changed-workspaces, a path, or --only-analyses/--skip-analyses architecture). \
          The baseline will reflect only scoped results, not the full project."
     );
 }
@@ -845,14 +845,22 @@ fn complete_check_execution(input: CheckCompletionInput<'_>) -> CheckResult {
 /// Warn about filters for test-side rules, which find nothing in production
 /// mode.
 fn warn_test_side_filters_in_production(filters: &IssueFilters) {
-    if filters.selected.contains(Selector::TestOnlyExports) {
+    if filters
+        .selection
+        .explicit()
+        .includes(Selector::TestOnlyExports)
+    {
         eprintln!(
-            "Warning: --test-only-exports finds nothing in production mode. A production run can report unused exports and unused types."
+            "Warning: --only-rules test-only-export finds nothing in production mode. A production run can report unused exports and unused types."
         );
     }
-    if filters.selected.contains(Selector::LowSignalTests) {
+    if filters
+        .selection
+        .explicit()
+        .includes(Selector::LowSignalTests)
+    {
         eprintln!(
-            "Warning: --low-signal-tests finds nothing in production mode because production mode skips test files."
+            "Warning: --only-rules low-signal-test finds nothing in production mode because production mode skips test files."
         );
     }
 }
@@ -952,11 +960,16 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
         .then(|| fallow_engine::audit::audit_keys::dead_code_keys(&data.results, &config.root));
     let (type_aware, type_coupling, public_api_signatures) = if config.type_aware.enabled {
         let include_symbol_use = if opts.filters.any_active() {
-            opts.filters.selected.contains(Selector::UnusedExports)
-                || opts.filters.selected.contains(Selector::UnusedTypes)
-                || opts.filters.selected.contains(Selector::UnusedClassMembers)
-                || opts.filters.selected.contains(Selector::TestOnlyExports)
-                || opts.filters.selected.contains(Selector::StaleSuppressions)
+            let selected = opts.filters.selection.selected();
+            [
+                Selector::UnusedExports,
+                Selector::UnusedTypes,
+                Selector::UnusedClassMembers,
+                Selector::TestOnlyExports,
+                Selector::StaleSuppressions,
+            ]
+            .into_iter()
+            .any(|selector| selected.includes(selector))
         } else {
             fallow_config::any_symbol_use_rule_active(&config.rules)
         };
@@ -1042,6 +1055,7 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
         // the refined set. They only remove findings, so this pass keeps what
         // the first pass kept. The first pass only saves sidecar work.
         apply_scope_filters(opts, &config, &mut data, ws_roots.as_ref(), &change_scope);
+        opts.filters.selection.retain_rules(&mut data.results);
         // Reconciliation can add findings a syntactic pass never produced, so
         // effective severities are resolved once more over the refined set.
         // The pass removes findings and writes each gate severity again, so a
@@ -1083,7 +1097,7 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
         },
     )?;
 
-    // The bare `--only architecture` / `--skip architecture` selection narrows
+    // The bare `--only-analyses architecture` / `--skip-analyses architecture` selection narrows
     // the report only. Health keeps the findings a run without it would see.
     let health_results = select_architecture_findings(opts, &mut data.results);
 

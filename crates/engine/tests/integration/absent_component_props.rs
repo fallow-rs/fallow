@@ -40,8 +40,7 @@ fn options(root: &std::path::Path, selected: bool) -> DeadCodeOptions {
     };
     if selected {
         options.selection = fallow_types::issue_filter_set::Selection::Only(
-            fallow_types::rules::SelectorSet::empty()
-                .with(fallow_types::rules::Selector::AbsentComponentProps),
+            fallow_types::rules::Selector::AbsentComponentProps.rules(),
         );
     }
     options

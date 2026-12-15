@@ -333,8 +333,8 @@ pub struct CombinedOutput<Check, Dupes, Health> {
     /// for the run (issue #2366). See `CheckOutput::workspace_diagnostics` for
     /// the full contract: root-relative paths, omitted when empty. The
     /// combined envelope carries them here rather than inside a section, so a
-    /// run that skips a section (`--skip check`, `--only health`,
-    /// `--only dupes`) still reports every diagnostic its analyses recorded.
+    /// run that skips a section (`--skip-analyses dead-code`, `--only-analyses health`,
+    /// `--only-analyses duplication`) still reports every diagnostic its analyses recorded.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workspace_diagnostics: Vec<WorkspaceDiagnostic>,
     /// Read-only follow-up commands aggregated across the combined run's

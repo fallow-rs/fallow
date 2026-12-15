@@ -65,7 +65,7 @@ fn note_type_aware_require_inert(opts: &AuditOptions<'_>, type_aware: AuditTypeA
     }
     eprintln!(
         "Note: --type-aware-require did not run: this audit skips the dead-code sub-analysis \
-         (--only, --skip or the audit config), which is the only one that uses type-aware analysis."
+         (--only-analyses, --skip-analyses or the audit config), which is the only one that uses type-aware analysis."
     );
 }
 

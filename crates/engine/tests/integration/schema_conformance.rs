@@ -53,7 +53,7 @@ use fallow_engine::programmatic::{
     serialize_trace_export_programmatic_json,
 };
 use fallow_types::issue_filter_set::Selection;
-use fallow_types::rules::{Selector, SelectorSet};
+use fallow_types::rules::Selector;
 use serde_json::Value;
 
 /// Path to the committed schema, resolved from this crate's manifest dir so the
@@ -192,7 +192,7 @@ fn dead_code_document_conforms() {
     let project = small_project();
     let run = run_dead_code(&DeadCodeOptions {
         analysis: analysis_at(project.path()),
-        selection: Selection::Only(SelectorSet::empty().with(Selector::UnusedExports)),
+        selection: Selection::Only(Selector::UnusedExports.rules()),
         ..DeadCodeOptions::default()
     })
     .expect("dead-code runs");

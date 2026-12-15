@@ -72,7 +72,7 @@ fn head_run(root: &Path, env: &[(&str, &str)]) -> ResolvedRun {
         SelectionInput::Lists {
             only: Vec::new(),
             skip: Vec::new(),
-            origin: Origin::Flag("--only"),
+            origin: Origin::Flag("--only-analyses"),
         },
     );
     inputs.root = Some(Given {

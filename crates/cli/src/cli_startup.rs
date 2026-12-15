@@ -443,12 +443,20 @@ fn migration_error(error: clap::Error) -> clap::Error {
         {
             format!("Use `fallow health {flag}`.")
         }
-        "--only" | "--skip" if matches!(error.get(ContextKind::InvalidValue), Some(ContextValue::String(value)) if value == "check") =>
+        "--only-analyses" | "--skip-analyses" | "--only" | "--skip" if matches!(error.get(ContextKind::InvalidValue), Some(ContextValue::String(value)) if value == "check") =>
         {
             return clap::Error::raw(
                 ErrorKind::InvalidValue,
                 format!("`{flag} check` was removed. Use `{flag} dead-code`."),
             );
+        }
+        "--only-analyses" | "--skip-analyses" | "--only" | "--skip" if error.kind() == ErrorKind::InvalidValue => {
+            if let (Some(ContextValue::String(value)), Some(ContextValue::Strings(allowed))) =
+                (error.get(ContextKind::InvalidValue), error.get(ContextKind::ValidValue))
+            {
+                return crate::rule_selection_args::analysis_error(flag, value, allowed);
+            }
+            return error;
         }
         "--dupes-mode"
         | "--dupes-near"
@@ -829,10 +837,9 @@ fn handle_cli_parse_error(err: &clap::Error) -> ExitCode {
             .as_deref(),
             Some("dead-code")
         )
-        && let Some(replacement) = fallow_types::rules::RULES
-            .iter()
-            .find(|row| row.filter_flag() == Some(flag.as_str()))
-            .and_then(|row| row.architecture_flag())
+        && fallow_types::rules::Selector::from_cli_flag(flag)
+            .is_some_and(|s| s.architecture_flag().is_some())
+        && let Some(replacement) = fallow_types::rules::rule_flag_replacement(flag)
     {
         return crate::error::emit_programmatic_error(
             &fallow_output::ProgrammaticError::new(
@@ -1050,11 +1057,11 @@ fn global_filter_error(cli: &Cli) -> Option<&'static str> {
             && cli.skip.is_empty()
         {
             return Some(
-                "--only must be passed after `baselines prune`, for example `fallow baselines prune --only dead-code`",
+                "Pass --only-analyses after `baselines prune`, as in `fallow baselines prune --only-analyses dead-code`",
             );
         }
         return Some(
-            "--only and --skip can only be used without a subcommand. For audit, pass them after `audit`; for baselines prune, pass `--only` after `baselines prune`",
+            "Use --only-analyses or --skip-analyses on the bare run, after `audit` or after `config --resolved`. For baselines, pass --only-analyses after `baselines prune`.",
         );
     }
     if (cli.production_dead_code || cli.production_health || cli.production_dupes)
@@ -1065,7 +1072,7 @@ fn global_filter_error(cli: &Cli) -> Option<&'static str> {
         );
     }
     if !cli.only.is_empty() && !cli.skip.is_empty() {
-        return Some("--only and --skip are mutually exclusive");
+        return Some("--only-analyses and --skip-analyses are mutually exclusive");
     }
     None
 }

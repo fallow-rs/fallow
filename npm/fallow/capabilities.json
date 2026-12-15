@@ -2145,28 +2145,28 @@
       }
     },
     {
-      "name": "--only",
+      "name": "--only-analyses",
       "type": "string",
       "required": false,
       "description": "Run only the specified analyses in bare combined mode (comma-separated)",
-      "long_description": "Run only the specified analyses in bare combined mode (comma-separated).\n\nValues: `dead-code`, `dupes`, `health`, `architecture`. Use `--only architecture` for cycles, boundaries and policy rules.",
+      "long_description": "Run only the specified analyses in bare combined mode (comma-separated).\n\nValues: `dead-code`, `duplication`, `health`, `architecture`. Use `--only-analyses architecture` for cycles, boundaries and policy rules.",
       "possible_values": [
         "dead-code",
-        "dupes",
+        "duplication",
         "health",
         "architecture"
       ],
       "command_support": null
     },
     {
-      "name": "--skip",
+      "name": "--skip-analyses",
       "type": "string",
       "required": false,
       "description": "Skip the specified analyses in bare combined mode (comma-separated)",
-      "long_description": "Skip the specified analyses in bare combined mode (comma-separated).\n\nValues: `dead-code`, `dupes`, `health`, `architecture`. Use `--skip architecture` to omit cycles, boundaries and policy rules.",
+      "long_description": "Skip the specified analyses in bare combined mode (comma-separated).\n\nValues: `dead-code`, `duplication`, `health`, `architecture`. Use `--skip-analyses architecture` to omit cycles, boundaries and policy rules.",
       "possible_values": [
         "dead-code",
-        "dupes",
+        "duplication",
         "health",
         "architecture"
       ],
@@ -2607,404 +2607,258 @@
       "description": "Analyze a project for unused code and dependency hygiene",
       "flags": [
         {
+          "name": "--only-rules",
+          "type": "string",
+          "required": false,
+          "description": "Report only these rules or groups (comma-separated, repeatable). An empty list reports nothing.",
+          "long_description": "Report only these rules or groups (comma-separated, repeatable). An empty list reports nothing. Use a report rule code or a group. Valid names: unused-deps, misplaced-deps, suppressions, unused-file, unused-export, unused-type, private-type-leak, deprecated-export-in-use, unused-dependency, unused-dev-dependency, unused-optional-dependency, unused-enum-member, unused-class-member, unused-protected-class-member, namespace-escape, test-only-export, low-signal-test, unused-namespace-member, unused-store-member, unresolved-import, unlisted-dependency, unlisted-binary, duplicate-export, duplicate-export-alias, type-only-dependency, test-only-dependency, dev-dependency-in-production, invalid-client-export, mixed-client-server-barrel, misplaced-directive, unprovided-inject, unrendered-component, unused-component-prop, absent-component-prop, constant-parameter, unused-component-emit, unused-component-input, unused-component-output, unused-svelte-event, unused-server-action, unused-load-data-key, unused-effect-layer, unused-tagged-error, unproduced-catch-tag, route-collision, dynamic-segment-name-conflict, stale-suppression, missing-suppression-reason, unused-catalog-entry, empty-catalog-group, unresolved-catalog-reference, unused-dependency-override, misconfigured-dependency-override, prop-drilling, thin-wrapper, duplicate-prop-shape."
+        },
+        {
+          "name": "--skip-rules",
+          "type": "string",
+          "required": false,
+          "description": "Exclude these rules or groups (comma-separated, repeatable).",
+          "long_description": "Exclude these rules or groups (comma-separated, repeatable). Use a report rule code or a group. Valid names: unused-deps, misplaced-deps, suppressions, unused-file, unused-export, unused-type, private-type-leak, deprecated-export-in-use, unused-dependency, unused-dev-dependency, unused-optional-dependency, unused-enum-member, unused-class-member, unused-protected-class-member, namespace-escape, test-only-export, low-signal-test, unused-namespace-member, unused-store-member, unresolved-import, unlisted-dependency, unlisted-binary, duplicate-export, duplicate-export-alias, type-only-dependency, test-only-dependency, dev-dependency-in-production, invalid-client-export, mixed-client-server-barrel, misplaced-directive, unprovided-inject, unrendered-component, unused-component-prop, absent-component-prop, constant-parameter, unused-component-emit, unused-component-input, unused-component-output, unused-svelte-event, unused-server-action, unused-load-data-key, unused-effect-layer, unused-tagged-error, unproduced-catch-tag, route-collision, dynamic-segment-name-conflict, stale-suppression, missing-suppression-reason, unused-catalog-entry, empty-catalog-group, unresolved-catalog-reference, unused-dependency-override, misconfigured-dependency-override, prop-drilling, thin-wrapper, duplicate-prop-shape."
+        },
+        {
           "name": "--unused-files",
           "type": "bool",
           "required": false,
-          "description": "Only report unused files",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report unused files"
         },
         {
           "name": "--unused-exports",
           "type": "bool",
           "required": false,
-          "description": "Only report unused exports",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report unused exports"
         },
         {
           "name": "--unused-deps",
           "type": "bool",
           "required": false,
-          "description": "Report unused production, development and optional dependencies. Add --misplaced-deps for the v3 selection",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Report unused production, development and optional dependencies. Use --only-rules unused-deps,misplaced-deps for the v3 selection"
         },
         {
           "name": "--misplaced-deps",
           "type": "bool",
           "required": false,
-          "description": "Report type-only and test-only dependencies and devDependencies used in production",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Report type-only and test-only dependencies and devDependencies used in production"
         },
         {
           "name": "--unused-types",
           "type": "bool",
           "required": false,
-          "description": "Only report unused type exports",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report unused type exports"
         },
         {
           "name": "--private-type-leaks",
           "type": "bool",
           "required": false,
-          "description": "Only report private type leak findings (enables this opt-in rule)",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report private type leak findings (enables this opt-in rule)"
         },
         {
           "name": "--deprecated-exports-in-use",
           "type": "bool",
           "required": false,
-          "description": "Only report `@deprecated` exports that are still in use",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report `@deprecated` exports that are still in use"
         },
         {
           "name": "--unused-enum-members",
           "type": "bool",
           "required": false,
-          "description": "Only report unused enum members",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report unused enum members"
         },
         {
           "name": "--unused-class-members",
           "type": "bool",
           "required": false,
-          "description": "Only report unused class members",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report unused class members"
         },
         {
           "name": "--unused-store-members",
           "type": "bool",
           "required": false,
-          "description": "Only report unused store members",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report unused store members"
         },
         {
           "name": "--unused-namespace-members",
           "type": "bool",
           "required": false,
-          "description": "Only report unused namespace members",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report unused namespace members"
         },
         {
           "name": "--unused-protected-class-members",
           "type": "bool",
           "required": false,
-          "description": "Only report unused protected class members",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report unused protected class members"
         },
         {
           "name": "--namespace-escapes",
           "type": "bool",
           "required": false,
-          "description": "Only report namespace imports used as a whole value (enables this opt-in rule)",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report namespace imports used as a whole value (enables this opt-in rule)"
         },
         {
           "name": "--test-only-exports",
           "type": "bool",
           "required": false,
-          "description": "Only report exports used only by test files (enables this opt-in rule)",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report exports used only by test files (enables this opt-in rule)"
         },
         {
           "name": "--low-signal-tests",
           "type": "bool",
           "required": false,
-          "description": "Only report low-signal tests (enables this opt-in rule)",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report low-signal tests (enables this opt-in rule)"
         },
         {
           "name": "--unprovided-injects",
           "type": "bool",
           "required": false,
-          "description": "Only report unprovided injects",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report unprovided injects"
         },
         {
           "name": "--unrendered-components",
           "type": "bool",
           "required": false,
-          "description": "Only report unrendered components",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report unrendered components"
         },
         {
           "name": "--unused-component-props",
           "type": "bool",
           "required": false,
-          "description": "Only report unused component props",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report unused component props"
         },
         {
           "name": "--absent-component-props",
           "type": "bool",
           "required": false,
-          "description": "Only report optional props omitted by all reachable callers (enables this opt-in rule)",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report optional props omitted by all reachable callers (enables this opt-in rule)"
         },
         {
           "name": "--constant-parameters",
           "type": "bool",
           "required": false,
-          "description": "Only report parameters that receive the same value at every visible call site (enables this opt-in rule)",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report parameters that receive the same value at every visible call site (enables this opt-in rule)"
         },
         {
           "name": "--unused-component-emits",
           "type": "bool",
           "required": false,
-          "description": "Only report unused component emits",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report unused component emits"
         },
         {
           "name": "--unused-component-inputs",
           "type": "bool",
           "required": false,
-          "description": "Only report unused component inputs",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report unused component inputs"
         },
         {
           "name": "--unused-component-outputs",
           "type": "bool",
           "required": false,
-          "description": "Only report unused component outputs",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report unused component outputs"
         },
         {
           "name": "--unused-svelte-events",
           "type": "bool",
           "required": false,
-          "description": "Only report unused Svelte dispatched events",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report unused Svelte dispatched events"
         },
         {
           "name": "--unused-effect-layers",
           "type": "bool",
           "required": false,
-          "description": "Only report Effect layers composed only into unused layers",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report Effect layers composed only into unused layers"
         },
         {
           "name": "--unused-tagged-errors",
           "type": "bool",
           "required": false,
-          "description": "Only report Effect tagged errors that no code creates",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report Effect tagged errors that no code creates"
         },
         {
           "name": "--unproduced-catch-tags",
           "type": "bool",
           "required": false,
-          "description": "Only report `catchTag` handlers for tags that no code creates",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report `catchTag` handlers for tags that no code creates"
         },
         {
           "name": "--unused-server-actions",
           "type": "bool",
           "required": false,
-          "description": "Only report unused server actions",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report unused server actions"
         },
         {
           "name": "--unused-load-data-keys",
           "type": "bool",
           "required": false,
-          "description": "Only report unused route load and loader data keys",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report unused route load and loader data keys"
         },
         {
           "name": "--unresolved-imports",
           "type": "bool",
           "required": false,
-          "description": "Only report unresolved imports",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report unresolved imports"
         },
         {
           "name": "--unlisted-deps",
           "type": "bool",
           "required": false,
-          "description": "Only report unlisted dependencies",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report unlisted dependencies"
         },
         {
           "name": "--unlisted-binaries",
           "type": "bool",
           "required": false,
-          "description": "Only report binaries not provided by any installed package",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report binaries not provided by any installed package"
         },
         {
           "name": "--duplicate-exports",
           "type": "bool",
           "required": false,
-          "description": "Only report duplicate exports",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report duplicate exports"
         },
         {
           "name": "--duplicate-export-aliases",
           "type": "bool",
           "required": false,
-          "description": "Only report bindings exported under two or more names from the same file",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report bindings exported under two or more names from the same file"
         },
         {
           "name": "--stale-suppressions",
           "type": "bool",
           "required": false,
-          "description": "Only report stale suppression comments",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report stale suppression comments"
         },
         {
           "name": "--unused-catalog-entries",
           "type": "bool",
           "required": false,
-          "description": "Only report unused pnpm or Bun catalog entries",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report unused pnpm or Bun catalog entries"
         },
         {
           "name": "--empty-catalog-groups",
           "type": "bool",
           "required": false,
-          "description": "Only report empty pnpm or Bun catalog groups",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report empty pnpm or Bun catalog groups"
         },
         {
           "name": "--unresolved-catalog-references",
           "type": "bool",
           "required": false,
-          "description": "Only report unresolved pnpm or Bun catalog references",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report unresolved pnpm or Bun catalog references"
         },
         {
           "name": "--unused-dependency-overrides",
           "type": "bool",
           "required": false,
-          "description": "Only report unused package-manager dependency overrides",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report unused package-manager dependency overrides"
         },
         {
           "name": "--misconfigured-dependency-overrides",
           "type": "bool",
           "required": false,
-          "description": "Only report misconfigured package-manager dependency overrides",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report misconfigured package-manager dependency overrides"
         },
         {
           "name": "--include-dupes",
@@ -3087,34 +2941,36 @@
           ]
         },
         {
+          "name": "--only-rules",
+          "type": "string",
+          "required": false,
+          "description": "Report only these rules or groups (comma-separated, repeatable). An empty list reports nothing.",
+          "long_description": "Report only these rules or groups (comma-separated, repeatable). An empty list reports nothing. Use a report rule code or a group. Valid names: cycles, boundaries, circular-dependency, re-export-cycle, package-cycle, boundary-violation, boundary-coverage, boundary-call-violation, policy-violation."
+        },
+        {
+          "name": "--skip-rules",
+          "type": "string",
+          "required": false,
+          "description": "Exclude these rules or groups (comma-separated, repeatable).",
+          "long_description": "Exclude these rules or groups (comma-separated, repeatable). Use a report rule code or a group. Valid names: cycles, boundaries, circular-dependency, re-export-cycle, package-cycle, boundary-violation, boundary-coverage, boundary-call-violation, policy-violation."
+        },
+        {
           "name": "--cycles",
           "type": "bool",
           "required": false,
-          "description": "Only report import cycles: circular dependencies, re-export cycles, and package cycles",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report import cycles: circular dependencies, re-export cycles, and package cycles"
         },
         {
           "name": "--boundaries",
           "type": "bool",
           "required": false,
-          "description": "Only report boundary violations, boundary coverage, and forbidden calls",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report boundary violations, boundary coverage, and forbidden calls"
         },
         {
           "name": "--policy",
           "type": "bool",
           "required": false,
-          "description": "Only report rule-pack policy violations",
-          "possible_values": [
-            "true",
-            "false"
-          ]
+          "description": "Only report rule-pack policy violations"
         },
         {
           "name": "--file",
@@ -3860,25 +3716,25 @@
           ]
         },
         {
-          "name": "--only",
+          "name": "--only-analyses",
           "type": "string",
           "required": false,
-          "description": "With `--resolved`: run only these analyses, as `--only` of the bare run or of `fallow audit` does",
+          "description": "With `--resolved`: run only these analyses, as `--only-analyses` of the bare run or of `fallow audit` does",
           "possible_values": [
             "dead-code",
-            "dupes",
+            "duplication",
             "health",
             "architecture"
           ]
         },
         {
-          "name": "--skip",
+          "name": "--skip-analyses",
           "type": "string",
           "required": false,
-          "description": "With `--resolved`: skip these analyses, as `--skip` of the bare run or of `fallow audit` does",
+          "description": "With `--resolved`: skip these analyses, as `--skip-analyses` of the bare run or of `fallow audit` does",
           "possible_values": [
             "dead-code",
-            "dupes",
+            "duplication",
             "health",
             "architecture"
           ]
@@ -4679,25 +4535,25 @@
           "description": "Absolute path prefix to strip from coverage file paths before matching. Use this if coverage was generated under a different checkout root in CI or Docker; also configurable via `FALLOW_COVERAGE_ROOT` or `health.coverageRoot`"
         },
         {
-          "name": "--only",
+          "name": "--only-analyses",
           "type": "string",
           "required": false,
-          "description": "Run only these analyses (comma-separated: `dead-code`, `architecture`, `dupes`, `health`), replacing `audit.deadCode`, `audit.health`, and `audit.dupes`. Review briefs (`--brief`) always run every analysis",
+          "description": "Run only these analyses (comma-separated: `dead-code`, `architecture`, `duplication`, `health`), replacing `audit.deadCode`, `audit.health`, and `audit.dupes`. Review briefs (`--brief`) always run every analysis",
           "possible_values": [
             "dead-code",
-            "dupes",
+            "duplication",
             "health",
             "architecture"
           ]
         },
         {
-          "name": "--skip",
+          "name": "--skip-analyses",
           "type": "string",
           "required": false,
-          "description": "Skip these analyses (comma-separated: `dead-code`, `architecture`, `dupes`, `health`) in addition to the `audit.*` config settings",
+          "description": "Skip these analyses (comma-separated: `dead-code`, `architecture`, `duplication`, `health`) in addition to the `audit.*` config settings",
           "possible_values": [
             "dead-code",
-            "dupes",
+            "duplication",
             "health",
             "architecture"
           ]
@@ -4760,7 +4616,7 @@
           "type": "bool",
           "required": false,
           "description": "Fail the audit on a `warn` finding that the gate counts. Overrides `audit.failOnWarnings` in the config file",
-          "long_description": "Fail the audit on a `warn` finding that the gate counts. Overrides `audit.failOnWarnings` in the config file.\n\nA counted `warn` dead-code, complexity or clone-group finding then fails the verdict with exit code 1. Each finding keeps its configured severity. Diff-risk findings and worsened findings that the gate does not count stay `warn`. Use with `--only dead-code` to gate on new dead code only.",
+          "long_description": "Fail the audit on a `warn` finding that the gate counts. Overrides `audit.failOnWarnings` in the config file.\n\nA counted `warn` dead-code, complexity or clone-group finding then fails the verdict with exit code 1. Each finding keeps its configured severity. Diff-risk findings and worsened findings that the gate does not count stay `warn`. Use with `--only-analyses dead-code` to gate on new dead code only.",
           "possible_values": [
             "true",
             "false"
@@ -5246,7 +5102,7 @@
     }
   ],
   "default_command": null,
-  "default_behavior": "Runs all analyses (dead-code + dupes + health). Use --only/--skip to select.",
+  "default_behavior": "Runs dead code, architecture, duplication and health. Use --only-analyses or --skip-analyses to select.",
   "issue_types": [
     {
       "id": "unused-file",
@@ -5260,6 +5116,7 @@
       "aliases": [],
       "lsp": true,
       "filter_flag": "--unused-files",
+      "only_rules": "unused-file",
       "result_key": "unused_files",
       "summary_label": "Unused files",
       "summary_docs_anchor": "unused-files",
@@ -5293,6 +5150,7 @@
       "aliases": [],
       "lsp": true,
       "filter_flag": "--unused-exports",
+      "only_rules": "unused-export",
       "result_key": "unused_exports",
       "summary_label": "Unused exports",
       "summary_docs_anchor": "unused-exports",
@@ -5326,6 +5184,7 @@
       "aliases": [],
       "lsp": true,
       "filter_flag": "--unused-types",
+      "only_rules": "unused-type",
       "result_key": "unused_types",
       "summary_label": "Unused types",
       "summary_docs_anchor": "unused-types",
@@ -5359,6 +5218,7 @@
       "aliases": [],
       "lsp": true,
       "filter_flag": "--private-type-leaks",
+      "only_rules": "private-type-leak",
       "result_key": "private_type_leaks",
       "summary_label": "Private type leaks",
       "summary_docs_anchor": "private-type-leaks",
@@ -5392,6 +5252,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": "--deprecated-exports-in-use",
+      "only_rules": "deprecated-export-in-use",
       "result_key": "deprecated_exports_in_use",
       "summary_label": "Deprecated exports in use",
       "summary_docs_anchor": "deprecated-exports-in-use",
@@ -5425,6 +5286,7 @@
       "aliases": [],
       "lsp": true,
       "filter_flag": "--unused-deps",
+      "only_rules": "unused-dependency",
       "result_key": "unused_dependencies",
       "summary_label": "Unused dependencies",
       "summary_docs_anchor": "unused-dependencies",
@@ -5441,7 +5303,7 @@
       "default_severity": "error",
       "opt_in": false,
       "frameworks": [],
-      "note": "--unused-deps selects unused packages. Use --unused-deps --misplaced-deps for the v3 selection.",
+      "note": "--only-rules unused-deps selects unused packages. Use --only-rules unused-deps,misplaced-deps for the v3 selection.",
       "license": "free",
       "license_note": null,
       "docs_url": "https://fallow.tools/docs/rules/unused-dependency/"
@@ -5461,6 +5323,7 @@
       ],
       "lsp": true,
       "filter_flag": "--unused-deps",
+      "only_rules": "unused-dev-dependency",
       "result_key": "unused_dev_dependencies",
       "summary_label": "Unused devDependencies",
       "summary_docs_anchor": "unused-dependencies",
@@ -5477,7 +5340,7 @@
       "default_severity": "warn",
       "opt_in": false,
       "frameworks": [],
-      "note": "--unused-deps selects unused packages. Use --unused-deps --misplaced-deps for the v3 selection.",
+      "note": "--only-rules unused-deps selects unused packages. Use --only-rules unused-deps,misplaced-deps for the v3 selection.",
       "license": "free",
       "license_note": null,
       "docs_url": "https://fallow.tools/docs/rules/unused-dev-dependency/"
@@ -5497,6 +5360,7 @@
       ],
       "lsp": true,
       "filter_flag": "--unused-deps",
+      "only_rules": "unused-optional-dependency",
       "result_key": "unused_optional_dependencies",
       "summary_label": "Unused optionalDependencies",
       "summary_docs_anchor": "unused-dependencies",
@@ -5513,7 +5377,7 @@
       "default_severity": "warn",
       "opt_in": false,
       "frameworks": [],
-      "note": "--unused-deps selects unused packages. Use --unused-deps --misplaced-deps for the v3 selection.",
+      "note": "--only-rules unused-deps selects unused packages. Use --only-rules unused-deps,misplaced-deps for the v3 selection.",
       "license": "free",
       "license_note": null,
       "docs_url": "https://fallow.tools/docs/rules/unused-optional-dependency/"
@@ -5530,6 +5394,7 @@
       "aliases": [],
       "lsp": true,
       "filter_flag": "--misplaced-deps",
+      "only_rules": "type-only-dependency",
       "result_key": "type_only_dependencies",
       "summary_label": "Type-only dependencies",
       "summary_docs_anchor": "type-only-dependencies",
@@ -5546,7 +5411,7 @@
       "default_severity": "warn",
       "opt_in": false,
       "frameworks": [],
-      "note": "--misplaced-deps reports this kind only in --production mode",
+      "note": "--only-rules misplaced-deps reports this kind only in --production mode",
       "license": "free",
       "license_note": null,
       "docs_url": "https://fallow.tools/docs/rules/type-only-dependency/"
@@ -5563,6 +5428,7 @@
       "aliases": [],
       "lsp": true,
       "filter_flag": "--misplaced-deps",
+      "only_rules": "test-only-dependency",
       "result_key": "test_only_dependencies",
       "summary_label": "Test-only dependencies",
       "summary_docs_anchor": "test-only-dependencies",
@@ -5579,7 +5445,7 @@
       "default_severity": "warn",
       "opt_in": false,
       "frameworks": [],
-      "note": "--misplaced-deps excludes this kind in --production mode",
+      "note": "--only-rules misplaced-deps excludes this kind in --production mode",
       "license": "free",
       "license_note": null,
       "docs_url": "https://fallow.tools/docs/rules/test-only-dependency/"
@@ -5596,6 +5462,7 @@
       "aliases": [],
       "lsp": true,
       "filter_flag": "--misplaced-deps",
+      "only_rules": "dev-dependency-in-production",
       "result_key": "dev_dependencies_in_production",
       "summary_label": "Dev dependencies used in production",
       "summary_docs_anchor": "dev-dependencies-in-production",
@@ -5629,6 +5496,7 @@
       "aliases": [],
       "lsp": true,
       "filter_flag": "--unused-enum-members",
+      "only_rules": "unused-enum-member",
       "result_key": "unused_enum_members",
       "summary_label": "Unused enum members",
       "summary_docs_anchor": "unused-enum-members",
@@ -5662,6 +5530,7 @@
       "aliases": [],
       "lsp": true,
       "filter_flag": "--unused-class-members",
+      "only_rules": "unused-class-member",
       "result_key": "unused_class_members",
       "summary_label": "Unused class members",
       "summary_docs_anchor": "unused-class-members",
@@ -5697,6 +5566,7 @@
       ],
       "lsp": true,
       "filter_flag": "--unused-store-members",
+      "only_rules": "unused-store-member",
       "result_key": "unused_store_members",
       "summary_label": "Unused store members",
       "summary_docs_anchor": "unused-store-members",
@@ -5732,6 +5602,7 @@
       ],
       "lsp": true,
       "filter_flag": "--unused-protected-class-members",
+      "only_rules": "unused-protected-class-member",
       "result_key": "unused_protected_class_members",
       "summary_label": "Unused protected class members",
       "summary_docs_anchor": "unused-protected-class-members",
@@ -5767,6 +5638,7 @@
       ],
       "lsp": true,
       "filter_flag": "--namespace-escapes",
+      "only_rules": "namespace-escape",
       "result_key": "namespace_escapes",
       "summary_label": "Namespace escapes",
       "summary_docs_anchor": "namespace-escapes",
@@ -5802,6 +5674,7 @@
       ],
       "lsp": true,
       "filter_flag": "--test-only-exports",
+      "only_rules": "test-only-export",
       "result_key": "test_only_exports",
       "summary_label": "Test-only exports",
       "summary_docs_anchor": "test-only-exports",
@@ -5837,6 +5710,7 @@
       ],
       "lsp": true,
       "filter_flag": "--low-signal-tests",
+      "only_rules": "low-signal-test",
       "result_key": "low_signal_tests",
       "summary_label": "Low-signal tests",
       "summary_docs_anchor": "low-signal-tests",
@@ -5872,6 +5746,7 @@
       ],
       "lsp": true,
       "filter_flag": "--unused-namespace-members",
+      "only_rules": "unused-namespace-member",
       "result_key": "unused_namespace_members",
       "summary_label": "Unused namespace members",
       "summary_docs_anchor": "unused-namespace-members",
@@ -5905,6 +5780,7 @@
       "aliases": [],
       "lsp": true,
       "filter_flag": "--unresolved-imports",
+      "only_rules": "unresolved-import",
       "result_key": "unresolved_imports",
       "summary_label": "Unresolved imports",
       "summary_docs_anchor": "unresolved-imports",
@@ -5938,6 +5814,7 @@
       "aliases": [],
       "lsp": true,
       "filter_flag": "--unlisted-deps",
+      "only_rules": "unlisted-dependency",
       "result_key": "unlisted_dependencies",
       "summary_label": "Unlisted dependencies",
       "summary_docs_anchor": "unlisted-dependencies",
@@ -5971,6 +5848,7 @@
       "aliases": [],
       "lsp": true,
       "filter_flag": "--unlisted-binaries",
+      "only_rules": "unlisted-binary",
       "result_key": "unlisted_binaries",
       "summary_label": "Unlisted binaries",
       "summary_docs_anchor": "unlisted-binaries",
@@ -6004,6 +5882,7 @@
       "aliases": [],
       "lsp": true,
       "filter_flag": "--duplicate-exports",
+      "only_rules": "duplicate-export",
       "result_key": "duplicate_exports",
       "summary_label": "Duplicate exports",
       "summary_docs_anchor": "duplicate-exports",
@@ -6039,6 +5918,7 @@
       ],
       "lsp": true,
       "filter_flag": "--duplicate-export-aliases",
+      "only_rules": "duplicate-export-alias",
       "result_key": "duplicate_export_aliases",
       "summary_label": "Duplicate export aliases",
       "summary_docs_anchor": "duplicate-export-aliases",
@@ -6074,6 +5954,7 @@
       ],
       "lsp": true,
       "filter_flag": "--cycles",
+      "only_rules": "circular-dependency",
       "result_key": "circular_dependencies",
       "summary_label": "Circular dependencies",
       "summary_docs_anchor": "circular-dependencies",
@@ -6111,6 +5992,7 @@
       ],
       "lsp": true,
       "filter_flag": "--cycles",
+      "only_rules": "re-export-cycle",
       "result_key": "re_export_cycles",
       "summary_label": "Re-export cycles",
       "summary_docs_anchor": "re-export-cycles",
@@ -6146,6 +6028,7 @@
       ],
       "lsp": true,
       "filter_flag": "--cycles",
+      "only_rules": "package-cycle",
       "result_key": "package_cycles",
       "summary_label": "Package cycles",
       "summary_docs_anchor": "package-cycles",
@@ -6179,6 +6062,7 @@
       "aliases": [],
       "lsp": true,
       "filter_flag": "--boundaries",
+      "only_rules": "boundary-violation",
       "result_key": "boundary_violations",
       "summary_label": "Boundary violations",
       "summary_docs_anchor": "boundary-violations",
@@ -6214,6 +6098,7 @@
       ],
       "lsp": false,
       "filter_flag": "--boundaries",
+      "only_rules": "boundary-coverage",
       "result_key": "boundary_coverage_violations",
       "summary_label": "Boundary coverage",
       "summary_docs_anchor": "boundary-violations",
@@ -6250,6 +6135,7 @@
       ],
       "lsp": false,
       "filter_flag": "--boundaries",
+      "only_rules": "boundary-call-violation",
       "result_key": "boundary_call_violations",
       "summary_label": "Boundary calls",
       "summary_docs_anchor": "boundary-violations",
@@ -6285,6 +6171,7 @@
       ],
       "lsp": true,
       "filter_flag": "--policy",
+      "only_rules": "policy-violation",
       "result_key": "policy_violations",
       "summary_label": "Policy violations",
       "summary_docs_anchor": "policy-violations",
@@ -6318,6 +6205,7 @@
       "aliases": [],
       "lsp": true,
       "filter_flag": "--stale-suppressions",
+      "only_rules": "stale-suppression",
       "result_key": "stale_suppressions",
       "summary_label": "Stale suppressions",
       "summary_docs_anchor": "stale-suppressions",
@@ -6355,6 +6243,7 @@
       ],
       "lsp": false,
       "filter_flag": "--stale-suppressions",
+      "only_rules": "missing-suppression-reason",
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -6387,6 +6276,7 @@
       ],
       "lsp": true,
       "filter_flag": "--unused-catalog-entries",
+      "only_rules": "unused-catalog-entry",
       "result_key": "unused_catalog_entries",
       "summary_label": "Unused catalog entries",
       "summary_docs_anchor": "unused-catalog-entries",
@@ -6423,6 +6313,7 @@
       ],
       "lsp": true,
       "filter_flag": "--empty-catalog-groups",
+      "only_rules": "empty-catalog-group",
       "result_key": "empty_catalog_groups",
       "summary_label": "Empty catalog groups",
       "summary_docs_anchor": "empty-catalog-groups",
@@ -6459,6 +6350,7 @@
       ],
       "lsp": true,
       "filter_flag": "--unresolved-catalog-references",
+      "only_rules": "unresolved-catalog-reference",
       "result_key": "unresolved_catalog_references",
       "summary_label": "Unresolved catalog references",
       "summary_docs_anchor": "unresolved-catalog-references",
@@ -6496,6 +6388,7 @@
       ],
       "lsp": true,
       "filter_flag": "--unused-dependency-overrides",
+      "only_rules": "unused-dependency-override",
       "result_key": "unused_dependency_overrides",
       "summary_label": "Unused dependency overrides",
       "summary_docs_anchor": "unused-dependency-overrides",
@@ -6533,6 +6426,7 @@
       ],
       "lsp": true,
       "filter_flag": "--misconfigured-dependency-overrides",
+      "only_rules": "misconfigured-dependency-override",
       "result_key": "misconfigured_dependency_overrides",
       "summary_label": "Misconfigured dependency overrides",
       "summary_docs_anchor": "misconfigured-dependency-overrides",
@@ -6568,6 +6462,7 @@
       ],
       "lsp": true,
       "filter_flag": null,
+      "only_rules": "invalid-client-export",
       "result_key": "invalid_client_exports",
       "summary_label": "Invalid client exports",
       "summary_docs_anchor": "invalid-client-exports",
@@ -6605,6 +6500,7 @@
       ],
       "lsp": true,
       "filter_flag": null,
+      "only_rules": "mixed-client-server-barrel",
       "result_key": "mixed_client_server_barrels",
       "summary_label": "Mixed client/server barrels",
       "summary_docs_anchor": "mixed-client-server-barrels",
@@ -6640,6 +6536,7 @@
       ],
       "lsp": true,
       "filter_flag": null,
+      "only_rules": "misplaced-directive",
       "result_key": "misplaced_directives",
       "summary_label": "Misplaced directives",
       "summary_docs_anchor": "misplaced-directives",
@@ -6675,6 +6572,7 @@
       ],
       "lsp": true,
       "filter_flag": "--unprovided-injects",
+      "only_rules": "unprovided-inject",
       "result_key": "unprovided_injects",
       "summary_label": "Unprovided injects",
       "summary_docs_anchor": "unprovided-injects",
@@ -6710,6 +6608,7 @@
       ],
       "lsp": true,
       "filter_flag": "--unrendered-components",
+      "only_rules": "unrendered-component",
       "result_key": "unrendered_components",
       "summary_label": "Unrendered components",
       "summary_docs_anchor": "unrendered-components",
@@ -6745,6 +6644,7 @@
       ],
       "lsp": true,
       "filter_flag": "--absent-component-props",
+      "only_rules": "absent-component-prop",
       "result_key": "absent_component_props",
       "summary_label": "Absent optional component props",
       "summary_docs_anchor": "absent-component-props",
@@ -6780,6 +6680,7 @@
       ],
       "lsp": true,
       "filter_flag": "--constant-parameters",
+      "only_rules": "constant-parameter",
       "result_key": "constant_parameters",
       "summary_label": "Constant parameters",
       "summary_docs_anchor": "constant-parameters",
@@ -6815,6 +6716,7 @@
       ],
       "lsp": true,
       "filter_flag": "--unused-component-props",
+      "only_rules": "unused-component-prop",
       "result_key": "unused_component_props",
       "summary_label": "Unused component props",
       "summary_docs_anchor": "unused-component-props",
@@ -6850,6 +6752,7 @@
       ],
       "lsp": true,
       "filter_flag": "--unused-component-emits",
+      "only_rules": "unused-component-emit",
       "result_key": "unused_component_emits",
       "summary_label": "Unused component emits",
       "summary_docs_anchor": "unused-component-emits",
@@ -6885,6 +6788,7 @@
       ],
       "lsp": true,
       "filter_flag": "--unused-component-inputs",
+      "only_rules": "unused-component-input",
       "result_key": "unused_component_inputs",
       "summary_label": "Unused component inputs",
       "summary_docs_anchor": "unused-component-inputs",
@@ -6920,6 +6824,7 @@
       ],
       "lsp": true,
       "filter_flag": "--unused-component-outputs",
+      "only_rules": "unused-component-output",
       "result_key": "unused_component_outputs",
       "summary_label": "Unused component outputs",
       "summary_docs_anchor": "unused-component-outputs",
@@ -6955,6 +6860,7 @@
       ],
       "lsp": true,
       "filter_flag": "--unused-svelte-events",
+      "only_rules": "unused-svelte-event",
       "result_key": "unused_svelte_events",
       "summary_label": "Unused Svelte events",
       "summary_docs_anchor": "unused-svelte-events",
@@ -6990,6 +6896,7 @@
       ],
       "lsp": true,
       "filter_flag": "--unused-effect-layers",
+      "only_rules": "unused-effect-layer",
       "result_key": "unused_effect_layers",
       "summary_label": "Unused Effect layers",
       "summary_docs_anchor": "unused-effect-layers",
@@ -7025,6 +6932,7 @@
       ],
       "lsp": true,
       "filter_flag": "--unused-tagged-errors",
+      "only_rules": "unused-tagged-error",
       "result_key": "unused_tagged_errors",
       "summary_label": "Unused tagged errors",
       "summary_docs_anchor": "unused-tagged-errors",
@@ -7060,6 +6968,7 @@
       ],
       "lsp": true,
       "filter_flag": "--unproduced-catch-tags",
+      "only_rules": "unproduced-catch-tag",
       "result_key": "unproduced_catch_tags",
       "summary_label": "Unproduced catch tags",
       "summary_docs_anchor": "unproduced-catch-tags",
@@ -7095,6 +7004,7 @@
       ],
       "lsp": true,
       "filter_flag": "--unused-server-actions",
+      "only_rules": "unused-server-action",
       "result_key": "unused_server_actions",
       "summary_label": "Unused server actions",
       "summary_docs_anchor": "unused-server-actions",
@@ -7130,6 +7040,7 @@
       ],
       "lsp": true,
       "filter_flag": "--unused-load-data-keys",
+      "only_rules": "unused-load-data-key",
       "result_key": "unused_load_data_keys",
       "summary_label": "Unused load data keys",
       "summary_docs_anchor": "unused-load-data-keys",
@@ -7163,6 +7074,7 @@
       "aliases": [],
       "lsp": true,
       "filter_flag": null,
+      "only_rules": "prop-drilling",
       "result_key": "prop_drilling_chains",
       "summary_label": "Prop drilling",
       "summary_docs_anchor": "prop-drilling",
@@ -7198,6 +7110,7 @@
       ],
       "lsp": true,
       "filter_flag": null,
+      "only_rules": "thin-wrapper",
       "result_key": "thin_wrappers",
       "summary_label": "Thin wrappers",
       "summary_docs_anchor": "thin-wrapper",
@@ -7233,6 +7146,7 @@
       ],
       "lsp": true,
       "filter_flag": null,
+      "only_rules": "duplicate-prop-shape",
       "result_key": "duplicate_prop_shapes",
       "summary_label": "Duplicate prop shapes",
       "summary_docs_anchor": "duplicate-prop-shape",
@@ -7268,6 +7182,7 @@
       ],
       "lsp": true,
       "filter_flag": null,
+      "only_rules": "route-collision",
       "result_key": "route_collisions",
       "summary_label": "Route collisions",
       "summary_docs_anchor": "route-collisions",
@@ -7305,6 +7220,7 @@
       ],
       "lsp": true,
       "filter_flag": null,
+      "only_rules": "dynamic-segment-name-conflict",
       "result_key": "dynamic_segment_name_conflicts",
       "summary_label": "Dynamic segment conflicts",
       "summary_docs_anchor": "dynamic-segment-name-conflicts",
@@ -7340,6 +7256,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": "--complexity",
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -7369,6 +7286,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": "--complexity",
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -7398,6 +7316,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": "--complexity",
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -7427,6 +7346,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": "--complexity",
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -7456,6 +7376,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": "--complexity",
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -7485,6 +7406,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": "--targets",
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -7514,6 +7436,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -7543,6 +7466,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -7572,6 +7496,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -7601,6 +7526,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -7630,6 +7556,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -7659,6 +7586,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -7688,6 +7616,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": "--coverage-gaps",
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -7717,6 +7646,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": "--coverage-gaps",
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -7746,6 +7676,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -7775,6 +7706,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -7804,6 +7736,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -7833,6 +7766,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -7862,6 +7796,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -7891,6 +7826,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -7920,6 +7856,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -7949,6 +7886,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -7978,6 +7916,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8007,6 +7946,7 @@
       "aliases": [],
       "lsp": true,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8036,6 +7976,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8065,6 +8006,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8094,6 +8036,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8123,6 +8066,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8152,6 +8096,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8181,6 +8126,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8210,6 +8156,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8239,6 +8186,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8268,6 +8216,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8297,6 +8246,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8326,6 +8276,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8355,6 +8306,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8384,6 +8336,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8413,6 +8366,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8442,6 +8396,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8471,6 +8426,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8500,6 +8456,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8529,6 +8486,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8558,6 +8516,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8587,6 +8546,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8616,6 +8576,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8645,6 +8606,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8674,6 +8636,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8703,6 +8666,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8732,6 +8696,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8761,6 +8726,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8790,6 +8756,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8819,6 +8786,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8848,6 +8816,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8877,6 +8846,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8906,6 +8876,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8935,6 +8906,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8964,6 +8936,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -8993,6 +8966,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -9022,6 +8996,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -9051,6 +9026,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -9080,6 +9056,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -9109,6 +9086,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -9138,6 +9116,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -9167,6 +9146,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -9196,6 +9176,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -9225,6 +9206,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -9254,6 +9236,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -9283,6 +9266,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -9312,6 +9296,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -9341,6 +9326,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -9370,6 +9356,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -9399,6 +9386,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -9428,6 +9416,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -9457,6 +9446,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -9486,6 +9476,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -9515,6 +9506,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -9544,6 +9536,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -9573,6 +9566,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -9602,6 +9596,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -9631,6 +9626,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -9660,6 +9656,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,
@@ -9689,6 +9686,7 @@
       "aliases": [],
       "lsp": false,
       "filter_flag": null,
+      "only_rules": null,
       "result_key": null,
       "summary_label": null,
       "summary_docs_anchor": null,

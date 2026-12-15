@@ -542,7 +542,7 @@ pub enum TraceCli {
     },
 }
 
-/// Baseline kind selected by `fallow baselines prune --only`.
+/// Baseline kind selected by `fallow baselines prune --only-analyses`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, clap::ValueEnum)]
 pub enum BaselineKindArg {
     /// Dead-code baseline (`baselines.dead_code`).
@@ -550,6 +550,7 @@ pub enum BaselineKindArg {
     /// Health baseline (`baselines.health`).
     Health,
     /// Duplication baseline (`baselines.dupes`).
+    #[value(name = "duplication", alias = "dupes")]
     Dupes,
 }
 
@@ -572,7 +573,7 @@ pub enum BaselinesCli {
     /// `baselines.health`, and `baselines.dupes`, runs a full-project analysis
     /// (respecting `--production` and the config file), removes entries that
     /// match no current finding, and tightens health severity slots down to the
-    /// lower severities they cover. Use `--only` to select specific baseline
+    /// lower severities they cover. Use `--only-analyses` to select specific baseline
     /// kinds when other configured baselines use another mode. Never adds
     /// entries; use `fallow <command> --save-baseline` to record new findings.
     ///
@@ -585,9 +586,15 @@ pub enum BaselinesCli {
         #[arg(long, help_heading = "Gates")]
         check: bool,
 
-        /// Prune only these baseline kinds (`dead-code`, `health`, `dupes`).
+        /// Prune only these baseline kinds (`dead-code`, `health`, `duplication`).
         /// Repeatable or comma-separated.
-        #[arg(long, value_enum, value_delimiter = ',', help_heading = "Scope")]
+        #[arg(
+            long = "only-analyses",
+            alias = "only",
+            value_enum,
+            value_delimiter = ',',
+            help_heading = "Scope"
+        )]
         only: Vec<BaselineKindArg>,
 
         /// Dead-code baseline file to prune. Overrides `baselines.dead_code`.

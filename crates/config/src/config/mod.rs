@@ -720,7 +720,7 @@ pub struct FallowConfig {
     pub effect: EffectConfig,
 
     /// Set `includeTypes` to `true` to check type-only exports alongside values.
-    /// Enable the rule with `rules.test-only-exports` or `--test-only-exports`.
+    /// Enable the rule with `rules.test-only-exports` or `--only-rules test-only-export`.
     #[serde(default, skip_serializing_if = "TestOnlyExportsConfig::is_default")]
     pub test_only_exports: TestOnlyExportsConfig,
 

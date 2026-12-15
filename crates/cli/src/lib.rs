@@ -970,7 +970,7 @@ fn run_bare_combined(
     let output = dispatch.output;
     if cli.fail_on_parse_error && !analyses.run_check && !analyses.run_health {
         return error::emit_input_error_with_style(
-            "--fail-on-parse-error needs the dead-code or health analysis, and this run analyzes neither. Include dead-code or health in --only or --skip, or remove the flag.",
+            "--fail-on-parse-error needs the dead-code or health analysis, and this run analyzes neither. Include dead-code or health in --only-analyses or --skip-analyses, or remove the flag.",
             output,
             dispatch.json_style,
         );
@@ -1654,8 +1654,9 @@ mod tests {
         };
         assert!(
             args.selectors
-                .only
-                .contains(fallow_types::rules::Selector::UnusedClassMembers)
+                .0
+                .explicit()
+                .contains(fallow_types::rules::Rule::UnusedClassMember)
         );
     }
 

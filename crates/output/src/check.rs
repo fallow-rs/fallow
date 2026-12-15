@@ -288,7 +288,7 @@ pub struct CheckGroupedOutput {
     /// zero, like the flat `CheckOutput` field.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub cascade_hidden: usize,
-    /// Placement findings hidden by `--unused-deps` across all groups before baselines.
+    /// Placement findings hidden by `--only-rules unused-deps` across all groups before baselines.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub misplaced_dependencies_hidden: Option<usize>,
     /// This run's view of the loaded baseline, present only in baseline runs.

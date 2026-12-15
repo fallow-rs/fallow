@@ -154,7 +154,7 @@ selectors! {
         UnusedExports unused_exports "unused-exports" false
             "Only report unused exports.",
         UnusedDeps unused_deps "unused-deps" false
-            "Report unused production, development and optional dependencies. Add --misplaced-deps for the v3 selection.",
+            "Report unused production, development and optional dependencies. Use --only-rules unused-deps,misplaced-deps for the v3 selection.",
         MisplacedDeps misplaced_deps "misplaced-deps" false
             "Report type-only and test-only dependencies and devDependencies used in production.",
         UnusedTypes unused_types "unused-types" false
@@ -926,7 +926,24 @@ bitset!(RuleSet, Rule);
 bitset!(SelectorSet, Selector);
 
 impl SelectorSet {
-    pub(crate) const fn difference(self, excluded: Self) -> Self {
+    /// Expand each selected group into its member rules.
+    pub fn rules(self) -> RuleSet {
+        self.iter().fold(RuleSet::empty(), |set, selector| {
+            set.union(selector.rules())
+        })
+    }
+}
+
+impl RuleSet {
+    /// Rules common to both sets.
+    #[must_use]
+    pub const fn intersection(self, other: Self) -> Self {
+        Self([self.0[0] & other.0[0], self.0[1] & other.0[1]])
+    }
+
+    /// Remove the excluded rules.
+    #[must_use]
+    pub const fn difference(self, excluded: Self) -> Self {
         Self([self.0[0] & !excluded.0[0], self.0[1] & !excluded.0[1]])
     }
 }
@@ -984,3 +1001,163 @@ const fn validate_rules(rules: &[RuleDescriptor], selectors: &[SelectorDescripto
 }
 
 const _: () = validate_rules(&RULES, &SELECTORS);
+
+/// Commands that accept rule names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuleSurface {
+    /// Source, framework and dependency rules.
+    DeadCode,
+    /// Cycles, boundaries and policy rules.
+    Architecture,
+}
+
+/// Rule groups accepted in addition to the individual report codes.
+pub const RULE_GROUPS: &[(&str, RuleSet)] = &[
+    ("unused-deps", Selector::UnusedDeps.rules()),
+    ("misplaced-deps", Selector::MisplacedDeps.rules()),
+    (
+        "cycles",
+        Selector::CircularDeps
+            .rules()
+            .union(Selector::ReExportCycles.rules())
+            .union(Selector::PackageCycles.rules()),
+    ),
+    ("boundaries", Selector::BoundaryViolations.rules()),
+    ("suppressions", Selector::StaleSuppressions.rules()),
+];
+
+impl RuleDescriptor {
+    /// The command that accepts this finding code as a rule name.
+    pub const fn surface(&self) -> Option<RuleSurface> {
+        match self.selector {
+            Some(Selector::SharedState) => None,
+            Some(selector) if selector.architecture_flag().is_some() => {
+                Some(RuleSurface::Architecture)
+            }
+            Some(_) => Some(RuleSurface::DeadCode),
+            None => match self.rule {
+                Rule::PropDrilling | Rule::ThinWrapper | Rule::DuplicatePropShape => {
+                    Some(RuleSurface::DeadCode)
+                }
+                _ => None,
+            },
+        }
+    }
+}
+
+impl RuleSurface {
+    /// Names and their exact membership, in stable suggestion order.
+    pub fn names(self) -> impl Iterator<Item = (&'static str, RuleSet)> {
+        let groups = RULE_GROUPS.iter().copied().filter(move |(_, rules)| {
+            rules
+                .iter()
+                .next()
+                .is_some_and(|rule| rule.descriptor().surface() == Some(self))
+        });
+        let codes = RULES
+            .iter()
+            .filter(move |row| row.surface() == Some(self))
+            .map(|row| (row.code, RuleSet::empty().with(row.rule)));
+        groups.chain(codes)
+    }
+
+    /// The rules reported by this command, without inventory data.
+    pub fn rules(self) -> RuleSet {
+        RULES
+            .iter()
+            .filter(|row| row.surface() == Some(self))
+            .fold(RuleSet::empty(), |set, row| set.with(row.rule))
+    }
+}
+
+/// Expand rule groups and exact report codes.
+///
+/// # Errors
+/// Returns the nearest command-specific name for an unknown rule.
+pub fn resolve_rule_names<'a>(
+    names: impl IntoIterator<Item = &'a str>,
+    surface: RuleSurface,
+) -> Result<RuleSet, String> {
+    let mut rules = RuleSet::empty();
+    for name in names {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Empty rule name. Remove the empty entry from the list.".into());
+        }
+        if let Some((_, members)) = surface.names().find(|(candidate, _)| *candidate == name) {
+            rules = rules.union(members);
+            continue;
+        }
+        if matches!(
+            name,
+            "dead-code" | "architecture" | "health" | "duplication" | "dupes"
+        ) {
+            return Err(format!(
+                "'{name}' is an analysis. Use --only-analyses {name} or --skip-analyses {name}."
+            ));
+        }
+        let (other, command) = match surface {
+            RuleSurface::Architecture => (RuleSurface::DeadCode, "dead-code"),
+            RuleSurface::DeadCode => (RuleSurface::Architecture, "architecture"),
+        };
+        if other.names().any(|(candidate, _)| candidate == name) {
+            return Err(format!(
+                "'{name}' belongs to {command}. Use fallow {command} --only-rules {name} or --skip-rules {name}."
+            ));
+        }
+        let nearest = surface
+            .names()
+            .map(|(candidate, _)| candidate)
+            .min_by_key(|candidate| crate::levenshtein::levenshtein(name, candidate))
+            .ok_or_else(|| format!("Unknown rule '{name}'."))?;
+        return Err(format!("Unknown rule '{name}'. Did you mean '{nearest}'?"));
+    }
+    Ok(rules)
+}
+
+/// Translate a legacy flag for migration errors and host adapters.
+/// The selector registry owns the old spellings and group membership.
+pub fn legacy_rule_name(flag: &str) -> Option<&'static str> {
+    match flag {
+        "--cycles" => Some("cycles"),
+        "--boundaries" => Some("boundaries"),
+        "--policy" => Some(Rule::PolicyViolation.descriptor().code),
+        _ => {
+            let rules = Selector::from_cli_flag(flag)?.rules();
+            let rule = rules.iter().next()?;
+            Some(rules.selection_for(rule).0)
+        }
+    }
+}
+
+/// The list argument that replaces a removed boolean rule flag.
+pub fn rule_flag_replacement(flag: &str) -> Option<String> {
+    legacy_rule_name(flag).map(|name| format!("--only-rules {name}"))
+}
+
+impl RuleSet {
+    /// Name the largest requested group that contains this rule.
+    pub fn selection_for(self, rule: Rule) -> (&'static str, Self) {
+        let row = rule.descriptor();
+        RULE_GROUPS
+            .iter()
+            .copied()
+            .find(|(_, set)| set.contains(rule) && set.difference(self).is_empty())
+            .unwrap_or_else(|| (row.code, Self::empty().with(rule)))
+    }
+
+    /// Use a group name only if all of its rules were requested.
+    pub fn selection_names(self) -> Vec<&'static str> {
+        let mut remaining = self;
+        let mut names = Vec::new();
+        for rule in self.iter() {
+            if !remaining.contains(rule) || rule == Rule::SharedState {
+                continue;
+            }
+            let (name, members) = remaining.selection_for(rule);
+            names.push(name);
+            remaining = remaining.difference(members);
+        }
+        names
+    }
+}

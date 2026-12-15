@@ -359,7 +359,8 @@ fn selector_in_production_mode_warns() {
         dir.path(),
         &[
             "--production",
-            "--test-only-exports",
+            "--only-rules",
+            "test-only-export",
             "--format",
             "json",
             "--no-cache",
@@ -368,7 +369,7 @@ fn selector_in_production_mode_warns() {
     assert!(
         output
             .stderr
-            .contains("--test-only-exports finds nothing in production mode"),
+            .contains("--only-rules test-only-export finds nothing in production mode"),
         "stderr: {}",
         output.stderr
     );

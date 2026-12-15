@@ -36,7 +36,7 @@ pub enum FindingIdQueryReason {
     Scope,
     /// One or more `--file`.
     File,
-    /// An issue-type filter such as `--unused-exports`.
+    /// An issue-type filter such as `--only-rules unused-export`.
     IssueTypeFilter,
     /// Production mode, from the flag or from the project config. It removes
     /// test, story and dev files before the analysis, so a finding in such a
