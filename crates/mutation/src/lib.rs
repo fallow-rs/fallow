@@ -22,6 +22,7 @@ mod blocks;
 mod collect;
 mod emit;
 mod exports;
+mod fingerprint;
 mod id;
 mod logging_only;
 mod observe;
