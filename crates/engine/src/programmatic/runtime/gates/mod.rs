@@ -39,16 +39,16 @@ pub use tolerance::Tolerance;
 pub enum RegressionOutcome {
     /// No regression. Current findings are within tolerance.
     Pass {
-        /// Issue count in the saved baseline.
+        /// Finding count in the saved baseline.
         baseline_total: usize,
-        /// Issue count in this report.
+        /// Finding count in this report.
         current_total: usize,
     },
     /// Regression exceeded tolerance.
     Exceeded {
-        /// Issue count in the saved baseline.
+        /// Finding count in the saved baseline.
         baseline_total: usize,
-        /// Issue count in this report.
+        /// Finding count in this report.
         current_total: usize,
         /// Allowed increase in the finding count.
         tolerance: Tolerance,

@@ -80,6 +80,37 @@ fn health_retains_incomplete_semantic_evidence_and_the_score_gate() {
 }
 
 #[test]
+fn removed_regression_keys_cannot_silently_reset_the_counts() {
+    let (dir, mut analysis) = project();
+    analysis.gates.fail_on_regression = Some(RegressionOptions {
+        regression_baseline: "counts.json".into(),
+        tolerance: Tolerance::Absolute(0),
+    });
+    let options = DeadCodeOptions {
+        analysis,
+        ..Default::default()
+    };
+    for (field, replacement) in [("total_issues", "total_findings"), ("dupes", "duplication")] {
+        let mut baseline = serde_json::json!({
+            "schema_version": counts::REGRESSION_SCHEMA_VERSION,
+            "fallow_version": env!("CARGO_PKG_VERSION"),
+            "timestamp": "2026-01-01T00:00:00Z",
+            "dead_code": {}
+        });
+        if field == "total_issues" {
+            baseline["dead_code"][field] = 10.into();
+        } else {
+            baseline[field] = serde_json::json!({"clone_groups": 3});
+        }
+        fs::write(dir.path().join("counts.json"), baseline.to_string()).expect("counts");
+        let error = crate::programmatic::run_dead_code(&options).expect_err("removed key");
+        assert_eq!(error.exit_code, 2);
+        assert!(error.message.contains(field), "{error}");
+        assert!(error.message.contains(replacement), "{error}");
+    }
+}
+
+#[test]
 fn file_scope_skips_regression_before_reading_the_baseline() {
     let (_dir, mut analysis) = project();
     analysis.gates.fail_on_regression = Some(RegressionOptions {
