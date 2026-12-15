@@ -244,6 +244,8 @@ mod nextjs_turbopack_resolve_alias;
 mod nub_script_commands;
 #[path = "integration_test/nx_project_json.rs"]
 mod nx_project_json;
+#[path = "integration_test/openapi_ts_plugin.rs"]
+mod openapi_ts_plugin;
 #[path = "integration_test/opentelemetry_plugin.rs"]
 mod opentelemetry_plugin;
 #[path = "integration_test/orm_entity_reflection.rs"]
