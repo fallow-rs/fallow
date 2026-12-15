@@ -1,5 +1,8 @@
 mod config;
 mod files;
+mod invocation_files;
+mod invocations;
+mod yaml_commands;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -15,12 +18,12 @@ use files::{Edit, Plan};
 
 #[derive(Clone, Copy, clap::Subcommand)]
 pub enum Upgrade {
-    /// Preview the v4 upgrade of the Fallow config and its baseline files.
+    /// Preview the v4 upgrade of the config, baselines, scripts and CI files.
     ///
     /// Check the diff before you use --write. The new files require v4.
     /// Use --config to select a config in the project.
     V4 {
-        /// Apply the changes to the config and baseline files.
+        /// Apply the changes to the config, baselines, scripts and CI files.
         #[arg(long, conflicts_with = "dry_run")]
         write: bool,
 
@@ -177,6 +180,7 @@ fn plan(root: &Path, explicit: Option<&Path>, preserve: bool) -> Result<Plan, St
         settings.duplicates.ignored_clones = full;
     }
     let saved_symlinks = add_baselines(&mut plan, &settings, &mut clones)?;
+    invocation_files::add(&mut plan)?;
     // A v4 container records the symlink policy. Keep it when the config
     // leaves the policy implicit and the upgrade would pin the v3 default.
     if let Some(ignore) = saved_symlinks

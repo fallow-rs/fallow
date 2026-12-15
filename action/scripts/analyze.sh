@@ -73,6 +73,46 @@ normalize_changed_path() {
 # gate's unscoped re-run can remove exactly what the action put in.
 ISSUE_TYPE_FLAGS=()
 
+if [ -n "${INPUT_ONLY_ANALYSES:-}" ]; then
+  if [ -n "${INPUT_ONLY:-}" ]; then
+    printf '%s\n' "::error::Set only-analyses or only, not both. only-analyses is the version 4 name of only."
+    exit 2
+  fi
+  INPUT_ONLY_ANALYSES="${INPUT_ONLY_ANALYSES// /}"
+fi
+if [ -n "${INPUT_SKIP_ANALYSES:-}" ]; then
+  if [ -n "${INPUT_SKIP:-}" ]; then
+    printf '%s\n' "::error::Set skip-analyses or skip, not both. skip-analyses is the version 4 name of skip."
+    exit 2
+  fi
+  INPUT_SKIP_ANALYSES="${INPUT_SKIP_ANALYSES// /}"
+fi
+if [ -n "${INPUT_FAIL_ON_FINDINGS:-}" ]; then
+  INPUT_FAIL_ON_ISSUES="$INPUT_FAIL_ON_FINDINGS"
+fi
+
+# Add `--only-rules` or `--skip-rules` for the dead-code and architecture
+# commands. The value goes in one argument so that the stale-baseline gate can
+# drop it as one issue-type filter.
+add_rule_list_args() {
+  local only=${INPUT_ONLY_RULES:-} skip=${INPUT_SKIP_RULES:-}
+  only=${only// /}
+  skip=${skip// /}
+  [ -z "$only$skip" ] && return 0
+  if [ -n "$only" ] && [ -n "$skip" ]; then
+    printf '%s\n' "::error::Set only-rules or skip-rules, not both."
+    exit 2
+  fi
+  if [ -n "${INPUT_ISSUE_TYPES:-}" ]; then
+    printf '%s\n' "::error::Set only-rules or skip-rules instead of issue-types, not together."
+    exit 2
+  fi
+  local flag
+  if [ -n "$only" ]; then flag="--only-rules=${only}"; else flag="--skip-rules=${skip}"; fi
+  ARGS+=("$flag")
+  ISSUE_TYPE_FLAGS+=("$flag")
+}
+
 build_common_args() {
   local format=${1:-json}
 
@@ -113,7 +153,9 @@ build_common_args() {
 
   if [ -z "$INPUT_COMMAND" ]; then
     [ -n "${INPUT_ONLY:-}" ] && ARGS+=(--only "$INPUT_ONLY")
+    [ -n "${INPUT_ONLY_ANALYSES:-}" ] && ARGS+=(--only-analyses "$INPUT_ONLY_ANALYSES")
     [ -n "${INPUT_SKIP:-}" ] && ARGS+=(--skip "$INPUT_SKIP")
+    [ -n "${INPUT_SKIP_ANALYSES:-}" ] && ARGS+=(--skip-analyses "$INPUT_SKIP_ANALYSES")
   fi
 }
 
@@ -146,6 +188,7 @@ build_command_args() {
           ISSUE_TYPE_FLAGS+=("--${t}")
         done
       fi
+      add_rule_list_args
       [ "${INPUT_INCLUDE_ENTRY_EXPORTS:-}" = "true" ] && ARGS+=(--include-entry-exports)
       [ "${INPUT_FAIL_ON_REGRESSION:-}" = "true" ] && ARGS+=(--fail-on-regression)
       [ -n "${INPUT_TOLERANCE:-}" ] && [ "${INPUT_TOLERANCE:-}" != "0" ] && ARGS+=(--tolerance "$INPUT_TOLERANCE")
@@ -175,6 +218,7 @@ build_command_args() {
           ISSUE_TYPE_FLAGS+=("--${t}")
         done
       fi
+      add_rule_list_args
       [ "${INPUT_FAIL_ON_REGRESSION:-}" = "true" ] && ARGS+=(--fail-on-regression)
       [ -n "${INPUT_TOLERANCE:-}" ] && [ "${INPUT_TOLERANCE:-}" != "0" ] && ARGS+=(--tolerance "$INPUT_TOLERANCE")
       [ -n "${INPUT_REGRESSION_BASELINE:-}" ] && ARGS+=(--regression-baseline "$INPUT_REGRESSION_BASELINE")
@@ -245,7 +289,9 @@ build_command_args() {
       [ -n "${INPUT_WORSENED:-}" ] && ARGS+=(--worsened "$INPUT_WORSENED")
       [ "${INPUT_INCLUDE_ENTRY_EXPORTS:-}" = "true" ] && ARGS+=(--include-entry-exports)
       [ -n "${INPUT_ONLY:-}" ] && ARGS+=(--only "$INPUT_ONLY")
+      [ -n "${INPUT_ONLY_ANALYSES:-}" ] && ARGS+=(--only-analyses "$INPUT_ONLY_ANALYSES")
       [ -n "${INPUT_SKIP:-}" ] && ARGS+=(--skip "$INPUT_SKIP")
+      [ -n "${INPUT_SKIP_ANALYSES:-}" ] && ARGS+=(--skip-analyses "$INPUT_SKIP_ANALYSES")
       ;;
     security)
       [ -n "${INPUT_SECURITY_GATE:-}" ] && ARGS+=(--gate "$INPUT_SECURITY_GATE")
@@ -368,10 +414,13 @@ baseline_config_key() {
 # baseline for a skipped analysis.
 bare_run_skips() {
   local name=$1 only skip
-  only=$(printf '%s,%s' "${INPUT_ONLY:-}" "$(args_flag_values only | tr '\n' ',')")
-  skip=$(printf '%s,%s' "${INPUT_SKIP:-}" "$(args_flag_values skip | tr '\n' ',')")
+  only=$(printf '%s,%s,%s,%s' "${INPUT_ONLY:-}" "${INPUT_ONLY_ANALYSES:-}" "$(args_flag_values only | tr '\n' ',')" "$(args_flag_values only-analyses | tr '\n' ',')")
+  skip=$(printf '%s,%s,%s,%s' "${INPUT_SKIP:-}" "${INPUT_SKIP_ANALYSES:-}" "$(args_flag_values skip | tr '\n' ',')" "$(args_flag_values skip-analyses | tr '\n' ',')")
   only=${only// /}
   skip=${skip// /}
+  [ "$name" = "dupes" ] && name="duplication"
+  only=${only//dupes/duplication}
+  skip=${skip//dupes/duplication}
   if [ -n "${only//,/}" ]; then
     case ",${only}," in
       *",${name},"*) return 1 ;;

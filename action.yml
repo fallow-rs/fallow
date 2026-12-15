@@ -46,6 +46,9 @@ inputs:
     description: 'Exit with code 1 if fallow reports findings that fail the run. This gates on the finding count only. For dead-code, check, architecture and the dead-code and architecture sections of the combined run, only findings whose rule is error count, the same as the CLI exit code. A finding whose rule is warn stays in the `issues` output and in a warning, and does not fail the job. Every other gate fails the job independently of it, through the input that owns it: fail-on-regression, threshold, min-severity, min-score, security-gate, fail-on-stale-baseline, type-aware-require and fail-on-empty-analysis. Audit is the exception: command: audit gates on its verdict through this input, so audit with fail-on-issues: false stays a reporting configuration.'
     required: false
     default: 'true'
+  fail-on-findings:
+    description: 'Version 4 name of fail-on-issues. When set, it replaces fail-on-issues.'
+    required: false
   changed-since:
     description: 'Sets the git ref that is the base of the changed-code check. Fallow reports the findings in the files that changed since this ref. Some findings stay outside the changed files: project-level dependency findings and clone groups with one changed instance. With the default new-only gate, audit also keeps an unused file or export that the change made unused. A shallow checkout works: the action fetches the base commit when it needs it.'
     required: false
@@ -263,6 +266,12 @@ inputs:
   issue-types:
     description: 'Comma-separated issue types to report (dead-code and architecture commands). Valid for dead-code: unused-files, unused-exports, unused-types, unused-deps, misplaced-deps, unused-enum-members, unused-class-members, unresolved-imports, unlisted-deps, duplicate-exports. Valid for architecture: cycles, boundaries, policy.'
     required: false
+  only-rules:
+    description: 'Report only these rules for dead-code or architecture. Use comma-separated report codes or groups. Dead-code groups are unused-deps, misplaced-deps and suppressions. Architecture groups are cycles and boundaries. Cannot be combined with issue-types or skip-rules.'
+    required: false
+  skip-rules:
+    description: 'Report every rule of the command except these (dead-code and architecture commands, comma-separated). Takes the same names as only-rules. Cannot be combined with issue-types or only-rules.'
+    required: false
   include-entry-exports:
     description: 'Report unused exports in entry files instead of auto-marking them as used. Catches framework export typos. Applied to dead-code analysis (not applied to architecture); also configurable persistently via includeEntryExports in your fallow config.'
     required: false
@@ -332,6 +341,12 @@ inputs:
     required: false
   skip:
     description: 'Skip these analyses when no command is specified or the command is audit (comma-separated: dead-code,architecture,dupes,health). With audit, a baseline input for a skipped analysis fails the run'
+    required: false
+  only-analyses:
+    description: 'Version 4 name of only. Use duplication for the duplication analysis. Cannot be combined with only.'
+    required: false
+  skip-analyses:
+    description: 'Version 4 name of skip. Use duplication for the duplication analysis. Cannot be combined with skip.'
     required: false
   # Mutation testing
   mutation:
@@ -663,9 +678,12 @@ runs:
         INPUT_MIN_SCORE: ${{ inputs.min-score }}
         INPUT_FAIL_ON_EMPTY_ANALYSIS: ${{ inputs.fail-on-empty-analysis }}
         INPUT_FAIL_ON_ISSUES: ${{ inputs.fail-on-issues }}
+        INPUT_FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
         INPUT_SAVE_SNAPSHOT: ${{ inputs.save-snapshot }}
         INPUT_TREND: ${{ inputs.trend }}
         INPUT_ISSUE_TYPES: ${{ inputs.issue-types }}
+        INPUT_ONLY_RULES: ${{ inputs.only-rules }}
+        INPUT_SKIP_RULES: ${{ inputs.skip-rules }}
         INPUT_INCLUDE_ENTRY_EXPORTS: ${{ inputs.include-entry-exports }}
         INPUT_TYPE_AWARE: ${{ inputs.type-aware }}
         INPUT_TYPE_AWARE_PROJECTS: ${{ inputs.type-aware-projects }}
@@ -684,6 +702,8 @@ runs:
         INPUT_THREADS: ${{ inputs.threads }}
         INPUT_ONLY: ${{ inputs.only }}
         INPUT_SKIP: ${{ inputs.skip }}
+        INPUT_ONLY_ANALYSES: ${{ inputs.only-analyses }}
+        INPUT_SKIP_ANALYSES: ${{ inputs.skip-analyses }}
         INPUT_ARTIFACTS_DIR: ${{ inputs.artifacts-dir }}
         INPUT_MUTATION_MIN_SCORE: ${{ inputs.mutation-min-score }}
         # A user-supplied diff wins. Without it, analyze.sh uses the diff of
