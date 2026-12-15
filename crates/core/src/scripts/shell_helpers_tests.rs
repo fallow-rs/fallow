@@ -483,3 +483,51 @@ fn parameter_expansion_messages_in_helper_do_not_become_entries() {
         result.used_packages
     );
 }
+
+#[test]
+fn multiline_quoted_strings_in_helper_are_not_read_as_commands() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "scripts/unused.mjs", "export const u = 1;\n");
+    write(dir.path(), "scripts/real.mjs", "export const r = 1;\n");
+    write(dir.path(), "scripts/after.mjs", "export const a = 1;\n");
+    write(
+        dir.path(),
+        "scripts/check.sh",
+        concat!(
+            "#!/bin/sh\n",
+            "awk '\n",
+            "  {\n",
+            "    depth += gsub(/\\{/, \"{\") - gsub(/\\}/, \"}\")\n",
+            "  }\n",
+            "  END { print depth }\n",
+            "' input.txt\n",
+            "printf '%s\\n' '\n",
+            "node scripts/unused.mjs\n",
+            "' && node scripts/after.mjs\n",
+            "printf \"%s\\n\" \"\n",
+            "escaped \\\" still inside\n",
+            "node scripts/unused.mjs\n",
+            "\"\n",
+            "echo ok # don't open a quote in a comment\n",
+            "node scripts/real.mjs\n",
+        ),
+    );
+    let result = analyze(dir.path(), "sh scripts/check.sh");
+    assert!(
+        !has_entry(&result, "scripts/unused.mjs"),
+        "quoted command leaked as entry: {:?}",
+        result.entry_files
+    );
+    assert!(
+        !result.entry_files.iter().any(|e| e.contains("gsub")),
+        "awk body leaked as entry: {:?}",
+        result.entry_files
+    );
+    for expected in ["scripts/check.sh", "scripts/after.mjs", "scripts/real.mjs"] {
+        assert!(
+            has_entry(&result, expected),
+            "missing real entry {expected}: {:?}",
+            result.entry_files
+        );
+    }
+}

@@ -502,6 +502,7 @@ pub(super) fn script_file_commands(content: &str) -> Vec<String> {
     let mut commands = Vec::new();
     let mut pending = String::new();
     let mut heredoc_end: Option<String> = None;
+    let mut open_quote: Option<u8> = None;
     for line in content.lines() {
         let trimmed = line.trim();
         if let Some(end) = &heredoc_end {
@@ -510,13 +511,35 @@ pub(super) fn script_file_commands(content: &str) -> Vec<String> {
             }
             continue;
         }
+        if open_quote.is_some() {
+            pending.push('\n');
+            pending.push_str(line);
+            advance_quote_state(line, &mut open_quote);
+            if open_quote.is_some() {
+                continue;
+            }
+            if has_line_continuation(trimmed) {
+                let len = pending.trim_end().len().saturating_sub(1);
+                pending.truncate(len);
+                pending.push(' ');
+                continue;
+            }
+            heredoc_end = heredoc_delimiter(&pending);
+            commands.push(std::mem::take(&mut pending));
+            continue;
+        }
         if pending.is_empty()
             && (trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(". "))
         {
             continue;
         }
-        if let Some(continued) = trimmed.strip_suffix('\\') {
-            pending.push_str(continued.trim_end());
+        advance_quote_state(trimmed, &mut open_quote);
+        if open_quote.is_some() {
+            pending.push_str(trimmed);
+            continue;
+        }
+        if has_line_continuation(trimmed) {
+            pending.push_str(trimmed[..trimmed.len() - 1].trim_end());
             pending.push(' ');
             continue;
         }
@@ -528,6 +551,40 @@ pub(super) fn script_file_commands(content: &str) -> Vec<String> {
         commands.push(pending);
     }
     commands
+}
+
+/// Update `open_quote` (`Some(b'\'')` or `Some(b'"')`) across one shell line.
+/// Outside quotes, `#` at word start begins a comment and `\` escapes the next
+/// byte. Inside double quotes, `\` escapes the next byte; inside single quotes,
+/// every byte is literal until the closing `'`.
+fn advance_quote_state(line: &str, open_quote: &mut Option<u8>) {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match (*open_quote, bytes[i]) {
+            (None | Some(b'"'), b'\\') => {
+                i += 2;
+                continue;
+            }
+            (None, b'#')
+                if i == 0
+                    || matches!(
+                        bytes[i - 1],
+                        b' ' | b'\t' | b';' | b'|' | b'&' | b'(' | b')'
+                    ) =>
+            {
+                break;
+            }
+            (None, b'\'' | b'"') => *open_quote = Some(bytes[i]),
+            (Some(b'\''), b'\'') | (Some(b'"'), b'"') => *open_quote = None,
+            _ => {}
+        }
+        i += 1;
+    }
+}
+
+fn has_line_continuation(trimmed: &str) -> bool {
+    trimmed.bytes().rev().take_while(|&b| b == b'\\').count() % 2 == 1
 }
 
 /// The end word of a here-document that `line` opens (`cat <<'EOF'`). A
