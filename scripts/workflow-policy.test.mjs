@@ -2548,7 +2548,6 @@ test("CI replays the caches of the merge base when a pull request changes cached
   assert.match(job, /persist-credentials: false/u);
   // The merge base needs the full history of the head and the base.
   assert.match(job, /ref: \$\{\{ github\.event\.pull_request\.head\.sha \}\}\n\s+fetch-depth: 0/u);
-  assert.match(job, /git merge-base HEAD "\$BASE_SHA"/u);
   assert.match(job, /BASE_SHA: \$\{\{ github\.event\.pull_request\.base\.sha \}\}/u);
   assert.match(job, /uses: \.\/\.github\/actions\/setup-rust\n\s+with:\n\s+shared-key: check\n/u);
   assert.doesNotMatch(job, /save-if: 'true'/u);
@@ -2564,15 +2563,27 @@ test("CI replays the caches of the merge base when a pull request changes cached
   );
   assert.match(job, /- name: Upload the replay output\n\s+if: failure\(\)/u);
   assert.match(job, /- name: Explain the failure\n\s+if: failure\(\)/u);
-  for (const path of [
+  // The filter is exact: a wider filter runs two builds for a change that
+  // the replay cannot judge.
+  assert.deepEqual(paths, [
     "crates/extract/src/**",
     "crates/graph/src/**",
     "crates/types/src/**",
+    "crates/core/src/package_credits.rs",
+    "crates/core/src/plugins/**",
+    "crates/config/src/config/resolution.rs",
     "scripts/compare-binaries.mjs",
     "scripts/lib/worktree.mjs",
-  ]) {
-    assert.ok(paths.includes(path), `the cache-replay filter must list ${path}`);
-  }
+  ]);
+  assert.match(job, /^ {4}needs: changes$/mu);
+  assert.doesNotMatch(job, /continue-on-error/u);
+  // A failed merge-base command fails its own step.
+  assert.match(
+    job,
+    /sha=\$\(git merge-base HEAD "\$BASE_SHA"\)\n\s+echo "sha=\$sha" >> "\$GITHUB_OUTPUT"/u,
+  );
+  // Only a STALE line gets the cache version advice.
+  assert.match(job, /if grep -q -E '\^STALE ' target\/cache-replay\.log/u);
   // Each cache version constant lives under a filtered path.
   for (const file of ["crates/extract/src/cache/types.rs", "crates/graph/src/cache/mod.rs"]) {
     assert.ok(matchesListedPath(paths, file), `the cache-replay filter must match ${file}`);

@@ -444,11 +444,15 @@ jobs:
               - 'scripts/workflow-policy.test.mjs'
             # `cache-replay` gates the cache replay job. These sources write
             # the cached extraction and graph facts and their cache versions.
-            # The two scripts run the replay.
+            # The core and config sources change the graph before the save of
+            # the graph cache. The two scripts run the replay.
             cache-replay:
               - 'crates/extract/src/**'
               - 'crates/graph/src/**'
               - 'crates/types/src/**'
+              - 'crates/core/src/package_credits.rs'
+              - 'crates/core/src/plugins/**'
+              - 'crates/config/src/config/resolution.rs'
               - 'scripts/compare-binaries.mjs'
               - 'scripts/lib/worktree.mjs'
 
@@ -1816,7 +1820,11 @@ jobs:
         id: merge-base
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: echo "sha=$(git merge-base HEAD "$BASE_SHA")" >> "$GITHUB_OUTPUT"
+        # A failed git command must fail this step, so the value has its
+        # own line.
+        run: |
+          sha=$(git merge-base HEAD "$BASE_SHA")
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
       # The script builds a debug binary of the merge base and of the head.
       # It exits 1 on a STALE or ERROR line. IDENTICAL and NOT_REUSED pass.
@@ -1836,9 +1844,10 @@ jobs:
         if: failure()
         run: |
           {
-            cat <<'EOF'
-          ### Cache replay failed
-
+            echo '### Cache replay failed'
+            echo
+            if grep -q -E '^STALE ' target/cache-replay.log 2>/dev/null; then
+              cat <<'EOF'
           A warm run of the head binary on the caches of the merge base differs from a run without a cache.
           When the change alters cached facts, set the cache version above the value on the base branch:
 
@@ -1846,10 +1855,13 @@ jobs:
           - `GRAPH_CACHE_VERSION` in `crates/graph/src/cache/mod.rs`
 
           The artifact `cache-replay` holds the diffs and the build logs.
-
-          ```text
           EOF
-            grep -E '^(STALE|ERROR) ' target/cache-replay.log || tail -n 40 target/cache-replay.log || true
+            else
+              echo 'The replay did not finish, or a run gave an error. This result says nothing about the cache version. Read the log of the failed step.'
+            fi
+            echo
+            echo '```text'
+            grep -E '^(STALE|ERROR) ' target/cache-replay.log 2>/dev/null || tail -n 40 target/cache-replay.log 2>/dev/null || echo 'The replay wrote no log.'
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 

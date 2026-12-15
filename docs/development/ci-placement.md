@@ -260,13 +260,19 @@ only. It runs when a pull request changes one of these paths:
 - `crates/extract/src/**`
 - `crates/graph/src/**`
 - `crates/types/src/**`
+- `crates/core/src/package_credits.rs`
+- `crates/core/src/plugins/**`
+- `crates/config/src/config/resolution.rs`
 - `scripts/compare-binaries.mjs`
 - `scripts/lib/worktree.mjs`
 
 The job builds a debug binary of the merge base and of the pull request head.
 Then it runs `scripts/compare-binaries.mjs --cache-replay` on `fastify` and
-`vue-core`. A `STALE` or `ERROR` line fails the job. On a failure, the job
-uploads the replay output as the `cache-replay` artifact. It restores the
+`vue-core`. A `STALE` or `ERROR` line fails the job. When the replay wrote
+output before the failure, the job uploads it as the `cache-replay`
+artifact. The step summary gives the cache version advice only for a `STALE`
+line. The duplication sources are not in the list: the replay cannot count
+the duplication token cache on a small project. It restores the
 Rust cache of the Check jobs and never saves a cache.
 
 Rule 2 of "Rule for new workflows" allows this job. It compares the pull
