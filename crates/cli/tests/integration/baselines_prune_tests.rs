@@ -873,3 +873,115 @@ fn health_severity_downgrade_trips_stale_gate_tightens_on_prune_and_passes_growt
         "ratchet must catch regression back to high"
     );
 }
+
+fn read_json(dir: &TempDir, path: &str) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(dir.path().join(path)).unwrap()).unwrap()
+}
+
+/// `fallow migrate v4 --write` turns the three baselines into version 4 files.
+/// Prune reads them, and a write keeps the version 4 format.
+#[test]
+fn prune_reads_and_keeps_migrated_v4_baselines() {
+    let dir = project();
+    for (kind, extra) in [
+        ("dead-code", &["--production"][..]),
+        ("health", &["--production", "--baseline-mode", "identity"]),
+        ("dupes", &["--production"]),
+    ] {
+        let path = dir.path().join(format!("baselines/{kind}.json"));
+        let mut args = vec![kind, "--root", root_arg(&dir), "--quiet", "--no-cache"];
+        args.extend_from_slice(extra);
+        args.extend(["--save-baseline", path.to_str().unwrap()]);
+        run_fallow_raw(&args);
+        assert!(path.is_file(), "{kind} saved no baseline");
+    }
+    let (output, _) = prune(&dir, &["--check", "--production"]);
+    assert_eq!(output.code, 0, "{}", output.stdout);
+
+    let migrate = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--write",
+        "--root",
+        root_arg(&dir),
+        "--quiet",
+    ]);
+    assert_eq!(migrate.code, 0, "{}", migrate.stderr);
+    for (kind, section) in [
+        ("dead-code", "dead_code"),
+        ("health", "health"),
+        ("dupes", "duplication"),
+    ] {
+        let file = read_json(&dir, &format!("baselines/{kind}.json"));
+        assert_eq!(file["version"], 4, "{kind}");
+        assert!(file[section]["settings"].is_object(), "{kind}: {file}");
+    }
+    let (output, json) = prune(&dir, &["--check", "--production"]);
+    assert_eq!(output.code, 0, "{}", output.stdout);
+    for kind in ["dead-code", "health", "dupes"] {
+        assert_eq!(file_status(&json, kind)["status"], "unchanged", "{json}");
+    }
+
+    let migrated: Vec<Value> = ["dead-code", "health", "dupes"]
+        .iter()
+        .map(|kind| read_json(&dir, &format!("baselines/{kind}.json")))
+        .collect();
+    fix_one_of_each(&dir);
+    let (output, json) = prune(&dir, &["--production"]);
+    assert_eq!(output.code, 0, "{}", output.stdout);
+    for ((kind, section), before) in [
+        ("dead-code", "dead_code"),
+        ("health", "health"),
+        ("dupes", "duplication"),
+    ]
+    .into_iter()
+    .zip(&migrated)
+    {
+        assert_eq!(file_status(&json, kind)["status"], "pruned", "{json}");
+        let file = read_json(&dir, &format!("baselines/{kind}.json"));
+        assert_eq!(file["version"], 4, "{kind}: {file}");
+        let keys: Vec<&String> = file.as_object().unwrap().keys().collect();
+        assert_eq!(keys, ["version", section], "{kind}");
+        assert_eq!(
+            file[section]["settings"], before[section]["settings"],
+            "{kind}"
+        );
+        assert_eq!(file[section]["settings"]["production"], true, "{kind}");
+        let members = |value: &Value| {
+            let mut names: Vec<String> = value.as_object().unwrap().keys().cloned().collect();
+            names.sort();
+            names
+        };
+        assert_eq!(members(&file[section]), members(&before[section]), "{kind}");
+    }
+    let dead = read_json(&dir, "baselines/dead-code.json");
+    let files = dead["dead_code"]["unused_files"].to_string();
+    assert!(
+        !files.contains("dead.ts") && files.contains("old.ts"),
+        "{files}"
+    );
+    let dupes = read_json(&dir, "baselines/dupes.json");
+    let keys = dupes["duplication"]["normalized_clone_fingerprints"]
+        .as_array()
+        .unwrap();
+    assert_eq!(keys.len(), 1, "{dupes}");
+    assert_eq!(
+        keys[0].as_str().unwrap().split(':').nth(1).unwrap().len(),
+        16,
+        "a pruned file keeps the full clone keys"
+    );
+    let health = read_json(&dir, "baselines/health.json");
+    assert!(health["health"].get("finding_counts").is_none(), "{health}");
+    assert!(
+        !health["health"]["identity_finding_counts"]
+            .to_string()
+            .contains("second"),
+        "{health}"
+    );
+
+    let (output, json) = prune(&dir, &["--check", "--production"]);
+    assert_eq!(output.code, 0, "{}", output.stdout);
+    for kind in ["dead-code", "health", "dupes"] {
+        assert_eq!(file_status(&json, kind)["status"], "unchanged", "{json}");
+    }
+}

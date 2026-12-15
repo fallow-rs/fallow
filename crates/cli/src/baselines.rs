@@ -194,9 +194,13 @@ impl TypeAwareModes {
         if kind != BaselineKind::DeadCode {
             return Self::default();
         }
+        // A version 4 file keeps the identity in its `dead_code` section.
         let saved = content
             .and_then(|content| serde_json::from_str::<serde_json::Value>(content).ok())
-            .is_some_and(|value| value["analysis_identity"]["mode"] == "type-aware");
+            .is_some_and(|value| {
+                value["analysis_identity"]["mode"] == "type-aware"
+                    || value["dead_code"]["analysis_identity"]["mode"] == "type-aware"
+            });
         let run = results
             .check
             .as_ref()
@@ -259,15 +263,29 @@ pub fn run_baselines_prune(opts: &BaselinesPruneOptions<'_>) -> ExitCode {
         Err(code) => return code,
     };
 
+    // Several kinds can share one version 4 file. Each prune then starts from
+    // the content that the prune before it produced, and the last write holds
+    // all changes.
+    let mut pending: Vec<(PathBuf, String)> = Vec::new();
     let mut outcomes: Vec<FileOutcome> = opts
         .targets
         .iter()
         .map(|(kind, path)| {
-            let content = fallow_engine::saved_file::read_saved_file(opts.root, path);
+            let content = match pending.iter().find(|(written, _)| written == path) {
+                Some((_, content)) => Ok(content.clone()),
+                None => fallow_engine::saved_file::read_saved_file(opts.root, path),
+            };
             let pruned = match &content {
                 Ok(content) => prune_one(kind, content, &results, opts),
                 Err(error) => Err(PruneFailure::Unreadable(error.to_string())),
             };
+            if let Ok(BaselinePrune {
+                content: Some(new), ..
+            }) = &pruned
+            {
+                pending.retain(|(written, _)| written != path);
+                pending.push((path.to_path_buf(), new.clone()));
+            }
             let mut outcome = outcome_for(
                 kind,
                 path.to_path_buf(),
@@ -431,6 +449,14 @@ fn prune_one(
                     "the duplication analysis did not run",
                 ));
             };
+            let config = &dupes.config.duplicates;
+            fallow_engine::baseline::saved_file::check_v4_settings(
+                content,
+                kind,
+                fallow_engine::baseline::upgrade::duplication_mode(config.mode),
+                &fallow_engine::baseline::upgrade::duplication_thresholds(config),
+            )
+            .map_err(PruneFailure::Refused)?;
             fallow_engine::baseline::prune_dupes_baseline(
                 content,
                 &dupes.report,
@@ -443,6 +469,21 @@ fn prune_one(
                     "the health analysis did not run",
                 ));
             };
+            // The settings of the resolved health run.
+            let Some(health_run) =
+                crate::cli_production::runnable(opts.run, fallow_config::PlannedAnalysis::Health)
+            else {
+                return Err(PruneFailure::MissingAnalysis(
+                    "the health analysis did not run",
+                ));
+            };
+            fallow_engine::baseline::saved_file::check_v4_settings(
+                content,
+                kind,
+                "identity",
+                &fallow_engine::baseline::upgrade::health_thresholds(&health_run.config().health),
+            )
+            .map_err(PruneFailure::Refused)?;
             let findings: Vec<_> = health
                 .report
                 .findings

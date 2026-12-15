@@ -2,6 +2,7 @@
 
 use super::{BaselineData, BaselineKind, DuplicationBaselineData, HealthBaselineData};
 
+pub use super::prune::check_v4_settings;
 /// Read a v4 baseline file as the v3 file of one analysis.
 pub(crate) use super::v4_read::v3_view;
 

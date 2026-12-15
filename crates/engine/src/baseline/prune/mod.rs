@@ -91,6 +91,9 @@ pub enum BaselinePruneRefusal {
     /// The file has fields that this version does not know, probably from a
     /// newer version. A rewrite would drop them.
     UnknownFields(Vec<String>),
+    /// A version 4 file records settings that differ from the settings of this
+    /// run. The names of the settings that differ are listed.
+    SettingsMismatch(Vec<String>),
     /// The file and the run differ in a mode that decides which findings exist.
     /// A prune would remove entries that are valid in the mode of the file.
     ScopeMismatch {
@@ -116,6 +119,7 @@ impl BaselinePruneRefusal {
             Self::SharedCloneKeys => "shared-clone-keys",
             Self::UnknownFields(_) => "unknown-fields",
             Self::ScopeMismatch { .. } => "scope-mismatch",
+            Self::SettingsMismatch(_) => "settings-mismatch",
         }
     }
 
@@ -149,6 +153,10 @@ impl BaselinePruneRefusal {
                 "the file has fields that this version does not know ({}); a newer fallow version probably saved it",
                 fields.join(", ")
             ),
+            Self::SettingsMismatch(fields) => format!(
+                "the file was saved with other settings ({}), so a prune would remove valid entries",
+                fields.join(", ")
+            ),
             Self::ScopeMismatch {
                 saved_only,
                 run_only,
@@ -179,13 +187,16 @@ impl BaselinePruneRefusal {
 /// with no entries has nothing to lose.
 fn check_saved_mode(
     content: &str,
+    kind: BaselineKind,
     entries: usize,
     run: BaselineMode,
 ) -> Result<(), BaselinePruneRefusal> {
     if entries == 0 {
         return Ok(());
     }
-    let saved = BaselineMode::from_saved_names(&super::saved_scope_reasons(content));
+    // A version 4 file records the mode in its settings.
+    let content = super::v4_read::v3_view(content, kind);
+    let saved = BaselineMode::from_saved_names(&super::saved_scope_reasons(&content));
     if saved == run {
         return Ok(());
     }
@@ -195,11 +206,57 @@ fn check_saved_mode(
     })
 }
 
+/// Refuse a version 4 file whose recorded settings differ from the settings of
+/// this run. `mode` and `thresholds` are the values that the run would record.
+/// A v3 file records no settings and passes.
+///
+/// # Errors
+///
+/// Returns [`BaselinePruneRefusal::SettingsMismatch`] with the names of the
+/// settings that differ.
+pub fn check_v4_settings(
+    content: &str,
+    kind: BaselineKind,
+    mode: &str,
+    thresholds: &serde_json::Value,
+) -> Result<(), BaselinePruneRefusal> {
+    let Some(section) = super::v4_read::raw_section(content, kind) else {
+        return Ok(());
+    };
+    let saved = &section["settings"];
+    let mut differ = Vec::new();
+    if saved["mode"] != mode {
+        differ.push("mode".to_owned());
+    }
+    let empty = serde_json::Map::new();
+    let saved_thresholds = saved["thresholds"].as_object().unwrap_or(&empty);
+    let run_thresholds = thresholds.as_object().unwrap_or(&empty);
+    let mut names: Vec<&String> = saved_thresholds
+        .keys()
+        .chain(run_thresholds.keys())
+        .collect();
+    names.sort();
+    names.dedup();
+    for name in names {
+        if saved_thresholds.get(name) != run_thresholds.get(name) {
+            differ.push(name.clone());
+        }
+    }
+    if differ.is_empty() {
+        Ok(())
+    } else {
+        Err(BaselinePruneRefusal::SettingsMismatch(differ))
+    }
+}
+
+/// Parse the file as the v3 file of `kind`. A version 4 file from
+/// `fallow migrate v4` gives the v3 view of its section.
 fn parse_own_kind(
     content: &str,
     kind: BaselineKind,
 ) -> Result<serde_json::Value, BaselinePruneRefusal> {
-    let parsed = serde_json::from_str::<serde_json::Value>(content)
+    let content = super::v4_read::v3_view(content, kind);
+    let parsed = serde_json::from_str::<serde_json::Value>(&content)
         .map_err(|error| BaselinePruneRefusal::Parse(json_error_position(&error)))?;
     match classify_baseline_value(&parsed, kind) {
         BaselineFileKind::Own | BaselineFileKind::NotAnObject => Ok(parsed),
@@ -247,12 +304,20 @@ fn is_empty_json(value: &serde_json::Value) -> bool {
     }
 }
 
+/// Serialize the pruned baseline. A version 4 `original` keeps its format.
 fn serialize<T: serde::Serialize>(
     baseline: &T,
+    original: &str,
+    kind: BaselineKind,
     trailing_newline: bool,
 ) -> Result<String, BaselinePruneRefusal> {
     let mut json = serde_json::to_string_pretty(baseline)
         .map_err(|error| BaselinePruneRefusal::Parse(error.to_string()))?;
+    if let Some(container) = super::v4_read::into_container(original, kind, &json)
+        .map_err(BaselinePruneRefusal::Parse)?
+    {
+        return Ok(container);
+    }
     if trailing_newline {
         json.push('\n');
     }
@@ -324,7 +389,7 @@ pub fn prune_dead_code_baseline(
     }
 
     let entries_before = baseline.total_entries();
-    check_saved_mode(content, entries_before, mode)?;
+    check_saved_mode(content, BaselineKind::DeadCode, entries_before, mode)?;
     let paths = IdentityPaths::new(root);
     // A finding that the cascade filter hid still exists, so its entry stays.
     let hidden = results.cascade.hidden.to_results();
@@ -349,7 +414,7 @@ pub fn prune_dead_code_baseline(
         None
     } else {
         baseline.kind = Some(BaselineKind::DeadCode);
-        Some(serialize(&baseline, true)?)
+        Some(serialize(&baseline, content, BaselineKind::DeadCode, true)?)
     };
     Ok(BaselinePrune {
         entries_before,
@@ -378,6 +443,21 @@ pub fn prune_dupes_baseline(
 ) -> Result<BaselinePrune, BaselinePruneRefusal> {
     let mut baseline: DuplicationBaselineData =
         parse_value(&parse_own_kind(content, BaselineKind::Dupes)?)?;
+    // A version 4 file holds the full 16 hex digit keys. Prune compares the
+    // full keys, because two groups can share the low 32 bits.
+    let full_keys = super::v4_read::raw_section(content, BaselineKind::Dupes).map(|section| {
+        section["normalized_clone_fingerprints"]
+            .as_array()
+            .map(|keys| {
+                keys.iter()
+                    .filter_map(|key| key.as_str().map(str::to_owned))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    });
+    if let Some(keys) = &full_keys {
+        baseline.normalized_clone_fingerprints.clone_from(keys);
+    }
     if baseline.has_unparsed_collision_keys() {
         return Err(BaselinePruneRefusal::SharedCloneKeys);
     }
@@ -396,6 +476,7 @@ pub fn prune_dupes_baseline(
     }
     check_saved_mode(
         content,
+        BaselineKind::Dupes,
         entries_before,
         BaselineMode {
             production,
@@ -407,7 +488,13 @@ pub fn prune_dupes_baseline(
     let current: Vec<String> = report
         .clone_groups
         .iter()
-        .map(|group| clone_group_fingerprint_key(group, &fingerprints))
+        .map(|group| {
+            let key = clone_group_fingerprint_key(group, &fingerprints);
+            if full_keys.is_none() {
+                return key;
+            }
+            CloneFingerprintSet::full_ignored_clone_key(group, &key).unwrap_or(key)
+        })
         .collect();
     let mut remaining: FxHashMap<&str, usize> = FxHashMap::default();
     for key in &current {
@@ -455,7 +542,7 @@ pub fn prune_dupes_baseline(
         entries_after: baseline.entry_count(),
         removed,
         tightened: Vec::new(),
-        content: Some(serialize(&baseline, false)?),
+        content: Some(serialize(&baseline, content, BaselineKind::Dupes, false)?),
     })
 }
 
@@ -490,12 +577,19 @@ pub fn prune_health_baseline(
 ) -> Result<BaselinePrune, BaselinePruneRefusal> {
     let mut baseline: HealthBaselineData =
         parse_value(&parse_own_kind(content, BaselineKind::Health)?)?;
+    // A version 4 file holds only the counts per function. The v3 view adds
+    // the counts per file for a v3 run, but they cannot follow a moved file,
+    // so prune leaves them out.
+    if super::v4_read::is_container(content) {
+        baseline.finding_counts.clear();
+    }
     if baseline.finding_counts.is_empty() && !baseline.findings.is_empty() {
         return Err(BaselinePruneRefusal::LegacyKeys);
     }
     let entries_before = baseline.prunable_slot_count();
     check_saved_mode(
         content,
+        BaselineKind::Health,
         entries_before,
         BaselineMode {
             production,
@@ -552,7 +646,7 @@ pub fn prune_health_baseline(
         None
     } else {
         baseline.kind = Some(BaselineKind::Health);
-        Some(serialize(&baseline, false)?)
+        Some(serialize(&baseline, content, BaselineKind::Health, false)?)
     };
     Ok(BaselinePrune {
         entries_before,

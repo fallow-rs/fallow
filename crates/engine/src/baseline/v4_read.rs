@@ -10,6 +10,10 @@ use serde_json::{Map, Value, json};
 
 use super::BaselineKind;
 
+#[path = "v4_write.rs"]
+mod write;
+pub(super) use write::into_container;
+
 /// The section names of an analysis: the v4 name first, then the name that an
 /// earlier v3 build wrote.
 fn section_names(kind: BaselineKind) -> [&'static str; 2] {
@@ -84,6 +88,23 @@ pub fn v3_view(content: &str, kind: BaselineKind) -> Cow<'_, str> {
     }
     section.insert("kind".into(), kind.as_str().into());
     Cow::Owned(Value::Object(section).to_string())
+}
+
+/// The raw section of `kind` in a version 4 file, or `None` for any other
+/// input.
+pub(super) fn raw_section(content: &str, kind: BaselineKind) -> Option<Map<String, Value>> {
+    if !is_container(content) {
+        return None;
+    }
+    let Ok(Value::Object(mut root)) = serde_json::from_str::<Value>(content) else {
+        return None;
+    };
+    section_names(kind)
+        .iter()
+        .find_map(|name| match root.remove(*name) {
+            Some(Value::Object(section)) => Some(section),
+            _ => None,
+        })
 }
 
 /// Whether `content` is a version 4 baseline file: version 4 and at least one
