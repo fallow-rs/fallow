@@ -191,7 +191,9 @@ fn saved_annotation_codeclimate_issues(
                 owner: None,
                 group: None,
                 legacy_fingerprint: None,
-                audit: None,
+                audit: annotation
+                    .introduced
+                    .map(fallow_output::audit_review_context),
             }
         })
         .collect::<Vec<_>>();

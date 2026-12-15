@@ -269,6 +269,15 @@ pub fn build_health_codeclimate(report: &HealthReport, root: &Path) -> Vec<CodeC
         }
         issue.audit = finding
             .attribution
+            .or_else(|| {
+                finding.introduced.map(|introduced| {
+                    if introduced {
+                        crate::AuditFindingAttribution::Introduced
+                    } else {
+                        crate::AuditFindingAttribution::Inherited
+                    }
+                })
+            })
             .map(|attribution| crate::AuditReviewContext {
                 attribution,
                 gate_exemption: finding.gate_exemption,

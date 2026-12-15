@@ -681,6 +681,16 @@ line states exit code 0.
   live run, and from the `attribution` object of a saved audit envelope
   (`AuditGatePolicy::from_audit_envelope`). `--gate all` has no attribution,
   so the label stays plain.
+- The sticky PR/MR comment renderer (`pr-comment-github` and
+  `pr-comment-gitlab`) applies the same `AuditGatePolicy` to its findings.
+  Under `--gate new-only`, the audit heading and check-run title follow the
+  authoritative audit verdict (folded with any failed enforced gates). Ungated
+  inherited findings stay out of the main counts, category tables, `is_clean`
+  check, and check-run annotations, and render in a separate collapsed
+  `Inherited` section in the `default` and `details` layouts (omitted in
+  `compact` and `gate-only`). Non-gating worsened findings under
+  `--worsened warn` or `--worsened off` and test-file findings render as
+  `warning` on sticky surfaces and cap at `Review needed` (`Neutral`).
 - JSON mode emits structured errors on stdout and keeps progress off stdout.
 - Reported project paths remain relative unless an editor or protocol contract
   explicitly requires absolute paths.

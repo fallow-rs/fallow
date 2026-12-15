@@ -725,6 +725,7 @@ fn print_results_ci_comment(
             message: status_message.as_deref(),
             gates: &gate_outcome_text::gate_rows_for_gates(ctx.gate_outcomes.as_ref()),
             config_patterns: ctx.workspace_diagnostics,
+            audit_gate: None,
         },
     )
     .unwrap_or_else(|| {
@@ -948,6 +949,7 @@ fn print_duplication_ci_comment(
             message: note.as_deref(),
             gates: &gate_outcome_text::gate_rows_for_gates(ctx.gate_outcomes.as_ref()),
             config_patterns: ctx.workspace_diagnostics,
+            audit_gate: None,
         },
     )
     .unwrap_or_else(|| {
@@ -1330,6 +1332,7 @@ fn print_health_ci_comment(
             message: note.as_deref(),
             gates: &gate_outcome_text::gate_rows_for_gates(ctx.gate_outcomes.as_ref()),
             config_patterns: ctx.workspace_diagnostics,
+            audit_gate: None,
         },
     )
     .unwrap_or_else(|| {
