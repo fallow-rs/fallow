@@ -94,9 +94,20 @@ jobs:
             if git rev-parse -q --verify 'HEAD^2' >/dev/null; then
               from='HEAD^1'
             fi
-            npm run commitlint -- --from "$from" --to HEAD --verbose
           elif [ -z "${BEFORE_SHA:-}" ] || [ "$BEFORE_SHA" = "0000000000000000000000000000000000000000" ]; then
             npm run commitlint -- --last --verbose
+            exit 0
           else
-            npm run commitlint -- --from "$BEFORE_SHA" --to HEAD --verbose
+            from="$BEFORE_SHA"
+          fi
+
+          # A sync into v4 preserves commits already published on main. Check
+          # every new commit, including the sync merge, on both PR and push.
+          if [ "${GITHUB_BASE_REF:-}" = v4 ] || [ "$GITHUB_REF" = refs/heads/v4 ]; then
+            commits="$(git rev-list "$from..HEAD" ^refs/remotes/origin/main)"
+            for commit in $commits; do
+              git show -s --format=%B "$commit" | npm run commitlint -- --verbose
+            done
+          else
+            npm run commitlint -- --from "$from" --to HEAD --verbose
           fi
