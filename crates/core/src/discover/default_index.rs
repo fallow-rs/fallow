@@ -178,6 +178,7 @@ mod tests {
             "src/nested/index.ts",
             "packages/app/src/index.ts",
             "custom-entry.ts",
+            "index.html",
         ] {
             assert!(!matchers.is_match(path), "non-default index matched {path}");
         }
