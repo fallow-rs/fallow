@@ -1,6 +1,6 @@
 //! The mapping of [`command_run_inputs`] from a parsed command line to the
 //! fields of `RunInputs` that the run parity cases do not set: the
-//! per-analysis production flags, `--only` and `--skip`, `--brief`, and the
+//! per-analysis production flags, `--only-analyses` and `--skip-analyses`, `--brief`, and the
 //! config and setting flags.
 
 use std::path::PathBuf;

@@ -357,7 +357,7 @@ fn duplication_health_and_the_bare_run_publish_the_gate() {
     let output = run_fallow_raw(&[
         "--root",
         root_arg(&dir),
-        "--only",
+        "--only-analyses",
         "dead-code",
         "--format",
         "json",

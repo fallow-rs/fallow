@@ -663,14 +663,14 @@ mod tests {
     #[test]
     fn requested_rules_get_one_note_per_entry_after_the_other_notes() {
         let notes = stderr_notes(&[
-            requested("unused-dependency", "--unused-deps"),
+            requested("unused-dependency", "--only-rules unused-dependency"),
             override_entry("unused-file", &["gen/**"], "base-rule-off"),
         ]);
         assert_eq!(notes.len(), 2, "{notes:?}");
         assert!(notes[0].starts_with("Note: override rule"), "{notes:?}");
         assert_eq!(
             notes[1],
-            "Note: unused-dependency is off in config, so --unused-deps did not check it. Set \
+            "Note: unused-dependency is off in config, so --only-rules unused-dependency did not check it. Set \
              the rule to \"error\" or \"warn\" to run this check."
         );
     }
@@ -678,7 +678,10 @@ mod tests {
     #[test]
     fn markdown_lists_requested_rules_after_the_redundant_entries() {
         let mut diagnostics = redundant_entries();
-        diagnostics.push(requested("unused-dependency", "--unused-deps"));
+        diagnostics.push(requested(
+            "unused-dependency",
+            "--only-rules unused-dependency",
+        ));
         let section = markdown_section(&diagnostics).expect("two sections");
         let redundant = section
             .find("## Redundant config entries")
@@ -686,7 +689,7 @@ mod tests {
         let wanted = section
             .find(
                 "## Requested checks that did not run\n\n- `unused-dependency` is off in \
-                 config, so `--unused-deps` did not check it.\n\nSet each rule to \"error\" or \
+                 config, so `--only-rules unused-dependency` did not check it.\n\nSet each rule to \"error\" or \
                  \"warn\" to run the check.",
             )
             .expect("requested section");
@@ -795,7 +798,7 @@ mod tests {
 
     #[test]
     fn envelope_diagnostics_read_every_envelope_shape_once() {
-        let requested_entry = requested("unused-dependency", "--unused-deps");
+        let requested_entry = requested("unused-dependency", "--only-rules unused-dependency");
         let saved = serde_json::json!({
             "workspace_diagnostics": [serde_json::to_value(&requested_entry).expect("entry")]
         });

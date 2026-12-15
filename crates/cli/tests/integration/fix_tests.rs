@@ -372,7 +372,12 @@ fn fix_adds_ignore_exports_config_rules_for_duplicate_exports() {
     let output = run_fallow_in_root(
         "dead-code",
         root,
-        &["--duplicate-exports", "--format", "json", "--quiet"],
+        &[
+            "--only-rules=duplicate-export",
+            "--format",
+            "json",
+            "--quiet",
+        ],
     );
     assert_eq!(
         output.code, 0,
@@ -407,7 +412,12 @@ fn fix_reports_narrow_ignore_exports_rules() {
     let before = run_fallow_in_root(
         "dead-code",
         root,
-        &["--duplicate-exports", "--format", "json", "--quiet"],
+        &[
+            "--only-rules=duplicate-export",
+            "--format",
+            "json",
+            "--quiet",
+        ],
     );
     assert_eq!(
         crate::common::parse_analysis(&before)["summary"]["duplicate_exports"],

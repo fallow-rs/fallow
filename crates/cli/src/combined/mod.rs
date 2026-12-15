@@ -91,8 +91,8 @@ pub struct CombinedOptions<'a> {
     pub type_aware: Option<bool>,
     pub type_aware_projects: &'a [std::path::PathBuf],
     pub type_aware_require: Option<fallow_config::TypeAwareRequire>,
-    /// Which dead-code findings the run reports (`--only architecture`,
-    /// `--skip architecture`).
+    /// Which dead-code findings the run reports (`--only-analyses architecture`,
+    /// `--skip-analyses architecture`).
     pub architecture: ArchitectureSelection,
     pub coverage: Option<&'a std::path::Path>,
     pub coverage_root: Option<&'a std::path::Path>,
@@ -103,10 +103,10 @@ pub struct CombinedOptions<'a> {
     pub regression_opts: regression::RegressionOpts<'a>,
 }
 
-/// Resolve which analyses to run based on --only/--skip flags.
+/// Resolve which analyses to run based on --only-analyses/--skip-analyses flags.
 /// Precondition: only and skip must not both be non-empty (validated in main.rs).
 ///
-/// `architecture` reports a part of the dead-code analysis, so `--only
+/// `architecture` reports a part of the dead-code analysis, so `--only-analyses
 /// architecture` runs that analysis. See [`resolve_architecture_selection`].
 pub fn resolve_analyses(only: &[AnalysisKind], skip: &[AnalysisKind]) -> (bool, bool, bool) {
     let (only, skip) = planned_lists(fallow_config::CommandKind::Combined, only, skip);
@@ -826,9 +826,9 @@ mod tests {
         );
     }
 
-    /// Every valid `--only` and `--skip` list, with the analyses it requests:
-    /// `(dead code, duplication, health)`. `architecture` in `--only` runs the
-    /// dead-code analysis. `architecture` in `--skip` keeps it.
+    /// Every valid `--only-analyses` and `--skip-analyses` list, with the analyses it requests:
+    /// `(dead code, duplication, health)`. `architecture` in `--only-analyses` runs the
+    /// dead-code analysis. `architecture` in `--skip-analyses` keeps it.
     #[test]
     fn resolve_analyses_table_for_every_only_and_skip_list() {
         use AnalysisKind::{Architecture as A, DeadCode as D, Duplication as U, Health as H};

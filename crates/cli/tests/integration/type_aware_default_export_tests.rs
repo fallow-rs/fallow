@@ -22,7 +22,7 @@ fn type_aware_resolves_members_of_default_exported_classes() {
             "--root",
             &root_arg,
             "--type-aware",
-            "--unused-class-members",
+            "--only-rules=unused-class-member",
             "--format",
             "json",
             "--quiet",

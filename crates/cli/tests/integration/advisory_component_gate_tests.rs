@@ -66,7 +66,7 @@ fn component_errors_enforce_dead_code_and_combined_gates() {
                     "--format",
                     "json",
                     "--ci",
-                    "--only",
+                    "--only-analyses",
                     "dead-code",
                 ];
                 if strict {

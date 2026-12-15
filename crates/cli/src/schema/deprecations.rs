@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 pub struct Deprecation {
     /// The command path, for example `dead-code`.
     pub command: &'static str,
-    /// The long option, for example `--unused-files`. `None` marks the
+    /// The long option, for example `--only-rules`. `None` marks the
     /// command itself.
     pub option: Option<&'static str>,
     /// The invocation that replaces it, when one exists.
@@ -117,8 +117,8 @@ mod tests {
 
     #[test]
     fn current_options_report_nothing() {
-        assert!(used(&["fallow", "dead-code", "--unused-files"]).is_empty());
-        assert!(used(&["fallow", "architecture", "--cycles"]).is_empty());
+        assert!(used(&["fallow", "dead-code", "--only-rules", "unused-file"]).is_empty());
+        assert!(used(&["fallow", "architecture", "--only-rules", "cycles"]).is_empty());
         assert!(used(&["fallow"]).is_empty());
     }
 }

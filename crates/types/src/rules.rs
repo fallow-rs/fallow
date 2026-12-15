@@ -321,15 +321,20 @@ impl Selector {
     }
 }
 
-// One rule owns the MCP name of a shared selector. Other rules still use
-// the same CLI, API and Node bindings.
+// Only one rule owns each shared selector in the legacy MCP mapping.
 const fn hosts(
+    rule: Rule,
     selector: Option<Selector>,
     code: &'static str,
     diagnostic: bool,
     shared: bool,
 ) -> HostCapabilities {
     use HostCapability::{Supported, Unavailable};
+    let cli = if rule_surface(rule, selector).is_some() {
+        Supported(code)
+    } else {
+        Unavailable("no-filter")
+    };
     let lsp = if diagnostic {
         Supported(code)
     } else {
@@ -338,7 +343,7 @@ const fn hosts(
     let Some(selector) = selector else {
         let missing = Unavailable("no-filter");
         return HostCapabilities {
-            cli: missing,
+            cli,
             api: missing,
             mcp: missing,
             lsp,
@@ -347,25 +352,21 @@ const fn hosts(
     };
     let row = selector.descriptor();
     let napi = selector.node_binding();
-    let Some(flag) = selector.filter_flag() else {
+    if selector.filter_flag().is_none() {
         let api = match row.surface {
             SelectorSurface::ArchitectureInventory => Supported(row.id),
             _ => napi,
         };
         return HostCapabilities {
-            cli: napi,
+            cli,
             api,
             mcp: napi,
             lsp,
             napi,
         };
-    };
+    }
     HostCapabilities {
-        cli: if selector.architecture_flag().is_some() {
-            Unavailable("architecture")
-        } else {
-            Supported(flag)
-        },
+        cli,
         api: Supported(row.id),
         mcp: if shared {
             Unavailable("shared-filter")
@@ -407,7 +408,7 @@ macro_rules! rules {
                 rule: Rule::$variant, number: $number, code: $code, label: $label,
                 docs_category: $category,
                 selector: $selector, suppress: rules!(@suppress $scope, $code),
-                hosts: hosts($selector, $code, $lsp, $shared),
+                hosts: hosts(Rule::$variant, $selector, $code, $lsp, $shared),
             },)*
         ];
 
@@ -928,22 +929,24 @@ pub const RULE_GROUPS: &[(&str, RuleSet)] = &[
     ("suppressions", Selector::StaleSuppressions.rules()),
 ];
 
+const fn rule_surface(rule: Rule, selector: Option<Selector>) -> Option<RuleSurface> {
+    match selector {
+        Some(Selector::SharedState) => None,
+        Some(selector) if selector.architecture_flag().is_some() => Some(RuleSurface::Architecture),
+        Some(_) => Some(RuleSurface::DeadCode),
+        None => match rule {
+            Rule::PropDrilling | Rule::ThinWrapper | Rule::DuplicatePropShape => {
+                Some(RuleSurface::DeadCode)
+            }
+            _ => None,
+        },
+    }
+}
+
 impl RuleDescriptor {
     /// The command that accepts this finding code as a rule name.
     pub const fn surface(&self) -> Option<RuleSurface> {
-        match self.selector {
-            Some(Selector::SharedState) => None,
-            Some(selector) if selector.architecture_flag().is_some() => {
-                Some(RuleSurface::Architecture)
-            }
-            Some(_) => Some(RuleSurface::DeadCode),
-            None => match self.rule {
-                Rule::PropDrilling | Rule::ThinWrapper | Rule::DuplicatePropShape => {
-                    Some(RuleSurface::DeadCode)
-                }
-                _ => None,
-            },
-        }
+        rule_surface(self.rule, self.selector)
     }
 }
 
@@ -1033,11 +1036,6 @@ pub fn legacy_rule_name(flag: &str) -> Option<&'static str> {
             Some(rules.selection_for(rule).0)
         }
     }
-}
-
-/// The list argument that replaces a removed boolean rule flag.
-pub fn rule_flag_replacement(flag: &str) -> Option<String> {
-    legacy_rule_name(flag).map(|name| format!("--only-rules {name}"))
 }
 
 impl RuleSet {

@@ -438,7 +438,7 @@ graph cache does not store these facts, so a change to them changes only
 
 Only the `constant-parameter` rule reads these facts, and the rule is off by
 default. `ResolvedConfig::reads_call_facts` is `true` when the rule is on,
-globally or in an override. Each opt-in (`--constant-parameters`, the
+globally or in an override. Each opt-in (`--only-rules constant-parameter`, the
 `constant_parameters` filter of the API, and the `negate-condition` operator
 of `fallow mutation`) sets the rule before the session parses. When the value
 is `false`:

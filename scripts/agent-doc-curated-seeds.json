@@ -18,7 +18,7 @@
       "section": "commands",
       "row": "architecture",
       "column": "Key Flags",
-      "seed": "`--shared-state`, `--only-rules`, `--skip-rules`, `--cycles`, `--boundaries`, `--policy`, `--file`, `--finding-id`"
+      "seed": "`--shared-state`, `--only-rules`, `--skip-rules`, `--file`, `--finding-id`, `path`"
     },
     {
       "section": "commands",
@@ -126,7 +126,7 @@
       "section": "commands",
       "row": "dead-code",
       "column": "Key Flags",
-      "seed": "`--only-rules`, `--skip-rules`, `--unused-files`, `--unused-exports`, `--unused-deps`, `--misplaced-deps`, `--unused-types`, `--private-type-leaks`"
+      "seed": "`--only-rules`, `--skip-rules`, `--include-duplication`, `--trace`, `--trace-file`, `--trace-dependency`, `--impact-closure`, `--symbol-impact`"
     },
     {
       "section": "commands",

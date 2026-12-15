@@ -605,8 +605,15 @@ fn every_envelope_reports_one_entry_per_directory_for_a_glob_in_two_manifests() 
 
     for args in [
         ["--format", "json", "--quiet"].as_slice(),
-        ["--skip", "dead-code", "--format", "json", "--quiet"].as_slice(),
-        ["--only", "health", "--format", "json", "--quiet"].as_slice(),
+        [
+            "--skip-analyses",
+            "dead-code",
+            "--format",
+            "json",
+            "--quiet",
+        ]
+        .as_slice(),
+        ["--only-analyses", "health", "--format", "json", "--quiet"].as_slice(),
         ["dead-code", "--format", "json", "--quiet"].as_slice(),
         ["health", "--format", "json", "--quiet"].as_slice(),
         ["duplication", "--format", "json", "--quiet"].as_slice(),

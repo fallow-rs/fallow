@@ -117,7 +117,7 @@ fn flag_keeps_inherited_warn_findings_advisory_under_new_only() {
     assert_eq!(json["attribution"]["dead_code_inherited"], 1, "{json}");
 }
 
-/// Diff-risk rules run also under `--only dead-code`, and several of them
+/// Diff-risk rules run also under `--only-analyses dead-code`, and several of them
 /// are `warn` by default. The flag does not escalate them: a team can set a
 /// diff-risk rule to `error` to gate on it.
 #[test]
@@ -162,11 +162,14 @@ fn flag_fails_an_introduced_warn_clone_group() {
     commit_all(dir, "base");
     fs::write(dir.join("src/b.js"), CLONE.replace("NAME", "b")).unwrap();
 
-    let (code, json) = audit_json(dir, &["--only", "duplication"]);
+    let (code, json) = audit_json(dir, &["--only-analyses", "duplication"]);
     assert_eq!(code, 0, "{json}");
     assert_eq!(json["verdict"], "warn");
 
-    let (code, json) = audit_json(dir, &["--only", "duplication", "--fail-on-warnings"]);
+    let (code, json) = audit_json(
+        dir,
+        &["--only-analyses", "duplication", "--fail-on-warnings"],
+    );
     assert_eq!(code, 1, "{json}");
     assert_eq!(json["verdict"], "fail");
 }

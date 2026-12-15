@@ -173,7 +173,13 @@ fn gdp_scoped_suppression_keeps_other_rules_and_finding_id_filter() {
     let output = run_fallow_in_root(
         "architecture",
         dir.path(),
-        &["--policy", "--format", "json", "--quiet", "--no-cache"],
+        &[
+            "--only-rules=policy-violation",
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+        ],
     );
     assert_eq!(output.code, 1, "error rule must fail CI: {}", output.stderr);
     let report = crate::common::parse_analysis(&output);
@@ -217,7 +223,7 @@ fn gdp_scoped_suppression_keeps_other_rules_and_finding_id_filter() {
         "architecture",
         dir.path(),
         &[
-            "--policy",
+            "--only-rules=policy-violation",
             "--format",
             "json",
             "--quiet",
@@ -241,7 +247,13 @@ fn gdp_findings_offer_producer_relocation_and_human_remediation() {
     let output = run_fallow_in_root(
         "architecture",
         dir.path(),
-        &["--policy", "--format", "json", "--quiet", "--no-cache"],
+        &[
+            "--only-rules=policy-violation",
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+        ],
     );
     assert_eq!(output.code, 1, "stderr: {}", output.stderr);
     let report = crate::common::parse_analysis(&output);
@@ -283,7 +295,11 @@ fn gdp_findings_offer_producer_relocation_and_human_remediation() {
             .expect("description")
             .contains("src/auth/project.ts")
     );
-    let human = run_fallow_in_root("architecture", dir.path(), &["--policy", "--quiet"]);
+    let human = run_fallow_in_root(
+        "architecture",
+        dir.path(),
+        &["--only-rules=policy-violation", "--quiet"],
+    );
     assert_eq!(human.code, 1, "stderr: {}", human.stderr);
     assert!(human.stdout.contains("gdp/delete-owner"));
     assert!(human.stdout.contains("CanDeleteProject"));

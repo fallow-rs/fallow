@@ -594,7 +594,6 @@ pub enum BaselinesCli {
         /// Repeatable or comma-separated.
         #[arg(
             long = "only-analyses",
-            alias = "only",
             value_enum,
             value_delimiter = ',',
             help_heading = "Scope"

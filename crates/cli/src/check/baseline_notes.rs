@@ -164,12 +164,6 @@ mod tests {
         serde_json::json!({"version":4,"dead_code":value}).to_string()
     }
 
-    fn filter(flag: &str) -> FindingFilters {
-        let mut filters = FindingFilters::default();
-        assert!(filters.enable_cli_filter_flag(flag), "{flag}");
-        filters
-    }
-
     fn reasons(content: &str, run_set: BaselineScopeReasons, filters: &FindingFilters) -> String {
         compare_with_saved_baseline(content, run_set, filters)
             .reasons
@@ -208,7 +202,7 @@ mod tests {
 
     #[test]
     fn the_filter_counts_only_when_the_file_holds_another_category() {
-        let exports = filter("--unused-exports");
+        let exports = FindingFilters::from_names(&["unused-export"]);
         let filtered = run(&[ScopeReason::RuleFilter]);
         assert_eq!(
             reasons(&file(&[], &["unused_exports"]), filtered, &exports),
@@ -225,7 +219,7 @@ mod tests {
 
     #[test]
     fn one_filter_flag_can_cover_several_categories() {
-        let mut deps = filter("--unused-deps");
+        let mut deps = FindingFilters::from_names(&["unused-deps"]);
         let filtered = run(&[ScopeReason::RuleFilter]);
         let content = file(
             &[],
@@ -245,7 +239,7 @@ mod tests {
 
     #[test]
     fn a_category_outside_the_selection_keeps_the_reason() {
-        let exports = filter("--unused-exports");
+        let exports = FindingFilters::from_names(&["unused-export"]);
         let filtered = run(&[ScopeReason::RuleFilter]);
         assert_eq!(
             reasons(

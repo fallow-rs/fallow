@@ -333,7 +333,7 @@ fn audit_duplication_false_records_the_bare_run_only() {
     );
 }
 
-/// `--skip architecture` narrows the dead-code findings, so the audit records
+/// `--skip-analyses architecture` narrows the dead-code findings, so the audit records
 /// nothing.
 #[test]
 fn audit_skip_architecture_records_no_audit_run() {
@@ -347,14 +347,14 @@ fn audit_skip_architecture_records_no_audit_run() {
             home.path(),
             project.path(),
             None,
-            &["--skip", "architecture"],
+            &["--skip-analyses", "architecture"],
         ),
         (0, 1)
     );
 }
 
 /// With `duplication.enabled: false`, the project has no duplication analysis.
-/// `--skip duplication` then narrows nothing, so the audit still records.
+/// `--skip-analyses duplication` then narrows nothing, so the audit still records.
 #[test]
 fn audit_skip_duplication_records_when_duplication_is_off_in_the_config() {
     let Some(project) = project_outside_temp_folder("impact-skip-duplication-off-") else {
@@ -367,13 +367,13 @@ fn audit_skip_duplication_records_when_duplication_is_off_in_the_config() {
             home.path(),
             project.path(),
             Some(r#"{"duplication": {"enabled": false}}"#),
-            &["--skip", "duplication"],
+            &["--skip-analyses", "duplication"],
         ),
         (1, 1)
     );
 }
 
-/// With `duplication.enabled: false`, `--skip duplication` narrows nothing in either
+/// With `duplication.enabled: false`, `--skip-analyses duplication` narrows nothing in either
 /// command, so both runs record.
 #[test]
 fn skip_duplication_records_both_runs_when_duplication_is_off_in_the_config() {
@@ -387,14 +387,14 @@ fn skip_duplication_records_both_runs_when_duplication_is_off_in_the_config() {
             home.path(),
             project.path(),
             Some(r#"{"duplication": {"enabled": false}}"#),
-            &["--skip", "duplication"],
-            &["--skip", "duplication"],
+            &["--skip-analyses", "duplication"],
+            &["--skip-analyses", "duplication"],
         ),
         (1, 1)
     );
 }
 
-/// `--only dead-code,architecture,health` selects the same analyses as `--skip duplication`, so
+/// `--only-analyses dead-code,architecture,health` selects the same analyses as `--skip-analyses duplication`, so
 /// both runs record when `duplication.enabled` is false.
 #[test]
 fn all_enabled_analyses_record_both_runs_when_duplication_is_off_in_the_config() {
@@ -408,14 +408,14 @@ fn all_enabled_analyses_record_both_runs_when_duplication_is_off_in_the_config()
             home.path(),
             project.path(),
             Some(r#"{"duplication": {"enabled": false}}"#),
-            &["--only", "dead-code,architecture,health"],
-            &["--only", "dead-code,architecture,health"],
+            &["--only-analyses", "dead-code,architecture,health"],
+            &["--only-analyses", "dead-code,architecture,health"],
         ),
         (1, 1)
     );
 }
 
-/// When the project has duplication on, `--skip duplication` narrows the run, so
+/// When the project has duplication on, `--skip-analyses duplication` narrows the run, so
 /// neither run records.
 #[test]
 fn skip_duplication_records_no_run_when_duplication_is_on() {
@@ -429,8 +429,8 @@ fn skip_duplication_records_no_run_when_duplication_is_on() {
             home.path(),
             project.path(),
             None,
-            &["--skip", "duplication"],
-            &["--skip", "duplication"],
+            &["--skip-analyses", "duplication"],
+            &["--skip-analyses", "duplication"],
         ),
         (0, 0)
     );
@@ -530,8 +530,8 @@ fn assert_clone_frontier_kept(store: &serde_json::Value) {
     assert_eq!(clone_groups(store), 1, "{store:#}");
 }
 
-/// With `duplication.enabled: false`, a run with `--only dead-code,architecture,duplication,health`
-/// still runs duplication and fills the clone frontier. A later `--skip duplication`
+/// With `duplication.enabled: false`, a run with `--only-analyses dead-code,architecture,duplication,health`
+/// still runs duplication and fills the clone frontier. A later `--skip-analyses duplication`
 /// record does not run duplication, so it credits no clone group as resolved
 /// and keeps the stored clone frontier.
 #[test]
@@ -544,11 +544,18 @@ fn skip_duplication_record_keeps_clones_that_an_earlier_run_stored() {
     let seeded = bare_run(
         home.path(),
         project.path(),
-        &["--only", "dead-code,architecture,duplication,health"],
+        &[
+            "--only-analyses",
+            "dead-code,architecture,duplication,health",
+        ],
     );
     assert_seeded(&seeded);
 
-    let store = bare_run(home.path(), project.path(), &["--skip", "duplication"]);
+    let store = bare_run(
+        home.path(),
+        project.path(),
+        &["--skip-analyses", "duplication"],
+    );
     assert_eq!(record_count(&store, "project_records"), 2, "{store:#}");
     assert_clone_frontier_kept(&store);
 }

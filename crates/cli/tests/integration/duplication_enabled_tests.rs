@@ -1,5 +1,5 @@
 //! `duplication.enabled: false` turns the duplication analysis off in the bare
-//! `fallow` command. `--only duplication` and the `fallow duplication` command name the
+//! `fallow` command. `--only-analyses duplication` and the `fallow duplication` command name the
 //! analysis, so they still run it. The health score then has no duplication
 //! measure and no duplication penalty.
 
@@ -89,7 +89,10 @@ fn bare_run_skips_duplication_with_duplication_enabled_false() {
 fn an_explicit_selection_runs_duplication_with_duplication_enabled_false() {
     let tmp = project(DISABLED);
 
-    let only = parse_analysis(&run(tmp.path(), &["--only", "duplication", "--quiet"]));
+    let only = parse_analysis(&run(
+        tmp.path(),
+        &["--only-analyses", "duplication", "--quiet"],
+    ));
     assert_eq!(clone_groups(&only["duplication"]), 1, "{only:#}");
 
     let command = parse_analysis(&run(tmp.path(), &["duplication", "--quiet"]));
@@ -101,7 +104,11 @@ fn a_selection_that_leaves_only_disabled_duplication_is_an_error() {
     let tmp = project(DISABLED);
     let output = run(
         tmp.path(),
-        &["--skip", "dead-code,architecture,health", "--quiet"],
+        &[
+            "--skip-analyses",
+            "dead-code,architecture,health",
+            "--quiet",
+        ],
     );
 
     assert_eq!(output.code, 2, "{}", output.stdout);
@@ -119,7 +126,11 @@ fn bare_run_ignores_the_audit_duplication_key() {
     let tmp = project(r#"{"audit": {"duplication": false}}"#);
     let output = run(
         tmp.path(),
-        &["--skip", "dead-code,architecture,health", "--quiet"],
+        &[
+            "--skip-analyses",
+            "dead-code,architecture,health",
+            "--quiet",
+        ],
     );
     let json = parse_analysis(&output);
 
@@ -180,7 +191,7 @@ fn a_named_duplication_run_keeps_the_health_section() {
     let tmp = project(DISABLED);
     let json = parse_analysis(&run(
         tmp.path(),
-        &["--only", "duplication,health", "--quiet"],
+        &["--only-analyses", "duplication,health", "--quiet"],
     ));
     assert_eq!(clone_groups(&json["duplication"]), 1, "{json:#}");
     assert!(json["health"].is_object(), "{json:#}");

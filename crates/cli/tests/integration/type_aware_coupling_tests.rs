@@ -214,7 +214,7 @@ fn combined_json(args: &[&str]) -> serde_json::Value {
 /// JSON output must carry that report, as the human output does (#5585).
 #[test]
 fn combined_health_only_json_carries_the_type_coupling_report() {
-    let json = combined_json(&["--only", "health"]);
+    let json = combined_json(&["--only-analyses", "health"]);
 
     let health = &json["_meta"]["health"]["type_aware"];
     let coupling = &health["type_coupling"];
@@ -227,7 +227,7 @@ fn combined_health_only_json_carries_the_type_coupling_report() {
 /// of the shared dead-code batch, and dead code keeps its full metadata.
 #[test]
 fn combined_dead_code_and_health_json_report_type_coupling_in_both_sections() {
-    let json = combined_json(&["--only", "dead-code,health"]);
+    let json = combined_json(&["--only-analyses", "dead-code,health"]);
 
     let health = &json["_meta"]["health"]["type_aware"];
     assert_eq!(health["type_coupling"]["status"], "complete", "{json}");
@@ -281,7 +281,7 @@ fn combined_coupling_only_batch_passes_require_complete() {
     let output = crate::common::type_aware_sidecar_command(&[
         "--root",
         &dir.path().to_string_lossy(),
-        "--only",
+        "--only-analyses",
         "dead-code,health",
         "--format",
         "json",
@@ -325,7 +325,7 @@ fn combined_dead_code_and_type_coupling_start_one_companion_process() {
         "--root",
         &project.to_string_lossy(),
         "--type-aware",
-        "--only",
+        "--only-analyses",
         "dead-code,health",
         "--format",
         "json",
@@ -350,7 +350,12 @@ fn combined_dead_code_and_type_coupling_start_one_companion_process() {
 /// policy that the run resolved.
 #[test]
 fn combined_health_only_json_names_the_required_completeness() {
-    let json = combined_json(&["--only", "health", "--type-aware-require", "complete"]);
+    let json = combined_json(&[
+        "--only-analyses",
+        "health",
+        "--type-aware-require",
+        "complete",
+    ]);
 
     assert_eq!(
         json["_meta"]["health"]["type_aware"]["required_completeness"], "complete",
@@ -467,7 +472,7 @@ fn combined_type_coupling_reads_api_entry_points_from_the_config() {
         "--root",
         &root,
         "--type-aware",
-        "--only",
+        "--only-analyses",
         "dead-code,health",
         "--format",
         "json",

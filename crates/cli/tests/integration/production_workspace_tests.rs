@@ -81,7 +81,7 @@ fn combined_config_can_enable_production_health_only() {
 
     let output = run_combined_raw(
         dir.path(),
-        &["--format", "json", "--quiet", "--only", "health"],
+        &["--format", "json", "--quiet", "--only-analyses", "health"],
         &[],
     );
     assert!(
@@ -99,7 +99,7 @@ fn combined_config_can_enable_production_health_only() {
 
     let output = run_combined_raw(
         dir.path(),
-        &["--format", "json", "--quiet", "--only", "health"],
+        &["--format", "json", "--quiet", "--only-analyses", "health"],
         &[("FALLOW_PRODUCTION_HEALTH", "false")],
     );
     assert!(
@@ -127,7 +127,7 @@ fn combined_config_can_enable_production_health_only() {
     .unwrap();
     let output = run_combined_raw(
         dir.path(),
-        &["--format", "json", "--quiet", "--only", "health"],
+        &["--format", "json", "--quiet", "--only-analyses", "health"],
         &[
             ("FALLOW_PRODUCTION", "false"),
             ("FALLOW_PRODUCTION_HEALTH", "true"),
@@ -153,7 +153,7 @@ fn per_analysis_env_var_beats_global_env_var() {
 
     let output = run_combined_raw(
         dir.path(),
-        &["--format", "json", "--quiet", "--only", "health"],
+        &["--format", "json", "--quiet", "--only-analyses", "health"],
         &[
             ("FALLOW_PRODUCTION", "false"),
             ("FALLOW_PRODUCTION_HEALTH", "true"),
@@ -174,7 +174,7 @@ fn per_analysis_env_var_beats_global_env_var() {
 
     let output = run_combined_raw(
         dir.path(),
-        &["--format", "json", "--quiet", "--only", "health"],
+        &["--format", "json", "--quiet", "--only-analyses", "health"],
         &[
             ("FALLOW_PRODUCTION", "true"),
             ("FALLOW_PRODUCTION_HEALTH", "false"),

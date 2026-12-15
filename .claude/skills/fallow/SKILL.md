@@ -406,6 +406,10 @@ manual replacement at the reported path and line. For a count baseline at a
 custom path, pass `--regression-baseline ci/counts.json` to both commands.
 Keep the saved counts when you upgrade.
 
+A removed selection flag exits with code 2. Use the replacement in the error.
+For several rules on the same command, combine the codes in one list, for
+example `fallow dead-code --only-rules unused-export,unused-type`.
+
 ### Migrate from knip or jscpd
 ```bash
 fallow migrate --dry-run   # preview

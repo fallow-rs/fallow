@@ -51,7 +51,7 @@ fn prop_project(severity: &str) -> tempfile::TempDir {
 #[test]
 fn misplaced_deps_gate_excludes_prop_drilling_errors() {
     let project = prop_project("error");
-    let output = dead_code(project.path(), "json", &["--misplaced-deps"]);
+    let output = dead_code(project.path(), "json", &["--only-rules=misplaced-deps"]);
     assert_eq!(output.code, 0, "{}", output.stderr);
     assert_eq!(parse_analysis(&output)["total_findings"], 0);
 }

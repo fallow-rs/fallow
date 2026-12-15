@@ -157,7 +157,7 @@ fn a_run_without_a_flag_reports_no_entry() {
     );
     let human = run(root, &["dead-code"]);
     assert!(!human.stderr.contains("did not check"), "{}", human.stderr);
-    let combined = json_run(root, &["--only", "dead-code"]);
+    let combined = json_run(root, &["--only-analyses", "dead-code"]);
     assert!(
         entries(&combined).is_empty(),
         "the bare combined run selects no rule: {combined}"
@@ -422,9 +422,9 @@ fn a_flag_that_activates_its_rule_reports_no_entry() {
         }}),
     );
     for flag in [
-        "--private-type-leaks",
-        "--absent-component-props",
-        "--deprecated-exports-in-use",
+        "--only-rules=private-type-leak",
+        "--only-rules=absent-component-prop",
+        "--only-rules=deprecated-export-in-use",
     ] {
         assert!(
             entries(&json_run(root, &["dead-code", flag])).is_empty(),

@@ -855,7 +855,7 @@ describe("runAnalysis retry backoff", () => {
       ]);
       expect(calls).toHaveLength(1);
       expect(calls[0]?.env).toBe("5");
-      expect(calls[0]?.args).toEqual(["--format", "json", "--quiet", "--skip", "health"]);
+      expect(calls[0]?.args).toEqual(["--format", "json", "--quiet", "--skip-analyses", "health"]);
     } finally {
       restoreMaxFileSizeEnv(originalLimit);
       setWorkspaceRoot(null);

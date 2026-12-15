@@ -922,7 +922,7 @@ try {
     {
       label: "deprecated exports filter",
       napi: { onlyRules: ["deprecated-export-in-use"] },
-      cli: ["--deprecated-exports-in-use"],
+      cli: ["--only-rules", "deprecated-export-in-use"],
       deadCodeOnly: true,
     },
   ];

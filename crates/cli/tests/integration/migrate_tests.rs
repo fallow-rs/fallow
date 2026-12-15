@@ -474,7 +474,7 @@ fn migrate_then_check_unused_deps(dir: &std::path::Path) -> (String, crate::comm
     let root = dir.to_str().unwrap();
     let migrate = run_fallow_raw(&["migrate", "--root", root]);
     assert_eq!(migrate.code, 0, "stderr: {}", migrate.stderr);
-    let check = run_fallow_raw(&["dead-code", "--unused-deps", "--root", root]);
+    let check = run_fallow_raw(&["dead-code", "--only-rules", "unused-deps", "--root", root]);
     (migrate.stderr, check)
 }
 

@@ -364,7 +364,6 @@ pub struct AuditArgs {
     /// `audit.health`, and `audit.duplication`. Review briefs (`--brief`) always run every analysis.
     #[arg(
         long = "only-analyses",
-        alias = "only",
         value_delimiter = ',',
         conflicts_with = "skip",
         help_heading = "Scope"
@@ -373,12 +372,7 @@ pub struct AuditArgs {
 
     /// Skip these analyses (comma-separated: `dead-code`, `architecture`,
     /// `duplication`, `health`) in addition to the `audit.*` config settings.
-    #[arg(
-        long = "skip-analyses",
-        alias = "skip",
-        value_delimiter = ',',
-        help_heading = "Scope"
-    )]
+    #[arg(long = "skip-analyses", value_delimiter = ',', help_heading = "Scope")]
     pub skip: Vec<AnalysisKind>,
 
     /// Disable styling analytics in `audit`.

@@ -205,7 +205,7 @@ pub struct AuditOptions<'a> {
     /// The weakening kinds that fail the run
     /// (`--fail-on-weakening` / `audit.failOnWeakening`). Off on the brief.
     pub fail_on_weakening: WeakeningGate,
-    /// The sub-analyses to run on head and base, from `--only`, `--skip` and
+    /// The sub-analyses to run on head and base, from `--only-analyses`, `--skip-analyses` and
     /// the `audit.*` config. The brief path always runs all of them.
     pub analyses: AuditAnalysisSelection,
     /// Runtime coverage input (V8 directory, V8 JSON, or

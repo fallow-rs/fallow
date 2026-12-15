@@ -471,7 +471,14 @@ fn an_audit_styling_finding_keeps_its_file_name_on_its_line() {
     for color in [false, true] {
         let output = run_with_color(
             root,
-            &["audit", "--base", "main", "--no-cache", "--only", "health"],
+            &[
+                "audit",
+                "--base",
+                "main",
+                "--no-cache",
+                "--only-analyses",
+                "health",
+            ],
             color,
         );
         assert!(

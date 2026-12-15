@@ -26,12 +26,13 @@ impl FindingFilters {
     }
 
     #[cfg(test)]
-    pub fn enable_cli_filter_flag(&mut self, flag: &str) -> bool {
-        let Some(selector) = Selector::from_cli_flag(flag) else {
-            return false;
-        };
-        self.enable(selector);
-        true
+    pub fn from_names(names: &[&str]) -> Self {
+        use fallow_types::rules::{RuleSurface, resolve_rule_names};
+        let rules = resolve_rule_names(names.iter().copied(), RuleSurface::DeadCode).unwrap();
+        Self {
+            selection: Selection::Only(rules),
+            ..Self::default()
+        }
     }
 
     pub fn activate_explicit_opt_ins(&self, rules: &mut RulesConfig) {

@@ -21,29 +21,24 @@ fn write_project_without_clones() -> tempfile::TempDir {
 
 /// The three invocations that must fail on clone groups (issue #2984):
 /// `duplication --fail-on-findings`, `duplication --ci` and the bare run with
-/// `--only duplication --fail-on-findings`, in the human and the JSON format.
+/// `--only-analyses duplication --fail-on-findings`, in the human and the JSON format.
 fn duplication_fail_on_findings_invocations() -> Vec<Vec<&'static str>> {
-    vec![
-        vec!["duplication", "--fail-on-findings", "--quiet"],
-        vec![
-            "duplication",
-            "--fail-on-findings",
-            "--format",
-            "json",
-            "--quiet",
-        ],
-        vec!["duplication", "--ci"],
-        vec!["--only", "duplication", "--ci"],
-        vec!["--only", "duplication", "--fail-on-findings", "--quiet"],
-        vec![
-            "--only",
-            "duplication",
-            "--fail-on-findings",
-            "--format",
-            "json",
-            "--quiet",
-        ],
-    ]
+    ["duplication", "--only-analyses=duplication"]
+        .into_iter()
+        .flat_map(|analysis| {
+            [
+                vec![analysis, "--ci"],
+                vec![analysis, "--fail-on-findings", "--quiet"],
+                vec![
+                    analysis,
+                    "--fail-on-findings",
+                    "--format",
+                    "json",
+                    "--quiet",
+                ],
+            ]
+        })
+        .collect()
 }
 
 #[test]
@@ -92,7 +87,7 @@ fn duplication_fail_on_findings_publishes_the_duplication_findings_gate() {
     let bare = run_fallow_combined(
         "duplicate-code",
         &[
-            "--only",
+            "--only-analyses",
             "duplication",
             "--fail-on-findings",
             "--format",
@@ -380,9 +375,9 @@ fn combined_only_and_skip_are_mutually_exclusive() {
     let output = run_fallow_combined(
         "basic-project",
         &[
-            "--only",
+            "--only-analyses",
             "dead-code",
-            "--skip",
+            "--skip-analyses",
             "health",
             "--format",
             "json",
@@ -391,7 +386,7 @@ fn combined_only_and_skip_are_mutually_exclusive() {
     );
     assert_eq!(
         output.code, 2,
-        "--only and --skip together should exit 2 (invalid args)"
+        "--only-analyses and --skip-analyses together should exit 2 (invalid args)"
     );
 }
 
@@ -2014,17 +2009,17 @@ fn architecture_writes_the_sarif_file() {
     assert!(root.join("report.sarif").exists(), "{}", output.stderr);
 }
 
-/// A bare run writes SARIF only from the dead-code analysis. When `--only`
-/// or `--skip` leaves it out, `--sarif-file` is rejected with the same hint
+/// A bare run writes SARIF only from the dead-code analysis. When `--only-analyses`
+/// or `--skip-analyses` leaves it out, `--sarif-file` is rejected with the same hint
 /// as `duplication` and `health`, instead of a silent run that writes nothing.
 #[test]
 fn a_bare_run_without_dead_code_rejects_the_sarif_file_flag() {
     let (dir, root) = write_confinement_project();
     for selection in [
-        &["--skip", "dead-code,architecture"][..],
-        &["--only", "duplication"][..],
-        &["--only", "health"][..],
-        &["--only", "duplication,health"][..],
+        &["--skip-analyses", "dead-code,architecture"][..],
+        &["--only-analyses", "duplication"][..],
+        &["--only-analyses", "health"][..],
+        &["--only-analyses", "duplication,health"][..],
     ] {
         let mut args = selection.to_vec();
         args.extend([
@@ -2048,7 +2043,7 @@ fn a_bare_run_without_dead_code_rejects_the_sarif_file_flag() {
         dir.path(),
         &root,
         &[
-            "--only",
+            "--only-analyses",
             "dead-code,duplication",
             "--sarif-file",
             "report.sarif",

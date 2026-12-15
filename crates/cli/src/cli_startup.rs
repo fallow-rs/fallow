@@ -448,21 +448,21 @@ fn migration_error(error: clap::Error) -> clap::Error {
         {
             format!("Use `fallow health {flag}`.")
         }
-        "--only-analyses" | "--skip-analyses" | "--only" | "--skip" if matches!(error.get(ContextKind::InvalidValue), Some(ContextValue::String(value)) if value == "check") =>
+        "--only-analyses" | "--skip-analyses" if matches!(error.get(ContextKind::InvalidValue), Some(ContextValue::String(value)) if value == "check") =>
         {
             return clap::Error::raw(
                 ErrorKind::InvalidValue,
                 format!("`{flag} check` was removed. Use `{flag} dead-code`."),
             );
         }
-        "--only-analyses" | "--skip-analyses" | "--only" | "--skip" | "--kind" | "--for" if matches!(error.get(ContextKind::InvalidValue), Some(ContextValue::String(value)) if value == "dupes") =>
+        "--only-analyses" | "--skip-analyses" | "--kind" | "--for" if matches!(error.get(ContextKind::InvalidValue), Some(ContextValue::String(value)) if value == "dupes") =>
         {
             return clap::Error::raw(
                 ErrorKind::InvalidValue,
                 format!("`{flag} dupes` was removed. Use `{flag} duplication`."),
             );
         }
-        "--only-analyses" | "--skip-analyses" | "--only" | "--skip" if error.kind() == ErrorKind::InvalidValue => {
+        "--only-analyses" | "--skip-analyses" if error.kind() == ErrorKind::InvalidValue => {
             if let (Some(ContextValue::String(value)), Some(ContextValue::Strings(allowed))) =
                 (error.get(ContextKind::InvalidValue), error.get(ContextKind::ValidValue))
             {
@@ -843,31 +843,76 @@ fn defers_tolerance_parse(command: Option<&Command>) -> bool {
     matches!(command, Some(Command::List(_) | Command::Workspaces))
 }
 
+/// Use the argument rejected by clap. A path after `--` is never an option.
+fn removed_selection_error(flag: &str, args: &[String]) -> Option<String> {
+    let flag = flag.split('=').next()?;
+    let replacement = match flag {
+        "--only" => Some("--only-analyses"),
+        "--skip" => Some("--skip-analyses"),
+        _ => None,
+    };
+    if let Some(replacement) = replacement {
+        return Some(format!(
+            "Removed `{flag}`. Use `{replacement}`. {}",
+            fallow_types::MIGRATE_V4_HINT
+        ));
+    }
+    let command = first_subcommand_token(args.iter().cloned())?;
+    if !matches!(command.as_str(), "dead-code" | "architecture") {
+        return None;
+    }
+    match flag {
+        "--select" => return Some("Unknown option `--select`. Use `--only-rules`.".into()),
+        "--deselect" => return Some("Unknown option `--deselect`. Use `--skip-rules`.".into()),
+        _ => {}
+    }
+    let name = fallow_types::rules::legacy_rule_name(flag)?;
+    let architecture = fallow_types::rules::RuleSurface::Architecture;
+    let architecture_flag = |name| architecture.names().any(|(candidate, _)| candidate == name);
+    let mut flags = vec![flag];
+    let mut names = vec![name];
+    for arg in args.iter().take_while(|arg| arg.as_str() != "--") {
+        if let Some(next) = fallow_types::rules::legacy_rule_name(arg)
+            && architecture_flag(name) == architecture_flag(next)
+            && !flags.contains(&arg.as_str())
+        {
+            flags.push(arg);
+            if !names.contains(&next) {
+                names.push(next);
+            }
+        }
+    }
+    let target = if architecture_flag(name) {
+        "architecture"
+    } else {
+        "dead-code"
+    };
+    let replacement = format!("--only-rules {}", names.join(","));
+    let old = flags.join(" ");
+    let hint = fallow_types::MIGRATE_V4_HINT;
+    Some(if command == target {
+        format!("Removed `{old}`. Use `{replacement}`. {hint}")
+    } else {
+        format!("Removed `fallow {command} {old}`. Use `fallow {target} {replacement}`. {hint}")
+    })
+}
+
 fn handle_cli_parse_error(err: &clap::Error) -> ExitCode {
     // Clap identifies the offending argument, so a path after `--` cannot
     // trigger a migration error.
     if err.kind() == clap::error::ErrorKind::UnknownArgument
         && let Some(clap::error::ContextValue::String(flag)) =
             err.get(clap::error::ContextKind::InvalidArg)
-        && matches!(
-            first_subcommand_token(
-                std::env::args_os().map(|arg| arg.to_string_lossy().into_owned())
-            )
-            .as_deref(),
-            Some("dead-code")
+        && let Some(message) = removed_selection_error(
+            flag,
+            &std::env::args_os()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect::<Vec<_>>(),
         )
-        && fallow_types::rules::Selector::from_cli_flag(flag)
-            .is_some_and(|s| s.architecture_flag().is_some())
-        && let Some(replacement) = fallow_types::rules::rule_flag_replacement(flag)
     {
         return crate::error::emit_programmatic_error(
-            &fallow_output::ProgrammaticError::new(
-                format!(
-                    "Removed `fallow dead-code {flag}`. Use `fallow architecture {replacement}`."
-                ),
-                2,
-            )
-            .with_code("FALLOW_INVALID_CLI_ARGUMENTS"),
+            &fallow_output::ProgrammaticError::new(message, 2)
+                .with_code("FALLOW_INVALID_CLI_ARGUMENTS"),
             parse_error_output_format(std::env::args_os().skip(1)),
             parse_error_json_style(std::env::args_os().skip(1)),
         );
@@ -1234,13 +1279,13 @@ mod tests {
     fn a_bare_run_without_the_reading_analysis_rejects_its_option() {
         for args in [
             &[
-                "--only",
+                "--only-analyses",
                 "duplication",
                 "--type-aware-project",
                 "tsconfig.json",
             ][..],
             &[
-                "--skip",
+                "--skip-analyses",
                 "dead-code,architecture,health",
                 "--type-aware-project",
                 "tsconfig.json",
@@ -1253,7 +1298,12 @@ mod tests {
             );
         }
         for args in [
-            &["--only", "health", "--type-aware-project", "tsconfig.json"][..],
+            &[
+                "--only-analyses",
+                "health",
+                "--type-aware-project",
+                "tsconfig.json",
+            ][..],
             &["health", "--churn-file", "c.json"],
         ] {
             assert_eq!(analysis_flag_error(args), None, "{args:?}");

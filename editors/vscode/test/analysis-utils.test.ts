@@ -108,9 +108,14 @@ describe("buildAnalysisArgs", () => {
     ]);
   });
 
+  it.each(["3.59.0", "4.0.0"])("uses the analysis list with CLI %s", (cliVersion) => {
+    const { args } = buildAnalysisArgs({ ...baseOptions, cliVersion });
+    expect(args.slice(-2)).toEqual(["--skip-analyses", "health"]);
+  });
+
   it("does not emit duplication overrides when VS Code settings are unconfigured", () => {
     expect(buildAnalysisArgs(baseOptions)).toEqual({
-      args: ["--format", "json", "--quiet", "--skip", "health"],
+      args: ["--format", "json", "--quiet", "--skip-analyses", "health"],
       skipped: [],
     });
   });
@@ -456,14 +461,14 @@ describe("stripArgument", () => {
 });
 
 describe("planDegradation", () => {
-  const argv = ["--format", "json", "--quiet", "--skip", "health", "--dupes-min-occurrences", "3"];
+  const argv = ["--format", "json", "--quiet", "--skip-analyses", "health", "--dupes-min-occurrences", "3"];
 
   it("retries with a known version-gated flag stripped (modern wording)", () => {
     const plan = planDegradation("unexpected argument '--dupes-min-occurrences' found", argv);
     expect(plan).toEqual({
       kind: "retry",
       dropped: "--dupes-min-occurrences",
-      args: ["--format", "json", "--quiet", "--skip", "health"],
+      args: ["--format", "json", "--quiet", "--skip-analyses", "health"],
     });
   });
 

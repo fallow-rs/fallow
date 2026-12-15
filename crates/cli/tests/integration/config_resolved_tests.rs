@@ -222,9 +222,9 @@ fn resolved_view_lists_a_rejected_value_as_ignored_and_prints_its_note() {
 fn resolved_view_of_one_analysis_rejects_only_and_skip() {
     let tmp = project(&[]);
     for (for_command, flag) in [
-        ("dead-code", "--only"),
-        ("duplication", "--only"),
-        ("health", "--skip"),
+        ("dead-code", "--only-analyses"),
+        ("duplication", "--only-analyses"),
+        ("health", "--skip-analyses"),
     ] {
         let output = config(
             &tmp,
@@ -253,7 +253,7 @@ fn resolved_view_of_one_analysis_rejects_only_and_skip() {
     }
     let audit = config(
         &tmp,
-        &["--resolved", "--for", "audit", "--only", "health"],
+        &["--resolved", "--for", "audit", "--only-analyses", "health"],
         &[],
     );
     assert_eq!(audit.code, 0, "{}", audit.stderr);

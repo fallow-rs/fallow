@@ -21,7 +21,13 @@ fn write(root: &Path, rel: &str, content: &str) {
 }
 
 fn run_policy_json(root: &Path) -> (CommandOutput, Value) {
-    let args = ["--policy", "--format", "json", "--quiet", "--no-cache"];
+    let args = [
+        "--only-rules=policy-violation",
+        "--format",
+        "json",
+        "--quiet",
+        "--no-cache",
+    ];
     let out = run_fallow_in_root("architecture", root, &args);
     let json = parse_analysis(&out);
     (out, json)
@@ -570,7 +576,11 @@ fn guard_explain_architecture_human_and_audit_integration() {
     );
 
     // 2. Human output for manifest-only findings must NOT print `// fallow-ignore-next-line`
-    let human = run_fallow_in_root("architecture", root, &["--policy", "--no-cache"]);
+    let human = run_fallow_in_root(
+        "architecture",
+        root,
+        &["--only-rules=policy-violation", "--no-cache"],
+    );
     assert_eq!(human.code, 1);
     assert!(
         !human.stdout.contains("// fallow-ignore-next-line"),

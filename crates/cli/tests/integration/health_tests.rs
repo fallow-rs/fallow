@@ -7748,7 +7748,7 @@ fn test_runner_directories_do_not_make_non_test_files_entry_points() {
         "dead-code",
         "test-runner-directory-entries",
         &[
-            "--unused-files",
+            "--only-rules=unused-file",
             "--format",
             "json",
             "--quiet",

@@ -24,7 +24,7 @@ impl HostCapability {
 /// switches do not constitute dead-code filters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HostCapabilities {
-    /// The flag on `fallow dead-code`. Architecture has a separate command.
+    /// The rule code for `--only-rules` or `--skip-rules` on the rule’s command.
     pub cli: HostCapability,
     /// The Rust selector ID, including the architecture inventory.
     pub api: HostCapability,

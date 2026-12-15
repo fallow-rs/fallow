@@ -505,8 +505,8 @@ mod tests {
     }
 
     /// Issue #2366: the carrier does not depend on which sections ran, so a
-    /// combined run without a `check` section (`--skip check`, `--only health`,
-    /// `--only duplication`) still reports the diagnostics.
+    /// combined run without a `check` section (`--skip-analyses dead-code`, `--only-analyses health`,
+    /// `--only-analyses duplication`) still reports the diagnostics.
     #[test]
     fn combined_root_carries_workspace_diagnostics_without_a_check_section() {
         let root = std::path::Path::new("/project");

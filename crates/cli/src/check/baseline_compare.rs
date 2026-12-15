@@ -115,14 +115,6 @@ mod tests {
     use super::*;
     use fallow_types::sourced::{Origin, Scope, Source, Sourced};
 
-    fn filters(flags: &[&str]) -> FindingFilters {
-        let mut filters = FindingFilters::default();
-        for flag in flags {
-            assert!(filters.enable_cli_filter_flag(flag), "{flag}");
-        }
-        filters
-    }
-
     fn from_config(production: bool) -> Sourced<bool> {
         Sourced::new(
             production,
@@ -197,7 +189,7 @@ mod tests {
                 &from_config(false),
                 false,
                 CheckSurface::DeadCode,
-                &filters(&[])
+                &FindingFilters::default()
             ),
             "fallow dead-code --save-baseline base.json"
         );
@@ -210,7 +202,7 @@ mod tests {
                 &from_config(true),
                 true,
                 CheckSurface::DeadCode,
-                &filters(&["--unused-files", "--unused-exports"])
+                &FindingFilters::from_names(&["unused-file", "unused-export"])
             ),
             "fallow dead-code --production --type-aware --only-rules unused-file --only-rules unused-export --save-baseline base.json"
         );
@@ -225,7 +217,7 @@ mod tests {
                 &from_flag(false),
                 false,
                 CheckSurface::DeadCode,
-                &filters(&["--unused-exports"])
+                &FindingFilters::from_names(&["unused-export"])
             ),
             "fallow dead-code --no-production --only-rules unused-export --save-baseline base.json"
         );
@@ -239,7 +231,7 @@ mod tests {
                 &from_flag(true),
                 false,
                 CheckSurface::DeadCode,
-                &filters(&["--unused-exports", "--unused-files"])
+                &FindingFilters::from_names(&["unused-export", "unused-file"])
             ),
             "fallow dead-code --production --only-rules unused-file --only-rules unused-export --save-baseline base.json"
         );

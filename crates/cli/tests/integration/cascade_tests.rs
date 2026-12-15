@@ -360,16 +360,21 @@ fn rule_filter_without_unused_files_hides_nothing() {
     let root = super::common::fixture_path(FIXTURE);
     let full = dead_code_json(&root, &["--show-cascade"]);
 
-    for flag in ["--unused-exports", "--unused-types"] {
-        let json = dead_code_json(&root, &[flag]);
-        let key = flag.trim_start_matches("--").replace('-', "_");
-        assert_eq!(json[&key], full[&key], "{flag}");
-        assert!(paths(&json, &key).contains(&DEAD_FILE.to_owned()), "{flag}");
-        assert!(json.get("cascade_hidden").is_none(), "{flag}");
+    for (rule, key) in [
+        ("unused-export", "unused_exports"),
+        ("unused-type", "unused_types"),
+    ] {
+        let json = dead_code_json(&root, &["--only-rules", rule]);
+        assert_eq!(json[key], full[key], "{rule}");
+        assert!(paths(&json, key).contains(&DEAD_FILE.to_owned()), "{rule}");
+        assert!(json.get("cascade_hidden").is_none(), "{rule}");
         assert_counts_agree(&json);
     }
 
-    let json = dead_code_json(&root, &["--unused-files", "--unused-exports"]);
+    let json = dead_code_json(
+        &root,
+        &["--only-rules=unused-file", "--only-rules=unused-export"],
+    );
     assert!(paths(&json, "unused_files").contains(&DEAD_FILE.to_owned()));
     assert!(!paths(&json, "unused_exports").contains(&DEAD_FILE.to_owned()));
     assert_eq!(json["cascade_hidden"], 3);
@@ -390,7 +395,7 @@ fn changed_since_scope_without_the_unused_file_hides_nothing() {
     .unwrap();
     super::common::commit_all(root, "change");
 
-    for extra in [&[][..], &["--unused-exports"][..]] {
+    for extra in [&[][..], &["--only-rules=unused-export"][..]] {
         let mut args = vec!["--changed-since", "HEAD~1"];
         args.extend_from_slice(extra);
         let json = dead_code_json(root, &args);
@@ -537,7 +542,7 @@ fn fixture_copy_skips_the_fallow_cache() {
 
 /// Regression test for issue #6161: namespace-escapes findings inside an
 /// unused file are cascade-hidden by default, visible with `--show-cascade` or
-/// `--namespace-escapes`, and stay fresh in a saved baseline.
+/// `--only-rules namespace-escape`, and stay fresh in a saved baseline.
 #[test]
 fn namespace_escapes_in_unused_files_are_cascade_hidden() {
     let dir = tempfile::tempdir().expect("temp dir");
@@ -594,8 +599,8 @@ fn namespace_escapes_in_unused_files_are_cascade_hidden() {
     assert!(shown.get("cascade_hidden").is_none());
     assert_counts_agree(&shown);
 
-    // `--namespace-escapes` omits unused files, so the escape stays visible.
-    let escapes_only = dead_code_json(root, &["--no-cache", "--namespace-escapes"]);
+    // `--only-rules namespace-escape` omits unused files, so the escape stays visible.
+    let escapes_only = dead_code_json(root, &["--no-cache", "--only-rules=namespace-escape"]);
     assert_eq!(
         paths(&escapes_only, "namespace_escapes"),
         vec!["src/deadCatalog.ts".to_owned()]

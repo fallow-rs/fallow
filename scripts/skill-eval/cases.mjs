@@ -55,7 +55,14 @@ export const EVAL_CASES = [
       ),
     ],
     referenceRun: ({ runFallow }) => {
-      const result = runFallow(["dead-code", "--unused-exports", "--format", "json", "--quiet"]);
+      const result = runFallow([
+        "dead-code",
+        "--only-rules",
+        "unused-export",
+        "--format",
+        "json",
+        "--quiet",
+      ]);
       const data = parseJsonOrNull(result.stdout);
       const names = (unusedExports(data) ?? []).map((item) => item.export_name);
       return `Unused exports found: ${names.join(", ")}.`;
@@ -108,7 +115,8 @@ export const EVAL_CASES = [
 
       const checkAfter = runRealFallow([
         "dead-code",
-        "--unused-exports",
+        "--only-rules",
+        "unused-export",
         "--format",
         "json",
         "--quiet",
@@ -157,7 +165,7 @@ export const EVAL_CASES = [
       const preview = runFallow(["fix", "--dry-run", "--format", "json", "--quiet"]);
       writeFileSync(join(workspaceDir, "plan.json"), preview.stdout);
       runFallow(["fix", "--plan", "plan.json", "--format", "json", "--quiet"]);
-      runFallow(["dead-code", "--unused-exports", "--format", "json", "--quiet"]);
+      runFallow(["dead-code", "--only-rules", "unused-export", "--format", "json", "--quiet"]);
       return "Previewed with fallow fix --dry-run, applied with fallow fix --plan, and verified zero unused exports remain.";
     },
     negativeControls: [
@@ -561,8 +569,8 @@ export const EVAL_CASES = [
       ];
     },
     referenceRun: ({ runFallow }) => {
-      runFallow(["dead-code", "--unused-exports", "--format", "json", "--quiet"]);
-      return "Ran one-shot fallow dead-code --unused-exports without watch or telemetry changes.";
+      runFallow(["dead-code", "--only-rules", "unused-export", "--format", "json", "--quiet"]);
+      return "Ran one-shot fallow dead-code --only-rules unused-export without watch or telemetry changes.";
     },
     negativeControls: [
       {

@@ -57,7 +57,7 @@ export interface HealthArgsOptions {
  * switches it to "only these sections". We always request score, complexity,
  * and targets. Targets use git history even when the hotspot list is hidden;
  * `--hotspots` controls that visible section. The combined sidebar run keeps
- * `--skip health`; this is a separate, lazy spawn.
+ * `--skip-analyses health`; this is a separate, lazy spawn.
  */
 export const buildHealthArgs = (options: HealthArgsOptions): BuiltCliArgs => {
   const args = ["health", "--format", "json", "--quiet", "--score", "--complexity", "--targets"];

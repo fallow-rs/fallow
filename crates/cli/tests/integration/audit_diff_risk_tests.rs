@@ -303,7 +303,7 @@ fn approved_dependency_allows_reviewed_package_while_blocking_other_additions() 
     )
     .unwrap();
 
-    let (code, json) = audit_json(dir, &["--only", "architecture", "--no-baseline"]);
+    let (code, json) = audit_json(dir, &["--only-analyses", "architecture", "--no-baseline"]);
     assert_eq!(code, 1, "unapproved lodash must still fail CI: {json}");
     let found = findings(&json);
     assert_eq!(found.len(), 1, "only lodash should be reported: {json}");
@@ -320,10 +320,10 @@ fn approved_dependency_allows_reviewed_package_while_blocking_other_additions() 
     // Health-only and duplication-only runs (under both new-only and all gates) must
     // enforce added-dependency for unapproved lodash while honoring approved zod.
     for extra in [
-        &["--only", "health", "--no-baseline"][..],
-        &["--only", "health", "--gate", "all", "--no-baseline"][..],
-        &["--only", "duplication", "--no-baseline"][..],
-        &["--only", "duplication", "--gate", "all", "--no-baseline"][..],
+        &["--only-analyses=health", "--no-baseline"][..],
+        &["--only-analyses=health", "--gate=all", "--no-baseline"][..],
+        &["--only-analyses=duplication", "--no-baseline"][..],
+        &["--only-analyses=duplication", "--gate=all", "--no-baseline"][..],
     ] {
         let (code, json) = audit_json(dir, extra);
         assert_eq!(code, 1, "lodash must fail under {extra:?}: {json}");
@@ -349,13 +349,13 @@ fn approved_dependency_allows_reviewed_package_while_blocking_other_additions() 
     )
     .unwrap();
 
-    let (code, json) = audit_json(dir, &["--only", "architecture", "--no-baseline"]);
+    let (code, json) = audit_json(dir, &["--only-analyses", "architecture", "--no-baseline"]);
     assert_eq!(code, 0, "approved zod alone must pass: {json}");
     assert_eq!(json["verdict"], "pass", "expected pass verdict: {json}");
     assert!(findings(&json).is_empty(), "expected no findings: {json}");
 
     // Health-only runs must also honor audit.approvedDependencies.
-    let (code, json) = audit_json(dir, &["--only", "health", "--no-baseline"]);
+    let (code, json) = audit_json(dir, &["--only-analyses", "health", "--no-baseline"]);
     assert_eq!(code, 0, "health-only run must honor approval: {json}");
     assert_eq!(json["verdict"], "pass", "expected pass verdict: {json}");
     assert!(findings(&json).is_empty(), "expected no findings: {json}");
@@ -373,7 +373,7 @@ fn approved_dependency_allows_reviewed_package_while_blocking_other_additions() 
     )
     .unwrap();
 
-    let (code, json) = audit_json(dir, &["--only", "architecture", "--no-baseline"]);
+    let (code, json) = audit_json(dir, &["--only-analyses", "architecture", "--no-baseline"]);
     assert_eq!(code, 1, "wrong section and manifest must fail: {json}");
     let found = findings(&json);
     assert_eq!(

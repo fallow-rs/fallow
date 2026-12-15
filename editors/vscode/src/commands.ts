@@ -1350,7 +1350,7 @@ export const healthInputKey = (context: vscode.ExtensionContext): string =>
  * Run a standalone `fallow health` analysis for the Health view. This is a
  * separate spawn from {@link runAnalysis}, fired lazily only when the Health
  * view is first revealed, so it never slows the latency-critical combined run
- * (which keeps `--skip health`). The hotspot section follows
+ * (which keeps `--skip-analyses health`). The hotspot section follows
  * `fallow.health.hotspots`; refactoring targets still read git history when
  * that section is hidden.
  *

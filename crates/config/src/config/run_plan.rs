@@ -35,7 +35,7 @@ impl PlannedAnalysis {
 /// How a run asks for one analysis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnalysisRequest {
-    /// The run names the analysis: `--only duplication`, an option of
+    /// The run names the analysis: `--only-analyses duplication`, an option of
     /// `fallow_engine::programmatic::run_audit` that is set to `true` (see
     /// [`RunRequest::from_options`]), or the only `true` boolean of
     /// [`RunRequest::from_booleans`]. The analysis runs, whatever the config
@@ -43,7 +43,7 @@ pub enum AnalysisRequest {
     Named,
     /// The run does not name the analysis. The config decides.
     Default,
-    /// The run leaves the analysis out: `--skip duplication`, an `--only` list
+    /// The run leaves the analysis out: `--skip-analyses duplication`, an `--only-analyses` list
     /// without it, or an API option that is set to `false`.
     Excluded,
 }
@@ -105,7 +105,7 @@ impl RunRequest {
         }
     }
 
-    /// A request from `--only` and `--skip` lists. A non-empty `only` names
+    /// A request from `--only-analyses` and `--skip-analyses` lists. A non-empty `only` names
     /// each listed analysis and excludes the others. Otherwise `skip`
     /// excludes each listed analysis, and the config decides the others.
     #[must_use]

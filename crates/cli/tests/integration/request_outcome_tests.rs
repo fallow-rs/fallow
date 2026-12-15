@@ -848,7 +848,7 @@ fn changed_since_scope_size_is_the_union_over_the_analyses_of_a_run() {
         "the combined run counts the file its dead-code section analyzed"
     );
     assert_eq!(
-        scope_size(&["--only", "health,duplication"]),
+        scope_size(&["--only-analyses", "health,duplication"]),
         0,
         "a combined run without dead code analyzed no changed file"
     );

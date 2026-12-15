@@ -262,7 +262,7 @@ fn duplication_over_threshold_shows_failure_mark() {
 #[test]
 fn combined_duplication_section_shows_warning_mark() {
     let dir = clone_project();
-    let output = run_human(None, dir.path(), &["--only", "duplication"]);
+    let output = run_human(None, dir.path(), &["--only-analyses", "duplication"]);
     assert_exit(&output, 0);
     insta::assert_snapshot!("summary_mark_combined_duplication", summary_lines(&output));
 }

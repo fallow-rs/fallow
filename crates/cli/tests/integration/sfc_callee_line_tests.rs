@@ -44,7 +44,13 @@ fn architecture(root: &Path) -> Value {
     let output = run_fallow_in_root(
         "architecture",
         root,
-        &["--no-cache", "--quiet", "--policy", "--format", "json"],
+        &[
+            "--no-cache",
+            "--quiet",
+            "--only-rules=policy-violation",
+            "--format",
+            "json",
+        ],
     );
     parse_analysis(&output)
 }
@@ -238,7 +244,13 @@ fn forbidden_call_in_a_vue_script_reports_the_file_line() {
     let json = parse_analysis(&run_fallow_in_root(
         "architecture",
         root,
-        &["--no-cache", "--quiet", "--boundaries", "--format", "json"],
+        &[
+            "--no-cache",
+            "--quiet",
+            "--only-rules=boundaries",
+            "--format",
+            "json",
+        ],
     ));
     let lines: Vec<u64> = json["boundary_call_violations"]
         .as_array()

@@ -59,7 +59,7 @@ the same version as `fallow`, which brings TypeScript 7:
 
 ```bash
 npm install --save-dev fallow-type-aware@<fallow version>
-npx fallow dead-code --unused-class-members --type-aware --format json --quiet
+npx fallow dead-code --only-rules unused-class-member --type-aware --format json --quiet
 npx fallow fix --type-aware --dry-run --format json --quiet
 npx fallow dead-code --type-aware --symbol-impact src/api.ts:Client --format json --quiet
 npx fallow health --type-aware --type-coupling --format json --quiet

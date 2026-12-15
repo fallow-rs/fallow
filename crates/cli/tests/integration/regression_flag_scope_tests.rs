@@ -93,9 +93,9 @@ fn a_non_default_tolerance_is_rejected_where_no_regression_gate_runs() {
 fn a_bare_run_without_dead_code_rejects_the_regression_flags() {
     let (_dir, root) = write_project();
     for selection in [
-        &["--only", "duplication"][..],
-        &["--only", "health"][..],
-        &["--skip", "dead-code,architecture"][..],
+        &["--only-analyses", "duplication"][..],
+        &["--only-analyses", "health"][..],
+        &["--skip-analyses", "dead-code,architecture"][..],
     ] {
         let mut args = selection.to_vec();
         args.extend(["--save-regression-baseline", "regression.json"]);
@@ -516,7 +516,7 @@ fn recovery_keeps_the_selected_rules_and_entry_exports() {
         root,
         &[
             "dead-code",
-            "--unused-exports",
+            "--only-rules=unused-export",
             "--include-entry-exports",
             "--max-file-size",
             "2",
@@ -546,8 +546,8 @@ fn unused_deps_rejects_regression_counts_that_include_misplaced_packages() {
     let both = [
         "dead-code",
         "--production",
-        "--unused-deps",
-        "--misplaced-deps",
+        "--only-rules=unused-deps",
+        "--only-rules=misplaced-deps",
     ];
     let save = run(root, &both, &["--save-regression-baseline", "counts.json"]);
     assert_eq!(

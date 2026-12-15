@@ -1470,7 +1470,7 @@ fn duplication_threshold_verdict_matches_between_standalone_and_combined() {
             "--config",
             config.path().to_str().unwrap(),
             "--quiet",
-            "--skip",
+            "--skip-analyses",
             "health",
         ],
     );
@@ -1683,7 +1683,7 @@ fn combined_notes_route_to_the_config_keys() {
     let dir = tempdir().expect("temp dir");
     write_scoped_note_fixture(dir.path(), 3, true);
 
-    let noted = run_combined_in_root(dir.path(), &["--no-cache", "--skip", "health"]);
+    let noted = run_combined_in_root(dir.path(), &["--no-cache", "--skip-analyses", "health"]);
     assert!(
         noted.stderr.contains(&format!(
             "{GATE_NOTE}\n  (lower duplication.minOccurrences from 3 to see them)"
@@ -1702,7 +1702,7 @@ fn combined_notes_route_to_the_config_keys() {
     write_scoped_note_fixture(dir.path(), 2, false);
     assert_opt_outs_took_effect(&run_combined_in_root(
         dir.path(),
-        &["--no-cache", "--skip", "health"],
+        &["--no-cache", "--skip-analyses", "health"],
     ));
 }
 
@@ -1952,7 +1952,7 @@ fn duplication_marks_symlinked_instances_and_ignore_symlinks_omits_them() {
     .unwrap();
     let combined = parse_analysis(&run_combined_in_root(
         dir.path(),
-        &["--only", "duplication", "--format", "json", "--quiet"],
+        &["--only-analyses=duplication", "--format", "json", "--quiet"],
     ));
     assert_eq!(
         clone_group_files(&combined["duplication"]),

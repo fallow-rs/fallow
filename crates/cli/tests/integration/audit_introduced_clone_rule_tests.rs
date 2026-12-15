@@ -31,7 +31,7 @@ struct AuditRun {
 }
 
 /// Commit a fixture with the given `.fallowrc.json` text, apply `change`, and
-/// run `fallow audit --only duplication` against the commit under `gate`.
+/// run `fallow audit --only-analyses duplication` against the commit under `gate`.
 fn audit(config: Option<&str>, change: Change, gate: &str) -> AuditRun {
     let tmp = TempDir::new().expect("failed to create temp dir");
     let root = tmp.path();
@@ -71,7 +71,7 @@ fn audit(config: Option<&str>, change: Change, gate: &str) -> AuditRun {
         "HEAD",
         "--gate",
         gate,
-        "--only",
+        "--only-analyses",
         "duplication",
         "--no-cache",
         "--format",

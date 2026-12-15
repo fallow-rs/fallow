@@ -378,17 +378,11 @@ fn no_filters_means_none_active() {
 }
 
 #[test]
-fn every_registry_filter_flag_registers_as_active() {
-    for flag in fallow_types::finding_meta::DEAD_CODE_FILTER_FLAGS.iter() {
-        let mut f = no_filters();
-        assert!(
-            f.enable_cli_filter_flag(flag),
-            "registry filter flag {flag} has no CLI FindingFilters mapping"
-        );
-        assert!(
-            f.any_active(),
-            "registry filter flag {flag} stayed inactive"
-        );
+fn every_dead_code_rule_or_group_registers_as_active() {
+    for (name, rules) in fallow_types::rules::RuleSurface::DeadCode.names() {
+        let filters = FindingFilters::from_names(&[name]);
+        assert!(filters.any_active(), "{name}");
+        assert_eq!(filters.selection.explicit(), rules, "{name}");
     }
 }
 

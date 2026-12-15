@@ -1,8 +1,9 @@
 # Shared-state inventory
 
 `fallow architecture --shared-state` requests a syntactic inventory. With no
-other selector it reports only the inventory. `--cycles`, `--boundaries` and
-`--policy` add their ordinary findings. Runs without `--shared-state` retain
+rule list it reports only the inventory. Add
+`--only-rules cycles,boundaries,policy-violation` to include all architecture
+findings. Runs without `--shared-state` retain
 ordinary extraction and selection.
 
 The optional `shared_state` body has its own version. It is outside finding

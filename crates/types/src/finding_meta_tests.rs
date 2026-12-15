@@ -258,9 +258,7 @@ fn host_bindings_match_selectors_and_diagnostics() {
         let hosts = row.hosts;
         assert_eq!(
             hosts.cli.binding(),
-            row.selector
-                .and_then(crate::rules::Selector::filter_flag)
-                .filter(|_| row.architecture_flag().is_none()),
+            row.surface().map(|_| row.code),
             "{}",
             row.code
         );

@@ -249,8 +249,6 @@ fn option_consumes_next(arg: &str) -> bool {
             | "--save-regression-baseline"
             | "--only-analyses"
             | "--skip-analyses"
-            | "--only"
-            | "--skip"
             | "--save-snapshot"
             | "--coverage"
             | "--coverage-root"

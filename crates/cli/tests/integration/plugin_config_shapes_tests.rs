@@ -8,7 +8,7 @@ fn unused_files(root: &Path) -> Vec<String> {
         "dead-code",
         root,
         &[
-            "--unused-files",
+            "--only-rules=unused-file",
             "--format",
             "json",
             "--quiet",

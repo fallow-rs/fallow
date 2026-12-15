@@ -56,7 +56,7 @@ interface AuditArgsOptions {
  * `--production`, `--config`, `--gate`), plus `--worsened` for a CLI that
  * supports it. Type-aware options are gated against
  * the resolved binary, and unknown versions use the shared tolerant executor.
- * Audit owns its own sub-pass selection, so no `--skip` is passed. The
+ * Audit owns its own sub-pass selection, so no `--skip-analyses` is passed. The
  * sidebar's `--dupes-*` tuning knobs are intentionally not forwarded.
  *
  * `--gate all` is appended only when explicitly requested. The CLI default is

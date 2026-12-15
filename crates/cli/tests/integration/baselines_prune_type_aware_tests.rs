@@ -96,7 +96,7 @@ fn prune_type_aware_flag_prunes_a_type_aware_baseline() {
         &[
             "baselines",
             "prune",
-            "--only",
+            "--only-analyses",
             "dead-code",
             "--type-aware",
             "--check",
@@ -117,7 +117,7 @@ fn prune_type_aware_flag_prunes_a_type_aware_baseline() {
         &[
             "baselines",
             "prune",
-            "--only",
+            "--only-analyses",
             "dead-code",
             "--check",
             "--format",
@@ -145,7 +145,7 @@ fn prune_judges_an_rule_filtered_baseline_under_type_aware_config() {
         &dir,
         &[
             "dead-code",
-            "--unused-files",
+            "--only-rules=unused-file",
             "--save-baseline",
             target.to_str().unwrap(),
         ],
@@ -158,7 +158,7 @@ fn prune_judges_an_rule_filtered_baseline_under_type_aware_config() {
         &[
             "baselines",
             "prune",
-            "--only",
+            "--only-analyses",
             "dead-code",
             "--check",
             "--format",
@@ -184,7 +184,7 @@ fn prune_keeps_the_entries_of_an_opt_in_rule_that_the_save_filter_selected() {
         &[
             "dead-code",
             "--no-type-aware",
-            "--test-only-exports",
+            "--only-rules=test-only-export",
             "--save-baseline",
             target.to_str().unwrap(),
         ],

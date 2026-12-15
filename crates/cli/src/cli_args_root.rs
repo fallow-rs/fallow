@@ -575,24 +575,14 @@ pub struct GlobalArgs {
     ///
     /// Values: `dead-code`, `duplication`, `health`, `architecture`.
     /// Use `--only-analyses architecture` for cycles, boundaries and policy rules.
-    #[arg(
-        long = "only-analyses",
-        alias = "only",
-        value_delimiter = ',',
-        help_heading = "Scope"
-    )]
+    #[arg(long = "only-analyses", value_delimiter = ',', help_heading = "Scope")]
     pub only: Vec<AnalysisKind>,
 
     /// Skip the specified analyses in bare combined mode (comma-separated).
     ///
     /// Values: `dead-code`, `duplication`, `health`, `architecture`.
     /// Use `--skip-analyses architecture` to omit cycles, boundaries and policy rules.
-    #[arg(
-        long = "skip-analyses",
-        alias = "skip",
-        value_delimiter = ',',
-        help_heading = "Scope"
-    )]
+    #[arg(long = "skip-analyses", value_delimiter = ',', help_heading = "Scope")]
     pub skip: Vec<AnalysisKind>,
 
     /// Report unused exports in entry points instead of marking them as used.

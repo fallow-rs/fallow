@@ -340,7 +340,7 @@ fn the_trusted_file_scan_reads_rule_packs_under_any_analysis_selection() {
     let (code, json) = audit_json(
         tmp.path(),
         &[
-            "--only",
+            "--only-analyses",
             "health",
             "--fail-on-weakening=trusted-file-edited",
         ],
