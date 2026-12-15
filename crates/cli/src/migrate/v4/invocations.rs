@@ -221,7 +221,8 @@ fn commands(line: &str) -> Vec<Vec<Token<'_>>> {
         if byte == b'#' && start.is_none() {
             break;
         }
-        let separator = matches!(byte, b';' | b'|' | b'&');
+        // A line break ends a command, as in a script with several lines.
+        let separator = matches!(byte, b';' | b'|' | b'&' | b'\n' | b'\r');
         if byte.is_ascii_whitespace() || separator {
             if let Some(from) = start.take() {
                 push_token(&mut out, line, from, index);
@@ -315,6 +316,7 @@ fn is_fallow(token: &str) -> bool {
 }
 
 const SUBCOMMANDS: &[&str] = &[
+    "duplication",
     "dead-code",
     "check",
     "architecture",
@@ -369,12 +371,77 @@ fn options_part<'a, 'b>(tokens: &'a [Token<'b>]) -> &'a [Token<'b>] {
 /// The changes for one Fallow invocation in `tokens` after the launcher.
 fn invocation_changes(line: &str, tokens: &[Token<'_>]) -> Result<Vec<Change>, String> {
     let tokens = options_part(tokens);
-    // A subcommand name right after `--only` or `--skip` is an analysis.
-    let subcommand = tokens.iter().enumerate().position(|(index, token)| {
-        SUBCOMMANDS.contains(&token.text)
-            && !(index > 0 && matches!(tokens[index - 1].text, "--only" | "--skip"))
+    let mut changes = renamed_names(tokens);
+    changes.extend(selection_changes(line, tokens)?);
+    Ok(changes)
+}
+
+/// The renames that do not depend on the command: `--fail-on-issues`
+/// becomes `--fail-on-findings`, and the subcommand `dupes` becomes
+/// `duplication`.
+fn renamed_names(tokens: &[Token<'_>]) -> Vec<Change> {
+    let mut changes = Vec::new();
+    let subcommand = first_subcommand(tokens);
+    for (index, token) in tokens.iter().enumerate() {
+        if let Some(rest) = token.text.strip_prefix("--fail-on-issues")
+            && (rest.is_empty() || rest.starts_with('='))
+        {
+            changes.push((token.start, token.end, format!("--fail-on-findings{rest}")));
+        } else if Some(index) == subcommand && token.text == "dupes" {
+            changes.push((token.start, token.end, "duplication".to_owned()));
+        }
+    }
+    changes
+}
+
+/// The index of the subcommand. A subcommand name right after `--only` or
+/// `--skip` is an analysis.
+fn first_subcommand(tokens: &[Token<'_>]) -> Option<usize> {
+    let mut index = 0;
+    while index < tokens.len() {
+        let text = tokens[index].text;
+        if SUBCOMMANDS.contains(&text) {
+            return Some(index);
+        }
+        // The word after an option that takes a value is that value, as in
+        // `fallow --root dupes`.
+        index += if takes_value(text) { 2 } else { 1 };
+    }
+    None
+}
+
+/// Whether a global option takes its value from the next word.
+fn takes_value(word: &str) -> bool {
+    use clap::CommandFactory as _;
+    static OPTIONS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    if !word.starts_with('-') || word.contains('=') {
+        return false;
+    }
+    let options = OPTIONS.get_or_init(|| {
+        crate::cli_args::Cli::command()
+            .get_arguments()
+            .filter(|arg| arg.get_action().takes_values())
+            .flat_map(|arg| {
+                let long = arg.get_long().map(|long| format!("--{long}"));
+                let short = arg.get_short().map(|short| format!("-{short}"));
+                let aliases = arg
+                    .get_all_aliases()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|alias| format!("--{alias}"));
+                long.into_iter()
+                    .chain(short)
+                    .chain(aliases)
+                    .collect::<Vec<_>>()
+            })
+            .collect()
     });
-    let Some(index) = subcommand else {
+    options.iter().any(|known| known == word)
+}
+
+/// The rule and analysis selection changes of one invocation.
+fn selection_changes(line: &str, tokens: &[Token<'_>]) -> Result<Vec<Change>, String> {
+    let Some(index) = first_subcommand(tokens) else {
         return Ok(analysis_option_changes(tokens));
     };
     let name = tokens[index];
@@ -530,7 +597,9 @@ pub fn rewrite_command(line: &str) -> Rewrite {
             ));
             continue;
         }
-        if selects(args) && tokens.iter().any(|token| token.text.contains('$')) {
+        let variable = tokens.iter().any(|token| token.text.contains('$'));
+        let renames = invocation_changes(line, args).map_or(true, |found| !found.is_empty());
+        if variable && (selects(args) || renames) {
             skipped.push(format!(
                 "`{invocation}` uses a shell or workflow variable. Check its flags by hand"
             ));
@@ -670,6 +739,53 @@ mod tests {
             assert_eq!(rewrite.text, None, "{line}");
             assert_eq!(rewrite.skipped.len(), 1, "{line}");
         }
+    }
+
+    #[test]
+    fn dupes_and_fail_on_issues_take_the_v4_names() {
+        assert_eq!(
+            rewrite("npx fallow dupes --mode mild"),
+            "npx fallow duplication --mode mild"
+        );
+        assert_eq!(
+            rewrite("fallow health --fail-on-issues --format json"),
+            "fallow health --fail-on-findings --format json"
+        );
+        assert_eq!(
+            rewrite("fallow --fail-on-issues --only dupes"),
+            "fallow --fail-on-findings --only-analyses duplication"
+        );
+        assert_eq!(
+            rewrite("fallow dead-code --unused-files --fail-on-issues"),
+            "fallow dead-code --only-rules unused-file --fail-on-findings"
+        );
+        assert_eq!(
+            rewrite("fallow dupes -- dupes"),
+            "fallow duplication -- dupes"
+        );
+        assert_eq!(rewrite_command("fallow --root dupes").text, None);
+        assert_eq!(
+            rewrite("fallow -r dupes dupes"),
+            "fallow -r dupes duplication"
+        );
+        assert_eq!(
+            rewrite("fallow dupes --root dupes"),
+            "fallow duplication --root dupes"
+        );
+        assert_eq!(
+            rewrite_command("fallow duplication --root dupes").text,
+            None
+        );
+        assert_eq!(
+            rewrite_command("fallow health\nother --fail-on-issues").text,
+            None
+        );
+        assert_eq!(
+            rewrite_command("fallow health --fail-on-issuesx").text,
+            None
+        );
+        let rewrite = rewrite_command("fallow dupes $ARGS");
+        assert_eq!((rewrite.text, rewrite.skipped.len()), (None, 1));
     }
 
     #[test]

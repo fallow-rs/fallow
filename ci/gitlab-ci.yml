@@ -101,7 +101,7 @@ variables:
   # Core
   FALLOW_VERSION: ""             # Empty reads package.json fallow dependency, then uses ^3. A range or latest resolves to the installed exact version for the FALLOW_COMMENT, FALLOW_REVIEW and FALLOW_MUTATION scripts
   FALLOW_SKIP_INSTALL: ""        # "true" skips `npm install -g fallow` and uses the fallow already on PATH (e.g. a pnpm-catalog pin installed by a prior `pnpm install`). Fails fast if no fallow is found. Type-aware analysis then needs `fallow-type-aware` at the same version in that install.
-  FALLOW_COMMAND: ""            # Selects the command: dead-code, architecture, dupes, health, audit, security or fix. An empty value runs dead-code, dupes and health in one combined run, without audit, security or fix
+  FALLOW_COMMAND: ""            # Selects the command: dead-code, architecture, dupes (version 4 name: duplication), health, audit, security or fix. An empty value runs dead-code, dupes and health in one combined run, without audit, security or fix
   FALLOW_ROOT: "."
   FALLOW_CONFIG: ""             # Path to .fallowrc.json, .fallowrc.jsonc, fallow.toml, or .fallow.toml
   FALLOW_PRODUCTION: ""                # "true"/"false" enables production for every analysis. Empty uses the config file.
@@ -522,6 +522,12 @@ variables:
       fi
 
       # ── Validate inputs ──────────────────────────────────────────────
+      # `duplication` is the version 4 name of the dupes command. The
+      # template uses `dupes`, which every v3 binary accepts.
+      if [ "${FALLOW_COMMAND:-}" = "duplication" ]; then
+        FALLOW_COMMAND=dupes
+        export FALLOW_COMMAND
+      fi
       case "$FALLOW_COMMAND" in
         ""|dead-code|check|architecture|dupes|health|audit|security|fix) ;;
         *) echo "ERROR: Invalid command: ${FALLOW_COMMAND}. Must be dead-code, architecture, dupes, health, audit, security, fix, or empty (the combined run of dead-code, dupes and health)."; exit 2 ;;

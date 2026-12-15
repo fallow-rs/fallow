@@ -3670,6 +3670,14 @@ assert_not_contains "$(cat "$FALLOW_TEST_LOG")" "fallow architecture " \
 run_generated_gitlab_fixture "$ARCH_WORK" \
   MOCK_GATE_ENVELOPE="$ARCH_FIXTURE" \
   FALLOW_TEST_LOG="$FALLOW_TEST_LOG" \
+  FALLOW_COMMAND=duplication > /dev/null 2>&1 || true
+assert_contains "$(cat "$FALLOW_TEST_LOG")" "fallow dupes " \
+  "gitlab: FALLOW_COMMAND=duplication runs fallow dupes"
+
+: > "$FALLOW_TEST_LOG"
+run_generated_gitlab_fixture "$ARCH_WORK" \
+  MOCK_GATE_ENVELOPE="$ARCH_FIXTURE" \
+  FALLOW_TEST_LOG="$FALLOW_TEST_LOG" \
   FALLOW_COMMAND=architecture \
   FALLOW_ONLY_RULES="cycles, policy-violation" > /dev/null 2>&1 || true
 assert_contains "$(grep '^fallow architecture ' "$FALLOW_TEST_LOG")" "--only-rules=cycles,policy-violation" \

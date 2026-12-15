@@ -317,14 +317,166 @@ fn action_steps(lines: &[String]) -> Vec<std::ops::Range<usize>> {
 fn workflow(source: &str, notes: &mut Vec<Note>) -> String {
     let mut lines: Vec<String> = source.split_inclusive('\n').map(str::to_owned).collect();
     command_lines(&mut lines, &["run"], notes);
+    let mut step_ids: Vec<(usize, String)> = Vec::new();
     for step in action_steps(&lines) {
+        if let Some(pin) = old_pin(&lines, step.clone()) {
+            notes.push((
+                step.start + 1,
+                format!("The step pins the Action to `{pin}`, which does not know the version 4 names. Use `fallow-rs/fallow@v3` or 3.59 or newer, then run the migration again"),
+            ));
+            continue;
+        }
+        step_ids.extend(step.clone().filter_map(|index| {
+            key_line(&lines[index])
+                .filter(|key| key.key == "id")
+                .map(|key| (index, key.value.to_owned()))
+        }));
         rewrite_step(&mut lines, step, notes);
+    }
+    // A step id is local to its job, so rename the output only in the job
+    // that holds the Fallow step.
+    for job in job_ranges(&lines) {
+        let ids: Vec<String> = step_ids
+            .iter()
+            .filter(|(index, _)| job.contains(index))
+            .map(|(_, id)| id.clone())
+            .collect();
+        for index in job {
+            lines[index] = renamed_outputs(&lines[index], &ids);
+        }
     }
     lines.concat()
 }
 
+/// The ref of a step that pins the Action to a release before 3.59, or to a
+/// commit, which the migration cannot check.
+fn old_pin(lines: &[String], step: std::ops::Range<usize>) -> Option<String> {
+    let reference = step.into_iter().find_map(|index| {
+        key_line(&lines[index])
+            .filter(|key| key.key == "uses")
+            .and_then(|key| {
+                key.value
+                    .strip_prefix("fallow-rs/fallow@")
+                    .map(str::to_owned)
+            })
+    })?;
+    let commit = reference.len() >= 7 && reference.chars().all(|ch| ch.is_ascii_hexdigit());
+    let minor = reference
+        .strip_prefix("v3.")
+        .and_then(|rest| rest.split('.').next())
+        .and_then(|minor| minor.parse::<u32>().ok());
+    (commit || minor.is_some_and(|minor| minor < 59)).then_some(reference)
+}
+
+/// The line ranges of the jobs of a workflow. A file without `jobs:` is one
+/// range.
+fn job_ranges(lines: &[String]) -> Vec<std::ops::Range<usize>> {
+    let Some(jobs) = lines.iter().position(|line| line.trim_end() == "jobs:") else {
+        return std::iter::once(0..lines.len()).collect();
+    };
+    let Some(job_indent) = lines[jobs + 1..]
+        .iter()
+        .find(|line| !ignorable(line))
+        .map(|line| indent_of(line))
+        .filter(|indent| *indent > 0)
+    else {
+        return Vec::new();
+    };
+    let starts: Vec<usize> = (jobs + 1..lines.len())
+        .filter(|index| {
+            let line = &lines[*index];
+            !ignorable(line) && indent_of(line) == job_indent && key_line(line).is_some()
+        })
+        .collect();
+    starts
+        .iter()
+        .enumerate()
+        .map(|(position, start)| *start..starts.get(position + 1).copied().unwrap_or(lines.len()))
+        .collect()
+}
+
+fn ignorable(line: &str) -> bool {
+    let trimmed = line.trim();
+    trimmed.is_empty() || trimmed.starts_with('#')
+}
+
+/// `steps.<id>.outputs.issues` of a Fallow Action step becomes
+/// `steps.<id>.outputs.findings`, the version 4 name of the output.
+fn renamed_outputs(line: &str, ids: &[String]) -> String {
+    if ids.is_empty() {
+        return line.to_owned();
+    }
+    // An `if:` value is an expression without `${{ }}`. Elsewhere only the
+    // text inside `${{ }}` is an expression.
+    let spans: Vec<(usize, usize)> = match key_line(line) {
+        Some(key) if key.key == "if" => {
+            let body = line.trim_end_matches(['\n', '\r']);
+            let value = body.len() - key.value.len() - key.rest.len() - key.quote.len();
+            vec![(value.min(body.len()), body.len())]
+        }
+        _ => expression_spans(line),
+    };
+    let mut out = line.to_owned();
+    for (start, end) in spans.into_iter().rev() {
+        let renamed = ids.iter().fold(line[start..end].to_owned(), |text, id| {
+            rename_output(&text, &format!("steps.{id}.outputs.issues"))
+        });
+        out.replace_range(start..end, &renamed);
+    }
+    out
+}
+
+/// The byte ranges of the `${{ }}` expressions of a line.
+fn expression_spans(line: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut from = 0;
+    while let Some(open) = line[from..].find("${{") {
+        let start = from + open;
+        let Some(close) = line[start..].find("}}") else {
+            break;
+        };
+        spans.push((start, start + close + 2));
+        from = start + close + 2;
+    }
+    spans
+}
+
+/// Rename `old` to its `findings` form where it is a whole reference.
+fn rename_output(text: &str, old: &str) -> String {
+    let word = |ch: Option<char>| {
+        ch.is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+    };
+    let mut out = text.to_owned();
+    let mut from = 0;
+    while let Some(found) = out[from..].find(old) {
+        let start = from + found;
+        let end = start + old.len();
+        let before = out[..start].chars().next_back();
+        if word(out[end..].chars().next()) || before == Some('.') || word(before) {
+            from = end;
+            continue;
+        }
+        out.replace_range(end - "issues".len()..end, "findings");
+        from = end + 2;
+    }
+    out
+}
+
 /// Rewrite the inputs of one Fallow Action step.
 fn rewrite_step(lines: &mut [String], step: std::ops::Range<usize>, notes: &mut Vec<Note>) {
+    // Only the inputs under `with:` are Action inputs. `env:` and other keys
+    // stay as written.
+    let Some(with) = step
+        .clone()
+        .find(|index| key_line(&lines[*index]).is_some_and(|key| key.key == "with"))
+    else {
+        return;
+    };
+    let with_indent = indent_of(&lines[with]);
+    let end = (with + 1..step.end)
+        .find(|index| !ignorable(&lines[*index]) && indent_of(&lines[*index]) <= with_indent)
+        .unwrap_or(step.end);
+    let step = with + 1..end;
     let command_line = step
         .clone()
         .find(|index| key_line(&lines[*index]).is_some_and(|key| key.key == "command"));
@@ -357,6 +509,7 @@ fn rewrite_step(lines: &mut [String], step: std::ops::Range<usize>, notes: &mut 
 fn renamed_input(line: &str, key: &KeyLine<'_>) -> Option<String> {
     match key.key {
         "command" if key.value == "check" => Some(render(line, key, "command", "dead-code")),
+        "command" if key.value == "dupes" => Some(render(line, key, "command", "duplication")),
         "fail-on-issues" => Some(render(line, key, "fail-on-findings", key.value)),
         "only" => Some(render(
             line,
@@ -392,6 +545,28 @@ fn issue_types_input(
     Ok(Some((render(line, key, "only-rules", &list.names), moved)))
 }
 
+/// The GitLab variables whose name or value the migration changes.
+const GITLAB_RENAMED: &[&str] = &[
+    "FALLOW_COMMAND",
+    "FALLOW_FAIL_ON_ISSUES",
+    "FALLOW_ONLY",
+    "FALLOW_SKIP",
+    "FALLOW_ISSUE_TYPES",
+];
+
+/// Whether the file reads the variable, as `$NAME` or `${NAME}`.
+fn referenced(source: &str, name: &str) -> bool {
+    source.contains(&format!("${{{name}}}"))
+        || source
+            .match_indices(&format!("${name}"))
+            .any(|(at, found)| {
+                !source[at + found.len()..]
+                    .chars()
+                    .next()
+                    .is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+            })
+}
+
 fn gitlab(source: &str, notes: &mut Vec<Note>) -> String {
     let mut lines: Vec<String> = source.split_inclusive('\n').map(str::to_owned).collect();
     command_lines(
@@ -411,9 +586,19 @@ fn gitlab(source: &str, notes: &mut Vec<Note>) -> String {
     for (index, slot) in lines.iter_mut().enumerate() {
         let line = slot.clone();
         let Some(key) = key_line(&line) else { continue };
+        if GITLAB_RENAMED.contains(&key.key) && referenced(source, key.key) {
+            notes.push((
+                index + 1,
+                format!("${} is read elsewhere in the file, for example in `rules:`. Rename it and each reference by hand", key.key),
+            ));
+            continue;
+        }
         let replacement = match key.key {
             "FALLOW_COMMAND" if key.value == "check" => {
                 Some(render(&line, &key, "FALLOW_COMMAND", "dead-code"))
+            }
+            "FALLOW_COMMAND" if key.value == "dupes" => {
+                Some(render(&line, &key, "FALLOW_COMMAND", "duplication"))
             }
             "FALLOW_FAIL_ON_ISSUES" => {
                 Some(render(&line, &key, "FALLOW_FAIL_ON_FINDINGS", key.value))
@@ -631,6 +816,114 @@ jobs:
 "
         );
         assert!(notes.is_empty(), "{notes:?}");
+    }
+
+    #[test]
+    fn outputs_and_commands_of_a_fallow_step_take_the_v4_names() {
+        let source = "\
+steps:
+  - uses: fallow-rs/fallow@v3
+    id: fallow
+    with:
+      command: dupes
+      fail-on-issues: true
+  - uses: other/action@v1
+    id: other
+  - run: echo ${{ steps.fallow.outputs.issues }} ${{ steps.other.outputs.issues }} ${{ steps.fallow.outputs.issues-count }}
+  - run: npx fallow dupes --fail-on-issues
+";
+        let mut notes = Vec::new();
+        assert_eq!(
+            workflow(source, &mut notes),
+            "\
+steps:
+  - uses: fallow-rs/fallow@v3
+    id: fallow
+    with:
+      command: duplication
+      fail-on-findings: true
+  - uses: other/action@v1
+    id: other
+  - run: echo ${{ steps.fallow.outputs.findings }} ${{ steps.other.outputs.issues }} ${{ steps.fallow.outputs.issues-count }}
+  - run: npx fallow duplication --fail-on-findings
+"
+        );
+        assert!(notes.is_empty(), "{notes:?}");
+        let gitlab_source = "variables:\n  FALLOW_COMMAND: dupes\n";
+        assert_eq!(
+            gitlab(gitlab_source, &mut notes),
+            "variables:\n  FALLOW_COMMAND: duplication\n"
+        );
+    }
+
+    #[test]
+    fn outputs_stay_in_their_job_and_in_expressions() {
+        let source = "\
+jobs:
+  a:
+    steps:
+      - uses: fallow-rs/fallow@v3
+        id: report
+        env:
+          command: dupes
+      - run: echo 'steps.report.outputs.issues' ${{ steps.report.outputs.issues }}
+      - if: steps.report.outputs.issues != '0'
+        run: exit 1
+  b:
+    steps:
+      - id: report
+        run: echo 'issues=1' >> \"$GITHUB_OUTPUT\"
+      - if: steps.report.outputs.issues == '1'
+        run: echo one
+";
+        let mut notes = Vec::new();
+        let after = workflow(source, &mut notes);
+        assert!(
+            after.contains(
+                "echo 'steps.report.outputs.issues' ${{ steps.report.outputs.findings }}"
+            ),
+            "{after}"
+        );
+        assert!(
+            after.contains("- if: steps.report.outputs.findings != '0'"),
+            "{after}"
+        );
+        assert!(
+            after.contains("- if: steps.report.outputs.issues == '1'"),
+            "{after}"
+        );
+        assert!(after.contains("command: dupes"), "{after}");
+    }
+
+    #[test]
+    fn an_old_action_pin_is_listed_and_left_alone() {
+        let source = "\
+steps:
+  - uses: fallow-rs/fallow@v3.58.0
+    id: fallow
+    with:
+      command: dupes
+  - run: echo ${{ steps.fallow.outputs.issues }}
+";
+        let mut notes = Vec::new();
+        assert_eq!(workflow(source, &mut notes), source);
+        assert_eq!(notes.len(), 1);
+    }
+
+    #[test]
+    fn a_gitlab_variable_read_in_rules_stays() {
+        let source = "\
+fallow:
+  variables:
+    FALLOW_COMMAND: dupes
+  rules:
+    - if: '$FALLOW_COMMAND == \"dupes\"'
+";
+        let mut notes = Vec::new();
+        assert_eq!(gitlab(source, &mut notes), source);
+        assert_eq!(notes.len(), 1);
+        assert!(referenced("${FALLOW_ONLY}", "FALLOW_ONLY"));
+        assert!(!referenced("$FALLOW_ONLY_RULES", "FALLOW_ONLY"));
     }
 
     #[test]
