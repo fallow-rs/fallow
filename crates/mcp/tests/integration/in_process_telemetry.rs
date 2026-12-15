@@ -6,12 +6,12 @@
 
 //! Each tool call gives one telemetry event: from the CLI run when the call
 //! runs the CLI, or from the server when the call runs in its process. The
-//! test drives the built `fallow-mcp` over stdio with `FALLOW_TELEMETRY=inspect`,
+//! test drives the MCP server over stdio with `FALLOW_TELEMETRY=inspect`,
 //! which prints each event on stderr instead of sending it.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -231,7 +231,7 @@ fn logging_binary(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
         &format!(
             "#!/bin/sh\necho \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
             log.display(),
-            crate::fallow_binary().display()
+            crate::signed_extensions::binary("fallow-connect").display()
         ),
     );
     (script, log)
@@ -283,7 +283,7 @@ fn a_slow_status_read_does_not_delay_the_answer() {
         &script,
         &format!(
             "#!/bin/sh\nif [ \"$1\" = telemetry ]; then sleep 4; fi\nexec '{}' \"$@\"\n",
-            crate::fallow_binary().display()
+            crate::signed_extensions::binary("fallow-connect").display()
         ),
     );
     let mut server = McpServer::start_with(home.path(), Some("on"), &script, &[]);
@@ -312,8 +312,9 @@ fn write_project(root: &Path) {
     std::fs::write(root.join("src/index.ts"), "export const value = 1;\n").expect("index");
 }
 
-/// The built `fallow-mcp` with its stderr collected.
+/// The MCP server with its stderr collected.
 struct McpServer {
+    _installation: tempfile::TempDir,
     child: Child,
     stdin: ChildStdin,
     lines: Receiver<String>,
@@ -323,7 +324,12 @@ struct McpServer {
 
 impl McpServer {
     fn start(home: &Path, telemetry: Option<&str>) -> Self {
-        Self::start_with(home, telemetry, &crate::fallow_binary(), &[])
+        Self::start_with(
+            home,
+            telemetry,
+            &crate::signed_extensions::binary("fallow-connect"),
+            &[],
+        )
     }
 
     fn start_with(
@@ -332,10 +338,9 @@ impl McpServer {
         binary: &Path,
         extra_env: &[(&str, &str)],
     ) -> Self {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_fallow-mcp"));
-        command
-            .env("FALLOW_BIN", binary)
-            .env("FALLOW_MCP_ALLOW_ANY_ROOT", "1");
+        let (mut command, installation) =
+            crate::signed_extensions::server(binary, "fallow-connect", &["telemetry", "feedback"]);
+        command.env("FALLOW_MCP_ALLOW_ANY_ROOT", "1");
         for name in [
             "CI",
             "GITHUB_ACTIONS",
@@ -392,6 +397,7 @@ impl McpServer {
         });
 
         let mut server = Self {
+            _installation: installation,
             child,
             stdin,
             lines,

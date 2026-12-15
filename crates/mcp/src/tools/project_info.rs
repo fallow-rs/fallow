@@ -16,15 +16,13 @@ use super::{
     api_runtime::{
         call_cancellation, json_success, programmatic_error_body, run_api_blocking, shared_params,
     },
-    push_global, push_remote_extends,
     run_inputs::{ToolProduction, TypedTool, typed_call},
 };
+#[cfg(test)]
+use super::{push_global, push_remote_extends};
 
 /// Run `project_info` through the typed API.
-pub async fn run_project_info(
-    _binary: &str,
-    params: ProjectInfoParams,
-) -> Result<CallToolResult, McpError> {
+pub async fn run_project_info(params: ProjectInfoParams) -> Result<CallToolResult, McpError> {
     let cancellation = call_cancellation();
     let options = project_info_options_from_params(
         &params,
@@ -55,6 +53,7 @@ pub fn run_project_info_api_value(
 }
 
 /// Build CLI arguments for the `project_info` tool.
+#[cfg(test)]
 pub fn build_project_info_args(params: &ProjectInfoParams) -> Vec<String> {
     let mut args = vec![
         "list".to_string(),
@@ -131,14 +130,11 @@ mod tests {
         )
         .expect("write source");
 
-        let result = run_project_info(
-            "unused-binary-on-api-path",
-            ProjectInfoParams {
-                root: Some(project.path().display().to_string()),
-                no_cache: Some(true),
-                ..ProjectInfoParams::default()
-            },
-        )
+        let result = run_project_info(ProjectInfoParams {
+            root: Some(project.path().display().to_string()),
+            no_cache: Some(true),
+            ..ProjectInfoParams::default()
+        })
         .await
         .expect("mcp result");
 

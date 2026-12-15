@@ -92,6 +92,8 @@ function wrap(run) {
 
 const binding = {
   analyze: wrap(native.analyze),
+  guard: wrap(native.guard),
+  inspect: wrap(native.inspect),
   audit: wrap(native.audit),
   similarCode: wrap((options) => {
     const companion = resolveSimilarCodeCompanion();

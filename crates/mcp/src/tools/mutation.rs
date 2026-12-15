@@ -20,7 +20,9 @@ use super::api_runtime::{
     run_api_blocking, shared_params,
 };
 use super::run_inputs::{ToolProduction, TypedTool, typed_call};
-use super::{push_global, push_remote_extends, run_tool, validation_error_body};
+use super::validation_error_body;
+#[cfg(test)]
+use super::{push_global, push_remote_extends};
 
 /// The error for `package` on the JavaScript route: only a Cargo workspace
 /// has packages in this sense.
@@ -37,10 +39,7 @@ fn reject_package(package: Option<&str>) -> Result<(), String> {
 /// Build the static mutation plan through the typed API. Without the
 /// `operators` param, `plan_mutation` applies the `mutation.operators` config
 /// key, as `fallow mutation --plan` does.
-pub async fn run_mutation_plan(
-    _binary: &str,
-    params: MutationPlanParams,
-) -> Result<CallToolResult, McpError> {
+pub async fn run_mutation_plan(params: MutationPlanParams) -> Result<CallToolResult, McpError> {
     let cancellation = call_cancellation();
     let options = match mutation_plan_options(
         &params,
@@ -69,30 +68,78 @@ pub async fn run_mutation_plan(
     Ok(result)
 }
 
-/// Inspect one mutant of a saved report through `fallow mutation inspect`.
-/// Without `report`, the CLI reads the report that the last run saved in the
-/// cache directory of the project.
 pub async fn run_mutation_inspect(
-    binary: &str,
     params: MutationInspectParams,
 ) -> Result<CallToolResult, McpError> {
-    match build_mutation_inspect_args(&params) {
-        Ok(args) => run_tool(binary, "mutation_inspect", &args).await,
-        Err(message) => Ok(CallToolResult::error(vec![ContentBlock::text(message)])),
-    }
+    let limit = None;
+    super::embedded::call("mutation", params, limit, run_mutation_inspect_report).await
 }
 
-/// List the open tasks of a saved report through `fallow mutation tasks`.
-/// Without `report`, the CLI reads the report that the last run saved in the
-/// cache directory of the project.
-pub async fn run_mutation_tasks(
-    binary: &str,
-    params: MutationTasksParams,
-) -> Result<CallToolResult, McpError> {
-    match build_mutation_tasks_args(&params) {
-        Ok(args) => run_tool(binary, "mutation_tasks", &args).await,
-        Err(message) => Ok(CallToolResult::error(vec![ContentBlock::text(message)])),
-    }
+fn run_mutation_inspect_report(
+    params: &MutationInspectParams,
+    token: super::embedded::Token,
+) -> super::embedded::Report {
+    use super::embedded::*;
+    validate_mutation_inspect(params).map_err(invalid)?;
+    let path = |value: &String| PathBuf::from(report_path(params.root.as_deref(), value.trim()));
+    let opts = fallow_mutation_runner::MutationReportOptions {
+        analysis: analysis(
+            super::api_runtime::SharedParams {
+                root: params.root.as_deref(),
+                config: params.config.as_deref(),
+                allow_remote_extends: params.allow_remote_extends,
+                ..Default::default()
+            },
+            None,
+            None,
+            token,
+        ),
+        report: params.report.as_ref().map(path),
+        authored_mutants: params.mutants.as_ref().map(path),
+        search_ancestors: false,
+    };
+    fallow_output::serialize_mutation_inspect_json_output(fallow_mutation_runner::inspect_mutation(
+        &opts,
+        params.mutant_id.trim(),
+    )?)
+    .map_err(serialization)
+}
+
+pub async fn run_mutation_tasks(params: MutationTasksParams) -> Result<CallToolResult, McpError> {
+    let limit = None;
+    super::embedded::call("mutation", params, limit, run_mutation_tasks_report).await
+}
+
+fn run_mutation_tasks_report(
+    params: &MutationTasksParams,
+    token: super::embedded::Token,
+) -> super::embedded::Report {
+    use super::embedded::*;
+    validate_mutation_tasks(params).map_err(invalid)?;
+    let path = |value: &String| PathBuf::from(report_path(params.root.as_deref(), value.trim()));
+    let opts = fallow_mutation_runner::MutationReportOptions {
+        analysis: analysis(
+            super::api_runtime::SharedParams {
+                root: params.root.as_deref(),
+                config: params.config.as_deref(),
+                allow_remote_extends: params.allow_remote_extends,
+                ..Default::default()
+            },
+            None,
+            None,
+            token,
+        ),
+        report: params.report.as_ref().map(path),
+        authored_mutants: params.mutants.as_ref().map(path),
+        search_ancestors: false,
+    };
+    fallow_output::serialize_mutation_tasks_json_output(
+        fallow_mutation_runner::list_mutation_tasks(
+            &opts,
+            fallow_mutation_runner::WitnessValues::Omit,
+        )?,
+    )
+    .map_err(serialization)
 }
 
 /// Map the plan parameters to the typed plan options, with the same scope
@@ -181,20 +228,12 @@ fn plan_operators(names: Option<&[String]>) -> Result<Option<Vec<Operator>>, Str
         .map(Some)
 }
 
-/// Build the CLI arguments of `mutation_inspect`.
-///
-/// # Errors
-///
-/// Returns a validation error body when `mutant_id` or a given `report` is
-/// empty, or when `mutant_id` starts with `-`.
-pub fn build_mutation_inspect_args(params: &MutationInspectParams) -> Result<Vec<String>, String> {
+fn validate_mutation_inspect(params: &MutationInspectParams) -> Result<(), String> {
     reject_package(params.package.as_deref())?;
     let mutant_id = params.mutant_id.trim();
     if mutant_id.is_empty() {
         return Err(validation_error_body("mutant_id must not be empty"));
     }
-    // The id is a positional argument, so a leading '-' would let the CLI
-    // parse it as a flag.
     if mutant_id.starts_with('-') {
         return Err(validation_error_body(format!(
             "mutant_id must not start with '-' (got '{mutant_id}')"
@@ -207,6 +246,26 @@ pub fn build_mutation_inspect_args(params: &MutationInspectParams) -> Result<Vec
     {
         return Err(validation_error_body("report must not be empty"));
     }
+    if params
+        .mutants
+        .as_deref()
+        .is_some_and(|path| path.trim().is_empty())
+    {
+        return Err(validation_error_body("mutants must not be empty"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+/// Build the CLI arguments of `mutation_inspect`.
+///
+/// # Errors
+///
+/// Returns a validation error body when `mutant_id` or a given `report` is
+/// empty, or when `mutant_id` starts with `-`.
+fn build_mutation_inspect_args(params: &MutationInspectParams) -> Result<Vec<String>, String> {
+    validate_mutation_inspect(params)?;
+    let mutant_id = params.mutant_id.trim();
     let mut args = vec![
         "mutation".to_owned(),
         "--format".to_owned(),
@@ -233,6 +292,7 @@ pub fn build_mutation_inspect_args(params: &MutationInspectParams) -> Result<Vec
 }
 
 /// Adds `--mutants <path>` for an authored mutants document.
+#[cfg(test)]
 fn push_mutants(
     args: &mut Vec<String>,
     root: Option<&str>,
@@ -248,12 +308,7 @@ fn push_mutants(
     Ok(())
 }
 
-/// Build the CLI arguments of `mutation_tasks`.
-///
-/// # Errors
-///
-/// Returns a validation error body when a given `report` is empty.
-pub fn build_mutation_tasks_args(params: &MutationTasksParams) -> Result<Vec<String>, String> {
+fn validate_mutation_tasks(params: &MutationTasksParams) -> Result<(), String> {
     if params
         .report
         .as_deref()
@@ -261,6 +316,24 @@ pub fn build_mutation_tasks_args(params: &MutationTasksParams) -> Result<Vec<Str
     {
         return Err(validation_error_body("report must not be empty"));
     }
+    if params
+        .mutants
+        .as_deref()
+        .is_some_and(|path| path.trim().is_empty())
+    {
+        return Err(validation_error_body("mutants must not be empty"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+/// Build the CLI arguments of `mutation_tasks`.
+///
+/// # Errors
+///
+/// Returns a validation error body when a given `report` is empty.
+fn build_mutation_tasks_args(params: &MutationTasksParams) -> Result<Vec<String>, String> {
+    validate_mutation_tasks(params)?;
     let mut args = vec![
         "mutation".to_owned(),
         "--format".to_owned(),
@@ -661,9 +734,7 @@ mod tests {
     }
 
     async fn plan_json(value: serde_json::Value) -> (bool, serde_json::Value) {
-        let result = run_mutation_plan("fallow", plan_params(value))
-            .await
-            .unwrap();
+        let result = run_mutation_plan(plan_params(value)).await.unwrap();
         let ContentBlock::Text(text) = &result.content[0] else {
             panic!("expected text content");
         };

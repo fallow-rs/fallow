@@ -5,7 +5,7 @@ use crate::params::AuditParams;
 
 use fallow_config::{AuditGate, AuditWorsened, CommandKind, PlannedAnalysis};
 use fallow_engine::programmatic::run::EnvSnapshot;
-use fallow_engine::programmatic::{AnalysisOptions, AnalysisSelection};
+use fallow_engine::programmatic::{AnalysisOptions, AnalysisSelection, GateOptions};
 use fallow_engine::programmatic::{
     AuditOptions, CoverageInputs, run_audit as run_audit_api, serialize_audit_programmatic_json,
 };
@@ -13,48 +13,50 @@ use fallow_output::ProgrammaticError;
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
 
+#[cfg(test)]
 use super::{
-    VALID_AUDIT_GATES, VALID_AUDIT_WORSENED,
+    VALID_AUDIT_GATES, VALID_AUDIT_WORSENED, push_global, push_remote_extends, push_scope,
+    push_str_flag,
+};
+use super::{
     api_runtime::{
-        call_cancellation, non_empty_path, non_empty_string, resolve_typed_coverage_inputs,
+        call_cancellation, filled, non_empty_path, non_empty_string, resolve_typed_coverage_inputs,
         run_api_blocking, shared_params, typed_tool_result, typed_type_aware,
         workspace_patterns_from_param,
     },
-    fallback_policy::{filled, grouped_requested, type_aware_requested},
-    push_global, push_remote_extends, push_scope, push_str_flag,
     run_inputs::{ToolProduction, TypedTool, typed_call},
-    run_tool, validation_error_body,
+    validation_error_body,
 };
 
-/// Run the `audit` tool through the typed API when parameters map cleanly to
-/// the programmatic contract, falling back to the CLI for CLI-only surfaces.
-/// The baseline keys of the `audit` config section and config-sourced
-/// type-aware analysis are CLI-only too; see
-/// [`super::api_runtime::typed_error_needs_cli`].
-pub async fn run_audit(binary: &str, params: AuditParams) -> Result<CallToolResult, McpError> {
-    if !requires_cli_fallback(&params) {
-        let cancellation = call_cancellation();
-        let options = match audit_options_from_params(
-            &params,
-            Some(Arc::clone(&cancellation)),
-            EnvSnapshot::capture(),
-        ) {
-            Ok(options) => options,
-            Err(msg) => return Ok(CallToolResult::error(vec![ContentBlock::text(msg)])),
-        };
-        let result = run_api_blocking("audit", cancellation, move || {
-            audit_typed_value(options, None)
-        })
-        .await?;
-        if let Some(result) = typed_tool_result("audit", result) {
-            return Ok(result);
-        }
-    }
+pub async fn run_brief(params: AuditParams) -> Result<CallToolResult, McpError> {
+    super::embedded::call("audit", params, None, brief_report).await
+}
 
-    match build_audit_args(&params) {
-        Ok(args) => run_tool(binary, "audit", &args).await,
-        Err(msg) => Ok(CallToolResult::error(vec![ContentBlock::text(msg)])),
-    }
+pub(super) fn brief_report(
+    params: &AuditParams,
+    token: super::embedded::Token,
+) -> super::embedded::Report {
+    let mut options = audit_options_from_params(params, token, EnvSnapshot::capture())
+        .map_err(super::embedded::invalid)?;
+    options.analysis.semantic_refinement = Some(fallow_type_aware::refine_audit);
+    fallow_engine::programmatic::run_audit_brief(with_resolved_coverage(options, None)?)
+}
+
+pub async fn run_audit(params: AuditParams) -> Result<CallToolResult, McpError> {
+    let cancellation = call_cancellation();
+    let options = match audit_options_from_params(
+        &params,
+        Some(Arc::clone(&cancellation)),
+        EnvSnapshot::capture(),
+    ) {
+        Ok(options) => options,
+        Err(msg) => return Ok(CallToolResult::error(vec![ContentBlock::text(msg)])),
+    };
+    let result = run_api_blocking("audit", cancellation, move || {
+        audit_typed_value(options, None)
+    })
+    .await?;
+    Ok(typed_tool_result("audit", result))
 }
 
 /// The typed route's blocking body: resolve the coverage inputs with the CLI's
@@ -62,7 +64,7 @@ pub async fn run_audit(binary: &str, params: AuditParams) -> Result<CallToolResu
 /// environment coverage layer, with `None` reading the process environment as
 /// [`run_audit`] does. Production and the precedence tests both call this, so
 /// the tests hold the shipping code rather than a parallel copy of it.
-fn audit_typed_value(
+pub(super) fn audit_typed_value(
     options: AuditOptions,
     env: Option<CoverageInputs>,
 ) -> Result<serde_json::Value, ProgrammaticError> {
@@ -70,9 +72,7 @@ fn audit_typed_value(
     run_audit_api(&options).and_then(serialize_audit_programmatic_json)
 }
 
-/// [`audit_typed_value`] reached the way [`run_audit`] reaches it: through the
-/// CLI-fallback decision and the same parameter mapping, without the async
-/// rmcp shell.
+/// Run the same parameter mapping as [`run_audit`] in a synchronous test.
 #[cfg(test)]
 fn run_audit_api_value(params: &AuditParams) -> Result<Option<serde_json::Value>, String> {
     run_audit_api_value_with_env(params, None)
@@ -85,9 +85,6 @@ fn run_audit_api_value_with_env(
     params: &AuditParams,
     env: Option<CoverageInputs>,
 ) -> Result<Option<serde_json::Value>, String> {
-    if requires_cli_fallback(params) {
-        return Ok(None);
-    }
     let options = audit_options_from_params(params, None, EnvSnapshot::capture())?;
     fallow_engine::thread_pool::in_audit_pool(|| {
         super::api_runtime::typed_api_value(audit_typed_value(options, env))
@@ -112,6 +109,7 @@ fn with_resolved_coverage(
 }
 
 /// Build CLI arguments for the `audit` tool.
+#[cfg(test)]
 pub fn build_audit_args(params: &AuditParams) -> Result<Vec<String>, String> {
     if let Some(ref gate) = params.gate
         && !VALID_AUDIT_GATES.contains(&gate.as_str())
@@ -127,7 +125,7 @@ pub fn build_audit_args(params: &AuditParams) -> Result<Vec<String>, String> {
             "Invalid worsened '{worsened}'. Valid values: warn, error, off"
         )));
     }
-    validate_audit_selection(params)?;
+    audit_gates(params)?;
 
     let mut args = vec![
         "audit".to_string(),
@@ -195,6 +193,7 @@ pub fn build_audit_args(params: &AuditParams) -> Result<Vec<String>, String> {
 }
 
 /// Push the per-analysis production-mode flags for the `audit` tool.
+#[cfg(test)]
 fn push_audit_production_flags(args: &mut Vec<String>, params: &AuditParams) {
     if params.production_dead_code == Some(true) {
         args.push("--production-dead-code".to_string());
@@ -208,6 +207,7 @@ fn push_audit_production_flags(args: &mut Vec<String>, params: &AuditParams) {
 }
 
 /// Push the per-sub-analysis baseline flags for the `audit` tool.
+#[cfg(test)]
 fn push_audit_baseline_flags(args: &mut Vec<String>, params: &AuditParams) {
     push_str_flag(
         args,
@@ -229,6 +229,7 @@ fn push_audit_baseline_flags(args: &mut Vec<String>, params: &AuditParams) {
 }
 
 /// Push the coverage, entry-export, and runtime-coverage flags for `audit`.
+#[cfg(test)]
 fn push_audit_coverage_flags(args: &mut Vec<String>, params: &AuditParams) {
     if let Some(max_crap) = params.max_crap {
         args.extend(["--max-crap".to_string(), format!("{max_crap}")]);
@@ -255,7 +256,17 @@ fn push_audit_coverage_flags(args: &mut Vec<String>, params: &AuditParams) {
 }
 
 /// A baseline needs its analysis. Architecture uses the dead-code baseline.
-fn validate_audit_selection(params: &AuditParams) -> Result<(), String> {
+fn audit_gates(params: &AuditParams) -> Result<GateOptions, String> {
+    let mut gates = GateOptions::report(
+        params.group_by.as_deref(),
+        params.explain_skipped.unwrap_or(false),
+    )
+    .map_err(super::validation_error_body)?;
+    gates.baselines.dead_code = non_empty_path(params.dead_code_baseline.as_deref());
+    gates.baselines.duplication = non_empty_path(params.duplication_baseline.as_deref());
+    // Health baselines always use identity matching.
+    let (None | Some(crate::params::BaselineModeParam::Identity)) = params.health_baseline_mode;
+    gates.baselines.health = non_empty_path(params.health_baseline.as_deref());
     let (only, skip) = fallow_types::mcp_manifest::analysis_selection(
         params.only_analyses.as_deref(),
         params.skip_analyses.as_deref(),
@@ -288,35 +299,17 @@ fn validate_audit_selection(params: &AuditParams) -> Result<(), String> {
             )));
         }
     }
-    Ok(())
+    gates.only_analyses = only;
+    gates.skip_analyses = skip;
+    Ok(gates)
 }
 
 /// Pass the selected analysis names in one comma-separated list.
+#[cfg(test)]
 fn push_selection(args: &mut Vec<String>, flag: &str, values: Option<&[String]>) {
     if let Some(values) = values.filter(|values| !values.is_empty()) {
         args.extend([flag.to_string(), values.join(",")]);
     }
-}
-
-/// Let the CLI report an invalid gate or worsening policy.
-fn requires_cli_fallback(params: &AuditParams) -> bool {
-    let gate = params.gate.as_deref().unwrap_or("new-only");
-    !VALID_AUDIT_GATES.contains(&gate)
-        || params
-            .worsened
-            .as_deref()
-            .is_some_and(|worsened| !VALID_AUDIT_WORSENED.contains(&worsened))
-        || type_aware_requested(
-            params.type_aware,
-            params.type_aware_projects.as_deref(),
-            params.type_aware_require.as_ref(),
-        )
-        || filled(params.dead_code_baseline.as_deref())
-        || filled(params.health_baseline.as_deref())
-        || filled(params.duplication_baseline.as_deref())
-        || grouped_requested(params.group_by.as_deref())
-        || params.explain_skipped == Some(true)
-        || filled(params.runtime_coverage.as_deref())
 }
 
 /// Build the typed audit options. A stop through `cancellation` is safe for
@@ -336,6 +329,7 @@ pub(super) fn audit_options_from_params(
         health: params.production_health,
         duplication: params.production_duplication,
     };
+    let gates = audit_gates(params)?;
     let call = typed_call(
         TypedTool::Audit,
         shared_params!(params),
@@ -344,21 +338,23 @@ pub(super) fn audit_options_from_params(
         cancellation,
     );
     let audit = production.audit();
-    let mut analysis = call.analysis;
-    (analysis.gates.only_analyses, analysis.gates.skip_analyses) =
-        fallow_types::mcp_manifest::analysis_selection(
-            params.only_analyses.as_deref(),
-            params.skip_analyses.as_deref(),
-            true,
-        )
-        .map_err(validation_error_body)?;
     Ok(AuditOptions {
         analysis: AnalysisOptions {
+            semantic_refinement: if gates.includes_health() {
+                Some(fallow_type_aware::refine_audit)
+            } else {
+                call.analysis.semantic_refinement
+            },
+            gates,
             workspace: workspace_patterns_from_param(params.workspace.as_deref()),
             explain: true,
-            type_aware: typed_type_aware(params.type_aware),
+            type_aware: typed_type_aware(
+                params.type_aware,
+                params.type_aware_projects.as_deref(),
+                params.type_aware_require,
+            ),
             no_baseline: params.no_baseline.unwrap_or(false),
-            ..analysis
+            ..call.analysis
         },
         base: non_empty_string(params.base.as_deref()),
         production: audit.production,
@@ -522,14 +518,13 @@ mod tests {
     #[test]
     fn default_audit_uses_programmatic_api_route_and_defers_the_gate() {
         let params = AuditParams::default();
-        assert!(!requires_cli_fallback(&params));
         let options = audit_options_from_params(&params, None, EnvSnapshot::capture())
             .expect("audit options");
         assert_eq!(options.gate, None);
     }
 
     /// #2368: the typed route honors `health.coverage` / `health.coverageRoot`
-    /// exactly like the CLI fallback, so config-only coverage yields the same
+    /// as the CLI does, so config-only coverage yields the same
     /// verdict and attribution as the explicit parameters. The config path is
     /// passed explicitly and the coverage path is project-relative, which the
     /// MCP process (whose cwd is not the project) must resolve against `root`.
@@ -722,46 +717,10 @@ mod tests {
             gate: Some("all".to_string()),
             ..AuditParams::default()
         };
-        assert!(!requires_cli_fallback(&params));
         let options = audit_options_from_params(&params, None, EnvSnapshot::capture())
             .expect("audit options");
         assert_eq!(options.gate, Some(AuditGate::All));
         assert!(options.analysis.explain);
-    }
-
-    #[test]
-    fn cli_only_audit_surfaces_keep_fallback() {
-        let baseline = AuditParams {
-            gate: Some("all".to_string()),
-            dead_code_baseline: Some("baseline.json".to_string()),
-            ..AuditParams::default()
-        };
-        let grouped = AuditParams {
-            gate: Some("all".to_string()),
-            group_by: Some("owner".to_string()),
-            ..AuditParams::default()
-        };
-        let runtime = AuditParams {
-            gate: Some("all".to_string()),
-            runtime_coverage: Some("coverage".to_string()),
-            ..AuditParams::default()
-        };
-
-        let explain_skipped = AuditParams {
-            gate: Some("all".to_string()),
-            explain_skipped: Some(true),
-            ..AuditParams::default()
-        };
-        let invalid_gate = AuditParams {
-            gate: Some("sometimes".to_string()),
-            ..AuditParams::default()
-        };
-
-        assert!(requires_cli_fallback(&baseline));
-        assert!(requires_cli_fallback(&grouped));
-        assert!(requires_cli_fallback(&runtime));
-        assert!(requires_cli_fallback(&explain_skipped));
-        assert!(requires_cli_fallback(&invalid_gate));
     }
 
     #[test]
@@ -784,16 +743,13 @@ mod tests {
     async fn run_audit_gate_all_api_path_returns_json_without_cli_binary() {
         let project = audit_fixture();
 
-        let result = run_audit(
-            "unused-binary-on-api-path",
-            AuditParams {
-                root: Some(project.path().display().to_string()),
-                base: Some("HEAD".to_string()),
-                gate: Some("all".to_string()),
-                no_cache: Some(true),
-                ..AuditParams::default()
-            },
-        )
+        let result = run_audit(AuditParams {
+            root: Some(project.path().display().to_string()),
+            base: Some("HEAD".to_string()),
+            gate: Some("all".to_string()),
+            no_cache: Some(true),
+            ..AuditParams::default()
+        })
         .await
         .expect("api result");
 
@@ -812,15 +768,12 @@ mod tests {
     async fn run_audit_default_new_only_api_path_marks_introduced_without_cli_binary() {
         let project = audit_fixture();
 
-        let result = run_audit(
-            "unused-binary-on-api-path",
-            AuditParams {
-                root: Some(project.path().display().to_string()),
-                base: Some("HEAD".to_string()),
-                no_cache: Some(true),
-                ..AuditParams::default()
-            },
-        )
+        let result = run_audit(AuditParams {
+            root: Some(project.path().display().to_string()),
+            base: Some("HEAD".to_string()),
+            no_cache: Some(true),
+            ..AuditParams::default()
+        })
         .await
         .expect("api result");
 
@@ -966,7 +919,6 @@ mod tests {
             no_cache: Some(true),
             ..AuditParams::default()
         };
-        assert!(!requires_cli_fallback(&params));
         let audit = run_audit_api_value(&params)
             .expect("typed audit")
             .expect("the typed route answers");
@@ -996,19 +948,15 @@ mod tests {
 
     /// A typed error, such as an unknown base ref, stays a structured error of
     /// the typed route.
-    /// The binary does not exist, so a fallback would fail to start instead.
     #[tokio::test]
-    async fn other_typed_errors_do_not_fall_back_to_the_cli() {
+    async fn unknown_audit_base_returns_a_structured_error() {
         let project = audit_fixture();
-        let result = run_audit(
-            "missing-fallow-binary-for-fallback",
-            AuditParams {
-                root: Some(project.path().display().to_string()),
-                base: Some("no-such-ref-for-audit".to_string()),
-                no_cache: Some(true),
-                ..AuditParams::default()
-            },
-        )
+        let result = run_audit(AuditParams {
+            root: Some(project.path().display().to_string()),
+            base: Some("no-such-ref-for-audit".to_string()),
+            no_cache: Some(true),
+            ..AuditParams::default()
+        })
         .await
         .expect("a typed error result, not a CLI start failure");
         assert_eq!(result.is_error, Some(true));
@@ -1171,14 +1119,9 @@ mod tests {
         project
     }
 
-    /// `typeAware.enabled` and `audit.typeAware` in config make `fallow
-    /// audit` type-aware. The typed route cannot run that, so the tool runs
-    /// the CLI. `audit.typeAware: false` keeps the audit on the typed route.
     #[tokio::test]
-    async fn config_type_aware_falls_back_to_the_cli() {
-        use super::super::api_runtime::{
-            MISSING_FALLBACK_BINARY, assert_cli_fallback_ran, write_type_aware_config,
-        };
+    async fn configured_type_aware_runs_in_process() {
+        use super::super::api_runtime::{assert_report, write_type_aware_config};
         for config in [
             r#"{"typeAware":{"enabled":true}}"#,
             r#"{"audit":{"typeAware":true}}"#,
@@ -1191,9 +1134,8 @@ mod tests {
                 no_cache: Some(true),
                 ..AuditParams::default()
             };
-            assert!(!requires_cli_fallback(&params));
-            assert_eq!(run_audit_api_value(&params), Ok(None), "{config}");
-            assert_cli_fallback_ran(run_audit(MISSING_FALLBACK_BINARY, params).await);
+
+            assert_report(run_audit(params).await, "audit");
         }
 
         // `type_aware: false` keeps the audit syntactic on both routes.

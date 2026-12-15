@@ -171,6 +171,19 @@ const FULL_ONLY_COMMANDS = [
     args: ["--prefix", "npm/fallow-similar-code", "test"],
   },
   {
+    label: "Build extensions for the MCP tests",
+    command: "cargo",
+    args: [
+      "build",
+      "--locked",
+      "--workspace",
+      "--bin",
+      "fallow-connect",
+      "--bin",
+      "fallow-coverage",
+    ],
+  },
+  {
     label: "Workspace tests",
     command: "cargo",
     args: ["test", "--workspace", "--lib", "--bins", "--tests", "--examples"],

@@ -411,6 +411,7 @@ jobs:
       # The test binary first, then the binaries that it runs.
       - name: Build the surface differential tests
         run: |
+          npm ci --prefix tools/type-aware-sidecar --no-audit --no-fund --ignore-scripts
           cargo test --locked -p fallow-mcp --test integration surface_differential --no-run
           cargo build --locked -p fallow-cli -p fallow-lsp
 

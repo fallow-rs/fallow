@@ -840,6 +840,7 @@ fn print_failure_followups(root: &Path) {
 /// Print combined JSON output wrapping check, duplication, and health results.
 #[derive(Clone, Copy)]
 struct CombinedJsonPrintInput<'a> {
+    run: &'a fallow_engine::resolved_run::ResolvedRun,
     check_result: Option<&'a CheckResult>,
     duplication_result: Option<&'a DuplicationResult>,
     health_result: Option<&'a HealthResult>,
@@ -865,6 +866,7 @@ fn combined_json_input<'a>(
     elapsed: std::time::Duration,
 ) -> CombinedJsonPrintInput<'a> {
     CombinedJsonPrintInput {
+        run: opts.run,
         check_result: sections.check,
         duplication_result: sections.duplication,
         health_result: sections.health,
@@ -984,7 +986,7 @@ fn build_combined_json_output(
         workspace_diagnostics,
         next_steps,
         telemetry_analysis_run_id: crate::output_runtime::telemetry_analysis_run_id().as_deref(),
-        skipped: Vec::new(),
+        skipped: fallow_engine::programmatic::runtime::skipped_analyses(input.run),
     })
     .and_then(|mut envelope| {
         if let Some(section) = envelope.get_mut("duplication") {

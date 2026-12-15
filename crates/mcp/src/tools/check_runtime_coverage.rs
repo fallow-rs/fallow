@@ -3,63 +3,51 @@ use crate::params::CheckRuntimeCoverageParams;
 use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 
-use super::{push_global, push_remote_extends, push_scope, run_tool_with_limit};
+#[cfg(test)]
+use super::{push_global, push_remote_extends, push_scope};
 
-/// Run the runtime coverage health merge. This stays CLI-backed while the
-/// runtime coverage add-on and license integration remains command-owned.
+use crate::params::HealthParams;
+
+/// Runtime views share a health report and differ only in which sections the caller reads.
 pub async fn run_check_runtime_coverage(
-    binary: &str,
     params: CheckRuntimeCoverageParams,
 ) -> Result<CallToolResult, McpError> {
-    let args = build_check_runtime_coverage_args(&params);
-    run_tool_with_limit(
-        binary,
-        "check_runtime_coverage",
-        &args,
-        params.max_output_bytes,
+    let limit = params.max_output_bytes;
+    super::embedded::call("coverage", params, limit, coverage_report).await
+}
+
+pub(super) fn coverage_report(
+    params: &CheckRuntimeCoverageParams,
+    token: super::embedded::Token,
+) -> super::embedded::Report {
+    let params = HealthParams {
+        runtime_coverage: Some(params.coverage.clone()),
+        root: params.root.clone(),
+        config: params.config.clone(),
+        workspace: params.workspace.clone(),
+        production: params.production,
+        allow_remote_extends: params.allow_remote_extends,
+        no_cache: params.no_cache,
+        threads: params.threads,
+        top: params.top,
+        max_crap: params.max_crap,
+        group_by: params.group_by.clone(),
+        min_invocations_hot: params.min_invocations_hot,
+        min_observation_volume: params.min_observation_volume,
+        low_traffic_threshold: params.low_traffic_threshold,
+        ..Default::default()
+    };
+    let options = super::health::health_report_from_params(
+        &params,
+        token,
+        fallow_engine::programmatic::run::EnvSnapshot::capture(),
     )
-    .await
-}
-
-pub async fn run_get_hot_paths(
-    binary: &str,
-    params: CheckRuntimeCoverageParams,
-) -> Result<CallToolResult, McpError> {
-    let args = build_get_hot_paths_args(&params);
-    run_tool_with_limit(binary, "get_hot_paths", &args, params.max_output_bytes).await
-}
-
-pub async fn run_get_blast_radius(
-    binary: &str,
-    params: CheckRuntimeCoverageParams,
-) -> Result<CallToolResult, McpError> {
-    let args = build_get_blast_radius_args(&params);
-    run_tool_with_limit(binary, "get_blast_radius", &args, params.max_output_bytes).await
-}
-
-pub async fn run_get_importance(
-    binary: &str,
-    params: CheckRuntimeCoverageParams,
-) -> Result<CallToolResult, McpError> {
-    let args = build_get_importance_args(&params);
-    run_tool_with_limit(binary, "get_importance", &args, params.max_output_bytes).await
-}
-
-pub async fn run_get_cleanup_candidates(
-    binary: &str,
-    params: CheckRuntimeCoverageParams,
-) -> Result<CallToolResult, McpError> {
-    let args = build_get_cleanup_candidates_args(&params);
-    run_tool_with_limit(
-        binary,
-        "get_cleanup_candidates",
-        &args,
-        params.max_output_bytes,
-    )
-    .await
+    .map_err(super::embedded::invalid)?;
+    super::health::health_typed_value(options, None)
 }
 
 /// Build CLI arguments for the `check_runtime_coverage` tool.
+#[cfg(test)]
 pub fn build_check_runtime_coverage_args(params: &CheckRuntimeCoverageParams) -> Vec<String> {
     let mut args = vec![
         "health".to_string(),
@@ -113,21 +101,25 @@ pub fn build_check_runtime_coverage_args(params: &CheckRuntimeCoverageParams) ->
 }
 
 /// Build CLI arguments for `get_hot_paths`.
+#[cfg(test)]
 pub fn build_get_hot_paths_args(params: &CheckRuntimeCoverageParams) -> Vec<String> {
     build_check_runtime_coverage_args(params)
 }
 
 /// Build CLI arguments for `get_blast_radius`.
+#[cfg(test)]
 pub fn build_get_blast_radius_args(params: &CheckRuntimeCoverageParams) -> Vec<String> {
     build_check_runtime_coverage_args(params)
 }
 
 /// Build CLI arguments for `get_importance`.
+#[cfg(test)]
 pub fn build_get_importance_args(params: &CheckRuntimeCoverageParams) -> Vec<String> {
     build_check_runtime_coverage_args(params)
 }
 
 /// Build CLI arguments for `get_cleanup_candidates`.
+#[cfg(test)]
 pub fn build_get_cleanup_candidates_args(params: &CheckRuntimeCoverageParams) -> Vec<String> {
     build_check_runtime_coverage_args(params)
 }

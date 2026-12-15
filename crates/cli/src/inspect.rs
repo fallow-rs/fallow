@@ -13,14 +13,13 @@ use fallow_engine::programmatic::{
 use fallow_engine::programmatic::{inspect_symbol, semantic_error_sections};
 use fallow_engine::resolved_run::ResolvedRun;
 use fallow_engine::resolved_run::SessionAdjustmentsFlags;
+use fallow_output::inspect_compact as compact;
 use fallow_output::{
     InspectEvidenceScope, InspectEvidenceSection, InspectOutput, InspectSectionStatus,
 };
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-#[path = "inspect_compact.rs"]
-mod compact;
 
 /// Error text for an output format that inspect does not support.
 const UNSUPPORTED_FORMAT_MESSAGE: &str = "inspect supports --format json, human or compact";

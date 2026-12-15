@@ -11,8 +11,8 @@
 //! on the argument builder cannot reach: that a `tools/call` with a key
 //! actually reaches the runtime-context endpoint and comes back as the same
 //! `runtime_coverage` block the local tools return, and that a server started
-//! without a key refuses the call with a typed body. Both run the built `fallow-mcp` binary over stdio with a
-//! throwaway HTTP server standing in for Fallow Cloud.
+//! without a key refuses the call with a typed body. Both use the stdio server with a signed coverage extension
+//! and a local HTTP server for Fallow Cloud.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -192,7 +192,7 @@ fn a_call_without_a_key_is_refused_with_a_typed_body() {
     let payload = tool_payload(&result);
     assert_eq!(payload["error"], true);
     assert_eq!(payload["exit_code"], 2);
-    assert_eq!(payload["code"], "cloud_api_key_missing");
+    assert_eq!(payload["code"], "cloud_api_key_missing", "{payload}");
     assert_eq!(payload["context"], "get_cloud_runtime_context.api_key");
     assert_eq!(
         payload["message"],
@@ -340,7 +340,22 @@ pub fn serve_once(body: &'static str) -> (String, Arc<Mutex<String>>, thread::Jo
     let request = Arc::new(Mutex::new(String::new()));
     let captured = Arc::clone(&request);
     let handle = thread::spawn(move || {
-        let (mut stream, _) = listener.accept().expect("accept request");
+        listener.set_nonblocking(true).unwrap();
+        let start = std::time::Instant::now();
+        let mut stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::WouldBlock
+                        && start.elapsed() < RESPONSE_TIMEOUT =>
+                {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => panic!("No cloud request arrived: {error}"),
+            }
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream.set_read_timeout(Some(RESPONSE_TIMEOUT)).unwrap();
         *captured.lock().expect("capture lock") = read_request(&mut stream);
         let response = format!(
             "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
@@ -394,9 +409,10 @@ fn workspace_root() -> PathBuf {
     path
 }
 
-/// The built `fallow-mcp` binary as a child process, spoken to over the stdio
+/// The MCP server as a child process, spoken to over the stdio
 /// transport's newline-delimited JSON-RPC.
 pub struct McpServer {
+    _installation: tempfile::TempDir,
     child: Child,
     stdin: ChildStdin,
     lines: Receiver<String>,
@@ -408,7 +424,7 @@ impl McpServer {
     /// API key, or, with `None`, one with neither, which is the shape the
     /// refusal path needs.
     pub fn start(api_endpoint: Option<&str>) -> Self {
-        let mut command = Self::command();
+        let (mut command, installation) = Self::command();
         match api_endpoint {
             Some(endpoint) => {
                 command
@@ -423,35 +439,40 @@ impl McpServer {
                     .env("FALLOW_CREDENTIAL_STORE", "none");
             }
         }
-        Self::spawn(command)
+        Self::spawn(command, installation)
     }
 
     /// Start a server without `FALLOW_API_KEY` whose only key is the one
     /// `fallow cloud login` wrote to the credentials file under `config_home`.
     fn start_with_stored_key(api_endpoint: &str, config_home: &std::path::Path) -> Self {
-        let mut command = Self::command();
+        let (mut command, installation) = Self::command();
         command
             .env("FALLOW_API_URL", api_endpoint)
             .env_remove("FALLOW_API_KEY")
             .env("FALLOW_CREDENTIAL_STORE", "file")
             .env("XDG_CONFIG_HOME", config_home);
-        Self::spawn(command)
+        Self::spawn(command, installation)
     }
 
-    fn command() -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_fallow-mcp"));
+    fn command() -> (Command, tempfile::TempDir) {
+        let (mut command, installation) = crate::signed_extensions::server(
+            crate::signed_extensions::binary("fallow-coverage").as_path(),
+            "fallow-coverage",
+            &["coverage"],
+        );
         command
-            .env("FALLOW_BIN", crate::fallow_binary())
             .env("FALLOW_MCP_ALLOW_ANY_ROOT", "1")
             .env("FALLOW_TELEMETRY_DISABLED", "1")
             .env("NO_COLOR", "1")
             .env("RUST_LOG", "")
             .env_remove("FALLOW_REPO")
+            .env_remove("FALLOW_COV_BIN")
+            .env_remove("FALLOW_COV_BINARY_PATH")
             .env_remove("FALLOW_RUNTIME_COVERAGE_SOURCE");
-        command
+        (command, installation)
     }
 
-    fn spawn(mut command: Command) -> Self {
+    fn spawn(mut command: Command, installation: tempfile::TempDir) -> Self {
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -471,6 +492,7 @@ impl McpServer {
         });
 
         let mut server = Self {
+            _installation: installation,
             child,
             stdin,
             lines,

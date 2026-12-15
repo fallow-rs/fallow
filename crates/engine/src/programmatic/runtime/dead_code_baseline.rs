@@ -19,6 +19,8 @@ use fallow_types::rules::RuleSet;
 
 /// What the run learned from its dead-code baseline.
 pub(super) struct LoadedDeadCodeBaseline {
+    pub path: String,
+    pub saved_mode: fallow_output::BaselineMode,
     /// Whether this run had less semantic evidence than the saved run.
     pub less_complete: bool,
     /// The `baseline_staleness` object of the envelope.
@@ -101,6 +103,8 @@ pub(super) fn apply_run_dead_code_baseline(
         fallow_config::node_modules_state(root),
     );
     Ok(Some(LoadedDeadCodeBaseline {
+        path: baseline.path.display().to_string(),
+        saved_mode: comparison.saved_mode,
         less_complete: staleness.less_complete,
         staleness: staleness.to_loaded_envelope(
             0,

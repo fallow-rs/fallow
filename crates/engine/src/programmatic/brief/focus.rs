@@ -3,7 +3,7 @@
 
 use rustc_hash::FxHashSet;
 
-use super::{AuditResult, ReviewDeltas, classify_test_reach};
+use super::{ReviewCheck, ReviewDeltas, ReviewInput, classify_test_reach};
 
 /// Build the Stage 4 weighted focus map from the audit result's retained
 /// per-file graph facts plus the deltas / coordination signals. Returns an
@@ -19,17 +19,17 @@ use super::{AuditResult, ReviewDeltas, classify_test_reach};
 /// focus-map code change.
 #[must_use]
 pub(super) fn build_focus_map(
-    result: &AuditResult,
+    result: &ReviewInput<'_>,
     deltas: &ReviewDeltas,
     diff_index: Option<&fallow_output::DiffIndex>,
-) -> crate::audit_focus::FocusMap {
-    use crate::audit_focus::{BoundaryZoneFile, FocusInputs, build_focus_map};
+) -> crate::programmatic::brief::score::FocusMap {
+    use crate::programmatic::brief::score::{BoundaryZoneFile, FocusInputs, build_focus_map};
 
     let Some(check) = result.check.as_ref() else {
-        return crate::audit_focus::FocusMap::default();
+        return crate::programmatic::brief::score::FocusMap::default();
     };
     let Some(graph_facts) = check.focus_facts.as_ref() else {
-        return crate::audit_focus::FocusMap::default();
+        return crate::programmatic::brief::score::FocusMap::default();
     };
     let root = &check.config.root;
 
@@ -38,15 +38,12 @@ pub(super) fn build_focus_map(
     let mut seen_pairs: FxHashSet<String> = FxHashSet::default();
     let mut boundary_files: Vec<BoundaryZoneFile> = Vec::new();
     for finding in &check.results.boundary_violations {
-        let key = crate::audit::review_deltas::boundary_edge_key(finding);
+        let key = crate::programmatic::review_deltas::boundary_edge_key(finding);
         if !deltas.boundary_introduced.contains(&key) || !seen_pairs.insert(key) {
             continue;
         }
         boundary_files.push(BoundaryZoneFile {
-            from_file: fallow_engine::module_graph::relative_key_path(
-                &finding.violation.from_path,
-                root,
-            ),
+            from_file: crate::module_graph::relative_key_path(&finding.violation.from_path, root),
         });
     }
 
@@ -88,7 +85,7 @@ pub(super) fn build_focus_map(
         churn_files: &focus_churn_files(check, graph_facts),
         worsened_files: &focus_worsened_files(result, root),
         weak_test_reach_files: &focus_weak_test_reach_files(check, diff_index),
-        mutation_survivors: check.brief_mutation_survivors.as_deref(),
+        mutation_survivors: check.brief_mutation_survivors,
     })
 }
 
@@ -97,9 +94,9 @@ pub(super) fn build_focus_map(
 /// gets no churn: tests change with most source changes, so their commit
 /// count does not tell where the risk is.
 fn focus_churn_files(
-    check: &crate::check::CheckResult,
-    graph_facts: &[fallow_engine::module_graph::FocusFileFactsPaths],
-) -> Vec<crate::audit_focus::ChurnFocusFile> {
+    check: &ReviewCheck<'_>,
+    graph_facts: &[crate::module_graph::FocusFileFactsPaths],
+) -> Vec<crate::programmatic::brief::score::ChurnFocusFile> {
     let Some(churn) = check
         .brief_churn
         .as_ref()
@@ -110,10 +107,10 @@ fn focus_churn_files(
     let root = &check.config.root;
     graph_facts
         .iter()
-        .filter(|facts| !fallow_engine::test_paths::is_test_path_str(root, &facts.file))
+        .filter(|facts| !crate::test_paths::is_test_path_str(root, &facts.file))
         .filter_map(|facts| {
             let entry = churn.files.get(&root.join(&facts.file))?;
-            Some(crate::audit_focus::ChurnFocusFile {
+            Some(crate::programmatic::brief::score::ChurnFocusFile {
                 file: facts.file.clone(),
                 commits: entry.commits,
                 weighted_commits: entry.weighted_commits,
@@ -125,19 +122,18 @@ fn focus_churn_files(
 /// The complexity findings with a grown metric against the base, counted by
 /// root-relative file.
 fn focus_worsened_files(
-    result: &AuditResult,
+    result: &ReviewInput<'_>,
     root: &std::path::Path,
-) -> Vec<crate::audit_focus::FocusFileCount> {
+) -> Vec<crate::programmatic::brief::score::FocusFileCount> {
     let Some(health) = result.health.as_ref() else {
         return Vec::new();
     };
     count_by_file(
         health
-            .report
             .findings
             .iter()
             .filter(|finding| !finding.worsened_metrics.is_empty())
-            .map(|finding| fallow_engine::module_graph::relative_key_path(&finding.path, root)),
+            .map(|finding| crate::module_graph::relative_key_path(&finding.path, root)),
     )
 }
 
@@ -146,9 +142,9 @@ fn focus_worsened_files(
 /// nothing, because each of its exports is `none-file` and the class then
 /// does not tell one file from another.
 fn focus_weak_test_reach_files(
-    check: &crate::check::CheckResult,
+    check: &ReviewCheck<'_>,
     diff_index: Option<&fallow_output::DiffIndex>,
-) -> Vec<crate::audit_focus::FocusFileCount> {
+) -> Vec<crate::programmatic::brief::score::FocusFileCount> {
     use fallow_output::TestReachClass;
 
     let (Some(diff_index), Some(reach)) = (diff_index, check.test_reach.as_ref()) else {
@@ -177,18 +173,20 @@ fn focus_weak_test_reach_files(
 }
 
 /// Count the items of each file, sorted by file.
-fn count_by_file(files: impl Iterator<Item = String>) -> Vec<crate::audit_focus::FocusFileCount> {
+fn count_by_file(
+    files: impl Iterator<Item = String>,
+) -> Vec<crate::programmatic::brief::score::FocusFileCount> {
     let mut counts: std::collections::BTreeMap<String, u32> = std::collections::BTreeMap::new();
     for file in files {
         *counts.entry(file).or_default() += 1;
     }
     counts
         .into_iter()
-        .map(|(file, count)| crate::audit_focus::FocusFileCount { file, count })
+        .map(|(file, count)| crate::programmatic::brief::score::FocusFileCount { file, count })
         .collect()
 }
 
-/// Build the per-file [`crate::audit_focus::RuntimeFocus`] from the
+/// Build the per-file [`crate::programmatic::brief::score::RuntimeFocus`] from the
 /// runtime-coverage health report, or `None` when the run carried no
 /// `--runtime-coverage` data (free mode, where the focus map stays byte-identical
 /// to the no-runtime baseline).
@@ -210,17 +208,17 @@ fn count_by_file(files: impl Iterator<Item = String>) -> Vec<crate::audit_focus:
 /// normalized to the brief's root-relative forward-slashed space so the
 /// focus-map joins are byte-exact.
 fn build_runtime_focus(
-    result: &AuditResult,
+    result: &ReviewInput<'_>,
     root: &std::path::Path,
-) -> Option<crate::audit_focus::RuntimeFocus> {
-    let report = result.health.as_ref()?.report.runtime_coverage.as_ref()?;
+) -> Option<crate::programmatic::brief::score::RuntimeFocus> {
+    let report = result.health?.runtime_coverage.as_ref()?;
 
     let hot_pairs: Vec<(String, u64)> = report
         .hot_paths
         .iter()
         .map(|hot| {
             (
-                fallow_engine::module_graph::relative_key_path(&hot.path, root),
+                crate::module_graph::relative_key_path(&hot.path, root),
                 hot.invocations,
             )
         })
@@ -231,7 +229,7 @@ fn build_runtime_focus(
     let mut safe_to_delete: FxHashSet<String> = FxHashSet::default();
     let mut other_verdict: FxHashSet<String> = FxHashSet::default();
     for finding in &report.findings {
-        let file = fallow_engine::module_graph::relative_key_path(&finding.path, root);
+        let file = crate::module_graph::relative_key_path(&finding.path, root);
         if matches!(
             finding.verdict,
             fallow_output::RuntimeCoverageVerdict::SafeToDelete
@@ -245,19 +243,23 @@ fn build_runtime_focus(
     reconcile_runtime_focus(hot_pairs, &safe_to_delete, &other_verdict)
 }
 
-/// Reconcile the projected runtime signals into a [`crate::audit_focus::RuntimeFocus`]:
+/// Reconcile the projected runtime signals into a [`crate::programmatic::brief::score::RuntimeFocus`]:
 /// peak-aggregate hot invocations per file, and keep a file cold only when it has
 /// a `safe_to_delete` finding, no other-verdict finding, and no hot path (so the
 /// hot and cold lists are disjoint by construction). Returns `None` when both
 /// lists are empty. Pure (no I/O), so the mixed-verdict exclusion, the
 /// hot-excludes-cold filter, and the peak aggregation are unit-tested without
 /// constructing a full health report.
-pub(super) fn reconcile_runtime_focus(
+#[expect(
+    clippy::implicit_hasher,
+    reason = "The engine passes FxHash collections from the audit graph."
+)]
+pub fn reconcile_runtime_focus(
     hot_pairs: Vec<(String, u64)>,
     safe_to_delete: &FxHashSet<String>,
     other_verdict: &FxHashSet<String>,
-) -> Option<crate::audit_focus::RuntimeFocus> {
-    use crate::audit_focus::{RuntimeFocus, RuntimeHotFile};
+) -> Option<crate::programmatic::brief::score::RuntimeFocus> {
+    use crate::programmatic::brief::score::{RuntimeFocus, RuntimeHotFile};
 
     // Peak invocation per hot file (max across the file's hot functions).
     let mut hot_by_file: rustc_hash::FxHashMap<String, u64> = rustc_hash::FxHashMap::default();
@@ -297,21 +299,16 @@ pub(super) fn reconcile_runtime_focus(
 /// 0). The function is a pure projection over the findings slice, so the moment a
 /// future epic threads a security pass onto the brief, the focus map's taint
 /// signal lights up with no focus-map code change.
-fn taint_touched_files(check: Option<&crate::check::CheckResult>) -> Vec<String> {
+fn taint_touched_files(check: Option<&ReviewCheck<'_>>) -> Vec<String> {
     let Some(check) = check else {
         return Vec::new();
     };
     let root = &check.config.root;
     let mut touched: FxHashSet<String> = FxHashSet::default();
     for finding in &check.results.security_findings {
-        touched.insert(fallow_engine::module_graph::relative_key_path(
-            &finding.path,
-            root,
-        ));
+        touched.insert(crate::module_graph::relative_key_path(&finding.path, root));
         for hop in &finding.trace {
-            touched.insert(fallow_engine::module_graph::relative_key_path(
-                &hop.path, root,
-            ));
+            touched.insert(crate::module_graph::relative_key_path(&hop.path, root));
         }
     }
     let mut files: Vec<String> = touched.into_iter().collect();

@@ -15,6 +15,7 @@ mod code_mode;
 mod coverage_fixture;
 mod decision_surface;
 mod duplication;
+mod embedded;
 mod explain;
 mod fallback_policy;
 mod feedback;
@@ -41,17 +42,24 @@ mod suppressions;
 mod telemetry_consent;
 mod trace;
 
-pub use analyze::{analyze_runs_type_aware, build_analyze_args, run_analyze};
-pub use architecture::{build_architecture_args, run_architecture};
-pub use audit::{build_audit_args, run_audit};
+#[cfg(test)]
+pub use analyze::build_analyze_args;
+pub use analyze::{analyze_runs_type_aware, run_analyze};
+#[cfg(test)]
+pub use architecture::build_architecture_args;
+pub use architecture::run_architecture;
+#[cfg(test)]
+pub use audit::build_audit_args;
+pub use audit::run_audit;
+pub use audit::run_brief;
 pub use call_telemetry::track_call;
 pub use cancellation::request_cancellation;
 pub use cancellation::with_request_cancellation;
+pub use check_runtime_coverage::run_check_runtime_coverage;
+#[cfg(test)]
 pub use check_runtime_coverage::{
     build_check_runtime_coverage_args, build_get_blast_radius_args,
     build_get_cleanup_candidates_args, build_get_hot_paths_args, build_get_importance_args,
-    run_check_runtime_coverage, run_get_blast_radius, run_get_cleanup_candidates,
-    run_get_hot_paths, run_get_importance,
 };
 #[cfg(test)]
 pub use cloud_reads::{
@@ -70,48 +78,67 @@ pub use code_mode::{
     CODE_MODE_WORKER_FLAG, CodeModeWorker, execute_code_mode_isolated, run_code_mode_worker,
 };
 pub use decision_surface::run_decision_surface;
-pub use duplication::{build_find_duplication_args, run_find_duplication};
-pub use explain::{build_explain_args, run_explain};
+#[cfg(test)]
+pub use duplication::build_find_duplication_args;
+pub use duplication::run_find_duplication;
+#[cfg(test)]
+pub use explain::build_explain_args;
+pub use explain::run_explain;
 pub use feedback::run_submit_feedback;
 #[cfg(test)]
 pub use fix::run_fix_apply;
-#[cfg(test)]
-pub use fix::{build_fix_apply_args, build_fix_preview_args};
+
 pub use fix::{run_fix_apply_confirmed, run_fix_preview};
 #[cfg(test)]
 pub use fix_confirm::CONFIRM_INPUT_KEY;
 pub use fix_confirm::CONFIRM_TIMEOUT;
 pub use fix_confirm::confirm_route;
-pub use flags::{build_feature_flags_args, run_feature_flags};
+#[cfg(test)]
+pub use flags::build_feature_flags_args;
+pub use flags::run_feature_flags;
 #[cfg(test)]
 pub use guard::build_guard_args;
 pub use guard::run_guard;
-pub use health::{build_health_args, run_health};
-pub use impact::{build_impact_closure_args, run_impact_closure};
+#[cfg(test)]
+pub use health::build_health_args;
+pub use health::run_health;
+#[cfg(test)]
+pub use impact::build_impact_closure_args;
+pub use impact::run_impact_closure;
 pub use inspect_target::inspect_target;
-pub use list_boundaries::{build_list_boundaries_args, run_list_boundaries};
+#[cfg(test)]
+pub use list_boundaries::build_list_boundaries_args;
+pub use list_boundaries::run_list_boundaries;
 pub use mutation::{run_mutation_inspect, run_mutation_plan, run_mutation_tasks};
-pub use project_info::{build_project_info_args, run_project_info};
+#[cfg(test)]
+pub use project_info::build_project_info_args;
+pub use project_info::run_project_info;
 pub use rust::{
     analyze_call, architecture_call, duplication_call, health_call, mutation_inspect_call,
     mutation_plan_call, resolve_cargo_fallow, run_rust_call, rust_manifest, unsupported_tool_body,
     with_mixed_root_warning,
 };
-pub use security::{build_security_candidates_args, run_security_candidates};
+#[cfg(test)]
+pub use security::build_security_candidates_args;
+pub use security::run_security_candidates;
 pub use semantic::{run_symbol_impact, run_symbol_trace};
 #[cfg(test)]
-pub use similar_code::{
-    build_find_similar_code_args, build_inspect_similar_code_args, parse_candidate_snapshot,
-};
+pub use similar_code::parse_candidate_snapshot;
+#[cfg(test)]
+pub use similar_code::{build_find_similar_code_args, build_inspect_similar_code_args};
 pub use similar_code::{run_find_similar_code, run_inspect_similar_code};
 #[cfg(test)]
 pub use suppressions::build_list_suppressions_args;
 pub use suppressions::run_list_suppressions;
 pub use telemetry_consent::offer_after_call as offer_telemetry_consent;
+#[cfg(test)]
 pub use trace::{
     build_trace_clone_args, build_trace_dependency_args, build_trace_export_args,
-    build_trace_file_args, run_trace_clone_tool, run_trace_dependency_tool, run_trace_error_tool,
-    run_trace_export_tool, run_trace_file_tool, run_trace_import_path_tool,
+    build_trace_file_args,
+};
+pub use trace::{
+    run_trace_clone_tool, run_trace_dependency_tool, run_trace_error_tool, run_trace_export_tool,
+    run_trace_file_tool, run_trace_import_path_tool,
 };
 
 use std::io;
@@ -120,7 +147,7 @@ use std::time::Duration;
 
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 
 use fallow_process::{
@@ -154,6 +181,7 @@ fn push_str_flag(args: &mut Vec<String>, flag: &str, value: Option<&str>) {
     }
 }
 
+#[cfg(test)]
 fn push_type_aware(
     args: &mut Vec<String>,
     enabled: Option<bool>,
@@ -209,6 +237,7 @@ fn push_global(
 }
 
 /// Push production mode and workspace scope flags.
+#[cfg(test)]
 fn push_scope(args: &mut Vec<String>, production: Option<bool>, workspace: Option<&str>) {
     push_production(args, production);
     push_str_flag(args, "--workspace", workspace);
@@ -217,6 +246,7 @@ fn push_scope(args: &mut Vec<String>, production: Option<bool>, workspace: Optio
 /// Push the production choice of a call. `false` is an explicit opt-out, as
 /// `production_override: Some(false)` is on the typed route, so it overrides
 /// a config that turns production mode on. `None` leaves it to the config.
+#[cfg(test)]
 fn push_production(args: &mut Vec<String>, production: Option<bool>) {
     match production {
         Some(true) => args.push("--production".to_string()),
@@ -226,11 +256,13 @@ fn push_production(args: &mut Vec<String>, production: Option<bool>) {
 }
 
 /// Push baseline comparison flags.
+#[cfg(test)]
 fn push_baseline(args: &mut Vec<String>, baseline: Option<&str>) {
     push_str_flag(args, "--baseline", baseline);
 }
 
 /// Push `--no-baseline` when the call turns the config baselines off.
+#[cfg(test)]
 fn push_no_baseline(args: &mut Vec<String>, no_baseline: Option<bool>) {
     if no_baseline == Some(true) {
         args.push("--no-baseline".to_string());
@@ -238,6 +270,7 @@ fn push_no_baseline(args: &mut Vec<String>, no_baseline: Option<bool>) {
 }
 
 /// Push regression comparison flags.
+#[cfg(test)]
 fn push_regression(
     args: &mut Vec<String>,
     fail: Option<bool>,
@@ -301,10 +334,12 @@ fn require_non_empty(field: &str, value: &str) -> Result<(), String> {
 }
 
 /// Valid gate values for the `audit` tool.
-pub const VALID_AUDIT_GATES: &[&str] = &["new-only", "all"];
+#[cfg(test)]
+const VALID_AUDIT_GATES: &[&str] = &["new-only", "all"];
 
 /// Valid `worsened` values for the `audit` tool.
-pub const VALID_AUDIT_WORSENED: &[&str] = &["warn", "error", "off"];
+#[cfg(test)]
+const VALID_AUDIT_WORSENED: &[&str] = &["warn", "error", "off"];
 
 /// Build a structured validation error body matching the shape `run_tool` emits
 /// for CLI-level errors.
@@ -381,6 +416,7 @@ fn timeout_duration() -> Duration {
 /// specific tool, instead of looking like any other `cli_json` run. The CLI
 /// only reads these when telemetry is enabled; they carry no paths or
 /// identifiers, and the tool name is allowlist-validated CLI-side.
+#[cfg(test)]
 pub async fn run_tool(
     binary: &str,
     tool: &'static str,
@@ -428,10 +464,21 @@ pub async fn run_tool_with_limit(
     args: &[String],
     max_output_bytes: Option<usize>,
 ) -> Result<CallToolResult, McpError> {
-    spawn_fallow(
-        binary,
-        args,
-        None,
+    #[cfg(test)]
+    if !matches!(
+        args.first().map(String::as_str),
+        Some("feedback" | "coverage")
+    ) {
+        return run_tool_with_timeout(binary, tool, args, timeout_duration(), max_output_bytes)
+            .await;
+    }
+    let command = match fallback_policy::prepare(binary, args).await {
+        Ok(command) => command,
+        Err(error) => return Ok(CallToolResult::error(vec![ContentBlock::text(error)])),
+    };
+    run_child(
+        command,
+        false,
         timeout_duration(),
         output_limit(max_output_bytes),
         tool,
@@ -440,6 +487,7 @@ pub async fn run_tool_with_limit(
 }
 
 /// Execute one named MCP tool with a tool-specific bounded timeout.
+#[cfg(test)]
 pub async fn run_tool_with_timeout(
     binary: &str,
     tool: &'static str,
@@ -447,30 +495,11 @@ pub async fn run_tool_with_timeout(
     timeout: Duration,
     max_output_bytes: Option<usize>,
 ) -> Result<CallToolResult, McpError> {
-    spawn_fallow(
-        binary,
-        args,
-        None,
-        timeout,
-        output_limit(max_output_bytes),
-        tool,
-    )
-    .await
-}
-
-/// Execute one named MCP tool with bounded stdin and a tool-specific timeout.
-pub async fn run_tool_with_stdin_timeout(
-    binary: &str,
-    tool: &'static str,
-    args: &[String],
-    stdin: Vec<u8>,
-    timeout: Duration,
-    max_output_bytes: Option<usize>,
-) -> Result<CallToolResult, McpError> {
-    spawn_fallow(
-        binary,
-        args,
-        Some(stdin),
+    let mut command = Command::new(binary);
+    command.args(args);
+    run_child(
+        command,
+        type_aware_complete_required(args),
         timeout,
         output_limit(max_output_bytes),
         tool,
@@ -497,10 +526,9 @@ fn apply_report_only(value: &mut serde_json::Value) {
     }
 }
 
-async fn spawn_fallow(
-    binary: &str,
-    args: &[String],
-    stdin_input: Option<Vec<u8>>,
+async fn run_child(
+    mut command: Command,
+    type_aware_complete_required: bool,
     timeout: Duration,
     max_output_bytes: usize,
     tool: &'static str,
@@ -508,29 +536,22 @@ async fn spawn_fallow(
     let (tool, operation) = call_telemetry::ROUTE
         .try_with(|route| *route)
         .unwrap_or((tool, ""));
-    let type_aware_complete_required = type_aware_complete_required(args);
-    let mut command = Command::new(binary);
-    if REPORT_ONLY.try_with(|enabled| *enabled).unwrap_or(false) {
-        command.arg("--report-only");
-    }
+    let path = command
+        .as_std()
+        .get_program()
+        .to_string_lossy()
+        .into_owned();
+    let binary = path.as_str();
     command
-        .args(args)
-        .stdin(if stdin_input.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    // Re-tag the spawned CLI's telemetry event as the MCP surface + tool.
-    // The CLI inherits this process's env, so the existing telemetry path
-    // emits a single, correctly-attributed event (no second emit here).
     command
         .env("FALLOW_INTEGRATION_SURFACE", "mcp")
         .env("FALLOW_MCP_TOOL", tool)
         .env("FALLOW_MCP_OPERATION", operation);
     configure_tokio_command(&mut command);
-    call_telemetry::note_cli_started();
+    call_telemetry::note_child_started();
 
     let mut child = spawn_tokio_retrying_busy_executable(&mut command)
         .await
@@ -562,28 +583,11 @@ async fn spawn_fallow(
             &cleanup.errors,
         ));
     };
-    let stdin_task = if let Some(input) = stdin_input {
-        let Some(mut stdin) = child.stdin.take() else {
-            let cleanup = cleanup_tokio_child(Some(&process_tree), &mut child).await;
-            return Err(subprocess_error_with_cleanup(
-                binary,
-                io::Error::other("stdin pipe unavailable"),
-                &cleanup.errors,
-            ));
-        };
-        Some(tokio::spawn(async move {
-            stdin.write_all(&input).await?;
-            stdin.shutdown().await
-        }))
-    } else {
-        None
-    };
     let stdout_task = tokio::spawn(drain_pipe(stdout, max_output_bytes));
     let stderr_task = tokio::spawn(drain_pipe(stderr, max_output_bytes));
     let process = RunningFallowProcess {
         child,
         process_tree: OwnedProcessTree::new(process_tree),
-        stdin_task,
         stdout_task,
         stderr_task,
         exit_one_is_error: type_aware_complete_required,
@@ -668,7 +672,6 @@ impl Drop for OwnedProcessTree {
 struct RunningFallowProcess {
     child: tokio::process::Child,
     process_tree: OwnedProcessTree,
-    stdin_task: Option<tokio::task::JoinHandle<io::Result<()>>>,
     stdout_task: tokio::task::JoinHandle<io::Result<CapturedPipe>>,
     stderr_task: tokio::task::JoinHandle<io::Result<CapturedPipe>>,
     exit_one_is_error: bool,
@@ -684,7 +687,6 @@ async fn complete_fallow_process(
     let RunningFallowProcess {
         mut child,
         mut process_tree,
-        mut stdin_task,
         mut stdout_task,
         mut stderr_task,
         exit_one_is_error,
@@ -698,7 +700,7 @@ async fn complete_fallow_process(
         Waited::Done(Ok(())) => {
             let cleanup = process_tree.cleanup(&mut child).await;
             let Some(status) = cleanup.status else {
-                abort_process_tasks(stdin_task.as_ref(), &stdout_task, &stderr_task);
+                abort_process_tasks(&stdout_task, &stderr_task);
                 return Err(subprocess_error_with_cleanup(
                     binary,
                     io::Error::other("completed subprocess status unavailable"),
@@ -709,7 +711,7 @@ async fn complete_fallow_process(
         }
         Waited::Done(Err(error)) => {
             let cleanup = process_tree.cleanup(&mut child).await;
-            abort_process_tasks(stdin_task.as_ref(), &stdout_task, &stderr_task);
+            abort_process_tasks(&stdout_task, &stderr_task);
             return Err(subprocess_error_with_cleanup(
                 binary,
                 error,
@@ -718,7 +720,7 @@ async fn complete_fallow_process(
         }
         stopped @ (Waited::TimedOut | Waited::Cancelled) => {
             let cleanup = process_tree.cleanup(&mut child).await;
-            abort_process_tasks(stdin_task.as_ref(), &stdout_task, &stderr_task);
+            abort_process_tasks(&stdout_task, &stderr_task);
             return Ok(stop.stopped_result(matches!(stopped, Waited::Cancelled), &cleanup.errors));
         }
     };
@@ -731,7 +733,7 @@ async fn complete_fallow_process(
         }
         Waited::Done(Err(error)) => {
             let cleanup = process_tree.cleanup(&mut child).await;
-            abort_process_tasks(stdin_task.as_ref(), &stdout_task, &stderr_task);
+            abort_process_tasks(&stdout_task, &stderr_task);
             return Err(subprocess_error_with_cleanup(
                 binary,
                 error,
@@ -740,15 +742,12 @@ async fn complete_fallow_process(
         }
         stopped @ (Waited::TimedOut | Waited::Cancelled) => {
             let cleanup = process_tree.cleanup(&mut child).await;
-            abort_process_tasks(stdin_task.as_ref(), &stdout_task, &stderr_task);
+            abort_process_tasks(&stdout_task, &stderr_task);
             return Ok(stop.stopped_result(matches!(stopped, Waited::Cancelled), &cleanup.errors));
         }
     };
 
     let drain_output = async {
-        if let Some(stdin_task) = stdin_task.as_mut() {
-            stdin_task.await.map_err(io::Error::other)??;
-        }
         let stdout = (&mut stdout_task).await.map_err(io::Error::other)??;
         let stderr = (&mut stderr_task).await.map_err(io::Error::other)??;
         Ok::<_, io::Error>((stdout, stderr))
@@ -756,7 +755,7 @@ async fn complete_fallow_process(
     let (stdout, stderr) = match stop.wait(drain_output).await {
         Waited::Done(Ok(output)) => output,
         Waited::Done(Err(error)) => {
-            abort_process_tasks(stdin_task.as_ref(), &stdout_task, &stderr_task);
+            abort_process_tasks(&stdout_task, &stderr_task);
             return Err(subprocess_error_with_cleanup(
                 binary,
                 error,
@@ -764,7 +763,7 @@ async fn complete_fallow_process(
             ));
         }
         stopped @ (Waited::TimedOut | Waited::Cancelled) => {
-            abort_process_tasks(stdin_task.as_ref(), &stdout_task, &stderr_task);
+            abort_process_tasks(&stdout_task, &stderr_task);
             return Ok(stop.stopped_result(matches!(stopped, Waited::Cancelled), &cleanup_errors));
         }
     };
@@ -835,7 +834,7 @@ fn check_protocol(binary: &str, stdout: &str) -> Result<(), String> {
             "Binary '{binary}' returned protocol_version {actual}. Expected {REPORT_PROTOCOL_VERSION}."
         ),
         "FALLOW_MCP_PROTOCOL_MISMATCH",
-        "Use a matching fallow binary or set FALLOW_BIN.",
+        "Install the extension for this version of Fallow.",
         "protocol_version",
     ))
 }
@@ -854,6 +853,9 @@ fn captured_output_result(
     let stdout = String::from_utf8_lossy(&output.stdout.bytes);
     let stderr = String::from_utf8_lossy(&output.stderr.bytes);
 
+    if let Err(error) = fallback_policy::check_version(binary, &stderr) {
+        return CallToolResult::error(vec![ContentBlock::text(error)]);
+    }
     let exit_code = if output.status.success() {
         0
     } else {
@@ -909,13 +911,9 @@ async fn drain_pipe(
 }
 
 fn abort_process_tasks(
-    stdin_task: Option<&tokio::task::JoinHandle<io::Result<()>>>,
     stdout_task: &tokio::task::JoinHandle<io::Result<CapturedPipe>>,
     stderr_task: &tokio::task::JoinHandle<io::Result<CapturedPipe>>,
 ) {
-    if let Some(stdin_task) = stdin_task {
-        stdin_task.abort();
-    }
     stdout_task.abort();
     stderr_task.abort();
 }
@@ -923,9 +921,7 @@ fn abort_process_tasks(
 fn subprocess_error(binary: &str, error: impl std::fmt::Display) -> McpError {
     McpError::internal_error(
         format!(
-            "Failed to execute fallow binary '{binary}': {error}. \
-             Ensure fallow is installed and available in PATH, \
-             or set the FALLOW_BIN environment variable."
+            "Failed to execute extension '{binary}': {error}. Check the extension installation."
         ),
         None,
     )

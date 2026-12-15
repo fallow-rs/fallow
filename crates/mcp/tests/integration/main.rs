@@ -12,6 +12,7 @@ mod in_process_telemetry;
 mod inspect_target_cloud;
 mod mutation_authored_overlay;
 mod resources;
+mod signed_extensions;
 // The surface differential builds `file://` URIs from Unix paths.
 #[cfg(unix)]
 mod surface_differential;

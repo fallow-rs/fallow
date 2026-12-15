@@ -22,11 +22,24 @@ mod audit_base_ref;
 mod audit_cleared_complexity_tests;
 mod combined;
 mod config_baselines;
+pub mod config_seed;
 mod dead_code;
 mod dead_code_baseline;
 mod decision_surface;
 mod duplication;
 mod feature_flags;
+/// Whether a diagnostic reports a detector that the project did not
+/// configure. The flag scan runs the dead-code pass to match flags with
+/// unused exports, and that pass records these kinds. `fallow flags` runs no
+/// boundary or policy check, so they do not describe this command.
+pub const fn is_unconfigured_detector_kind(kind: &fallow_config::WorkspaceDiagnosticKind) -> bool {
+    matches!(
+        kind,
+        fallow_config::WorkspaceDiagnosticKind::BoundariesNotConfigured
+            | fallow_config::WorkspaceDiagnosticKind::RulePacksNotConfigured
+    )
+}
+
 pub mod fix;
 pub mod gates;
 pub mod guard;
@@ -40,11 +53,11 @@ pub use audit::run_audit;
 pub use audit::{AuditComparisonRun, AuditRequest, PreparedAudit};
 #[cfg(any(test, feature = "testing"))]
 pub(crate) use audit::{analysis_options_for_audit, resolve_audit_run};
-pub use combined::run_combined;
 pub use combined::{
     CheckDuplicationSchedule, CombinedPasses, CombinedPlan, CombinedRequest, CombinedResults,
     SessionProject,
 };
+pub use combined::{run_combined, skipped_analyses};
 pub use config_baselines::CONFIG_BASELINE_MISSING;
 pub(crate) use config_baselines::RunBaselines;
 pub use dead_code::{
@@ -54,6 +67,7 @@ pub use dead_code::{
     run_architecture, run_boundary_violations, run_circular_dependencies, run_dead_code,
     run_dead_code_with_baseline,
 };
+pub use decision_surface::run_audit_brief;
 pub use decision_surface::run_decision_surface;
 pub use duplication::run_duplication;
 pub use duplication::{
@@ -349,7 +363,22 @@ fn programmatic_health_run_from_engine_result<GroupResolver>(
     let effective = gates::health::standalone_gate_options(options, &result);
     let inputs = gates::health::inputs(&result, &effective);
     let gate_outcomes = gates::health_gate_outcomes(&inputs, None, inputs.report_only);
-    let request_outcomes = resolved.request_outcomes();
+    let mut request_outcomes = resolved.request_outcomes();
+    if let Some(grouping) = result.grouping.as_ref()
+        && let Some(patterns) = &grouping.filter
+    {
+        use fallow_output::{RequestName, RequestOutcome};
+        request_outcomes
+            .get_or_insert_with(Default::default)
+            .insert(
+                RequestName::GroupFilter,
+                RequestOutcome::applied_with_scope_size(
+                    RequestName::GroupFilter,
+                    patterns.join(","),
+                    grouping.groups.len() as u64,
+                ),
+            );
+    }
     let root = result.config.root.clone();
     let next_step_facts = ProgrammaticHealthNextStepFacts {
         suggestions_enabled: suggestions_enabled(),
@@ -553,7 +582,7 @@ fn health_execution_options<'a>(
         min_commits: run.min_commits,
         save_snapshot: None,
         coverage_inputs: crate::programmatic::coverage_inputs_to_engine(run.coverage_inputs),
-        runtime_coverage: None,
+        runtime_coverage: options.runtime_coverage.clone(),
         churn_file: None,
         analysis_identity: fallow_types::semantic::SemanticAnalysisIdentity::default(),
         group_by: None,

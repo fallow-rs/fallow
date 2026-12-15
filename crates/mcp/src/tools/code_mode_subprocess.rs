@@ -14,10 +14,15 @@ use fallow_process::{
 const STDERR_LIMIT_BYTES: usize = 64 * 1024;
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
+fn validate_extension_response(path: &str, stdout: &[u8], stderr: &[u8]) -> Result<(), String> {
+    crate::tools::fallback_policy::check_version(path, &String::from_utf8_lossy(stderr))?;
+    crate::tools::check_protocol(path, &String::from_utf8_lossy(stdout))
+}
+
 /// Run one subprocess host call until it exits, the deadline passes, the
 /// output cap is hit, or the client cancels `request`. Each stop except a
 /// normal exit kills the owned process tree.
-pub(super) fn run_fallow_sync(
+pub(super) fn run_extension_sync(
     binary: &str,
     tool: &'static str,
     args: &[String],
@@ -30,12 +35,13 @@ pub(super) fn run_fallow_sync(
     let mut stderr_file = tempfile::NamedTempFile::new()
         .map_err(|err| format!("failed to create stderr temp file: {err}"))?;
     let exit_one_is_error = crate::tools::type_aware_complete_required(args);
-    let mut command = Command::new(binary);
+    let mut command = crate::tools::fallback_policy::extension_command(binary, args)?;
+    let path = command.get_program().to_string_lossy().into_owned();
+    let binary = path.as_str();
     // The MCP server speaks JSON-RPC on its own stdin. A child that inherits
     // it could consume protocol frames, so it reads from the null device,
     // the same as the direct tool route.
     command
-        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::from(stdout_file.reopen().map_err(|err| {
             format!("failed to reopen stdout temp file: {err}")
@@ -88,7 +94,7 @@ pub(super) fn run_fallow_sync(
 
                 let stdout = read_file(stdout_file.as_file_mut(), "stdout")?;
                 let stderr = read_limited_file(stderr_file.as_file_mut(), STDERR_LIMIT_BYTES)?;
-                crate::tools::check_protocol(binary, &String::from_utf8_lossy(&stdout))?;
+                validate_extension_response(binary, &stdout, &stderr)?;
                 normalize_output(
                     status.code().unwrap_or(-1),
                     &stdout,
@@ -138,9 +144,7 @@ fn spawn_managed_child(
 ) -> Result<(std::process::Child, ProcessTree), String> {
     configure_std_command(&mut command);
     let mut child = spawn_retrying_busy_executable(&mut command).map_err(|err| {
-        format!(
-            "failed to execute fallow binary '{binary}': {err}. Ensure fallow is installed and available in PATH, or set FALLOW_BIN."
-        )
+        format!("failed to execute extension '{binary}': {err}. Check the extension installation.")
     })?;
     let process_tree = match ProcessTree::for_std_child(&child) {
         Ok(process_tree) => process_tree,
@@ -327,7 +331,7 @@ mod tests {
             descendant_pid_path.to_string_lossy().into_owned(),
         ];
 
-        let result = run_fallow_sync(
+        let result = run_extension_sync(
             "/bin/sh",
             "test",
             &args,
@@ -399,7 +403,7 @@ mod tests {
         };
 
         let started = Instant::now();
-        let result = run_fallow_sync(
+        let result = run_extension_sync(
             "/bin/sh",
             "test",
             &args,
@@ -432,7 +436,7 @@ mod tests {
     fn run_script(script: &str, extra_args: &[&str]) -> Result<String, String> {
         let mut args = vec!["-c".to_string(), script.to_string()];
         args.extend(extra_args.iter().map(ToString::to_string));
-        run_fallow_sync(
+        run_extension_sync(
             "/bin/sh",
             "test",
             &args,
@@ -584,8 +588,13 @@ $child.Id | Set-Content -NoNewline -LiteralPath $DescendantPidPath
             descendant_pid_path.to_string_lossy().into_owned(),
         ];
 
-        let output = run_fallow_sync(
-            "powershell.exe",
+        // Only absolute test paths select a fixture instead of a signed extension.
+        let powershell = std::path::PathBuf::from(
+            std::env::var_os("SystemRoot").expect("Windows system directory"),
+        )
+        .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+        let output = run_extension_sync(
+            powershell.to_str().expect("PowerShell path"),
             "test",
             &args,
             Instant::now() + FIXTURE_COMPLETION_TIMEOUT,

@@ -405,55 +405,9 @@ impl Recommendation {
     }
 }
 
-/// The entry-point glob extensions for a project.
-fn entry_extensions(info: &ProjectInfo) -> &'static str {
-    if info.flags.contains(ProjectInfoFlags::HAS_TYPESCRIPT) {
-        "{ts,tsx,js,jsx}"
-    } else {
-        "{js,jsx,mjs}"
-    }
-}
-
-/// Local schema path for npm consumers: version-aligned with the installed
-/// `fallow` package, works offline, and does not trigger VS Code's
-/// untrusted-remote-schema prompt (issue #1794). Only emitted when
-/// `ProjectInfo::has_local_schema` confirms the file actually exists.
-pub const LOCAL_SCHEMA_PATH: &str = "./node_modules/fallow/schema.json";
-
-/// Remote schema fallback for installs with no local `node_modules/fallow`
-/// (cargo, homebrew, or a bare binary).
-pub const REMOTE_SCHEMA_URL: &str =
-    "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json";
-
-/// Build the safe, detection-derived proposed config (pure; no filesystem).
-///
-/// Only settings fallow can decide with confidence go here: entry points (the
-/// `src/index`/`src/main` convention), workspace packages for a monorepo, and a
-/// Storybook ignore. Framework rule severities are deliberately NOT written:
-/// fallow's detectors self-gate on the framework, so the rules auto-activate at
-/// their defaults when the framework is present, and writing them would risk a
-/// wrong uniform assumption on a heterogeneous monorepo (panel finding).
-pub fn proposed_config_value(info: &ProjectInfo) -> serde_json::Value {
-    let ext = entry_extensions(info);
-    let schema_url = if info.flags.contains(ProjectInfoFlags::HAS_LOCAL_SCHEMA) {
-        LOCAL_SCHEMA_PATH
-    } else {
-        REMOTE_SCHEMA_URL
-    };
-    let mut config = serde_json::json!({
-        "$schema": schema_url,
-        "entry": [format!("src/index.{ext}"), format!("src/main.{ext}")],
-    });
-    if info.flags.contains(ProjectInfoFlags::IS_MONOREPO) && !info.workspace_patterns.is_empty() {
-        // The loader's WorkspaceConfig field is `patterns`; `packages` is
-        // silently dropped (unknown keys are ignored), so scoping would be lost.
-        config["workspaces"] = serde_json::json!({ "patterns": info.workspace_patterns });
-    }
-    if info.flags.contains(ProjectInfoFlags::HAS_STORYBOOK) {
-        config["ignorePatterns"] = serde_json::json!([".storybook/**"]);
-    }
-    config
-}
+pub use fallow_engine::programmatic::runtime::config_seed::{
+    LOCAL_SCHEMA_PATH, REMOTE_SCHEMA_URL, proposed_config_value,
+};
 
 /// The `AskUserQuestion`-shaped payload for a taste choice.
 fn taste_question_json(choice: &TasteChoice) -> serde_json::Value {
@@ -894,11 +848,12 @@ mod tests {
     fn legacy_two_pass_recommendation(root: &Path) -> Recommendation {
         let info = crate::init::detect_project(root);
         let root_pkg = fallow_config::PackageJson::load(&root.join("package.json")).ok();
-        let dependencies = crate::init::collect_dependency_names(
-            root,
-            root_pkg.as_ref(),
-            info.flags.contains(ProjectInfoFlags::IS_MONOREPO),
-        );
+        let dependencies =
+            fallow_engine::programmatic::runtime::config_seed::collect_dependency_names(
+                root,
+                root_pkg.as_ref(),
+                info.flags.contains(ProjectInfoFlags::IS_MONOREPO),
+            );
         build_recommendation_from(&info, &dependencies)
     }
 

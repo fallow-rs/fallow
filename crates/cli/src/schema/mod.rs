@@ -739,7 +739,7 @@ mod tests {
         assert!(env_vars["FALLOW_FORMAT"].is_string());
         assert!(env_vars["FALLOW_QUIET"].is_string());
         assert!(env_vars["FALLOW_CACHE_DIR"].is_string());
-        assert!(env_vars["FALLOW_BIN"].is_string());
+        assert!(env_vars.get("FALLOW_BIN").is_none());
         assert!(env_vars["FALLOW_CACHE_MAX_SIZE"].is_string());
         assert!(env_vars["FALLOW_PACKAGE_BASELINES"].is_string());
         assert!(env_vars["FALLOW_TELEMETRY"].is_string());
@@ -775,9 +775,7 @@ mod tests {
             for required in [
                 config_field,
                 "health, bare fallow, audit, and viz CLI commands",
-                "MCP audit and check_health tools",
-                "typed route",
-                "CLI fallback",
+                "MCP audit and analyze with kind health",
                 &format!("explicit {parameter} parameter overrides it"),
             ] {
                 assert!(

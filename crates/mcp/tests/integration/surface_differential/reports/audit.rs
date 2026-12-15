@@ -1,0 +1,148 @@
+use serde_json::{Value, json};
+
+use super::{cli, compare, fixture};
+
+fn audit(args: &[&str], mut params: Value) -> Value {
+    let run = fixture();
+    params["base"] = json!(run.base);
+    compare(
+        &run,
+        &[&["audit", "--explain", "--base", &run.base][..], args].concat(),
+        "audit",
+        params,
+    )
+}
+
+fn inherited_finding(gate: &str) -> Value {
+    let run = fixture();
+    // A blank line changes the file but keeps the unused file finding from HEAD.
+    std::fs::write(run.root.join("src/tiny.ts"), "export const tiny = 1;\n\n").unwrap();
+    let report = compare(
+        &run,
+        &["audit", "--explain", "--base", "HEAD", "--gate", gate],
+        "audit",
+        json!({"base":"HEAD", "gate":gate}),
+    );
+    assert_eq!(report["attribution"]["gate"], gate);
+    assert_eq!(report["dead_code"]["findings"].as_array().unwrap().len(), 1);
+    assert_eq!(report["gate_outcomes"]["audit-verdict"]["enforced"], true);
+    report
+}
+
+#[test]
+fn brief() {
+    let report = audit(&["--brief"], json!({"view":"brief"}));
+    assert_eq!(report["kind"], "audit-brief");
+    assert_eq!(report["exit_code"], 0);
+}
+
+#[test]
+fn gate_new_only() {
+    let report = inherited_finding("new-only");
+    assert_eq!(report["attribution"]["dead_code_inherited"], 1);
+    assert_eq!(report["gate_outcomes"]["audit-verdict"]["status"], "pass");
+    assert_eq!(report["exit_code"], 0);
+}
+
+#[test]
+fn gate_all() {
+    let report = inherited_finding("all");
+    assert_eq!(report["gate_outcomes"]["audit-verdict"]["status"], "fail");
+    assert_eq!(report["exit_code"], 1);
+}
+
+#[test]
+fn worsened() {
+    let report = audit(&["--worsened", "error"], json!({"worsened":"error"}));
+    assert_eq!(report["attribution"]["worsened"], "error");
+}
+
+#[test]
+fn only_analyses() {
+    audit(
+        &["--only-analyses", "health"],
+        json!({"only_analyses":["health"]}),
+    );
+}
+
+#[test]
+fn skip_analyses() {
+    audit(
+        &["--skip-analyses", "health"],
+        json!({"skip_analyses":["health"]}),
+    );
+}
+
+#[test]
+fn type_aware() {
+    audit(&["--type-aware"], json!({"type_aware":true}));
+}
+
+#[test]
+fn explain_skipped() {
+    audit(&["--explain-skipped"], json!({"explain_skipped":true}));
+}
+
+fn baseline(command: &str, flag: &str, key: &str) {
+    let run = fixture();
+    let path = run.root.join("baseline.json");
+    let file = path.to_str().unwrap();
+    cli(&run.root, &[command, "--save-baseline", file]);
+    compare(
+        &run,
+        &["audit", "--explain", "--base", &run.base, flag, file],
+        "audit",
+        json!({"base":run.base, (key):file}),
+    );
+}
+
+#[test]
+fn dead_code_baseline() {
+    baseline("dead-code", "--dead-code-baseline", "dead_code_baseline");
+}
+
+#[test]
+fn health_baseline() {
+    baseline("health", "--health-baseline", "health_baseline");
+}
+
+#[test]
+fn duplication_baseline() {
+    baseline(
+        "duplication",
+        "--duplication-baseline",
+        "duplication_baseline",
+    );
+}
+
+#[test]
+fn brief_without_changes() {
+    let run = fixture();
+    let report = compare(
+        &run,
+        &["audit", "--explain", "--brief", "--base", "HEAD"],
+        "audit",
+        json!({"base":"HEAD","view":"brief"}),
+    );
+    assert_eq!(report["changed_files_count"], 0);
+}
+
+#[test]
+fn brief_gate_all() {
+    let report = audit(
+        &["--brief", "--gate", "all"],
+        json!({"view":"brief","gate":"all"}),
+    );
+    assert_eq!(report["attribution"]["gate"], "all");
+}
+
+#[test]
+fn brief_keeps_all_configured_sections() {
+    let report = audit(
+        &["--brief", "--only-analyses", "health"],
+        json!({"view":"brief","only_analyses":["health"]}),
+    );
+    for section in ["dead_code", "health", "duplication"] {
+        assert!(report[section].is_object(), "{section}");
+    }
+}

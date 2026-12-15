@@ -203,9 +203,9 @@ fn exchange(
         client.receive(timeout)?,
         Frame::Control(ControlFrame::Response {
             request_id: 7,
-            payload: serde_json::Value::Null,
+            payload,
             ..
-        })
+        }) if payload["version"] == env!("CARGO_PKG_VERSION")
     ));
     let reply = stream::receive(|| client.receive(timeout))?.ok_or("cancelled")?;
     let exit = client.cancel()?;

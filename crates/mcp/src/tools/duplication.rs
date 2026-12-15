@@ -11,32 +11,23 @@ use fallow_engine::programmatic::{
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
 
+#[cfg(test)]
 use super::{
-    VALID_DUPLICATION_MODES,
+    VALID_DUPLICATION_MODES, push_baseline, push_global, push_no_baseline, push_remote_extends,
+    push_str_flag, validation_error_body,
+};
+use super::{
     api_runtime::{
         call_cancellation, non_empty_string, run_api_blocking, shared_params, typed_tool_result,
         workspace_patterns_from_param,
     },
-    duplication_mode_from_param,
-    fallback_policy::{duplication_needs_cli, filled},
-    min_occurrences_from_param, push_baseline, push_global, push_no_baseline, push_remote_extends,
-    push_str_flag,
+    duplication_mode_from_param, min_occurrences_from_param,
     run_inputs::{ToolProduction, TypedTool, typed_call},
-    run_tool, validation_error_body,
 };
 
-/// Run duplication in process when the engine supports all options.
 pub async fn run_find_duplication(
-    binary: &str,
     params: FindDuplicationParams,
 ) -> Result<CallToolResult, McpError> {
-    if requires_cli_fallback(&params) {
-        return match build_find_duplication_args(&params) {
-            Ok(args) => run_tool(binary, "analyze", &args).await,
-            Err(msg) => Ok(CallToolResult::error(vec![ContentBlock::text(msg)])),
-        };
-    }
-
     let cancellation = call_cancellation();
     let options = match duplication_options_from_params(
         &params,
@@ -51,16 +42,11 @@ pub async fn run_find_duplication(
         run_duplication(&options).and_then(serialize_duplication_programmatic_json)
     })
     .await?;
-    if let Some(result) = typed_tool_result("analyze", result) {
-        return Ok(result);
-    }
-    match build_find_duplication_args(&params) {
-        Ok(args) => run_tool(binary, "analyze", &args).await,
-        Err(msg) => Ok(CallToolResult::error(vec![ContentBlock::text(msg)])),
-    }
+    Ok(typed_tool_result("analyze", result))
 }
 
 /// Build the CLI arguments for a duplication report.
+#[cfg(test)]
 pub fn build_find_duplication_args(params: &FindDuplicationParams) -> Result<Vec<String>, String> {
     let mut args = vec![
         "duplication".to_string(),
@@ -96,16 +82,17 @@ pub fn build_find_duplication_args(params: &FindDuplicationParams) -> Result<Vec
     Ok(args)
 }
 
-fn requires_cli_fallback(params: &FindDuplicationParams) -> bool {
-    filled(params.baseline.as_deref())
-        || duplication_needs_cli(params.group_by.as_deref(), params.explain_skipped)
-}
-
 pub(super) fn duplication_options_from_params(
     params: &FindDuplicationParams,
     cancellation: Option<Arc<AtomicBool>>,
     env: EnvSnapshot,
 ) -> Result<DuplicationOptions, String> {
+    let mut gates = fallow_engine::programmatic::GateOptions::report(
+        params.group_by.as_deref(),
+        params.explain_skipped.unwrap_or(false),
+    )
+    .map_err(super::validation_error_body)?;
+    gates.baselines.duplication = super::api_runtime::non_empty_path(params.baseline.as_deref());
     let call = typed_call(
         TypedTool::FindDuplication,
         shared_params!(params),
@@ -115,6 +102,7 @@ pub(super) fn duplication_options_from_params(
     );
     Ok(DuplicationOptions {
         analysis: AnalysisOptions {
+            gates,
             changed_since: non_empty_string(params.changed_since.as_deref()),
             no_package_baselines: params.no_package_baselines.unwrap_or(false),
             workspace: workspace_patterns_from_param(params.workspace.as_deref()),
@@ -138,6 +126,7 @@ pub(super) fn duplication_options_from_params(
 }
 
 /// Validate the detection options before the CLI runs.
+#[cfg(test)]
 fn push_duplication_detection_flags(
     args: &mut Vec<String>,
     params: &FindDuplicationParams,
@@ -174,6 +163,7 @@ fn push_duplication_detection_flags(
 }
 
 /// The CLI includes fragments by default. MCP requires an explicit request.
+#[cfg(test)]
 fn push_duplication_toggle_flags(args: &mut Vec<String>, params: &FindDuplicationParams) {
     if params.near == Some(true) {
         args.push("--near".to_string());
@@ -219,7 +209,6 @@ mod tests {
             ..FindDuplicationParams::default()
         };
 
-        assert!(!requires_cli_fallback(&params));
         let args = build_find_duplication_args(&params).expect("args build");
         assert!(
             args.windows(2).any(|pair| pair == ["--threshold", "0.1"]),
@@ -249,7 +238,6 @@ mod tests {
             ..FindDuplicationParams::default()
         };
 
-        assert!(!requires_cli_fallback(&params));
         let options = duplication_options_from_params(&params, None, EnvSnapshot::capture())
             .expect("options");
         assert!(options.analysis.root.is_none());
@@ -296,26 +284,6 @@ mod tests {
     }
 
     #[test]
-    fn cli_fallback_keeps_cli_only_surfaces() {
-        for params in [
-            FindDuplicationParams {
-                baseline: Some("baseline.json".to_string()),
-                ..FindDuplicationParams::default()
-            },
-            FindDuplicationParams {
-                group_by: Some("owner".to_string()),
-                ..FindDuplicationParams::default()
-            },
-            FindDuplicationParams {
-                explain_skipped: Some(true),
-                ..FindDuplicationParams::default()
-            },
-        ] {
-            assert!(requires_cli_fallback(&params));
-        }
-    }
-
-    #[test]
     fn fragments_are_opt_in_over_mcp() {
         let default_options = duplication_options_from_params(
             &FindDuplicationParams::default(),
@@ -338,7 +306,7 @@ mod tests {
     }
 
     #[test]
-    fn cli_fallback_suppresses_fragments_unless_requested() {
+    fn cli_arguments_omit_fragments_unless_requested() {
         let default_args = build_find_duplication_args(&FindDuplicationParams::default())
             .expect("duplication args");
         assert!(default_args.contains(&"--no-fragments".to_string()));
@@ -376,16 +344,13 @@ mod tests {
         )
         .expect("write b");
 
-        let result = run_find_duplication(
-            "unused-binary-on-api-path",
-            FindDuplicationParams {
-                root: Some(project.path().display().to_string()),
-                min_tokens: Some(5),
-                min_lines: Some(1),
-                no_cache: Some(true),
-                ..FindDuplicationParams::default()
-            },
-        )
+        let result = run_find_duplication(FindDuplicationParams {
+            root: Some(project.path().display().to_string()),
+            min_tokens: Some(5),
+            min_lines: Some(1),
+            no_cache: Some(true),
+            ..FindDuplicationParams::default()
+        })
         .await
         .expect("api result");
 
@@ -403,17 +368,14 @@ mod tests {
     /// file. The typed route applies it too, so the tool needs no CLI.
     #[tokio::test]
     async fn config_duplication_baseline_stays_on_the_typed_route() {
-        use super::super::api_runtime::{
-            MISSING_FALLBACK_BINARY, baselines_config_project, typed_result_json,
-        };
+        use super::super::api_runtime::{baselines_config_project, typed_result_json};
         let project = baselines_config_project(r#"{"duplication":"x.json"}"#);
         let params = FindDuplicationParams {
             root: Some(project.path().display().to_string()),
             no_cache: Some(true),
             ..FindDuplicationParams::default()
         };
-        assert!(!requires_cli_fallback(&params));
-        let json = typed_result_json(run_find_duplication(MISSING_FALLBACK_BINARY, params).await);
+        let json = typed_result_json(run_find_duplication(params).await);
         assert_eq!(json["baseline_staleness"]["source"], "config", "{json}");
     }
 }

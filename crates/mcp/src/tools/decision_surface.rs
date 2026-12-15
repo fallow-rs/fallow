@@ -20,7 +20,6 @@ use super::run_inputs::{ToolProduction, TypedTool, typed_call};
 
 /// Run the `decision_surface` tool through the typed programmatic API.
 pub async fn run_decision_surface(
-    _binary: &str,
     params: DecisionSurfaceParams,
 ) -> Result<CallToolResult, McpError> {
     let cancellation = call_cancellation();
@@ -104,15 +103,12 @@ mod tests {
     async fn run_decision_surface_api_path_returns_json_without_cli_binary() {
         let project = audit_fixture();
 
-        let result = run_decision_surface(
-            "unused-binary-on-api-path",
-            DecisionSurfaceParams {
-                root: Some(project.path().display().to_string()),
-                base: Some("HEAD".to_string()),
-                no_cache: Some(true),
-                ..DecisionSurfaceParams::default()
-            },
-        )
+        let result = run_decision_surface(DecisionSurfaceParams {
+            root: Some(project.path().display().to_string()),
+            base: Some("HEAD".to_string()),
+            no_cache: Some(true),
+            ..DecisionSurfaceParams::default()
+        })
         .await
         .expect("api result");
 
@@ -136,14 +132,11 @@ mod tests {
             .path()
             .join(super::super::base_root_fixture::NEW_PACKAGE);
 
-        let result = run_decision_surface(
-            "unused-binary-on-api-path",
-            DecisionSurfaceParams {
-                root: Some(root.display().to_string()),
-                no_cache: Some(true),
-                ..DecisionSurfaceParams::default()
-            },
-        )
+        let result = run_decision_surface(DecisionSurfaceParams {
+            root: Some(root.display().to_string()),
+            no_cache: Some(true),
+            ..DecisionSurfaceParams::default()
+        })
         .await
         .expect("api result");
 

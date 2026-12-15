@@ -21,6 +21,7 @@ pub use benchmark::{
     InspectBenchmarkCorpus, benchmark_inspect_file_evidence_bundle_json,
     create_inspect_benchmark_corpus,
 };
+pub use evidence::{FocusedTrace, run_focused_trace};
 
 /// Host services for evidence that needs a companion or a network client.
 pub trait InspectHost: Sync {
@@ -35,6 +36,18 @@ pub trait InspectHost: Sync {
                 .with_code(crate::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED)
                 .with_context("inspect.trace_export"),
         )
+    }
+
+    /// Ask the companion for the exact impact of one symbol.
+    fn impact(
+        &self,
+        _config: &fallow_config::ResolvedConfig,
+        _symbol: fallow_types::semantic::SemanticSymbol,
+    ) -> ProgrammaticResult<fallow_types::semantic::SemanticSymbolImpact> {
+        Err(ProgrammaticError::new(
+            "Symbol impact requires a semantic companion.",
+            2,
+        ))
     }
 
     /// Collect the optional cloud section for a file.
@@ -756,6 +769,17 @@ fn require_non_empty(field: &str, value: &str) -> Result<(), String> {
         return Err(format!("{field} must not be empty"));
     }
     Ok(())
+}
+
+/// Serialize a completed inspection with the required-completeness verdict.
+pub fn report(opts: &InspectOptions<'_>, host: &dyn InspectHost) -> ProgrammaticResult<Value> {
+    let run = run_inspect(opts, host)?;
+    let mut value = fallow_output::serialize_inspect_json_output(run.output, opts.analysis_run_id)
+        .map_err(|error| ProgrammaticError::new(error.to_string(), 2))?;
+    if run.completeness_failed {
+        value["exit_code"] = fallow_output::exit_code::EXIT_GATE_FAILED.into();
+    }
+    Ok(value)
 }
 
 #[cfg(test)]

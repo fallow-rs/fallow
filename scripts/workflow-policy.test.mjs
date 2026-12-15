@@ -346,10 +346,15 @@ test("the oracle seeds workflow runs the surface differential seeds with the Nod
   assert.ok(job.includes(`grep -q '${failureText}'`), "the job finds the panic text of the oracle");
   assert.match(job, /panicked at[\s\S]*GITHUB_STEP_SUMMARY/, "a failure prints the failing seed");
   assert.match(job, /exit "\$status"/);
-  assert.doesNotMatch(
-    readWorkflow(".github/workflows/ci.yml"),
-    /FALLOW_SURFACE_SEEDS|FALLOW_SURFACE_NODE_ADDON|seed_sweep_agrees_on_every_surface/,
-    "pull request CI keeps the fixed seeds and adds no Node bindings run",
+  assert.match(job, /npm ci --prefix tools\/type-aware-sidecar/);
+  const ci = readWorkflow(".github/workflows/ci.yml");
+  assert.doesNotMatch(ci, /FALLOW_SURFACE_SEEDS|seed_sweep_agrees_on_every_surface/);
+  assert.doesNotMatch(indentedBlock(ci, "check", 2), /FALLOW_SURFACE_NODE_ADDON/);
+  const napi = indentedBlock(ci, "napi", 2);
+  assert.match(napi, /npm ci --prefix tools\/type-aware-sidecar/);
+  assert.match(
+    napi,
+    /export FALLOW_SURFACE_NODE_ADDON=.*\n\s+cargo test .*surface_differential::reports::/,
   );
 });
 
@@ -4300,6 +4305,7 @@ test("the Check, Lint and contracts, and Windows jobs run each step exactly once
   const workflow = readWorkflow(".github/workflows/ci.yml");
   const jobs = {
     check: [
+      "Build extensions for the MCP tests",
       "Run tests",
       "Upload test report",
       "Run coverage producer conformance",

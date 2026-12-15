@@ -360,20 +360,17 @@ async fn e2e_trace_export_returns_json() {
 #[tokio::test]
 async fn api_backed_trace_export_tool_returns_json() {
     let root = fixture_path("basic-project");
-    let result = run_trace_export_tool(
-        "unused-binary-on-api-path",
-        crate::params::TraceExportParams {
-            file: "src/utils.ts".to_string(),
-            export_name: "usedFunction".to_string(),
-            root: Some(root.to_string_lossy().to_string()),
-            config: None,
-            allow_remote_extends: None,
-            production: None,
-            workspace: None,
-            no_cache: None,
-            threads: None,
-        },
-    )
+    let result = run_trace_export_tool(crate::params::TraceExportParams {
+        file: "src/utils.ts".to_string(),
+        export_name: "usedFunction".to_string(),
+        root: Some(root.to_string_lossy().to_string()),
+        config: None,
+        allow_remote_extends: None,
+        production: None,
+        workspace: None,
+        no_cache: None,
+        threads: None,
+    })
     .await
     .unwrap();
 
@@ -511,32 +508,28 @@ async fn e2e_impact_closure_returns_json() {
 
 #[tokio::test]
 async fn e2e_inspect_target_file_returns_evidence_bundle() {
-    let bin = fallow_binary();
     let root = fixture_path("basic-project");
-    let result = inspect_target(
-        &bin,
-        &crate::params::InspectTargetParams {
-            target: crate::params::InspectTarget::File {
-                file: "src/utils.ts".to_string(),
-            },
-            root: Some(root.to_string_lossy().to_string()),
-            config: None,
-            allow_remote_extends: None,
-            production: None,
-            workspace: None,
-            no_cache: None,
-            threads: None,
-            type_aware: None,
-            type_aware_projects: None,
-            type_aware_require: None,
-            symbol_chain: None,
-            include_churn: None,
-            cloud: None,
-            repo: None,
-            format: None,
-            max_output_bytes: None,
+    let result = inspect_target(&crate::params::InspectTargetParams {
+        target: crate::params::InspectTarget::File {
+            file: "src/utils.ts".to_string(),
         },
-    )
+        root: Some(root.to_string_lossy().to_string()),
+        config: None,
+        allow_remote_extends: None,
+        production: None,
+        workspace: None,
+        no_cache: None,
+        threads: None,
+        type_aware: None,
+        type_aware_projects: None,
+        type_aware_require: None,
+        symbol_chain: None,
+        include_churn: None,
+        cloud: None,
+        repo: None,
+        format: None,
+        max_output_bytes: None,
+    })
     .await
     .unwrap();
 
@@ -559,33 +552,29 @@ async fn e2e_inspect_target_file_returns_evidence_bundle() {
 
 #[tokio::test]
 async fn e2e_inspect_target_symbol_returns_symbol_and_file_evidence() {
-    let bin = fallow_binary();
     let root = fixture_path("basic-project");
-    let result = inspect_target(
-        &bin,
-        &crate::params::InspectTargetParams {
-            target: crate::params::InspectTarget::Symbol {
-                file: "src/utils.ts".to_string(),
-                export_name: "usedFunction".to_string(),
-            },
-            root: Some(root.to_string_lossy().to_string()),
-            config: None,
-            allow_remote_extends: None,
-            production: None,
-            workspace: None,
-            no_cache: None,
-            threads: None,
-            type_aware: None,
-            type_aware_projects: None,
-            type_aware_require: None,
-            symbol_chain: None,
-            include_churn: None,
-            cloud: None,
-            repo: None,
-            format: None,
-            max_output_bytes: None,
+    let result = inspect_target(&crate::params::InspectTargetParams {
+        target: crate::params::InspectTarget::Symbol {
+            file: "src/utils.ts".to_string(),
+            export_name: "usedFunction".to_string(),
         },
-    )
+        root: Some(root.to_string_lossy().to_string()),
+        config: None,
+        allow_remote_extends: None,
+        production: None,
+        workspace: None,
+        no_cache: None,
+        threads: None,
+        type_aware: None,
+        type_aware_projects: None,
+        type_aware_require: None,
+        symbol_chain: None,
+        include_churn: None,
+        cloud: None,
+        repo: None,
+        format: None,
+        max_output_bytes: None,
+    })
     .await
     .unwrap();
 
@@ -878,12 +867,11 @@ fn fix_params(root: &std::path::Path) -> crate::params::FixParams {
 /// agent could have been handed a removal the `fallow fix` command declines.
 #[tokio::test]
 async fn e2e_fix_preview_withholds_a_removal_the_run_cannot_evidence() {
-    let bin = fallow_binary();
     let dir = tempfile::tempdir().expect("temporary project");
     let root = dir.path().join("project");
     write_caveated_export_project(&root);
 
-    let result = run_fix_preview(&bin, fix_params(&root))
+    let result = run_fix_preview(fix_params(&root))
         .await
         .expect("fix preview runs");
     assert_eq!(result.is_error, Some(false));
@@ -910,14 +898,13 @@ async fn e2e_fix_preview_withholds_a_removal_the_run_cannot_evidence() {
 /// must report the same skip AND leave the file on disk untouched.
 #[tokio::test]
 async fn e2e_fix_apply_inherits_the_withholding_and_writes_nothing() {
-    let bin = fallow_binary();
     let dir = tempfile::tempdir().expect("temporary project");
     let root = dir.path().join("project");
     write_caveated_export_project(&root);
     let library = root.join("src/lib.ts");
     let before = std::fs::read_to_string(&library).expect("read library");
 
-    let result = run_fix_apply(&bin, fix_params(&root))
+    let result = run_fix_apply(fix_params(&root))
         .await
         .expect("fix apply runs");
     assert_eq!(result.is_error, Some(false));
@@ -987,7 +974,7 @@ async fn e2e_analyze_reports_when_the_loaded_baseline_matched_nothing() {
         baseline: Some(baseline.to_string_lossy().to_string()),
         ..Default::default()
     };
-    let result = run_analyze(&bin, compare).await.expect("analyze runs");
+    let result = run_analyze(compare).await.expect("analyze runs");
 
     assert_eq!(
         result.is_error,
@@ -1007,7 +994,6 @@ async fn e2e_analyze_reports_when_the_loaded_baseline_matched_nothing() {
 /// Check the threshold verdict on the typed and grouped routes.
 #[tokio::test]
 async fn e2e_find_duplication_reports_a_failing_threshold_on_both_routes() {
-    let bin = fallow_binary();
     let root = fixture_path("duplicate-code");
 
     let direct = crate::params::FindDuplicationParams {
@@ -1023,7 +1009,7 @@ async fn e2e_find_duplication_reports_a_failing_threshold_on_both_routes() {
     };
 
     for (label, params) in [("direct", direct), ("grouped", grouped)] {
-        let result = run_find_duplication(&bin, params)
+        let result = run_find_duplication(params)
             .await
             .expect("find_duplication runs");
         assert_eq!(result.is_error, Some(false), "{label}");
@@ -1071,7 +1057,7 @@ fn write_symlink_duplication_project(root: &std::path::Path) {
 async fn find_duplication_group_files(
     params: crate::params::FindDuplicationParams,
 ) -> Vec<Vec<String>> {
-    let result = run_find_duplication(&fallow_binary(), params)
+    let result = run_find_duplication(params)
         .await
         .expect("find_duplication runs");
     assert_eq!(result.is_error, Some(false));
@@ -1149,28 +1135,24 @@ async fn typed_analyze_count(fixture: &str, filters: &[&str], rule: &str) -> usi
         .surface()
         .unwrap();
     let result = match surface {
-        RuleSurface::DeadCode => run_analyze(
-            &fallow_binary(),
-            crate::params::AnalyzeParams {
+        RuleSurface::DeadCode => run_analyze(crate::params::AnalyzeParams {
+            root,
+            only_rules,
+            no_cache: Some(true),
+            ..Default::default()
+        })
+        .await
+        .unwrap(),
+        RuleSurface::Architecture => {
+            crate::tools::run_architecture(crate::params::ArchitectureParams {
                 root,
                 only_rules,
                 no_cache: Some(true),
                 ..Default::default()
-            },
-        )
-        .await
-        .unwrap(),
-        RuleSurface::Architecture => crate::tools::run_architecture(
-            &fallow_binary(),
-            crate::params::ArchitectureParams {
-                root,
-                only_rules,
-                no_cache: Some(true),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap(),
+            })
+            .await
+            .unwrap()
+        }
     };
     assert_eq!(result.is_error, Some(false));
     let text = extract_text(&result);
@@ -1252,7 +1234,7 @@ fn write_mutation_project(root: &std::path::Path) {
 async fn mutation_inspect_result(params: serde_json::Value) -> (bool, serde_json::Value) {
     let params: crate::params::MutationInspectParams =
         serde_json::from_value(params).expect("inspect params");
-    let result = crate::tools::run_mutation_inspect(&fallow_binary(), params)
+    let result = crate::tools::run_mutation_inspect(params)
         .await
         .expect("inspect runs");
     let text = extract_text(&result);
@@ -1281,7 +1263,7 @@ async fn plan_text_for_math(root: &std::path::Path) -> String {
         "no_cache": true,
     }))
     .expect("plan params");
-    let plan = crate::tools::run_mutation_plan(&fallow_binary(), params)
+    let plan = crate::tools::run_mutation_plan(params)
         .await
         .expect("plan runs");
     let plan_text = extract_text(&plan).to_owned();

@@ -1095,6 +1095,43 @@ fn build_dead_code_run_with_artifacts(
     }
 }
 
+fn baseline_recheck<'a>(
+    loaded: Option<&'a LoadedDeadCodeBaseline>,
+    command: &'a str,
+    ambient_diff: bool,
+) -> Option<fallow_output::BaselineRecheckInput<'a>> {
+    let loaded = loaded?;
+    let scope_reasons = loaded.staleness.scope_reasons;
+    if scope_reasons.contains(fallow_output::ScopeReason::Diff) && ambient_diff {
+        return None;
+    }
+    Some(fallow_output::BaselineRecheckInput {
+        command,
+        path: &loaded.path,
+        baseline_entries: loaded.staleness.baseline_entries,
+        scope_reasons,
+        saved_mode: loaded.saved_mode,
+    })
+}
+
+fn report_meta(
+    explain: bool,
+    envelope: CheckEnvelope,
+    type_aware_meta: Option<fallow_types::envelope::TypeAwareMeta>,
+) -> Option<fallow_types::envelope::Meta> {
+    let mut meta = explain.then(|| match envelope {
+        CheckEnvelope::DeadCode => check_meta(),
+        CheckEnvelope::Architecture => architecture_meta(),
+    });
+    if let Some(type_aware) = type_aware_meta {
+        if let Some(meta) = meta.as_mut() {
+            fallow_output::add_type_aware_explanations(meta);
+        }
+        meta.get_or_insert_with(Default::default).type_aware = Some(type_aware);
+    }
+    meta
+}
+
 fn build_dead_code_programmatic_output(
     options: &DeadCodeOptions,
     resolved: &ProgrammaticAnalysisContext,
@@ -1128,20 +1165,16 @@ fn build_dead_code_programmatic_output(
         root,
         impact_digest: None,
         workspace_ref: default_workspace_ref_for_workspaces(root, session.workspaces()).as_deref(),
-        // The `recheck-baseline` step names a CLI command with the baseline
-        // flag, which a programmatic caller does not run.
-        baseline_recheck: None,
+        baseline_recheck: baseline_recheck(
+            baseline.as_ref(),
+            envelope.command(),
+            options.analysis.ambient_diff_file.is_some(),
+        ),
         command: envelope.command(),
     });
     let config_fixable =
         fallow_config::is_config_fixable(&resolved.root, resolved.config_path.as_ref());
-    let mut meta = options.analysis.explain.then(|| match envelope {
-        CheckEnvelope::DeadCode => check_meta(),
-        CheckEnvelope::Architecture => architecture_meta(),
-    });
-    if let Some(type_aware) = type_aware_meta {
-        meta.get_or_insert_with(Default::default).type_aware = Some(type_aware);
-    }
+    let meta = report_meta(options.analysis.explain, envelope, type_aware_meta);
     // A `files` run drops dependency findings, like a filter without the
     // dependency rules. The CLI applies the same rule.
     let reports_dependencies =

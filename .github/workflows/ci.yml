@@ -201,6 +201,7 @@ jobs:
               - 'crates/engine/src/churn.rs'
               - 'crates/engine/src/churn_cache_path.rs'
               - 'crates/engine/src/git_env.rs'
+              - 'crates/engine/src/programmatic/extensions.rs'
               - 'crates/engine/src/repo_refs.rs'
               - 'crates/engine/src/repo_refs_binary.rs'
               - 'crates/mcp/src/root_scope.rs'
@@ -272,6 +273,7 @@ jobs:
               - 'crates/mcp/tests/integration/cloud_runtime_context.rs'
               - 'crates/mcp/src/server/tests/run.rs'
               - 'crates/mcp/tests/integration/main.rs'
+              - 'crates/mcp/tests/integration/signed_extensions.rs'
               - 'crates/mcp/tests/integration/typed_route_env_coverage.rs'
               - 'crates/config/**'
               - 'crates/types/**'
@@ -654,6 +656,11 @@ jobs:
         with:
           tool: cargo-nextest
 
+      # The MCP tests sign a private installation of both executables.
+      # Building the unit test harness for a binary does not build the executable.
+      - name: Build extensions for the MCP tests
+        run: cargo build --locked --workspace --bin fallow-connect --bin fallow-coverage
+
       - name: Run tests
         # Benchmark targets exceed this job's timeout and are covered by the
         # dedicated benchmark workflows. Nextest runs each test in its own
@@ -813,6 +820,14 @@ jobs:
 
       - name: Run NAPI smoke test
         run: cd crates/napi && npm test
+
+      - name: Compare CLI, MCP and Node reports
+        if: github.event_name == 'pull_request'
+        run: |
+          npm ci --prefix tools/type-aware-sidecar --no-audit --no-fund --ignore-scripts
+          cargo build --locked -p fallow-cli --bin fallow
+          export FALLOW_SURFACE_NODE_ADDON="$PWD/crates/napi"
+          cargo test --locked -p fallow-mcp --test integration surface_differential::reports:: -- --test-threads=4
 
       - name: Check for uncommitted changes
         run: git diff --exit-code

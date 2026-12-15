@@ -19,7 +19,7 @@ mod actions;
 mod analysis_data;
 mod assembly;
 mod baseline_io;
-mod branching;
+pub(crate) mod branching;
 mod split_facts;
 pub use branching::BranchingByFile;
 use branching::branching_by_file;

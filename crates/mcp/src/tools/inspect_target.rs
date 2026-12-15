@@ -1,29 +1,75 @@
 use rmcp::ErrorData as McpError;
-use rmcp::model::{CallToolResult, ContentBlock};
+use rmcp::model::CallToolResult;
 
 use crate::params::{InspectFormatParam, InspectTarget, InspectTargetParams};
 
-use super::{
-    push_global, push_remote_extends, push_scope, require_non_empty, run_tool_with_limit,
-    validation_error_body,
-};
+use super::require_non_empty;
+#[cfg(test)]
+use super::{push_global, push_remote_extends, push_scope};
 
-const TOOL: &str = "inspect_target";
-
-/// Run the composed `inspect_target` MCP tool through the shared CLI inspect flow.
-pub async fn inspect_target(
-    binary: &str,
-    params: &InspectTargetParams,
-) -> Result<CallToolResult, McpError> {
-    match build_inspect_args(params) {
-        Ok(args) => run_tool_with_limit(binary, TOOL, &args, params.max_output_bytes).await,
-        Err(message) => Ok(CallToolResult::error(vec![ContentBlock::text(
-            validation_error_body(message),
-        )])),
-    }
+pub async fn inspect_target(params: &InspectTargetParams) -> Result<CallToolResult, McpError> {
+    let limit = params.max_output_bytes;
+    super::embedded::call(
+        "inspect_target",
+        params.clone(),
+        limit,
+        inspect_target_report,
+    )
+    .await
 }
 
-pub(super) fn build_inspect_args(params: &InspectTargetParams) -> Result<Vec<String>, String> {
+pub(super) fn inspect_target_report(
+    params: &InspectTargetParams,
+    token: super::embedded::Token,
+) -> super::embedded::Report {
+    use super::embedded::*;
+    use fallow_engine::programmatic as api;
+    validate_target(params).map_err(invalid)?;
+    let mut analysis = analysis(
+        super::api_runtime::shared_params!(params),
+        params.production,
+        params.workspace.as_deref(),
+        token,
+    );
+    analysis.type_aware = super::api_runtime::typed_type_aware(
+        params.type_aware,
+        params.type_aware_projects.as_deref(),
+        params.type_aware_require,
+    );
+    let target = match &params.target {
+        InspectTarget::File { file } => api::InspectTarget::File { file: file.clone() },
+        InspectTarget::Symbol { file, export_name } => api::InspectTarget::Symbol {
+            file: file.clone(),
+            export_name: export_name.clone(),
+        },
+    };
+    let cache = api::context::resolve_analysis_root(analysis.root.as_deref())?.join(".fallow");
+    let opts = api::InspectOptions {
+        analysis,
+        target,
+        symbol_chain: params.symbol_chain.unwrap_or(false),
+        cloud: params.cloud.unwrap_or(false),
+        churn_cache_dir: params
+            .include_churn
+            .unwrap_or(false)
+            .then_some(cache.as_path()),
+        analysis_run_id: None,
+        max_file_size: None,
+    };
+    let host = fallow_type_aware::InspectCompanion(&opts.analysis, params.repo.as_deref());
+    if params.format == Some(InspectFormatParam::Compact) {
+        let run = api::inspect::run_inspect(&opts, &host)?;
+        let text = fallow_output::inspect_compact::render(&run.output);
+        if run.completeness_failed {
+            return Err(fallow_output::ProgrammaticError::new(text, 1));
+        }
+        return Ok(serde_json::Value::String(text));
+    }
+    api::inspect::report(&opts, &host)
+}
+
+#[cfg(test)]
+fn build_inspect_args(params: &InspectTargetParams) -> Result<Vec<String>, String> {
     let format = params.format.unwrap_or(InspectFormatParam::Json);
     let mut args = vec![
         "inspect".to_string(),
@@ -79,10 +125,14 @@ pub(super) fn build_inspect_args(params: &InspectTargetParams) -> Result<Vec<Str
     Ok(args)
 }
 
-/// Forward the OPT-IN cloud section. The CLI refuses `--cloud` with
-/// `--symbol` and `--repo` without `--cloud`, so the tool refuses the same
-/// calls before it starts a process.
-fn push_cloud(args: &mut Vec<String>, params: &InspectTargetParams) -> Result<(), String> {
+fn validate_target(params: &InspectTargetParams) -> Result<(), String> {
+    match &params.target {
+        InspectTarget::File { file } => require_non_empty("target.file", file)?,
+        InspectTarget::Symbol { file, export_name } => {
+            require_non_empty("target.file", file)?;
+            require_non_empty("target.export_name", export_name)?;
+        }
+    }
     let cloud = params.cloud == Some(true);
     if let Some(repo) = params.repo.as_deref() {
         if !cloud {
@@ -98,6 +148,15 @@ fn push_cloud(args: &mut Vec<String>, params: &InspectTargetParams) -> Result<()
             "cloud: true needs a file target; production data is per file, not per symbol"
                 .to_string(),
         );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+fn push_cloud(args: &mut Vec<String>, params: &InspectTargetParams) -> Result<(), String> {
+    validate_target(params)?;
+    if params.cloud != Some(true) {
+        return Ok(());
     }
     args.push("--cloud".to_string());
     if let Some(repo) = params.repo.as_deref() {

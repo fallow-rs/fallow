@@ -21,17 +21,25 @@ export interface TypeAwareAnalysisOptions extends AnalysisOptions {
 
 export interface TypeAwareOptions {
   /**
-   * `true` runs type-aware analysis. `false` keeps the call syntactic, also
-   * when `typeAware.enabled` or `FALLOW_TYPE_AWARE` turns it on. When unset
-   * and one of these turns it on, the call rejects with
-   * `FALLOW_TYPE_AWARE_CONFIG_UNSUPPORTED`.
+   * Set false to disable type-aware analysis for this call. When omitted,
+   * Fallow reads the project configuration and FALLOW_TYPE_AWARE.
    */
   enabled?: boolean;
   projects?: string[];
   require?: 'best-effort' | 'complete';
 }
 
-export interface DeadCodeOptions extends TypeAwareAnalysisOptions {
+export interface ReportOptions {
+  baseline?: string;
+  groupBy?: "directory" | "owner" | "package" | "section";
+  reportOnly?: boolean;
+  explainSkipped?: boolean;
+}
+
+export interface DeadCodeOptions extends TypeAwareAnalysisOptions, ReportOptions {
+  failOnRegression?: boolean;
+  regressionBaseline?: string;
+  tolerance?: string;
   /** Ignore the per-package refs of `workspaces.changedSince` for this call. */
   noPackageBaselines?: boolean;
   /** Ignore the `baselines` config section for this call, as `--no-baseline` does. */
@@ -46,7 +54,7 @@ export interface DeadCodeOptions extends TypeAwareAnalysisOptions {
   findingIds?: string[];
 }
 
-export interface ArchitectureOptions extends AnalysisOptions {
+export interface ArchitectureOptions extends AnalysisOptions, ReportOptions {
   /** Ignore the per-package refs of `workspaces.changedSince` for this call. */
   noPackageBaselines?: boolean;
   /** Ignore the `baselines` config section for this call, as `--no-baseline` does. */
@@ -59,7 +67,7 @@ export interface ArchitectureOptions extends AnalysisOptions {
 
 export type DuplicationMode = 'exact' | 'structural' | 'loose' | 'strict' | 'mild' | 'weak' | 'semantic';
 
-export interface DuplicationOptions extends AnalysisOptions {
+export interface DuplicationOptions extends AnalysisOptions, ReportOptions {
   /** Ignore the per-package refs of `workspaces.changedSince` for this call. */
   noPackageBaselines?: boolean;
   /** Ignore the `baselines` config section for this call, as `--no-baseline` does. */
@@ -90,6 +98,7 @@ export interface SimilarCodeOptions extends Omit<AnalysisOptions, "production" |
 }
 
 export interface FeatureFlagsOptions extends AnalysisOptions {
+  reportOnly?: boolean;
   top?: number;
 }
 
@@ -97,9 +106,22 @@ export type ComplexitySort = 'cyclomatic' | 'cognitive' | 'lines' | 'severity';
 export type OwnershipEmailMode = 'raw' | 'handle' | 'anonymized' | 'hash';
 export type TargetEffort = 'low' | 'medium' | 'high';
 
-export interface ComplexityOptions extends TypeAwareAnalysisOptions {
+export interface ComplexityOptions extends TypeAwareAnalysisOptions, ReportOptions {
   /** Ignore the `baselines` config section for this call, as `--no-baseline` does. */
   noBaseline?: boolean;
+  minScore?: number;
+  minSeverity?: "moderate" | "high" | "critical";
+  churnFile?: string;
+  trendFrom?: string;
+  trend?: boolean;
+  shallowDirectories?: boolean;
+  typeCoupling?: boolean;
+  group?: string;
+  summary?: boolean;
+  runtimeCoverage?: string;
+  minInvocationsHot?: number;
+  minObservationVolume?: number;
+  lowTrafficThreshold?: number;
   maxCyclomatic?: number;
   maxCognitive?: number;
   maxCrap?: number;
@@ -126,6 +148,7 @@ export interface ComplexityOptions extends TypeAwareAnalysisOptions {
 
 export type AnalysisName = "dead-code" | "architecture" | "duplication" | "health";
 export interface CombinedOptions extends TypeAwareAnalysisOptions {
+  reportOnly?: boolean;
   onlyAnalyses?: AnalysisName[];
   skipAnalyses?: AnalysisName[];
   includeEntryExports?: boolean;
@@ -135,6 +158,15 @@ export interface CombinedOptions extends TypeAwareAnalysisOptions {
 }
 
 export interface AuditOptions extends TypeAwareAnalysisOptions {
+  view?: "report" | "brief";
+  groupBy?: ReportOptions["groupBy"];
+  explainSkipped?: boolean;
+  deadCodeBaseline?: string;
+  duplicationBaseline?: string;
+  healthBaseline?: string;
+  reportOnly?: boolean;
+  runtimeCoverage?: string;
+  minInvocationsHot?: number;
   base?: string;
   onlyAnalyses?: AnalysisName[];
   skipAnalyses?: AnalysisName[];
@@ -175,5 +207,55 @@ export function analyze(options: DuplicationOptions & { kind: "duplication" }): 
 export function analyze(options: ComplexityOptions & { kind: "health" }): Promise<Report<"health">>;
 export function analyze(options: FeatureFlagsOptions & { kind: "flags" }): Promise<Report<"feature-flags">>;
 export function analyze(options: AnalyzeOptions): Promise<Report<"combined"|"dead-code"|"architecture"|"duplication"|"health"|"feature-flags">>;
-export function audit(options?: AuditOptions): Promise<Report<"audit">>;
+export function audit(options: AuditOptions & { view: "brief" }): Promise<Report<"audit-brief">>;
+export function audit(options?: AuditOptions & { view?: "report" }): Promise<Report<"audit">>;
+export function audit(options: AuditOptions): Promise<Report<"audit" | "audit-brief">>;
+
+export interface GuardOptions extends AnalysisOptions {
+  files: string[];
+}
+
+export interface GuardReport {
+  kind: "guard";
+  protocol_version: 1;
+  schema_version: 1;
+  exit_code: number;
+  type_aware: { enabled: boolean; version: string | null };
+  files: Array<{
+    path: string;
+    exists: boolean;
+    zone: { name: string; patterns: string[] } | null;
+    boundary: {
+      configured: boolean;
+      unrestricted: boolean;
+      allowed_zones: string[];
+      allowed_type_only_zones: string[];
+      forbidden_calls: string[];
+      coverage_required: boolean;
+    };
+    policy_rules: Array<{
+      pack: string;
+      rule_id: string;
+      kind: string;
+      patterns: string[];
+      allowed_names?: string[];
+      allowed_files?: string[];
+      proof_kinds?: string[];
+      message: string | null;
+      severity: string;
+      suppress_token: string;
+    }>;
+    severities: { boundary_violation: string; policy_violation: string };
+    notes: string[];
+  }>;
+}
+
+export interface InspectOptions extends TypeAwareAnalysisOptions {
+  target: { type: "file"; file: string } | { type: "symbol"; file: string; exportName: string };
+  symbolChain?: boolean;
+  includeChurn?: boolean;
+}
+
+export function guard(options: GuardOptions): Promise<GuardReport>;
+export function inspect(options: InspectOptions): Promise<Report<"inspect_target">>;
 export function similarCode(options?: SimilarCodeOptions): Promise<SimilarCodeReport>;

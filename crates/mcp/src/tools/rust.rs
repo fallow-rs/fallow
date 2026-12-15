@@ -1,7 +1,7 @@
 //! The Rust route: a tool call on a Cargo workspace runs `cargo-fallow`.
 //!
 //! The route is a thin layer. It finds the workspace, builds the arguments,
-//! and runs the binary through [`super::run_tool`], so the timeout, the
+//! and runs the binary through [`super::run_child`], so the timeout, the
 //! cancellation, the output cap and the exit-code policy stay the same as for
 //! the JavaScript route. `cargo-fallow` writes the shared report contract
 //! (`schema_version`, `kind`, `language`, `gate_outcomes`, `actions` and the
@@ -30,7 +30,7 @@ use crate::params::{
 use fallow_mutation_runner::MutationRunScope;
 
 use super::mutation::plan_scope;
-use super::{run_tool, typed_validation_error_body, validation_error_body};
+use super::{typed_validation_error_body, validation_error_body};
 
 /// The environment variable that names the `cargo-fallow` binary.
 pub const CARGO_FALLOW_BIN_ENV: &str = "CARGO_FALLOW_BIN";
@@ -368,8 +368,7 @@ pub fn architecture_call(params: &ArchitectureParams, manifest: &Path) -> Result
     })
 }
 
-/// Run one Rust call. A missing binary gives a typed error body, because the
-/// generic spawn error names the `fallow` binary and `FALLOW_BIN`.
+/// Run one Rust call. A missing binary gives a typed error that names `cargo-fallow`.
 pub async fn run_rust_call(
     binary: &str,
     call: Result<RustCall, String>,
@@ -383,9 +382,17 @@ pub async fn run_rust_call(
             not_found_body(binary),
         )]));
     }
-    run_tool(binary, call.tool, &call.args)
-        .await
-        .map(explain_missing_map)
+    let mut command = tokio::process::Command::new(binary);
+    command.args(&call.args);
+    super::run_child(
+        command,
+        false,
+        super::timeout_duration(),
+        super::output_limit(None),
+        call.tool,
+    )
+    .await
+    .map(explain_missing_map)
 }
 
 /// A missing coverage map keeps the message and the help of `cargo-fallow`,

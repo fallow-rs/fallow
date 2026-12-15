@@ -63,6 +63,11 @@ pub struct VerifiedExtension {
 }
 
 impl VerifiedExtension {
+    /// Path of the installed binary for diagnostics. Launch it through the checked command.
+    pub fn binary_path(&self) -> PathBuf {
+        self.root.join(&self.manifest.binary_rel_path)
+    }
+
     pub fn manifest(&self) -> &ExtensionManifest {
         &self.manifest
     }

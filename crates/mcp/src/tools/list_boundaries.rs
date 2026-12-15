@@ -15,15 +15,13 @@ use super::{
     api_runtime::{
         call_cancellation, json_success, programmatic_error_body, run_api_blocking, shared_params,
     },
-    push_global, push_remote_extends,
     run_inputs::{ToolProduction, TypedTool, typed_call},
 };
+#[cfg(test)]
+use super::{push_global, push_remote_extends};
 
 /// Run `list_boundaries` through the typed API.
-pub async fn run_list_boundaries(
-    _binary: &str,
-    params: ListBoundariesParams,
-) -> Result<CallToolResult, McpError> {
+pub async fn run_list_boundaries(params: ListBoundariesParams) -> Result<CallToolResult, McpError> {
     let cancellation = call_cancellation();
     let options = list_boundaries_options_from_params(
         &params,
@@ -53,6 +51,7 @@ pub fn run_list_boundaries_api_value(
     Ok(Some(value))
 }
 
+#[cfg(test)]
 pub fn build_list_boundaries_args(params: &ListBoundariesParams) -> Vec<String> {
     let mut args = vec![
         "list".to_string(),
@@ -133,14 +132,11 @@ mod tests {
         )
         .expect("write shared");
 
-        let result = run_list_boundaries(
-            "unused-binary-on-api-path",
-            ListBoundariesParams {
-                root: Some(project.path().display().to_string()),
-                no_cache: Some(true),
-                ..ListBoundariesParams::default()
-            },
-        )
+        let result = run_list_boundaries(ListBoundariesParams {
+            root: Some(project.path().display().to_string()),
+            no_cache: Some(true),
+            ..ListBoundariesParams::default()
+        })
         .await
         .expect("mcp result");
 

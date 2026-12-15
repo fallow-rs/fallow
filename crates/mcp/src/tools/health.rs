@@ -20,36 +20,29 @@ use super::{
         run_api_blocking, shared_params, typed_tool_result, typed_type_aware,
         workspace_patterns_from_param,
     },
-    fallback_policy::{filled, grouped_requested, type_aware_requested},
-    push_baseline, push_global, push_no_baseline, push_remote_extends, push_scope, push_str_flag,
     run_inputs::{ToolProduction, TypedTool, typed_call},
-    run_tool, validation_error_body,
+    validation_error_body,
+};
+#[cfg(test)]
+use super::{
+    push_baseline, push_global, push_no_baseline, push_remote_extends, push_scope, push_str_flag,
 };
 
-/// Run `check_health` through the typed API when parameters map cleanly to the
-/// programmatic contract, falling back to the CLI for CLI-only surfaces.
-pub async fn run_health(binary: &str, params: HealthParams) -> Result<CallToolResult, McpError> {
-    if !requires_cli_fallback(&params) {
-        let cancellation = call_cancellation();
-        let options = match health_options_from_params(
-            &params,
-            Some(Arc::clone(&cancellation)),
-            EnvSnapshot::capture(),
-        ) {
-            Ok(options) => options,
-            Err(msg) => return Ok(CallToolResult::error(vec![ContentBlock::text(msg)])),
-        };
-        let result = run_api_blocking("check_health", cancellation, move || {
-            health_typed_value(options, None)
-        })
-        .await?;
-        if let Some(result) = typed_tool_result("check_health", result) {
-            return Ok(result);
-        }
-    }
-
-    let args = build_health_args(&params);
-    run_tool(binary, "check_health", &args).await
+pub async fn run_health(params: HealthParams) -> Result<CallToolResult, McpError> {
+    let cancellation = call_cancellation();
+    let options = match health_report_from_params(
+        &params,
+        Some(Arc::clone(&cancellation)),
+        EnvSnapshot::capture(),
+    ) {
+        Ok(options) => options,
+        Err(msg) => return Ok(CallToolResult::error(vec![ContentBlock::text(msg)])),
+    };
+    let result = run_api_blocking("check_health", cancellation, move || {
+        health_typed_value(options, None)
+    })
+    .await?;
+    Ok(typed_tool_result("check_health", result))
 }
 
 /// The typed route's blocking body: resolve the coverage inputs with the CLI's
@@ -58,28 +51,21 @@ pub async fn run_health(binary: &str, params: HealthParams) -> Result<CallToolRe
 /// environment as [`run_health`] does. Production and the precedence tests both
 /// call this, so the tests hold the shipping code rather than a parallel copy
 /// of it.
-fn health_typed_value(
-    options: ComplexityOptions,
+pub(super) fn health_typed_value(
+    mut options: fallow_engine::programmatic::HealthReportOptions,
     env: Option<CoverageInputs>,
 ) -> Result<serde_json::Value, ProgrammaticError> {
-    let options = with_resolved_coverage(options, env)?;
+    options.complexity = with_resolved_coverage(options.complexity, env)?;
     run_api_health(&options).and_then(serialize_health_programmatic_json)
 }
 
-/// [`health_typed_value`] reached the way [`run_health`] reaches it: through
-/// the CLI-fallback decision and the same parameter mapping, without the async
-/// rmcp shell. `env` is injected so the precedence can be exercised without
-/// mutating the process environment.
+/// Run the same parameter mapping as [`run_health`] with a test environment.
 #[cfg(test)]
 fn run_health_api_value_with_env(
     params: &HealthParams,
     env: Option<CoverageInputs>,
 ) -> Result<Option<serde_json::Value>, String> {
-    if requires_cli_fallback(params) {
-        return Ok(None);
-    }
-
-    let options = health_options_from_params(params, None, EnvSnapshot::capture())?;
+    let options = health_report_from_params(params, None, EnvSnapshot::capture())?;
     super::api_runtime::typed_api_value(health_typed_value(options, env))
 }
 
@@ -101,6 +87,7 @@ fn with_resolved_coverage(
 }
 
 /// Build CLI arguments for the `check_health` tool.
+#[cfg(test)]
 pub fn build_health_args(params: &HealthParams) -> Vec<String> {
     HealthArgsBuilder {
         args: vec![
@@ -115,11 +102,13 @@ pub fn build_health_args(params: &HealthParams) -> Vec<String> {
     .build()
 }
 
+#[cfg(test)]
 struct HealthArgsBuilder<'a> {
     args: Vec<String>,
     params: &'a HealthParams,
 }
 
+#[cfg(test)]
 impl HealthArgsBuilder<'_> {
     fn build(mut self) -> Vec<String> {
         self.push_global_scope();
@@ -330,27 +319,33 @@ impl HealthArgsBuilder<'_> {
     }
 }
 
-fn requires_cli_fallback(params: &HealthParams) -> bool {
-    params.type_coupling == Some(true)
-        || params.shallow_directories == Some(true)
-        || type_aware_requested(
-            params.type_aware,
-            params.type_aware_projects.as_deref(),
-            params.type_aware_require.as_ref(),
-        )
-        || params.min_score.is_some()
-        || filled(params.min_severity.as_deref())
-        || filled(params.churn_file.as_deref())
-        || filled(params.baseline.as_deref())
-        || params.trend == Some(true)
-        || filled(params.trend_from.as_deref())
-        || filled(params.group.as_deref())
-        || params.summary == Some(true)
-        || filled(params.runtime_coverage.as_deref())
-        || params.min_invocations_hot.is_some()
-        || params.min_observation_volume.is_some()
-        || params.low_traffic_threshold.is_some()
-        || grouped_requested(params.group_by.as_deref())
+pub(super) fn health_report_from_params(
+    params: &HealthParams,
+    cancellation: Option<Arc<AtomicBool>>,
+    env: EnvSnapshot,
+) -> Result<fallow_engine::programmatic::HealthReportOptions, String> {
+    let complexity = health_options_from_params(params, cancellation, env)?;
+    let min_severity = params
+        .min_severity
+        .as_ref()
+        .map(|name| {
+            serde_json::from_value(serde_json::Value::String(name.clone()))
+                .map_err(|err| validation_error_body(err.to_string()))
+        })
+        .transpose()?;
+    Ok(fallow_engine::programmatic::HealthReportOptions {
+        complexity,
+        min_score: params.min_score,
+        min_severity,
+        churn_file: non_empty_path(params.churn_file.as_deref()),
+        trend_from: non_empty_path(params.trend_from.as_deref()),
+        trend: params.trend.unwrap_or(false),
+        shallow_directories: params.shallow_directories.unwrap_or(false),
+        type_coupling: params.type_coupling.unwrap_or(false),
+        companion: Some(fallow_type_aware::programmatic_coupling),
+        group_filter: workspace_patterns_from_param(params.group.as_deref()),
+        ..Default::default()
+    })
 }
 
 pub(super) fn health_options_from_params(
@@ -358,6 +353,12 @@ pub(super) fn health_options_from_params(
     cancellation: Option<Arc<AtomicBool>>,
     env: EnvSnapshot,
 ) -> Result<ComplexityOptions, String> {
+    let mut gates =
+        fallow_engine::programmatic::GateOptions::report(params.group_by.as_deref(), false)
+            .map_err(super::validation_error_body)?;
+    // Health baselines always use identity matching.
+    let (None | Some(crate::params::BaselineModeParam::Identity)) = params.baseline_mode;
+    gates.baselines.health = super::api_runtime::non_empty_path(params.baseline.as_deref());
     let call = typed_call(
         TypedTool::CheckHealth,
         shared_params!(params),
@@ -366,11 +367,24 @@ pub(super) fn health_options_from_params(
         cancellation,
     );
     Ok(ComplexityOptions {
+        runtime_coverage: non_empty_path(params.runtime_coverage.as_deref()).map(|path| {
+            fallow_engine::health::RuntimeCoverageOptions {
+                path,
+                min_invocations_hot: params.min_invocations_hot.unwrap_or(100),
+                min_observation_volume: params.min_observation_volume,
+                low_traffic_threshold: params.low_traffic_threshold,
+            }
+        }),
         analysis: AnalysisOptions {
+            gates,
             changed_since: non_empty_string(params.changed_since.as_deref()),
             workspace: workspace_patterns_from_param(params.workspace.as_deref()),
             explain: true,
-            type_aware: typed_type_aware(params.type_aware),
+            type_aware: typed_type_aware(
+                params.type_aware,
+                params.type_aware_projects.as_deref(),
+                params.type_aware_require,
+            ),
             no_baseline: params.no_baseline.unwrap_or(false),
             ..call.analysis
         },
@@ -456,7 +470,6 @@ mod tests {
             ..HealthParams::default()
         };
 
-        assert!(!requires_cli_fallback(&params));
         let options =
             health_options_from_params(&params, None, EnvSnapshot::capture()).expect("options");
         assert_eq!(
@@ -498,7 +511,6 @@ mod tests {
             ..HealthParams::default()
         };
 
-        assert!(!requires_cli_fallback(&params));
         let options =
             health_options_from_params(&params, None, EnvSnapshot::capture()).expect("options");
         assert!(options.analysis.root.is_none());
@@ -575,62 +587,6 @@ mod tests {
         assert!(err.contains("Invalid effort"));
     }
 
-    #[test]
-    fn cli_fallback_keeps_cli_only_health_surfaces() {
-        for params in [
-            HealthParams {
-                min_score: Some(80.0),
-                ..HealthParams::default()
-            },
-            HealthParams {
-                min_severity: Some("high".to_string()),
-                ..HealthParams::default()
-            },
-            HealthParams {
-                churn_file: Some("churn.json".to_string()),
-                ..HealthParams::default()
-            },
-            HealthParams {
-                baseline: Some("baseline.json".to_string()),
-                ..HealthParams::default()
-            },
-            HealthParams {
-                trend: Some(true),
-                ..HealthParams::default()
-            },
-            HealthParams {
-                summary: Some(true),
-                ..HealthParams::default()
-            },
-            HealthParams {
-                runtime_coverage: Some("coverage".to_string()),
-                ..HealthParams::default()
-            },
-            HealthParams {
-                min_invocations_hot: Some(1),
-                ..HealthParams::default()
-            },
-            HealthParams {
-                min_observation_volume: Some(1),
-                ..HealthParams::default()
-            },
-            HealthParams {
-                low_traffic_threshold: Some(0.1),
-                ..HealthParams::default()
-            },
-            HealthParams {
-                group_by: Some("owner".to_string()),
-                ..HealthParams::default()
-            },
-            HealthParams {
-                shallow_directories: Some(true),
-                ..HealthParams::default()
-            },
-        ] {
-            assert!(requires_cli_fallback(&params));
-        }
-    }
-
     #[tokio::test]
     async fn run_health_api_path_returns_json_without_cli_binary() {
         let project = tempfile::tempdir().expect("project");
@@ -640,15 +596,12 @@ mod tests {
         )
         .expect("write source");
 
-        let result = run_health(
-            "unused-binary-on-api-path",
-            HealthParams {
-                root: Some(project.path().display().to_string()),
-                complexity: Some(true),
-                no_cache: Some(true),
-                ..HealthParams::default()
-            },
-        )
+        let result = run_health(HealthParams {
+            root: Some(project.path().display().to_string()),
+            complexity: Some(true),
+            no_cache: Some(true),
+            ..HealthParams::default()
+        })
         .await
         .expect("mcp result");
 
@@ -802,15 +755,9 @@ mod tests {
         }
     }
 
-    /// `typeAware.enabled` in config makes `fallow health` without a section
-    /// add type coupling. The typed route cannot run that, so the tool runs
-    /// the CLI. With a section selected, the CLI skips type coupling and the
-    /// typed route answers.
     #[tokio::test]
-    async fn config_type_aware_falls_back_to_the_cli() {
-        use super::super::api_runtime::{
-            MISSING_FALLBACK_BINARY, assert_cli_fallback_ran, write_type_aware_config,
-        };
+    async fn configured_type_aware_runs_in_process() {
+        use super::super::api_runtime::{assert_report, write_type_aware_config};
         let project = tempfile::tempdir().expect("project");
         std::fs::write(
             project.path().join("index.ts"),
@@ -823,12 +770,8 @@ mod tests {
             no_cache: Some(true),
             ..HealthParams::default()
         };
-        assert!(!requires_cli_fallback(&params()));
-        assert_eq!(
-            run_health_api_value_with_env(&params(), Some(CoverageInputs::default())),
-            Ok(None)
-        );
-        assert_cli_fallback_ran(run_health(MISSING_FALLBACK_BINARY, params()).await);
+
+        assert_report(run_health(params()).await, "health");
 
         // `type_aware: false` keeps the run syntactic on both routes.
         let off = || HealthParams {

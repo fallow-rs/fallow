@@ -68,7 +68,13 @@ impl UngroupedHealthSession {
         ws_roots: Option<crate::workspace_scope::WorkspaceScope>,
     ) -> Result<HealthAnalysisResult<NoGroupResolver>, HealthError> {
         let Self { session, config_ms } = self;
-        run_ungrouped_health_on_session(options, ws_roots, &session, config_ms, None)
+        run_ungrouped_health_on_session(
+            options,
+            ws_roots,
+            &session,
+            config_ms,
+            Some(&crate::programmatic::extensions::ExtensionCoverageProvider),
+        )
     }
 
     /// Run health with the provider selected by the command host.
@@ -223,7 +229,7 @@ pub fn run_ungrouped_health_with_session_artifacts(
             pre_computed_duplication,
             styling_artifacts,
         },
-        None,
+        Some(&crate::programmatic::extensions::ExtensionCoverageProvider),
     )
     .map(|result| HealthAnalysisResult {
         changed_files_analyzed,

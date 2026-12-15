@@ -52,6 +52,26 @@ pub fn refine_programmatic_dead_code(
     session: &AnalysisSession,
     results: &mut AnalysisResults,
 ) -> Result<Option<TypeAwareMeta>, ProgrammaticError> {
+    refine_for_report(options, filters, session, results, false)
+}
+
+/// Include health coupling in the same checker request as the dead-code queries.
+pub fn refine_audit(
+    options: &TypeAwareOptions,
+    filters: &Selection<RuleSet>,
+    session: &AnalysisSession,
+    results: &mut AnalysisResults,
+) -> Result<Option<TypeAwareMeta>, ProgrammaticError> {
+    refine_for_report(options, filters, session, results, true)
+}
+
+fn refine_for_report(
+    options: &TypeAwareOptions,
+    filters: &Selection<RuleSet>,
+    session: &AnalysisSession,
+    results: &mut AnalysisResults,
+    coupling: bool,
+) -> Result<Option<TypeAwareMeta>, ProgrammaticError> {
     if !options.requested() {
         return Ok(None);
     }
@@ -78,10 +98,14 @@ pub fn refine_programmatic_dead_code(
             &entry_points,
             include_symbol_use,
             include_api_surface,
-            false,
+            coupling,
         )
         .map_err(|error| programmatic_semantic_error(&error))?;
-        return Ok(outcome.map(|outcome| outcome.type_aware.meta));
+        return Ok(outcome.map(|outcome| {
+            let mut meta = outcome.type_aware.meta;
+            meta.type_coupling = outcome.type_coupling;
+            meta
+        }));
     }
 
     let mut refined_results = results.clone();

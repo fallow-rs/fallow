@@ -123,3 +123,44 @@ fn deserialize_group_by<'de, D: serde::Deserializer<'de>>(
         })
         .transpose()
 }
+
+impl GateOptions {
+    /// Resolve the group name and skipped-file switch used by the report hosts.
+    pub fn report(group: Option<&str>, explain: bool) -> Result<Self, String> {
+        let group_by = group
+            .filter(|s| !s.is_empty())
+            .map(|name| {
+                crate::programmatic::runtime_json::group_by_mode_from_label(name).ok_or_else(|| {
+                    format!("Unknown group '{name}'. Use owner, directory, package or section.")
+                })
+            })
+            .transpose()?;
+        Ok(Self {
+            group_by,
+            type_aware_policy: TypeAwarePolicy::Configured,
+            explain_skipped: if explain {
+                SkippedFiles::Explain
+            } else {
+                SkippedFiles::Omit
+            },
+            ..Self::default()
+        })
+    }
+
+    /// Set the comparison only when the caller enables the regression gate.
+    pub fn regression(
+        &mut self,
+        enabled: bool,
+        path: Option<std::path::PathBuf>,
+        tolerance: Option<&str>,
+    ) -> Result<(), String> {
+        if enabled {
+            self.fail_on_regression = Some(RegressionOptions {
+                regression_baseline: path
+                    .ok_or("Specify a regression baseline for the regression gate.")?,
+                tolerance: Tolerance::parse(tolerance.unwrap_or("0"))?,
+            });
+        }
+        Ok(())
+    }
+}

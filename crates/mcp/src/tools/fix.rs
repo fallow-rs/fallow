@@ -1,4 +1,3 @@
-use std::io::Write;
 use std::time::Duration;
 
 use crate::params::FixParams;
@@ -11,41 +10,120 @@ use rmcp::model::{
 use rmcp::service::{PeerRequestOptions, RequestContext, RoleServer, ServiceError};
 
 use super::fix_confirm::{self, Answer, ConfirmRoute, FixPlan, NotApplied, confirm_route};
-use super::{push_global, push_remote_extends, push_scope, run_tool_with_limit};
 
-/// Run the read-only fix preview. It is CLI-backed because fix planning shares
-/// the same command-owned mutation safeguards as fix apply.
-pub async fn run_fix_preview(binary: &str, params: FixParams) -> Result<CallToolResult, McpError> {
-    let args = build_fix_preview_args(&params);
-    run_tool_with_limit(binary, "fix_preview", &args, params.max_output_bytes).await
+pub async fn run_fix_preview(params: FixParams) -> Result<CallToolResult, McpError> {
+    let limit = params.max_output_bytes;
+    super::embedded::call("fix_preview", (params, None), limit, fix_report).await
 }
 
-/// Run the mutating fix apply path. This intentionally remains CLI-backed.
+fn fix_report(
+    input: &(FixParams, Option<fallow_engine::programmatic::FixApproval>),
+    token: super::embedded::Token,
+) -> super::embedded::Report {
+    use super::embedded::{analysis, invalid, serialization};
+    use fallow_engine::programmatic::{self as api, FixMode, FixRequest, run::ProgrammaticEntry};
+    use fallow_engine::resolved_run::AnalysisSlot;
+    let (params, approval) = input;
+    let options = analysis(
+        super::api_runtime::shared_params!(params),
+        params.production,
+        params.workspace.as_deref(),
+        token,
+    );
+    let context = api::analysis_context::resolve_programmatic_analysis_context(&options)?;
+    let reload = || {
+        let run = api::run::resolve_programmatic_run(&options, &ProgrammaticEntry::DeadCode)?;
+        let AnalysisSlot::Runs(slot) = run.analysis(fallow_config::PlannedAnalysis::DeadCode)
+        else {
+            return Err(invalid("Fix requires dead-code analysis.".into()));
+        };
+        let mut config = slot.config().clone();
+        let semantic = run.type_aware().map_err(|error| invalid(error.message()))?;
+        config.type_aware.enabled = *semantic.enabled.value();
+        config.type_aware.require = *semantic.require.value();
+        config.type_aware.projects = semantic
+            .projects
+            .value()
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
+        if params.show_cascade.unwrap_or(false) {
+            config.runtime = config
+                .runtime
+                .with(fallow_config::ResolvedConfigFlags::SHOW_CASCADE);
+        }
+        Ok((run, config))
+    };
+    let (run, config) = reload()?;
+    let AnalysisSlot::Runs(slot) = run.analysis(fallow_config::PlannedAnalysis::DeadCode) else {
+        return Err(invalid("Fix requires dead-code analysis.".into()));
+    };
+    let workspace = if options.workspace.is_some() {
+        let session = slot.open_session();
+        api::analysis_context::workspace_roots_for_session(&context, session.workspaces())?
+    } else {
+        None
+    };
+    let scope = fallow_engine::fix_plan::confidence::FixScope {
+        workspace: options.workspace.as_deref(),
+        ..Default::default()
+    };
+    let request = FixRequest {
+        run: slot,
+        config: &config,
+        config_path: options.config_path.as_ref(),
+        mode: approval
+            .as_ref()
+            .map_or(FixMode::PreviewForApproval, FixMode::Apply),
+        output: fallow_config::OutputFormat::Json,
+        no_create_config: params.no_create_config.unwrap_or(false),
+        scope: &scope,
+        workspace,
+        diff: None,
+        changed_since: |root, base| fallow_engine::changed_files::changed_files(root, base).ok(),
+        report_baselines: |_| {},
+        baselines: &fallow_engine::change_scope::PackageBaselineCache::new(),
+        seed: |root| {
+            use api::runtime::config_seed;
+            config_seed::build_json_config(&config_seed::detect_project(root))
+        },
+        reload: &reload,
+        refine: fallow_type_aware::fix::refine,
+    };
+    context.ensure_not_cancelled("fix")?;
+    let output = api::fix::run(&request)?;
+    let mut report = output.report().into_envelope().map_err(serialization)?;
+    if output.exit_code != 0 {
+        report["exit_code"] = output.exit_code.into();
+    }
+    Ok(report)
+}
+
 #[cfg(test)]
-pub async fn run_fix_apply(binary: &str, params: FixParams) -> Result<CallToolResult, McpError> {
-    let plan = match preview_plan(binary, &params).await? {
+pub async fn run_fix_apply(params: FixParams) -> Result<CallToolResult, McpError> {
+    let plan = match preview_plan(&params).await? {
         Ok(plan) => plan,
         Err(preview) => return Ok(preview),
     };
-    apply_plan(binary, &params, &plan).await
+    apply_plan(&params, &plan).await
 }
 
-async fn apply_plan(
-    binary: &str,
-    params: &FixParams,
-    plan: &FixPlan,
-) -> Result<CallToolResult, McpError> {
-    let io_error = |e: std::io::Error| {
-        McpError::internal_error(format!("Cannot save the fix preview: {e}"), None)
+async fn apply_plan(params: &FixParams, plan: &FixPlan) -> Result<CallToolResult, McpError> {
+    let approved = match serde_json::from_str(&plan.preview) {
+        Ok(value) => value,
+        Err(error) => {
+            return Ok(crate::server::invalid(format!(
+                "Invalid fix preview: {error}"
+            )));
+        }
     };
-    let mut file = tempfile::NamedTempFile::new().map_err(io_error)?;
-    file.write_all(plan.preview.as_bytes()).map_err(io_error)?;
-    let path = file
-        .path()
-        .to_str()
-        .ok_or_else(|| McpError::internal_error("Invalid temporary path", None))?;
-    let args = build_fix_apply_args(params, path);
-    run_tool_with_limit(binary, "fix_apply", &args, params.max_output_bytes).await
+    super::embedded::call(
+        "fix_apply",
+        (params.clone(), Some(approved)),
+        params.max_output_bytes,
+        fix_report,
+    )
+    .await
 }
 
 /// Run `fix_apply` behind the confirmation form when the client declares form
@@ -56,7 +134,6 @@ async fn apply_plan(
 /// `applied: false` result and writes no file. `confirm_timeout` bounds the
 /// wait for an answer to `elicitation/create`.
 pub async fn run_fix_apply_confirmed(
-    binary: &str,
     request: crate::params::FixApplyParams,
     context: &RequestContext<RoleServer>,
     responses: Option<&InputResponses>,
@@ -81,7 +158,7 @@ pub async fn run_fix_apply_confirmed(
         .into());
     }
     if route == ConfirmRoute::Unconfirmed || plan.is_empty() {
-        return apply_plan(binary, &params, &plan).await.map(Into::into);
+        return apply_plan(&params, &plan).await.map(Into::into);
     }
     let answer = if route == ConfirmRoute::InputRequired {
         match fix_confirm::read_retry(responses, state, &plan) {
@@ -93,10 +170,10 @@ pub async fn run_fix_apply_confirmed(
     };
     match answer {
         Ok(Answer::Accepted) => {
-            if route == ConfirmRoute::Request && !plan_is_current(binary, &params, &plan).await? {
+            if route == ConfirmRoute::Request && !plan_is_current(&params, &plan).await? {
                 return Ok(fix_confirm::not_applied(NotApplied::PlanChanged, &plan));
             }
-            apply_plan(binary, &params, &plan).await.map(Into::into)
+            apply_plan(&params, &plan).await.map(Into::into)
         }
         Ok(Answer::Declined) => Ok(fix_confirm::not_applied(NotApplied::Declined, &plan)),
         Ok(Answer::Cancelled) => Ok(fix_confirm::not_applied(NotApplied::Cancelled, &plan)),
@@ -110,12 +187,8 @@ pub async fn run_fix_apply_confirmed(
 /// `fallow fix --dry-run` exits 2 when it skips a `content_changed` or
 /// `mixed_line_endings` file. That result has `is_error` set but still holds
 /// the plan. The form shows the skipped files with the proposed edits.
-async fn preview_plan(
-    binary: &str,
-    params: &FixParams,
-) -> Result<Result<FixPlan, CallToolResult>, McpError> {
-    let args = build_fix_preview_args(params);
-    let preview = run_tool_with_limit(binary, "fix_apply", &args, None).await?;
+async fn preview_plan(params: &FixParams) -> Result<Result<FixPlan, CallToolResult>, McpError> {
+    let preview = run_fix_preview(params.clone()).await?;
     let plan = fix_confirm::summarize_preview(&result_text(&preview));
     if plan.counts.is_none() {
         return Ok(Err(preview));
@@ -124,12 +197,8 @@ async fn preview_plan(
 }
 
 /// True when a fresh dry run gives the plan that the person confirmed.
-async fn plan_is_current(
-    binary: &str,
-    params: &FixParams,
-    confirmed: &FixPlan,
-) -> Result<bool, McpError> {
-    Ok(preview_plan(binary, params)
+async fn plan_is_current(params: &FixParams, confirmed: &FixPlan) -> Result<bool, McpError> {
+    Ok(preview_plan(params)
         .await?
         .is_ok_and(|plan| plan.digest == confirmed.digest))
 }
@@ -186,59 +255,4 @@ fn result_text(result: &CallToolResult) -> String {
         .iter()
         .filter_map(|block| block.as_text().map(|text| text.text.as_str()))
         .collect()
-}
-
-/// Build CLI arguments for the `fix_preview` tool.
-pub fn build_fix_preview_args(params: &FixParams) -> Vec<String> {
-    let mut args = vec![
-        "fix".to_string(),
-        "--dry-run".to_string(),
-        "--format".to_string(),
-        "json".to_string(),
-        "--quiet".to_string(),
-    ];
-    if params.no_create_config == Some(true) {
-        args.push("--no-create-config".to_string());
-    }
-    if params.show_cascade == Some(true) {
-        args.push("--show-cascade".to_string());
-    }
-    push_global(
-        &mut args,
-        params.root.as_deref(),
-        params.config.as_deref(),
-        params.no_cache,
-        params.threads,
-    );
-    push_remote_extends(&mut args, params.allow_remote_extends);
-    push_scope(&mut args, params.production, params.workspace.as_deref());
-    args
-}
-
-/// Build CLI arguments for the `fix_apply` tool.
-pub fn build_fix_apply_args(params: &FixParams, path: &str) -> Vec<String> {
-    let mut args = vec![
-        "fix".to_string(),
-        "--plan".to_string(),
-        path.to_owned(),
-        "--format".to_string(),
-        "json".to_string(),
-        "--quiet".to_string(),
-    ];
-    if params.no_create_config == Some(true) {
-        args.push("--no-create-config".to_string());
-    }
-    if params.show_cascade == Some(true) {
-        args.push("--show-cascade".to_string());
-    }
-    push_global(
-        &mut args,
-        params.root.as_deref(),
-        params.config.as_deref(),
-        params.no_cache,
-        params.threads,
-    );
-    push_remote_extends(&mut args, params.allow_remote_extends);
-    push_scope(&mut args, params.production, params.workspace.as_deref());
-    args
 }

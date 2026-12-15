@@ -22,7 +22,13 @@ assert.equal(
 const bindingFunctions = Object.keys(required).filter(
   (name) => typeof required[name] === "function",
 );
-assert.deepEqual(bindingFunctions.toSorted(), ["analyze", "audit", "similarCode"]);
+assert.deepEqual(bindingFunctions.toSorted(), [
+  "analyze",
+  "audit",
+  "guard",
+  "inspect",
+  "similarCode",
+]);
 assert.deepEqual(Object.getOwnPropertyNames(required).toSorted(), bindingFunctions.toSorted());
 for (const name of [
   "detectDeadCode",

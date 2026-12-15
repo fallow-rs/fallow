@@ -25,7 +25,7 @@ fallow-extract = { workspace = true }
 fallow-graph = { workspace = true }
 fallow-io = { workspace = true }
 fallow-mutation = { workspace = true, optional = true }
-fallow-process = { workspace = true }
+fallow-process = { workspace = true, features = ["extension"] }
 fallow-output = { workspace = true }
 fallow-security = { workspace = true }
 fallow-types = { workspace = true }

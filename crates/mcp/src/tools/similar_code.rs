@@ -1,14 +1,14 @@
 use crate::params::{FindSimilarCodeParams, InspectSimilarCodeParams};
 
 use rmcp::ErrorData as McpError;
-use rmcp::model::{CallToolResult, ContentBlock};
+use rmcp::model::CallToolResult;
 use std::time::Duration;
 
 use super::{
-    api_runtime::programmatic_error_body, push_global, push_remote_extends, push_str_flag,
-    run_tool_with_stdin_timeout, run_tool_with_timeout, timeout_duration_with_default,
-    validation_error_body,
+    api_runtime::programmatic_error_body, timeout_duration_with_default, validation_error_body,
 };
+#[cfg(test)]
+use super::{push_global, push_remote_extends, push_str_flag};
 
 const SIMILAR_CODE_TIMEOUT_SECS: u64 = 15 * 60;
 const MAX_CANDIDATE_SNAPSHOT_BYTES: usize = 16 * 1024 * 1024;
@@ -20,70 +20,89 @@ const MAX_CANDIDATE_SNAPSHOT_BYTES: usize = 16 * 1024 * 1024;
 const INVALID_SNAPSHOT_CODE: &str = "FALLOW_MCP_INVALID_CANDIDATE_SNAPSHOT";
 const INVALID_SNAPSHOT_HELP: &str = "Pass the snapshot from similar_code with action = find unchanged. See fallow://schema/similar-code-snapshot.";
 
-fn similar_code_timeout() -> Duration {
+pub(super) fn similar_code_timeout() -> Duration {
     timeout_duration_with_default(SIMILAR_CODE_TIMEOUT_SECS)
 }
 
-/// Run local semantic candidate discovery without exposing setup mutation.
 pub async fn run_find_similar_code(
-    binary: &str,
     params: FindSimilarCodeParams,
 ) -> Result<CallToolResult, McpError> {
-    match build_find_similar_code_args(&params) {
-        Ok(args) => {
-            run_tool_with_timeout(
-                binary,
-                "similar_code",
-                &args,
-                similar_code_timeout(),
-                params.max_output_bytes,
-            )
-            .await
-        }
-        Err(message) => Ok(CallToolResult::error(vec![ContentBlock::text(message)])),
-    }
+    let limit = params.max_output_bytes;
+    super::embedded::call("similar_code", params, limit, run_find_similar_code_report).await
 }
 
-/// Inspect one exact candidate snapshot and return its bounded evidence packet.
+fn run_find_similar_code_report(
+    params: &FindSimilarCodeParams,
+    token: super::embedded::Token,
+) -> super::embedded::Report {
+    use super::embedded::*;
+    use fallow_engine::programmatic as api;
+    validate_find_similar_code(params).map_err(invalid)?;
+    let mut analysis = analysis(
+        super::api_runtime::shared_params!(params),
+        None,
+        params.workspace.as_deref(),
+        token,
+    );
+    analysis.changed_since.clone_from(&params.changed_since);
+    analysis
+        .changed_workspaces
+        .clone_from(&params.changed_workspaces);
+    let opts = api::SimilarCodeOptions {
+        analysis,
+        threshold: params.threshold,
+        min_lines: params.min_lines,
+        top: params.top,
+        files: params.paths.iter().flatten().map(Into::into).collect(),
+        adapter_provider_path: None,
+    };
+    fallow_output::serialize_similar_code_json_output(fallow_similar::run_similar_code(&opts)?)
+        .map_err(serialization)
+}
+
 pub async fn run_inspect_similar_code(
-    binary: &str,
     params: InspectSimilarCodeParams,
 ) -> Result<CallToolResult, McpError> {
-    let candidate = match parse_candidate_snapshot(&params.snapshot) {
-        Ok(candidate) => candidate,
-        Err(message) => return Ok(CallToolResult::error(vec![ContentBlock::text(message)])),
-    };
-    match build_inspect_similar_code_args(&params, &candidate) {
-        Ok(args) => {
-            let snapshot = match serde_json::to_vec(&candidate) {
-                Ok(snapshot) => snapshot,
-                Err(error) => {
-                    return Ok(CallToolResult::error(vec![ContentBlock::text(
-                        validation_error_body(format!(
-                            "failed to serialize candidate snapshot: {error}"
-                        )),
-                    )]));
-                }
-            };
-            if snapshot.len() > MAX_CANDIDATE_SNAPSHOT_BYTES {
-                return Ok(CallToolResult::error(vec![ContentBlock::text(
-                    validation_error_body(format!(
-                        "candidate snapshot exceeds the {MAX_CANDIDATE_SNAPSHOT_BYTES}-byte limit"
-                    )),
-                )]));
-            }
-            run_tool_with_stdin_timeout(
-                binary,
-                "similar_code",
-                &args,
-                snapshot,
-                similar_code_timeout(),
-                params.max_output_bytes,
-            )
-            .await
-        }
-        Err(message) => Ok(CallToolResult::error(vec![ContentBlock::text(message)])),
+    let limit = params.max_output_bytes;
+    super::embedded::call(
+        "similar_code",
+        params,
+        limit,
+        run_inspect_similar_code_report,
+    )
+    .await
+}
+
+fn run_inspect_similar_code_report(
+    params: &InspectSimilarCodeParams,
+    token: super::embedded::Token,
+) -> super::embedded::Report {
+    use super::embedded::*;
+    let candidate = parse_candidate_snapshot(&params.snapshot).map_err(invalid)?;
+    validate_inspect_similar_code(params, &candidate).map_err(invalid)?;
+    let snapshot = serde_json::to_vec(&candidate).map_err(serialization)?;
+    if snapshot.len() > MAX_CANDIDATE_SNAPSHOT_BYTES {
+        return Err(invalid(validation_error_body(
+            "snapshot exceeds the 16 MiB limit",
+        )));
     }
+    let analysis = analysis(
+        super::api_runtime::SharedParams {
+            root: params.root.as_deref(),
+            config: params.config.as_deref(),
+            allow_remote_extends: params.allow_remote_extends,
+            ..Default::default()
+        },
+        None,
+        None,
+        token,
+    );
+    let result = fallow_similar::inspect_similar_code_input(
+        analysis,
+        params.candidate_id.trim(),
+        fallow_similar::SimilarCodeInspectInput::Snapshot(&snapshot),
+    )?;
+    fallow_output::serialize_similar_code_inspect_json_output(result).map_err(serialization)
 }
 
 /// Deserialize the open `snapshot` object into the typed candidate handoff.
@@ -109,11 +128,10 @@ pub fn parse_candidate_snapshot(
     })
 }
 
-/// Build CLI arguments for `similar_code` with `action = inspect`.
-pub fn build_inspect_similar_code_args(
+fn validate_inspect_similar_code(
     params: &InspectSimilarCodeParams,
     snapshot: &fallow_output::output_contracts::SimilarCodeCandidateSnapshot,
-) -> Result<Vec<String>, String> {
+) -> Result<(), String> {
     if params.candidate_id.trim().is_empty() {
         return Err(validation_error_body("candidate_id must not be empty"));
     }
@@ -122,6 +140,16 @@ pub fn build_inspect_similar_code_args(
             "snapshot candidate identity must match candidate_id",
         ));
     }
+    Ok(())
+}
+
+#[cfg(test)]
+/// Build CLI arguments for `similar_code` with `action = inspect`.
+pub fn build_inspect_similar_code_args(
+    params: &InspectSimilarCodeParams,
+    snapshot: &fallow_output::output_contracts::SimilarCodeCandidateSnapshot,
+) -> Result<Vec<String>, String> {
+    validate_inspect_similar_code(params, snapshot)?;
     let mut args = vec![
         "similar-code".to_owned(),
         "--format".to_owned(),
@@ -144,8 +172,7 @@ pub fn build_inspect_similar_code_args(
     Ok(args)
 }
 
-/// Build CLI arguments for `similar_code` with `action = find`.
-pub fn build_find_similar_code_args(params: &FindSimilarCodeParams) -> Result<Vec<String>, String> {
+fn validate_find_similar_code(params: &FindSimilarCodeParams) -> Result<(), String> {
     if has_value(params.workspace.as_deref()) && has_value(params.changed_workspaces.as_deref()) {
         return Err(validation_error_body(
             "workspace and changed_workspaces are mutually exclusive for similar-code tools",
@@ -166,6 +193,21 @@ pub fn build_find_similar_code_args(params: &FindSimilarCodeParams) -> Result<Ve
         return Err(validation_error_body("top must be greater than zero"));
     }
 
+    if params
+        .paths
+        .iter()
+        .flatten()
+        .any(|path| path.trim().is_empty())
+    {
+        return Err(validation_error_body("paths entries must not be empty"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+/// Build CLI arguments for `similar_code` with `action = find`.
+pub fn build_find_similar_code_args(params: &FindSimilarCodeParams) -> Result<Vec<String>, String> {
+    validate_find_similar_code(params)?;
     let mut args = vec![
         "similar-code".to_owned(),
         "--format".to_owned(),
@@ -193,9 +235,6 @@ pub fn build_find_similar_code_args(params: &FindSimilarCodeParams) -> Result<Ve
     );
     if let Some(paths) = &params.paths {
         for path in paths {
-            if path.trim().is_empty() {
-                return Err(validation_error_body("paths entries must not be empty"));
-            }
             args.extend(["--file".to_owned(), path.clone()]);
         }
     }

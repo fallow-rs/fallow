@@ -43,6 +43,104 @@ fn missing_file(file: &str) -> ProgrammaticError {
         .with_context("trace_file")
 }
 
+/// A focused trace that uses the retained graph of the inspected project.
+#[derive(Clone, Copy)]
+pub enum FocusedTrace<'a> {
+    /// Files that depend on the target file.
+    Closure,
+    /// Use sites of an export or member.
+    Export(&'a str),
+    /// Exact checker impact of an export or class method.
+    SymbolImpact(&'a str),
+}
+
+/// Run one trace without collecting the other sections of an inspection.
+pub fn run_focused_trace(
+    analysis: &AnalysisOptions,
+    file: &str,
+    query: FocusedTrace<'_>,
+    host: &dyn InspectHost,
+) -> ProgrammaticResult<Value> {
+    let context = resolve_programmatic_analysis_context(analysis)?;
+    context.install(|| {
+        context.ensure_not_cancelled("trace")?;
+        let run = resolve(analysis, &ProgrammaticEntry::DeadCode, None)?;
+        let session = dead_code::load_dead_code_session(
+            &dead_code::default_dead_code_options(analysis),
+            &context,
+            &run,
+        )?;
+        programmatic::analysis_context::validate_workspace_selection(
+            &context,
+            session.workspaces(),
+        )?;
+        let artifacts = programmatic::run_dead_code(SessionDeadCode {
+            session: &session,
+            retention: DeadCodeRetention::Trace,
+        })
+        .map_err(|error| {
+            dead_code::map_engine_error(
+                &error,
+                "trace analysis failed",
+                "FALLOW_TRACE_FAILED",
+                "inspect",
+            )
+        })?;
+        let graph = artifacts.graph.as_ref().ok_or_else(|| missing_file(file))?;
+        let config = session.config();
+        let root = session.root();
+        let mut value = match query {
+            FocusedTrace::Closure => fallow_output::serialize_trace_json_output(
+                crate::trace::trace_impact_closure(graph, root, file)
+                    .ok_or_else(|| missing_file(file))?,
+                None,
+            ),
+            FocusedTrace::Export(name) => {
+                let output = ExportTrace {
+                    graph,
+                    config,
+                    file,
+                    name,
+                    host,
+                }
+                .collect(&artifacts.trace_provenance)?;
+                fallow_output::serialize_trace_json_output(output, None)
+            }
+            FocusedTrace::SymbolImpact(name) => {
+                let symbol = if let Some(symbol) =
+                    crate::trace::semantic_symbol_for_export(graph, root, file, name)
+                {
+                    symbol
+                } else if let Some((owner, method)) = name.split_once('.') {
+                    crate::trace::semantic_symbol_for_exact_class_method(
+                        graph, root, file, owner, method,
+                    )
+                    .map_err(|error| ProgrammaticError::new(error.to_string(), 2))?
+                } else {
+                    return Err(ProgrammaticError::new(
+                        format!("export or class method '{name}' not found in '{file}'"),
+                        2,
+                    ));
+                };
+                fallow_output::serialize_named_json_output(&host.impact(config, symbol)?, "impact")
+            }
+        }
+        .map_err(|error| ProgrammaticError::new(error.to_string(), 2))?;
+        if value.get("semantic").is_some() || matches!(query, FocusedTrace::SymbolImpact(_)) {
+            fallow_output::attach_semantic_explain_meta(&mut value, analysis.explain);
+            if config.type_aware.require == fallow_config::TypeAwareRequire::Complete
+                && value
+                    .pointer("/semantic/status")
+                    .or_else(|| value.get("status"))
+                    .is_some_and(|s| s != "complete")
+            {
+                value["exit_code"] = 1.into();
+            }
+        }
+        Ok(value)
+    })
+}
+
 /// The file trace, export trace and impact closure use the same graph.
 pub(super) fn trace_target(
     opts: &InspectOptions<'_>,

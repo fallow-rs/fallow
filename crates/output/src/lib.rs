@@ -17,6 +17,8 @@
     )
 )]
 
+mod json_type_aware_meta;
+pub use json_type_aware_meta::{add_type_aware_explanations, attach_semantic_explain_meta};
 mod affected_tests;
 mod analysis_sarif;
 mod audit_branching;
@@ -81,6 +83,7 @@ mod health_trends;
 mod health_vital_signs;
 pub mod host;
 mod impact;
+pub mod inspect_compact;
 mod inspect_envelopes;
 pub mod json_output;
 mod json_paths;

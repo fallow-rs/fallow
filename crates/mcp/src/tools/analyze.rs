@@ -14,52 +14,41 @@ use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
 
 use super::{
+    api_runtime::type_aware_requested,
     api_runtime::{
         call_cancellation, run_api_blocking, shared_params, typed_tool_result, typed_type_aware,
         workspace_patterns_from_param,
     },
-    fallback_policy::{filled, grouped_requested, regression_requested, type_aware_requested},
-    push_baseline, push_global, push_no_baseline, push_regression, push_remote_extends, push_scope,
     run_inputs::{ToolProduction, TypedTool, typed_call},
-    run_tool, typed_validation_error_body,
+    typed_validation_error_body,
+};
+#[cfg(test)]
+use super::{
+    push_baseline, push_global, push_no_baseline, push_regression, push_remote_extends, push_scope,
 };
 use fallow_engine::programmatic::run::EnvSnapshot;
 
-/// Run `analyze` through the typed API when parameters map cleanly to the
-/// programmatic contract, falling back to the CLI for CLI-only surfaces.
-pub async fn run_analyze(binary: &str, params: AnalyzeParams) -> Result<CallToolResult, McpError> {
-    if !requires_cli_fallback(&params) {
-        let cancellation = call_cancellation();
-        let options = match dead_code_options_from_params(
-            &params,
-            Some(Arc::clone(&cancellation)),
-            EnvSnapshot::capture(),
-        ) {
-            Ok(options) => options,
-            Err(msg) => return Ok(CallToolResult::error(vec![ContentBlock::text(msg)])),
-        };
-        let result = run_api_blocking("analyze", cancellation, move || {
-            run_dead_code(&options).and_then(serialize_dead_code_programmatic_json)
-        })
-        .await?;
-        if let Some(result) = typed_tool_result("analyze", result) {
-            return Ok(result);
-        }
-    }
-
-    match build_analyze_args(&params) {
-        Ok(args) => run_tool(binary, "analyze", &args).await,
-        Err(msg) => Ok(CallToolResult::error(vec![ContentBlock::text(msg)])),
-    }
+pub async fn run_analyze(params: AnalyzeParams) -> Result<CallToolResult, McpError> {
+    let cancellation = call_cancellation();
+    let options = match dead_code_options_from_params(
+        &params,
+        Some(Arc::clone(&cancellation)),
+        EnvSnapshot::capture(),
+    ) {
+        Ok(options) => options,
+        Err(msg) => return Ok(CallToolResult::error(vec![ContentBlock::text(msg)])),
+    };
+    let result = run_api_blocking("analyze", cancellation, move || {
+        run_dead_code(&options).and_then(serialize_dead_code_programmatic_json)
+    })
+    .await?;
+    Ok(typed_tool_result("analyze", result))
 }
 
 pub(super) fn run_changed_api_value(
     params: &AnalyzeParams,
     cancellation: Option<Arc<AtomicBool>>,
 ) -> Result<Option<serde_json::Value>, String> {
-    if requires_cli_fallback(params) {
-        return Ok(None);
-    }
     let options = dead_code_options_from_params(params, cancellation, EnvSnapshot::capture())?;
     super::api_runtime::typed_api_value(
         run_dead_code(&options).and_then(serialize_dead_code_programmatic_json),
@@ -68,6 +57,7 @@ pub(super) fn run_changed_api_value(
 
 /// Build CLI arguments for the `analyze` tool.
 /// Reject unknown rule names before the CLI starts.
+#[cfg(test)]
 pub fn build_analyze_args(params: &AnalyzeParams) -> Result<Vec<String>, String> {
     let mut args = vec![
         "dead-code".to_string(),
@@ -167,22 +157,22 @@ fn analyze_requests_type_aware(params: &AnalyzeParams) -> bool {
     )
 }
 
-fn requires_cli_fallback(params: &AnalyzeParams) -> bool {
-    analyze_requests_type_aware(params)
-        || filled(params.baseline.as_deref())
-        || regression_requested(
-            params.fail_on_regression,
-            params.tolerance.as_deref(),
-            params.regression_baseline.as_deref(),
-        )
-        || grouped_requested(params.group_by.as_deref())
-}
-
 pub(super) fn dead_code_options_from_params(
     params: &AnalyzeParams,
     cancellation: Option<Arc<AtomicBool>>,
     env: EnvSnapshot,
 ) -> Result<DeadCodeOptions, String> {
+    let mut gates =
+        fallow_engine::programmatic::GateOptions::report(params.group_by.as_deref(), false)
+            .map_err(super::validation_error_body)?;
+    gates.baselines.dead_code = super::api_runtime::non_empty_path(params.baseline.as_deref());
+    gates
+        .regression(
+            params.fail_on_regression.unwrap_or(false),
+            super::api_runtime::non_empty_path(params.regression_baseline.as_deref()),
+            params.tolerance.as_deref(),
+        )
+        .map_err(super::validation_error_body)?;
     let call = typed_call(
         TypedTool::Analyze,
         shared_params!(params),
@@ -193,11 +183,16 @@ pub(super) fn dead_code_options_from_params(
     Ok(DeadCodeOptions {
         finding_ids: params.finding_ids.clone().unwrap_or_default(),
         analysis: AnalysisOptions {
+            gates,
             changed_since: params.changed_since.clone(),
             no_package_baselines: params.no_package_baselines.unwrap_or(false),
             workspace: workspace_patterns_from_param(params.workspace.as_deref()),
             explain: true,
-            type_aware: typed_type_aware(params.type_aware),
+            type_aware: typed_type_aware(
+                params.type_aware,
+                params.type_aware_projects.as_deref(),
+                params.type_aware_require,
+            ),
             no_baseline: params.no_baseline.unwrap_or(false),
             ..call.analysis
         },
@@ -239,6 +234,7 @@ pub(super) fn selection(
 }
 
 /// Keep an explicit empty list distinct from the project defaults.
+#[cfg(test)]
 pub(super) fn push_rules(
     args: &mut Vec<String>,
     only: Option<&[String]>,
@@ -309,7 +305,6 @@ mod tests {
             ..AnalyzeParams::default()
         };
 
-        assert!(!requires_cli_fallback(&params));
         let options =
             dead_code_options_from_params(&params, None, EnvSnapshot::capture()).expect("options");
         assert!(options.analysis.root.is_none());
@@ -364,15 +359,12 @@ mod tests {
         )
         .expect("manifest");
         std::fs::write(project.path().join("index.ts"), "import 'left-pad';").expect("entry");
-        let result = run_analyze(
-            "unused-binary-on-api-path",
-            AnalyzeParams {
-                root: Some(project.path().display().to_string()),
-                only_rules: Some(vec!["unused-deps".into()]),
-                no_cache: Some(true),
-                ..AnalyzeParams::default()
-            },
-        )
+        let result = run_analyze(AnalyzeParams {
+            root: Some(project.path().display().to_string()),
+            only_rules: Some(vec!["unused-deps".into()]),
+            no_cache: Some(true),
+            ..AnalyzeParams::default()
+        })
         .await
         .expect("typed result");
         let ContentBlock::Text(text) = &result.content[0] else {
@@ -381,34 +373,6 @@ mod tests {
         let report: serde_json::Value = serde_json::from_str(&text.text).expect("json");
         assert_eq!(report["total_findings"], 0);
         assert_eq!(report["misplaced_dependencies_hidden"], 1);
-    }
-
-    #[test]
-    fn cli_fallback_keeps_cli_only_analyze_surfaces() {
-        for params in [
-            AnalyzeParams {
-                baseline: Some("baseline.json".to_string()),
-                ..AnalyzeParams::default()
-            },
-            AnalyzeParams {
-                fail_on_regression: Some(true),
-                ..AnalyzeParams::default()
-            },
-            AnalyzeParams {
-                tolerance: Some("2%".to_string()),
-                ..AnalyzeParams::default()
-            },
-            AnalyzeParams {
-                regression_baseline: Some("regression.json".to_string()),
-                ..AnalyzeParams::default()
-            },
-            AnalyzeParams {
-                group_by: Some("owner".to_string()),
-                ..AnalyzeParams::default()
-            },
-        ] {
-            assert!(requires_cli_fallback(&params));
-        }
     }
 
     #[tokio::test]
@@ -435,9 +399,7 @@ mod tests {
             no_cache: Some(true),
             ..AnalyzeParams::default()
         };
-        let default_result = run_analyze("unused-binary-on-api-path", params)
-            .await
-            .expect("default result");
+        let default_result = run_analyze(params).await.expect("default result");
         let ContentBlock::Text(default_text) = &default_result.content[0] else {
             panic!("text")
         };
@@ -450,15 +412,12 @@ mod tests {
                 .iter()
                 .all(|row| row["rule"] != "absent-component-prop")
         );
-        let result = run_analyze(
-            "unused-binary-on-api-path",
-            AnalyzeParams {
-                root: Some(project.path().display().to_string()),
-                no_cache: Some(true),
-                only_rules: Some(vec!["absent-component-prop".to_string()]),
-                ..AnalyzeParams::default()
-            },
-        )
+        let result = run_analyze(AnalyzeParams {
+            root: Some(project.path().display().to_string()),
+            no_cache: Some(true),
+            only_rules: Some(vec!["absent-component-prop".to_string()]),
+            ..AnalyzeParams::default()
+        })
         .await
         .expect("result");
         assert_eq!(result.is_error, Some(false));
@@ -501,15 +460,12 @@ mod tests {
         )
         .expect("write source");
 
-        let result = run_analyze(
-            "unused-binary-on-api-path",
-            AnalyzeParams {
-                root: Some(project.path().display().to_string()),
-                only_rules: Some(vec!["unused-export".to_string()]),
-                no_cache: Some(true),
-                ..AnalyzeParams::default()
-            },
-        )
+        let result = run_analyze(AnalyzeParams {
+            root: Some(project.path().display().to_string()),
+            only_rules: Some(vec!["unused-export".to_string()]),
+            no_cache: Some(true),
+            ..AnalyzeParams::default()
+        })
         .await
         .expect("api result");
 
@@ -548,15 +504,12 @@ mod tests {
     #[tokio::test]
     async fn typed_route_reports_a_requested_rule_that_is_off() {
         let project = requested_rule_off_project();
-        let result = run_analyze(
-            "unused-binary-on-api-path",
-            AnalyzeParams {
-                root: Some(project.path().display().to_string()),
-                only_rules: Some(vec!["unused-deps".to_string()]),
-                no_cache: Some(true),
-                ..AnalyzeParams::default()
-            },
-        )
+        let result = run_analyze(AnalyzeParams {
+            root: Some(project.path().display().to_string()),
+            only_rules: Some(vec!["unused-deps".to_string()]),
+            no_cache: Some(true),
+            ..AnalyzeParams::default()
+        })
         .await
         .expect("api result");
         assert_eq!(result.is_error, Some(false));
@@ -575,13 +528,9 @@ mod tests {
         assert_eq!(entries[0]["flag"], "--only-rules unused-deps");
     }
 
-    /// `typeAware.enabled` in config makes `fallow dead-code` type-aware. The
-    /// typed route cannot run that, so the tool runs the CLI for every family.
     #[tokio::test]
-    async fn config_type_aware_falls_back_to_the_cli() {
-        use super::super::api_runtime::{
-            MISSING_FALLBACK_BINARY, assert_cli_fallback_ran, write_type_aware_config,
-        };
+    async fn configured_type_aware_runs_in_process() {
+        use super::super::api_runtime::{assert_report, write_type_aware_config};
         let project = tempfile::tempdir().expect("project");
         std::fs::write(
             project.path().join("package.json"),
@@ -600,8 +549,7 @@ mod tests {
                 no_cache: Some(true),
                 ..AnalyzeParams::default()
             };
-            assert!(!requires_cli_fallback(&params));
-            assert_cli_fallback_ran(run_analyze(MISSING_FALLBACK_BINARY, params).await);
+            assert_report(run_analyze(params).await, "dead-code");
         }
 
         // `type_aware: false` keeps the run syntactic on both routes.
@@ -611,9 +559,7 @@ mod tests {
             type_aware: Some(false),
             ..AnalyzeParams::default()
         };
-        let result = run_analyze(MISSING_FALLBACK_BINARY, off())
-            .await
-            .expect("the typed route answers");
+        let result = run_analyze(off()).await.expect("the typed route answers");
         assert_eq!(result.is_error, Some(false));
         let args = build_analyze_args(&off()).expect("analyze args");
         assert!(args.contains(&"--no-type-aware".to_string()), "{args:?}");
@@ -625,9 +571,7 @@ mod tests {
     /// tool needs no CLI.
     #[tokio::test]
     async fn config_dead_code_baseline_stays_on_the_typed_route() {
-        use super::super::api_runtime::{
-            MISSING_FALLBACK_BINARY, baselines_config_project, typed_result_json,
-        };
+        use super::super::api_runtime::{baselines_config_project, typed_result_json};
         let project = baselines_config_project(r#"{"dead_code":"d.json"}"#);
 
         for only_rules in [None, Some(vec!["unused-file".to_string()])] {
@@ -637,7 +581,7 @@ mod tests {
                 no_cache: Some(true),
                 ..AnalyzeParams::default()
             };
-            let json = typed_result_json(run_analyze(MISSING_FALLBACK_BINARY, params).await);
+            let json = typed_result_json(run_analyze(params).await);
             assert_eq!(json["baseline_staleness"]["source"], "config", "{json}");
         }
     }

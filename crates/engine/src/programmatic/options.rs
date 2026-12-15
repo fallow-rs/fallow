@@ -488,6 +488,8 @@ fallow_types::flag_set! {
 /// Options for complexity / health analysis.
 #[derive(Debug, Clone, Default)]
 pub struct ComplexityOptions {
+    /// Runtime observations and thresholds for the signed coverage provider.
+    pub runtime_coverage: Option<crate::health::RuntimeCoverageOptions>,
     /// Shared analysis options.
     pub analysis: AnalysisOptions,
     /// Override for the cyclomatic complexity threshold.

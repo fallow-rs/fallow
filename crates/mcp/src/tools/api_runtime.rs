@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use fallow_engine::programmatic::AnalysisOptions;
-use fallow_engine::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED;
+
 use fallow_engine::programmatic::run::{EnvSnapshot, EnvVar};
 use fallow_engine::programmatic::{CoverageInputs, load_health_config, resolve_coverage_inputs};
 use fallow_output::ProgrammaticError;
@@ -37,7 +37,11 @@ where
 {
     let call = ApiCall {
         tool,
-        timeout: super::timeout_duration(),
+        timeout: if tool == "similar_code" {
+            super::similar_code::similar_code_timeout()
+        } else {
+            super::timeout_duration()
+        },
         request: request_cancellation(),
         cancellation,
         abandoned: &ABANDONED_API_CALLS,
@@ -247,6 +251,10 @@ pub(super) fn shared_analysis_options(
         EnvScope::Own => (None, None, None),
     };
     AnalysisOptions {
+        gates: fallow_engine::programmatic::GateOptions {
+            type_aware_policy: fallow_engine::programmatic::TypeAwarePolicy::Configured,
+            ..Default::default()
+        },
         semantic_refinement: Some(fallow_type_aware::refine_programmatic_dead_code),
         root: non_empty_path(shared.root),
         config_path: non_empty_path(shared.config),
@@ -287,7 +295,7 @@ pub(super) fn json_success(tool: &str, value: &serde_json::Value) -> CallToolRes
     json_success_with_limit(tool, value, super::server_output_limit())
 }
 
-fn json_success_with_limit(
+pub(super) fn json_success_with_limit(
     tool: &str,
     value: &serde_json::Value,
     max_output_bytes: usize,
@@ -305,34 +313,39 @@ fn json_success_with_limit(
             max_output_bytes,
         );
     }
-    CallToolResult::structured(value.clone())
+    let mut result = CallToolResult::structured(value.clone());
+    if matches!(value["exit_code"].as_u64(), Some(2 | 8)) {
+        result.is_error = Some(true);
+    }
+    result
 }
 
-/// The type-aware choice of a typed call. The typed route runs only when the
-/// parameter does not request type-aware analysis, so it passes `false` on as
-/// an explicit opt-out, and `None` leaves the choice to the config.
 pub(super) fn typed_type_aware(
-    param: Option<bool>,
+    enabled: Option<bool>,
+    projects: Option<&[String]>,
+    require: Option<crate::params::TypeAwareRequireParam>,
 ) -> fallow_engine::programmatic::TypeAwareOptions {
+    use crate::params::TypeAwareRequireParam;
     fallow_engine::programmatic::TypeAwareOptions {
-        enabled: param,
-        ..fallow_engine::programmatic::TypeAwareOptions::default()
+        enabled: enabled.or_else(|| {
+            (projects.is_some_and(|p| !p.is_empty()) || require.is_some()).then_some(true)
+        }),
+        projects: projects
+            .unwrap_or_default()
+            .iter()
+            .map(PathBuf::from)
+            .collect(),
+        require: match require {
+            Some(TypeAwareRequireParam::Complete) => fallow_config::TypeAwareRequire::Complete,
+            _ => fallow_config::TypeAwareRequire::BestEffort,
+        },
     }
 }
 
-/// The typed route refused a run that only the CLI reproduces: the
-/// environment or the project config turns on type-aware analysis. The tool
-/// then runs the CLI.
-pub(super) fn typed_error_needs_cli(error: &ProgrammaticError) -> bool {
-    error.code.as_deref() == Some(TYPE_AWARE_CONFIG_UNSUPPORTED)
-}
-
-/// Render a finished typed-route result, or `None` when the tool must run the
-/// CLI instead (see [`typed_error_needs_cli`]).
 pub(super) fn typed_tool_result(
     tool: &str,
     result: Result<serde_json::Value, ProgrammaticError>,
-) -> Option<CallToolResult> {
+) -> CallToolResult {
     match result {
         Ok(mut value) => {
             if super::REPORT_ONLY
@@ -341,23 +354,17 @@ pub(super) fn typed_tool_result(
             {
                 super::apply_report_only(&mut value);
             }
-            Some(json_success(tool, &value))
+            json_success(tool, &value)
         }
-        Err(err) if typed_error_needs_cli(&err) => None,
-        Err(err) => Some(CallToolResult::error(vec![ContentBlock::text(
-            programmatic_error_body(&err),
-        )])),
+        Err(err) => CallToolResult::error(vec![ContentBlock::text(programmatic_error_body(&err))]),
     }
 }
 
-/// The `_api_value` form of [`typed_tool_result`]: `Ok(None)` asks the caller
-/// to run the CLI.
 pub(super) fn typed_api_value(
     result: Result<serde_json::Value, ProgrammaticError>,
 ) -> Result<Option<serde_json::Value>, String> {
     match result {
         Ok(value) => Ok(Some(value)),
-        Err(err) if typed_error_needs_cli(&err) => Ok(None),
         Err(err) => Err(programmatic_error_body(&err)),
     }
 }
@@ -374,22 +381,13 @@ pub(super) fn programmatic_error_body(error: &ProgrammaticError) -> String {
     .to_string()
 }
 
-/// A binary that does not exist. A tool test that passes it proves the CLI
-/// fallback ran when the result is the spawn error.
-#[cfg(test)]
-pub(super) const MISSING_FALLBACK_BINARY: &str = "missing-fallow-binary-for-fallback";
-
-/// Assert that the tool ran the CLI: it got as far as the spawn of
-/// [`MISSING_FALLBACK_BINARY`].
 #[cfg(test)]
 #[track_caller]
-pub(super) fn assert_cli_fallback_ran(result: Result<CallToolResult, McpError>) {
-    let err = result.expect_err("the CLI fallback cannot start");
-    assert!(
-        err.message.contains(&format!(
-            "Failed to execute fallow binary '{MISSING_FALLBACK_BINARY}'"
-        )),
-        "{err:?}"
+pub(super) fn assert_report(result: Result<CallToolResult, McpError>, kind: &str) {
+    let result = result.expect("in-process tool call");
+    assert_eq!(
+        result.structured_content.as_ref().expect("report")["kind"],
+        kind
     );
 }
 
@@ -452,6 +450,20 @@ pub(super) fn typed_result_json(result: Result<CallToolResult, McpError>) -> ser
 #[cfg(test)]
 pub(super) fn write_type_aware_config(root: &std::path::Path, config: &str) {
     std::fs::write(root.join(".fallowrc.json"), config).expect("write type-aware config");
+}
+
+pub(super) fn type_aware_requested(
+    type_aware: Option<bool>,
+    projects: Option<&[String]>,
+    require: Option<&crate::params::TypeAwareRequireParam>,
+) -> bool {
+    type_aware == Some(true)
+        || projects.is_some_and(|projects| !projects.is_empty())
+        || require.is_some()
+}
+
+pub(super) fn filled(value: Option<&str>) -> bool {
+    value.is_some_and(|value| !value.is_empty())
 }
 
 #[cfg(test)]
