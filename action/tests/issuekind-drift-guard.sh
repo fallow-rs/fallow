@@ -66,9 +66,9 @@ fallow_dead_code_schema_rows() {
 }
 
 issuekind_schema_field() {
-  local id="$1" field="$2" rows row_id row_key row_counts row_label row_anchor
+  local id="$1" field="$2" rows row_id row_key row_counts
   rows="$(fallow_dead_code_schema_rows)" || return 1
-  while IFS=$'\t' read -r row_id row_key row_counts row_label row_anchor; do
+  while IFS=$'\t' read -r row_id row_key row_counts; do
     [ -z "$row_id" ] && continue
     if [ "$row_id" != "$id" ]; then
       continue
@@ -76,8 +76,6 @@ issuekind_schema_field() {
     case "$field" in
       result_key) printf '%s\n' "$row_key" ;;
       counts_in_total) printf '%s\n' "$row_counts" ;;
-      summary_label) printf '%s\n' "$row_label" ;;
-      summary_docs_anchor) printf '%s\n' "$row_anchor" ;;
       *) return 1 ;;
     esac
     return 0
@@ -120,10 +118,10 @@ issuekind_diagnostic_code() {
 
 # Resolve the canonical dead-code id list from the typed result metadata.
 fallow_dead_code_ids() {
-  local rows row_id _row_key _row_counts _row_label _row_anchor
+  local rows row_id _row_key _row_counts
   if rows="$(fallow_dead_code_schema_rows)" && [ -n "$rows" ]; then
     echo "__SOURCE__ finding_meta_results.rs result metadata" >&2
-    while IFS=$'\t' read -r row_id _row_key _row_counts _row_label _row_anchor; do
+    while IFS=$'\t' read -r row_id _row_key _row_counts; do
       [ -n "$row_id" ] && printf '%s\n' "$row_id"
     done <<< "$rows"
     return 0
@@ -156,19 +154,8 @@ assert_issuekind_vscode_category_coverage() {
 
   while IFS= read -r id; do
     [ -z "$id" ] && continue
-    # Reuse the json-key map purely to classify dead-code vs non-dead-code: a
-    # successful mapping means a dead-code kind (must be in the catalog); a
-    # failed one is a non-dead-code kind carried by other catalogs.
     if ! key="$(issuekind_json_key "$id")"; then
-      # prop-drilling / thin-wrapper / duplicate-prop-shape are dead-code-tagged
-      # but CLI/JSON-only advisory health signals the LSP does not emit, so they
-      # carry no diagnostic CODE in DIAGNOSTIC_CATEGORIES (same treatment as the
-      # complexity / coverage-gap non-catalog kinds).
-      case "$id" in
-        security-* | code-duplication | complexity | coverage-gap | feature-flag | prop-drilling | thin-wrapper | duplicate-prop-shape)
-          skipped+=("$id") ;;
-        *) unmapped+=("$id") ;;
-      esac
+      unmapped+=("$id")
       continue
     fi
     # deprecated-export-in-use has no editor surface in v1: TypeScript already

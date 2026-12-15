@@ -530,7 +530,7 @@ function cloneGroupKeys(report) {
 
 function healthKeys(report) {
   return report.findings
-    .map((item) => `${item.location.path}|${item.details.name}|${item.location.line}`)
+    .map((item) => `${item.rule}|${item.location.path}|${item.details.name}|${item.location.line}`)
     .toSorted();
 }
 
@@ -937,7 +937,10 @@ try {
         "unused-export|packages/b/src/complex.ts|unusedInB|",
         "unused-file|packages/a/src/orphan.ts||",
       ],
-      health: ["packages/b/src/complex.ts|classify|"],
+      health: [
+        "high-cognitive-complexity|packages/b/src/complex.ts|classify|",
+        "high-crap-score|packages/b/src/complex.ts|classify|",
+      ],
     },
     "workspace @parity/a": {
       deadCode: [

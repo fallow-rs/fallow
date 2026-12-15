@@ -1,6 +1,6 @@
 ---
 source: crates/cli/tests/integration/snapshot_tests.rs
-assertion_line: 3290
+assertion_line: 3186
 expression: redact_health_sarif_version(&json_str)
 ---
 {
@@ -59,7 +59,7 @@ expression: redact_health_sarif_version(&json_str)
                 "text": "File has more lines than the file-length threshold"
               },
               "fullDescription": {
-                "text": "The file exceeds the physical line limit set by `health.maxFileLines`, `--max-file-lines`, or a matching `thresholdOverrides[].maxFileLines` entry. Blank lines and comments count; a trailing newline does not. Disabled (`0`) by default. Emitted as a complexity finding with `exceeded: \"file_lines\"`, name `<file>`, `line_count`, and `max_file_lines`, gated by the `complexity-file-lines` rule. In `fallow audit`, an already-long file stays inherited unless the change adds at least 5 lines, in which case it is reported as worsened."
+                "text": "The file exceeds the physical line limit set by `health.maxFileLines`, `--max-file-lines`, or a matching `thresholdOverrides[].maxFileLines` entry. Blank lines and comments count; a trailing newline does not. Disabled (`0`) by default. Emitted as a complexity finding with `exceeded: \"file_lines\"`, name `<file>`, `line_count`, and `max_file_lines`, gated by the `long-file` rule. In `fallow audit`, an already-long file stays inherited unless the change adds at least 5 lines, in which case it is reported as worsened."
               },
               "helpUri": "https://fallow.tools/docs/rules/long-file/",
               "defaultConfiguration": {
