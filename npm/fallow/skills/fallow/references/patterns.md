@@ -42,7 +42,7 @@ Parse `total_issues` and individual arrays (`unused_files`, `unused_exports`, et
 ### Step 3: Find duplication
 
 ```bash
-fallow dupes --format json --quiet
+fallow duplication --format json --quiet
 ```
 
 ### Step 4: Preview auto-fix
@@ -183,7 +183,7 @@ The official action supports inline PR annotations via GitHub workflow commands.
     max-annotations: 50   # default: 50, limits annotation count
 ```
 
-Annotations appear as inline warnings on the PR diff. They work with all commands (`dead-code`, `dupes`, `health`, and the default combined mode). The `max-annotations` input prevents annotation flooding on large projects.
+Annotations appear as inline warnings on the PR diff. They work with all commands (`dead-code`, `duplication`, `health`, and the default combined mode). The `max-annotations` input prevents annotation flooding on large projects.
 
 ### GitHub Actions: PR-Scoped Check
 
@@ -196,7 +196,7 @@ Annotations appear as inline warnings on the PR diff. They work with all command
 
 ```yaml
 - name: Duplication check
-  run: npx fallow dupes --format json --quiet --threshold 5 --mode exact
+  run: npx fallow duplication --format json --quiet --threshold 5 --mode exact
 ```
 
 Fails if overall duplication exceeds 5%.
@@ -205,7 +205,7 @@ Fails if overall duplication exceeds 5%.
 
 ```yaml
 - name: Check duplication in changed files
-  run: npx fallow dupes --format json --quiet --changed-since ${{ github.event.pull_request.base.sha }}
+  run: npx fallow duplication --format json --quiet --changed-since ${{ github.event.pull_request.base.sha }}
 ```
 
 Only reports duplication in files modified by the PR.
@@ -343,15 +343,15 @@ As you fix existing issues or lower the severity of baselined health findings, u
 fallow baselines prune --only-analyses dead-code --dead-code-baseline fallow-baselines/dead-code.json --format json --quiet
 ```
 
-With `baselines.dead_code`, `baselines.health` and `baselines.dupes` in the config, every command reads its baseline without a flag, and `fallow baselines prune` prunes all three files in one run. Pass `--only-analyses <dead-code|health|dupes>` to select specific baseline kinds when other configured baselines use a different mode. Pass `--production` or `--include-entry-exports` when the file was saved with that flag, or the prune refuses the file. Use `--save-baseline` only to record new findings on purpose. `fallow hooks install --target git --prune-baselines` runs the prune in the pre-commit hook and stages the pruned files.
+With `baselines.dead_code`, `baselines.health` and `baselines.duplication` in the config, every command reads its baseline without a flag, and `fallow baselines prune` prunes all three files in one run. Pass `--only-analyses <dead-code|health|duplication>` to select specific baseline kinds when other configured baselines use a different mode. Pass `--production` or `--include-entry-exports` when the file was saved with that flag, or the prune refuses the file. Use `--save-baseline` only to record new findings on purpose. `fallow hooks install --target git --prune-baselines` runs the prune in the pre-commit hook and stages the pruned files.
 
 ### Duplication baseline
 
 Same pattern works for duplication:
 
 ```bash
-fallow dupes --format json --quiet --save-baseline fallow-baselines/dupes.json --threshold 5
-fallow dupes --format json --quiet --baseline fallow-baselines/dupes.json --threshold 5
+fallow duplication --format json --quiet --save-baseline fallow-baselines/duplication.json --threshold 5
+fallow duplication --format json --quiet --baseline fallow-baselines/duplication.json --threshold 5
 ```
 
 ---
@@ -398,7 +398,7 @@ Enforce a maximum duplication percentage.
 ### Step 1: Measure current duplication
 
 ```bash
-fallow dupes --format json --quiet
+fallow duplication --format json --quiet
 ```
 
 Check `duplication_percentage` in the JSON output.
@@ -408,7 +408,7 @@ Check `duplication_percentage` in the JSON output.
 If current duplication is 3.8%, set threshold to 5%:
 
 ```bash
-fallow dupes --format json --quiet --threshold 5
+fallow duplication --format json --quiet --threshold 5
 ```
 
 Exits with code 1 if duplication exceeds 5%.
@@ -422,7 +422,7 @@ As you reduce duplication, lower the threshold.
 To ignore duplication within the same directory (local helpers, similar test files):
 
 ```bash
-fallow dupes --format json --quiet --threshold 5 --skip-local
+fallow duplication --format json --quiet --threshold 5 --skip-local
 ```
 
 ---
@@ -486,15 +486,15 @@ fallow migrate
 ```
 
 Maps jscpd settings:
-- `minTokens` → `duplicates.minTokens`
-- `minLines` → `duplicates.minLines`
-- `threshold` → `duplicates.threshold`
-- `mode` → `duplicates.mode`
+- `minTokens` → `duplication.minTokens`
+- `minLines` → `duplication.minLines`
+- `threshold` → `duplication.threshold`
+- `mode` → `duplication.mode`
 
 ### Step 3: Compare results
 
 ```bash
-fallow dupes --format json --quiet
+fallow duplication --format json --quiet
 ```
 
 ### Detection mode mapping
@@ -628,7 +628,7 @@ Cross-reference dead code with duplication findings to find high-priority cleanu
 ### Step 1: Run combined analysis
 
 ```bash
-fallow dead-code --format json --quiet --include-dupes
+fallow dead-code --format json --quiet --include-duplication
 ```
 
 This adds duplication context to dead code findings, identifying clone instances that exist in unused files or overlap with unused exports.
@@ -874,11 +874,11 @@ Caveat for root-only path aliases: in monorepos where TypeScript path aliases (e
 
 ### Baseline flags
 
-`--save-regression-baseline` / `--regression-baseline` / `--fail-on-regression` / `--tolerance` are count-based gates for `dead-code`, `architecture`, bare combined mode, and `flags --retirement` (a flags baseline needs a PATH; without `--retirement` the options have no effect on `flags` and it warns). `--save-baseline` / `--baseline` are identity-based (track finding identity, fail on new). On bare `fallow` they hold the dead-code baseline only; set `baselines.health` and `baselines.dupes` in the config. `audit` rejects the global baseline flags and uses `--dead-code-baseline` / `--health-baseline` / `--dupes-baseline` instead.
+`--save-regression-baseline` / `--regression-baseline` / `--fail-on-regression` / `--tolerance` are count-based gates for `dead-code`, `architecture`, bare combined mode, and `flags --retirement` (a flags baseline needs a PATH; without `--retirement` the options have no effect on `flags` and it warns). `--save-baseline` / `--baseline` are identity-based (track finding identity, fail on new). On bare `fallow` they hold the dead-code baseline only; set `baselines.health` and `baselines.duplication` in the config. `audit` rejects the global baseline flags and uses `--dead-code-baseline` / `--health-baseline` / `--duplication-baseline` instead.
 
 Save counts to a separate file with `--save-regression-baseline counts.json`. Use `--regression-baseline counts.json` for the comparison.
 
-The paths in `baselines.dead_code`, `baselines.health` and `baselines.dupes` can name one v4 file. Each save updates the selected analysis. Architecture shares the dead-code keys. Health compares function identities. If the analysis settings differ, the comparison exits with code 2. Run with the saved settings or save a new baseline after review.
+The paths in `baselines.dead_code`, `baselines.health` and `baselines.duplication` can name one v4 file. Each save updates the selected analysis. Architecture shares the dead-code keys. Health compares function identities. If the analysis settings differ, the comparison exits with code 2. Run with the saved settings or save a new baseline after review.
 
 Run `fallow migrate --from old.json` to print the converted baseline. Check the settings before you use it. If the old file lacks identities, save a new baseline from the original project revision.
 

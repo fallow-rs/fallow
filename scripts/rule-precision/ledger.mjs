@@ -34,7 +34,7 @@ const ruleOf = (finding, key) => {
   return parts.length >= 3 && parts[1] ? parts[1] : ruleIdFromKey(key);
 };
 
-// `health` and `dupes` findings have no finding ID. Each entry names where
+// `health` and `duplication` findings have no finding ID. Each entry names where
 // one kind of finding sits in the report, its rule, and the fields that
 // identify one finding across runs of the same commit.
 const UNNAMED_FINDINGS = [

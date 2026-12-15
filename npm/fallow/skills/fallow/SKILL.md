@@ -49,7 +49,7 @@ If `$ARGUMENTS` is provided, use it as the `--root` path or pass it as the targe
 1. **Always use `--format json --quiet`** for machine-readable output and parse stdout as JSON. Compact JSON is the default; never depend on whitespace or add `--pretty` in agent pipelines. Keep stderr separate so diagnostics remain visible; never merge it into the JSON stream with `2>&1`.
 2. **Preserve and interpret the exit status.** In every format, 0 means no enforced gate failed. Exit 1 means an enforced gate failed. Use `--report-only` to keep the findings and the computed `gate_outcomes` with `enforced: false`. Exit 2 means invalid input, an execution error or an incomplete required comparison. Check the status even if stdout contains a report. Do not force a successful status. This can hide configuration errors and failed gates. See `fallow schema` for other codes, including 8 for `security --gate`.
 3. **Use `--explain`** to include a `_meta` object in JSON output with metric definitions, ranges, and interpretation hints. In human format, `--explain` prints a `Description:` line under each section header.
-4. **Use the root `kind` field** to identify typed JSON envelopes (`dead-code`, `dead-code-grouped`, `architecture`, `architecture-grouped`, `health`, `dupes`, `combined`, `audit`, etc.).
+4. **Use the root `kind` field** to identify typed JSON envelopes (`dead-code`, `dead-code-grouped`, `architecture`, `architecture-grouped`, `health`, `duplication`, `combined`, `audit`, etc.).
 5. **Filter rules by report code or group** with `--only-rules` or `--skip-rules`.
 6. **Always preview fixes and wait for approval.** Save the full JSON output of `fix --dry-run`. Show the proposed edits to the user. After approval, use `fix --plan <file>` with the same scope and policy flags.
 7. **All output paths are relative** to the project root
@@ -102,7 +102,7 @@ Route by intent before reaching for the big analysis commands. Same matrix as `f
 | check untested-but-reachable code | `fallow health --coverage-gaps` |
 | run only the tests a change affects | `fallow list --affected-tests --base <ref>`; Advisory: stdout lists every test file when the diff needs a full run. Keep the full suite in CI. |
 | improve or check the tests of a change | `fallow mutation --plan --base <ref>`; The plan runs no code. Without `--plan`, the command runs the project tests against each mutant, so ask the user first. |
-| consolidate duplication | `fallow dupes --trace dup:<fingerprint>` |
+| consolidate duplication | `fallow duplication --trace dup:<fingerprint>` |
 | find feature flags | `fallow flags` |
 | check which architecture rules apply to a file before changing it | `fallow guard <files>` |
 | check import cycles, boundaries and policy rules after changing code | `fallow architecture` |
@@ -115,7 +115,7 @@ Route by intent before reaching for the big analysis commands. Same matrix as `f
 
 `fallow <command> --help` prints the live flag list for any command; `fallow schema` dumps the whole CLI definition as JSON.
 
-Full command catalogue, one row per command: **[references/cli-reference.md](references/cli-reference.md)**. Each command and each shared topic has its own file with the complete flag specifications. Read only the file that you need: [agent](references/cli/agent.md), [architecture](references/cli/architecture.md), [audit](references/cli/audit.md), [ci](references/cli/ci.md), [ci-integration](references/cli/ci-integration.md), [cloud](references/cli/cloud.md), [config](references/cli/config.md), [configuration](references/cli/configuration.md), [coverage](references/cli/coverage.md), [dead-code](references/cli/dead-code.md), [decision-surface](references/cli/decision-surface.md), [dupes](references/cli/dupes.md), [environment-variables](references/cli/environment-variables.md), [explain](references/cli/explain.md), [fix](references/cli/fix.md), [flags](references/cli/flags.md), [global-flags](references/cli/global-flags.md), [health](references/cli/health.md), [hooks](references/cli/hooks.md), [impact](references/cli/impact.md), [init](references/cli/init.md), [inline-suppression](references/cli/inline-suppression.md), [inspect](references/cli/inspect.md), [json-output](references/cli/json-output.md), [license](references/cli/license.md), [list](references/cli/list.md), [migrate](references/cli/migrate.md), [mutation](references/cli/mutation.md), [output-formats](references/cli/output-formats.md), [plugin-check](references/cli/plugin-check.md), [schema](references/cli/schema.md), [security](references/cli/security.md), [telemetry](references/cli/telemetry.md), [trace](references/cli/trace.md).
+Full command catalogue, one row per command: **[references/cli-reference.md](references/cli-reference.md)**. Each command and each shared topic has its own file with the complete flag specifications. Read only the file that you need: [agent](references/cli/agent.md), [architecture](references/cli/architecture.md), [audit](references/cli/audit.md), [ci](references/cli/ci.md), [ci-integration](references/cli/ci-integration.md), [cloud](references/cli/cloud.md), [config](references/cli/config.md), [configuration](references/cli/configuration.md), [coverage](references/cli/coverage.md), [dead-code](references/cli/dead-code.md), [decision-surface](references/cli/decision-surface.md), [duplication](references/cli/duplication.md), [environment-variables](references/cli/environment-variables.md), [explain](references/cli/explain.md), [fix](references/cli/fix.md), [flags](references/cli/flags.md), [global-flags](references/cli/global-flags.md), [health](references/cli/health.md), [hooks](references/cli/hooks.md), [impact](references/cli/impact.md), [init](references/cli/init.md), [inline-suppression](references/cli/inline-suppression.md), [inspect](references/cli/inspect.md), [json-output](references/cli/json-output.md), [license](references/cli/license.md), [list](references/cli/list.md), [migrate](references/cli/migrate.md), [mutation](references/cli/mutation.md), [output-formats](references/cli/output-formats.md), [plugin-check](references/cli/plugin-check.md), [schema](references/cli/schema.md), [security](references/cli/security.md), [telemetry](references/cli/telemetry.md), [trace](references/cli/trace.md).
 
 ## Issue Types
 
@@ -213,8 +213,8 @@ Start the run when the user asks for better tests or for mutation testing. In ea
 
 ### Find code duplication
 ```bash
-fallow dupes --format json --quiet
-fallow dupes --format json --quiet --mode structural
+fallow duplication --format json --quiet
+fallow duplication --format json --quiet --mode structural
 ```
 
 The default `exact` mode matches AST tokens. Use `structural` to allow consistent local renames. Use `loose` to normalize API names and literals too.

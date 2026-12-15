@@ -93,13 +93,13 @@ fn write_duplication_stale_markers(out: &mut String, report: &DuplicationReport,
 /// Write the clone-groups subsection of the duplication markdown.
 fn write_duplication_groups(out: &mut String, report: &DuplicationReport, root: &Path) {
     let rel = |p: &Path| normalize_uri(&relative_path(p, root).display().to_string());
-    out.push_str("### Duplicates\n\n");
+    out.push_str("### Duplication\n\n");
     for (i, group) in report.clone_groups.iter().enumerate() {
         let instance_count = group.instances.len();
         let location = match group.location {
-            fallow_types::duplicates::CloneLocation::Source => "",
-            fallow_types::duplicates::CloneLocation::Test => ", test",
-            fallow_types::duplicates::CloneLocation::Mixed => ", mixed",
+            fallow_types::duplication::CloneLocation::Source => "",
+            fallow_types::duplication::CloneLocation::Test => ", test",
+            fallow_types::duplication::CloneLocation::Mixed => ", mixed",
         };
         let _ = write!(
             out,

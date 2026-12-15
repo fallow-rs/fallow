@@ -1,12 +1,12 @@
 //! Clone fingerprints and names for report builders.
 
-use fallow_output::dupes_output::{
+use fallow_output::duplication_output::{
     AttributedInstance, CloneFamilyFinding, CloneGroupFinding, CloneInputs, CloneMetadata,
 };
-use fallow_types::duplicates::{CloneFamily, CloneGroup, CloneInstance};
+use fallow_types::duplication::{CloneFamily, CloneGroup, CloneInstance};
 use rayon::prelude::*;
 
-use crate::duplicates::{CloneFingerprintSet, dominant_identifier};
+use crate::duplication::{CloneFingerprintSet, dominant_identifier};
 
 /// The engine supplies report fingerprints and names before the formatter removes fragments.
 #[derive(Clone, Debug)]

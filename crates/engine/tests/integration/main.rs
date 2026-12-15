@@ -8,11 +8,11 @@
 mod cache_model;
 mod churn_cache_transparency;
 mod churn_mailmap;
-mod dupes_consistent_identifiers;
-mod dupes_integration;
-mod dupes_profile;
-mod dupes_span;
-mod dupes_stress_test;
+mod duplication_consistent_identifiers;
+mod duplication_integration;
+mod duplication_profile;
+mod duplication_span;
+mod duplication_stress_test;
 
 mod absent_component_props;
 mod audit_analysis_selection;
@@ -22,7 +22,7 @@ mod audit_config_section;
 mod audit_own_config;
 mod audit_production;
 mod capability_parity;
-mod combined_duplicates_enabled;
+mod combined_duplication_enabled;
 mod combined_production_overrides;
 mod common;
 mod config_baselines;

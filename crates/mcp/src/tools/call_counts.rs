@@ -21,10 +21,10 @@ struct DeadCode {
     total_issues: usize,
 }
 
-/// `find_dupes`: the CLI notes the clone groups after `top`, which the JSON
+/// `find_duplication`: the CLI notes the clone groups after `top`, which the JSON
 /// names `clone_groups_shown`.
 #[derive(Deserialize)]
-struct Dupes {
+struct Duplication {
     clone_groups_shown: usize,
 }
 
@@ -68,7 +68,7 @@ pub(super) fn result_count(tool: &str, text: &str) -> Option<usize> {
                 .ok()
                 .map(|out| out.total_issues)
         }
-        "find_dupes" => serde_json::from_str::<Dupes>(text)
+        "find_duplication" => serde_json::from_str::<Duplication>(text)
             .ok()
             .map(|out| out.clone_groups_shown),
         "check_health" => health_count(serde_json::from_str(text).ok()?),
@@ -99,7 +99,7 @@ pub(super) fn has_count(tool: &str) -> bool {
         "analyze"
             | "check_changed"
             | "check_architecture"
-            | "find_dupes"
+            | "find_duplication"
             | "check_health"
             | "audit"
     )
@@ -118,9 +118,9 @@ mod tests {
     }
 
     #[test]
-    fn dupes_counts_the_clone_groups_after_top_like_the_cli() {
+    fn duplication_counts_the_clone_groups_after_top_like_the_cli() {
         let text = r#"{"clone_groups":[{}],"clone_groups_shown":1,"clone_groups_omitted":4,"stats":{"clone_groups":5}}"#;
-        assert_eq!(result_count("find_dupes", text), Some(1));
+        assert_eq!(result_count("find_duplication", text), Some(1));
     }
 
     #[test]

@@ -159,7 +159,7 @@ fn push_plugin_hidden_dir_scope(
 
 /// Discover files with plugin-aware hidden directory traversal.
 ///
-/// Convenience wrapper for command paths (list, dupes, health, flags, coverage)
+/// Convenience wrapper for command paths (list, duplication, health, flags, coverage)
 /// that don't already have workspaces / root `package.json` on hand. Internally
 /// loads the root `package.json` and discovers workspaces so plugin-contributed
 /// hidden directories (e.g. React Router's `.client` / `.server` folders) AND

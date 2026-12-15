@@ -25,7 +25,7 @@ const fn source_slot(kind: BaselineKind) -> usize {
     match kind {
         BaselineKind::DeadCode => 0,
         BaselineKind::Health => 1,
-        BaselineKind::Dupes => 2,
+        BaselineKind::Duplication => 2,
     }
 }
 
@@ -50,7 +50,7 @@ pub fn recorded_source(kind: BaselineKind) -> Option<BaselineSource> {
 pub struct BareRunBaselines {
     pub dead_code: Option<PathBuf>,
     pub health: Option<PathBuf>,
-    pub dupes: Option<PathBuf>,
+    pub duplication: Option<PathBuf>,
 }
 
 impl BareRunBaselines {
@@ -66,8 +66,10 @@ impl BareRunBaselines {
                 BaselineKind::DeadCode,
             ),
             (
-                self.dupes.as_deref().filter(|_| analyses.run_dupes),
-                BaselineKind::Dupes,
+                self.duplication
+                    .as_deref()
+                    .filter(|_| analyses.run_duplication),
+                BaselineKind::Duplication,
             ),
             (
                 self.health.as_deref().filter(|_| analyses.run_health),
@@ -84,7 +86,7 @@ impl crate::DispatchContext<'_> {
         analyses: crate::combined::BareAnalyses,
     ) -> Result<BareRunBaselines, std::process::ExitCode> {
         let cli = self.cli;
-        let [dead_code, health, dupes] = self.effective_baselines(
+        let [dead_code, health, duplication] = self.effective_baselines(
             pending,
             [
                 BaselineRequest {
@@ -100,10 +102,10 @@ impl crate::DispatchContext<'_> {
                     skip_config: !analyses.run_health,
                 },
                 BaselineRequest {
-                    kind: BaselineKind::Dupes,
-                    flag_name: "--dupes-baseline",
+                    kind: BaselineKind::Duplication,
+                    flag_name: "--duplication-baseline",
                     flag: None,
-                    skip_config: !analyses.run_dupes,
+                    skip_config: !analyses.run_duplication,
                 },
             ],
         )?;
@@ -111,7 +113,7 @@ impl crate::DispatchContext<'_> {
         Ok(BareRunBaselines {
             dead_code: path(dead_code),
             health: path(health),
-            dupes: path(dupes),
+            duplication: path(duplication),
         })
     }
 }

@@ -61,8 +61,8 @@ fn dead_code_writes_the_json_report_beside_the_human_report() {
 }
 
 #[test]
-fn dupes_writes_the_json_report() {
-    assert_sidecar_matches(|args| run_fallow("dupes", FIXTURE, args));
+fn duplication_writes_the_json_report() {
+    assert_sidecar_matches(|args| run_fallow("duplication", FIXTURE, args));
 }
 
 #[test]
@@ -225,7 +225,7 @@ fn a_trace_option_is_refused_before_the_file_is_touched() {
     fs::write(&file, "{\"old\": true}\n").unwrap();
     for (command, trace) in [
         ("dead-code", ["--trace-file", "src/utils.ts"]),
-        ("dupes", ["--trace", "src/utils.ts:1"]),
+        ("duplication", ["--trace", "src/utils.ts:1"]),
     ] {
         let mut args = trace.to_vec();
         args.extend(["--json-file", arg(&file)]);

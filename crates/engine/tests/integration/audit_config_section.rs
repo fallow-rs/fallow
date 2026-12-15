@@ -234,7 +234,7 @@ fn config_baseline_on_an_empty_changeset_fails_only_for_a_missing_file() {
 
 #[test]
 fn a_missing_config_baseline_fails_with_its_key() {
-    for key in ["dead_code", "health", "dupes"] {
+    for key in ["dead_code", "health", "duplication"] {
         let (_dir, root) =
             finding_repository("baselines", &format!(r#"{{"{key}": "baseline.json"}}"#));
         let err = run_audit(&options(&root, "HEAD~1")).expect_err("a missing file must fail");

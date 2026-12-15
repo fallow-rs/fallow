@@ -200,7 +200,7 @@ fn audit_json(dir: &Path, extra: &[&str]) -> (i32, serde_json::Value) {
         "--no-cache",
         "--no-css",
         "--skip",
-        "dupes",
+        "duplication",
     ];
     args.extend_from_slice(extra);
     let output = run_fallow_raw(&args);

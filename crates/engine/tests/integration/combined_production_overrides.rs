@@ -32,7 +32,8 @@ const SENTINEL: &str = r"export function modeSentinel(value: number) {
 #[test]
 fn combined_sections_follow_the_production_overrides() {
     for mask in 0_u8..8 {
-        let (dead_code, health, dupes) = (mask & 0b001 != 0, mask & 0b010 != 0, mask & 0b100 != 0);
+        let (dead_code, health, duplication) =
+            (mask & 0b001 != 0, mask & 0b010 != 0, mask & 0b100 != 0);
         let project = tempfile::tempdir().expect("project");
         let root = project.path();
         write(
@@ -43,7 +44,7 @@ fn combined_sections_follow_the_production_overrides() {
         write(
             root,
             ".fallowrc.json",
-            r#"{"duplicates":{"minTokens":10,"minLines":2,"ignoreDefaults":false},"health":{"maxCyclomatic":2,"maxCognitive":2}}"#,
+            r#"{"duplication":{"minTokens":10,"minLines":2,"ignoreDefaults":false},"health":{"maxCyclomatic":2,"maxCognitive":2}}"#,
         );
         write(root, "src/index.ts", "export const entry = true;\n");
         write(root, "src/mode-sentinel.test.ts", SENTINEL);
@@ -57,7 +58,7 @@ fn combined_sections_follow_the_production_overrides() {
             },
             production_dead_code: Some(dead_code),
             production_health: Some(health),
-            production_dupes: Some(dupes),
+            production_duplication: Some(duplication),
             flags: CombinedFlags::ALL_DOMAINS.with(CombinedFlags::INCLUDE_ENTRY_EXPORTS),
             health_options: ComplexityOptions {
                 flags: ComplexityFlags::COMPLEXITY,
@@ -72,7 +73,7 @@ fn combined_sections_follow_the_production_overrides() {
         for (section, production) in [
             ("dead_code", dead_code),
             ("health", health),
-            ("dupes", dupes),
+            ("duplication", duplication),
         ] {
             let text = json[section].to_string();
             assert_eq!(

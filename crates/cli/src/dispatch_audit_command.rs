@@ -11,7 +11,7 @@ pub(super) fn dispatch_audit_command(
     let crate::cli_args::AuditArgs {
         dead_code_baseline,
         health_baseline,
-        dupes_baseline,
+        duplication_baseline,
         max_crap,
         coverage,
         coverage_root,
@@ -66,7 +66,7 @@ pub(super) fn dispatch_audit_command(
     let args = AuditDispatchArgs {
         dead_code_baseline,
         health_baseline,
-        dupes_baseline,
+        duplication_baseline,
         max_crap,
         coverage,
         coverage_root,

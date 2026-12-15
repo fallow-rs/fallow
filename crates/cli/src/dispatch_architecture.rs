@@ -74,7 +74,7 @@ pub(super) fn dispatch_architecture_command(
                 symbol_impact: None,
                 performance: dispatch.cli.performance,
             },
-            include_dupes: false,
+            include_duplication: false,
             type_aware: dispatch.cli.type_aware_override(),
             type_aware_project: dispatch.cli.type_aware_project.clone(),
             type_aware_require: dispatch.cli.type_aware_require,

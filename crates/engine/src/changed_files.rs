@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use fallow_types::results::{AnalysisResults, SecurityFinding};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::duplicates::{self, DuplicationReport};
+use crate::duplication::{self, DuplicationReport};
 use crate::result_scope::{
     Anchor, ComponentRule, OwnerRule, ProjectFinding, ResultScope, SiteRule,
 };
@@ -1166,7 +1166,7 @@ pub(crate) fn filter_duplication_by_path_scope(
     report
         .stale_suppressions
         .retain(|finding| scope.contains(&finding.path));
-    duplicates::refresh_scoped_report(report, root);
+    duplication::refresh_scoped_report(report, root);
 }
 
 #[cfg(test)]
@@ -1177,7 +1177,7 @@ mod rename_tests;
 mod tests {
     use super::*;
     use fallow_types::{
-        duplicates::{CloneGroup, CloneInstance, DuplicationStats},
+        duplication::{CloneGroup, CloneInstance, DuplicationStats},
         output_dead_code::{
             EmptyCatalogGroupFinding, UnusedDependencyFinding, UnusedExportFinding,
             UnusedFileFinding,
@@ -1776,7 +1776,7 @@ mod tests {
                     token_count: 20,
                     line_count: 5,
                     similarity: None,
-                    location: fallow_types::duplicates::CloneLocation::Source,
+                    location: fallow_types::duplication::CloneLocation::Source,
                 },
                 CloneGroup {
                     instances: vec![
@@ -1804,7 +1804,7 @@ mod tests {
                     token_count: 20,
                     line_count: 5,
                     similarity: None,
-                    location: fallow_types::duplicates::CloneLocation::Source,
+                    location: fallow_types::duplication::CloneLocation::Source,
                 },
             ],
             near_clone_groups: Vec::new(),
@@ -1862,7 +1862,7 @@ mod tests {
             token_count: line_count * 10,
             line_count,
             similarity: None,
-            location: fallow_types::duplicates::CloneLocation::Source,
+            location: fallow_types::duplication::CloneLocation::Source,
         };
         let mut report = DuplicationReport {
             clone_groups: vec![

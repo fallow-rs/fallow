@@ -1572,7 +1572,7 @@ mod tests {
         assert_eq!(json["result"]["kind"].as_str(), Some("combined"));
         assert!(json["result"]["dead_code"]["summary"].is_object());
         assert!(json["result"]["dead_code"]["findings"].is_array());
-        assert!(json["result"]["dupes"]["stats"].is_object());
+        assert!(json["result"]["duplication"]["stats"].is_object());
         assert!(json["result"]["health"]["summary"].is_object());
         assert_eq!(json["calls"][0]["tool"].as_str(), Some("combined"));
         assert_eq!(json["calls"][0]["ok"].as_bool(), Some(true));
@@ -2143,7 +2143,7 @@ mod tests {
             ("analyze", "save_regression_baseline"),
             ("check_changed", "save_baseline"),
             ("check_changed", "save_regression_baseline"),
-            ("find_dupes", "save_baseline"),
+            ("find_duplication", "save_baseline"),
             ("check_health", "save_baseline"),
             ("check_health", "save_snapshot"),
         ] {
@@ -2374,11 +2374,11 @@ mod tests {
     }
 
     #[test]
-    fn build_tool_args_find_dupes_includes_dupes_subcommand() {
+    fn build_tool_args_find_duplication_includes_duplication_subcommand() {
         let params = serde_json::json!({ "root": "/tmp/proj" });
-        let args =
-            build_tool_args(CodeModeTool::FindDupes, params).expect("find_dupes args should build");
-        assert!(args.contains(&"dupes".to_string()));
+        let args = build_tool_args(CodeModeTool::FindDuplication, params)
+            .expect("find_duplication args should build");
+        assert!(args.contains(&"duplication".to_string()));
     }
 
     #[test]
@@ -3338,7 +3338,7 @@ mod tests {
         let empty_snapshot = serde_json::json!({ "save_snapshot": "" });
         assert!(reject_file_write_params(CodeModeTool::CheckHealth, &empty_snapshot).is_err());
         let baseline = serde_json::json!({ "save_baseline": "b.json" });
-        assert!(reject_file_write_params(CodeModeTool::FindDupes, &baseline).is_err());
+        assert!(reject_file_write_params(CodeModeTool::FindDuplication, &baseline).is_err());
     }
 
     /// A memo hit is recorded in `calls[]` but runs nothing, so it must not

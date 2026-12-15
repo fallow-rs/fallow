@@ -22,7 +22,7 @@ pub(super) fn from_file(root: &Path, path: &Path) -> Option<Result<String, Strin
     if !known.iter().any(|field| data.get(*field).is_some())
         && !matches!(
             data["kind"].as_str(),
-            Some("health" | "dupes" | "dead-code")
+            Some("health" | "dupes" | "duplication" | "dead-code")
         )
     {
         return None;
@@ -45,7 +45,7 @@ pub(super) fn convert(
     let file = if data.get("unused_files").is_some() || kind == Some("dead-code") {
         convert_dead_code(&mut data, mode)?;
         json!({"version":4,"dead_code":data})
-    } else if kind == Some("dupes")
+    } else if matches!(kind, Some("dupes" | "duplication"))
         || data.get("clone_groups").is_some()
         || data.get("normalized_clone_fingerprints").is_some()
         || data.get("clone_fingerprints").is_some()
@@ -61,12 +61,12 @@ pub(super) fn convert(
             })
         {
             return Err(
-                "missing normalized clone identities. Run fallow dupes --save-baseline <path>"
+                "missing normalized clone identities. Run fallow duplication --save-baseline <path>"
                     .into(),
             );
         }
-        let settings = BaselineSettings::dupes(&config.duplicates, mode.production);
-        json!({"version":4,"dupes":{"settings":settings,"normalized_clone_fingerprints":keys.map_or(&[][..], Vec::as_slice)}})
+        let settings = BaselineSettings::duplication(&config.duplication, mode.production);
+        json!({"version":4,"duplication":{"settings":settings,"normalized_clone_fingerprints":keys.map_or(&[][..], Vec::as_slice)}})
     } else {
         if kind != Some("health")
             && !["identity_finding_counts", "finding_counts", "findings"]

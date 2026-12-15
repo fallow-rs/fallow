@@ -35,7 +35,7 @@ const countLines = (path) => {
 };
 
 const mockReport = (loaded, testCase, cloneGroups = []) => ({
-  kind: "dupes",
+  kind: "duplication",
   schema_version: loaded.manifest.deterministic_baseline.schema_version,
   protocol_version: 1,
   findings: cloneGroups.map((details) => ({ rule: "code-duplication", details })),
@@ -170,7 +170,7 @@ test("conformance rejects incomplete or out-of-scope fallow reports", () => {
         fileLineCounts,
         loaded.manifest.deterministic_baseline,
       ),
-    /report kind must be dupes/,
+    /report kind must be duplication/,
   );
   assert.throws(
     () =>

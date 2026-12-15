@@ -40,7 +40,7 @@ fn note_stale_baseline_gate_inert(opts: &AuditOptions<'_>) {
     }
     if opts.dead_code_baseline.is_none()
         && opts.health_baseline.is_none()
-        && opts.dupes_baseline.is_none()
+        && opts.duplication_baseline.is_none()
     {
         return;
     }
@@ -48,7 +48,7 @@ fn note_stale_baseline_gate_inert(opts: &AuditOptions<'_>) {
     eprintln!(
         "Note: --fail-on-stale-baseline did not run: `fallow audit` analyzes only the files that \
          changed against its base, which cannot judge a whole-project baseline. Run the gate on \
-         `fallow dead-code`, `fallow dupes` or `fallow health` instead."
+         `fallow dead-code`, `fallow duplication` or `fallow health` instead."
     );
 }
 

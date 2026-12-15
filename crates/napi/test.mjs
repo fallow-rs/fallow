@@ -913,7 +913,7 @@ try {
       deadCode,
       clones: [
         cloneGroupKeys(await detectDuplication(options)),
-        cloneGroupKeys(runCli(binary, parityRoot, ["dupes", ...scope.cli])),
+        cloneGroupKeys(runCli(binary, parityRoot, ["duplication", ...scope.cli])),
       ],
       health: [
         healthKeys(await computeHealth(options)),

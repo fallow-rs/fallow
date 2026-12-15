@@ -225,7 +225,7 @@ pub struct MutationConfig {
     pub include: Vec<String>,
 
     /// Project-root-relative glob patterns for files to exclude from mutation
-    /// testing without affecting `check`, `health`, or `dupes`. Applies to
+    /// testing without affecting `check`, `health`, or `duplication`. Applies to
     /// `--all`, changed-code, and explicit positional CLI path runs. Global
     /// `ignorePatterns` still apply first, and `mutation.ignore` takes
     /// precedence over `mutation.include` and explicit positional CLI paths.

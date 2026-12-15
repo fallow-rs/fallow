@@ -144,7 +144,7 @@ protocol and package parity.
 - A warm run of a persisted cache must give the same result as a
   `--no-cache` run. The cache model tests in
   `crates/engine/tests/integration/cache_model` check this for the graph,
-  extract and dupes caches over edit sequences. The tests in
+  extract and duplication caches over edit sequences. The tests in
   `crates/mutation-runner/src/mutation/cache_model` check it for the mutation result
   cache: they run the real Vitest and `bun test` runners, trace the project
   files that each runner reads, and check that an edit of each traced file

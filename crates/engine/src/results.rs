@@ -17,7 +17,7 @@ use fallow_types::source_fingerprint::SourceFingerprint;
 use fallow_types::workspace::WorkspaceDiagnostic;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::{duplicates, module_graph, trace};
+use crate::{duplication, module_graph, trace};
 
 pub use crate::security::{
     derive_security_severity, enable_security_rules, resolve_security_finding_severity,
@@ -178,7 +178,7 @@ pub struct ProjectAnalysisOutput {
     /// Dead-code findings with optionally retained parser artifacts.
     pub dead_code: DeadCodeAnalysisOutput,
     /// Duplication report for the same file set.
-    pub duplication: duplicates::DuplicationReport,
+    pub duplication: duplication::DuplicationReport,
 }
 
 /// Typed project analysis result with reusable session artifacts.
@@ -187,10 +187,10 @@ pub struct ProjectAnalysisArtifacts {
     /// Dead-code findings with all reusable pipeline artifacts.
     pub dead_code: DeadCodeAnalysisArtifacts,
     /// Duplication report for the same file set.
-    pub duplication: duplicates::DuplicationReport,
-    /// The clone groups that `duplicates.ignoredClones` hid from
+    pub duplication: duplication::DuplicationReport,
+    /// The clone groups that `duplication.ignoredClones` hid from
     /// `duplication`.
-    pub ignored_clone_groups: Vec<duplicates::IgnoredCloneGroup>,
+    pub ignored_clone_groups: Vec<duplication::IgnoredCloneGroup>,
     /// Diff scope the run was limited to, when one was resolved.
     pub changed_files: Option<FxHashSet<PathBuf>>,
     /// Per-file source fingerprints for downstream cache invalidation.
@@ -216,11 +216,11 @@ impl ProjectAnalysisArtifacts {
 #[derive(Debug)]
 pub struct DuplicationAnalysis {
     /// The clone groups after every filter, with statistics.
-    pub report: duplicates::DuplicationReport,
+    pub report: duplication::DuplicationReport,
     /// Files that the built-in duplication ignores skipped, per pattern.
-    pub default_ignore_skips: duplicates::DefaultIgnoreSkips,
-    /// The clone groups that `duplicates.ignoredClones` hid from `report`.
-    pub ignored_clone_groups: Vec<duplicates::IgnoredCloneGroup>,
+    pub default_ignore_skips: duplication::DefaultIgnoreSkips,
+    /// The clone groups that `duplication.ignoredClones` hid from `report`.
+    pub ignored_clone_groups: Vec<duplication::IgnoredCloneGroup>,
 }
 
 /// Typed health analysis result shared by CLI, API, NAPI, and future embedders.

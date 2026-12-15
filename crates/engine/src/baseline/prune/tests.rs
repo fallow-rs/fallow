@@ -12,8 +12,8 @@ use crate::baseline::{
     filter_new_clone_groups, filter_new_health_findings, filter_new_issues,
 };
 
-fn dupes_file(data: &DuplicationBaselineData) -> serde_json::Result<String> {
-    serde_json::to_string(&serde_json::json!({"version":4,"dupes":data}))
+fn duplication_file(data: &DuplicationBaselineData) -> serde_json::Result<String> {
+    serde_json::to_string(&serde_json::json!({"version":4,"duplication":data}))
 }
 fn health_settings() -> BaselineSettings {
     BaselineSettings::health(
@@ -338,7 +338,7 @@ fn dead_code_prune_refuses_a_run_less_complete_than_the_file() {
     );
 }
 
-fn three_clone_groups() -> Vec<crate::duplicates::CloneGroup> {
+fn three_clone_groups() -> Vec<crate::duplication::CloneGroup> {
     vec![
         make_clone_group(vec![
             ("/project/src/a.ts", 1, 10),
@@ -356,18 +356,18 @@ fn three_clone_groups() -> Vec<crate::duplicates::CloneGroup> {
 }
 
 #[test]
-fn dupes_prune_removes_whole_rows() {
+fn duplication_prune_removes_whole_rows() {
     let root = Path::new(ROOT);
     let saved = make_duplication_report(three_clone_groups());
-    let content = dupes_file(&DuplicationBaselineData::from_report(&saved, root)).unwrap();
+    let content = duplication_file(&DuplicationBaselineData::from_report(&saved, root)).unwrap();
     let mut groups = three_clone_groups();
     groups.remove(1);
     let current = make_duplication_report(groups);
 
-    let pruned = prune_dupes_baseline(
+    let pruned = prune_duplication_baseline(
         &content,
         &current,
-        &BaselineSettings::dupes(&fallow_config::DuplicatesConfig::default(), false),
+        &BaselineSettings::duplication(&fallow_config::DuplicationConfig::default(), false),
     )
     .unwrap();
     assert_eq!(pruned.removed.len(), 1);
@@ -375,7 +375,7 @@ fn dupes_prune_removes_whole_rows() {
     let rewritten: DuplicationBaselineData =
         BaselineFile::parse(&pruned.content.expect("rows were removed"))
             .unwrap()
-            .dupes
+            .duplication
             .unwrap();
     assert_eq!(rewritten.normalized_clone_fingerprints.len(), 2);
     assert!(
@@ -386,17 +386,17 @@ fn dupes_prune_removes_whole_rows() {
 }
 
 #[test]
-fn dupes_prune_leaves_a_fresh_save_unchanged() {
+fn duplication_prune_leaves_a_fresh_save_unchanged() {
     let report = make_duplication_report(three_clone_groups());
-    let content = dupes_file(&DuplicationBaselineData::from_report(
+    let content = duplication_file(&DuplicationBaselineData::from_report(
         &report,
         Path::new(ROOT),
     ))
     .unwrap();
-    let pruned = prune_dupes_baseline(
+    let pruned = prune_duplication_baseline(
         &content,
         &report,
-        &BaselineSettings::dupes(&fallow_config::DuplicatesConfig::default(), false),
+        &BaselineSettings::duplication(&fallow_config::DuplicationConfig::default(), false),
     )
     .unwrap();
     assert!(pruned.removed.is_empty());

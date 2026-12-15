@@ -1164,7 +1164,7 @@ fn warn_on_unknown_workspace_keys(
 ///
 /// Deduplicates within the process keyed on the canonical directory, because
 /// `find_and_load` runs multiple times per analysis (combined mode loads config
-/// for check + dupes + health); without the dedupe the same directory would
+/// for check + duplication + health); without the dedupe the same directory would
 /// warn 3+ times per run. Two different directories with coexisting configs
 /// warn independently.
 fn warn_on_coexisting_configs(chosen_path: &Path, shadowed: &[&str]) {
@@ -1224,7 +1224,7 @@ impl FallowConfig {
     /// and deep-merged before this config's values are applied.
     ///
     /// User-supplied glob patterns (`entry`, `ignorePatterns`,
-    /// `dynamicallyLoaded`, `duplicates.ignore`, `similarCode.ignore`, `mutation.include`,
+    /// `dynamicallyLoaded`, `duplication.ignore`, `similarCode.ignore`, `mutation.include`,
     /// `mutation.ignore`, `health.ignore`, `health.thresholdOverrides[].files`, `boundaries.zones[].patterns`, `overrides[].files`,
     /// `ignoreExports[].file`, `ignoreCatalogReferences[].consumer`) are
     /// validated against absolute paths, `..` traversal segments, and invalid
@@ -1265,8 +1265,30 @@ impl FallowConfig {
     /// Refuse remote and outside sources. A migration can write settings from
     /// the merged document to disk, so each source must be in the project.
     pub fn migration_input(root: &Path, path: &Path) -> Result<serde_json::Value, miette::Report> {
+        const OLD_DUPLICATION_KEYS: [(&str, &str); 4] = [
+            ("", "duplicates"),
+            ("/audit", "dupes"),
+            ("/production", "dupes"),
+            ("/baselines", "dupes"),
+        ];
         let mut resolver = ExtendsResolver::new(ConfigLoadOptions::new(false));
-        let merged = resolver.resolve_local(path, 0)?;
+        let mut merged = resolver.resolve_local(path, 0)?;
+        // A v3 child can override individual fields of a migrated parent.
+        // Reject unmigrated parents below. The CLI checks conflicts in the child.
+        for (pointer, old) in OLD_DUPLICATION_KEYS {
+            if let Some(section) = merged
+                .pointer_mut(pointer)
+                .and_then(serde_json::Value::as_object_mut)
+                && let Some(value) = section.remove(old)
+            {
+                deep_merge_json(
+                    section
+                        .entry("duplication")
+                        .or_insert(serde_json::Value::Null),
+                    value,
+                );
+            }
+        }
         for source in resolver.local_values.iter().skip(1) {
             if !source.path.starts_with(root) {
                 return Err(miette::miette!(
@@ -1274,19 +1296,19 @@ impl FallowConfig {
                 ));
             }
             let value = &source.value;
-            let threshold = value["duplicates"]["threshold"].as_f64();
+            let threshold = value["duplication"]["threshold"].as_f64();
             if threshold == Some(0.0)
-                || (threshold.is_some() && merged["duplicates"]["threshold"].as_f64() == Some(0.0))
+                || (threshold.is_some() && merged["duplication"]["threshold"].as_f64() == Some(0.0))
             {
                 return Err(miette::miette!(
-                    "Remove the inherited duplicates.threshold before migrating a disabled v3 gate"
+                    "Remove the inherited duplication.threshold before migrating a disabled v3 gate"
                 ));
             }
             let old_paths = ["deadCodeBaseline", "healthBaseline", "dupesBaseline"]
                 .iter()
                 .any(|key| value["audit"].get(key).is_some());
-            let inherited_clones = value.pointer("/duplicates/ignoredClones");
-            let needs_clone_keys = inherited_clones == merged.pointer("/duplicates/ignoredClones")
+            let inherited_clones = value.pointer("/duplication/ignoredClones");
+            let needs_clone_keys = inherited_clones == merged.pointer("/duplication/ignoredClones")
                 && inherited_clones
                     .and_then(serde_json::Value::as_array)
                     .is_some_and(|keys| {
@@ -1301,6 +1323,12 @@ impl FallowConfig {
             };
             if old_paths
                 || needs_clone_keys
+                || OLD_DUPLICATION_KEYS.iter().any(|&(pointer, old)| {
+                    value
+                        .pointer(pointer)
+                        .and_then(|section| section.get(old))
+                        .is_some()
+                })
                 || value.pointer("/baselines/deadCode").is_some()
                 || value.pointer("/workspaces/packages").is_some()
                 || value.get("regression").is_some()
@@ -1361,11 +1389,20 @@ impl FallowConfig {
     ) -> Result<Self, miette::Report> {
         let outside_keys = super::outside_root::OutsideKeys::from_values(local_values);
         assert_binary_meets_minimum_version(path, &merged, &outside_keys)?;
+        if merged.get("duplicates").is_some() {
+            return Err(miette::miette!(
+                "duplicates was removed in v4. Use duplication. {}",
+                fallow_types::MIGRATE_V4_HINT
+            ));
+        }
         for (section, key, replacement) in [
+            ("audit", "dupes", "audit.duplication"),
+            ("production", "dupes", "production.duplication"),
+            ("baselines", "dupes", "baselines.duplication"),
             ("workspaces", "packages", "workspaces.patterns"),
             ("audit", "deadCodeBaseline", "baselines.dead_code"),
             ("audit", "healthBaseline", "baselines.health"),
-            ("audit", "dupesBaseline", "baselines.dupes"),
+            ("audit", "dupesBaseline", "baselines.duplication"),
             ("regression", "baseline", "the --regression-baseline option"),
             ("baselines", "deadCode", "baselines.dead_code"),
         ] {
@@ -1468,7 +1505,7 @@ impl FallowConfig {
     /// time.
     ///
     /// Covered filesystem glob fields: `entry`, `ignorePatterns`, `ignoreFindings`,
-    /// `dynamicallyLoaded`, `duplicates.ignore`, `similarCode.ignore`, `mutation.include`,
+    /// `dynamicallyLoaded`, `duplication.ignore`, `similarCode.ignore`, `mutation.include`,
     /// `mutation.ignore`, `health.ignore`, `health.thresholdOverrides[].files`, `overrides[].files`, `ignoreExports[].file`,
     /// `ignoreCatalogReferences[].consumer`, `boundaries.zones[].patterns`,
     /// `boundaries.coverage.allowUnmatched`,
@@ -1525,7 +1562,7 @@ impl FallowConfig {
             (coverage, "health.coverage"),
             (self.baselines.dead_code.clone(), "baselines.dead_code"),
             (self.baselines.health.clone(), "baselines.health"),
-            (self.baselines.dupes.clone(), "baselines.dupes"),
+            (self.baselines.duplication.clone(), "baselines.duplication"),
         ]
     }
 
@@ -1623,10 +1660,10 @@ impl FallowConfig {
             "ignoreUnresolvedImports",
             errors,
         );
-        validate_user_globs(&self.duplicates.ignore, "duplicates.ignore", errors);
+        validate_user_globs(&self.duplication.ignore, "duplication.ignore", errors);
         validate_user_globs(
-            &self.duplicates.tests.patterns,
-            "duplicates.tests.patterns",
+            &self.duplication.tests.patterns,
+            "duplication.tests.patterns",
             errors,
         );
         validate_user_globs(&self.similar_code.ignore, "similarCode.ignore", errors);
@@ -1891,7 +1928,7 @@ pub(super) fn unknown_field_hint(path: &Path, reason: &str) -> String {
     {
         return " (annotations belong in a // comment; .fallowrc.json accepts JSONC)".to_owned();
     }
-    // `duplicates` and `typeAware` have an `enabled` key, `boundaries` has not.
+    // `duplication` and `typeAware` have an `enabled` key, `boundaries` has not.
     if reason.contains("unknown field `enabled`") && reason.contains("`presetPublicFiles`") {
         return " (boundaries has no `enabled` key; remove the `boundaries` section to turn the checks off)".to_owned();
     }

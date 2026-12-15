@@ -93,13 +93,13 @@ fn retain_actionable(result: &mut AuditResult) {
             .retain_introduced_results(&mut check.results);
         result.summary.dead_code_issues = comparison.dead_code.visible_introduced_count();
     }
-    if let Some(dupes) = result.dupes.as_mut() {
-        let mut introduced = comparison.dupes.introduced();
-        dupes
+    if let Some(duplication) = result.duplication.as_mut() {
+        let mut introduced = comparison.duplication.introduced();
+        duplication
             .report
             .clone_groups
             .retain(|_| introduced.next().unwrap_or(true));
-        result.summary.duplication_clone_groups = dupes.report.clone_groups.len();
+        result.summary.duplication_clone_groups = duplication.report.clone_groups.len();
     }
 }
 

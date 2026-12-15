@@ -36,7 +36,7 @@ use crate::changed_files::RenamedFile;
 use crate::repo_refs::{BaseAnalysisRoot, resolve_base_analysis_root};
 use fallow_config::{AuditGate, AuditWorsened, ResolvedConfig, RulesConfig};
 use fallow_output::HealthReport;
-use fallow_types::duplicates::CloneGroup;
+use fallow_types::duplication::CloneGroup;
 use fallow_types::results::AnalysisResults;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -162,8 +162,8 @@ impl UnscopedKeys {
 pub struct DuplicationView<'a> {
     /// Clone groups in output order.
     pub clone_groups: Vec<&'a CloneGroup>,
-    /// Clone groups that `duplicates.ignoredClones` hid.
-    pub ignored_groups: &'a [crate::duplicates::IgnoredCloneGroup],
+    /// Clone groups that `duplication.ignoredClones` hid.
+    pub ignored_groups: &'a [crate::duplication::IgnoredCloneGroup],
     /// Root that key paths are relative to.
     pub root: &'a Path,
     /// Duplicated share of the analyzed code, in percent.
@@ -1069,7 +1069,7 @@ pub fn attribute<A: AuditAnalyses>(
                     )
                 };
                 DupeBase {
-                    keys: &snapshot.dupes,
+                    keys: &snapshot.duplication,
                     groups,
                     accepted,
                     renames,

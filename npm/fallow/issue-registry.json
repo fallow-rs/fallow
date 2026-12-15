@@ -5,7 +5,7 @@
     {
       "id": "code-duplication",
       "rule_id": "fallow/code-duplication",
-      "command": "dupes",
+      "command": "duplication",
       "category": "Duplication",
       "description": "Duplicated code block",
       "label": "Code Duplication",
@@ -27,7 +27,7 @@
       "default_severity": null,
       "opt_in": null,
       "frameworks": [],
-      "note": "Reported by fallow dupes (and bare fallow / fallow audit)",
+      "note": "Reported by fallow duplication (and bare fallow / fallow audit)",
       "license": "free",
       "license_note": null,
       "docs_url": "https://fallow.tools/docs/rules/code-duplication/"

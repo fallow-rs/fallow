@@ -306,9 +306,9 @@ fn a_command_without_a_baseline_rejects_the_flag() {
 
 /// Each command that loads a baseline publishes the gate in its own envelope.
 #[test]
-fn dupes_health_and_the_bare_run_publish_the_gate() {
+fn duplication_health_and_the_bare_run_publish_the_gate() {
     let dir = project();
-    for command in ["dupes", "health"] {
+    for command in ["duplication", "health"] {
         let path = dir.path().join(format!("{command}-baseline.json"));
         let path = path.display().to_string();
         let saved = run_fallow_raw(&[
@@ -325,7 +325,7 @@ fn dupes_health_and_the_bare_run_publish_the_gate() {
     save_dead_code_baseline(&dir);
     commit_all(dir.path(), "save baselines");
 
-    for command in ["dupes", "health"] {
+    for command in ["duplication", "health"] {
         let path = dir.path().join(format!("{command}-baseline.json"));
         let path = path.display().to_string();
         let output = run_fallow_raw(&[

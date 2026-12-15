@@ -378,9 +378,9 @@ fn check_envelope() -> Value {
     })
 }
 
-fn dupes_envelope() -> Value {
+fn duplication_envelope() -> Value {
     json!({
-        "kind": "dupes",
+        "kind": "duplication",
         "elapsed_ms": 87,
         "stats": {
             "total_files": 40,
@@ -568,7 +568,7 @@ fn combined_envelope() -> Value {
                 { "path": "package.json", "line": 12, "package_name": "left-pad", "used_in_workspaces": [] }
             ]
         },
-        "dupes": {
+        "duplication": {
             "stats": {
                 "total_files": 40, "files_with_clones": 2, "clone_groups": 1,
                 "clone_instances": 2, "duplicated_lines": 18, "total_lines": 2000,
@@ -628,9 +628,13 @@ fn github_annotations_check_snapshot() {
 }
 
 #[test]
-fn github_annotations_dupes_snapshot() {
-    let rendered = render_annotations(EnvelopeKind::Dupes, &dupes_envelope(), &plain_options());
-    insta::assert_snapshot!("github_annotations_dupes", rendered);
+fn github_annotations_duplication_snapshot() {
+    let rendered = render_annotations(
+        EnvelopeKind::Duplication,
+        &duplication_envelope(),
+        &plain_options(),
+    );
+    insta::assert_snapshot!("github_annotations_duplication", rendered);
 }
 
 #[test]
@@ -919,7 +923,7 @@ fn annotations_stale_suppression_unknown_kind_branch() {
 fn report_from_round_trip_parity() {
     for (kind, envelope) in [
         (EnvelopeKind::DeadCode, check_envelope()),
-        (EnvelopeKind::Dupes, dupes_envelope()),
+        (EnvelopeKind::Duplication, duplication_envelope()),
         (EnvelopeKind::Health, health_envelope()),
         (EnvelopeKind::Audit, audit_envelope()),
         (EnvelopeKind::Security, security_envelope()),
@@ -967,21 +971,21 @@ fn github_summary_check_clean_snapshot() {
 }
 
 #[test]
-fn github_summary_dupes_snapshot() {
+fn github_summary_duplication_snapshot() {
     let rendered = render_summary(
-        EnvelopeKind::Dupes,
-        &dupes_envelope(),
+        EnvelopeKind::Duplication,
+        &duplication_envelope(),
         &LinkContext::default(),
     );
-    insta::assert_snapshot!("github_summary_dupes", rendered);
+    insta::assert_snapshot!("github_summary_duplication", rendered);
 }
 
 #[test]
-fn github_summary_dupes_ranks_families_by_their_best_group() {
+fn github_summary_duplication_ranks_families_by_their_best_group() {
     let rendered = render_summary(
-        EnvelopeKind::Dupes,
+        EnvelopeKind::Duplication,
         &json!({
-            "kind": "dupes",
+            "kind": "duplication",
             "elapsed_ms": 5,
             "stats": {
                 "total_files": 4, "files_with_clones": 4, "clone_groups": 2,
@@ -1043,11 +1047,11 @@ fn github_summary_dupes_ranks_families_by_their_best_group() {
 /// underscores and suggestion prose with parentheses must reach the summary
 /// without markdown escape backslashes.
 #[test]
-fn github_summary_dupes_family_renders_identifiers_as_code_spans() {
+fn github_summary_duplication_family_renders_identifiers_as_code_spans() {
     let rendered = render_summary(
-        EnvelopeKind::Dupes,
+        EnvelopeKind::Duplication,
         &json!({
-            "kind": "dupes",
+            "kind": "duplication",
             "elapsed_ms": 5,
             "stats": {
                 "total_files": 4, "files_with_clones": 2, "clone_groups": 1,
@@ -1095,7 +1099,7 @@ fn github_summary_dupes_family_renders_identifiers_as_code_spans() {
 /// The audit duplication Files column renders each path as a code span, so
 /// underscores survive verbatim and pipes cannot terminate the cell.
 #[test]
-fn github_summary_audit_dupes_files_column_uses_code_spans() {
+fn github_summary_audit_duplication_files_column_uses_code_spans() {
     let mut env = audit_envelope();
     env["duplication"]["clone_groups"][0]["instances"] = json!([
         { "file": "src/auth_service_helper.ts", "start_line": 4, "end_line": 12 },
@@ -1447,7 +1451,7 @@ fn render_annotations_fix_is_empty() {
 
 #[test]
 fn github_summary_combined_snapshot() {
-    // Populated link context exercises the blob-URL branch of the dupes file
+    // Populated link context exercises the blob-URL branch of the duplication file
     // links, including the repo-root prefix slot.
     let links = LinkContext {
         prefix: "packages/app/".to_owned(),
@@ -1558,7 +1562,7 @@ fn summary_has_no_em_dashes() {
     // including where the ported jq layer used them.
     for (kind, envelope) in [
         (EnvelopeKind::DeadCode, check_envelope()),
-        (EnvelopeKind::Dupes, dupes_envelope()),
+        (EnvelopeKind::Duplication, duplication_envelope()),
         (EnvelopeKind::Health, health_envelope()),
         (EnvelopeKind::Audit, audit_envelope()),
         (EnvelopeKind::Security, security_envelope()),
@@ -1891,13 +1895,13 @@ fn a_clean_run_adds_no_caveat_text_to_either_github_format() {
     assert!(!annotations.contains("Caveat"), "{annotations}");
 }
 
-/// The dupes summary headline counts the measured corpus, so the details block
+/// The duplication summary headline counts the measured corpus, so the details block
 /// beneath it must not present its own capped listing as that corpus. `--top`
 /// withholds families before the envelope is built and the block caps again at
 /// 15, and a reader needs the total of both.
 #[test]
-fn github_summary_dupes_details_name_what_the_listing_omits() {
-    let mut env = dupes_envelope();
+fn github_summary_duplication_details_name_what_the_listing_omits() {
+    let mut env = duplication_envelope();
     env["stats"]["clone_families"] = json!(9);
     env["clone_families"] = json!([
         { "files": ["src/a.ts"], "instances": 2, "line_count": 6, "token_count": 55, "similarity": 1.0 }
@@ -1905,7 +1909,7 @@ fn github_summary_dupes_details_name_what_the_listing_omits() {
     env["clone_families_shown"] = json!(1);
     env["clone_families_omitted"] = json!(8);
 
-    let rendered = render_summary(EnvelopeKind::Dupes, &env, &LinkContext::default());
+    let rendered = render_summary(EnvelopeKind::Duplication, &env, &LinkContext::default());
 
     assert!(
         rendered.contains("**Clone Families (9)**"),
@@ -1924,13 +1928,13 @@ fn github_summary_dupes_details_name_what_the_listing_omits() {
 /// rendered, not against its cap, so a `--top` that left fewer rows than the
 /// cap is still reported in full.
 #[test]
-fn github_summary_dupes_group_listing_names_what_top_withheld() {
-    let mut env = dupes_envelope();
+fn github_summary_duplication_group_listing_names_what_top_withheld() {
+    let mut env = duplication_envelope();
     env["stats"]["clone_groups"] = json!(30);
     env["clone_groups_shown"] = json!(2);
     env["clone_groups_omitted"] = json!(28);
 
-    let rendered = render_summary(EnvelopeKind::Dupes, &env, &LinkContext::default());
+    let rendered = render_summary(EnvelopeKind::Duplication, &env, &LinkContext::default());
 
     assert!(
         rendered.contains(
@@ -1943,8 +1947,8 @@ fn github_summary_dupes_group_listing_names_what_top_withheld() {
 /// The block's own display limit counts too, on a run `--top` never touched:
 /// 16 families in the envelope, 15 rendered, one named as withheld.
 #[test]
-fn github_summary_dupes_details_name_the_blocks_own_display_limit() {
-    let mut env = dupes_envelope();
+fn github_summary_duplication_details_name_the_blocks_own_display_limit() {
+    let mut env = duplication_envelope();
     let families: Vec<Value> = (0..16)
         .map(|n| {
             json!({
@@ -1961,7 +1965,7 @@ fn github_summary_dupes_details_name_the_blocks_own_display_limit() {
     env["clone_families_shown"] = json!(16);
     env["clone_families_omitted"] = json!(0);
 
-    let rendered = render_summary(EnvelopeKind::Dupes, &env, &LinkContext::default());
+    let rendered = render_summary(EnvelopeKind::Duplication, &env, &LinkContext::default());
 
     assert!(rendered.contains("**Clone Families (16)**"), "{rendered}");
     assert!(
@@ -1973,10 +1977,10 @@ fn github_summary_dupes_details_name_the_blocks_own_display_limit() {
 /// An untruncated duplication run keeps the listing silent, so the default
 /// summary stays byte-identical.
 #[test]
-fn github_summary_dupes_details_stay_silent_when_nothing_was_omitted() {
+fn github_summary_duplication_details_stay_silent_when_nothing_was_omitted() {
     let rendered = render_summary(
-        EnvelopeKind::Dupes,
-        &dupes_envelope(),
+        EnvelopeKind::Duplication,
+        &duplication_envelope(),
         &LinkContext::default(),
     );
 
@@ -2054,9 +2058,9 @@ fn combined_summary_counts_visible_groups_plus_what_a_cap_withheld() {
     filtered["check"]["unused_files"] = json!([]);
     filtered["check"]["unused_exports"] = json!([]);
     filtered["check"]["unused_dependencies"] = json!([]);
-    filtered["dupes"]["clone_groups"] = json!([]);
-    filtered["dupes"]["clone_families"] = json!([]);
-    filtered["dupes"]["stats"]["clone_groups"] = json!(2);
+    filtered["duplication"]["clone_groups"] = json!([]);
+    filtered["duplication"]["clone_families"] = json!([]);
+    filtered["duplication"]["stats"]["clone_groups"] = json!(2);
     filtered["health"]["summary"]["functions_above_threshold"] = json!(0);
 
     let rendered = render_summary(EnvelopeKind::Combined, &filtered, &LinkContext::default());
@@ -2066,7 +2070,7 @@ fn combined_summary_counts_visible_groups_plus_what_a_cap_withheld() {
     );
 
     let mut capped = combined_envelope();
-    capped["dupes"]["clone_groups_omitted"] = json!(4);
+    capped["duplication"]["clone_groups_omitted"] = json!(4);
     let capped_counts = render_summary(EnvelopeKind::Combined, &capped, &LinkContext::default());
     assert!(
         capped_counts.contains("5 clone groups"),

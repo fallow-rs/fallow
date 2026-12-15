@@ -307,12 +307,12 @@ fn joined_strings(value: &Value) -> String {
     })
 }
 
-/// Keys of every clone group in a dupes envelope. One key per group: the path
+/// Keys of every clone group in a duplication envelope. One key per group: the path
 /// joins the instance files with ` -> ` (as for a circular dependency) and the
 /// symbol lists each instance as `path:start-end@start_col-end_col`, so a
 /// surface that drops a single instance changes the key. A clone can start or
 /// end inside a line, and the columns tell which part of the line it holds.
-pub fn dupes_keys(envelope: &Value) -> KeySet {
+pub fn duplication_keys(envelope: &Value) -> KeySet {
     let mut keys = KeySet::new();
     for group in envelope["clone_groups"].as_array().into_iter().flatten() {
         let mut instances: Vec<(String, u64, u64, u64, u64)> = group["instances"]
@@ -399,7 +399,7 @@ pub fn health_keys(envelope: &Value) -> KeySet {
 pub fn combined_keys(envelope: &Value) -> SectionKeys {
     SectionKeys {
         dead_code: dead_code_keys(&envelope["check"]),
-        dupes: dupes_keys(&envelope["dupes"]),
+        duplication: duplication_keys(&envelope["duplication"]),
         health: health_keys(&envelope["health"]),
     }
 }
@@ -408,7 +408,7 @@ pub fn combined_keys(envelope: &Value) -> SectionKeys {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SectionKeys {
     pub dead_code: KeySet,
-    pub dupes: KeySet,
+    pub duplication: KeySet,
     pub health: KeySet,
 }
 
@@ -417,7 +417,7 @@ impl SectionKeys {
     pub fn all(&self) -> KeySet {
         self.dead_code
             .iter()
-            .chain(&self.dupes)
+            .chain(&self.duplication)
             .chain(&self.health)
             .cloned()
             .collect()
@@ -443,7 +443,7 @@ pub fn audit_keys(envelope: &Value) -> AuditKeys {
     };
     let sections: [(&str, Normalizer); 3] = [
         ("dead_code", dead_code_keys),
-        ("duplication", dupes_keys),
+        ("duplication", duplication_keys),
         ("complexity", health_keys),
     ];
     for (section, normalize) in sections {
@@ -478,7 +478,7 @@ pub fn audit_keys(envelope: &Value) -> AuditKeys {
 pub fn envelope_keys(envelope: &Value) -> KeySet {
     match envelope["kind"].as_str() {
         Some("dead-code" | "architecture") => dead_code_keys(envelope),
-        Some("dupes") => dupes_keys(envelope),
+        Some("duplication") => duplication_keys(envelope),
         Some("health") => health_keys(envelope),
         Some("combined") => combined_keys(envelope).all(),
         Some("audit") => {

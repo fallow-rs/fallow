@@ -19,7 +19,7 @@ use super::{
     tokenize_duplication_file,
 };
 
-const ZERO_TOTALS: crate::duplicates::CorpusTotals = crate::duplicates::CorpusTotals {
+const ZERO_TOTALS: crate::duplication::CorpusTotals = crate::duplication::CorpusTotals {
     files: 0,
     lines: 0,
     tokens: 0,
@@ -232,8 +232,8 @@ mod tests {
     use fallow_types::discover::DiscoveredFile;
     use rustc_hash::FxHashSet;
 
-    use super::super::detect_duplicates;
-    use super::super::types::DuplicatesConfig;
+    use super::super::detect_duplication;
+    use super::super::types::DuplicationConfig;
 
     #[test]
     fn focused_streaming_matches_non_streaming_with_suppressed_focus_and_bom() {
@@ -311,19 +311,19 @@ export function computeSummary(items: number[], scale: number): number {
             .into_iter()
             .collect();
 
-        let streaming_config = DuplicatesConfig {
+        let streaming_config = DuplicationConfig {
             min_tokens: 25,
             min_lines: 4,
             min_corpus_size_for_shingle_filter: 10,
             check_stale_markers: true,
-            ..DuplicatesConfig::default()
+            ..DuplicationConfig::default()
         };
-        let baseline_config = DuplicatesConfig {
+        let baseline_config = DuplicationConfig {
             min_corpus_size_for_shingle_filter: usize::MAX,
             ..streaming_config.clone()
         };
 
-        let streamed = detect_duplicates(
+        let streamed = detect_duplication(
             dir.path(),
             &files,
             &streaming_config,
@@ -332,7 +332,7 @@ export function computeSummary(items: number[], scale: number): number {
         )
         .report;
         let baseline =
-            detect_duplicates(dir.path(), &files, &baseline_config, Some(&focus_set), None).report;
+            detect_duplication(dir.path(), &files, &baseline_config, Some(&focus_set), None).report;
 
         assert_eq!(
             serde_json::to_string(&streamed).expect("serialize streamed"),

@@ -1042,8 +1042,8 @@ fn check_duplication(
 /// Build the markdown body for a duplication hover: the block size plus up to
 /// ten other instance locations and a "... and N more" overflow line.
 fn duplication_hover_markdown(
-    group: &fallow_types::duplicates::CloneGroup,
-    instance: &fallow_types::duplicates::CloneInstance,
+    group: &fallow_types::duplication::CloneGroup,
+    instance: &fallow_types::duplication::CloneInstance,
 ) -> String {
     let other_count = group.instances.len() - 1;
     let instance_word = if other_count == 1 {

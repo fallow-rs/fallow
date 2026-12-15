@@ -100,8 +100,7 @@ pub fn warn_unknown_security_categories(security: &fallow_config::SecurityConfig
 #[derive(Clone, PartialEq, Eq, clap::ValueEnum)]
 pub enum AnalysisKind {
     DeadCode,
-    #[value(name = "duplication", alias = "dupes")]
-    Dupes,
+    Duplication,
     Health,
     /// The architecture findings of the dead-code analysis: import cycles,
     /// boundary violations and rule-pack policy violations.

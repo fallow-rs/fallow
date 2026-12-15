@@ -194,8 +194,8 @@ fn push_audit_production_flags(args: &mut Vec<String>, params: &AuditParams) {
     if params.production_health == Some(true) {
         args.push("--production-health".to_string());
     }
-    if params.production_dupes == Some(true) {
-        args.push("--production-dupes".to_string());
+    if params.production_duplication == Some(true) {
+        args.push("--production-duplication".to_string());
     }
 }
 
@@ -212,7 +212,11 @@ fn push_audit_baseline_flags(args: &mut Vec<String>, params: &AuditParams) {
         "--baseline-mode",
         params.health_baseline_mode.map(|mode| mode.as_cli()),
     );
-    push_str_flag(args, "--dupes-baseline", params.dupes_baseline.as_deref());
+    push_str_flag(
+        args,
+        "--duplication-baseline",
+        params.duplication_baseline.as_deref(),
+    );
     super::push_no_baseline(args, params.no_baseline);
 }
 
@@ -243,7 +247,13 @@ fn push_audit_coverage_flags(args: &mut Vec<String>, params: &AuditParams) {
 }
 
 /// The values of `only` and `skip`, as bare `fallow --only` takes them.
-const AUDIT_SELECTION_VALUES: [&str; 5] = ["dead-code", "check", "architecture", "dupes", "health"];
+const AUDIT_SELECTION_VALUES: [&str; 5] = [
+    "dead-code",
+    "check",
+    "architecture",
+    "duplication",
+    "health",
+];
 
 /// Reject a selection the CLI would reject, with the MCP parameter names.
 fn validate_audit_selection(params: &AuditParams) -> Result<(), String> {
@@ -260,7 +270,7 @@ fn validate_audit_selection(params: &AuditParams) -> Result<(), String> {
         .find(|value| !AUDIT_SELECTION_VALUES.contains(&value.as_str()))
     {
         return Err(validation_error_body(format!(
-            "Invalid sub-analysis '{value}'. Valid values: dead-code, architecture, dupes, health"
+            "Invalid sub-analysis '{value}'. Valid values: dead-code, architecture, duplication, health"
         )));
     }
     let left_out = |names: &[&str]| {
@@ -282,9 +292,9 @@ fn validate_audit_selection(params: &AuditParams) -> Result<(), String> {
             params.health_baseline.as_deref(),
         ),
         (
-            &["dupes"][..],
-            "dupes_baseline",
-            params.dupes_baseline.as_deref(),
+            &["duplication"][..],
+            "duplication_baseline",
+            params.duplication_baseline.as_deref(),
         ),
     ] {
         // `skip: ["architecture"]` keeps the dead-code pass, so only the
@@ -336,7 +346,7 @@ fn requires_cli_fallback(params: &AuditParams) -> bool {
         )
         || baseline_requested(params.dead_code_baseline.as_deref(), None)
         || baseline_requested(params.health_baseline.as_deref(), None)
-        || baseline_requested(params.dupes_baseline.as_deref(), None)
+        || baseline_requested(params.duplication_baseline.as_deref(), None)
         || grouped_requested(params.group_by.as_deref())
         || params.explain_skipped == Some(true)
         || filled(params.runtime_coverage.as_deref())
@@ -357,7 +367,7 @@ pub(super) fn audit_options_from_params(
         production: params.production,
         dead_code: params.production_dead_code,
         health: params.production_health,
-        dupes: params.production_dupes,
+        duplication: params.production_duplication,
     };
     let call = typed_call(
         TypedTool::Audit,
@@ -379,7 +389,7 @@ pub(super) fn audit_options_from_params(
         production: audit.production,
         production_dead_code: audit.dead_code,
         production_health: audit.health,
-        production_dupes: audit.dupes,
+        production_duplication: audit.duplication,
         // The typed route runs only without `only` and `skip`, so the config
         // decides the selection.
         dead_code: None,
@@ -454,7 +464,7 @@ mod tests {
         assert_eq!(options.analysis.production_override, Some(true));
         assert_eq!(options.production_dead_code, None);
         assert_eq!(options.production_health, Some(true));
-        assert_eq!(options.production_dupes, None);
+        assert_eq!(options.production_duplication, None);
         assert!(
             build_audit_args(&params)
                 .expect("audit args")

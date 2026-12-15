@@ -24,7 +24,7 @@ FALLOW_TO_KNIP = {
     "unused_dev_dependencies": "devDependencies",
     "unresolved_imports": "unresolved",
     "unlisted_dependencies": "unlisted",
-    "duplicate_exports": "duplicates",
+    "duplicate_exports": "duplication",
     "unused_enum_members": "enumMembers",
     "unused_class_members": "classMembers",
 }
@@ -125,7 +125,7 @@ def extract_knip_issues(data, project_root):
           "types": [...],
           "unresolved": [...],
           "unlisted": [...],
-          "duplicates": [...],
+          "duplication": [...],
           "enumMembers": {"EnumName": [{"name": "...", ...}]},
           "classMembers": {"ClassName": [{"name": "...", ...}]},
           ...
@@ -153,7 +153,7 @@ def extract_knip_issues(data, project_root):
             "types": "unused_types",
             "unresolved": "unresolved_imports",
             "unlisted": "unlisted_dependencies",
-            "duplicates": "duplicate_exports",
+            "duplication": "duplicate_exports",
         }
 
         for knip_key, fallow_type in named_types.items():

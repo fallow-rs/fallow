@@ -196,7 +196,7 @@ const showManageQuickPick = async (filter: DiagnosticFilter): Promise<void> => {
 const updateContextKey = (filter: DiagnosticFilter): void => {
   void vscode.commands.executeCommand(
     "setContext",
-    "fallow.duplicatesMuted",
+    "fallow.duplicationMuted",
     filter.isCategoryMuted(DUPLICATE_CODE) || filter.isMutedAll(),
   );
   void vscode.commands.executeCommand(
@@ -258,7 +258,7 @@ export const registerDiagnosticMuteUi = (
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand("fallow.toggleMuteDuplicates", () => {
+    vscode.commands.registerCommand("fallow.toggleMuteDuplication", () => {
       const nowMuted = filter.toggleCategory(DUPLICATE_CODE);
       void vscode.window.setStatusBarMessage(
         nowMuted

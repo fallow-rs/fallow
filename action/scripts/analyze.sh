@@ -73,6 +73,12 @@ normalize_changed_path() {
 # gate's unscoped re-run can remove exactly what the action put in.
 ISSUE_TYPE_FLAGS=()
 
+for analyses in "${INPUT_ONLY:-}" "${INPUT_SKIP:-}" "${INPUT_ONLY_ANALYSES:-}" "${INPUT_SKIP_ANALYSES:-}"; do
+  if [[ ",${analyses// /}," == *,dupes,* ]]; then
+    echo "::error::Use duplication instead of dupes in the analysis list."
+    exit 2
+  fi
+done
 if [ -n "${INPUT_ONLY_ANALYSES:-}" ]; then
   if [ -n "${INPUT_ONLY:-}" ]; then
     printf '%s\n' "::error::Set only-analyses or only, not both. only-analyses is the version 4 name of only."
@@ -124,7 +130,7 @@ build_common_args() {
   if [ -z "$INPUT_COMMAND" ]; then
     [ "${INPUT_PRODUCTION_DEAD_CODE:-}" = "true" ] && ARGS+=(--production-dead-code)
     [ "${INPUT_PRODUCTION_HEALTH:-}" = "true" ] && ARGS+=(--production-health)
-    [ "${INPUT_PRODUCTION_DUPES:-}" = "true" ] && ARGS+=(--production-dupes)
+    [ "${INPUT_PRODUCTION_DUPLICATION:-}" = "true" ] && ARGS+=(--production-duplication)
   fi
   [ -n "${INPUT_CHANGED_SINCE:-}" ] && ARGS+=(--changed-since "$INPUT_CHANGED_SINCE")
   [ -n "${INPUT_BASELINE:-}" ] && ARGS+=(--baseline "$INPUT_BASELINE")
@@ -224,8 +230,8 @@ build_command_args() {
       [ -n "${INPUT_REGRESSION_BASELINE:-}" ] && ARGS+=(--regression-baseline "$INPUT_REGRESSION_BASELINE")
       [ -n "${INPUT_SAVE_REGRESSION_BASELINE:-}" ] && ARGS+=(--save-regression-baseline "$INPUT_SAVE_REGRESSION_BASELINE")
       ;;
-    dupes)
-      ARGS+=(--mode "${INPUT_DUPES_MODE:-exact}")
+    duplication)
+      ARGS+=(--mode "${INPUT_DUPLICATION_MODE:-exact}")
       [ -n "${INPUT_MIN_TOKENS:-}" ] && ARGS+=(--min-tokens "$INPUT_MIN_TOKENS")
       [ -n "${INPUT_MIN_LINES:-}" ] && ARGS+=(--min-lines "$INPUT_MIN_LINES")
       [ -n "${INPUT_THRESHOLD:-}" ] && ARGS+=(--threshold "$INPUT_THRESHOLD")
@@ -278,10 +284,10 @@ build_command_args() {
     audit)
       [ "${INPUT_PRODUCTION_DEAD_CODE:-}" = "true" ] && ARGS+=(--production-dead-code)
       [ "${INPUT_PRODUCTION_HEALTH:-}" = "true" ] && ARGS+=(--production-health)
-      [ "${INPUT_PRODUCTION_DUPES:-}" = "true" ] && ARGS+=(--production-dupes)
+      [ "${INPUT_PRODUCTION_DUPLICATION:-}" = "true" ] && ARGS+=(--production-duplication)
       [ -n "${INPUT_DEAD_CODE_BASELINE:-}" ] && ARGS+=(--dead-code-baseline "$INPUT_DEAD_CODE_BASELINE")
       [ -n "${INPUT_HEALTH_BASELINE:-}" ] && ARGS+=(--health-baseline "$INPUT_HEALTH_BASELINE")
-      [ -n "${INPUT_DUPES_BASELINE:-}" ] && ARGS+=(--dupes-baseline "$INPUT_DUPES_BASELINE")
+      [ -n "${INPUT_DUPLICATION_BASELINE:-}" ] && ARGS+=(--duplication-baseline "$INPUT_DUPLICATION_BASELINE")
       [ -n "${INPUT_MAX_CRAP:-}" ] && ARGS+=(--max-crap "$INPUT_MAX_CRAP")
       [ -n "${INPUT_COVERAGE:-}" ] && ARGS+=(--coverage "$INPUT_COVERAGE")
       [ -n "${INPUT_COVERAGE_ROOT:-}" ] && ARGS+=(--coverage-root "$INPUT_COVERAGE_ROOT")
@@ -307,10 +313,6 @@ build_command_args() {
       if [ "${INPUT_FORMAT:-}" = "sarif" ] && [ "${HAS_SARIF_FILE:-false}" = "true" ]; then
         ARGS+=(--sarif-file "$SARIF_FILE")
       fi
-      # The bare run never forwarded the threshold, so `duplication-threshold`
-      # could not appear in its envelope and the input was inert on the default
-      # command (issue #2681). GitLab already forwards it here.
-      [ -n "${INPUT_THRESHOLD:-}" ] && ARGS+=(--dupes-threshold "$INPUT_THRESHOLD")
       [ "${INPUT_SCORE:-}" = "true" ] && ARGS+=(--score)
       [ "${INPUT_TREND:-}" = "true" ] && ARGS+=(--trend)
       if [ -n "${INPUT_SAVE_SNAPSHOT:-}" ]; then
@@ -326,10 +328,7 @@ build_command_args() {
       [ -n "${INPUT_SAVE_REGRESSION_BASELINE:-}" ] && ARGS+=(--save-regression-baseline "$INPUT_SAVE_REGRESSION_BASELINE")
       [ -n "${INPUT_COVERAGE:-}" ] && ARGS+=(--coverage "$INPUT_COVERAGE")
       [ -n "${INPUT_COVERAGE_ROOT:-}" ] && ARGS+=(--coverage-root "$INPUT_COVERAGE_ROOT")
-      # On the bare run `--baseline` holds the dead-code baseline only. Health
-      # and duplication read their baselines through their own flags.
       [ -n "${INPUT_HEALTH_BASELINE:-}" ] && ARGS+=(--health-baseline "$INPUT_HEALTH_BASELINE")
-      [ -n "${INPUT_DUPES_BASELINE:-}" ] && ARGS+=(--dupes-baseline "$INPUT_DUPES_BASELINE")
       ;;
   esac
 }
@@ -364,18 +363,18 @@ validate_action_scalars() {
     exit 2
   fi
   # The per-analysis baselines reach workflow commands on the runs that read
-  # them: audit reads all three, the bare run reads health and dupes. Other
+  # them: audit reads all three, the bare run reads health and duplication. Other
   # commands ignore these inputs, so they are not checked there.
   local name value
-  for name in dead-code-baseline health-baseline dupes-baseline; do
+  for name in dead-code-baseline health-baseline duplication-baseline; do
     case "${INPUT_COMMAND:-}:${name}" in
-      audit:*|:health-baseline|:dupes-baseline) ;;
+      audit:*|:health-baseline|:duplication-baseline) ;;
       *) continue ;;
     esac
     case "$name" in
       dead-code-baseline) value="${INPUT_DEAD_CODE_BASELINE:-}" ;;
       health-baseline) value="${INPUT_HEALTH_BASELINE:-}" ;;
-      dupes-baseline) value="${INPUT_DUPES_BASELINE:-}" ;;
+      duplication-baseline) value="${INPUT_DUPLICATION_BASELINE:-}" ;;
     esac
     if contains_ascii_control "$value"; then
       printf '%s\n' "::error::${name} must not contain ASCII control characters"
@@ -385,14 +384,14 @@ validate_action_scalars() {
 }
 
 # True when the run reads a per-analysis baseline beside the `baseline` input:
-# the bare run reads `health-baseline` and `dupes-baseline`, or the `health`
-# and `dupes` keys of the `baselines` config section.
+# the bare run reads the health and duplication baselines, or the `health`
+# and `duplication` keys of the `baselines` config section.
 # A flag in the `args` input counts too: the run then loads the baseline,
 # although this script never sees its path.
 bare_run_has_section_baseline() {
   [ -z "${INPUT_COMMAND:-}" ] || return 1
-  [ -n "${RESOLVED_HEALTH_BASELINE:-}" ] || [ -n "${RESOLVED_DUPES_BASELINE:-}" ] \
-    || bare_section_flag_in_args health || bare_section_flag_in_args dupes
+  [ -n "${RESOLVED_HEALTH_BASELINE:-}" ] || [ -n "${RESOLVED_DUPLICATION_BASELINE:-}" ] \
+    || bare_section_flag_in_args health || bare_section_flag_in_args duplication
 }
 
 # True when the `args` input passes `--<label>-baseline` itself.
@@ -405,7 +404,7 @@ baseline_config_key() {
   case "$1" in
     ""|dead-code|check|architecture) printf 'dead_code' ;;
     health) printf 'health' ;;
-    dupes) printf 'dupes' ;;
+    duplication) printf 'duplication' ;;
   esac
 }
 
@@ -418,9 +417,6 @@ bare_run_skips() {
   skip=$(printf '%s,%s,%s,%s' "${INPUT_SKIP:-}" "${INPUT_SKIP_ANALYSES:-}" "$(args_flag_values skip | tr '\n' ',')" "$(args_flag_values skip-analyses | tr '\n' ',')")
   only=${only// /}
   skip=${skip// /}
-  [ "$name" = "dupes" ] && name="duplication"
-  only=${only//dupes/duplication}
-  skip=${skip//dupes/duplication}
   if [ -n "${only//,/}" ]; then
     case ",${only}," in
       *",${name},"*) return 1 ;;
@@ -469,7 +465,7 @@ resolve_run_baselines() {
   local key saves=""
   RESOLVED_BASELINE="${INPUT_BASELINE:-}"
   RESOLVED_HEALTH_BASELINE=""
-  RESOLVED_DUPES_BASELINE=""
+  RESOLVED_DUPLICATION_BASELINE=""
   key=$(baseline_config_key "${INPUT_COMMAND:-}")
   if [ -z "$RESOLVED_BASELINE" ] && [ -n "$key" ] && ! args_have_flag baseline \
       && { [ -n "${INPUT_COMMAND:-}" ] || ! bare_run_skips dead-code; }; then
@@ -486,24 +482,30 @@ resolve_run_baselines() {
     RESOLVED_HEALTH_BASELINE=$(config_path_from_workspace "$(config_baseline_for_run health)")
     reject_config_control health "$RESOLVED_HEALTH_BASELINE"
   fi
-  RESOLVED_DUPES_BASELINE="${INPUT_DUPES_BASELINE:-}"
-  if [ -z "$RESOLVED_DUPES_BASELINE" ] && ! bare_section_flag_in_args dupes \
-      && ! bare_run_skips dupes; then
+  RESOLVED_DUPLICATION_BASELINE=""
+  if [ -z "$RESOLVED_DUPLICATION_BASELINE" ] && ! bare_section_flag_in_args duplication \
+      && ! bare_run_skips duplication; then
     load_config_baselines || true
-    RESOLVED_DUPES_BASELINE=$(config_path_from_workspace "$(config_baseline_for_run dupes)")
-    reject_config_control dupes "$RESOLVED_DUPES_BASELINE"
+    RESOLVED_DUPLICATION_BASELINE=$(config_path_from_workspace "$(config_baseline_for_run duplication)")
+    reject_config_control duplication "$RESOLVED_DUPLICATION_BASELINE"
   fi
 }
 
 validate_action_scalars
 
 case "$INPUT_COMMAND" in
-  ""|dead-code|check|architecture|dupes|health|audit|security|fix) ;;
-  *) echo "::error::Invalid command: ${INPUT_COMMAND}. Must be dead-code, architecture, dupes, health, audit, security, fix, or empty (the combined run of dead-code, dupes and health)."; exit 2 ;;
+  ""|dead-code|check|architecture|duplication|health|audit|security|fix) ;;
+  dupes) echo "::error::Use command: duplication instead of command: dupes."; exit 2 ;;
+  *) echo "::error::Invalid command: ${INPUT_COMMAND}. Must be dead-code, architecture, duplication, health, audit, security, fix, or empty (the combined run of dead-code, duplication and health)."; exit 2 ;;
 esac
 
+if [ -z "$INPUT_COMMAND" ] && { [ -n "${INPUT_DUPLICATION_BASELINE:-}" ] || [ -n "${INPUT_THRESHOLD:-}" ] || [ -n "${INPUT_DUPLICATION_MODE:-}" ]; }; then
+  echo "::error::For a combined run, set baselines.duplication, duplication.mode and duplication.threshold in the config. Use duplication-baseline with audit or threshold with duplication."
+  exit 2
+fi
+
 if [ "$INPUT_COMMAND" = "audit" ] && { [ -n "${INPUT_BASELINE:-}" ] || [ -n "${INPUT_SAVE_BASELINE:-}" ]; }; then
-  echo "::error::The audit command does not support the generic baseline/save-baseline inputs. Use dead-code-baseline, health-baseline, or dupes-baseline instead."
+  echo "::error::The audit command does not support the generic baseline/save-baseline inputs. Use dead-code-baseline, health-baseline, or duplication-baseline instead."
   exit 2
 fi
 
@@ -521,12 +523,12 @@ fi
 
 # Audit cannot check a whole-project baseline. Check the extra arguments too.
 if [ "$INPUT_COMMAND" = "audit" ] && printf '%s' "${INPUT_ARGS:-}" | grep -q -- '--fail-on-stale-baseline'; then
-  echo "::error::--fail-on-stale-baseline in args: cannot apply to command: audit, which analyzes only the files that changed against its base and cannot judge a whole-project baseline. Run the gate on dead-code, dupes or health."
+  echo "::error::--fail-on-stale-baseline in args: cannot apply to command: audit, which analyzes only the files that changed against its base and cannot judge a whole-project baseline. Run the gate on dead-code, duplication or health."
   exit 2
 fi
 
 case "$INPUT_COMMAND" in
-  fix|audit|security) RESOLVED_BASELINE="${INPUT_BASELINE:-}" RESOLVED_HEALTH_BASELINE="" RESOLVED_DUPES_BASELINE="" ;;
+  fix|audit|security) RESOLVED_BASELINE="${INPUT_BASELINE:-}" RESOLVED_HEALTH_BASELINE="" RESOLVED_DUPLICATION_BASELINE="" ;;
   *) resolve_run_baselines ;;
 esac
 
@@ -540,7 +542,7 @@ if [ "${INPUT_FAIL_ON_STALE_BASELINE:-}" = "true" ]; then
     if [ "$CONFIG_BASELINES_STATE" = "failed" ]; then
       printf '%s\n' "::error::fail-on-stale-baseline cannot tell whether the config names a baseline, because fallow config failed: ${CONFIG_BASELINES_ERROR}"
     elif [ -z "${INPUT_COMMAND:-}" ]; then
-      echo "::error::fail-on-stale-baseline has no baseline to judge. Set the 'baseline', 'health-baseline' or 'dupes-baseline' input or the 'baselines' section of the config, or turn the gate off."
+      echo "::error::fail-on-stale-baseline has no baseline to judge. Set the 'baseline' or 'health-baseline' input or the 'baselines' section of the config, or turn the gate off."
     else
       echo "::error::fail-on-stale-baseline has no baseline to judge. Set the 'baseline' input or the 'baselines' section of the config, or turn the gate off."
     fi
@@ -548,14 +550,14 @@ if [ "${INPUT_FAIL_ON_STALE_BASELINE:-}" = "true" ]; then
   fi
   case "$INPUT_COMMAND" in
     fix|security)
-      echo "::error::The ${INPUT_COMMAND} command reports no baseline staleness, so fail-on-stale-baseline cannot apply. Run the gate on dead-code, dupes or health."
+      echo "::error::The ${INPUT_COMMAND} command reports no baseline staleness, so fail-on-stale-baseline cannot apply. Run the gate on dead-code, duplication or health."
       exit 2
       ;;
   esac
 fi
 
 if [ "$INPUT_COMMAND" = "fix" ] && { [ -n "${INPUT_BASELINE:-}" ] || [ -n "${INPUT_SAVE_BASELINE:-}" ]; }; then
-  echo "::error::The fix command does not load or save a baseline, so the baseline and save-baseline inputs have no effect. Remove them, or set command to dead-code, dupes, health, or empty (runs all)."
+  echo "::error::The fix command does not load or save a baseline, so the baseline and save-baseline inputs have no effect. Remove them, or set command to dead-code, duplication, health, or empty (runs all)."
   exit 2
 fi
 
@@ -567,10 +569,10 @@ if [ -n "${INPUT_BASELINE:-}" ] && [ "${INPUT_BASELINE:-}" = "${INPUT_SAVE_BASEL
 fi
 
 # On the bare run `save-baseline` writes the dead-code baseline. When it names
-# the file that `health-baseline` or `dupes-baseline` reads, the run replaces
+# the file that `health-baseline` or `duplication-baseline` reads, the run replaces
 # that baseline with a dead-code one, which then suppresses nothing.
 if [ -z "${INPUT_COMMAND:-}" ] && [ -n "${INPUT_SAVE_BASELINE:-}" ]; then
-  for section_input in health-baseline:INPUT_HEALTH_BASELINE dupes-baseline:INPUT_DUPES_BASELINE; do
+  for section_input in health-baseline:INPUT_HEALTH_BASELINE duplication-baseline:RESOLVED_DUPLICATION_BASELINE; do
     section_var=${section_input#*:}
     section_path=${!section_var:-}
     if [ "$section_path" = "${INPUT_SAVE_BASELINE}" ]; then
@@ -809,7 +811,7 @@ BASELINE_STALENESS_JQ='.baseline_staleness.dead_code // .baseline_staleness // .
 staleness_selector() {
   case "$1" in
     .dead_code) key=dead_code ;;
-    .dupes|.duplication) key=dupes ;;
+    .duplication) key=duplication ;;
     .health.summary|.complexity.summary) key=health ;;
     *) return 1 ;;
   esac
@@ -914,7 +916,7 @@ action_can_rerun_unscoped() {
   if [ "${INPUT_PRODUCTION:-}" = "true" ]; then return 1; fi
   if [ "${INPUT_PRODUCTION_DEAD_CODE:-}" = "true" ]; then return 1; fi
   if [ "${INPUT_PRODUCTION_HEALTH:-}" = "true" ]; then return 1; fi
-  if [ "${INPUT_PRODUCTION_DUPES:-}" = "true" ]; then return 1; fi
+  if [ "${INPUT_PRODUCTION_DUPLICATION:-}" = "true" ]; then return 1; fi
   if [ -n "${INPUT_WORKSPACE:-}" ]; then return 1; fi
   if [ -n "${INPUT_CHANGED_WORKSPACES:-}" ]; then return 1; fi
   return 0
@@ -1067,13 +1069,13 @@ stale_baseline_stand_down() {
 # --- Bare-run section baselines ---
 #
 # The bare run reads `baseline` as the dead-code baseline, and the
-# `health-baseline` and `dupes-baseline` inputs through their own flags. The
+# health and duplication baselines separately. The
 # `//` chain above reads the dead-code object only, and the step outputs stay
 # bound to the `baseline` input. These two baselines get their own lines and
 # arm the same gate. Each row is label:jq-section:command:input-variable.
 BARE_SECTION_ROWS=(
   'health:.health.summary:health:RESOLVED_HEALTH_BASELINE'
-  'dupes:.dupes:dupes:RESOLVED_DUPES_BASELINE'
+  'duplication:.duplication:duplication:RESOLVED_DUPLICATION_BASELINE'
 )
 BARE_SECTION_GATE_FAILURES=()
 
@@ -1098,7 +1100,7 @@ bare_sections_need_rerun() {
 bare_input_for_writer() {
   case "$1" in
     dead-code) printf 'baseline' ;;
-    dupes) printf 'dupes-baseline' ;;
+    duplication) printf 'baselines.duplication' ;;
     health) printf 'health-baseline' ;;
   esac
 }
@@ -1193,7 +1195,7 @@ bare_section_baseline_report() {
 STALE_REREAD=false
 if [ -n "${RESOLVED_BASELINE:-}" ] && [ -z "$BASELINE_ENTRIES" ]; then
   if [ "${INPUT_FAIL_ON_STALE_BASELINE:-}" = "true" ]; then
-    stale_baseline_stand_down "it reported no baseline staleness" "A fallow that predates this feature cannot report it: pin a current version, or run the gate on dead-code, dupes or health."
+    stale_baseline_stand_down "it reported no baseline staleness" "A fallow that predates this feature cannot report it: pin a current version, or run the gate on dead-code, duplication or health."
   fi
 elif [ "$BASELINE_CHANGE_SCOPED" = "true" ]; then
   if action_can_rerun_unscoped; then
@@ -1203,7 +1205,7 @@ elif [ "$BASELINE_CHANGE_SCOPED" = "true" ]; then
   fi
 fi
 
-# The bare run also reads `health-baseline` and `dupes-baseline`. Each one has
+# The bare run also reads the health and duplication baselines. Each one has
 # its own staleness object in its own section of the envelope, so a run that
 # loads only those still needs the unscoped re-read on a pull request.
 if [ "${STALE_REREAD:-false}" = "false" ] && bare_sections_need_rerun "$RESULTS_FILE"; then
@@ -1237,7 +1239,7 @@ fi
 # so here instead of a silent pass.
 if [ "${INPUT_FAIL_ON_STALE_BASELINE:-}" = "true" ] && [ "$STALE_GATE_STOOD_DOWN" = "false" ] \
     && [ -z "$BASELINE_ENTRIES" ] && [ -n "$SECTION_STALENESS_FILE" ] \
-    && ! jq -e '[.baseline_staleness.health?, .baseline_staleness.dupes?, .health.summary.baseline_staleness?, .dupes.baseline_staleness?] | any(. != null)' \
+    && ! jq -e '[.baseline_staleness.health?, .baseline_staleness.duplication?, .health.summary.baseline_staleness?, .duplication.baseline_staleness?] | any(. != null)' \
       "$SECTION_STALENESS_FILE" > /dev/null 2>&1; then
   stale_baseline_stand_down "the run loaded no baseline" "Check the baseline inputs and the 'baselines' section of the config."
 fi
@@ -1267,11 +1269,11 @@ audit_baseline_notices() {
   # label:jq-prefix:command:input-variable. The label names the envelope
   # section a reader goes looking in; the command is what they have to run, and
   # the two differ:
-  # `duplication` is served by `fallow dupes` and `complexity` by
+  # `duplication` is served by `fallow duplication` and `complexity` by
   # `fallow health`.
   for row in \
     'dead-code:.dead_code:dead-code:INPUT_DEAD_CODE_BASELINE' \
-    'duplication:.duplication:dupes:INPUT_DUPES_BASELINE' \
+    'duplication:.duplication:duplication:INPUT_DUPLICATION_BASELINE' \
     'complexity:.complexity.summary:health:INPUT_HEALTH_BASELINE'
   do
     label=${row%%:*}
@@ -1484,6 +1486,10 @@ gate_input_value() {
 }
 
 gate_is_owned() {
+  # Combined runs read the threshold from the project config.
+  if [ "$1" = "duplication-threshold" ] && [ -z "${INPUT_COMMAND:-}" ] && [ "$HAS_GATE_OUTCOMES" = "true" ]; then
+    return 0
+  fi
   local value
   value=$(gate_input_value "$1")
   # `false` and `0` are the documented off switches for the boolean inputs, so
@@ -2048,12 +2054,12 @@ fi
 # it is the count when a baseline is loaded.
 case "$INPUT_COMMAND" in
   dead-code|check|architecture) ISSUES=$(jq -r '.total_issues' "$RESULTS_FILE") ;;
-  dupes)           ISSUES=$(jq -r '.stats.clone_groups' "$RESULTS_FILE") ;;
+  duplication)           ISSUES=$(jq -r '.stats.clone_groups' "$RESULTS_FILE") ;;
   health)          ISSUES=$(jq -r '((.baseline_staleness.remaining_findings // .summary.baseline_staleness.remaining_findings // .summary.functions_above_threshold // 0) + ((.runtime_coverage.findings // []) | map(select(.verdict == "safe_to_delete" or .verdict == "review_required" or .verdict == "low_traffic")) | length))' "$RESULTS_FILE") ;;
   audit)           ISSUES=$(jq -r 'if (.attribution.gate // "new-only") == "all" then ((.summary.dead_code_issues // 0) + (.summary.complexity_findings // 0) + (.summary.duplication_clone_groups // 0) + ((.health.findings // [] | map(select(.rule | startswith("css-"))) | length) + ((.complexity.styling_findings // []) | length)) + (.attribution.diff_risk_introduced // 0)) else ((.attribution.dead_code_introduced // 0) + (.attribution.complexity_introduced // 0) + (if (.attribution.worsened // "warn") == "error" then (.attribution.complexity_worsened // 0) else 0 end) + (.attribution.duplication_introduced // 0) + (.attribution.styling_introduced // 0) + (.attribution.diff_risk_introduced // 0)) end' "$RESULTS_FILE") ;;
   security)        ISSUES=$(jq -r 'if .gate then (.gate.new_count // 0) else (.summary.security_findings // ((.findings // .security_findings // []) | length)) end' "$RESULTS_FILE") ;;
   fix)             ISSUES=$(jq -r '(.fixes | length)' "$RESULTS_FILE") ;;
-  "")              ISSUES=$(jq -r '(((.dead_code.total_issues // .check.total_issues // 0) + (.architecture.total_issues // 0)) + ((.dupes.summary.by_rule["code-duplication"] // ((.dupes.clone_groups // []) | length)) + (.dupes.clone_groups_omitted // 0)) + (.baseline_staleness.health.remaining_findings // .health.summary.baseline_staleness.remaining_findings // .health.summary.functions_above_threshold // 0) + ((.health.runtime_coverage.findings // []) | map(select(.verdict == "safe_to_delete" or .verdict == "review_required" or .verdict == "low_traffic")) | length))' "$RESULTS_FILE") ;;
+  "")              ISSUES=$(jq -r '(((.dead_code.total_issues // .check.total_issues // 0) + (.architecture.total_issues // 0)) + ((.duplication.summary.by_rule["code-duplication"] // ((.duplication.clone_groups // []) | length)) + (.duplication.clone_groups_omitted // 0)) + (.baseline_staleness.health.remaining_findings // .health.summary.baseline_staleness.remaining_findings // .health.summary.functions_above_threshold // 0) + ((.health.runtime_coverage.findings // []) | map(select(.verdict == "safe_to_delete" or .verdict == "review_required" or .verdict == "low_traffic")) | length))' "$RESULTS_FILE") ;;
 esac
 
 if ! [[ "$ISSUES" =~ ^[0-9]+$ ]]; then
@@ -2148,7 +2154,7 @@ if [ "${INPUT_FAIL_ON_ISSUES:-}" = "true" ]; then
     case "$INPUT_COMMAND" in
       dead-code|check) GATE_FAILURES+=("Fallow found $(count_noun "$GATE_ISSUES" "unused code issue" "unused code issues")${GATE_ISSUES_LABEL}.") ;;
       architecture)    GATE_FAILURES+=("Fallow found $(count_noun "$GATE_ISSUES" "architecture issue" "architecture issues")${GATE_ISSUES_LABEL}.") ;;
-      dupes)           GATE_FAILURES+=("Fallow found $(count_noun "$ISSUES" "clone group" "clone groups").") ;;
+      duplication)           GATE_FAILURES+=("Fallow found $(count_noun "$ISSUES" "clone group" "clone groups").") ;;
       health)          GATE_FAILURES+=("Fallow found $(count_noun "$ISSUES" "health finding" "health findings").") ;;
       security)        GATE_FAILURES+=("Fallow found $(count_noun "$ISSUES" "security candidate" "security candidates").") ;;
       fix)             GATE_FAILURES+=("Fallow found $(count_noun "$ISSUES" "fixable issue" "fixable issues").") ;;
@@ -2166,7 +2172,7 @@ if [ "$ISSUES" -gt 0 ] && [ ${#GATE_FAILURES[@]} -eq "$COUNT_FAILURES_BEFORE" ];
   case "$INPUT_COMMAND" in
     dead-code|check) echo "::warning::Fallow found $(count_noun "$ISSUES" "unused code issue" "unused code issues")" ;;
     architecture)    echo "::warning::Fallow found $(count_noun "$ISSUES" "architecture issue" "architecture issues")" ;;
-    dupes)           echo "::warning::Fallow found $(count_noun "$ISSUES" "clone group" "clone groups")" ;;
+    duplication)           echo "::warning::Fallow found $(count_noun "$ISSUES" "clone group" "clone groups")" ;;
     health)          echo "::warning::Fallow found $(count_noun "$ISSUES" "complex function" "complex functions")" ;;
     audit)           echo "::warning::Fallow audit found $(count_noun "$ISSUES" "introduced issue" "introduced issues") in changed files" ;;
     security)        echo "::warning::Fallow found $(count_noun "$ISSUES" "security candidate" "security candidates")" ;;

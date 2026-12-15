@@ -22,14 +22,14 @@ use fallow_engine::audit::audit_run::{
 };
 use fallow_engine::audit_delta::{AuditDeadCodeDeltaSlot, AuditDeadCodeDeltaState};
 use fallow_engine::changed_files::RenamedFile;
-use fallow_engine::duplicates::{AuditDupeDeltaSlot, AuditDupeDeltaState};
+use fallow_engine::duplication::{AuditDupeDeltaSlot, AuditDupeDeltaState};
 use fallow_engine::health::{AuditCssDeltaSlot, AuditCssDeltaState, HealthDeltaMode};
 use fallow_engine::resolved_run::ResolvedRun;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::audit_health::{AuditHealthPass, run_audit_health_with_delta};
 use super::cache::AuditBaseSnapshotCacheKey;
-use super::dead_code::{CheckPass, run_audit_check_and_dupes, scope_audit_dead_code};
+use super::dead_code::{CheckPass, run_audit_check_and_duplication, scope_audit_dead_code};
 use super::{
     AuditOptions, AuditTypeAwareOptions, CliAuditBackend, HeadAnalyses,
     compute_brief_changed_exports, compute_brief_co_change_gaps, compute_brief_diff_evidence,
@@ -46,7 +46,7 @@ use crate::health::HealthResult;
 /// in-memory base execution.
 struct HeadDeltaSlots<'a> {
     dead_code: &'a AuditDeadCodeDeltaSlot,
-    dupes: &'a AuditDupeDeltaSlot,
+    duplication: &'a AuditDupeDeltaSlot,
     css: &'a AuditCssDeltaSlot,
 }
 
@@ -90,9 +90,9 @@ fn run_audit_head_analyses_with_delta(
             delta_base: delta.as_ref().map(|d| d.dead_code),
             ..RunHandover::default()
         },
-        delta_dupes: delta.as_ref().map(|d| d.dupes),
+        delta_duplication: delta.as_ref().map(|d| d.duplication),
     };
-    let (mut check, dupes) = run_audit_check_and_dupes(opts, type_aware, pass)?;
+    let (mut check, duplication) = run_audit_check_and_duplication(opts, type_aware, pass)?;
     let brief_diff_evidence = if opts.flags.contains(AuditFlags::BRIEF)
         && let Some(ref mut check) = check
     {
@@ -125,7 +125,7 @@ fn run_audit_head_analyses_with_delta(
     }
     Ok(Box::new(super::AuditReports {
         check,
-        dupes,
+        duplication,
         health,
         brief_diff_evidence,
         own_config_unused_code: None,
@@ -411,7 +411,7 @@ fn run_head_capturing_base_delta(
                 &input.changed_files,
                 Some(HeadDeltaSlots {
                     dead_code: &dead_code_delta_slot,
-                    dupes: &dupe_delta_slot,
+                    duplication: &dupe_delta_slot,
                     css: &css_delta_slot,
                 }),
             )
@@ -426,7 +426,7 @@ fn run_head_capturing_base_delta(
         need,
         CapturedBaseDeltas {
             dead_code: dead_code_delta_slot.into_inner().ok().flatten(),
-            dupes: dupe_delta_slot.into_inner().ok().flatten(),
+            duplication: dupe_delta_slot.into_inner().ok().flatten(),
             css: css_delta_slot.into_inner().ok().flatten(),
         },
     )
@@ -434,7 +434,7 @@ fn run_head_capturing_base_delta(
 
 struct CapturedBaseDeltas {
     dead_code: Option<Box<AuditDeadCodeDeltaState>>,
-    dupes: Option<AuditDupeDeltaState>,
+    duplication: Option<AuditDupeDeltaState>,
     css: Option<Box<AuditCssDeltaState>>,
 }
 
@@ -511,15 +511,15 @@ fn try_compute_in_memory_base(
     else {
         return Ok(None);
     };
-    let dupes_ready = !backend
+    let duplication_ready = !backend
         .opts
         .analyses
         .flags
-        .contains(AuditAnalysisSelectionFlags::DUPES)
-        || deltas.dupes.is_some();
+        .contains(AuditAnalysisSelectionFlags::DUPLICATION)
+        || deltas.duplication.is_some();
     if !renames.is_empty()
         || !base_is_ancestor
-        || !dupes_ready
+        || !duplication_ready
         || !head_config_allows_in_memory(backend, analyses, &input.changed_files)
     {
         return Ok(None);
@@ -537,7 +537,7 @@ fn try_compute_in_memory_base(
         &head_check.config,
         head_results_for_pruning,
         *dead_code_delta,
-        deltas.dupes,
+        deltas.duplication,
         deltas.css,
         uncached,
         need_base_styling,
@@ -577,10 +577,10 @@ fn compute_in_memory_base_snapshot(
         opts.output,
     )?;
     let ws_roots = fallow_engine::workspace_scope::WorkspaceScope::with_root(ws_roots, None);
-    let dupes_files = dupe_delta
+    let duplication_files = dupe_delta
         .is_some()
         .then(|| dead_code_delta.files().to_vec());
-    let (base_dead_code, base_dupes) = crate::run_facts::join(
+    let (base_dead_code, base_duplication) = crate::run_facts::join(
         || {
             dead_code_delta.run_base_delta(
                 base_sources,
@@ -592,9 +592,9 @@ fn compute_in_memory_base_snapshot(
             )
         },
         || {
-            run_base_dupes_delta(
+            run_base_duplication_delta(
                 dupe_delta,
-                dupes_files.as_deref(),
+                duplication_files.as_deref(),
                 base_sources,
                 focus,
                 ws_roots.as_ref(),
@@ -658,12 +658,12 @@ fn compute_in_memory_base_snapshot(
             unscoped_keys: Some(&base_unscoped_keys),
             critical_entries: base_critical_entries.as_ref(),
         }),
-        duplication: base_dupes.as_ref().map(|analysis| DuplicationView {
+        duplication: base_duplication.as_ref().map(|analysis| DuplicationView {
             clone_groups: analysis.report.clone_groups.iter().collect(),
             ignored_groups: &analysis.ignored_clone_groups,
             root: &base_config.root,
             duplication_percentage: analysis.report.stats.duplication_percentage,
-            threshold: base_config.duplicates.threshold,
+            threshold: base_config.duplication.threshold,
             config: &base_config,
         }),
         health: base_health.as_ref().map(HealthResult::audit_view),
@@ -767,29 +767,29 @@ fn prepare_base_dead_code(
     }
 }
 
-fn run_base_dupes_delta(
+fn run_base_duplication_delta(
     dupe_delta: Option<AuditDupeDeltaState>,
     files: Option<&[fallow_types::discover::DiscoveredFile]>,
     base_sources: &FxHashMap<PathBuf, String>,
     focus: &FxHashSet<PathBuf>,
     ws_roots: Option<&fallow_engine::workspace_scope::WorkspaceScope>,
     base_config: &fallow_config::ResolvedConfig,
-) -> Option<fallow_engine::duplicates::DuplicationAnalysis> {
+) -> Option<fallow_engine::duplication::DuplicationAnalysis> {
     let delta = dupe_delta?;
     let files = files?;
-    let dupes_config =
-        fallow_engine::duplicates::with_stale_marker_check(&base_config.duplicates, base_config);
+    let duplication_config =
+        fallow_engine::duplication::with_stale_marker_check(&base_config.duplication, base_config);
     let mut analysis = delta.run_base_delta(
         &base_config.root,
         files,
-        &dupes_config,
+        &duplication_config,
         Some(focus),
         base_sources,
     );
     if ws_roots.is_some() {
-        fallow_engine::duplicates::apply_scope(
+        fallow_engine::duplication::apply_scope(
             &mut analysis.report,
-            &fallow_engine::duplicates::DuplicationScope {
+            &fallow_engine::duplication::DuplicationScope {
                 changes: None,
                 diff: None,
                 workspace_roots: ws_roots,

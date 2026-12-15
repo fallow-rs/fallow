@@ -203,7 +203,7 @@ fn combined_summary_counts_health_after_the_baseline() {
     let combined = |health: serde_json::Value| {
         serde_json::json!({
             "check": { "total_issues": 0 },
-            "dupes": { "clone_groups": [], "stats": {} },
+            "duplication": { "clone_groups": [], "stats": {} },
             "health": health
         })
     };
@@ -232,7 +232,7 @@ fn combined_summary_without_a_baseline_keeps_the_summary_count() {
         .remove("baseline_staleness");
     let env = serde_json::json!({
         "check": { "total_issues": 0 },
-        "dupes": { "clone_groups": [], "stats": {} },
+        "duplication": { "clone_groups": [], "stats": {} },
         "health": health
     });
     let out = render_combined_summary(&env, &no_links());
@@ -487,7 +487,7 @@ fn combined_summary_verdict_follows_the_comment() {
     let env = |gates: serde_json::Value| {
         serde_json::json!({
             "check": { "total_issues": 0 },
-            "dupes": { "clone_groups": [], "stats": {} },
+            "duplication": { "clone_groups": [], "stats": {} },
             "health": health_with_baseline(3, 3),
             "gate_outcomes": gates
         })

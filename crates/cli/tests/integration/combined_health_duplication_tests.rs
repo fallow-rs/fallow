@@ -38,7 +38,7 @@ fn duplicated_function(name: &str) -> String {
 }
 
 /// Two source files share a clone. A third file has many lines, and the
-/// `duplicates.ignore` config excludes it from duplicate detection. Health
+/// `duplication.ignore` config excludes it from duplicate detection. Health
 /// must compute the duplication percentage the same way as a detection over
 /// its own files, where the ignored file does not count.
 fn create_project() -> TempDir {
@@ -62,7 +62,7 @@ fn create_project() -> TempDir {
     write_file(&root.join("generated/table.ts"), &table);
     write_file(
         &root.join(".fallowrc.json"),
-        r#"{"duplicates":{"ignore":["generated/**"]}}"#,
+        r#"{"duplication":{"ignore":["generated/**"]}}"#,
     );
     dir
 }
@@ -165,7 +165,7 @@ fn bare_command_and_api_combined_runner_report_the_same_health() {
     }
 }
 
-/// Three files share one clone and `duplicates.minOccurrences` is 3. The
+/// Three files share one clone and `duplication.minOccurrences` is 3. The
 /// `health.ignore` config removes one of the three from the health scope. The
 /// duplication of the combined API over that scope must match the detection of
 /// standalone `fallow health` over the same files.
@@ -186,7 +186,7 @@ fn combined_api_scoped_health_matches_standalone_duplication() {
     write_file(&root.join("legacy/third.ts"), &duplicated_function("third"));
     write_file(
         &root.join(".fallowrc.json"),
-        r#"{"duplicates":{"minOccurrences":3},"health":{"ignore":["legacy/**"]}}"#,
+        r#"{"duplication":{"minOccurrences":3},"health":{"ignore":["legacy/**"]}}"#,
     );
     let root_arg = root.to_str().unwrap();
     let common = [

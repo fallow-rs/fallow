@@ -41,7 +41,7 @@ pub fn audit_result(verdict: AuditVerdict, output: OutputFormat) -> AuditResult 
         output,
         performance: false,
         check: None,
-        dupes: None,
+        duplication: None,
         health: None,
         elapsed: Duration::ZERO,
         review_deltas: None,

@@ -192,15 +192,15 @@ fn unrelated_route_files_not_flagged_as_duplicate_exports() {
     let config = create_config(root);
     let results = crate::run(&config).expect("analysis should succeed");
 
-    let route_dupes: Vec<&str> = results
+    let route_duplication: Vec<&str> = results
         .duplicate_exports
         .iter()
         .filter(|d| d.export.export_name == "Area" || d.export.export_name == "handler")
         .map(|d| d.export.export_name.as_str())
         .collect();
     assert!(
-        route_dupes.is_empty(),
-        "route files with separate importers should not be flagged as duplicates, got: {route_dupes:?}"
+        route_duplication.is_empty(),
+        "route files with separate importers should not be flagged as duplicates, got: {route_duplication:?}"
     );
 }
 
@@ -216,7 +216,7 @@ fn shared_util_duplicates_with_common_importer_still_flagged() {
         .find(|d| d.export.export_name == "formatDate");
     assert!(
         format_date_dupe.is_some(),
-        "formatDate in shared files with common importer should be flagged, got dupes: {:?}",
+        "formatDate in shared files with common importer should be flagged, got duplication: {:?}",
         results
             .duplicate_exports
             .iter()
@@ -710,7 +710,7 @@ fn write_platform_family_project(root: &std::path::Path, manifest: &str, files: 
 }
 
 const REACT_NATIVE_FAMILY_MANIFEST: &str = r#"{
-    "name": "react-native-platform-family-duplicates",
+    "name": "react-native-platform-family-duplication",
     "private": true,
     "main": "src/index.ts",
     "dependencies": {

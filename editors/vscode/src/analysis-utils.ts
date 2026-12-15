@@ -1,7 +1,7 @@
 import type {
   DuplicationMode,
   FallowCheckResult,
-  FallowDupesResult,
+  FallowDuplicationResult,
   IssueTypeConfig,
 } from "./types.js";
 import { AUDIT_WORSENED_MIN_CLI_VERSION } from "./audit-utils.js";
@@ -45,7 +45,7 @@ const VERSION_GATED_FLAGS: Readonly<Record<string, string>> = {
   "--dupes-ignore-imports": "2.88.3",
   "--dupes-near": "3.15.0",
   // Opt-out of the default import exclusion (#1224). On older binaries
-  // (< 2.96.0) the dupes default was already "count imports", so omitting the
+  // (< 2.96.0) the duplication default was already "count imports", so omitting the
   // flag yields the same behavior the user is asking for; degrade silently.
   "--dupes-no-ignore-imports": "2.96.0",
   "--dupes-ignore-symlinks": "3.32.0",
@@ -87,16 +87,16 @@ interface AnalysisArgsOptions {
    */
   readonly allowRemoteExtends: boolean;
   readonly typeAware?: TypeAwareArgsOptions;
-  readonly dupesMode: DuplicationMode | undefined;
-  readonly dupesNear: boolean | undefined;
-  readonly dupesThreshold: number | undefined;
-  readonly dupesMinTokens: number | undefined;
-  readonly dupesMinLines: number | undefined;
+  readonly duplicationMode: DuplicationMode | undefined;
+  readonly duplicationNear: boolean | undefined;
+  readonly duplicationThreshold: number | undefined;
+  readonly duplicationMinTokens: number | undefined;
+  readonly duplicationMinLines: number | undefined;
   readonly minOccurrences: number | undefined;
-  readonly dupesSkipLocal: boolean | undefined;
-  readonly dupesCrossLanguage: boolean | undefined;
-  readonly dupesIgnoreImports: boolean | undefined;
-  readonly dupesIgnoreSymlinks: boolean | undefined;
+  readonly duplicationSkipLocal: boolean | undefined;
+  readonly duplicationCrossLanguage: boolean | undefined;
+  readonly duplicationIgnoreImports: boolean | undefined;
+  readonly duplicationIgnoreSymlinks: boolean | undefined;
   /**
    * Version of the resolved CLI (`getBinaryVersion`), or null when it could not
    * be probed. When known, version-gated flags below their introducing version
@@ -159,35 +159,35 @@ export const buildAnalysisArgs = (
   }
 
   const scopeLength = args.length;
-  if (options.dupesMode !== undefined) {
-    args.push("--dupes-mode", options.dupesMode);
+  if (options.duplicationMode !== undefined) {
+    args.push("--dupes-mode", options.duplicationMode);
   }
 
-  if (options.dupesNear === true) {
+  if (options.duplicationNear === true) {
     pushVersionGatedFlag(args, skipped, "--dupes-near", options.cliVersion);
   }
 
-  if (options.dupesThreshold !== undefined) {
-    args.push("--dupes-threshold", String(options.dupesThreshold));
+  if (options.duplicationThreshold !== undefined) {
+    args.push("--dupes-threshold", String(options.duplicationThreshold));
   }
 
-  if (options.dupesMinTokens !== undefined) {
+  if (options.duplicationMinTokens !== undefined) {
     pushVersionGatedFlag(
       args,
       skipped,
       "--dupes-min-tokens",
       options.cliVersion,
-      String(options.dupesMinTokens),
+      String(options.duplicationMinTokens),
     );
   }
 
-  if (options.dupesMinLines !== undefined) {
+  if (options.duplicationMinLines !== undefined) {
     pushVersionGatedFlag(
       args,
       skipped,
       "--dupes-min-lines",
       options.cliVersion,
-      String(options.dupesMinLines),
+      String(options.duplicationMinLines),
     );
   }
 
@@ -201,27 +201,27 @@ export const buildAnalysisArgs = (
     );
   }
 
-  if (options.dupesSkipLocal === true) {
+  if (options.duplicationSkipLocal === true) {
     pushVersionGatedFlag(args, skipped, "--dupes-skip-local", options.cliVersion);
   }
 
-  if (options.dupesCrossLanguage === true) {
+  if (options.duplicationCrossLanguage === true) {
     pushVersionGatedFlag(args, skipped, "--dupes-cross-language", options.cliVersion);
   }
 
   // `ignoreImports` defaults to true on the CLI (#1224); only forward a flag
   // when the user explicitly set the setting. `true` is redundant-but-valid;
   // `false` is the opt-out that the CLI default now requires a flag to express.
-  if (options.dupesIgnoreImports === true) {
+  if (options.duplicationIgnoreImports === true) {
     pushVersionGatedFlag(args, skipped, "--dupes-ignore-imports", options.cliVersion);
-  } else if (options.dupesIgnoreImports === false) {
+  } else if (options.duplicationIgnoreImports === false) {
     pushVersionGatedFlag(args, skipped, "--dupes-no-ignore-imports", options.cliVersion);
   }
 
-  // Unset means the project config `duplicates.ignoreSymlinks` decides.
-  if (options.dupesIgnoreSymlinks === true) {
+  // Unset means the project config `duplication.ignoreSymlinks` decides.
+  if (options.duplicationIgnoreSymlinks === true) {
     pushVersionGatedFlag(args, skipped, "--dupes-ignore-symlinks", options.cliVersion);
-  } else if (options.dupesIgnoreSymlinks === false) {
+  } else if (options.duplicationIgnoreSymlinks === false) {
     pushVersionGatedFlag(args, skipped, "--dupes-no-ignore-symlinks", options.cliVersion);
   }
 
@@ -543,7 +543,7 @@ export const countDiagnosticErrorIssues = (result: FallowCheckResult | null): nu
   );
 };
 
-export const countDuplicationGroups = (result: FallowDupesResult | null): number => {
+export const countDuplicationGroups = (result: FallowDuplicationResult | null): number => {
   if (!result) {
     return 0;
   }
@@ -567,7 +567,7 @@ const formatDuplicationPercentage = (value: number): string => {
 
 export const buildCleanAnalysisSummary = (
   check: FallowCheckResult | null,
-  dupes: FallowDupesResult | null,
+  duplication: FallowDuplicationResult | null,
 ): CleanAnalysisSummary => {
   if (!check) {
     return {
@@ -580,7 +580,7 @@ export const buildCleanAnalysisSummary = (
     };
   }
 
-  if (!dupes) {
+  if (!duplication) {
     return {
       notification:
         "Fallow: no dead-code issues found in analyzed JS/TS files. Duplication summary unavailable.",
@@ -592,8 +592,8 @@ export const buildCleanAnalysisSummary = (
     };
   }
 
-  const files = formatAnalyzedFiles(dupes.stats.total_files);
-  const pct = formatDuplicationPercentage(dupes.stats.duplication_percentage);
+  const files = formatAnalyzedFiles(duplication.stats.total_files);
+  const pct = formatDuplicationPercentage(duplication.stats.duplication_percentage);
   return {
     notification: `Fallow: no issues found in analyzed JS/TS files (${files}).`,
     outputLines: [

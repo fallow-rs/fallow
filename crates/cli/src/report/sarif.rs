@@ -11,7 +11,7 @@ use fallow_output::{
     SarifDocumentInput, SarifResultInput, SarifRuleInput, build_sarif_document, build_sarif_result,
     build_sarif_rule,
 };
-use fallow_types::duplicates::DuplicationReport;
+use fallow_types::duplication::DuplicationReport;
 use fallow_types::results::{AnalysisResults, SecurityFinding};
 
 use super::emit_json;
@@ -378,7 +378,7 @@ fn envelope_sarif_document_with_context(
         annotate_saved_sarif_grouping(&mut sarif, kind, resolver);
         return sarif;
     }
-    if kind == EnvelopeKind::Dupes
+    if kind == EnvelopeKind::Duplication
         && let Ok(report) = DuplicationReport::deserialize(envelope)
     {
         let sarif = resolver.map_or_else(
@@ -388,7 +388,7 @@ fn envelope_sarif_document_with_context(
                     &report,
                     root,
                     &sarif_rule,
-                    |group| super::dupes_grouping::largest_owner(group, root, resolver),
+                    |group| super::duplication_grouping::largest_owner(group, root, resolver),
                 )
             },
         );
@@ -585,7 +585,7 @@ fn saved_combined_sarif(
 ) -> Option<serde_json::Value> {
     let rules = saved_report_rules(root, report_config);
     let dead_code = parse_optional_section::<AnalysisResults>(envelope, "/check").ok()?;
-    let duplication = parse_optional_section::<DuplicationReport>(envelope, "/dupes").ok()?;
+    let duplication = parse_optional_section::<DuplicationReport>(envelope, "/duplication").ok()?;
     let health = match envelope.pointer("/health") {
         Some(value) => Some(fallow_output::health_report_from_saved_value(value)?),
         None => None,
@@ -611,7 +611,7 @@ fn saved_combined_sarif(
         fallow_output::extend_sarif_runs_with_duplication(
             &mut runs,
             api_duplication_sarif_input(&report, root),
-            fallow_output::SARIF_CATEGORY_DUPES,
+            fallow_output::SARIF_CATEGORY_DUPLICATION,
         );
     }
     if let Some(report) = health {
@@ -647,7 +647,7 @@ fn annotate_saved_sarif_grouping(
         return;
     };
     let property = match kind {
-        EnvelopeKind::Health | EnvelopeKind::Dupes => "group",
+        EnvelopeKind::Health | EnvelopeKind::Duplication => "group",
         _ => "owner",
     };
     fallow_output::annotate_sarif_results(sarif, property, |uri| {
@@ -711,9 +711,10 @@ pub fn note_saved_severity_fallback(
         EnvelopeKind::DeadCode | EnvelopeKind::Architecture => Some(envelope),
         EnvelopeKind::Audit => envelope.get("dead_code"),
         EnvelopeKind::Combined => envelope.get("check"),
-        EnvelopeKind::Dupes | EnvelopeKind::Health | EnvelopeKind::Security | EnvelopeKind::Fix => {
-            None
-        }
+        EnvelopeKind::Duplication
+        | EnvelopeKind::Health
+        | EnvelopeKind::Security
+        | EnvelopeKind::Fix => None,
     };
     let Some(results) = section.and_then(|value| AnalysisResults::deserialize(value).ok()) else {
         return;
@@ -753,7 +754,7 @@ fn envelope_sarif_base_with_config(
         EnvelopeKind::DeadCode | EnvelopeKind::Architecture => {
             api_sarif_document(&AnalysisResults::default(), root, &rules)
         }
-        EnvelopeKind::Dupes => {
+        EnvelopeKind::Duplication => {
             fallow_output::build_duplication_sarif(&DuplicationReport::default(), root, &sarif_rule)
         }
         EnvelopeKind::Health => {
@@ -953,7 +954,7 @@ pub(super) fn print_grouped_duplication_sarif(
 ) -> ExitCode {
     let sarif =
         fallow_output::build_grouped_duplication_sarif(report, root, &sarif_rule, |group| {
-            super::dupes_grouping::largest_owner(group, root, resolver)
+            super::duplication_grouping::largest_owner(group, root, resolver)
         });
     emit_json(&sarif, "SARIF")
 }
@@ -1269,7 +1270,7 @@ mod tests {
         let line = "/* \u{e9} \u{1f600} */ export const shared = () => 1;";
         let byte_col = line.find("export").expect("token");
         let envelope = serde_json::json!({
-            "kind": "dupes",
+            "kind": "duplication",
             "clone_groups": [{
                 "instances": [
                     {"file": "src/a.ts", "start_line": 1, "end_line": 1, "start_col": byte_col, "end_col": line.len()},
@@ -1286,7 +1287,7 @@ mod tests {
 
         let first = |root: &Path| {
             let sarif = annotation_sarif_document(
-                EnvelopeKind::Dupes,
+                EnvelopeKind::Duplication,
                 &envelope,
                 root,
                 ConfigFlags::default(),
@@ -1347,7 +1348,7 @@ mod tests {
                 serde_json::json!({"unused_files": false}),
             ),
             (
-                EnvelopeKind::Dupes,
+                EnvelopeKind::Duplication,
                 serde_json::json!({"clone_groups": false}),
             ),
             (
@@ -1361,7 +1362,10 @@ mod tests {
                 serde_json::json!({"duplication": false}),
             ),
             (EnvelopeKind::Combined, serde_json::json!({"check": false})),
-            (EnvelopeKind::Combined, serde_json::json!({"dupes": false})),
+            (
+                EnvelopeKind::Combined,
+                serde_json::json!({"duplication": false}),
+            ),
         ] {
             let expected =
                 annotation_sarif_document(kind, &envelope, root.path(), ConfigFlags::default());

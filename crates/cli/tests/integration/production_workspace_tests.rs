@@ -61,7 +61,7 @@ fn combined_config_can_enable_production_health_only() {
     let dir = create_per_analysis_production_fixture();
     std::fs::write(
         dir.path().join(".fallowrc.json"),
-        r#"{"production":{"health":true,"deadCode":false,"dupes":false}}"#,
+        r#"{"production":{"health":true,"deadCode":false,"duplication":false}}"#,
     )
     .unwrap();
 
@@ -122,7 +122,7 @@ fn combined_config_can_enable_production_health_only() {
 
     std::fs::write(
         dir.path().join(".fallowrc.json"),
-        r#"{"production":{"health":false,"deadCode":false,"dupes":false}}"#,
+        r#"{"production":{"health":false,"deadCode":false,"duplication":false}}"#,
     )
     .unwrap();
     let output = run_combined_raw(

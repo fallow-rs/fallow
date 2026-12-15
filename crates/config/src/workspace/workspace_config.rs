@@ -16,7 +16,7 @@ pub struct WorkspaceConfig {
     /// scoping. Keys are workspace paths relative to the project root, as
     /// printed by `fallow list --workspaces`.
     ///
-    /// Applies to `dead-code`, `dupes`, and editor diagnostics;
+    /// Applies to `dead-code`, `duplication`, and editor diagnostics;
     /// `health`, `security`, and `audit` ignore it. A global `--changed-since`
     /// flag takes precedence, and unlisted workspaces and root files stay in
     /// full scope.

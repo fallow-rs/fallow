@@ -216,7 +216,7 @@ fn inspect_event(root: &Path, args: &[&str], extra_env: &[(&str, &str)]) -> serd
 }
 
 #[test]
-fn parallel_check_and_dupes_contribute_to_the_same_run() {
+fn parallel_check_and_duplication_contribute_to_the_same_run() {
     let dir = tempfile::tempdir().expect("project");
     write_duplicated_project(dir.path());
     fs::write(
@@ -464,11 +464,15 @@ fn write_flags_project(dir: &Path) {
 }
 
 #[test]
-fn dupes_with_duplication_sets_findings_present_despite_success_outcome() {
+fn duplication_with_duplication_sets_findings_present_despite_success_outcome() {
     let dir = tempfile::tempdir().expect("temp project");
     write_duplicated_project(dir.path());
-    let event = inspect_event(dir.path(), &["dupes", "--format", "json", "--quiet"], &[]);
-    assert_eq!(event["workflow"].as_str(), Some("dupes"));
+    let event = inspect_event(
+        dir.path(),
+        &["duplication", "--format", "json", "--quiet"],
+        &[],
+    );
+    assert_eq!(event["workflow"].as_str(), Some("duplication"));
     // The default duplication threshold is 0.0 ("never gate"), so the run exits
     // 0 / outcome=success even with 100% duplication. findings_present is the
     // signal that decouples "found something" from the gate.
@@ -476,17 +480,21 @@ fn dupes_with_duplication_sets_findings_present_despite_success_outcome() {
     assert_eq!(
         event["findings_present"].as_bool(),
         Some(true),
-        "dupes with real duplication must report findings_present=true"
+        "duplication with real duplication must report findings_present=true"
     );
     assert_eq!(event["result_count_bucket"].as_str(), Some("1-9"));
 }
 
 #[test]
-fn dupes_on_clean_project_sets_findings_present_false() {
+fn duplication_on_clean_project_sets_findings_present_false() {
     let dir = tempfile::tempdir().expect("temp project");
     write_clean_project(dir.path());
-    let event = inspect_event(dir.path(), &["dupes", "--format", "json", "--quiet"], &[]);
-    assert_eq!(event["workflow"].as_str(), Some("dupes"));
+    let event = inspect_event(
+        dir.path(),
+        &["duplication", "--format", "json", "--quiet"],
+        &[],
+    );
+    assert_eq!(event["workflow"].as_str(), Some("duplication"));
     assert!(
         event.get("failure_reason").is_none(),
         "successful workflows must omit failure_reason"
@@ -498,16 +506,16 @@ fn dupes_on_clean_project_sets_findings_present_false() {
     assert_eq!(event["file_count_bucket"].as_str(), Some("0-99"));
     assert!(
         event.get("function_count_bucket").is_none(),
-        "dupes has no cheap function count and must omit function_count_bucket"
+        "duplication has no cheap function count and must omit function_count_bucket"
     );
     assert!(
         event.get("avg_fan_out_bucket").is_none(),
-        "dupes has no retained graph and must omit avg_fan_out_bucket"
+        "duplication has no retained graph and must omit avg_fan_out_bucket"
     );
     assert_eq!(
         event["findings_present"].as_bool(),
         Some(false),
-        "a genuinely clean dupes run must report findings_present=false"
+        "a genuinely clean duplication run must report findings_present=false"
     );
     assert_eq!(event["result_count_bucket"].as_str(), Some("0"));
 }
@@ -648,7 +656,7 @@ fn validation_failure_sets_failure_reason() {
             "--only",
             "dead-code",
             "--skip",
-            "dupes",
+            "duplication",
             "--format",
             "json",
             "--quiet",
@@ -1237,10 +1245,10 @@ fn mcp_surface_override_tags_event_with_tool() {
         .expect("write package.json");
     let event = inspect_event(
         dir.path(),
-        &["dupes", "--format", "json", "--quiet"],
+        &["duplication", "--format", "json", "--quiet"],
         &[
             ("FALLOW_INTEGRATION_SURFACE", "mcp"),
-            ("FALLOW_MCP_TOOL", "find_dupes"),
+            ("FALLOW_MCP_TOOL", "find_duplication"),
         ],
     );
     assert_eq!(
@@ -1248,7 +1256,7 @@ fn mcp_surface_override_tags_event_with_tool() {
         Some("mcp"),
         "the surface override must re-tag the event as mcp instead of cli_json"
     );
-    assert_eq!(event["mcp_tool"].as_str(), Some("find_dupes"));
+    assert_eq!(event["mcp_tool"].as_str(), Some("find_duplication"));
 }
 
 #[test]

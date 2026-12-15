@@ -131,9 +131,9 @@ pub const TASK_MATRIX: &[TaskRow] = &[
     },
     TaskRow {
         task: "consolidate duplication",
-        command: "fallow dupes --trace dup:<fingerprint>",
+        command: "fallow duplication --trace dup:<fingerprint>",
         note: None,
-        probe: &["dupes", "--trace", "dup:abc123"],
+        probe: &["duplication", "--trace", "dup:abc123"],
     },
     TaskRow {
         task: "find feature flags",

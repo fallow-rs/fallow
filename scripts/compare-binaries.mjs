@@ -25,8 +25,8 @@ const FIXTURES_RELATIVE = join("benchmarks", "fixtures", "real-world");
 const DEFAULT_PROJECTS = ["fastify", "vue-core", "svelte", "next.js"];
 // Bare `fallow` does not run the opt-in `security` analysis, so it is listed
 // on its own.
-const DEFAULT_COMMANDS = ["bare", "security", "health", "dupes"];
-// `dupes` reads the token cache, not the parse cache that the probe counts,
+const DEFAULT_COMMANDS = ["bare", "security", "health", "duplication"];
+// `duplication` reads the token cache, not the parse cache that the probe counts,
 // so the replay mode refuses it. Bare fallow runs duplication too.
 const DEFAULT_REPLAY_COMMANDS = ["bare", "security", "health"];
 const BARE_COMMAND = "bare";
@@ -92,7 +92,7 @@ Options:
   --project DIR     Project root. Repeatable. Default: ${DEFAULT_PROJECTS.join(", ")}
                     under ${FIXTURES_RELATIVE}
   --command CMD     fallow subcommand with optional arguments, for example
-                    "dupes --mode semantic". Use "${BARE_COMMAND}" for bare fallow.
+                    "duplication --mode semantic". Use "${BARE_COMMAND}" for bare fallow.
                     Repeatable. Default: ${DEFAULT_COMMANDS.join(", ")}
                     With --cache-replay: ${DEFAULT_REPLAY_COMMANDS.join(", ")}
   --out-dir DIR     Normalized output and diffs. Default: target/compare-binaries
@@ -123,7 +123,7 @@ Cache replay:
   the parse cache for its version), ERROR (a run failed, or the replay reused
   no cache). The exit code is 1 on STALE, ERROR or a replay and reference
   exit-code mismatch. The stderr of the replay and the reference is not
-  compared. The dupes command is not supported.
+  compared. The duplication command is not supported.
 `;
 
 const OPTION_SPEC = {
@@ -176,9 +176,12 @@ const applyDefaults = (opts) => {
     opts.projects.length > 0
       ? opts.projects.map((project) => resolve(project))
       : DEFAULT_PROJECTS.map((project) => join(defaultFixturesDir(), project));
-  if (opts.cacheReplay && opts.commands.some((command) => commandArgs(command)[0] === "dupes")) {
+  if (
+    opts.cacheReplay &&
+    opts.commands.some((command) => commandArgs(command)[0] === "duplication")
+  ) {
     throw new Error(
-      "--cache-replay cannot check the dupes command: the probe reads the parse cache only. Use the bare command, which runs duplication too.",
+      "--cache-replay cannot check the duplication command: the probe reads the parse cache only. Use the bare command, which runs duplication too.",
     );
   }
   if (opts.commands.length === 0) {

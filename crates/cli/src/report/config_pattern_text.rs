@@ -1,6 +1,6 @@
 //! The text of the config entries that had no effect outside JSON and SARIF:
 //! the unmatched patterns (`ignoreFindings`, `ignoreDependencies`,
-//! `circularDependencies.allow`, `ignoreExports`, `duplicates.ignore`,
+//! `circularDependencies.allow`, `ignoreExports`, `duplication.ignore`,
 //! `health.ignore`), the
 //! redundant entries (`entry`, `ignoreDependencies`, `ignorePatterns`), the
 //! `overrides` rules that cannot change a result, the `overrides[].files`
@@ -16,7 +16,7 @@
 //!   have a Markdown section.
 //! - Every other format has a stderr note, so its stdout stays unchanged.
 //!
-//! The `fallow dupes` and `fallow health` runs state only their own
+//! The `fallow duplication` and `fallow health` runs state only their own
 //! `ignore` globs. JSON, the PR comment, the review summary body and the job
 //! summary carry them. Their SARIF and Markdown documents have no config
 //! section, so those formats get a stderr note, see
@@ -162,8 +162,8 @@ pub fn stderr_notes(diagnostics: &[WorkspaceDiagnostic]) -> Vec<String> {
             "remove the name, or fix it if the export was renamed",
         ),
         (
-            "duplicates-ignore-unmatched",
-            ("duplicates.ignore glob", "duplicates.ignore globs"),
+            "duplication-ignore-unmatched",
+            ("duplication.ignore glob", "duplication.ignore globs"),
             "matched no file this run",
             "globs are project-root-relative; check for typos",
         ),

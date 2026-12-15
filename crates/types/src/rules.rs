@@ -433,7 +433,7 @@ macro_rules! rules {
 }
 
 rules! {
-    CodeDuplication = 300, "code-duplication", "Code Duplication", "dupes" {
+    CodeDuplication = 300, "code-duplication", "Code Duplication", "duplication" {
         aliases: &[], config_key: None,
         selector: None, shared_mcp: false, lsp: true,
         suppress: Line,
@@ -1088,9 +1088,12 @@ pub fn resolve_rule_names<'a>(
             rules = rules.union(members);
             continue;
         }
+        if name == "dupes" {
+            return Err("Use --only-analyses duplication or --skip-analyses duplication.".into());
+        }
         if matches!(
             name,
-            "dead-code" | "architecture" | "health" | "duplication" | "dupes"
+            "dead-code" | "architecture" | "health" | "duplication"
         ) {
             return Err(format!(
                 "'{name}' is an analysis. Use --only-analyses {name} or --skip-analyses {name}."

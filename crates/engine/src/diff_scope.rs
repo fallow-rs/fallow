@@ -8,7 +8,7 @@
 use std::path::Path;
 
 use fallow_output::DiffIndex;
-use fallow_types::duplicates::{CloneInstance, DuplicationReport};
+use fallow_types::duplication::{CloneInstance, DuplicationReport};
 use fallow_types::results::{AnalysisResults, SecurityFinding, TraceHopRole};
 
 use crate::result_scope::{
@@ -133,7 +133,7 @@ pub fn filter_duplication_by_diff(report: &mut DuplicationReport, diff: &DiffInd
             diff.range_overlaps_added(&rel, u64::from(finding.line), u64::from(finding.line))
         })
     });
-    crate::duplicates::refresh_scoped_report(report, root);
+    crate::duplication::refresh_scoped_report(report, root);
 }
 
 #[cfg(test)]

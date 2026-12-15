@@ -14,7 +14,7 @@ export const KNOWN_SUBCOMMANDS = [
   "dead-code",
   "decision-surface",
   "doctor",
-  "dupes",
+  "duplication",
   "explain",
   "feedback",
   "fix",

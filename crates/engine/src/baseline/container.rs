@@ -63,7 +63,7 @@ impl BaselineSettings {
 
     /// Use the detector options after command line overrides.
     #[must_use]
-    pub fn dupes(config: &fallow_config::DuplicatesConfig, production: bool) -> Self {
+    pub fn duplication(config: &fallow_config::DuplicationConfig, production: bool) -> Self {
         Self {
             mode: match config.mode {
                 fallow_config::DetectionMode::Weak => "exact".to_owned(),
@@ -153,7 +153,7 @@ pub struct BaselineFile {
     pub dead_code: Option<BaselineData>,
     #[serde(skip_serializing_if = "Option::is_none")]
     /// Clone fingerprints and instance counts.
-    pub dupes: Option<DuplicationBaselineData>,
+    pub duplication: Option<DuplicationBaselineData>,
     #[serde(skip_serializing_if = "Option::is_none")]
     /// Function identities and severity counts.
     pub health: Option<HealthBaselineData>,
@@ -164,7 +164,7 @@ impl Default for BaselineFile {
         Self {
             version: VERSION,
             dead_code: None,
-            dupes: None,
+            duplication: None,
             health: None,
         }
     }
@@ -175,15 +175,16 @@ impl BaselineFile {
     /// names change. The keys of finding maps can contain case-sensitive paths.
     pub fn migrate_keys(mut source: Value) -> Result<Option<String>, String> {
         let root = source.as_object_mut().ok_or("Expected a baseline object")?;
-        let mut changed = if let Some(section) = root.remove("deadCode") {
-            if root.insert("dead_code".into(), section).is_some() {
-                return Err("Conflicting dead-code sections".into());
+        let mut changed = false;
+        for (old, new) in [("deadCode", "dead_code"), ("dupes", "duplication")] {
+            if let Some(section) = root.remove(old) {
+                if root.insert(new.into(), section).is_some() {
+                    return Err(format!("Conflicting {old} and {new} sections"));
+                }
+                changed = true;
             }
-            true
-        } else {
-            false
-        };
-        for name in ["dead_code", "dupes", "health"] {
+        }
+        for name in ["dead_code", "duplication", "health"] {
             if let Some(settings) = root
                 .get_mut(name)
                 .and_then(|section| section.get_mut("settings"))
@@ -207,13 +208,16 @@ impl BaselineFile {
     /// Validate every section before a comparison or a rewrite.
     pub fn parse(content: &str) -> Result<Self, String> {
         let file: Self = serde_json::from_str(content).map_err(|error| {
+            if error.to_string().starts_with("unknown field `dupes`") {
+                return format!("The baseline section `dupes` is now `duplication`. {MIGRATE}");
+            }
             format!(
                 "invalid v4 baseline at {}. {MIGRATE}",
                 crate::saved_file::json_error_position(&error)
             )
         })?;
         if file.version != VERSION
-            || (file.dead_code.is_none() && file.health.is_none() && file.dupes.is_none())
+            || (file.dead_code.is_none() && file.health.is_none() && file.duplication.is_none())
         {
             return Err(format!(
                 "expected a version {VERSION} baseline with at least one analysis. {MIGRATE}"
@@ -241,7 +245,7 @@ impl BaselineFile {
                 "health baseline requires function identities. {MIGRATE}"
             ));
         }
-        if let Some(data) = &file.dupes {
+        if let Some(data) = &file.duplication {
             if data.has_unparsed_collision_keys() {
                 return Err(format!("unsupported shared clone keys. {MIGRATE}"));
             }
@@ -250,7 +254,7 @@ impl BaselineFile {
                 .iter()
                 .any(|key| !fallow_config::is_valid_ignored_clone_key(key))
             {
-                return Err("clone keys need 16 hex digits and an instance count. For shortened keys, run `npx fallow@3 migrate v4 --write` on the original revision. To create a new baseline, run `fallow dupes --save-baseline <path>`.".into());
+                return Err("clone keys need 16 hex digits and an instance count. For shortened keys, run `npx fallow@3 migrate v4 --write` on the original revision. To create a new baseline, run `fallow duplication --save-baseline <path>`.".into());
             }
         }
         Ok(file)
@@ -284,7 +288,7 @@ impl BaselineFile {
     pub(crate) fn section(&self, kind: BaselineKind) -> Result<Value, String> {
         let value = match kind {
             BaselineKind::DeadCode => serde_json::to_value(&self.dead_code),
-            BaselineKind::Dupes => serde_json::to_value(&self.dupes),
+            BaselineKind::Duplication => serde_json::to_value(&self.duplication),
             BaselineKind::Health => serde_json::to_value(&self.health),
         }
         .map_err(|error| error.to_string())?;

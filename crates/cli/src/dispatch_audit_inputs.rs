@@ -16,7 +16,7 @@ pub(super) struct ResolvedAuditInputs {
     pub(super) production: ProductionModes,
     pub(super) dead_code_baseline: Option<PathBuf>,
     pub(super) health_baseline: Option<PathBuf>,
-    pub(super) dupes_baseline: Option<PathBuf>,
+    pub(super) duplication_baseline: Option<PathBuf>,
     /// Istanbul coverage inputs resolved with the health precedence (flag,
     /// env, then `health.coverage` / `health.coverageRoot`), so the head and
     /// base passes score from the same map the standalone health run uses.
@@ -48,11 +48,11 @@ pub(super) fn resolve_audit_inputs(
     let config = run.config();
     let cache_dir = run.settings().cache_dir.value().clone();
     let plan = crate::cli_production::run_plan(&run);
-    let duplicates_off_in_config = !config.duplicates.runs_by_default();
+    let duplication_off_in_config = !config.duplication.runs_by_default();
     let audit_cfg = config.audit.clone();
     let file_lines_check = config.health.file_lines_check_enabled();
     let production = run.production_modes();
-    let analyses = audit_selection(plan, args, duplicates_off_in_config);
+    let analyses = audit_selection(plan, args, duplication_off_in_config);
     // A skipped sub-analysis reads no baseline. An explicit flag for one is a
     // mistake; a configured one is dropped so the baseline gates do not see it.
     let keys = crate::config_baselines::BaselineConfigKeys {
@@ -105,28 +105,29 @@ pub(super) fn resolve_audit_inputs(
         "--health-baseline",
         args.health_baseline.as_deref(),
     )?;
-    // `duplicates.enabled: false` alone turns the sub-analysis off here. A
-    // `--dupes-baseline` flag is then no mistake of this command line: the
+    // `duplication.enabled: false` alone turns the sub-analysis off here. A
+    // `--duplication-baseline` flag is then no mistake of this command line: the
     // flag had an effect before the audit read that key, so it gets a note
     // and the run goes on.
-    let dupes_off_by_duplicates_enabled = plan.duplication.off_by(ConfigKey::DuplicatesEnabled);
-    if dupes_off_by_duplicates_enabled && args.dupes_baseline.is_some() {
+    let duplication_off_by_duplication_enabled =
+        plan.duplication.off_by(ConfigKey::DuplicationEnabled);
+    if duplication_off_by_duplication_enabled && args.duplication_baseline.is_some() {
         crate::report::notices::record_inert_flag(
             run.root().value(),
-            "--dupes-baseline",
+            "--duplication-baseline",
             fallow_config::PlannedAnalysis::Duplication,
-            crate::report::notices::InertReason::OffByConfig("duplicates.enabled"),
+            crate::report::notices::InertReason::OffByConfig("duplication.enabled"),
             output,
             dispatch.quiet,
         );
     }
-    let resolved_dupes_baseline = baseline(
-        analyses.flags.contains(Selection::DUPES),
-        fallow_engine::baseline::BaselineKind::Dupes,
-        "--dupes-baseline",
-        args.dupes_baseline
+    let resolved_duplication_baseline = baseline(
+        analyses.flags.contains(Selection::DUPLICATION),
+        fallow_engine::baseline::BaselineKind::Duplication,
+        "--duplication-baseline",
+        args.duplication_baseline
             .as_deref()
-            .filter(|_| !dupes_off_by_duplicates_enabled),
+            .filter(|_| !duplication_off_by_duplication_enabled),
     )?;
     let coverage_inputs = resolve_coverage_inputs(
         args.coverage.as_deref(),
@@ -143,7 +144,7 @@ pub(super) fn resolve_audit_inputs(
         production,
         dead_code_baseline: resolved_dead_code_baseline,
         health_baseline: resolved_health_baseline,
-        dupes_baseline: resolved_dupes_baseline,
+        duplication_baseline: resolved_duplication_baseline,
         coverage: coverage_inputs.coverage,
         coverage_root: coverage_inputs.coverage_root,
         file_lines_check,
@@ -154,7 +155,7 @@ pub(super) fn resolve_audit_inputs(
 fn audit_selection(
     plan: RunPlan,
     args: &AuditDispatchArgs,
-    duplicates_off_in_config: bool,
+    duplication_off_in_config: bool,
 ) -> audit::AuditAnalysisSelection {
     // Audit includes architecture in its dead-code gate.
     let architecture = if audit_renders_brief(args)
@@ -169,8 +170,8 @@ fn audit_selection(
         flags: fallow_types::flag_set!(Selection {
             DEAD_CODE: plan.dead_code.runs(),
             HEALTH: plan.health.runs(),
-            DUPES: plan.duplication.runs(),
-            DUPLICATES_OFF_IN_CONFIG: duplicates_off_in_config,
+            DUPLICATION: plan.duplication.runs(),
+            DUPLICATION_OFF_IN_CONFIG: duplication_off_in_config,
         }),
         architecture,
     }

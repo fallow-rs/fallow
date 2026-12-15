@@ -31,7 +31,7 @@ struct AuditRun {
 }
 
 /// Commit a fixture with the given `.fallowrc.json` text, apply `change`, and
-/// run `fallow audit --only dupes` against the commit under `gate`.
+/// run `fallow audit --only duplication` against the commit under `gate`.
 fn audit(config: Option<&str>, change: Change, gate: &str) -> AuditRun {
     let tmp = TempDir::new().expect("failed to create temp dir");
     let root = tmp.path();
@@ -72,7 +72,7 @@ fn audit(config: Option<&str>, change: Change, gate: &str) -> AuditRun {
         "--gate",
         gate,
         "--only",
-        "dupes",
+        "duplication",
         "--no-cache",
         "--format",
         "json",
@@ -184,7 +184,7 @@ fn override_on_any_instance_file_sets_the_group_severity() {
 
 #[test]
 fn threshold_still_fails_when_the_rule_is_off() {
-    let config = r#"{"rules":{"introduced-clone-group":"off"},"duplicates":{"threshold":1.0}}"#;
+    let config = r#"{"rules":{"introduced-clone-group":"off"},"duplication":{"threshold":1.0}}"#;
     let run = audit(Some(config), Change::Copy, "new-only");
     assert_verdict(&run, "fail", 1);
 }

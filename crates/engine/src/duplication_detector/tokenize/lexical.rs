@@ -1,6 +1,6 @@
 use oxc_span::Span;
 
-use crate::duplicates::tokenize::{
+use crate::duplication::tokenize::{
     IdentifierRole, OperatorType, PunctuationType, SourceToken, TokenKind,
 };
 

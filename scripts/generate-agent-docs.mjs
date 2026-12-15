@@ -111,7 +111,7 @@ const CLI_REFERENCE_SECTION_IDS = [
   "flags:fallow-combined",
   "flags:dead-code",
   "flags:dead-code-filters",
-  "flags:dupes",
+  "flags:duplication",
   "flags:fix",
   "flags:list",
   "flags:init",
@@ -144,7 +144,7 @@ const COMBINED_MODE_FLAGS = [
   "--no-production",
   "--production-dead-code",
   "--production-health",
-  "--production-dupes",
+  "--production-duplication",
 ];
 
 const CLI_REFERENCE_FLAG_SECTIONS = {
@@ -167,8 +167,8 @@ const CLI_REFERENCE_FLAG_SECTIONS = {
       "--include-entry-exports",
     ],
   },
-  "flags:dupes": {
-    command: "dupes",
+  "flags:duplication": {
+    command: "duplication",
     globalRefs: [
       "--format",
       "--quiet",
@@ -613,7 +613,7 @@ const RENDERERS = {
   "flags:fallow-combined": renderCombinedFlagsSection,
   "flags:dead-code": renderCommandFlagsSection("flags:dead-code"),
   "flags:dead-code-filters": renderDeadCodeFiltersSection,
-  "flags:dupes": renderCommandFlagsSection("flags:dupes"),
+  "flags:duplication": renderCommandFlagsSection("flags:duplication"),
   "flags:fix": renderCommandFlagsSection("flags:fix"),
   "flags:list": renderCommandFlagsSection("flags:list"),
   "flags:init": renderCommandFlagsSection("flags:init"),

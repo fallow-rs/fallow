@@ -86,7 +86,7 @@ pub struct HealthGroup {
     /// clone group with two or more instances in total and one or more in
     /// this group, and counts only the lines of the instances in this group.
     /// A clone that spans two groups thus lowers the score of each group.
-    /// `dupes --group-by` assigns each clone group to one owner instead.
+    /// `duplication --group-by` assigns each clone group to one owner instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub health_score: Option<HealthScore>,
     /// Trend of this group against the same group in the baseline snapshot.

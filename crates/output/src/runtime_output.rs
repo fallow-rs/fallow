@@ -12,14 +12,14 @@ use fallow_types::workspace::WorkspaceDiagnostic;
 use rustc_hash::FxHashSet;
 
 pub use crate::HEALTH_SCHEMA_VERSION;
-use crate::dupes_output::CloneMetadata;
+use crate::duplication_output::CloneMetadata;
 use crate::{AuditAttribution, AuditSummary, AuditVerdict};
 use crate::{
-    CheckOutput, DupesOutput, FeatureFlagFinding, FeatureFlagsOutput as FeatureFlagsOutputContract,
-    GroupByMode, HealthGroup, HealthGrouping, HealthJsonOutputInput, HealthOutputInput,
-    HealthReport, health_meta,
+    CheckOutput, FeatureFlagFinding, FeatureFlagsOutput as FeatureFlagsOutputContract, GroupByMode,
+    HealthGroup, HealthGrouping, HealthJsonOutputInput, HealthOutputInput, HealthReport,
+    health_meta,
 };
-use crate::{CloneFamilyFinding, CloneGroupFinding, DupesReportPayload, DuplicationGroup};
+use crate::{CloneFamilyFinding, CloneGroupFinding, DuplicationGroup, DuplicationReportPayload};
 
 /// Concrete dead-code output contract returned by typed programmatic runs.
 pub type DeadCodeOutput = CheckOutput;
@@ -34,7 +34,8 @@ pub type BoundaryViolationsOutput = CheckOutput;
 pub type ArchitectureOutput = CheckOutput;
 
 /// Concrete duplication output contract returned by typed programmatic runs.
-pub type DuplicationOutput<M> = DupesOutput<DupesReportPayload<M>, DuplicationGroup<M>>;
+pub type DuplicationOutput<M> =
+    crate::DuplicationOutput<DuplicationReportPayload<M>, DuplicationGroup<M>>;
 
 /// Concrete feature-flag output contract returned by typed programmatic runs.
 pub type FeatureFlagsOutput = FeatureFlagsOutputContract;
@@ -303,7 +304,7 @@ pub struct DuplicationProgrammaticOutput<M: CloneMetadata> {
     /// Maximum allowed duplication percentage from the resolved config;
     /// An absent threshold disables the percentage gate.
     pub threshold: Option<f64>,
-    /// The clone groups that `duplicates.ignoredClones` hid from the report.
+    /// The clone groups that `duplication.ignoredClones` hid from the report.
     /// The audit reads them, so an accepted clone stays accepted.
     pub ignored_clone_groups: Vec<crate::IgnoredCloneGroup>,
     /// Analysis run id stamped into telemetry metadata when present.
@@ -313,7 +314,7 @@ pub struct DuplicationProgrammaticOutput<M: CloneMetadata> {
 impl<M: CloneMetadata> DuplicationProgrammaticOutput<M> {
     /// Typed duplication report payload retained by this run.
     #[must_use]
-    pub const fn report(&self) -> &DupesReportPayload<M> {
+    pub const fn report(&self) -> &DuplicationReportPayload<M> {
         &self.output.report
     }
 
@@ -553,7 +554,7 @@ pub struct AuditProgrammaticKeySnapshot {
     /// Base-run complexity attribution keys.
     pub health: FxHashSet<String>,
     /// Base-run duplication group attribution keys.
-    pub dupes: FxHashSet<String>,
+    pub duplication: FxHashSet<String>,
 }
 
 /// Typed programmatic decision-surface output before JSON serialization.

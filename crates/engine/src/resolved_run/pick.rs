@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use fallow_config::{
-    PRODUCTION_DEAD_CODE_ENV, PRODUCTION_DUPES_ENV, PRODUCTION_ENV, PRODUCTION_HEALTH_ENV,
+    PRODUCTION_DEAD_CODE_ENV, PRODUCTION_DUPLICATION_ENV, PRODUCTION_ENV, PRODUCTION_HEALTH_ENV,
     ProductionAnalysis, ProductionConfig,
 };
 use fallow_types::sourced::{Given, Scope, Source, Sourced};
@@ -45,7 +45,7 @@ pub struct PerAnalysis<T> {
     /// The value of the health analysis.
     pub health: T,
     /// The value of the duplication analysis.
-    pub dupes: T,
+    pub duplication: T,
 }
 
 impl<T> PerAnalysis<T> {
@@ -54,7 +54,7 @@ impl<T> PerAnalysis<T> {
         match analysis {
             ProductionAnalysis::DeadCode => &self.dead_code,
             ProductionAnalysis::Health => &self.health,
-            ProductionAnalysis::Dupes => &self.dupes,
+            ProductionAnalysis::Duplication => &self.duplication,
         }
     }
 
@@ -62,7 +62,7 @@ impl<T> PerAnalysis<T> {
         Self {
             dead_code: f(ProductionAnalysis::DeadCode),
             health: f(ProductionAnalysis::Health),
-            dupes: f(ProductionAnalysis::Dupes),
+            duplication: f(ProductionAnalysis::Duplication),
         }
     }
 }
@@ -128,7 +128,7 @@ const fn production_env_name(analysis: ProductionAnalysis) -> &'static str {
     match analysis {
         ProductionAnalysis::DeadCode => PRODUCTION_DEAD_CODE_ENV,
         ProductionAnalysis::Health => PRODUCTION_HEALTH_ENV,
-        ProductionAnalysis::Dupes => PRODUCTION_DUPES_ENV,
+        ProductionAnalysis::Duplication => PRODUCTION_DUPLICATION_ENV,
     }
 }
 
@@ -136,7 +136,7 @@ const fn production_config_key(analysis: ProductionAnalysis) -> &'static str {
     match analysis {
         ProductionAnalysis::DeadCode => "production.deadCode",
         ProductionAnalysis::Health => "production.health",
-        ProductionAnalysis::Dupes => "production.dupes",
+        ProductionAnalysis::Duplication => "production.duplication",
     }
 }
 

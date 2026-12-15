@@ -27,6 +27,7 @@ mod invariants;
 mod keys;
 mod lsp;
 mod model;
+mod public_names;
 mod surfaces;
 
 use std::cell::RefCell;
@@ -1478,10 +1479,10 @@ fn i8_control_keeps_a_clone_group_across_workspaces() {
         workspace: Some(SELECTED_WORKSPACE.to_string()),
         ..Scope::default()
     };
-    let results = all_surfaces(Analysis::Dupes, &project, &scope);
+    let results = all_surfaces(Analysis::Duplication, &project, &scope);
     project
         .explain(invariants::surfaces_agree(
-            "Dupes with --workspace",
+            "Duplication with --workspace",
             &results,
         ))
         .unwrap_or_else(|err| panic!("{err}"));
@@ -1604,17 +1605,17 @@ fn audit_controls_see_renames_and_manifests() {
 
 /// I5 for the audit sub-analysis keys: under each config, the CLI, the MCP
 /// typed route and `fallow_engine` skip the same sub-analyses, mark them in the
-/// summary, and report the same keys. With `duplicates.enabled` false, a
+/// summary, and report the same keys. With `duplication.enabled` false, a
 /// `skip` of health also agrees, and on MCP that call takes the CLI route.
 #[test]
 #[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]
 fn i5_audit_sub_analysis_keys_agree_across_surfaces() {
-    let audit_keys_off = r#"{ "audit": { "deadCode": false, "dupes": false } }"#;
-    let duplicates_off = r#"{ "duplicates": { "enabled": false } }"#;
+    let audit_keys_off = r#"{ "audit": { "deadCode": false, "duplication": false } }"#;
+    let duplication_off = r#"{ "duplication": { "enabled": false } }"#;
     let cases: [(&str, &[&str], &[&str]); 3] = [
         (audit_keys_off, &[], &["dead_code", "duplication"]),
-        (duplicates_off, &[], &["duplication"]),
-        (duplicates_off, &["health"], &["duplication", "complexity"]),
+        (duplication_off, &[], &["duplication"]),
+        (duplication_off, &["health"], &["duplication", "complexity"]),
     ];
     for (config, skip, skipped) in cases {
         let project = audit_config_project(config);
@@ -2196,7 +2197,7 @@ fn combined_sections_agree(project: &Project, baselines: Option<&[PathBuf; 3]>) 
                 .filter(|key| !fallow_output::ARCHITECTURE_RESULT_KEYS.contains(&key.kind.as_str()))
                 .cloned()
                 .collect(),
-            sections.dupes.clone(),
+            sections.duplication.clone(),
             sections.health.clone(),
         ])
         .enumerate()
@@ -2221,7 +2222,11 @@ fn combined_sections_agree(project: &Project, baselines: Option<&[PathBuf; 3]>) 
         let api = combined_keys(&surfaces::api_combined(&project.root));
         for (label, cli_keys, api_keys) in [
             ("combined dead-code", &sections.dead_code, &api.dead_code),
-            ("combined dupes", &sections.dupes, &api.dupes),
+            (
+                "combined duplication",
+                &sections.duplication,
+                &api.duplication,
+            ),
             ("combined health", &sections.health, &api.health),
         ] {
             invariants::keys_equal(
@@ -2248,7 +2253,11 @@ fn combined_controls_see_baselines_and_verdicts() {
     let with = combined_keys(&cli_combined(&project.root, Some(&full)));
     for (analysis, without, with) in [
         (Analysis::DeadCode, &without.dead_code, &with.dead_code),
-        (Analysis::Dupes, &without.dupes, &with.dupes),
+        (
+            Analysis::Duplication,
+            &without.duplication,
+            &with.duplication,
+        ),
         (Analysis::Health, &without.health, &with.health),
     ] {
         assert!(
@@ -2306,7 +2315,7 @@ enum VerdictShard {
 /// One command of the I7 comparison.
 struct VerdictCommand {
     args: &'static [&'static str],
-    /// `dupes` has no default exit rule, so its object can be absent.
+    /// `duplication` has no default exit rule, so its object can be absent.
     requires_object: bool,
     /// Also compare the `--group-by directory` envelope.
     grouped: bool,
@@ -2330,7 +2339,7 @@ const VERDICT_COMMANDS: &[VerdictCommand] = &[
         shard: VerdictShard::Standalone,
     },
     VerdictCommand {
-        args: &["dupes"],
+        args: &["duplication"],
         requires_object: false,
         grouped: true,
         arm: Arm::Default,

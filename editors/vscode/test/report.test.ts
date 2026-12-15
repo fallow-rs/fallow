@@ -21,3 +21,11 @@ it("counts only visible rules in the combined check view", () => {
   result.check.unused_exports.length = 0;
   expect(visibleRuleCounts(result.check)).toEqual({ by_rule: { "boundary-violation": 1 } });
 });
+
+it("accepts the old duplication section only in a v3 report", () => {
+  const section = { clone_groups: [] };
+  expect(parseReport(JSON.stringify({ dupes: section }))).toEqual({ duplication: section });
+  expect(() =>
+    parseReport(JSON.stringify({ protocol_version: 1, schema_version: 1, dupes: null })),
+  ).toThrow("duplication");
+});

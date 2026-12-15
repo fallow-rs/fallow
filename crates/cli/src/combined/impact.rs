@@ -2,7 +2,7 @@ use crate::audit::AuditAnalysisSelection;
 use crate::audit::AuditAnalysisSelectionFlags;
 use crate::check::CheckResult;
 use crate::combined::CombinedFlags;
-use crate::dupes::DupesResult;
+use crate::duplication::DuplicationResult;
 use crate::health::HealthResult;
 
 use super::CombinedOptions;
@@ -31,8 +31,8 @@ pub(super) fn record_combined_cache_state(
 /// the counts not a stable whole-project denominator disqualifies it:
 /// - the selection of analyses is not full by
 ///   [`AuditAnalysisSelection::records_impact`], the rule that `fallow audit`
-///   also uses. `duplicates_off_in_config` is true when
-///   `duplicates.enabled: false` is in the config, whatever `--only` and
+///   also uses. `duplication_off_in_config` is true when
+///   `duplication.enabled: false` is in the config, whatever `--only` and
 ///   `--skip` select;
 /// - any scope narrowing (`--changed-since` / `--workspace` /
 ///   `--changed-workspaces`): a subset count;
@@ -42,14 +42,14 @@ pub(super) fn record_combined_cache_state(
 ///   that must not interleave with default-mode records.
 pub(super) fn is_whole_project_run(
     opts: &CombinedOptions<'_>,
-    duplicates_off_in_config: bool,
+    duplication_off_in_config: bool,
 ) -> bool {
     let all_analyses = AuditAnalysisSelection {
         flags: fallow_types::flag_set!(AuditAnalysisSelectionFlags {
             DEAD_CODE: opts.flags.contains(CombinedFlags::RUN_CHECK),
             HEALTH: opts.flags.contains(CombinedFlags::RUN_HEALTH),
-            DUPES: opts.flags.contains(CombinedFlags::RUN_DUPES),
-            DUPLICATES_OFF_IN_CONFIG: duplicates_off_in_config,
+            DUPLICATION: opts.flags.contains(CombinedFlags::RUN_DUPLICATION),
+            DUPLICATION_OFF_IN_CONFIG: duplication_off_in_config,
         }),
         architecture: opts.architecture,
     }
@@ -61,7 +61,7 @@ pub(super) fn is_whole_project_run(
     let no_production = !opts.flags.contains(CombinedFlags::PRODUCTION)
         && opts.production_dead_code != Some(true)
         && opts.production_health != Some(true)
-        && opts.production_dupes != Some(true);
+        && opts.production_duplication != Some(true);
     all_analyses && no_scope_narrowing && no_diff_filter && no_production
 }
 
@@ -74,29 +74,29 @@ pub(super) fn is_whole_project_run(
 pub(super) fn record_combined_impact(
     opts: &CombinedOptions<'_>,
     check_result: Option<&CheckResult>,
-    dupes_result: Option<&DupesResult>,
+    duplication_result: Option<&DuplicationResult>,
     health_result: Option<&HealthResult>,
 ) -> Result<(), String> {
     let (Some(check), Some(health)) = (check_result, health_result) else {
         return Ok(());
     };
-    let duplicates_off_in_config = !check.config.duplicates.runs_by_default();
-    if !is_whole_project_run(opts, duplicates_off_in_config) {
+    let duplication_off_in_config = !check.config.duplication.runs_by_default();
+    if !is_whole_project_run(opts, duplication_off_in_config) {
         return Ok(());
     }
-    if dupes_result.is_none() && !duplicates_off_in_config {
+    if duplication_result.is_none() && !duplication_off_in_config {
         return Ok(());
     }
-    let dupes_report = dupes_result.map(|dupes| &dupes.report);
+    let duplication_report = duplication_result.map(|duplication| &duplication.report);
 
     let dead_code = check.results.total_issues();
     let complexity = health.report.findings.len();
-    let duplication = dupes_report.map_or(0, |report| report.clone_groups.len());
+    let duplication = duplication_report.map_or(0, |report| report.clone_groups.len());
     let counts = crate::impact::ImpactCounts::from_combined(dead_code, complexity, duplication);
 
     let mut findings = crate::impact::collect_dead_code_findings(&check.results);
     findings.extend(crate::impact::collect_complexity_findings(&health.report));
-    let clones = dupes_report.map(crate::impact::collect_clone_findings);
+    let clones = duplication_report.map(crate::impact::collect_clone_findings);
     let suppressions = check.results.active_suppressions.as_slice();
 
     let attribution = crate::impact::AttributionInput {

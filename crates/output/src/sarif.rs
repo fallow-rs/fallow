@@ -452,13 +452,13 @@ pub fn build_sarif_document(input: SarifDocumentInput<'_>) -> Value {
 /// SARIF category of the dead-code run in the bare `fallow` document.
 pub const SARIF_CATEGORY_DEAD_CODE: &str = "fallow/dead-code/";
 /// SARIF category of the duplication run in the bare `fallow` document.
-pub const SARIF_CATEGORY_DUPES: &str = "fallow/dupes/";
+pub const SARIF_CATEGORY_DUPLICATION: &str = "fallow/duplication/";
 /// SARIF category of the health run in the bare `fallow` document.
 pub const SARIF_CATEGORY_HEALTH: &str = "fallow/health/";
 /// SARIF category of the dead-code run in the `fallow audit` document.
 pub const SARIF_CATEGORY_AUDIT_DEAD_CODE: &str = "fallow/audit/dead-code/";
 /// SARIF category of the duplication run in the `fallow audit` document.
-pub const SARIF_CATEGORY_AUDIT_DUPES: &str = "fallow/audit/dupes/";
+pub const SARIF_CATEGORY_AUDIT_DUPLICATION: &str = "fallow/audit/duplication/";
 /// SARIF category of the health run in the `fallow audit` document.
 pub const SARIF_CATEGORY_AUDIT_HEALTH: &str = "fallow/audit/health/";
 /// SARIF category of the diff-risk run in the `fallow audit` document.
@@ -537,10 +537,10 @@ mod tests {
     fn sarif_categories_differ_before_the_last_slash() {
         let ids = [
             SARIF_CATEGORY_DEAD_CODE,
-            SARIF_CATEGORY_DUPES,
+            SARIF_CATEGORY_DUPLICATION,
             SARIF_CATEGORY_HEALTH,
             SARIF_CATEGORY_AUDIT_DEAD_CODE,
-            SARIF_CATEGORY_AUDIT_DUPES,
+            SARIF_CATEGORY_AUDIT_DUPLICATION,
             SARIF_CATEGORY_AUDIT_HEALTH,
             SARIF_CATEGORY_AUDIT_DIFF_RISK,
         ];

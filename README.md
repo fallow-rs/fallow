@@ -82,7 +82,7 @@ fallow runs in four places with the same config and the same findings:
 |---|---|---|
 | Gate pull requests on new issues only | `fallow audit` | Checks changed files for new dead code, duplication, complexity, and styling drift, with a pass, warn, or fail result |
 | Delete unused code safely | `fallow dead-code`, `fallow fix` | Finds unused files, exports, types, class and enum members, and dependencies, with dry-run auto-fix |
-| Stop duplication | `fallow dupes`, `fallow similar-code` | Finds duplicated blocks across JS, TS, CSS, Vue, Svelte, and Astro, plus opt-in detection of functions with the same intent |
+| Stop duplication | `fallow duplication`, `fallow similar-code` | Finds duplicated blocks across JS, TS, CSS, Vue, Svelte, and Astro, plus opt-in detection of functions with the same intent |
 | Enforce architecture rules before and after edits | `fallow guard`, `fallow architecture` | Shows which boundary and policy rules apply before editing (`guard`), then checks import cycles, custom boundaries, presets (`bulletproof`, `layered`, `hexagonal`, `feature-sliced`, `deep-modules`), and rule packs (`architecture`) |
 | Keep code easy to change | `fallow health` | Flags complexity hotspots, high-churn files, refactoring targets, and a 0 to 100 health score |
 | Keep styling consistent | `fallow health --css` | Flags off-system values and styling drift in CSS and CSS-in-JS |
@@ -131,7 +131,7 @@ You do not have to fix every finding before you add fallow to CI.
 
 1. Run `npx fallow recommend`. It detects the stack and proposes a config. It changes no files.
 2. Use `fallow audit` in pull requests. It compares each pull request with its base branch and blocks only the findings that the pull request adds. It needs no baseline file.
-3. For full runs of `fallow`, `dead-code`, `dupes`, or `health`, save a baseline once with `npx fallow --save-baseline fallow-baseline.json`. Pass `--baseline fallow-baseline.json` on each later run, so that only new findings fail.
+3. For full runs of `fallow`, `dead-code`, `duplication`, or `health`, save a baseline once with `npx fallow --save-baseline fallow-baseline.json`. Pass `--baseline fallow-baseline.json` on each later run, so that only new findings fail.
 4. Reduce the backlog when your team has time. `fallow fix --dry-run` shows the fixes and changes no files. `fallow fix` applies them.
 
 If findings are caused by missing entry points or generated files, add the missing entry points and exclude the generated files in the config:

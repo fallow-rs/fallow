@@ -99,7 +99,7 @@ pub enum Workflow {
     Audit,
     DeadCode,
     Health,
-    Dupes,
+    Duplication,
     DependencyCleanup,
     CodeQualityReview,
     GithubAction,

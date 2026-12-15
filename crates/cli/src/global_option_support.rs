@@ -8,7 +8,7 @@
 //! and does not use it ([`Support::Ignored`]), or the command line fails with
 //! exit 2 ([`Support::Rejected`]).
 //!
-//! A row names a command by its path, for example `dupes` or
+//! A row names a command by its path, for example `duplication` or
 //! `impact statusline`. A subcommand without an entry of its own has the
 //! support of its parent command.
 //!
@@ -66,7 +66,7 @@ pub enum Support {
 /// The support of one global option for one command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CommandSupport {
-    /// The command path, such as `dupes` or `impact statusline`, or
+    /// The command path, such as `duplication` or `impact statusline`, or
     /// [`BARE_RUN`].
     pub command: &'static str,
     /// What the command does with the option.
@@ -184,10 +184,10 @@ const SUPPORTED: Support = Support::Supported;
 
 // Messages. The text of each message is part of the CLI contract.
 
-const NO_BASELINE_MESSAGE: &str = "`fallow <command>` does not load or save a baseline, so `<option>` has no effect. Use `<option>` with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow dupes` or `fallow health`, or use `fallow audit --dead-code-baseline`, `--health-baseline` or `--dupes-baseline`.";
-const AUDIT_BASELINE_MESSAGE: &str = "audit uses per-analysis baselines. Use --dead-code-baseline, --health-baseline, or --dupes-baseline (or save them with `fallow dead-code|health|dupes --save-baseline <file>`)";
-const OUTPUT_GATE_MESSAGE: &str = "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation";
-const BASELINES_MESSAGE: &str = "`fallow baselines prune` does not accept `<option>`. Name the files with --dead-code-baseline, --health-baseline and --dupes-baseline, or with the `baselines` section of the config.";
+const NO_BASELINE_MESSAGE: &str = "`fallow <command>` does not load or save a baseline, so `<option>` has no effect. Use `<option>` with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow duplication` or `fallow health`, or use `fallow audit --dead-code-baseline`, `--health-baseline` or `--duplication-baseline`.";
+const AUDIT_BASELINE_MESSAGE: &str = "audit uses per-analysis baselines. Use --dead-code-baseline, --health-baseline, or --duplication-baseline (or save them with `fallow dead-code|health|duplication --save-baseline <file>`)";
+const OUTPUT_GATE_MESSAGE: &str = "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation";
+const BASELINES_MESSAGE: &str = "`fallow baselines prune` does not accept `<option>`. Name the files with --dead-code-baseline, --health-baseline and --duplication-baseline, or with the `baselines` section of the config.";
 const SECURITY_MESSAGE: &str = "<option> is not valid with `fallow security`.";
 const SUBCOMMAND_MESSAGE: &str = "<option> is not valid with `fallow <command>`.";
 const FORMATS_OUTPUT_FILE_MESSAGE: &str = "`fallow <command>` writes the file of `--output-file` only with <formats>. With another format it prints its output to stdout, so `--output-file` has no effect.";
@@ -203,12 +203,12 @@ const PARSE_ERROR_MESSAGE: &str = "--fail-on-parse-error is not valid with `fall
 const LEAN_MESSAGE: &str =
     "--lean applies to `fallow dead-code`, `fallow health` and bare `fallow`. Remove --lean.";
 const NO_REGRESSION_MESSAGE: &str = "This command has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.";
-const DUPES_REGRESSION_MESSAGE: &str = "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new clone groups, use `fallow dupes --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.";
+const DUPLICATION_REGRESSION_MESSAGE: &str = "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new clone groups, use `fallow duplication --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.";
 const HEALTH_REGRESSION_MESSAGE: &str = "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new health findings, use `fallow health --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.";
 const AUDIT_REGRESSION_MESSAGE: &str = "`fallow <command>` has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.";
 const GROUP_MESSAGE: &str = "--group is valid with `fallow health --group-by` only.";
 const SARIF_COMMAND_MESSAGE: &str = "`fallow <command>` does not write a SARIF file, so `--sarif-file` has no effect. Use `--format sarif` with `--output-file`, or use `--sarif-file` with bare `fallow`, `fallow dead-code`, `fallow architecture` or `fallow security`.";
-const JSON_FILE_MESSAGE: &str = "`fallow <command>` has no JSON analysis report, so `--json-file` has no effect. Use `--json-file` with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow dupes`, `fallow health`, `fallow audit` or `fallow security`.";
+const JSON_FILE_MESSAGE: &str = "`fallow <command>` has no JSON analysis report, so `--json-file` has no effect. Use `--json-file` with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow duplication`, `fallow health`, `fallow audit` or `fallow security`.";
 const SARIF_OTHER_MESSAGE: &str = "This command does not write a SARIF file, so `--sarif-file` has no effect. Use `--format sarif` with `--output-file`, or use `--sarif-file` with bare `fallow`, `fallow dead-code`, `fallow architecture` or `fallow security`.";
 
 // Reasons.
@@ -234,7 +234,7 @@ const BASELINE_COMMANDS: &[CommandSupport] = &[
     supported(BARE_RUN),
     supported("dead-code"),
     supported("architecture"),
-    supported("dupes"),
+    supported("duplication"),
     supported("health"),
     rejected("baselines", BASELINES_MESSAGE),
 ];
@@ -359,7 +359,7 @@ const SARIF_COMMANDS: &[CommandSupport] = &[
     supported("dead-code"),
     supported("architecture"),
     supported("security"),
-    rejected("dupes", SARIF_COMMAND_MESSAGE),
+    rejected("duplication", SARIF_COMMAND_MESSAGE),
     rejected("health", SARIF_COMMAND_MESSAGE),
     rejected("audit", SARIF_COMMAND_MESSAGE),
 ];
@@ -370,7 +370,7 @@ const JSON_FILE_COMMANDS: &[CommandSupport] = &[
     supported(BARE_RUN),
     supported("dead-code"),
     supported("architecture"),
-    supported("dupes"),
+    supported("duplication"),
     supported("health"),
     supported("audit"),
     supported("security"),
@@ -386,7 +386,7 @@ const REGRESSION_COMMANDS: &[CommandSupport] = &[
     supported("architecture"),
     supported("flags"),
     supported("list"),
-    rejected("dupes", DUPES_REGRESSION_MESSAGE),
+    rejected("duplication", DUPLICATION_REGRESSION_MESSAGE),
     rejected("health", HEALTH_REGRESSION_MESSAGE),
     rejected("audit", AUDIT_REGRESSION_MESSAGE),
 ];
@@ -548,7 +548,7 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
                 supported(BARE_RUN),
                 supported("dead-code"),
                 supported("architecture"),
-                supported("dupes"),
+                supported("duplication"),
                 supported("health"),
                 supported("security"),
                 supported("audit"),
@@ -642,7 +642,7 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
         "--fail-on-parse-error",
         &[
             &[
-                rejected("dupes", PARSE_ERROR_MESSAGE),
+                rejected("duplication", PARSE_ERROR_MESSAGE),
                 rejected("fix", PARSE_ERROR_MESSAGE),
             ],
             SECURITY,

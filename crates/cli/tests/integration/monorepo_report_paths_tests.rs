@@ -744,7 +744,7 @@ fn duplication_review_peer_locations_use_repository_root_paths() {
     let out = run(
         root,
         &[
-            "dupes",
+            "duplication",
             "--root",
             "packages/pkg",
             "--quiet",

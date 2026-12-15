@@ -196,7 +196,7 @@ const FULL_ONLY_COMMANDS = [
   {
     label: "Duplication accuracy floor",
     command: "npm",
-    args: ["run", "check:dupes-accuracy"],
+    args: ["run", "check:duplication-accuracy"],
   },
   {
     label: "Benchmark compilation",

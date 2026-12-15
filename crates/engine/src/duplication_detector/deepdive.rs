@@ -1,4 +1,4 @@
-//! Deep-dive helpers for the `fallow dupes --trace` inspector: a stable
+//! Deep-dive helpers for the `fallow duplication --trace` inspector: a stable
 //! content fingerprint that addresses a clone group across runs, a group-level
 //! refactoring suggestion, and a best-effort "dominant identifier" name for the
 //! extracted function.
@@ -122,7 +122,7 @@ impl CloneFingerprintSet {
             .unwrap_or_else(|| clone_fingerprint(&group.instances))
     }
 
-    /// Return the config key used by `duplicates.ignoredClones` for a group.
+    /// Return the config key used by `duplication.ignoredClones` for a group.
     #[must_use]
     pub fn ignored_clone_key_for_group(&self, group: &CloneGroup) -> String {
         format!(
@@ -705,7 +705,7 @@ mod tests {
             token_count: 40,
             line_count,
             similarity: None,
-            location: fallow_types::duplicates::CloneLocation::Source,
+            location: fallow_types::duplication::CloneLocation::Source,
         }
     }
 

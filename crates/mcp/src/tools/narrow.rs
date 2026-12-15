@@ -20,7 +20,7 @@ const NARROW_PARAMS: &[(&str, &[&str])] = &[
     ("check_runtime_coverage", &["top", "workspace"]),
     ("feature_flags", &["top", "workspace"]),
     (
-        "find_dupes",
+        "find_duplication",
         &[
             "top",
             "changed_since",

@@ -27,7 +27,7 @@ Synthetic projects use deterministic seeding (Mulberry32, seed `42 + fileCount`)
 
 Full pipeline: file discovery → parallel Oxc parsing → import resolution → module graph construction → re-export chain propagation → dead code detection.
 
-### Dupes (code duplication)
+### Duplication (code duplication)
 
 Full pipeline: file discovery → tokenization → normalization → suffix array construction → LCP computation → clone extraction → family grouping.
 
@@ -83,7 +83,7 @@ cd benchmarks
 
 # Generate synthetic fixtures (required once)
 npm run generate           # check fixtures (tiny → xlarge)
-npm run generate:dupes     # dupes fixtures (tiny → xlarge)
+npm run generate:duplication     # duplication fixtures (tiny → xlarge)
 npm run generate:circular  # circular dep fixtures (tiny → xlarge)
 
 # Download real-world projects (required once)
@@ -93,7 +93,7 @@ npm run download-fixtures  # preact, fastify, zod, vue-core, svelte, query, vite
 npm run bench              # dead code (all fixtures)
 npm run bench:synthetic    # synthetic only
 npm run bench:real-world   # real-world only
-npm run bench:dupes        # duplication (all fixtures)
+npm run bench:duplication        # duplication (all fixtures)
 npm run bench:circular     # circular dependencies (all fixtures)
 
 # Customize runs
@@ -153,7 +153,7 @@ Environment: Apple M5 (10 cores), 32 GB RAM, macOS 26.4, Node v22.22.1, rustc 1.
 | vue/core | 522 | 138ms | 71.7 MB |
 | zod | 174 | 47ms | 39.1 MB |
 
-### Duplication: `fallow dupes`
+### Duplication: `fallow duplication`
 
 | Project | Files | Time | Peak RSS |
 |---------|------:|-----:|---------:|

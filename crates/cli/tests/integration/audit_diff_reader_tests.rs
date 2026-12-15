@@ -303,7 +303,7 @@ fn workspace_changes_survive_domain_selection_and_the_all_gate() {
     workspace_change_fixture(dir);
     for extra in [
         &["--skip", "dead-code"][..],
-        &["--only", "dupes"][..],
+        &["--only", "duplication"][..],
         &["--gate", "all"][..],
     ] {
         let audit = audit_json(dir, extra);
@@ -706,7 +706,7 @@ fn a_package_moved_onto_a_retired_path_keeps_its_own_base() {
     );
 
     // Only the advisory is under test; the fixture has unused dependencies.
-    let audit = audit_json(dir, &["--only", "dupes"]);
+    let audit = audit_json(dir, &["--only", "duplication"]);
     assert_eq!(
         audit["workspace_changes"],
         serde_json::json!({

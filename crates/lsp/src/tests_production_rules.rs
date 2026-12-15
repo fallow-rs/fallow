@@ -1,6 +1,6 @@
 //! The editor setting `fallow.production` gives the rules of production mode,
 //! as `fallow dead-code --production` does. Without the setting, duplication
-//! uses its own production mode from the config, as `fallow dupes` does.
+//! uses its own production mode from the config, as `fallow duplication` does.
 
 use std::fmt::Write as _;
 
@@ -21,7 +21,7 @@ fn load_session(root: &Path, production: Option<bool>) -> crate::editor::EditorA
 fn unused_dev_dependencies(root: &Path, production_override: Option<bool>) -> Vec<String> {
     let session = load_session(root, production_override);
     let output = session
-        .analyze_project_with(&fallow_config::DuplicatesConfig::default(), false)
+        .analyze_project_with(&fallow_config::DuplicationConfig::default(), false)
         .expect("analysis runs");
     output
         .dead_code
@@ -87,7 +87,7 @@ fn clone_files(production: &str) -> Vec<Vec<String>> {
     std::fs::write(root.join("src/foo.ts"), clone_source()).expect("write source file");
 
     let session = load_session(root, None);
-    let duplicates = session.config().duplicates.clone();
+    let duplicates = session.config().duplication.clone();
     let output = session
         .analyze_project_with_changed_files(&duplicates, false, None)
         .expect("analysis runs");
@@ -111,15 +111,15 @@ fn clone_files(production: &str) -> Vec<Vec<String>> {
 }
 
 #[test]
-fn editor_auto_mode_dupes_follow_their_own_mode() {
+fn editor_auto_mode_duplication_follow_their_own_mode() {
     let both = vec![vec!["src/foo.ts".to_owned(), "tests/foo.ts".to_owned()]];
     assert_eq!(
-        clone_files(r#"{"deadCode":true,"dupes":false}"#),
+        clone_files(r#"{"deadCode":true,"duplication":false}"#),
         both,
         "duplication keeps the test file when only dead code is production"
     );
     assert!(
-        clone_files(r#"{"deadCode":false,"dupes":true}"#).is_empty(),
+        clone_files(r#"{"deadCode":false,"duplication":true}"#).is_empty(),
         "production duplication leaves the test file out"
     );
     assert_eq!(

@@ -1,4 +1,4 @@
-use crate::duplicates::EngineCloneMetadata;
+use crate::duplication::EngineCloneMetadata;
 use crate::health::HealthExecutionFlags;
 use crate::programmatic::CombinedFlags;
 use crate::programmatic::ComplexityFlags;
@@ -6,7 +6,7 @@ use crate::programmatic::ProjectInfoFlags;
 use std::path::{Path, PathBuf};
 
 use fallow_output::{CHECK_SCHEMA_VERSION, DiffIndex, HealthReport};
-use fallow_types::duplicates::{CloneInstance, DuplicationReport, DuplicationStats};
+use fallow_types::duplication::{CloneInstance, DuplicationReport, DuplicationStats};
 use fallow_types::output::NextStep;
 
 use super::*;
@@ -73,7 +73,7 @@ fn analysis_at(root: &Path) -> AnalysisOptions {
 }
 
 #[test]
-fn metadata_and_dupes_do_not_inherit_analysis_stage_diagnostics() {
+fn metadata_and_duplication_do_not_inherit_analysis_stage_diagnostics() {
     let project = tempfile::tempdir().expect("project");
     let root = project.path();
     std::fs::create_dir_all(root.join("src")).expect("create src");
@@ -109,13 +109,13 @@ fn metadata_and_dupes_do_not_inherit_analysis_stage_diagnostics() {
         "bun-lockb-override-resolution-skipped"
     ));
 
-    let dupes = duplication_json(&DuplicationOptions {
+    let duplication = duplication_json(&DuplicationOptions {
         analysis,
         ..DuplicationOptions::default()
     })
-    .expect("dupes");
+    .expect("duplication");
     assert!(!has_diagnostic_kind(
-        &dupes,
+        &duplication,
         "bun-lockb-override-resolution-skipped"
     ));
 }
@@ -228,7 +228,7 @@ fn health_json_with_runner(
 }
 
 fn duplication_json(options: &DuplicationOptions) -> Result<serde_json::Value, ProgrammaticError> {
-    serialize_duplication_programmatic_json(run_dupes(options)?)
+    serialize_duplication_programmatic_json(run_duplication(options)?)
 }
 
 fn feature_flags_json(
@@ -325,7 +325,7 @@ fn run_combined_returns_typed_sections_before_json() {
     let json = serialize_combined_programmatic_json(output).expect("combined json");
     assert_eq!(json["kind"], "combined");
     assert!(json.get("dead_code").is_some());
-    assert!(json.get("dupes").is_some());
+    assert!(json.get("duplication").is_some());
     assert!(json.get("health").is_some());
 }
 
@@ -502,23 +502,23 @@ fn run_health_with_session_reuses_existing_discovery() {
     );
 }
 
-/// Standalone duplication must read the `dupes` entry of a per-analysis
+/// Standalone duplication must read the `duplication` entry of a per-analysis
 /// `production` config, not the `deadCode` entry.
 #[test]
-fn run_duplication_follows_the_config_dupes_production_mode() {
+fn run_duplication_follows_the_config_duplication_production_mode() {
     let sentinel = "export function copied(value: number) {\n  let result = value;\n  if (value > 0) result += 1;\n  if (value > 1) result += 2;\n  return result;\n}\n";
-    for (dead_code, dupes) in [(true, false), (false, true)] {
+    for (dead_code, duplication) in [(true, false), (false, true)] {
         let project = tempfile::tempdir().expect("project");
         let root = project.path();
         std::fs::write(
             root.join("package.json"),
-            r#"{"name":"dupes-modes","type":"module","main":"src/index.ts"}"#,
+            r#"{"name":"duplication-modes","type":"module","main":"src/index.ts"}"#,
         )
         .expect("write package");
         std::fs::write(
             root.join(".fallowrc.json"),
             format!(
-                r#"{{"duplicates":{{"minTokens":10,"minLines":2,"ignoreDefaults":false}},"production":{{"deadCode":{dead_code},"health":false,"dupes":{dupes}}}}}"#
+                r#"{{"duplication":{{"minTokens":10,"minLines":2,"ignoreDefaults":false}},"production":{{"deadCode":{dead_code},"health":false,"duplication":{duplication}}}}}"#
             ),
         )
         .expect("write config");
@@ -528,7 +528,7 @@ fn run_duplication_follows_the_config_dupes_production_mode() {
         std::fs::write(root.join("src/copy-a.test.ts"), sentinel).expect("write copy a");
         std::fs::write(root.join("src/copy-b.test.ts"), sentinel).expect("write copy b");
 
-        let output = run_dupes(&DuplicationOptions {
+        let output = run_duplication(&DuplicationOptions {
             analysis: AnalysisOptions {
                 root: Some(root.to_path_buf()),
                 no_cache: true,
@@ -540,8 +540,8 @@ fn run_duplication_follows_the_config_dupes_production_mode() {
 
         assert_eq!(
             output.report().clone_groups.is_empty(),
-            dupes,
-            "deadCode={dead_code} dupes={dupes}: test-file clones must follow the dupes mode"
+            duplication,
+            "deadCode={dead_code} duplication={duplication}: test-file clones must follow the duplication mode"
         );
     }
 }
@@ -561,7 +561,8 @@ fn combined_sections_follow_config_production_modes() {
 }
 ";
     for mask in 0_u8..8 {
-        let (dead_code, health, dupes) = (mask & 0b001 != 0, mask & 0b010 != 0, mask & 0b100 != 0);
+        let (dead_code, health, duplication) =
+            (mask & 0b001 != 0, mask & 0b010 != 0, mask & 0b100 != 0);
         let project = tempfile::tempdir().expect("project");
         let root = project.path();
         std::fs::write(
@@ -572,7 +573,7 @@ fn combined_sections_follow_config_production_modes() {
         std::fs::write(
             root.join(".fallowrc.json"),
             format!(
-                r#"{{"duplicates":{{"minTokens":10,"minLines":2,"ignoreDefaults":false}},"health":{{"maxCyclomatic":2,"maxCognitive":2}},"production":{{"deadCode":{dead_code},"health":{health},"dupes":{dupes}}}}}"#
+                r#"{{"duplication":{{"minTokens":10,"minLines":2,"ignoreDefaults":false}},"health":{{"maxCyclomatic":2,"maxCognitive":2}},"production":{{"deadCode":{dead_code},"health":{health},"duplication":{duplication}}}}}"#
             ),
         )
         .expect("write config");
@@ -603,7 +604,7 @@ fn combined_sections_follow_config_production_modes() {
         for (section, production) in [
             ("dead_code", dead_code),
             ("health", health),
-            ("dupes", dupes),
+            ("duplication", duplication),
         ] {
             let text = json[section].to_string();
             assert_eq!(
@@ -803,7 +804,7 @@ fn programmatic_health_runner_serializes_api_owned_output() {
 }
 
 #[test]
-fn serialized_duplication_returns_dupes_envelope() {
+fn serialized_duplication_returns_duplication_envelope() {
     let project = tempfile::tempdir().expect("temp dir");
     let root = project.path();
     std::fs::create_dir(root.join("src")).expect("src dir");
@@ -819,7 +820,7 @@ fn serialized_duplication_returns_dupes_envelope() {
     })
     .expect("duplication succeeds");
 
-    assert_eq!(json["kind"], "dupes");
+    assert_eq!(json["kind"], "duplication");
     assert!(json["findings"].is_array());
     assert!(json["stats"].is_object());
 }
@@ -849,7 +850,7 @@ fn enriched_project() -> tempfile::TempDir {
         "import './a';\nimport './b';\nexport const entry = 1;\nconsole.log(entry);\n",
     )
     .expect("entry");
-    // Identical bodies so dupes detection (and the trace-clone next step)
+    // Identical bodies so duplication detection (and the trace-clone next step)
     // has a clone to report, plus an unused export per file.
     let clone = "export function repeated() {\n  return ['x', 'y', 'z'].join(',');\n}\n";
     std::fs::write(root.join("src/a.ts"), clone).expect("a");
@@ -901,7 +902,7 @@ fn serialized_dead_code_carries_workspace_diagnostics_and_next_steps() {
     );
 }
 
-/// Companion regression guard for the duplication path: the napi/api dupes
+/// Companion regression guard for the duplication path: the napi/api duplication
 /// JSON must carry `workspace_diagnostics`, `next_steps`, and (under
 /// `explain`) the `_meta` block, matching the CLI's `build_duplication_json`
 /// route. The pre-fix code hardcoded `meta: None` and both vecs empty.
@@ -927,7 +928,7 @@ fn serialized_duplication_carries_meta_diagnostics_and_next_steps() {
     );
     assert!(
         json["_meta"].is_object(),
-        "explain mode must emit the dupes _meta block, got {:?}",
+        "explain mode must emit the duplication _meta block, got {:?}",
         json["_meta"]
     );
     assert!(
@@ -951,7 +952,7 @@ fn run_duplication_returns_typed_output_before_json() {
     std::fs::create_dir(root.join("src")).expect("src dir");
     std::fs::write(root.join("src/a.ts"), "export const a = 1;\n").expect("file");
 
-    let run = run_dupes(&DuplicationOptions {
+    let run = run_duplication(&DuplicationOptions {
         analysis: analysis_at(root),
         ..DuplicationOptions::default()
     })
@@ -960,7 +961,7 @@ fn run_duplication_returns_typed_output_before_json() {
     let _: &fallow_output::runtime_output::DuplicationOutput<EngineCloneMetadata> = &run.output;
     assert_eq!(
         run.output.schema_version.0,
-        fallow_output::DUPES_SCHEMA_VERSION
+        fallow_output::DUPLICATION_SCHEMA_VERSION
     );
     assert!(run.clone_groups().is_empty());
     assert!(run.clone_families().is_empty());
@@ -970,7 +971,7 @@ fn run_duplication_returns_typed_output_before_json() {
 
     let json =
         serialize_duplication_programmatic_json(run).expect("typed duplication output serializes");
-    assert_eq!(json["kind"], "dupes");
+    assert_eq!(json["kind"], "duplication");
 }
 
 #[test]
@@ -1590,13 +1591,17 @@ fn every_typed_envelope_publishes_the_ambient_diff_outcome() {
         &EngineHealthRunner,
     )
     .expect("health succeeds");
-    let dupes = duplication_json(&DuplicationOptions {
+    let duplication = duplication_json(&DuplicationOptions {
         analysis: analysis(),
         ..DuplicationOptions::default()
     })
-    .expect("dupes succeeds");
+    .expect("duplication succeeds");
 
-    for (name, json) in [("combined", combined), ("health", health), ("dupes", dupes)] {
+    for (name, json) in [
+        ("combined", combined),
+        ("health", health),
+        ("duplication", duplication),
+    ] {
         assert_eq!(
             json["request_outcomes"]["diff-filter"]["reason"], "unreadable",
             "`{name}` must publish the outcome: {}",
@@ -1713,7 +1718,7 @@ fn workspace_scope_keeps_a_clone_group_whole_when_one_instance_is_in_scope() {
         ..DuplicationReport::default()
     };
 
-    crate::duplicates::filter_to_workspaces(
+    crate::duplication::filter_to_workspaces(
         &mut report,
         &vec![root.join("packages/app")].into(),
         &root,
@@ -1749,13 +1754,13 @@ fn instance(path: &str, start_line: usize, end_line: usize) -> CloneInstance {
     }
 }
 
-fn group(instances: Vec<CloneInstance>) -> fallow_types::duplicates::CloneGroup {
-    fallow_types::duplicates::CloneGroup {
+fn group(instances: Vec<CloneInstance>) -> fallow_types::duplication::CloneGroup {
+    fallow_types::duplication::CloneGroup {
         instances,
         token_count: 10,
         line_count: 3,
         similarity: None,
-        location: fallow_types::duplicates::CloneLocation::Source,
+        location: fallow_types::duplication::CloneLocation::Source,
     }
 }
 

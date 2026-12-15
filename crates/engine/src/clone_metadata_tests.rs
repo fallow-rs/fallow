@@ -4,14 +4,15 @@ use std::path::{Path, PathBuf};
 use fallow_output::{
     CloneFamilyActionType, CloneGroupActionType, CodeClimateSeverity, codeclimate_fingerprint_hash,
 };
-use fallow_types::duplicates::{
+use fallow_types::duplication::{
     CloneInstance, CloneLocation, DuplicationReport, DuplicationStats, RefactoringKind,
     RefactoringSuggestion,
 };
 
-use fallow_output::dupes_output::{
-    AttributedCloneGroup, AttributedCloneGroupFinding, CloneDemotionReason, DupesReportPayload,
-    build_duplication_codeclimate, set_duplication_audit_attribution, set_duplication_audit_grades,
+use fallow_output::duplication_output::{
+    AttributedCloneGroup, AttributedCloneGroupFinding, CloneDemotionReason,
+    DuplicationReportPayload, build_duplication_codeclimate, set_duplication_audit_attribution,
+    set_duplication_audit_grades,
 };
 
 use super::*;
@@ -39,7 +40,7 @@ fn group(instances: usize) -> CloneGroup {
         token_count: 100,
         line_count: 20,
         similarity: None,
-        location: fallow_types::duplicates::CloneLocation::Source,
+        location: fallow_types::duplication::CloneLocation::Source,
     }
 }
 
@@ -274,7 +275,7 @@ fn clone_group_finding_position_0_is_extract_shared() {
 
 #[test]
 fn clone_group_finding_omits_audit_only_fields_outside_audit() {
-    // `fallow dupes --format json` serializes findings straight from Rust;
+    // `fallow duplication --format json` serializes findings straight from Rust;
     // the audit-only `introduced` / `demotion_reason` keys must not appear.
     let finding = CloneGroupFinding::<EngineCloneMetadata>::with_fingerprint(
         group(2),
@@ -308,9 +309,10 @@ fn suppressed_fragments_leave_locations_and_fingerprints_intact() {
         stats: DuplicationStats::default(),
     };
 
-    let kept = DupesReportPayload::<EngineCloneMetadata>::from_report_with_fragments(&report, true);
+    let kept =
+        DuplicationReportPayload::<EngineCloneMetadata>::from_report_with_fragments(&report, true);
     let dropped =
-        DupesReportPayload::<EngineCloneMetadata>::from_report_with_fragments(&report, false);
+        DuplicationReportPayload::<EngineCloneMetadata>::from_report_with_fragments(&report, false);
 
     assert_eq!(
         kept.clone_groups[0].fingerprint, dropped.clone_groups[0].fingerprint,
@@ -405,7 +407,7 @@ fn clone_group_finding_surfaces_dominant_identifier() {
         token_count: 100,
         line_count: 3,
         similarity: None,
-        location: fallow_types::duplicates::CloneLocation::Source,
+        location: fallow_types::duplication::CloneLocation::Source,
     };
     let finding =
         CloneGroupFinding::<EngineCloneMetadata>::with_fingerprint(g, TEST_FINGERPRINT.to_string());
@@ -497,7 +499,7 @@ fn payload_from_report_wraps_all_findings() {
         stale_suppressions: Vec::new(),
         stats: DuplicationStats::default(),
     };
-    let payload = DupesReportPayload::<EngineCloneMetadata>::from_report(&report);
+    let payload = DuplicationReportPayload::<EngineCloneMetadata>::from_report(&report);
     assert_eq!(payload.clone_groups.len(), 2);
     assert_eq!(payload.clone_families.len(), 1);
     for finding in &payload.clone_groups {
@@ -555,7 +557,7 @@ fn family_reuse_distinguishes_raw_path_spellings() {
     };
 
     for include_fragments in [true, false] {
-        let payload = DupesReportPayload::<EngineCloneMetadata>::from_report_with_fragments(
+        let payload = DuplicationReportPayload::<EngineCloneMetadata>::from_report_with_fragments(
             &report,
             include_fragments,
         );
@@ -592,7 +594,7 @@ fn duplication_codeclimate_uses_relative_normalized_paths() {
             token_count: 42,
             line_count: 5,
             similarity: None,
-            location: fallow_types::duplicates::CloneLocation::Source,
+            location: fallow_types::duplication::CloneLocation::Source,
         }],
         near_clone_groups: Vec::new(),
         clone_families: Vec::new(),

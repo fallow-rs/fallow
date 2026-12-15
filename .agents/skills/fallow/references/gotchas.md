@@ -60,14 +60,14 @@ The `--quiet` flag suppresses progress bars on stderr. Keep stderr separate from
 
 ## `--changed-since` Scopes Findings to Changed Files
 
-The `--changed-since` flag scopes findings to files modified since a git ref. It works with both `dead-code` and `dupes`. Existing findings in those files can remain; dead-code dependency findings remain project-wide. Use `fallow audit --gate new-only` to distinguish introduced findings from inherited ones.
+The `--changed-since` flag scopes findings to files modified since a git ref. It works with both `dead-code` and `duplication`. Existing findings in those files can remain; dead-code dependency findings remain project-wide. Use `fallow audit --gate new-only` to distinguish introduced findings from inherited ones.
 
 ```bash
 # File-scoped findings are limited to files changed since main
 fallow dead-code --format json --quiet --changed-since main
 
 # Same for duplication, only clone groups involving changed files
-fallow dupes --format json --quiet --changed-since main
+fallow duplication --format json --quiet --changed-since main
 
 # This shows ALL issues in the project
 fallow dead-code --format json --quiet
@@ -212,7 +212,7 @@ fallow dead-code --format json --quiet --save-baseline fallow-baselines/dead-cod
 fallow dead-code --format json --quiet --baseline fallow-baselines/dead-code.json --fail-on-issues
 ```
 
-Commit the baseline file to your repo. When a fix removes a finding or lowers a health finding severity, its entry stays in the file until you prune it. `fallow baselines prune` removes entries that match no current finding, tightens downgraded health severity buckets (reported in `tightened[]`), and never adds an entry, so it is safe to run after each fix. It reads the paths in `baselines.dead_code`, `baselines.health` and `baselines.dupes`. A prune runs in one mode and refuses a file saved in another mode, because the run cannot see the findings of that file. For a file saved with `--production` or `--include-entry-exports`, pass the same flag to the prune. When other configured baselines use a different mode, pass `--only-analyses <dead-code|health|dupes>` to select only the matching kinds. The refusal exits 2 and prints the command to use. Do not save the file again to clear a refusal without a review of its findings.
+Commit the baseline file to your repo. When a fix removes a finding or lowers a health finding severity, its entry stays in the file until you prune it. `fallow baselines prune` removes entries that match no current finding, tightens downgraded health severity buckets (reported in `tightened[]`), and never adds an entry, so it is safe to run after each fix. It reads the paths in `baselines.dead_code`, `baselines.health` and `baselines.duplication`. A prune runs in one mode and refuses a file saved in another mode, because the run cannot see the findings of that file. For a file saved with `--production` or `--include-entry-exports`, pass the same flag to the prune. When other configured baselines use a different mode, pass `--only-analyses <dead-code|health|duplication>` to select only the matching kinds. The refusal exits 2 and prints the command to use. Do not save the file again to clear a refusal without a review of its findings.
 
 ---
 
@@ -222,13 +222,13 @@ Each detection mode normalizes different syntax. Choose the mode that fits the c
 
 ```bash
 # Match AST tokens (default)
-fallow dupes --format json --quiet --mode exact
+fallow duplication --format json --quiet --mode exact
 
 # Match consistent local renames
-fallow dupes --format json --quiet --mode structural
+fallow duplication --format json --quiet --mode structural
 
 # Normalize all identifiers and literals
-fallow dupes --format json --quiet --mode loose
+fallow duplication --format json --quiet --mode loose
 ```
 
 `loose` mode produces the most findings but may include false positives where similar structure is coincidental.
@@ -312,7 +312,7 @@ export const en = { title: "", body: "", footer: "" };
 
 A next-line marker removes each clone instance that touches the next line. A clone of the code above often ends on that line, so the marker can hide a neighbor clone too. A range removes only the clones inside it, and cuts a neighbor clone at the range border. A cut part below `minTokens` or `minLines` is not reported.
 
-Wrap the whole block or function in the range, not the line range that `fallow dupes` reports. The reported ranges of neighbor clones share border lines. Put each range marker on its own line: a marker after code on the same line has no effect and shows as `not_own_line`. Ranges support only `code-duplication`: `fallow dupes` reports a range marker with another kind, with no kind, an end with no start, a nested start, and a start with no end in `range_marker_problems`, and such a marker has no effect. A cut neighbor clone has new lines and content, so it can show as a new clone in a baseline gate and needs a new `ignoredClones` key. Save the baseline again after you add a range.
+Wrap the whole block or function in the range, not the line range that `fallow duplication` reports. The reported ranges of neighbor clones share border lines. Put each range marker on its own line: a marker after code on the same line has no effect and shows as `not_own_line`. Ranges support only `code-duplication`: `fallow duplication` reports a range marker with another kind, with no kind, an end with no start, a nested start, and a start with no end in `range_marker_problems`, and such a marker has no effect. A cut neighbor clone has new lines and content, so it can show as a new clone in a baseline gate and needs a new `ignoredClones` key. Save the baseline again after you add a range.
 
 This is separate from the dead code suppression tokens. See the full list of valid tokens in the [inline suppression reference](cli/inline-suppression.md).
 

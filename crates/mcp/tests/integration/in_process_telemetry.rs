@@ -83,7 +83,7 @@ fn every_counted_tool_reports_a_count_from_its_real_output() {
     let calls = [
         ("analyze", serde_json::json!({ "root": root })),
         ("check_architecture", serde_json::json!({ "root": root })),
-        ("find_dupes", serde_json::json!({ "root": root })),
+        ("find_duplication", serde_json::json!({ "root": root })),
         ("check_health", serde_json::json!({ "root": root })),
         (
             "check_changed",

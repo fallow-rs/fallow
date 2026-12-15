@@ -423,7 +423,7 @@ fn should_emit_no_match_threshold_overrides(
 /// so their baseline entries match nothing on a project nobody touched. The
 /// resolved config carries the effective flag whether it came from the CLI or
 /// from the project config, which is the same reading `dead-code` takes in
-/// `baseline_scope_reasons` and `dupes` in
+/// `baseline_scope_reasons` and `duplication` in
 /// `duplication_comparison_scope_reasons`.
 ///
 /// Coarser than the dead-code side by construction. This runs after the flags

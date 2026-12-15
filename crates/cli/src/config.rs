@@ -202,7 +202,7 @@ fn single_analysis_list_error(args: &crate::cli_args::ConfigArgs) -> Option<Stri
     let command = match args.for_command? {
         ForCommand::Combined | ForCommand::Audit => return None,
         ForCommand::DeadCode => "dead-code",
-        ForCommand::Dupes => "dupes",
+        ForCommand::Duplication => "duplication",
         ForCommand::Health => "health",
     };
     let flag = if !args.only.is_empty() {

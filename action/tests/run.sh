@@ -227,7 +227,7 @@ echo "=== Action input descriptions ==="
 # analyze.sh passes these flags only for `true`, so `false` keeps the value of
 # the fallow config. The description must say so, because a config can turn
 # the option on (and ignoreImports is on by default).
-for input in production production-dead-code production-health production-dupes \
+for input in production production-dead-code production-health production-duplication \
   skip-local cross-language ignore-imports; do
   input_description=$(awk -v name="  ${input}:" '
     $0 == name { found = 1; next }
@@ -1174,7 +1174,7 @@ case "$*" in
     printf '%s\n' 'Usage: fallow dead-code --sarif-file <PATH>'
     ;;
   *)
-    printf '%s\n' '{"check":{"total_issues":0},"dupes":{"clone_groups":[],"clone_families":[],"stats":{"clone_groups":2,"clone_instances":5,"files_with_clones":4,"duplicated_lines":59,"duplication_percentage":0.16}},"health":{"summary":{"functions_above_threshold":0},"runtime_coverage":{"findings":[]}}}'
+    printf '%s\n' '{"check":{"total_issues":0},"duplication":{"clone_groups":[],"clone_families":[],"stats":{"clone_groups":2,"clone_instances":5,"files_with_clones":4,"duplicated_lines":59,"duplication_percentage":0.16}},"health":{"summary":{"functions_above_threshold":0},"runtime_coverage":{"findings":[]}}}'
     ;;
 esac
 SH
@@ -1185,8 +1185,8 @@ OUT=$(PATH="$ANALYZE_TMP/bin:$PATH" GITHUB_OUTPUT="$ANALYZE_TMP/output" \
   bash "$DIR/../scripts/analyze.sh" 2>&1) || true
 cd "$DIR"
 ISSUES=$(grep '^issues=' "$ANALYZE_TMP/output" | cut -d= -f2)
-[ "$ISSUES" = "0" ] && pass "analyze: combined empty dupes groups ignore nonzero stats" || fail "analyze: combined empty dupes groups" "expected 0, got '$ISSUES'"
-assert_not_contains "$OUT" "Fallow found 2 issues" "analyze: combined empty dupes groups do not fail"
+[ "$ISSUES" = "0" ] && pass "analyze: combined empty duplication groups ignore nonzero stats" || fail "analyze: combined empty duplication groups" "expected 0, got '$ISSUES'"
+assert_not_contains "$OUT" "Fallow found 2 issues" "analyze: combined empty duplication groups do not fail"
 
 # Issue #735: generated artifacts can be moved out of the workspace root.
 cat > "$ANALYZE_TMP/bin/fallow" <<'SH'
@@ -1769,8 +1769,8 @@ assert_not_contains "$OUT_KEPT_IMPORT" "No fixable issues found" "export held ba
 assert_contains "$OUT_KEPT_IMPORT" "kept 1 unused export(s) that a file imports where fix cannot remove the import" "export held back by a kept import reaches the headline"
 assert_not_contains "$OUT_KEPT_IMPORT" "Export removals | 1" "export held back by a kept import is not counted as removed"
 
-echo "  summary-dupes.jq:"
-OUT=$(jq -r -f "$JQ_DIR/summary-dupes.jq" "$FIXTURES/dupes.json" 2>&1)
+echo "  summary-duplication.jq:"
+OUT=$(jq -r -f "$JQ_DIR/summary-duplication.jq" "$FIXTURES/duplication.json" 2>&1)
 assert_valid_markdown "$OUT" "produces output"
 assert_contains "$OUT" "clone groups" "mentions clone groups"
 assert_contains "$OUT" "Duplicated lines" "shows duplication stats"
@@ -1819,13 +1819,13 @@ OUT_FAMILY_RANK=$(jq -n '{
       suggestions: []
     }
   ]
-}' | jq -r -f "$JQ_DIR/summary-dupes.jq" 2>&1)
+}' | jq -r -f "$JQ_DIR/summary-duplication.jq" 2>&1)
 FIRST_RANKED_FAMILY=$(printf '%s\n' "$OUT_FAMILY_RANK" | grep '^- \*\*' | head -1)
 assert_contains "$FIRST_RANKED_FAMILY" "z-distant-a.ts" "families use their best spread-aware group rank"
 FIRST_RANKED_INSTANCE=$(printf '%s\n' "$OUT_FAMILY_RANK" | grep '^  -' | head -1)
 assert_contains "$FIRST_RANKED_INSTANCE" "z-distant-a.ts:1-10" "families show their best-ranked group"
 
-OUT_CLEAN=$(jq -r -f "$JQ_DIR/summary-dupes.jq" "$FIXTURES/dupes-clean.json" 2>&1)
+OUT_CLEAN=$(jq -r -f "$JQ_DIR/summary-duplication.jq" "$FIXTURES/duplication-clean.json" 2>&1)
 assert_contains "$OUT_CLEAN" "No code duplication" "clean: no duplication"
 
 # A `--top`-capped envelope carries a truncated `clone_families[]` while `stats`
@@ -1836,7 +1836,7 @@ OUT_TOP_CAPPED=$(jq '
   | .clone_families = [.clone_families[0]]
   | .clone_groups_shown = 1 | .clone_groups_omitted = 8
   | .clone_families_shown = 1 | .clone_families_omitted = 6
-' "$FIXTURES/dupes.json" | jq -r -f "$JQ_DIR/summary-dupes.jq" 2>&1)
+' "$FIXTURES/duplication.json" | jq -r -f "$JQ_DIR/summary-duplication.jq" 2>&1)
 assert_contains "$OUT_TOP_CAPPED" "Clone Families (7)" "top-capped: families label reports the corpus, not the capped array"
 assert_not_contains "$OUT_TOP_CAPPED" "Clone Families (1)" "top-capped: capped array length is not the label"
 assert_contains "$OUT_TOP_CAPPED" "6 more families" "top-capped: names the families it does not show"
@@ -1846,22 +1846,22 @@ OUT_TOP_CAPPED_GROUPS=$(jq '
   .stats.clone_groups = 9 | .clone_families = []
   | .clone_groups = [.clone_groups[0]]
   | .clone_groups_shown = 1 | .clone_groups_omitted = 8
-' "$FIXTURES/dupes.json" | jq -r -f "$JQ_DIR/summary-dupes.jq" 2>&1)
+' "$FIXTURES/duplication.json" | jq -r -f "$JQ_DIR/summary-duplication.jq" 2>&1)
 assert_contains "$OUT_TOP_CAPPED_GROUPS" "8 more groups" "top-capped groups branch: names the groups it does not show"
 
 # An untruncated run stays byte-identical: no omission tail at all.
-OUT_UNTRUNCATED=$(jq -r -f "$JQ_DIR/summary-dupes.jq" "$FIXTURES/dupes.json" 2>&1)
+OUT_UNTRUNCATED=$(jq -r -f "$JQ_DIR/summary-duplication.jq" "$FIXTURES/duplication.json" 2>&1)
 assert_not_contains "$OUT_UNTRUNCATED" "withheld by a display limit" "untruncated run carries no omission tail"
 
 # clone_groups bullet branch (no clone_families): line ranges per group
-OUT_GROUPS=$(jq '.clone_families = []' "$FIXTURES/dupes.json" | jq -r -f "$JQ_DIR/summary-dupes.jq" 2>&1)
+OUT_GROUPS=$(jq '.clone_families = []' "$FIXTURES/duplication.json" | jq -r -f "$JQ_DIR/summary-duplication.jq" 2>&1)
 assert_contains "$OUT_GROUPS" "content-parser.ts:27-50" "groups branch: shows line range"
 assert_contains "$OUT_GROUPS" "24 lines, 125 tokens" "groups branch: shows lines/tokens lead"
 
 # Null duplication_percentage must not crash the standalone summary
-OUT_DUPES_NULL_PCT=$(jq 'del(.stats.duplication_percentage)' "$FIXTURES/dupes.json" | jq -r -f "$JQ_DIR/summary-dupes.jq" 2>&1)
-assert_contains "$OUT_DUPES_NULL_PCT" "66 / 478 (0%)" "summary-dupes: missing duplication_percentage renders as 0%"
-assert_not_contains "$OUT_DUPES_NULL_PCT" "cannot be multiplied" "summary-dupes: null does not crash"
+OUT_DUPLICATION_NULL_PCT=$(jq 'del(.stats.duplication_percentage)' "$FIXTURES/duplication.json" | jq -r -f "$JQ_DIR/summary-duplication.jq" 2>&1)
+assert_contains "$OUT_DUPLICATION_NULL_PCT" "66 / 478 (0%)" "summary-duplication: missing duplication_percentage renders as 0%"
+assert_not_contains "$OUT_DUPLICATION_NULL_PCT" "cannot be multiplied" "summary-duplication: null does not crash"
 
 echo "  summary-health.jq:"
 OUT=$(jq -r -f "$JQ_DIR/summary-health.jq" "$FIXTURES/health.json" 2>&1)
@@ -1905,7 +1905,7 @@ assert_contains "$OUT_PROD" "Hot Paths" "prod: has hot paths section"
 assert_contains "$OUT_PROD" "hotPath" "prod: shows hot path function"
 
 echo "  summary-audit.jq:"
-OUT_AUDIT=$(jq -n --slurpfile h "$FIXTURES/health.json" --slurpfile c "$FIXTURES/check.json" --slurpfile d "$FIXTURES/dupes.json" '{
+OUT_AUDIT=$(jq -n --slurpfile h "$FIXTURES/health.json" --slurpfile c "$FIXTURES/check.json" --slurpfile d "$FIXTURES/duplication.json" '{
   schema_version: 3,
   command: "audit",
   verdict: "fail",
@@ -1975,14 +1975,14 @@ OUT_AUDIT_DEAD_SKIPPED=$(jq -n '{
 assert_contains "$OUT_AUDIT_DEAD_SKIPPED" "| Dead code | skipped | - | - |" "audit: a skipped dead-code pass is not a clean row"
 assert_contains "$OUT_AUDIT_DEAD_SKIPPED" "| Complexity | 1 | 1 | 0 |" "audit: a run sub-analysis keeps its counts"
 
-OUT_AUDIT_HEALTH_DUPES_SKIPPED=$(jq -n '{
+OUT_AUDIT_HEALTH_DUPLICATION_SKIPPED=$(jq -n '{
   command: "audit", verdict: "pass", changed_files_count: 1, elapsed_ms: 3,
   summary: {dead_code_issues: 0, complexity_findings: 0, duplication_clone_groups: 0, complexity_skipped: true, duplication_skipped: true},
   attribution: {gate: "new-only"}
 }' | jq -r -f "$JQ_DIR/summary-audit.jq" 2>&1)
-assert_contains "$OUT_AUDIT_HEALTH_DUPES_SKIPPED" "| Complexity | skipped | - | - |" "audit: a skipped health pass is not a clean row"
-assert_contains "$OUT_AUDIT_HEALTH_DUPES_SKIPPED" "| Duplication | skipped | - | - |" "audit: a skipped duplication pass is not a clean row"
-assert_contains "$OUT_AUDIT_HEALTH_DUPES_SKIPPED" "| Styling | skipped | - | - |" "audit: styling comes from the health pass"
+assert_contains "$OUT_AUDIT_HEALTH_DUPLICATION_SKIPPED" "| Complexity | skipped | - | - |" "audit: a skipped health pass is not a clean row"
+assert_contains "$OUT_AUDIT_HEALTH_DUPLICATION_SKIPPED" "| Duplication | skipped | - | - |" "audit: a skipped duplication pass is not a clean row"
+assert_contains "$OUT_AUDIT_HEALTH_DUPLICATION_SKIPPED" "| Styling | skipped | - | - |" "audit: styling comes from the health pass"
 
 OUT_AUDIT_STYLE_ALL=$(jq -n '{
   command: "audit", verdict: "fail", changed_files_count: 1, elapsed_ms: 4,
@@ -2004,7 +2004,7 @@ OUT_AUDIT_LOWMATCH=$(jq -n --slurpfile h "$FIXTURES/health.json" '{
 assert_contains "$OUT_AUDIT_LOWMATCH" "Low match rate" "audit: low match rate flags --coverage-root"
 
 # Static-estimate variant: footer should suggest --coverage
-OUT_AUDIT_STATIC=$(jq -n --slurpfile h "$FIXTURES/health.json" --slurpfile c "$FIXTURES/check.json" --slurpfile d "$FIXTURES/dupes.json" '{
+OUT_AUDIT_STATIC=$(jq -n --slurpfile h "$FIXTURES/health.json" --slurpfile c "$FIXTURES/check.json" --slurpfile d "$FIXTURES/duplication.json" '{
   schema_version: 3, command: "audit", verdict: "fail", changed_files_count: 2, elapsed_ms: 42,
   summary: {dead_code_issues: 0, complexity_findings: 3, duplication_clone_groups: 0},
   attribution: {gate: "new-only", dead_code_introduced: 0, dead_code_inherited: 0, complexity_introduced: 3, complexity_inherited: 0, duplication_introduced: 0, duplication_inherited: 0},
@@ -2034,38 +2034,38 @@ assert_contains "$OUT" "CRAP" "combined: shows CRAP column"
 assert_contains "$OUT" "thresholds: cyclomatic" "combined: shows complexity threshold line"
 
 # Duplication block: locations table replaces metric-only table
-assert_contains "$OUT" "Locations | Lines | Tokens" "dupes: locations table header"
-assert_contains "$OUT" "content-parser.ts:27-50" "dupes: shows first clone instance line range"
-assert_contains "$OUT" "content-parser.ts:168-191" "dupes: shows second clone instance line range"
-assert_contains "$OUT" "Across 2 files" "dupes: footer reports file count"
-assert_contains "$OUT" "2 groups · 66 lines" "dupes: header carries group count and total lines"
-assert_not_contains "$OUT" "| [Duplicated lines]" "dupes: old metric table is gone"
-assert_not_contains "$OUT" "| Files with clones | 2 |" "dupes: old files-with-clones row is gone"
+assert_contains "$OUT" "Locations | Lines | Tokens" "duplication: locations table header"
+assert_contains "$OUT" "content-parser.ts:27-50" "duplication: shows first clone instance line range"
+assert_contains "$OUT" "content-parser.ts:168-191" "duplication: shows second clone instance line range"
+assert_contains "$OUT" "Across 2 files" "duplication: footer reports file count"
+assert_contains "$OUT" "2 groups · 66 lines" "duplication: header carries group count and total lines"
+assert_not_contains "$OUT" "| [Duplicated lines]" "duplication: old metric table is gone"
+assert_not_contains "$OUT" "| Files with clones | 2 |" "duplication: old files-with-clones row is gone"
 
-OUT_EMPTY_DUPES=$(jq '.dupes.clone_groups = [] | .dupes.clone_families = [] | .dupes.stats.clone_groups = 2 | .dupes.stats.clone_instances = 5 | .dupes.stats.files_with_clones = 4 | .dupes.stats.duplicated_lines = 59 | .dupes.stats.duplication_percentage = 0.16' "$FIXTURES/combined-clean.json" | jq -r -f "$JQ_DIR/summary-combined.jq" 2>&1)
-assert_contains "$OUT_EMPTY_DUPES" "Quality gate passed" "combined: empty dupes groups keep clean summary"
-assert_contains "$OUT_EMPTY_DUPES" "No duplication" "combined: empty dupes groups render no duplication"
-assert_not_contains "$OUT_EMPTY_DUPES" "2 groups" "combined: nonzero dupes stats do not render actionable groups"
+OUT_EMPTY_DUPLICATION=$(jq '.duplication.clone_groups = [] | .duplication.clone_families = [] | .duplication.stats.clone_groups = 2 | .duplication.stats.clone_instances = 5 | .duplication.stats.files_with_clones = 4 | .duplication.stats.duplicated_lines = 59 | .duplication.stats.duplication_percentage = 0.16' "$FIXTURES/combined-clean.json" | jq -r -f "$JQ_DIR/summary-combined.jq" 2>&1)
+assert_contains "$OUT_EMPTY_DUPLICATION" "Quality gate passed" "combined: empty duplication groups keep clean summary"
+assert_contains "$OUT_EMPTY_DUPLICATION" "No duplication" "combined: empty duplication groups render no duplication"
+assert_not_contains "$OUT_EMPTY_DUPLICATION" "2 groups" "combined: nonzero duplication stats do not render actionable groups"
 
 # The other half of that invariant: an array a presentation cap truncated is
 # NOT the corpus. `clone_groups_omitted` counts only what a cap withheld (never
 # what a filter removed), so adding it keeps issue #1250 intact while a capped
 # combined envelope, if the bare command ever grows `--top`, still reports the
 # whole measurement instead of the visible slice.
-OUT_CAPPED_DUPES=$(jq '.dupes.clone_groups_omitted = 4' "$FIXTURES/combined.json" | jq -r -f "$JQ_DIR/summary-combined.jq" 2>&1)
-assert_contains "$OUT_CAPPED_DUPES" "clone group" "combined: capped dupes still render"
-OUT_CAPPED_ISSUES=$(jq -r '((.check.total_issues // 0) + (((.dupes.clone_groups // []) | length) + (.dupes.clone_groups_omitted // 0)) + (.health.summary.functions_above_threshold // 0))' <(jq '.dupes.clone_groups_omitted = 4' "$FIXTURES/combined.json"))
-OUT_UNCAPPED_ISSUES=$(jq -r '((.check.total_issues // 0) + (((.dupes.clone_groups // []) | length) + (.dupes.clone_groups_omitted // 0)) + (.health.summary.functions_above_threshold // 0))' "$FIXTURES/combined.json")
+OUT_CAPPED_DUPLICATION=$(jq '.duplication.clone_groups_omitted = 4' "$FIXTURES/combined.json" | jq -r -f "$JQ_DIR/summary-combined.jq" 2>&1)
+assert_contains "$OUT_CAPPED_DUPLICATION" "clone group" "combined: capped duplication still render"
+OUT_CAPPED_ISSUES=$(jq -r '((.check.total_issues // 0) + (((.duplication.clone_groups // []) | length) + (.duplication.clone_groups_omitted // 0)) + (.health.summary.functions_above_threshold // 0))' <(jq '.duplication.clone_groups_omitted = 4' "$FIXTURES/combined.json"))
+OUT_UNCAPPED_ISSUES=$(jq -r '((.check.total_issues // 0) + (((.duplication.clone_groups // []) | length) + (.duplication.clone_groups_omitted // 0)) + (.health.summary.functions_above_threshold // 0))' "$FIXTURES/combined.json")
 [ "$OUT_CAPPED_ISSUES" = "$((OUT_UNCAPPED_ISSUES + 4))" ] \
   && pass "combined gate: withheld clone groups reach the issue count" \
   || fail "combined gate: withheld clone groups reach the issue count" "expected $((OUT_UNCAPPED_ISSUES + 4)), got '$OUT_CAPPED_ISSUES'"
 
 # Linkified cells engage when GH_REPO + PR_HEAD_SHA are set
 OUT_LINKED=$(GH_REPO="fallow-rs/fallow" PR_HEAD_SHA="abcdef1234567890" jq -r -f "$JQ_DIR/summary-combined.jq" "$FIXTURES/combined.json" 2>&1)
-assert_contains "$OUT_LINKED" "https://github.com/fallow-rs/fallow/blob/abcdef1234567890/src/helpers/content-parser.ts#L27-L50" "dupes: file_link engages with env vars"
+assert_contains "$OUT_LINKED" "https://github.com/fallow-rs/fallow/blob/abcdef1234567890/src/helpers/content-parser.ts#L27-L50" "duplication: file_link engages with env vars"
 
 # Deep paths (>3 segments): display is rel_path-truncated but URL keeps the full path
-OUT_DEEP=$(jq '.dupes.clone_groups = [{line_count: 10, token_count: 50, instances: [{file: "apps/web/src/services/billing/calculator.ts", start_line: 5, end_line: 15}, {file: "apps/api/src/services/billing/calculator.ts", start_line: 8, end_line: 18}]}] | .dupes.stats.clone_groups = 1 | .dupes.stats.files_with_clones = 2' "$FIXTURES/combined.json" | GH_REPO="fallow-rs/fallow" PR_HEAD_SHA="deadbeef" jq -r -f "$JQ_DIR/summary-combined.jq" 2>&1)
+OUT_DEEP=$(jq '.duplication.clone_groups = [{line_count: 10, token_count: 50, instances: [{file: "apps/web/src/services/billing/calculator.ts", start_line: 5, end_line: 15}, {file: "apps/api/src/services/billing/calculator.ts", start_line: 8, end_line: 18}]}] | .duplication.stats.clone_groups = 1 | .duplication.stats.files_with_clones = 2' "$FIXTURES/combined.json" | GH_REPO="fallow-rs/fallow" PR_HEAD_SHA="deadbeef" jq -r -f "$JQ_DIR/summary-combined.jq" 2>&1)
 # Display truncates to last 3 segments
 assert_contains "$OUT_DEEP" "\`services/billing/calculator.ts:5-15\`" "deep-path: display uses rel_path"
 # URL must contain the FULL path including 'apps/web/' prefix, otherwise the link 404s
@@ -2073,12 +2073,12 @@ assert_contains "$OUT_DEEP" "/blob/deadbeef/apps/web/src/services/billing/calcul
 assert_contains "$OUT_DEEP" "/blob/deadbeef/apps/api/src/services/billing/calculator.ts#L8-L18" "deep-path: URL keeps full path (sibling)"
 
 # Singular-group header: 1 group renders "group" not "groups"
-OUT_ONE=$(jq '.dupes.stats.clone_groups = 1 | .dupes.clone_groups = [.dupes.clone_groups[0]]' "$FIXTURES/combined.json" | jq -r -f "$JQ_DIR/summary-combined.jq" 2>&1)
-assert_contains "$OUT_ONE" "(1 group ·" "dupes: singular group header"
-assert_not_contains "$OUT_ONE" "(1 groups ·" "dupes: no '1 groups' grammar"
+OUT_ONE=$(jq '.duplication.stats.clone_groups = 1 | .duplication.clone_groups = [.duplication.clone_groups[0]]' "$FIXTURES/combined.json" | jq -r -f "$JQ_DIR/summary-combined.jq" 2>&1)
+assert_contains "$OUT_ONE" "(1 group ·" "duplication: singular group header"
+assert_not_contains "$OUT_ONE" "(1 groups ·" "duplication: no '1 groups' grammar"
 
 # Status-bar pluralization: 1 of each renders singular
-OUT_SINGULAR=$(jq '.check.unused_files = [.check.unused_files[0]] | .check.unused_exports = [] | .check.unused_dependencies = [] | .check.unused_dev_dependencies = [] | .check.unused_optional_dependencies = [] | .check.unused_types = [] | .check.unused_enum_members = [] | .check.unused_class_members = [] | .check.unresolved_imports = [] | .check.unlisted_dependencies = [] | .check.duplicate_exports = [] | .check.circular_dependencies = [] | .check.boundary_violations = [] | .check.type_only_dependencies = [] | .check.test_only_dependencies = [] | .check.stale_suppressions = [] | .check.unused_catalog_entries = [] | .check.unresolved_catalog_references = [] | .check.unused_dependency_overrides = [] | .check.misconfigured_dependency_overrides = [] | .check.private_type_leaks = [] | .check.total_issues = 1 | .dupes.stats.clone_groups = 1 | .dupes.clone_groups = [.dupes.clone_groups[0]] | .health.summary.functions_above_threshold = 1 | .health.findings = [.health.findings[0]]' "$FIXTURES/combined.json" | jq -r -f "$JQ_DIR/summary-combined.jq" 2>&1)
+OUT_SINGULAR=$(jq '.check.unused_files = [.check.unused_files[0]] | .check.unused_exports = [] | .check.unused_dependencies = [] | .check.unused_dev_dependencies = [] | .check.unused_optional_dependencies = [] | .check.unused_types = [] | .check.unused_enum_members = [] | .check.unused_class_members = [] | .check.unresolved_imports = [] | .check.unlisted_dependencies = [] | .check.duplicate_exports = [] | .check.circular_dependencies = [] | .check.boundary_violations = [] | .check.type_only_dependencies = [] | .check.test_only_dependencies = [] | .check.stale_suppressions = [] | .check.unused_catalog_entries = [] | .check.unresolved_catalog_references = [] | .check.unused_dependency_overrides = [] | .check.misconfigured_dependency_overrides = [] | .check.private_type_leaks = [] | .check.total_issues = 1 | .duplication.stats.clone_groups = 1 | .duplication.clone_groups = [.duplication.clone_groups[0]] | .health.summary.functions_above_threshold = 1 | .health.findings = [.health.findings[0]]' "$FIXTURES/combined.json" | jq -r -f "$JQ_DIR/summary-combined.jq" 2>&1)
 assert_contains "$OUT_SINGULAR" "**1** code issue " "status-bar: singular code issue"
 assert_not_contains "$OUT_SINGULAR" "**1** code issues" "status-bar: no '1 code issues' grammar"
 assert_contains "$OUT_SINGULAR" "**1** clone group " "status-bar: singular clone group"
@@ -2119,32 +2119,32 @@ OUT_LARGE=$(jq -n '
   {
     schema_version: 3,
     check: {total_issues: 0, unused_files: [], unused_exports: [], unused_types: [], unused_dependencies: [], unused_dev_dependencies: [], unused_optional_dependencies: [], unused_enum_members: [], unused_class_members: [], unresolved_imports: [], unlisted_dependencies: [], duplicate_exports: [], circular_dependencies: [], boundary_violations: [], type_only_dependencies: [], test_only_dependencies: [], stale_suppressions: [], unused_catalog_entries: [], unresolved_catalog_references: [], unused_dependency_overrides: [], misconfigured_dependency_overrides: [], private_type_leaks: []},
-    dupes: {
+    duplication: {
       stats: {clone_groups: 50, clone_instances: 200, files_with_clones: 50, duplicated_lines: 5000, total_lines: 100000, duplication_percentage: 5.0},
       clone_groups: ([range(0;50)] | map(. as $g | {line_count: ($g + 1), token_count: ($g * 5 + 50), instances: ([range(0;4)] | map(. as $i | {file: ("src/group_\($g)/file_\($i).ts"), start_line: ($i * 10 + 1), end_line: ($i * 10 + 9)}))}))
     },
     health: {summary: {functions_above_threshold: 0}, vital_signs: {}, file_scores: [], findings: []}
   }
 ' | jq -r -f "$JQ_DIR/summary-combined.jq" 2>&1)
-assert_contains "$OUT_LARGE" "and 45 more groups" "dupes: large input truncates with overflow line"
-assert_contains "$OUT_LARGE" "Across 50 files" "dupes: large input footer count is correct"
+assert_contains "$OUT_LARGE" "and 45 more groups" "duplication: large input truncates with overflow line"
+assert_contains "$OUT_LARGE" "Across 50 files" "duplication: large input footer count is correct"
 LARGE_LEN=${#OUT_LARGE}
 if [ "$LARGE_LEN" -lt 65000 ]; then
-  pass "dupes: large input stays under GitHub PR comment cap (got $LARGE_LEN chars)"
+  pass "duplication: large input stays under GitHub PR comment cap (got $LARGE_LEN chars)"
 else
-  fail "dupes: large input over PR comment cap" "got $LARGE_LEN chars (cap 65000)"
+  fail "duplication: large input over PR comment cap" "got $LARGE_LEN chars (cap 65000)"
 fi
 # Top-5 sort order: largest line_count first. group_49 has line_count=50, group_45=46, group_44=45 is just outside top-5.
 # This assertion fails if sort_by is reverted: input order would put group_0 (line_count=1) first.
-assert_contains "$OUT_LARGE" "src/group_49/file_0.ts:1-9" "dupes: largest group (49) ranks first after sort"
-assert_contains "$OUT_LARGE" "src/group_45/file_0.ts" "dupes: top-5 contains group_45 (5th largest)"
-assert_not_contains "$OUT_LARGE" "src/group_44/file_0.ts" "dupes: group_44 (6th largest) is truncated"
-assert_not_contains "$OUT_LARGE" "src/group_0/file_0.ts" "dupes: smallest group is truncated"
+assert_contains "$OUT_LARGE" "src/group_49/file_0.ts:1-9" "duplication: largest group (49) ranks first after sort"
+assert_contains "$OUT_LARGE" "src/group_45/file_0.ts" "duplication: top-5 contains group_45 (5th largest)"
+assert_not_contains "$OUT_LARGE" "src/group_44/file_0.ts" "duplication: group_44 (6th largest) is truncated"
+assert_not_contains "$OUT_LARGE" "src/group_0/file_0.ts" "duplication: smallest group is truncated"
 
 # Null duplication_percentage must not crash pct(); render as 0%
-OUT_NULL_PCT=$(jq 'del(.dupes.stats.duplication_percentage)' "$FIXTURES/combined.json" | jq -r -f "$JQ_DIR/summary-combined.jq" 2>&1)
-assert_contains "$OUT_NULL_PCT" "66 lines · 0%" "dupes: missing duplication_percentage renders as 0%"
-assert_not_contains "$OUT_NULL_PCT" "cannot be multiplied" "dupes: pct(null) does not crash"
+OUT_NULL_PCT=$(jq 'del(.duplication.stats.duplication_percentage)' "$FIXTURES/combined.json" | jq -r -f "$JQ_DIR/summary-combined.jq" 2>&1)
+assert_contains "$OUT_NULL_PCT" "66 lines · 0%" "duplication: missing duplication_percentage renders as 0%"
+assert_not_contains "$OUT_NULL_PCT" "cannot be multiplied" "duplication: pct(null) does not crash"
 
 assert_not_contains "$OUT" "Dead exports" "no dead_export_pct in PR comment"
 
@@ -2286,13 +2286,13 @@ assert_contains "$OUT_RANGE_REASON" "title=Suppression without a reason" "range 
 assert_contains "$OUT_RANGE_REASON" "fallow-ignore-start" "range marker: directive is fallow-ignore-start"
 assert_not_contains "$OUT_RANGE_REASON" "fallow-ignore-next-line" "range marker: no next-line directive"
 
-echo "  annotations-dupes.jq:"
-OUT=$(jq -r -f "$JQ_DIR/annotations-dupes.jq" "$FIXTURES/dupes.json" 2>&1)
+echo "  annotations-duplication.jq:"
+OUT=$(jq -r -f "$JQ_DIR/annotations-duplication.jq" "$FIXTURES/duplication.json" 2>&1)
 assert_contains "$OUT" "::warning" "emits warning commands"
 assert_contains "$OUT" "Code duplication" "mentions duplication"
 
-OUT_ESCAPED_PATH=$(jq '.clone_groups[0].instances[0].file = "src/a%,b:c\r\nd.ts"' "$FIXTURES/dupes.json" | jq -r -f "$JQ_DIR/annotations-dupes.jq" 2>&1)
-assert_contains "$OUT_ESCAPED_PATH" "file=src/a%25%2Cb%3Ac%0D%0Ad.ts" "dupes annotation escapes workflow-command properties"
+OUT_ESCAPED_PATH=$(jq '.clone_groups[0].instances[0].file = "src/a%,b:c\r\nd.ts"' "$FIXTURES/duplication.json" | jq -r -f "$JQ_DIR/annotations-duplication.jq" 2>&1)
+assert_contains "$OUT_ESCAPED_PATH" "file=src/a%25%2Cb%3Ac%0D%0Ad.ts" "duplication annotation escapes workflow-command properties"
 
 echo "  annotations-health.jq:"
 OUT=$(jq -r -f "$JQ_DIR/annotations-health.jq" "$FIXTURES/health.json" 2>&1)
@@ -2323,20 +2323,20 @@ render_direct_annotations() {
   local kind="$1" input="$2"
   case "$kind" in
     dead-code) jq -r -f "$JQ_DIR/annotations-check.jq" "$input" ;;
-    dupes) jq -r -f "$JQ_DIR/annotations-dupes.jq" "$input" ;;
+    duplication) jq -r -f "$JQ_DIR/annotations-duplication.jq" "$input" ;;
     health) jq -r -f "$JQ_DIR/annotations-health.jq" "$input" ;;
     audit)
       {
         jq '.dead_code // empty' "$input" | jq -r -f "$JQ_DIR/annotations-check.jq"
         jq '.complexity // empty' "$input" | jq -r -f "$JQ_DIR/annotations-health.jq"
-        jq '.duplication // empty' "$input" | jq -r -f "$JQ_DIR/annotations-dupes.jq"
+        jq '.duplication // empty' "$input" | jq -r -f "$JQ_DIR/annotations-duplication.jq"
       }
       ;;
     combined)
       {
         jq '.check // empty' "$input" | jq -r -f "$JQ_DIR/annotations-check.jq"
         jq '.health // empty' "$input" | jq -r -f "$JQ_DIR/annotations-health.jq"
-        jq '.dupes // empty' "$input" | jq -r -f "$JQ_DIR/annotations-dupes.jq"
+        jq '.duplication // empty' "$input" | jq -r -f "$JQ_DIR/annotations-duplication.jq"
       }
       ;;
   esac
@@ -2377,7 +2377,7 @@ jq -n --arg path "$ANNOTATION_PATH" --arg attack "$ANNOTATION_ATTACK" '{
       {file: 42, start_line: 7, end_line: 9, start_col: 0}
     ]
   }]
-}' > "$ANNOTATION_SAFETY_DIR/dupes.json"
+}' > "$ANNOTATION_SAFETY_DIR/duplication.json"
 
 jq -n --arg path "$ANNOTATION_PATH" --arg attack "$ANNOTATION_ATTACK" '{
   summary: {max_cyclomatic_threshold: 20, max_cognitive_threshold: 15, max_crap_threshold: 30},
@@ -2391,18 +2391,18 @@ jq -n --arg path "$ANNOTATION_PATH" --arg attack "$ANNOTATION_ATTACK" '{
 jq -n \
   --slurpfile dead "$ANNOTATION_SAFETY_DIR/dead-code.json" \
   --slurpfile health "$ANNOTATION_SAFETY_DIR/health.json" \
-  --slurpfile dupes "$ANNOTATION_SAFETY_DIR/dupes.json" \
-  '{dead_code: $dead[0], complexity: $health[0], duplication: $dupes[0]}' \
+  --slurpfile duplication "$ANNOTATION_SAFETY_DIR/duplication.json" \
+  '{dead_code: $dead[0], complexity: $health[0], duplication: $duplication[0]}' \
   > "$ANNOTATION_SAFETY_DIR/audit.json"
 
 jq -n \
   --slurpfile dead "$ANNOTATION_SAFETY_DIR/dead-code.json" \
   --slurpfile health "$ANNOTATION_SAFETY_DIR/health.json" \
-  --slurpfile dupes "$ANNOTATION_SAFETY_DIR/dupes.json" \
-  '{check: $dead[0], health: $health[0], dupes: $dupes[0]}' \
+  --slurpfile duplication "$ANNOTATION_SAFETY_DIR/duplication.json" \
+  '{check: $dead[0], health: $health[0], duplication: $duplication[0]}' \
   > "$ANNOTATION_SAFETY_DIR/combined.json"
 
-for kind in dead-code dupes health audit combined; do
+for kind in dead-code duplication health audit combined; do
   expected_lines=1
   [ "$kind" = "audit" ] || [ "$kind" = "combined" ] && expected_lines=3
   DIRECT_SAFE=$(render_direct_annotations "$kind" "$ANNOTATION_SAFETY_DIR/$kind.json")
@@ -2452,13 +2452,13 @@ assert_valid_json "$OUT" "valid JSON"
 assert_json_value "$OUT" '[.change_coupling.pairs[].path_a] | join(",")' "src/a.ts,src/c.ts" "keeps pairs with either file changed"
 assert_json_value "$OUT" '.change_coupling.total_pairs' "2" "recounts total_pairs"
 
-echo "  dupes format:"
-DUPES_PATH=$(jq -r '.clone_groups[0].instances[0].file' "$FIXTURES/dupes.json")
-OUT=$(jq --argjson changed "[\"$DUPES_PATH\"]" -f "$JQ_DIR/filter-changed.jq" "$FIXTURES/dupes.json" 2>&1)
+echo "  duplication format:"
+DUPLICATION_PATH=$(jq -r '.clone_groups[0].instances[0].file' "$FIXTURES/duplication.json")
+OUT=$(jq --argjson changed "[\"$DUPLICATION_PATH\"]" -f "$JQ_DIR/filter-changed.jq" "$FIXTURES/duplication.json" 2>&1)
 assert_valid_json "$OUT" "valid JSON"
 assert_json_value "$OUT" '.stats.clone_groups' "1" "retains group with changed instance"
 
-OUT=$(jq --argjson changed '["nonexistent.ts"]' -f "$JQ_DIR/filter-changed.jq" "$FIXTURES/dupes.json" 2>&1)
+OUT=$(jq --argjson changed '["nonexistent.ts"]' -f "$JQ_DIR/filter-changed.jq" "$FIXTURES/duplication.json" 2>&1)
 assert_json_value "$OUT" '.stats.clone_groups' "0" "removes all groups when no match"
 
 echo "  combined format:"
@@ -4470,7 +4470,7 @@ if [ "${MOCK_AUDIT_BASELINES:-}" = "3" ]; then
   printf '{"kind":"audit","schema_version":6,"total_issues":0,"verdict":"pass","complexity":{"summary":{"baseline_staleness":{"baseline_entries":0,"matched_entries":0,"stale_entries":0,"current_findings":0,"change_scoped":true,"stale":false,"warning":"none","gate_trips":true,"unrecognised_format":true,"saved_by":"dead-code","scope_reasons":["changed-files"]}}},"gate_outcomes":{"stale-baseline":{"status":"skipped","enforced":false},"audit-verdict":{"status":"pass","enforced":true}}}\n'
   exit 0
 fi
-# A bare-run envelope with a health or dupes section baseline. The `check`
+# A bare-run envelope with a health or duplication section baseline. The `check`
 # section carries no staleness, so the first-match chain finds nothing and
 # each section has to be read on its own.
 if [ "${MOCK_BARE_SECTIONS:-}" = "1" ]; then
@@ -4482,7 +4482,7 @@ if [ "${MOCK_BARE_SECTIONS:-}" = "1" ]; then
   exit 0
 fi
 if [ "${MOCK_BARE_SECTIONS:-}" = "2" ]; then
-  printf '{"schema_version":9,"total_issues":0,"dupes":{"baseline_staleness":{"baseline_entries":0,"matched_entries":0,"stale_entries":0,"current_findings":0,"change_scoped":false,"stale":false,"warning":"none","gate_trips":true,"unrecognised_format":true,"saved_by":"health"}},"gate_outcomes":{"stale-baseline":{"status":"fail","enforced":false}}}\n'
+  printf '{"schema_version":9,"total_issues":0,"duplication":{"baseline_staleness":{"baseline_entries":0,"matched_entries":0,"stale_entries":0,"current_findings":0,"change_scoped":false,"stale":false,"warning":"none","gate_trips":true,"unrecognised_format":true,"saved_by":"health"}},"gate_outcomes":{"stale-baseline":{"status":"fail","enforced":false}}}\n'
   exit 0
 fi
 if [ "${MOCK_BARE_SECTIONS:-}" = "3" ]; then
@@ -4533,7 +4533,7 @@ if [ "${MOCK_UNRECOGNISED:-}" = "1" ]; then
     unrecognised="${unrecognised},\"saved_by\":null"
   fi
 fi
-# `stats.clone_groups` is the issue count of `fallow dupes`.
+# `stats.clone_groups` is the issue count of `fallow duplication`.
 printf '{"schema_version":9,"total_issues":%s,"stats":{"clone_groups":0},"baseline_staleness":{"baseline_entries":%s,"matched_entries":%s,"stale_entries":%s,"current_findings":%s,"change_scoped":false,"stale":%s,"warning":"%s","gate_trips":%s%s%s}}\n' \
   "${MOCK_TOTAL_ISSUES:-0}" "$entries" "$matched" "$stale" "$findings" "$stale_flag" "$advisory" "$gate_trips" "$tightenable_json" "$unrecognised"
 if [ "${MOCK_EXIT_ONE:-}" = "1" ]; then
@@ -4827,7 +4827,7 @@ read_stale_baseline_path() {
 for config_case in \
   'dead-code:dead_code' \
   'health:health' \
-  'dupes:dupes'
+  'duplication:duplication'
 do
   config_command=${config_case%%:*}
   config_key=${config_case##*:}
@@ -4915,7 +4915,7 @@ fi
 assert_contains "$STALE_STDOUT" "::error::Fallow baseline gate failed: 5 of 8 entries in fallow-baselines/dead-code.json" \
   "config baselines: the re-read judges the config baseline"
 
-# The bare run reads the health and dupes keys as section baselines.
+# The bare run reads the health and duplication keys as section baselines.
 run_stale_analyze INPUT_COMMAND="" MOCK_BARE_SECTIONS="1" \
   INPUT_FAIL_ON_STALE_BASELINE="true" \
   MOCK_CONFIG_JSON='{"baselines":{"health":"fallow-baselines/health.json"}}'
@@ -4941,13 +4941,13 @@ fi
 
 run_stale_analyze INPUT_COMMAND="" MOCK_BARE_SECTIONS="2" \
   INPUT_FAIL_ON_STALE_BASELINE="true" \
-  MOCK_CONFIG_JSON='{"baselines":{"dupes":"fallow-baselines/dupes.json"}}'
+  MOCK_CONFIG_JSON='{"baselines":{"duplication":"fallow-baselines/duplication.json"}}'
 assert_not_contains "$STALE_STDOUT" "has no baseline to judge" \
-  "config baselines: the bare run counts the dupes key"
+  "config baselines: the bare run counts the duplication key"
 if [ "$STALE_EXIT" -eq 1 ]; then
-  pass "config baselines: a dupes key can fail the bare run"
+  pass "config baselines: a duplication key can fail the bare run"
 else
-  fail "config baselines: a dupes key can fail the bare run" "exit ${STALE_EXIT}"
+  fail "config baselines: a duplication key can fail the bare run" "exit ${STALE_EXIT}"
 fi
 
 run_stale_analyze INPUT_COMMAND="" INPUT_FAIL_ON_STALE_BASELINE="true" \
@@ -5251,10 +5251,10 @@ STALE_SUMMARY_EXPECTED='`fallow health` saved the baseline at `baselines/dead-co
   FALLOW_BASELINE_ENTRIES="0" FALLOW_BASELINE_UNRECOGNISED="true" \
   FALLOW_BASELINE_SAVED_BY="health" FALLOW_BASELINE_PATH="baselines/dead-code.json"
 
-STALE_SUMMARY_EXPECTED='`fallow dupes` saved this baseline, so this command reads nothing from it' \
+STALE_SUMMARY_EXPECTED='`fallow duplication` saved this baseline, so this command reads nothing from it' \
   run_stale_summary "unrecognised with a writer and no path" HAS_NATIVE_REPORT="true" \
   FALLOW_BASELINE_ENTRIES="0" FALLOW_BASELINE_UNRECOGNISED="true" \
-  FALLOW_BASELINE_SAVED_BY="dupes"
+  FALLOW_BASELINE_SAVED_BY="duplication"
 
 STALE_SUMMARY_EXPECTED="Baseline recognises nothing" \
   run_stale_summary "unrecognised" HAS_NATIVE_REPORT="true" \
@@ -5287,11 +5287,11 @@ STALE_SUMMARY_EXPECTED="" \
 # 16. `fallow audit` loads up to three baselines and judges none of them, and
 # the single-analysis `//` chain is first-match, so it would report one and hide
 # the other two. One line per section instead, naming the command a reader has
-# to run: `duplication` is served by `fallow dupes` and `complexity` by
+# to run: `duplication` is served by `fallow duplication` and `complexity` by
 # `fallow health`, so the section label and the command deliberately differ.
 run_stale_analyze INPUT_COMMAND="audit" MOCK_AUDIT_BASELINES="1" \
   INPUT_DEAD_CODE_BASELINE="audit/dc.json" \
-  INPUT_DUPES_BASELINE="audit/du.json" \
+  INPUT_DUPLICATION_BASELINE="audit/du.json" \
   INPUT_HEALTH_BASELINE="audit/he.json"
 assert_contains "$STALE_STDOUT" "::notice::fallow: the dead-code baseline (audit/dc.json) has 12 entries and was not judged" \
   "audit baselines: the dead-code baseline is reported with its path"
@@ -5299,8 +5299,8 @@ assert_contains "$STALE_STDOUT" "Run 'fallow dead-code --baseline audit/dc.json'
   "audit baselines: the pointer names the unscoped command"
 assert_contains "$STALE_STDOUT" "::notice::fallow: the duplication baseline (audit/du.json) has 3 entries and was not judged" \
   "audit baselines: the duplication baseline is reported too"
-assert_contains "$STALE_STDOUT" "Run 'fallow dupes --baseline audit/du.json' over the whole project" \
-  "audit baselines: duplication points at fallow dupes, not at the section name"
+assert_contains "$STALE_STDOUT" "Run 'fallow duplication --baseline audit/du.json' over the whole project" \
+  "audit baselines: duplication points at fallow duplication, not at the section name"
 assert_contains "$STALE_STDOUT" "::warning::fallow: the complexity baseline at audit/he.json has no entries this command recognises" \
   "audit baselines: an unrecognised audit baseline gets the recognition warning"
 if [ "$STALE_EXIT" -eq 0 ]; then
@@ -5337,7 +5337,7 @@ assert_contains "$STALE_STDOUT" "Run 'fallow dead-code' with that baseline over 
   "audit baselines: the pointer degrades when there is no path to name"
 
 # Audit forwards the `only` and `skip` selectors, like the bare run (#3381).
-run_stale_analyze INPUT_COMMAND="audit" MOCK_AUDIT_BASELINES="1" INPUT_SKIP="dead-code,dupes"
+run_stale_analyze INPUT_COMMAND="audit" MOCK_AUDIT_BASELINES="1" INPUT_SKIP="dead-code,duplication"
 # The file holds `printf %q` words, so read it back as the shell array it is.
 AUDIT_SELECTION_ARGS=$(
   # shellcheck disable=SC1091
@@ -5345,7 +5345,7 @@ AUDIT_SELECTION_ARGS=$(
   printf '%s ' "${FALLOW_ANALYSIS_ARGS[@]}"
 )
 assert_contains "$AUDIT_SELECTION_ARGS" "audit" "audit selection: the command is audit"
-assert_contains "$AUDIT_SELECTION_ARGS" "--skip dead-code,dupes" "audit selection: the skip input reaches audit"
+assert_contains "$AUDIT_SELECTION_ARGS" "--skip dead-code,duplication" "audit selection: the skip input reaches audit"
 
 # A single-analysis command keeps the first-match chain and gains no audit line.
 run_stale_analyze INPUT_COMMAND="dead-code" INPUT_BASELINE="baseline.json"
@@ -5373,21 +5373,21 @@ else
 fi
 
 # 18. The bare run reads `baseline` as the dead-code baseline only, so it
-# forwards `health-baseline` and `dupes-baseline` through their own flags.
+# reads the duplication baseline from the config.
 run_stale_analyze INPUT_COMMAND="" MOCK_BARE_SECTIONS="3" \
-  INPUT_HEALTH_BASELINE="he.json" INPUT_DUPES_BASELINE="du.json"
+  INPUT_HEALTH_BASELINE="he.json" MOCK_CONFIG_JSON='{"baselines":{"duplication":"du.json"}}'
 assert_contains "$STALE_ANALYSIS_LOG" "--health-baseline he.json" \
   "bare baselines: the bare run forwards health-baseline"
-assert_contains "$STALE_ANALYSIS_LOG" "--dupes-baseline du.json" \
-  "bare baselines: the bare run forwards dupes-baseline"
+assert_not_contains "$STALE_ANALYSIS_LOG" "--duplication-baseline" \
+  "bare baselines: combined runs read baselines.duplication"
 
 # Other single-analysis commands keep ignoring the two inputs.
 run_stale_analyze INPUT_COMMAND="health" INPUT_BASELINE="baseline.json" \
-  INPUT_HEALTH_BASELINE="he.json" INPUT_DUPES_BASELINE="du.json"
+  INPUT_HEALTH_BASELINE="he.json" INPUT_DUPLICATION_BASELINE="du.json"
 assert_not_contains "$STALE_ANALYSIS_LOG" "--health-baseline" \
   "bare baselines: command: health does not forward health-baseline"
-assert_not_contains "$STALE_ANALYSIS_LOG" "--dupes-baseline" \
-  "bare baselines: command: health does not forward dupes-baseline"
+assert_not_contains "$STALE_ANALYSIS_LOG" "--duplication-baseline" \
+  "bare baselines: command: health does not forward duplication-baseline"
 
 # The gate accepts a section baseline as its only baseline on the bare run.
 run_stale_analyze INPUT_COMMAND="" MOCK_BARE_SECTIONS="1" \
@@ -5411,15 +5411,15 @@ assert_not_contains "$STALE_STDOUT" "has no baseline to judge" \
 assert_contains "$(cat "$STALE_OUTPUT_FILE")" "gates_failed=stale-baseline" \
   "bare baselines: the failed gate reaches the gates-failed output"
 
-# The same with dupes-baseline as the only baseline.
+# The same with duplication-baseline as the only baseline.
 run_stale_analyze INPUT_COMMAND="" MOCK_BARE_SECTIONS="2" \
-  INPUT_DUPES_BASELINE="du.json" INPUT_FAIL_ON_STALE_BASELINE="true"
+  MOCK_CONFIG_JSON='{"baselines":{"duplication":"du.json"}}' INPUT_FAIL_ON_STALE_BASELINE="true"
 assert_not_contains "$STALE_STDOUT" "has no baseline to judge" \
-  "bare baselines: dupes-baseline alone is a baseline the gate can judge"
+  "bare baselines: duplication-baseline alone is a baseline the gate can judge"
 if [ "$STALE_EXIT" -eq 1 ]; then
-  pass "bare baselines: a dupes-baseline gate can fail the run"
+  pass "bare baselines: a duplication-baseline gate can fail the run"
 else
-  fail "bare baselines: a dupes-baseline gate can fail the run" "exit ${STALE_EXIT}"
+  fail "bare baselines: a duplication-baseline gate can fail the run" "exit ${STALE_EXIT}"
 fi
 
 # A baseline that only the args input passes still counts, and its lines say
@@ -5468,7 +5468,7 @@ assert_contains "$STALE_STDOUT" "Set the 'baseline' input or the 'baselines' sec
   "bare baselines: the rejection on other commands names the input and the config"
 
 run_stale_analyze INPUT_COMMAND="" INPUT_FAIL_ON_STALE_BASELINE="true"
-assert_contains "$STALE_STDOUT" "Set the 'baseline', 'health-baseline' or 'dupes-baseline' input" \
+assert_contains "$STALE_STDOUT" "Set the 'baseline' or 'health-baseline' input or the 'baselines' section" \
   "bare baselines: the bare-run rejection names the section inputs"
 
 # A clean section baseline passes the armed gate.
@@ -5514,10 +5514,10 @@ fi
 
 # A baseline another command saved names the input that reads it.
 run_stale_analyze INPUT_COMMAND="" MOCK_BARE_SECTIONS="2" \
-  INPUT_DUPES_BASELINE="du.json" INPUT_FAIL_ON_STALE_BASELINE="true"
-assert_contains "$STALE_STDOUT" '::warning::fallow: `fallow health` saved the dupes baseline at du.json, so this run reads nothing from it and it suppresses nothing. Pass that file with the health-baseline input instead.' \
-  "bare baselines: a health baseline in dupes-baseline points at health-baseline"
-assert_contains "$STALE_STDOUT" "::error::Fallow baseline gate failed: the dupes baseline at du.json suppresses nothing" \
+  MOCK_CONFIG_JSON='{"baselines":{"duplication":"du.json"}}' INPUT_FAIL_ON_STALE_BASELINE="true"
+assert_contains "$STALE_STDOUT" '::warning::fallow: `fallow health` saved the duplication baseline at du.json, so this run reads nothing from it and it suppresses nothing. Pass that file with the health-baseline input instead.' \
+  "bare baselines: a health baseline in duplication-baseline points at health-baseline"
+assert_contains "$STALE_STDOUT" "::error::Fallow baseline gate failed: the duplication baseline at du.json suppresses nothing" \
   "bare baselines: the armed gate names the unreadable section baseline"
 
 # The step outputs stay bound to the `baseline` input.
@@ -5639,7 +5639,7 @@ for gate_case in \
   extra_for_gate=""
   case "$gate_name" in
     health-*) command_for_gate="health"; extra_for_gate='"summary":{"functions_above_threshold":0}' ;;
-    duplication-*) command_for_gate="dupes"; extra_for_gate='"stats":{"clone_groups":0}' ;;
+    duplication-*) command_for_gate="duplication"; extra_for_gate='"stats":{"clone_groups":0}' ;;
   esac
   printf -v gate_outcome '{"%s":{"status":"fail","enforced":true}}' "$gate_name"
   run_gate_analyze "$(gate_envelope "$gate_outcome" "$extra_for_gate")" \
@@ -5808,7 +5808,7 @@ for default_case in \
   'dead-code|{"error-severity-findings":{"status":"fail","enforced":true}}||error-severity-findings' \
   'health|{"health-findings":{"status":"fail","enforced":true}}|"summary":{"functions_above_threshold":2}|health-findings' \
   'dead-code|{"error-severity-findings":{"status":"fail","enforced":false},"health-findings":{"status":"fail","enforced":false}}||error-severity-findings,health-findings' \
-  'dupes|{"duplication-findings":{"status":"fail","enforced":true,"observed":1.0,"threshold":0.0}}|"stats":{"clone_groups":1}|duplication-findings' \
+  'duplication|{"duplication-findings":{"status":"fail","enforced":true,"observed":1.0,"threshold":0.0}}|"stats":{"clone_groups":1}|duplication-findings' \
   ; do
   IFS='|' read -r default_command default_gates default_extra default_failed <<< "$default_case"
   run_gate_analyze "$(gate_envelope "$default_gates" "$default_extra")" \
@@ -5833,7 +5833,7 @@ done
 # A gate the CLI reports as unenforced (--report-only) is
 # honoured rather than overridden, and says which it was.
 run_gate_analyze "$(gate_envelope '{"duplication-threshold":{"status":"fail","enforced":false,"observed":100.0,"threshold":5.0}}' '"stats":{"clone_groups":1}')" \
-  INPUT_COMMAND="dupes" INPUT_FAIL_ON_ISSUES="false" INPUT_THRESHOLD="5"
+  INPUT_COMMAND="duplication" INPUT_FAIL_ON_ISSUES="false" INPUT_THRESHOLD="5"
 assert_contains "$GATE_STDOUT" "this run does not enforce that gate" \
   "gate: an unenforced verdict names the reason"
 if [ "$GATE_EXIT" = "0" ]; then
@@ -5845,7 +5845,7 @@ fi
 # fail-on-issues controls the combined threshold even when the CLI enforces it.
 COMBINED_THRESHOLD_ENTRY='{"duplication-threshold":{"status":"fail","enforced":true,"observed":40.0,"threshold":5.0}}'
 run_gate_analyze "$(gate_envelope "$COMBINED_THRESHOLD_ENTRY")" \
-  INPUT_COMMAND="" INPUT_FAIL_ON_ISSUES="false" INPUT_THRESHOLD="5" INPUT_ARGS="--fail-on-issues"
+  INPUT_COMMAND="" INPUT_FAIL_ON_ISSUES="false" INPUT_ARGS="--fail-on-issues"
 assert_contains "$GATE_STDOUT" "fail-on-issues is off for the combined run" \
   "gate: an enforced combined threshold warns"
 assert_not_contains "$GATE_STDOUT" "::error::Fallow duplication-threshold gate failed" \
@@ -5856,7 +5856,7 @@ else
   fail "gate: an enforced combined threshold leaves the job green" "got $GATE_EXIT: $GATE_STDOUT"
 fi
 run_gate_analyze "$(gate_envelope "$COMBINED_THRESHOLD_ENTRY")" \
-  INPUT_COMMAND="" INPUT_FAIL_ON_ISSUES="true" INPUT_THRESHOLD="5" INPUT_ARGS="--fail-on-issues"
+  INPUT_COMMAND="" INPUT_FAIL_ON_ISSUES="true" INPUT_ARGS="--fail-on-issues"
 assert_contains "$GATE_STDOUT" "::error::Fallow duplication-threshold gate failed" \
   "gate: a combined threshold verdict fails with fail-on-issues true"
 if [ "$GATE_EXIT" = "1" ]; then
@@ -5909,7 +5909,7 @@ run_gate_analyze "$(gate_envelope '' '"regression":{"exceeded":true,"delta":4,"b
 assert_contains "$GATE_STDOUT" "::error::Fallow regression gate failed" \
   "gate: the regression fallback reads .regression.exceeded"
 run_gate_analyze "$(gate_envelope '' '"stats":{"clone_groups":0}')" \
-  INPUT_COMMAND="dupes" INPUT_FAIL_ON_ISSUES="false" INPUT_THRESHOLD="5"
+  INPUT_COMMAND="duplication" INPUT_FAIL_ON_ISSUES="false" INPUT_THRESHOLD="5"
 assert_contains "$GATE_STDOUT" "could not be checked" \
   "gate: a gate with no fallback fails open with one warning"
 run_gate_analyze "$(gate_envelope '')" INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="false"
@@ -6083,10 +6083,10 @@ run_gate_analyze "$(gate_envelope '{"evil\ninjected=1":{"status":"fail","enforce
   INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="false"
 assert_not_contains "$GATE_OUTPUTS" "injected=1" "gate: a malformed gate name is dropped"
 
-# #2681 C11: the bare command never forwarded the threshold, so the gate could
-# not appear in its envelope at all.
 run_gate_analyze "$(gate_envelope '')" INPUT_COMMAND="" INPUT_THRESHOLD="7" INPUT_FAIL_ON_ISSUES="false"
-assert_contains "$GATE_ARGV" "--dupes-threshold 7" "gate: the bare command forwards the threshold"
+assert_contains "$GATE_STDOUT" "duplication.threshold" "gate: the combined run names the threshold config key"
+run_gate_analyze "$(gate_envelope '')" INPUT_COMMAND="dupes"
+assert_contains "$GATE_STDOUT" "command: duplication" "a removed command names its replacement"
 
 # #2682: --min-score implies --score, so the action keeps the reporting
 # surfaces populated unless the caller selected a section itself.
@@ -6097,7 +6097,7 @@ run_gate_analyze "$(gate_envelope '')" INPUT_COMMAND="health" INPUT_MIN_SCORE="9
 assert_contains "$GATE_ARGV" "--complexity" "gate: an explicit section input is not doubled"
 
 # Health-only inputs are rejected on other commands rather than arming nothing.
-run_gate_analyze "$(gate_envelope '' '"stats":{"clone_groups":0}')" INPUT_COMMAND="dupes" INPUT_MIN_SCORE="90"
+run_gate_analyze "$(gate_envelope '' '"stats":{"clone_groups":0}')" INPUT_COMMAND="duplication" INPUT_MIN_SCORE="90"
 assert_contains "$GATE_STDOUT" "applies to command: health only" "gate: min-score is rejected off health"
 if [ "$GATE_EXIT" = "2" ]; then
   pass "gate: min-score off health exits 2"
@@ -6606,7 +6606,7 @@ run_architecture_analyze "$ARCH_FIXTURE" INPUT_COMMAND="" INPUT_ONLY_ANALYSES="d
 assert_contains "$ARCH_ARGV" "--only-analyses dead-code,duplication" \
   "bare run: only-analyses passes the duplication analysis"
 
-run_architecture_analyze "$ARCH_FIXTURE" INPUT_COMMAND="" INPUT_SKIP_ANALYSES="health" INPUT_SKIP="dupes"
+run_architecture_analyze "$ARCH_FIXTURE" INPUT_COMMAND="" INPUT_SKIP_ANALYSES="health" INPUT_SKIP="duplication"
 if [ "$ARCH_EXIT" -eq 2 ]; then
   pass "bare run: skip-analyses with skip exits 2"
 else
@@ -6631,7 +6631,7 @@ if [ "$ARCH_EXIT" -eq 2 ]; then
 else
   fail "architecture: a misspelled command exits 2" "exit $ARCH_EXIT"
 fi
-assert_contains "$ARCH_STDOUT" "Must be dead-code, architecture, dupes, health, audit, security, fix, or empty (the combined run of dead-code, dupes and health)." \
+assert_contains "$ARCH_STDOUT" "Must be dead-code, architecture, duplication, health, audit, security, fix, or empty (the combined run of dead-code, duplication and health)." \
   "architecture: the invalid-command error lists architecture"
 
 # Legacy jq renderers: the envelope is dead-code, so the dead-code renderers

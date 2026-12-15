@@ -252,7 +252,7 @@ fn the_fallback_keeps_the_editor_duplication_options() {
 }
 
 #[test]
-fn dupes_do_not_run_when_the_plan_skips_them() {
+fn duplication_do_not_run_when_the_plan_skips_them() {
     let (_on_dir, on_root) = project();
     assert_eq!(analyze(&on_root, &json!({})).result, Ok(()));
     assert_eq!(
@@ -264,7 +264,7 @@ fn dupes_do_not_run_when_the_plan_skips_them() {
     let (_dir, root) = project();
     std::fs::write(
         root.join(".fallowrc.json"),
-        r#"{"duplicates":{"enabled":false}}"#,
+        r#"{"duplication":{"enabled":false}}"#,
     )
     .expect("config");
 

@@ -10,7 +10,7 @@
 //! The language server keeps its own analysis session. It resolves the run
 //! inputs, the production mode of each analysis, and the duplication config
 //! in another code path than the CLI. When the two paths differ, the editor
-//! shows other findings than `fallow dead-code` and `fallow dupes`.
+//! shows other findings than `fallow dead-code` and `fallow duplication`.
 //!
 //! The test runs both from the packaged multicall binary on the same fixture
 //! copy. Each dead-code finding of the CLI has a `finding_id`, and each
@@ -112,8 +112,8 @@ fn collect_finding_ids(value: &Value, ids: &mut BTreeSet<String>) {
 fn cli_findings(root: &Path) -> Findings {
     let mut dead_code = BTreeSet::new();
     collect_finding_ids(&cli_json(root, "dead-code"), &mut dead_code);
-    let dupes = cli_json(root, "dupes");
-    let clones = dupes["findings"]
+    let duplication = cli_json(root, "duplication");
+    let clones = duplication["findings"]
         .as_array()
         .expect("findings must be an array")
         .iter()

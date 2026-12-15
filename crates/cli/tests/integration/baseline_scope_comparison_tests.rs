@@ -637,7 +637,7 @@ fn clone_source(name: &str) -> String {
 
 /// One clone pair: one copy ships and one is a story, which a production run
 /// does not see.
-fn dupes_project() -> TempDir {
+fn duplication_project() -> TempDir {
     let dir = project();
     write(
         dir.path(),
@@ -650,32 +650,32 @@ fn dupes_project() -> TempDir {
 }
 
 #[test]
-fn prune_refuses_a_dupes_baseline_without_a_production_record() {
-    let dir = dupes_project();
-    let path = save(&dir, "dupes", &[]);
+fn prune_refuses_a_duplication_baseline_without_a_production_record() {
+    let dir = duplication_project();
+    let path = save(&dir, "duplication", &[]);
     let before = std::fs::read_to_string(&path).unwrap();
     assert!(
-        serde_json::from_str::<Value>(&before).unwrap()["dupes"]["normalized_clone_fingerprints"]
+        serde_json::from_str::<Value>(&before).unwrap()["duplication"]["normalized_clone_fingerprints"]
             .as_array()
             .is_some_and(|keys| !keys.is_empty()),
         "the fixture needs a clone group: {before}"
     );
 
-    let (output, json) = prune(&dir, "--dupes-baseline", &["--production"]);
+    let (output, json) = prune(&dir, "--duplication-baseline", &["--production"]);
 
     assert_eq!(output.code, 2, "{}", output.stdout);
     assert_refused(&path, &before, &json);
     assert_eq!(
         action(&json, "resave-baseline")["command"],
-        "fallow dupes --production --save-baseline baseline.json"
+        "fallow duplication --production --save-baseline baseline.json"
     );
 }
 
 #[test]
-fn dupes_refuses_incompatible_production_settings() {
-    let dir = dupes_project();
-    save(&dir, "dupes", &[]);
-    let (output, json) = gate_command(&dir, "dupes", &["--production"]);
+fn duplication_refuses_incompatible_production_settings() {
+    let dir = duplication_project();
+    save(&dir, "duplication", &[]);
+    let (output, json) = gate_command(&dir, "duplication", &["--production"]);
     assert_eq!(output.code, 2, "{json}");
     assert!(json.to_string().contains("production"));
 }

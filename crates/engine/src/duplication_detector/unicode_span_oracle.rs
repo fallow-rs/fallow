@@ -13,7 +13,7 @@
 use proptest::prelude::*;
 use proptest::test_runner::RngSeed;
 
-use super::{DuplicatesConfig, find_duplicates};
+use super::{DuplicationConfig, find_duplication};
 use fallow_types::discover::{DiscoveredFile, FileId};
 
 const DEFAULT_SEED: u64 = 0x0001_f600;
@@ -84,13 +84,13 @@ proptest! {
             ));
         }
         let discovered: Vec<DiscoveredFile> = files.iter().map(|(file, _)| file.clone()).collect();
-        let config = DuplicatesConfig {
+        let config = DuplicationConfig {
             min_tokens: 5,
             min_lines: 2,
-            ..DuplicatesConfig::default()
+            ..DuplicationConfig::default()
         };
 
-        let report = find_duplicates(dir.path(), &discovered, &config);
+        let report = find_duplication(dir.path(), &discovered, &config);
 
         let group = report.clone_groups.first().expect("clone group");
         prop_assert_eq!(group.instances.len(), 2);

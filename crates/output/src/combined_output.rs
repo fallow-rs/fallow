@@ -8,15 +8,16 @@ use fallow_types::output::NextStep;
 use fallow_types::results::AnalysisResults;
 use fallow_types::workspace::WorkspaceDiagnostic;
 
-use crate::dupes_output::CloneMetadata;
+use crate::duplication_output::CloneMetadata;
 use crate::{
-    COMBINED_SCHEMA_VERSION, CombinedMeta, CombinedOutput, DUPES_SCHEMA_VERSION,
-    HEALTH_SCHEMA_VERSION, HealthReport, check_meta, dupes_meta,
+    COMBINED_SCHEMA_VERSION, CombinedMeta, CombinedOutput, DUPLICATION_SCHEMA_VERSION,
+    HEALTH_SCHEMA_VERSION, HealthReport, check_meta, duplication_meta,
     harmonize_dead_code_health_suppress_line_actions, health_meta, insert_section_schema_version,
     retain_reported_rules, serialize_combined_json_output, strip_root_prefix,
 };
 use crate::{
-    CheckJsonExtraOutputs, CheckJsonPayloadInput, DupesReportPayload, serialize_check_json_payload,
+    CheckJsonExtraOutputs, CheckJsonPayloadInput, DuplicationReportPayload,
+    serialize_check_json_payload,
 };
 
 /// Dead-code section inputs for a bare combined JSON report.
@@ -49,8 +50,8 @@ pub struct CombinedJsonOutputInput<'a, M: CloneMetadata> {
 
     /// Dead-code section; `None` omits `check` from the envelope.
     pub check: Option<CombinedCheckJsonSection<'a>>,
-    /// Duplication section; `None` omits `dupes` from the envelope.
-    pub dupes: Option<&'a DupesReportPayload<M>>,
+    /// Duplication section; `None` omits `duplication` from the envelope.
+    pub duplication: Option<&'a DuplicationReportPayload<M>>,
     /// Health section; `None` omits `health` from the envelope.
     pub health: Option<&'a HealthReport>,
     /// Project root; its prefix is stripped from paths in every section.
@@ -114,16 +115,16 @@ pub fn combined_render_model<M: CloneMetadata>(
     } else {
         None
     };
-    let dupes = serialize_combined_dupes_json(input.dupes, input.root)?;
+    let duplication = serialize_combined_duplication_json(input.duplication, input.root)?;
     let health = serialize_combined_health_json(health_report.as_ref(), input.root)?;
 
-    let mut meta = input
-        .explain
-        .then(|| combined_meta_for_output(check.is_some(), dupes.is_some(), health.is_some()));
+    let mut meta = input.explain.then(|| {
+        combined_meta_for_output(check.is_some(), duplication.is_some(), health.is_some())
+    });
     if let Some(type_aware) = input.type_aware {
         let combined_meta = meta.get_or_insert(CombinedMeta {
             check: None,
-            dupes: None,
+            duplication: None,
             health: None,
             telemetry: None,
         });
@@ -135,7 +136,7 @@ pub fn combined_render_model<M: CloneMetadata>(
     if let Some(type_aware) = input.health_type_aware {
         meta.get_or_insert(CombinedMeta {
             check: None,
-            dupes: None,
+            duplication: None,
             health: None,
             telemetry: None,
         })
@@ -159,7 +160,7 @@ pub fn combined_render_model<M: CloneMetadata>(
         request_outcomes: input.request_outcomes,
         meta,
         check,
-        dupes,
+        duplication,
         health,
         workspace_diagnostics: input.workspace_diagnostics,
         next_steps: input.next_steps,
@@ -193,17 +194,17 @@ fn serialize_combined_check_json(
 ///
 /// Returns a serde error when the typed duplication payload cannot be
 /// serialized.
-pub fn serialize_combined_dupes_json<M: CloneMetadata>(
-    dupes: Option<&DupesReportPayload<M>>,
+pub fn serialize_combined_duplication_json<M: CloneMetadata>(
+    duplication: Option<&DuplicationReportPayload<M>>,
     root: &Path,
 ) -> Result<Option<serde_json::Value>, serde_json::Error> {
-    let Some(payload) = dupes else {
+    let Some(payload) = duplication else {
         return Ok(None);
     };
     let mut json = serde_json::to_value(payload)?;
     let root_prefix = format!("{}/", root.display());
     strip_root_prefix(&mut json, &root_prefix);
-    insert_section_schema_version(&mut json, DUPES_SCHEMA_VERSION);
+    insert_section_schema_version(&mut json, DUPLICATION_SCHEMA_VERSION);
     Ok(Some(json))
 }
 
@@ -232,12 +233,12 @@ fn elapsed_ms_for_output(elapsed: Duration) -> u64 {
 
 fn combined_meta_for_output(
     include_check: bool,
-    include_dupes: bool,
+    include_duplication: bool,
     include_health: bool,
 ) -> CombinedMeta {
     CombinedMeta {
         check: include_check.then(check_meta),
-        dupes: include_dupes.then(dupes_meta),
+        duplication: include_duplication.then(duplication_meta),
         health: include_health.then(health_meta),
         telemetry: None,
     }
@@ -257,7 +258,7 @@ mod tests {
 
     use super::{CombinedCheckJsonSection, combined_render_model};
     type CombinedJsonOutputInput<'a> =
-        super::CombinedJsonOutputInput<'a, crate::dupes_output::TestMetadata>;
+        super::CombinedJsonOutputInput<'a, crate::duplication_output::TestMetadata>;
 
     #[test]
     fn combined_json_root_contains_stable_envelope_fields() {
@@ -266,7 +267,7 @@ mod tests {
             gate_outcomes: None,
             request_outcomes: None,
             check: None,
-            dupes: None,
+            duplication: None,
             health: None,
             root: std::path::Path::new("."),
             elapsed: Duration::from_millis(42),
@@ -368,7 +369,7 @@ mod tests {
                 config_fixable: false,
                 extras: crate::CheckJsonExtraOutputs::default(),
             }),
-            dupes: None,
+            duplication: None,
             health: Some(&health),
             root,
             elapsed: Duration::ZERO,
@@ -394,16 +395,17 @@ mod tests {
 
     #[test]
     fn combined_json_sections_carry_their_own_schema_version() {
-        let dupes = crate::DupesReportPayload::<crate::dupes_output::TestMetadata>::from_report(
-            &fallow_types::duplicates::DuplicationReport::default(),
-        );
+        let duplication =
+            crate::DuplicationReportPayload::<crate::duplication_output::TestMetadata>::from_report(
+                &fallow_types::duplication::DuplicationReport::default(),
+            );
         let health = HealthReport::default();
         let output = combined_render_model(CombinedJsonOutputInput {
             package_baselines: Vec::new(),
             gate_outcomes: None,
             request_outcomes: None,
             check: None,
-            dupes: Some(&dupes),
+            duplication: Some(&duplication),
             health: Some(&health),
             root: std::path::Path::new("."),
             elapsed: Duration::ZERO,
@@ -418,8 +420,8 @@ mod tests {
         .expect("combined JSON");
 
         assert_eq!(
-            output["dupes"]["schema_version"],
-            crate::DUPES_SCHEMA_VERSION
+            output["duplication"]["schema_version"],
+            crate::DUPLICATION_SCHEMA_VERSION
         );
         assert_eq!(
             output["health"]["schema_version"],
@@ -444,7 +446,7 @@ mod tests {
                 config_fixable: false,
                 extras: crate::CheckJsonExtraOutputs::default(),
             }),
-            dupes: None,
+            duplication: None,
             health: None,
             root,
             elapsed: Duration::ZERO,
@@ -504,7 +506,7 @@ mod tests {
 
     /// Issue #2366: the carrier does not depend on which sections ran, so a
     /// combined run without a `check` section (`--skip check`, `--only health`,
-    /// `--only dupes`) still reports the diagnostics.
+    /// `--only duplication`) still reports the diagnostics.
     #[test]
     fn combined_root_carries_workspace_diagnostics_without_a_check_section() {
         let root = std::path::Path::new("/project");

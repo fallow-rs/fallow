@@ -7,7 +7,7 @@ use rustc_hash::FxHashMap;
 use serde::Deserialize;
 
 use super::relative_path;
-use crate::duplicates::CloneFingerprintSet;
+use crate::duplication::CloneFingerprintSet;
 use crate::session::AnalysisSession;
 
 type Lookup = FxHashMap<String, Option<String>>;
@@ -32,16 +32,18 @@ impl Matches {
         let resolved = input.resolve(root.to_owned(), OutputFormat::Json, 0, true, true, None);
         let session =
             AnalysisSession::from_config_without_run(resolved).map_err(|e| e.to_string())?;
-        let mut options = config.duplicates.clone();
+        let mut options = config.duplication.clone();
         options.ignored_clones.clear();
-        let report = session.find_duplicates_with_defaults(&options, None).report;
+        let report = session
+            .find_duplication_with_defaults(&options, None)
+            .report;
         let fingerprints = CloneFingerprintSet::from_groups(&report.clone_groups);
         let mut result = Self::default();
         for group in &report.clone_groups {
             let full = fingerprints.ignored_clone_key_for_group(group);
             // V3 kept the low 32 bits of the normalized 64-bit fingerprint.
             let digest = full
-                .strip_prefix(crate::duplicates::FINGERPRINT_PREFIX)
+                .strip_prefix(crate::duplication::FINGERPRINT_PREFIX)
                 .and_then(|key| key.get(8..16))
                 .ok_or("Expected a 16-digit clone fingerprint")?;
             let short = format!("dup:{digest}:{}", group.instances.len());
@@ -97,7 +99,9 @@ impl<'a> CloneKeys<'a> {
         keys: &[String],
         config: &FallowConfig,
     ) -> Result<Vec<String>, String> {
-        let production = config.production.for_analysis(ProductionAnalysis::Dupes);
+        let production = config
+            .production
+            .for_analysis(ProductionAnalysis::Duplication);
         self.normalized(keys, config, production)
     }
 
@@ -164,12 +168,12 @@ impl<'a> CloneKeys<'a> {
 
 fn recover(lookup: &Lookup, key: &str) -> Result<String, String> {
     lookup.get(key).cloned().flatten().ok_or_else(|| format!(
-        "Cannot match clone key {key:?} to one group. Migrate on the original revision or review ignoredClones and run fallow dupes --save-baseline <path>."
+        "Cannot match clone key {key:?} to one group. Migrate on the original revision or review ignoredClones and run fallow duplication --save-baseline <path>."
     ))
 }
 
 /// Generate a stable key for a clone group based on its instance locations.
-fn clone_group_key(group: &crate::duplicates::CloneGroup, root: &Path) -> String {
+fn clone_group_key(group: &crate::duplication::CloneGroup, root: &Path) -> String {
     let mut parts: Vec<String> = group
         .instances
         .iter()
@@ -188,7 +192,7 @@ fn clone_group_key(group: &crate::duplicates::CloneGroup, root: &Path) -> String
 
 /// Recreate the raw-fragment key written by baseline versions before normalized
 /// clone identity. Kept only as a read fallback during migration.
-fn legacy_clone_group_fingerprint_key(group: &crate::duplicates::CloneGroup) -> String {
+fn legacy_clone_group_fingerprint_key(group: &crate::duplication::CloneGroup) -> String {
     let representative = group
         .instances
         .iter()
@@ -201,7 +205,7 @@ fn legacy_clone_group_fingerprint_key(group: &crate::duplicates::CloneGroup) -> 
     };
     format!(
         "{}{:08x}:{}",
-        crate::duplicates::FINGERPRINT_PREFIX,
+        crate::duplication::FINGERPRINT_PREFIX,
         hash as u32,
         group.instances.len()
     )

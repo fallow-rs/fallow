@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use fallow_config::{
-    DuplicatesConfig, EffectKind, EmailMode, FallowConfig, RulePackDef, RulePackRule,
+    DuplicationConfig, EffectKind, EmailMode, FallowConfig, RulePackDef, RulePackRule,
     RulePackRuleKind, RulesConfig, Severity,
 };
 use fallow_engine::{
@@ -952,7 +952,7 @@ fn component_engine_project_analysis_artifacts(c: &mut Criterion) {
                 let session = load_session(&fixture.root);
                 session
                     .analyze_project_with_artifacts(
-                        &DuplicatesConfig::default(),
+                        &DuplicationConfig::default(),
                         ProjectAnalysisArtifactOptions {
                             retain_complexity_artifacts: true,
                             retain_graph: true,

@@ -681,7 +681,7 @@ fn similar_code_churn_lookup_normalizes_path_separators_and_defaults_to_zero() {
 #[test]
 fn similar_code_clone_coverage_counts_unique_exact_lines_only() {
     let root = Path::new("/repo");
-    let exact = fallow_engine::duplicates::CloneGroup {
+    let exact = fallow_engine::duplication::CloneGroup {
         instances: vec![
             clone_instance("/repo/src/a.ts", 2, 4),
             clone_instance("/repo/src/a.ts", 4, 6),
@@ -690,14 +690,14 @@ fn similar_code_clone_coverage_counts_unique_exact_lines_only() {
         line_count: 3,
         ..Default::default()
     };
-    let near = fallow_engine::duplicates::CloneGroup {
+    let near = fallow_engine::duplication::CloneGroup {
         instances: vec![clone_instance("/repo/src/a.ts", 7, 9)],
         similarity: Some(0.9),
         ..exact
     };
-    let report = fallow_engine::duplicates::DuplicationReport {
+    let report = fallow_engine::duplication::DuplicationReport {
         clone_groups: vec![exact, near],
-        ..fallow_engine::duplicates::DuplicationReport::default()
+        ..fallow_engine::duplication::DuplicationReport::default()
     };
 
     assert_eq!(
@@ -732,8 +732,8 @@ fn similar_code_project_artifacts_enrich_both_sides_deterministically() {
         .expect("test source");
 
     let session = AnalysisSession::load_with_config(root, None, |config| {
-        config.duplicates.min_tokens = 5;
-        config.duplicates.min_lines = 2;
+        config.duplication.min_tokens = 5;
+        config.duplication.min_lines = 2;
     })
     .expect("analysis session");
     let left_location = location("src/left.ts", 1, 6);
@@ -785,8 +785,8 @@ fn clone_instance(
     file: &str,
     start_line: usize,
     end_line: usize,
-) -> fallow_engine::duplicates::CloneInstance {
-    fallow_engine::duplicates::CloneInstance {
+) -> fallow_engine::duplication::CloneInstance {
+    fallow_engine::duplication::CloneInstance {
         file: PathBuf::from(file),
         start_line,
         end_line,

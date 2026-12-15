@@ -1,8 +1,8 @@
 # Similar-code analysis
 
 `fallow similar-code` is an opt-in, local semantic discovery workflow for
-JavaScript and TypeScript functions. It complements the deterministic `dupes`
-detector. `dupes` finds copied structure and near clones, while `similar-code`
+JavaScript and TypeScript functions. It complements the deterministic `duplication`
+detector. `duplication` finds copied structure and near clones, while `similar-code`
 finds functions that may express the same intent even when names, syntax, and
 control flow differ.
 
@@ -347,7 +347,7 @@ computed methods, and other unsupported syntax stay outside version 1. Their
 omission is reported through extraction skips and partial completion rather
 than treated as proof that no similar code exists.
 
-Version 1 intentionally does not run from bare `fallow`, `audit`, `dupes`,
+Version 1 intentionally does not run from bare `fallow`, `audit`, `duplication`,
 GitHub Action gates, GitLab gates, SARIF, LSP, VS Code, or auto-fix. Those
 surfaces require measured precision and a separate product decision. It also
 does not accept third-party models or remote inference. Expanding either

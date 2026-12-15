@@ -2,14 +2,14 @@
 //! by workflows as `fallow ... --format github-summary >> "$GITHUB_STEP_SUMMARY"`.
 //!
 //! Sections, ordering, and truncation caps were first ported from the bundled
-//! action's jq renderers (`action/jq/summary-{check,dupes,health,audit,
+//! action's jq renderers (`action/jq/summary-{check,duplication,health,audit,
 //! security,fix,combined}.jq`). This renderer is now the source of truth for
 //! fallow 3.4.2 and later. The action keeps the jq files as frozen legacy
 //! renderers for older binaries, so new issue kinds go here and not into the
 //! jq files (`summary-fix.jq` still serves `fix` on every version). Deviations
 //! from the jq layer: em dashes in
 //! the jq templates render as plain hyphens (repo style rule), and the
-//! combined view's dupes file links read `GH_REPO` / `GITHUB_REPOSITORY` and
+//! combined view's duplication file links read `GH_REPO` / `GITHUB_REPOSITORY` and
 //! `PR_HEAD_SHA` / `GITHUB_SHA` (the jq layer read only the action-set
 //! `GH_REPO` / `PR_HEAD_SHA`), with the link path prefix coming from the
 //! path-rebase resolution instead of the action-set `PREFIX` env var.
@@ -64,10 +64,10 @@ use catalog_sections::check_sections_catalog;
 const DEAD_CODE_DOCS: &str = "https://fallow.tools/docs/explanations/dead-code/";
 const RULES_DOCS: &str = "https://fallow.tools/docs/rules/";
 const HEALTH_DOCS: &str = "https://fallow.tools/docs/explanations/health/";
-const DUPES_DOCS: &str = "https://fallow.tools/docs/explanations/duplication/";
+const DUPLICATION_DOCS: &str = "https://fallow.tools/docs/explanations/duplication/";
 const SUPPRESSION_DOCS: &str = "https://fallow.tools/docs/configuration/suppression/";
 
-/// Environment-derived context for the combined view's dupes file links.
+/// Environment-derived context for the combined view's duplication file links.
 #[derive(Debug, Default, Clone)]
 pub struct LinkContext {
     /// Repo-root path prefix for link targets (empty or `dir/` with a
@@ -161,7 +161,7 @@ pub(crate) fn print_fix_summary(envelope: &Value) -> ExitCode {
 pub fn render_summary(kind: EnvelopeKind, envelope: &Value, links: &LinkContext) -> String {
     match kind {
         EnvelopeKind::DeadCode | EnvelopeKind::Architecture => render_check_summary(envelope),
-        EnvelopeKind::Dupes => render_dupes_summary(envelope),
+        EnvelopeKind::Duplication => render_duplication_summary(envelope),
         EnvelopeKind::Health => render_health_summary(envelope),
         EnvelopeKind::Audit => render_audit_summary(envelope),
         EnvelopeKind::Security => render_security_summary(envelope),
@@ -747,10 +747,10 @@ fn render_check_summary(env: &Value) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// summary-dupes.jq
+// summary-duplication.jq
 // ---------------------------------------------------------------------------
 
-fn dupes_family_entry(family: &Value) -> String {
+fn duplication_family_entry(family: &Value) -> String {
     let files: Vec<String> = arr(family, "files")
         .filter_map(Value::as_str)
         .map(markdown_code_span)
@@ -877,7 +877,7 @@ fn sorted_clone_families(env: &Value) -> Vec<&Value> {
 ///
 /// `clone_groups_omitted` / `clone_families_omitted` are `0` on an untruncated
 /// run, so this is the plain array length in the common case.
-fn dupes_corpus_total(env: &Value, listed: usize, omitted_key: &str) -> usize {
+fn duplication_corpus_total(env: &Value, listed: usize, omitted_key: &str) -> usize {
     listed.saturating_add(u(env, omitted_key) as usize)
 }
 
@@ -889,7 +889,7 @@ fn dupes_corpus_total(env: &Value, listed: usize, omitted_key: &str) -> usize {
 /// own display limit after, and a reader who acts on the listing needs the
 /// total of both. Empty when the listing is complete, which keeps an
 /// untruncated run's summary byte-identical.
-fn dupes_omission_tail(withheld: usize, capped_by_top: usize, noun: &str) -> String {
+fn duplication_omission_tail(withheld: usize, capped_by_top: usize, noun: &str) -> String {
     if withheld == 0 {
         return String::new();
     }
@@ -901,7 +901,7 @@ fn dupes_omission_tail(withheld: usize, capped_by_top: usize, noun: &str) -> Str
     )
 }
 
-fn dupes_details(env: &Value) -> String {
+fn duplication_details(env: &Value) -> String {
     let families = sorted_clone_families(env);
     if families.is_empty() {
         let groups = sorted_clone_groups(env);
@@ -924,8 +924,8 @@ fn dupes_details(env: &Value) -> String {
         // Subtract what this listing actually rendered, not the display limit:
         // a `--top` below the limit leaves fewer rows than 20, and measuring
         // the withholding against the limit would under-report it.
-        let total = dupes_corpus_total(env, groups.len(), "clone_groups_omitted");
-        let tail = dupes_omission_tail(
+        let total = duplication_corpus_total(env, groups.len(), "clone_groups_omitted");
+        let tail = duplication_omission_tail(
             total.saturating_sub(groups.len().min(20)),
             u(env, "clone_groups_omitted") as usize,
             "groups",
@@ -935,11 +935,11 @@ fn dupes_details(env: &Value) -> String {
         let entries = families
             .iter()
             .take(15)
-            .map(|family| dupes_family_entry(family))
+            .map(|family| duplication_family_entry(family))
             .collect::<Vec<_>>()
             .join("\n");
-        let total = dupes_corpus_total(env, families.len(), "clone_families_omitted");
-        let tail = dupes_omission_tail(
+        let total = duplication_corpus_total(env, families.len(), "clone_families_omitted");
+        let tail = duplication_omission_tail(
             total.saturating_sub(families.len().min(15)),
             u(env, "clone_families_omitted") as usize,
             "families",
@@ -948,9 +948,9 @@ fn dupes_details(env: &Value) -> String {
     }
 }
 
-/// Port of `summary-dupes.jq`.
+/// Port of `summary-duplication.jq`.
 #[must_use]
-fn render_dupes_summary(env: &Value) -> String {
+fn render_duplication_summary(env: &Value) -> String {
     let stats = env.get("stats").cloned().unwrap_or(Value::Null);
     if u(&stats, "clone_groups") == 0 {
         return format!(
@@ -970,7 +970,7 @@ fn render_dupes_summary(env: &Value) -> String {
         num(&stats, "duplicated_lines"),
         num(&stats, "total_lines"),
         pct(f_or_zero(&stats, "duplication_percentage")),
-        dupes_details(env),
+        duplication_details(env),
     )
 }
 
@@ -2255,7 +2255,7 @@ const PROD_FAILING_VERDICTS: &[&str] = &["safe_to_delete", "review_required", "l
 
 struct CombinedCounts {
     check: usize,
-    dupes: usize,
+    duplication: usize,
     complex: usize,
     prod_failing: usize,
     prod_advisory: usize,
@@ -2268,7 +2268,7 @@ impl CombinedCounts {
     }
 
     fn total(&self) -> usize {
-        self.check + self.dupes + self.health()
+        self.check + self.duplication + self.health()
     }
 }
 
@@ -2285,10 +2285,10 @@ fn combined_counts(env: &Value) -> CombinedCounts {
     // truncates the array while `stats` stays right. `clone_groups_omitted`
     // counts only the second, and no combined envelope carries it today
     // because the bare command takes no `--top`.
-    let dupes = env.get("dupes").map_or(0, |dupes| {
-        arr(dupes, "clone_groups")
+    let duplication = env.get("duplication").map_or(0, |duplication| {
+        arr(duplication, "clone_groups")
             .count()
-            .saturating_add(u(dupes, "clone_groups_omitted") as usize)
+            .saturating_add(u(duplication, "clone_groups_omitted") as usize)
     });
     let health = env.get("health").cloned().unwrap_or(Value::Null);
     // After the baseline when one is loaded: the functions it accepts are
@@ -2312,7 +2312,7 @@ fn combined_counts(env: &Value) -> CombinedCounts {
     let hot_paths = arr(&runtime, "hot_paths").count();
     CombinedCounts {
         check,
-        dupes,
+        duplication,
         complex,
         prod_failing,
         prod_advisory,
@@ -2397,8 +2397,8 @@ fn combined_status_line(env: &Value, counts: &CombinedCounts) -> String {
     if counts.check > 0 {
         parts.push(noun(counts.check, "code issue", "code issues"));
     }
-    if counts.dupes > 0 {
-        parts.push(noun(counts.dupes, "clone group", "clone groups"));
+    if counts.duplication > 0 {
+        parts.push(noun(counts.duplication, "clone group", "clone groups"));
     }
     let health = counts.health();
     if health > 0 {
@@ -2433,13 +2433,17 @@ fn combined_check_breakdown(env: &Value, counts: &CombinedCounts) -> String {
     )
 }
 
-fn combined_dupes_breakdown(env: &Value, counts: &CombinedCounts, links: &LinkContext) -> String {
-    if counts.dupes == 0 {
+fn combined_duplication_breakdown(
+    env: &Value,
+    counts: &CombinedCounts,
+    links: &LinkContext,
+) -> String {
+    if counts.duplication == 0 {
         return String::new();
     }
-    let dupes = env.get("dupes").cloned().unwrap_or(Value::Null);
-    let stats = dupes.get("stats").cloned().unwrap_or(Value::Null);
-    let groups = sorted_clone_groups(&dupes);
+    let duplication = env.get("duplication").cloned().unwrap_or(Value::Null);
+    let stats = duplication.get("stats").cloned().unwrap_or(Value::Null);
+    let groups = sorted_clone_groups(&duplication);
     let files_with_clones = u(&stats, "files_with_clones") as usize;
     let rows = groups
         .iter()
@@ -2464,20 +2468,15 @@ fn combined_dupes_breakdown(env: &Value, counts: &CombinedCounts, links: &LinkCo
         })
         .collect::<Vec<_>>()
         .join("\n");
-    let tail = if counts.dupes > 5 {
-        format!("\n\nThe table shows 5 of {} groups.", counts.dupes)
+    let tail = if counts.duplication > 5 {
+        format!("\n\nThe table shows 5 of {} groups.", counts.duplication)
     } else {
         String::new()
     };
     format!(
-        "<details>\n<summary><strong><a href=\"{DUPES_DOCS}\">Duplication</a> ({} {} in {files_with_clones} {}, {} lines, {}%)</strong></summary>\n\n| Locations | Lines | Tokens |\n|:----------|------:|-------:|\n{rows}{tail}\n\n</details>\n\n",
-        counts.dupes,
-        if counts.dupes == 1 { "group" } else { "groups" },
-        if files_with_clones == 1 {
-            "file"
-        } else {
-            "files"
-        },
+        "<details>\n<summary><strong><a href=\"{DUPLICATION_DOCS}\">Duplication</a> ({} in {}, {} lines, {}%)</strong></summary>\n\n| Locations | Lines | Tokens |\n|:----------|------:|-------:|\n{rows}{tail}\n\n</details>\n\n",
+        plural_n(counts.duplication, "group"),
+        plural_n(files_with_clones, "file"),
         num(&stats, "duplicated_lines"),
         pct(f_or_zero(&stats, "duplication_percentage")),
     )
@@ -2751,7 +2750,7 @@ fn render_combined_summary(env: &Value, links: &LinkContext) -> String {
         "{header}{COMBINED_TITLE}> [!{alert}]\n> **{verdict}**\n\n{}{}{}{}{}{}{}",
         combined_status_line(env, &counts),
         combined_check_breakdown(env, &counts),
-        combined_dupes_breakdown(env, &counts, links),
+        combined_duplication_breakdown(env, &counts, links),
         combined_complexity_breakdown(env, &counts),
         combined_runtime_breakdown(env, &counts),
         combined_vitals(env),

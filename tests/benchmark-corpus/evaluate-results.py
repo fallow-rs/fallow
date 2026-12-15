@@ -2,7 +2,7 @@
 """
 Duplication Accuracy Baseline — Precision/Recall Evaluator
 
-Compares fallow dupes JSON output against ground-truth.json to compute:
+Compares fallow duplication JSON output against ground-truth.json to compute:
 - Per-mode precision, recall, F1
 - Per-clone-type breakdown
 - False positive analysis
@@ -89,7 +89,7 @@ def normalize_path(path: str, root: str) -> str:
 
 def load_groups(mode: str, results_dir: Path) -> Optional[list]:
     """Read clone groups from a v4 report or a saved v3 report."""
-    path = results_dir / f"dupes-{mode}.json"
+    path = results_dir / f"duplication-{mode}.json"
     if not path.exists():
         return None
     with open(path) as f:

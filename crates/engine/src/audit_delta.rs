@@ -628,7 +628,7 @@ impl AnalysisSession {
         &self,
         need_complexity: bool,
         retain_graph: bool,
-        tokens: &crate::duplicates::SharedParseTokens,
+        tokens: &crate::duplication::SharedParseTokens,
         delta_slot: &AuditDeadCodeDeltaSlot,
         after_parse: &(dyn Fn() + Sync),
     ) -> EngineResult<SharedDeadCodeAnalysisArtifacts> {

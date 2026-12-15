@@ -101,7 +101,11 @@ fn assert_suppressions_remove_findings(plain: &Project) {
     let with = combined(&suppressed);
     for (analysis, without, with) in [
         (Analysis::DeadCode, &without.dead_code, &with.dead_code),
-        (Analysis::Dupes, &without.dupes, &with.dupes),
+        (
+            Analysis::Duplication,
+            &without.duplication,
+            &with.duplication,
+        ),
         (Analysis::Health, &without.health, &with.health),
     ] {
         let with = invariants::without_suppression_reports(with);
@@ -180,7 +184,7 @@ fn suppressed_keys(analysis: Analysis) -> &'static [MarkedFinding] {
             symbol: "",
         },
     ];
-    const DUPES: &[MarkedFinding] = &[
+    const DUPLICATION: &[MarkedFinding] = &[
         MarkedFinding {
             kind: crate::keys::DUPLICATION_KIND,
             file: "src/f1.ts",
@@ -199,7 +203,7 @@ fn suppressed_keys(analysis: Analysis) -> &'static [MarkedFinding] {
     }];
     match analysis {
         Analysis::DeadCode => DEAD_CODE,
-        Analysis::Dupes => DUPES,
+        Analysis::Duplication => DUPLICATION,
         Analysis::Health => HEALTH,
     }
 }
@@ -418,7 +422,7 @@ fn i6_control_config_baselines_and_no_baseline_agree_across_surfaces() {
     let config = r#"{
   "baselines": {
     "dead_code": "dead-code-baseline.json",
-    "dupes": "dupes-baseline.json",
+    "duplication": "duplication-baseline.json",
     "health": "health-baseline.json"
   }
 }"#;
@@ -429,9 +433,10 @@ fn i6_control_config_baselines_and_no_baseline_agree_across_surfaces() {
         "dead-code-baseline.json".to_string(),
         saved_partials[0].clone(),
     );
-    files
-        .head
-        .insert("dupes-baseline.json".to_string(), saved_partials[1].clone());
+    files.head.insert(
+        "duplication-baseline.json".to_string(),
+        saved_partials[1].clone(),
+    );
     files.head.insert(
         "health-baseline.json".to_string(),
         saved_partials[2].clone(),

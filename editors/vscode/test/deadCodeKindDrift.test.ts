@@ -29,8 +29,8 @@ import type { TestTreeItem } from "./vscodeTreeMock.js";
  *
  * Documented reasons:
  * - `code-duplication`: counted by `countDuplicationGroups`, rendered by
- *   `DuplicatesTreeProvider` (clone families), not the dead-code tree. There is
- *   no `FallowCheckResult` field for it (it lives in `DupesOutput`).
+ *   `DuplicationTreeProvider` (clone families), not the dead-code tree. There is
+ *   no `FallowCheckResult` field for it (it lives in `DuplicationOutput`).
  *
  * Security (`security-sink`, `security-client-server-leak`), coverage-gap, and
  * feature-flag codes are not present in `DIAGNOSTIC_CATEGORIES` (the bundled

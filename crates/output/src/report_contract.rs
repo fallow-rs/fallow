@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use crate::{ACTIONS_AUTO_FIXABLE_FIELD_DEFINITION, ACTIONS_FIELD_DEFINITION};
 
 /// Docs URL for the duplication command.
-pub const DUPES_DOCS: &str = "https://fallow.tools/docs/cli/dupes/";
+pub const DUPLICATION_DOCS: &str = "https://fallow.tools/docs/cli/duplication/";
 
 /// Docs URL for the runtime coverage setup command's agent-readable JSON.
 pub const COVERAGE_SETUP_DOCS: &str = "https://fallow.tools/docs/cli/coverage/#agent-readable-json";
@@ -68,34 +68,34 @@ pub fn security_meta<'a>(rules: impl IntoIterator<Item = SecurityRuleMeta<'a>>) 
     }
 }
 
-/// Build the `_meta` object for `fallow dupes --format json --explain`.
+/// Build the `_meta` object for `fallow duplication --format json --explain`.
 #[must_use]
-pub fn dupes_meta() -> Meta {
+pub fn duplication_meta() -> Meta {
     Meta {
-        docs: Some(DUPES_DOCS.to_string()),
-        field_definitions: dupes_field_definitions(),
-        metrics: dupes_metrics(),
+        docs: Some(DUPLICATION_DOCS.to_string()),
+        field_definitions: duplication_field_definitions(),
+        metrics: duplication_metrics(),
         ..Meta::default()
     }
 }
 
-fn dupes_field_definitions() -> BTreeMap<String, String> {
+fn duplication_field_definitions() -> BTreeMap<String, String> {
     let mut definitions = action_field_definitions();
     definitions.insert(
         "clone_groups[].location".to_string(),
-        "Where the instances of the clone group are: `source` (no instance in a test file), `test` (every instance in a test file) or `mixed`. Built-in test patterns and `duplicates.tests.patterns` define test files. `duplicates.tests.minTokens` and `duplicates.tests.minLines` set a separate minimum size for `test` groups.".to_string(),
+        "Where the instances of the clone group are: `source` (no instance in a test file), `test` (every instance in a test file) or `mixed`. Built-in test patterns and `duplication.tests.patterns` define test files. `duplication.tests.minTokens` and `duplication.tests.minLines` set a separate minimum size for `test` groups.".to_string(),
     );
     definitions
 }
 
-fn dupes_metrics() -> BTreeMap<String, MetaMetric> {
-    dupes_size_metrics()
+fn duplication_metrics() -> BTreeMap<String, MetaMetric> {
+    duplication_size_metrics()
         .into_iter()
-        .chain(dupes_triage_metrics())
+        .chain(duplication_triage_metrics())
         .collect()
 }
 
-fn dupes_size_metrics() -> [(String, MetaMetric); 6] {
+fn duplication_size_metrics() -> [(String, MetaMetric); 6] {
     [
         (
             "duplication_percentage".to_string(),
@@ -154,7 +154,7 @@ fn dupes_size_metrics() -> [(String, MetaMetric); 6] {
     ]
 }
 
-fn dupes_triage_metrics() -> [(String, MetaMetric); 6] {
+fn duplication_triage_metrics() -> [(String, MetaMetric); 6] {
     [
         (
             "clone_groups".to_string(),
@@ -169,7 +169,7 @@ fn dupes_triage_metrics() -> [(String, MetaMetric); 6] {
             "clone_groups_below_min_occurrences".to_string(),
             metric(
                 "Clone Groups Below minOccurrences",
-                "Number of clone groups detected but hidden by the `duplicates.minOccurrences` filter. Always 0 (or absent) when the filter is at its default of 2. Pre-filter group count = `clone_groups + clone_groups_below_min_occurrences`.",
+                "Number of clone groups detected but hidden by the `duplication.minOccurrences` filter. Always 0 (or absent) when the filter is at its default of 2. Pre-filter group count = `clone_groups + clone_groups_below_min_occurrences`.",
                 Some("[0, ∞)"),
                 "high values suggest noisy pair-only duplication; lower `minOccurrences` to inspect",
             ),
@@ -178,7 +178,7 @@ fn dupes_triage_metrics() -> [(String, MetaMetric); 6] {
             "clone_groups_below_test_minimum".to_string(),
             metric(
                 "Clone Groups Below the Test Minimum",
-                "Number of `test` clone groups hidden by `duplicates.tests.minTokens` or `duplicates.tests.minLines`. Absent when nothing was hidden.",
+                "Number of `test` clone groups hidden by `duplication.tests.minTokens` or `duplication.tests.minLines`. Absent when nothing was hidden.",
                 Some("[0, ∞)"),
                 "nonzero values show small test-only duplication omitted from the report",
             ),
@@ -187,7 +187,7 @@ fn dupes_triage_metrics() -> [(String, MetaMetric); 6] {
             "clone_groups_ignored".to_string(),
             metric(
                 "Ignored Clone Groups",
-                "Number of clone groups hidden by `duplicates.ignoredClones` in this run.",
+                "Number of clone groups hidden by `duplication.ignoredClones` in this run.",
                 Some("[0, ∞)"),
                 "nonzero values show reviewed clone groups omitted from the report",
             ),
@@ -859,9 +859,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dupes_meta_uses_output_contract_shape() {
-        let meta = dupes_meta();
-        assert_eq!(meta.docs.as_deref(), Some(DUPES_DOCS));
+    fn duplication_meta_uses_output_contract_shape() {
+        let meta = duplication_meta();
+        assert_eq!(meta.docs.as_deref(), Some(DUPLICATION_DOCS));
         assert!(meta.field_definitions.contains_key("actions[]"));
         assert!(
             meta.field_definitions

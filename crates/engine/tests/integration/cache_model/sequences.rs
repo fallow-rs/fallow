@@ -2,7 +2,7 @@
 //!
 //! The model of a warm run is the cache-free run on the same tree. After each
 //! step of a sequence, the warm run of each cached analysis (graph, extract
-//! and dupes caches) must give the same JSON as the cache-free run.
+//! and duplication caches) must give the same JSON as the cache-free run.
 //!
 //! PR CI runs the regression sequences and a fixed set of seeds. Set
 //! `FALLOW_CACHE_MODEL_SEEDS=<count>` and run the ignored sweep test for a
@@ -228,7 +228,7 @@ fn run_sequence(label: &str, template: &Template, steps: &[Step]) -> Outcome {
     outcome
 }
 
-/// The graph, extract and dupes caches each wrote their file, so the warm
+/// The graph, extract and duplication caches each wrote their file, so the warm
 /// runs read real caches.
 fn assert_caches_persisted(label: &str, project: &Project) {
     let snapshot = project.cache_snapshot();
@@ -240,7 +240,7 @@ fn assert_caches_persisted(label: &str, project: &Project) {
     for (cache, matches) in [
         ("graph", "graph-cache.bin"),
         ("extract", "cache.bin"),
-        ("dupes", "dupes-tokens-"),
+        ("duplication", "duplication-tokens-"),
     ] {
         assert!(
             names
@@ -267,7 +267,7 @@ fn assert_observations_equal(
     );
     for (part, warm, cold) in [
         ("analysis", &warm.analysis, &cold.analysis),
-        ("dupes", &warm.dupes, &cold.dupes),
+        ("duplication", &warm.duplication, &cold.duplication),
     ] {
         describe_difference(&mut report, part, warm, cold);
     }

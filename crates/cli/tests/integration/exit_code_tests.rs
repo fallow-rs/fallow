@@ -20,18 +20,24 @@ fn write_project_without_clones() -> tempfile::TempDir {
 }
 
 /// The three invocations that must fail on clone groups (issue #2984):
-/// `dupes --fail-on-issues`, `dupes --ci` and the bare run with
-/// `--only dupes --fail-on-issues`, in the human and the JSON format.
-fn dupes_fail_on_issues_invocations() -> Vec<Vec<&'static str>> {
+/// `duplication --fail-on-issues`, `duplication --ci` and the bare run with
+/// `--only duplication --fail-on-issues`, in the human and the JSON format.
+fn duplication_fail_on_issues_invocations() -> Vec<Vec<&'static str>> {
     vec![
-        vec!["dupes", "--fail-on-issues", "--quiet"],
-        vec!["dupes", "--fail-on-issues", "--format", "json", "--quiet"],
-        vec!["dupes", "--ci"],
-        vec!["--only", "dupes", "--ci"],
-        vec!["--only", "dupes", "--fail-on-issues", "--quiet"],
+        vec!["duplication", "--fail-on-issues", "--quiet"],
+        vec![
+            "duplication",
+            "--fail-on-issues",
+            "--format",
+            "json",
+            "--quiet",
+        ],
+        vec!["duplication", "--ci"],
+        vec!["--only", "duplication", "--ci"],
+        vec!["--only", "duplication", "--fail-on-issues", "--quiet"],
         vec![
             "--only",
-            "dupes",
+            "duplication",
             "--fail-on-issues",
             "--format",
             "json",
@@ -41,9 +47,9 @@ fn dupes_fail_on_issues_invocations() -> Vec<Vec<&'static str>> {
 }
 
 #[test]
-fn dupes_fail_on_issues_exits_1_with_clone_groups() {
+fn duplication_fail_on_issues_exits_1_with_clone_groups() {
     let root = crate::common::fixture_path("duplicate-code");
-    for args in dupes_fail_on_issues_invocations() {
+    for args in duplication_fail_on_issues_invocations() {
         let mut cmd = vec!["--root", root.to_str().unwrap()];
         cmd.extend(&args);
         let output = run_fallow_raw(&cmd);
@@ -56,9 +62,9 @@ fn dupes_fail_on_issues_exits_1_with_clone_groups() {
 }
 
 #[test]
-fn dupes_fail_on_issues_exits_0_without_clone_groups() {
+fn duplication_fail_on_issues_exits_0_without_clone_groups() {
     let dir = write_project_without_clones();
-    for args in dupes_fail_on_issues_invocations() {
+    for args in duplication_fail_on_issues_invocations() {
         let mut cmd = vec!["--root", dir.path().to_str().unwrap()];
         cmd.extend(&args);
         let output = run_fallow_raw(&cmd);
@@ -72,9 +78,9 @@ fn dupes_fail_on_issues_exits_0_without_clone_groups() {
 
 /// The JSON envelope publishes the verdict that decides the exit code.
 #[test]
-fn dupes_fail_on_issues_publishes_the_duplication_findings_gate() {
+fn duplication_fail_on_issues_publishes_the_duplication_findings_gate() {
     let standalone = run_fallow(
-        "dupes",
+        "duplication",
         "duplicate-code",
         &["--fail-on-issues", "--format", "json", "--quiet"],
     );
@@ -87,7 +93,7 @@ fn dupes_fail_on_issues_publishes_the_duplication_findings_gate() {
         "duplicate-code",
         &[
             "--only",
-            "dupes",
+            "duplication",
             "--fail-on-issues",
             "--format",
             "json",
@@ -99,7 +105,11 @@ fn dupes_fail_on_issues_publishes_the_duplication_findings_gate() {
     assert_eq!(entry["status"], "fail", "{}", json["gate_outcomes"]);
     assert_eq!(entry["enforced"], true, "{}", json["gate_outcomes"]);
 
-    let plain = run_fallow("dupes", "duplicate-code", &["--format", "json", "--quiet"]);
+    let plain = run_fallow(
+        "duplication",
+        "duplicate-code",
+        &["--format", "json", "--quiet"],
+    );
     let json = parse_json(&plain);
     assert!(
         json["gate_outcomes"].get("duplication-findings").is_none(),
@@ -127,7 +137,7 @@ fn combined_json_explain_includes_sectioned_meta() {
         "combined _meta should include dead-code rule descriptions"
     );
     assert!(
-        json.pointer("/_meta/dupes/metrics/duplication_percentage/description")
+        json.pointer("/_meta/duplication/metrics/duplication_percentage/description")
             .and_then(serde_json::Value::as_str)
             .is_some(),
         "combined _meta should include duplication metric descriptions"
@@ -151,13 +161,13 @@ fn human_explain_adds_inline_descriptions_for_analysis_commands() {
         check.stdout
     );
 
-    let dupes = run_fallow("dupes", "duplicate-code", &["--quiet", "--explain"]);
+    let duplication = run_fallow("duplication", "duplicate-code", &["--quiet", "--explain"]);
     assert!(
-        dupes
+        duplication
             .stdout
             .contains("Description: A code block that appears in two or more locations"),
-        "dupes --explain should describe duplicate sections, stdout:\n{}",
-        dupes.stdout
+        "duplication --explain should describe duplicate sections, stdout:\n{}",
+        duplication.stdout
     );
 
     let health = run_fallow("health", "complexity-project", &["--quiet", "--explain"]);
@@ -532,7 +542,7 @@ fn malformed_root_package_json_exits_2_across_commands() {
     std::fs::write(root.join("src").join("index.ts"), "export const a = 1;\n")
         .expect("write source");
 
-    for command in ["dead-code", "dupes", "list"] {
+    for command in ["dead-code", "duplication", "list"] {
         let human = run_fallow_in_root(command, root, &["--quiet"]);
         assert_eq!(
             human.code, 2,
@@ -1103,7 +1113,7 @@ fn subcommands_without_a_baseline_reject_global_baseline_flags() {
 /// The subcommands that use the global baseline flags keep them.
 #[test]
 fn baseline_subcommands_keep_the_global_save_baseline_flag() {
-    for command in ["dead-code", "architecture", "dupes", "health"] {
+    for command in ["dead-code", "architecture", "duplication", "health"] {
         let dir = tempfile::tempdir().expect("create temp dir");
         let root = dir.path();
         std::fs::write(root.join("package.json"), r#"{"name": "keeps-baseline"}"#).unwrap();
@@ -1780,7 +1790,7 @@ fn a_fallow_symlink_that_leaves_the_project_is_not_used_for_the_cache() {
     let elsewhere = dir.path().join("elsewhere-cache");
     std::fs::create_dir_all(&elsewhere).unwrap();
     std::os::unix::fs::symlink(&elsewhere, root.join(".fallow")).unwrap();
-    for command in ["dead-code", "dupes", "health"] {
+    for command in ["dead-code", "duplication", "health"] {
         let output = run_fallow_from(dir.path(), &root, &[command, "--format", "json"]);
         assert_ne!(output.code, 2, "{command}: {}", output.stderr);
         let notes = output.stderr.matches("not used for the cache").count();
@@ -1945,12 +1955,12 @@ fn the_ci_workspace_is_an_allowed_directory() {
     }
 }
 
-/// `dupes` and `health` write no SARIF file, so `--sarif-file` is rejected
+/// `duplication` and `health` write no SARIF file, so `--sarif-file` is rejected
 /// instead of a silent run that writes nothing.
 #[test]
-fn dupes_and_health_reject_the_sarif_file_flag() {
+fn duplication_and_health_reject_the_sarif_file_flag() {
     let (dir, root) = write_confinement_project();
-    for command in ["dupes", "health"] {
+    for command in ["duplication", "health"] {
         let output = run_fallow_from(
             dir.path(),
             &root,
@@ -2006,15 +2016,15 @@ fn architecture_writes_the_sarif_file() {
 
 /// A bare run writes SARIF only from the dead-code analysis. When `--only`
 /// or `--skip` leaves it out, `--sarif-file` is rejected with the same hint
-/// as `dupes` and `health`, instead of a silent run that writes nothing.
+/// as `duplication` and `health`, instead of a silent run that writes nothing.
 #[test]
 fn a_bare_run_without_dead_code_rejects_the_sarif_file_flag() {
     let (dir, root) = write_confinement_project();
     for selection in [
         &["--skip", "dead-code,architecture"][..],
-        &["--only", "dupes"][..],
+        &["--only", "duplication"][..],
         &["--only", "health"][..],
-        &["--only", "dupes,health"][..],
+        &["--only", "duplication,health"][..],
     ] {
         let mut args = selection.to_vec();
         args.extend([
@@ -2039,7 +2049,7 @@ fn a_bare_run_without_dead_code_rejects_the_sarif_file_flag() {
         &root,
         &[
             "--only",
-            "dead-code,dupes",
+            "dead-code,duplication",
             "--sarif-file",
             "report.sarif",
             "--format",

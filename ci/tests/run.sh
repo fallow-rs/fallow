@@ -509,20 +509,20 @@ if [ "${MOCK_BASELINE_STALENESS:-}" = "1" ]; then
   if [ -n "$reasons" ]; then
     scoped=true
   fi
-  # A bare-run envelope with a health or dupes section baseline. The check
+  # A bare-run envelope with a health or duplication section baseline. The check
   # section carries no staleness, so each section is read on its own.
   if [ "${MOCK_BARE_SECTIONS:-}" = "1" ]; then
     if [ "$scoped" = "true" ]; then
       printf '{"total_issues":0,"health":{"summary":{"baseline_staleness":{"baseline_entries":6,"matched_entries":0,"stale_entries":6,"current_findings":0,"change_scoped":true,"stale":false,"warning":"none","gate_trips":false,"scope_reasons":[%s]}}},"gate_outcomes":{"stale-baseline":{"status":"skipped","enforced":false}}}\n' "$reasons"
-    elif [[ " $* " == *" --dupes-baseline "* ]]; then
-      printf '%s\n' '{"total_issues":0,"health":{"summary":{"baseline_staleness":{"baseline_entries":6,"matched_entries":2,"stale_entries":4,"current_findings":2,"change_scoped":false,"stale":true,"warning":"partial","gate_trips":true}}},"dupes":{"baseline_staleness":{"baseline_entries":1,"matched_entries":1,"stale_entries":0,"current_findings":1,"change_scoped":false,"stale":false,"warning":"none","gate_trips":false}},"gate_outcomes":{"stale-baseline":{"status":"fail","enforced":false}}}'
+    elif [[ "${MOCK_CONFIG_JSON:-}" == *'"duplication"'* ]]; then
+      printf '%s\n' '{"total_issues":0,"health":{"summary":{"baseline_staleness":{"baseline_entries":6,"matched_entries":2,"stale_entries":4,"current_findings":2,"change_scoped":false,"stale":true,"warning":"partial","gate_trips":true}}},"duplication":{"baseline_staleness":{"baseline_entries":1,"matched_entries":1,"stale_entries":0,"current_findings":1,"change_scoped":false,"stale":false,"warning":"none","gate_trips":false}},"gate_outcomes":{"stale-baseline":{"status":"fail","enforced":false}}}'
     else
       printf '%s\n' '{"total_issues":0,"health":{"summary":{"baseline_staleness":{"baseline_entries":6,"matched_entries":2,"stale_entries":4,"current_findings":2,"change_scoped":false,"stale":true,"warning":"partial","gate_trips":true}}},"gate_outcomes":{"stale-baseline":{"status":"fail","enforced":false}}}'
     fi
     exit 0
   fi
   if [ "${MOCK_BARE_SECTIONS:-}" = "2" ]; then
-    printf '%s\n' '{"total_issues":0,"dupes":{"baseline_staleness":{"baseline_entries":0,"matched_entries":0,"stale_entries":0,"current_findings":0,"change_scoped":false,"stale":false,"warning":"none","gate_trips":true,"unrecognised_format":true,"saved_by":"health"}},"gate_outcomes":{"stale-baseline":{"status":"fail","enforced":false}}}'
+    printf '%s\n' '{"total_issues":0,"duplication":{"baseline_staleness":{"baseline_entries":0,"matched_entries":0,"stale_entries":0,"current_findings":0,"change_scoped":false,"stale":false,"warning":"none","gate_trips":true,"unrecognised_format":true,"saved_by":"health"}},"gate_outcomes":{"stale-baseline":{"status":"fail","enforced":false}}}'
     exit 0
   fi
   if [ "${MOCK_BARE_SECTIONS:-}" = "4" ]; then
@@ -594,7 +594,7 @@ OUT=$(cd "$RUNNER_TMP" && env \
   FALLOW_PRODUCTION= \
   FALLOW_PRODUCTION_DEAD_CODE= \
   FALLOW_PRODUCTION_HEALTH= \
-  FALLOW_PRODUCTION_DUPES= \
+  FALLOW_PRODUCTION_DUPLICATION= \
   FALLOW_FAIL_ON_ISSUES=false \
   FALLOW_MIN_SEVERITY= \
   FALLOW_INCLUDE_ENTRY_EXPORTS=false \
@@ -624,7 +624,7 @@ OUT=$(cd "$RUNNER_TMP" && env \
   FALLOW_TOLERANCE=0 \
   FALLOW_REGRESSION_BASELINE= \
   FALLOW_SAVE_REGRESSION_BASELINE= \
-  FALLOW_DUPES_MODE=mild \
+  FALLOW_DUPLICATION_MODE= \
   FALLOW_MIN_TOKENS= \
   FALLOW_MIN_LINES= \
   FALLOW_THRESHOLD= \
@@ -656,7 +656,7 @@ OUT=$(cd "$RUNNER_TMP" && env \
   FALLOW_AUDIT_WORSENED= \
   FALLOW_AUDIT_DEAD_CODE_BASELINE= \
   FALLOW_AUDIT_HEALTH_BASELINE= \
-  FALLOW_AUDIT_DUPES_BASELINE= \
+  FALLOW_AUDIT_DUPLICATION_BASELINE= \
   FALLOW_SECURITY_GATE= \
   FALLOW_DRY_RUN=true \
   FALLOW_NO_CACHE=false \
@@ -704,7 +704,7 @@ run_generated_gitlab_fixture() {
       FALLOW_COMMAND=check \
       FALLOW_ROOT="$RUNNER_TMP/root" \
       FALLOW_FAIL_ON_ISSUES=false \
-      FALLOW_DUPES_MODE=mild \
+      FALLOW_DUPLICATION_MODE= \
       FALLOW_DRY_RUN=true \
       FALLOW_MAX_COMMENTS=50 \
       "$@" \
@@ -718,13 +718,13 @@ SELECTION_WORK="$RUNNER_TMP/audit-selection"
 mkdir -p "$SELECTION_WORK"
 run_generated_gitlab_fixture "$SELECTION_WORK" \
   FALLOW_COMMAND=audit \
-  FALLOW_SKIP=dead-code,dupes >/dev/null
+  FALLOW_SKIP=dead-code,duplication >/dev/null
 SELECTION_ARGS=""
 while IFS= read -r -d '' arg; do
   SELECTION_ARGS+="${arg} "
 done < "$SELECTION_WORK/fallow-analysis-args.bin"
 assert_contains "$SELECTION_ARGS" "audit " "audit selection: the command is audit"
-assert_contains "$SELECTION_ARGS" "--skip dead-code,dupes" "audit selection: FALLOW_SKIP reaches audit"
+assert_contains "$SELECTION_ARGS" "--skip dead-code,duplication" "audit selection: FALLOW_SKIP reaches audit"
 rm -rf "$SELECTION_WORK"
 
 # --- Health forwards FALLOW_MAX_FILE_LINES ---
@@ -1032,12 +1032,12 @@ OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
   MOCK_AUDIT_BASELINES=1 \
   FALLOW_COMMAND=audit \
   FALLOW_AUDIT_DEAD_CODE_BASELINE=audit/dc.json \
-  FALLOW_AUDIT_DUPES_BASELINE=audit/du.json \
+  FALLOW_AUDIT_DUPLICATION_BASELINE=audit/du.json \
   FALLOW_AUDIT_HEALTH_BASELINE=audit/he.json)
 assert_contains "$OUT" "NOTICE: the dead-code baseline (audit/dc.json) has 12 entries and was not judged" \
   "audit baselines: the dead-code baseline is reported with its path"
-assert_contains "$OUT" "Run 'fallow dupes --baseline audit/du.json' over the whole project" \
-  "audit baselines: duplication points at fallow dupes, not at the section name"
+assert_contains "$OUT" "Run 'fallow duplication --baseline audit/du.json' over the whole project" \
+  "audit baselines: duplication points at fallow duplication, not at the section name"
 assert_contains "$OUT" "WARNING: the complexity baseline at audit/he.json has no entries this command recognises" \
   "audit baselines: an unrecognised audit baseline gets the recognition warning"
 
@@ -1076,8 +1076,7 @@ assert_contains "$OUT" "cannot apply to command: audit" \
   "audit baselines: the rejection says why"
 
 # The bare run reads FALLOW_BASELINE as the dead-code baseline only, so it
-# forwards FALLOW_HEALTH_BASELINE and FALLOW_DUPES_BASELINE through their own
-# flags, and the gate judges each one.
+# forwards FALLOW_HEALTH_BASELINE and reads baselines.duplication from the config.
 rm -rf "$STALE_WORK"; mkdir -p "$STALE_WORK"
 STALE_LOG="$STALE_WORK/fallow.log"
 BARE_SECTION_EXIT=0
@@ -1087,12 +1086,13 @@ OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
   FALLOW_TEST_LOG="$STALE_LOG" \
   FALLOW_COMMAND= \
   FALLOW_HEALTH_BASELINE=he.json \
-  FALLOW_DUPES_BASELINE=du.json \
+  FALLOW_ROOT=. \
+  MOCK_CONFIG_JSON='{"baselines":{"duplication":"du.json"}}' \
   FALLOW_FAIL_ON_STALE_BASELINE=true 2>&1) || BARE_SECTION_EXIT=$?
 assert_contains "$(sed -n '1p' "$STALE_LOG")" "--health-baseline he.json" \
   "bare baselines: the bare run forwards FALLOW_HEALTH_BASELINE"
-assert_contains "$(sed -n '1p' "$STALE_LOG")" "--dupes-baseline du.json" \
-  "bare baselines: the bare run forwards FALLOW_DUPES_BASELINE"
+assert_not_contains "$(sed -n '1p' "$STALE_LOG")" "--duplication-baseline" \
+  "bare baselines: combined runs use baselines.duplication"
 assert_contains "$OUT" "WARNING: the health baseline at he.json is partially stale: 4 of 6 entries" \
   "bare baselines: a stale health baseline warns"
 assert_contains "$OUT" "ERROR: Fallow baseline gate failed: 4 of 6 entries in the health baseline at he.json matched nothing this run" \
@@ -1229,9 +1229,10 @@ OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
   MOCK_BASELINE_STALENESS=1 \
   MOCK_BARE_SECTIONS=2 \
   FALLOW_COMMAND= \
-  FALLOW_DUPES_BASELINE=du.json)
-assert_contains "$OUT" 'WARNING: `fallow health` saved the dupes baseline at du.json, so this run reads nothing from it and it suppresses nothing. Pass that file with FALLOW_HEALTH_BASELINE instead.' \
-  "bare baselines: a health baseline in FALLOW_DUPES_BASELINE points at FALLOW_HEALTH_BASELINE"
+  FALLOW_ROOT=. \
+  MOCK_CONFIG_JSON='{"baselines":{"duplication":"du.json"}}')
+assert_contains "$OUT" 'WARNING: `fallow health` saved the duplication baseline at du.json, so this run reads nothing from it and it suppresses nothing. Pass that file with FALLOW_HEALTH_BASELINE instead.' \
+  "bare baselines: a health baseline in baselines.duplication points at FALLOW_HEALTH_BASELINE"
 
 # On the bare run FALLOW_SAVE_BASELINE writes the dead-code baseline, so
 # naming the health baseline file there replaces it.
@@ -1376,7 +1377,7 @@ fi
 # The baselines config section names a baseline that every command reads
 # without a flag (issue #5726). The checks before the run read it through
 # fallow config, and the checks after the run read the envelope.
-for config_case in 'check:dead_code' 'dead-code:dead_code' 'health:health' 'dupes:dupes'; do
+for config_case in 'check:dead_code' 'dead-code:dead_code' 'health:health' 'duplication:duplication'; do
   config_command=${config_case%%:*}
   config_key=${config_case##*:}
   rm -rf "$STALE_WORK"; mkdir -p "$STALE_WORK"
@@ -1461,7 +1462,7 @@ assert_contains "$OUT" "Re-reading the baseline over the whole project" \
 assert_contains "$OUT" "ERROR: Fallow baseline gate failed: 5 of 8 entries in fallow-baselines/dead-code.json" \
   "config baselines: the re-read judges the config baseline"
 
-# The bare run reads the health and dupes keys as section baselines.
+# The bare run reads the health and duplication keys as section baselines.
 rm -rf "$STALE_WORK"; mkdir -p "$STALE_WORK"
 CONFIG_EXIT=0
 OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
@@ -1497,14 +1498,14 @@ OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
   MOCK_BASELINE_STALENESS=1 \
   MOCK_BARE_SECTIONS=2 \
   FALLOW_COMMAND= \
-  MOCK_CONFIG_JSON='{"baselines":{"dupes":"fallow-baselines/dupes.json"}}' \
+  MOCK_CONFIG_JSON='{"baselines":{"duplication":"fallow-baselines/duplication.json"}}' \
   FALLOW_FAIL_ON_STALE_BASELINE=true 2>&1) || CONFIG_EXIT=$?
 assert_not_contains "$OUT" "has no baseline to judge" \
-  "config baselines: the bare run counts the dupes key"
+  "config baselines: the bare run counts the duplication key"
 if [ "$CONFIG_EXIT" -eq 1 ]; then
-  pass "config baselines: a dupes key can fail the bare run"
+  pass "config baselines: a duplication key can fail the bare run"
 else
-  fail "config baselines: a dupes key can fail the bare run" "exit $CONFIG_EXIT"
+  fail "config baselines: a duplication key can fail the bare run" "exit $CONFIG_EXIT"
 fi
 
 rm -rf "$STALE_WORK"; mkdir -p "$STALE_WORK"
@@ -1869,14 +1870,14 @@ assert_contains "$(cat "$CI_TEMPLATE_YAML")" '.gate.new_count' \
 echo ""
 echo "=== Shared Summary scripts (from action/jq/) ==="
 
-echo "  summary-dupes.jq:"
-OUT=$(jq -r -f "$SHARED_JQ_DIR/summary-dupes.jq" "$FIXTURES/dupes.json" 2>&1)
+echo "  summary-duplication.jq:"
+OUT=$(jq -r -f "$SHARED_JQ_DIR/summary-duplication.jq" "$FIXTURES/duplication.json" 2>&1)
 assert_valid_markdown "$OUT" "produces output"
 assert_contains "$OUT" "clone groups" "mentions clone groups"
 assert_contains "$OUT" "Duplicated lines" "shows duplication stats"
 assert_contains "$OUT" "content-parser.ts:27-50" "shows clone instance line range"
 
-OUT_CLEAN=$(jq -r -f "$SHARED_JQ_DIR/summary-dupes.jq" "$FIXTURES/dupes-clean.json" 2>&1)
+OUT_CLEAN=$(jq -r -f "$SHARED_JQ_DIR/summary-duplication.jq" "$FIXTURES/duplication-clean.json" 2>&1)
 assert_contains "$OUT_CLEAN" "No code duplication" "clean: no duplication"
 
 echo "  summary-fix.jq:"
@@ -1909,7 +1910,7 @@ assert_contains "$(cat "$CI_YAML")" "FALLOW_COMMENT" "has FALLOW_COMMENT variabl
 assert_contains "$(cat "$CI_YAML")" "FALLOW_SUMMARY_SCOPE" "has FALLOW_SUMMARY_SCOPE variable"
 assert_contains "$(cat "$CI_YAML")" "FALLOW_CODEQUALITY" "has FALLOW_CODEQUALITY variable"
 assert_contains "$(cat "$CI_YAML")" "FALLOW_SECURITY_GATE" "has FALLOW_SECURITY_GATE variable"
-assert_contains "$(cat "$CI_YAML")" '((.dupes.clone_groups // []) | length)' "combined issues use actionable dupes groups"
+assert_contains "$(cat "$CI_YAML")" '((.duplication.clone_groups // []) | length)' "combined issues use actionable duplication groups"
 assert_contains "$(cat "$CI_YAML")" "project_fallow_spec" "reads package.json fallow pin"
 assert_contains "$(cat "$CI_YAML")" "is_safe_version_spec" "validates fallow install spec"
 assert_contains "$(cat "$CI_YAML")" "FALLOW_INSTALL_DRY_RUN" "supports install dry-run testing"
@@ -3271,7 +3272,6 @@ OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$ENVELOPE" \
   FALLOW_COMMAND= \
   FALLOW_FAIL_ON_ISSUES=false \
-  FALLOW_THRESHOLD=5 \
   FALLOW_ARGS=--fail-on-issues)
 GATE_STATUS=$?
 assert_contains "$OUT" "WARNING: Fallow duplication-threshold gate reports a failure: duplication 40% exceeds the 5% threshold. It does not fail this pipeline: FALLOW_FAIL_ON_ISSUES is off for the combined run" \
@@ -3288,7 +3288,6 @@ OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   MOCK_GATE_ENVELOPE="$ENVELOPE" \
   FALLOW_COMMAND= \
   FALLOW_FAIL_ON_ISSUES=true \
-  FALLOW_THRESHOLD=5 \
   FALLOW_ARGS=--fail-on-issues)
 GATE_STATUS=$?
 assert_contains "$OUT" "ERROR: Fallow duplication-threshold gate failed" \
@@ -3712,7 +3711,7 @@ if [ "$ARCH_STATUS" = "2" ]; then
 else
   fail "gitlab architecture: a misspelled command exits 2" "got $ARCH_STATUS"
 fi
-assert_contains "$OUT" "Must be dead-code, architecture, dupes, health, audit, security, fix, or empty (the combined run of dead-code, dupes and health)." \
+assert_contains "$OUT" "Must be dead-code, architecture, duplication, health, audit, security, fix, or empty (the combined run of dead-code, duplication and health)." \
   "gitlab architecture: the invalid-command error lists architecture"
 
 assert_contains "$(grep -E '^  FALLOW_COMMAND:' "$DIR/../gitlab-ci.yml")" "architecture" \

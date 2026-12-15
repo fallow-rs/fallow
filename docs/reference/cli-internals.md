@@ -10,7 +10,7 @@ inventory.
 - `crates/cli/src/lib.rs` owns the run entry point and the multicall surface.
 - `crates/cli/src/cli_args.rs` owns the Clap definitions.
 - `crates/cli/src/dispatch.rs` owns subcommand dispatch.
-- `crates/cli/src/check/`, `audit.rs`, `dupes.rs`, `health/`, `security.rs`,
+- `crates/cli/src/check/`, `audit.rs`, `duplication.rs`, `health/`, `security.rs`,
   and `coverage/` translate CLI options into engine or API calls.
 - `crates/cli/src/report/` owns terminal rendering and CLI format dispatch.
 - `crates/cli/src/fix/` owns fix previews, approvals, and verified file writes.
@@ -26,7 +26,7 @@ an exit code.
 
 A decision that more than one command or surface makes has one implementation.
 The scope filters are `fallow_engine::dead_code::apply_scope`,
-`fallow_engine::duplicates::apply_scope` and `fallow_engine::diff_scope`. The
+`fallow_engine::duplication::apply_scope` and `fallow_engine::diff_scope`. The
 three dead-code scope filters share one visitor, `retain_in_scope` in
 `crates/engine/src/result_scope.rs`, and each scope is a `ResultScope` type.
 The change scope of a run is `fallow_engine::change_scope::ChangeScope`. Every
@@ -52,7 +52,7 @@ which is what `fallow list --workspaces` prints. A symlinked workspace is
 mapped under its link path. The nearest workspace owns a file; unlisted
 workspaces and root files remain in full scope. Dependency-level findings
 retain their existing global behavior, while manifest-owned findings follow
-their owner path. The map scopes `check`, `dead-code`, `dupes`, and those
+their owner path. The map scopes `check`, `dead-code`, `duplication`, and those
 sections of a combined run. It does not scope `health` or `security`, alone or
 in a combined run. A `--diff-file` or `--workspace` scope applies on top of the
 map, so a finding must be in both.
@@ -78,7 +78,7 @@ the reason `unknown-workspace`, `git-failed`, `git-missing`, or
 
 The analyses of one run share one resolution: the CLI keeps it in
 `requests::package_baseline_cache`, and the programmatic API keeps it on the
-call context. `check`, the API runtimes, and `dupes` resolve the map right after
+call context. `check`, the API runtimes, and `duplication` resolve the map right after
 the session discovers the workspaces, before the analysis, so a map error fails
 fast. Git resolves each distinct ref once per run.
 
@@ -105,13 +105,13 @@ after the scope, so a baseline saved under the map is partial, records the
 `package-baselines` scope reason, and prints a warning that names
 `--no-package-baselines`. The file records the saving run's `scope_reasons`;
 a later run that lacks one of them prints a warning before the comparison,
-because it can report findings outside the saved scope as new. `dupes` compares its
+because it can report findings outside the saved scope as new. `duplication` compares its
 baseline with the report before the package map narrows it, so the baseline
 sees every clone group and no scope reason is recorded.
 
 For example, `.fallowrc.json` can contain
 `"workspaces": { "changedSince": { "packages/web": "main" } }`. JSON `check`,
-`dead-code`, `dupes`, and combined reports include optional
+`dead-code`, `duplication`, and combined reports include optional
 `package_baselines` provenance when the map applies; SARIF, CodeClimate,
 compact, Markdown, and badge output do not carry it. Each row has an exact
 project-relative `workspace_root` and its `reference`. The rows list the
@@ -147,7 +147,7 @@ load, and the error exits 2. An explicit file adds
 discovered file names the path itself.
 
 The bare run, `audit`, `decision-surface`, `dead-code`, `architecture`,
-`dupes`, `health`, `list`, `workspaces`, `fix`, `watch`, `viz`, `flags`,
+`duplication`, `health`, `list`, `workspaces`, `fix`, `watch`, `viz`, `flags`,
 `suppressions`, `trace`, `trace-error`, `security`, `inspect`, `coverage
 analyze`, the coverage uploads, `guard`, `rule-pack list` and `rule-pack test`,
 `baselines prune`, `plugin-check`, `mutation` and `similar-code` resolve one
@@ -169,7 +169,7 @@ run:
    config shape for telemetry, the cache notice candidate, the workspace
    discovery diagnostics and the security category warning. The notice counts
    the diagnostics of workspace discovery only, not the undeclared workspaces.
-   `dead-code`, `dupes` and `health` call it after their flag checks, so a flag
+   `dead-code`, `duplication` and `health` call it after their flag checks, so a flag
    usage error prints before the `loaded config` line. A config that fails
    validation and a failed workspace discovery also exit 2 there.
    `DispatchContext::resolve_run` does both steps at once for `audit`. The bare
@@ -178,7 +178,7 @@ run:
 4. The command reads its plan, its production modes, its cache directory and
    its coverage config from the run. Each analysis takes the resolved config of
    its production mode from the run through the `run` field of `CheckOptions`
-   and `DupesOptions`, and through the `*_in` variants of the health entry
+   and `DuplicationOptions`, and through the `*_in` variants of the health entry
    points. The dead-code session opens with `Runnable::open_session_adjusted`,
    so a command setting cannot change a decided field.
 5. `list`, `fix`, `viz`, `flags` and `suppressions` call
@@ -522,7 +522,7 @@ incomparable scopes. A valid empty diff passes.
     for one base key, the finding with the lower severity is inherited. The
     step does not compare the code.
   - Clone groups use the same content fingerprint and instance count as
-    `dupes`. Audit also records the sorted file paths so that it can match
+    `duplication`. Audit also records the sorted file paths so that it can match
     moves between changed files.
 - Audit unused code outside the changed files: under `--gate new-only`, the
   head and base dead-code passes keep every unused file and unused export.
@@ -784,7 +784,7 @@ incomparable scopes. A valid empty diff passes.
     with its text (issue #4670);
   - demoted: the key is new, and no instance holds an added line (#2164);
   - edited: each instance maps to a different instance of one base group,
-    and each instance grows by fewer lines than `duplicates.minLines` (its
+    and each instance grows by fewer lines than `duplication.minLines` (its
     head line count minus the line count of its mapped base span). The rule
     reads the line count only: a rewrite that keeps the size of every copy
     is an edit, also when it rewrites many lines with new identical text;
@@ -823,8 +823,8 @@ incomparable scopes. A valid empty diff passes.
   `off` removes the group from the verdict but keeps it in the report. With
   `overrides`, the rule resolves for each instance file and the most severe
   result applies. So an override cannot exempt a clone group that has a copy
-  outside the override. For generated code, use `duplicates.ignore` or
-  `ignorePatterns`. The `duplicates.threshold` gate stays independent: it
+  outside the override. For generated code, use `duplication.ignore` or
+  `ignorePatterns`. The `duplication.threshold` gate stays independent: it
   reads the same counted groups and also fails a run where the rule is
   `off`. The rule adds no suppression token; `code-duplication` suppresses a
   clone instance before attribution.
@@ -1076,9 +1076,9 @@ incomparable scopes. A valid empty diff passes.
 
    The three scoped duplication lenses use different rules:
    - `health --group-by` measures the lines of each group, as above.
-   - `dupes --group-by` assigns each clone group to the largest owner (the
+   - `duplication --group-by` assigns each clone group to the largest owner (the
      owner with the most instances), because it routes each finding to one
-     owner. See `report/dupes_grouping.rs`.
+     owner. See `report/duplication_grouping.rs`.
    - `health --workspace` keeps only the clone instances inside the
      workspace and drops a clone group with fewer than two instances there.
      It measures copy-paste inside the workspace, not copy-paste across the
@@ -1135,7 +1135,7 @@ one entry. The note (`ComplexityListing::not_listed_note`) then says "The
 baseline accepts 2. 1 is new.". It asks for a `--complexity` run only when a
 function is new. An envelope without the member keeps the earlier note: the
 count includes the functions that the baseline accepts. `dead-code` and
-`dupes` do not set the member.
+`duplication` do not set the member.
 
 ## Saved markdown render
 
@@ -1151,11 +1151,11 @@ of the live run in the same order:
   kind, sorted into the order of the analysis, and grouped again with the
   saved `grouped_by` mode. `cli_report::GROUPED_SAVED_KINDS` lists the grouped
   kinds with their flat kind and current schema version.
-- `dupes`: the duplication report. The live markdown of a grouped run is not
+- `duplication`: the duplication report. The live markdown of a grouped run is not
   grouped, so the saved render is not grouped.
 - `health`: the full `HealthReport`, then the `## Health by <mode>` section
   from the envelope, then the type-aware evidence.
-- the bare combined run: the `check`, `dupes` and `health` sections in that
+- the bare combined run: the `check`, `duplication` and `health` sections in that
   order.
 
 The full health report reads back because the health output types in
@@ -1375,7 +1375,7 @@ analysis:
 
 - `RunCommand::Combined`: no command key applies. The bare `fallow` run,
   `fallow_engine::programmatic::run_combined`, the health score and the editor use it.
-- `RunCommand::Audit`: the `audit.deadCode`, `audit.health` and `audit.dupes`
+- `RunCommand::Audit`: the `audit.deadCode`, `audit.health` and `audit.duplication`
   keys apply.
 - `Named`: the run names the analysis. The analysis runs.
 - `Default`: the run does not name the analysis. The config decides.
@@ -1418,9 +1418,9 @@ lists to `PlannedAnalysis` lists. The `Architecture` mapping is asymmetric:
 2. `Excluded` gives `Skipped(SkipReason::NotRequested)`.
 3. For `Default` with `RunCommand::Audit`, the `audit` key decides first.
    `false` gives `Skipped(SkipReason::Config(key))`. `true` gives `Run`, also
-   when `duplicates.enabled` is `false`.
-4. For the duplication analysis, `duplicates.enabled: false` gives
-   `Skipped(SkipReason::Config(ConfigKey::DuplicatesEnabled))`.
+   when `duplication.enabled` is `false`.
+4. For the duplication analysis, `duplication.enabled: false` gives
+   `Skipped(SkipReason::Config(ConfigKey::DuplicationEnabled))`.
 5. Otherwise the analysis runs.
 
 `RunRequest::reads_config` tells whether the plan depends on the config. The
@@ -1428,37 +1428,37 @@ bare run (`load_run_plan` in `crates/cli/src/cli_production.rs`) and the API
 runtime load the config only when it does.
 
 `AnalysisSelection::off_by` tells which key turned an analysis off. The
-`--dupes-baseline` flag uses it:
+`--duplication-baseline` flag uses it:
 
-- When `duplicates.enabled` alone turned duplication off, the flag gives a
+- When `duplication.enabled` alone turned duplication off, the flag gives a
   note and the exit code does not change.
-- When `audit.dupes: false` turned duplication off, the flag is an error with
+- When `audit.duplication: false` turned duplication off, the flag is an error with
   exit code 2.
 
 The health score and the editor analysis call
-`DuplicatesConfig::runs_by_default`, which is the plan of a `Combined` request
+`DuplicationConfig::runs_by_default`, which is the plan of a `Combined` request
 with every analysis `Default`. The flags of a run do not change that answer:
-`--only-analyses dupes,health` prints the clone groups and keeps the score without a
+`--only-analyses duplication,health` prints the clone groups and keeps the score without a
 duplication penalty.
 
 An audit and a bare `fallow` run write an Impact record only for a full
 selection. Both commands use one rule, `AuditAnalysisSelection::records_impact`:
 
-- `is_full_without_dupes` must be true: the dead-code and health analyses run,
+- `is_full_without_duplication` must be true: the dead-code and health analyses run,
   with every dead-code finding.
-- The duplication analysis must also run, or `duplicates_off_in_config` must
-  be true. That field holds `!DuplicatesConfig::runs_by_default()`, so it does
+- The duplication analysis must also run, or `duplication_off_in_config` must
+  be true. That field holds `!DuplicationConfig::runs_by_default()`, so it does
   not depend on the flags.
 
-With `duplicates.enabled: false`, `--skip-analyses dupes` and `--only-analyses dead-code,health`
+With `duplication.enabled: false`, `--skip-analyses duplication` and `--only-analyses dead-code,health`
 narrow nothing, so both commands write a record. When `--only-analyses` and `--skip-analyses`
 leave out duplication, the project has duplication on, and Impact writes no
-record in either command. `audit.dupes: false` writes no audit record, because
+record in either command. `audit.duplication: false` writes no audit record, because
 the bare run ignores that key and runs duplication.
 
 A record fills the stored clone frontier only when its run executed the
 duplication analysis. With duplication off, a run with
-`--only-analyses dead-code,dupes,health` executes it, and so does a run before the
+`--only-analyses dead-code,duplication,health` executes it, and so does a run before the
 config change. `AttributionInput::clones` is `None` when the run did not
 execute duplication. Impact then credits no clone group as resolved and keeps
 the clone frontier. A later run with duplication compares with that frontier:
@@ -1468,12 +1468,12 @@ list, so it credits each stored clone group that touches the changed files.
 
 Do not read a selection key outside the config crate. The tests in
 `crates/cli/src/selection_key_guard_tests.rs` fail when a production file
-reads `duplicates.enabled`, `audit.deadCode`, `audit.health` or `audit.dupes`:
+reads `duplication.enabled`, `audit.deadCode`, `audit.health` or `audit.duplication`:
 
-- A text needle finds `.duplicates.enabled` in every Rust file under `crates/`.
+- A text needle finds `.duplication.enabled` in every Rust file under `crates/`.
 - A `syn` visitor finds each read of a selection key outside test code: a
-  field read on a `duplicates` or `audit` field access, on a binding of a
-  `DuplicatesConfig` or `AuditConfig` type, or on an untyped `let` of such a
+  field read on a `duplication` or `audit` field access, on a binding of a
+  `DuplicationConfig` or `AuditConfig` type, or on an untyped `let` of such a
   field access. It also finds a destructure that binds a key, and the same
   token sequence inside a macro body.
 - `SELECTION_KEY_OWNERS` names each file that may read a key, with the fact it
@@ -1743,7 +1743,7 @@ clap propagates each global option (`global = true`) to every subcommand, so
 `fallow init --save-baseline x` parses. `GLOBAL_OPTION_SUPPORT` in
 `crates/cli/src/global_option_support.rs` has one row per global option. A
 row states for each command whether the command uses the option, ignores
-it, or rejects it. A row names a command by its path, such as `dupes` or
+it, or rejects it. A row names a command by its path, such as `duplication` or
 `impact statusline`. A subcommand without an entry of its own has the support
 of its parent command. The command line of a rejected pair exits with code 2
 before a command runs, and the run records a `Validation` failure in the
@@ -1784,12 +1784,12 @@ command and the option. Examples: `similar-code` checks the options of each
 subcommand, `architecture --shared-state` rejects `--sarif-file`, and a bare
 run without the dead-code analysis rejects `--sarif-file` and the regression
 options. With `--only-analyses` or `--skip-analyses`, a bare run without the duplication analysis
-rejects the global `--dupes-*` options, a bare run without the health
+rejects the global `--duplication-*` options, a bare run without the health
 analysis rejects `--churn-file`, and a bare run without the dead-code and the
-health analysis rejects `--type-aware-project`. With `duplicates.enabled:
-false` in the config, a global `--dupes-*` option gives an inert-flag notice
-and keeps the exit code, as `--dupes-baseline` does. The options of the
-bare run that are not global (`--only-analyses`, `--score`, `--dupes-baseline` and the
+health analysis rejects `--type-aware-project`. With `duplication.enabled:
+false` in the config, a global `--duplication-*` option gives an inert-flag notice
+and keeps the exit code, as `--duplication-baseline` does. The options of the
+bare run that are not global (`--only-analyses`, `--score`, `--duplication-baseline` and the
 others) are not in the table. `doctor` and `similar-code` reject them through
 `first_bare_run_option`.
 

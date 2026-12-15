@@ -1498,13 +1498,13 @@ jobs:
       - name: Health dogfood VS Code extension
         run: ./target/debug/fallow health --root editors/vscode --format json --quiet --score --targets --top 10 --report-only
       - name: Duplication dogfood VS Code extension
-        run: ./target/debug/fallow dupes --root editors/vscode --format json --quiet --top 10
+        run: ./target/debug/fallow duplication --root editors/vscode --format json --quiet --top 10
       - name: Dead-code dogfood npm wrapper package
         run: ./target/debug/fallow dead-code --root npm/fallow --format json --quiet
       - name: Health dogfood npm wrapper package
         run: ./target/debug/fallow health --root npm/fallow --format json --quiet --score --targets --top 10 --report-only
       - name: Duplication dogfood npm wrapper package
-        run: ./target/debug/fallow dupes --root npm/fallow --format json --quiet --top 10
+        run: ./target/debug/fallow duplication --root npm/fallow --format json --quiet --top 10
       - name: Audit dogfood smoke
         run: |
           base=HEAD
@@ -1851,7 +1851,7 @@ jobs:
           A warm run of the head binary on the caches of the merge base differs from a run without a cache.
           When the change alters cached facts, set the cache version above the value on the base branch:
 
-          - `CACHE_VERSION` or `DUPES_CACHE_VERSION` in `crates/extract/src/cache/types.rs`
+          - `CACHE_VERSION` or `DUPLICATION_CACHE_VERSION` in `crates/extract/src/cache/types.rs`
           - `GRAPH_CACHE_VERSION` in `crates/graph/src/cache/mod.rs`
 
           The artifact `cache-replay` holds the diffs and the build logs.

@@ -203,7 +203,7 @@ gets the skill of the same version as the tools, with no separate install.
       (excalidraw and cal.com). These tools passed 50,000 characters:
       `analyze`, `audit`, `check_architecture`, `check_changed`,
       `check_health`, `check_runtime_coverage`, `code_execute`,
-      `find_dupes`, `fix_preview`, `get_blast_radius`,
+      `find_duplication`, `fix_preview`, `get_blast_radius`,
       `get_cleanup_candidates`, `get_hot_paths`, `get_importance`,
       `get_token_blast_radius`, `impact_all`, `project_info`,
       `security_candidates` and `trace_file`.
@@ -259,7 +259,7 @@ gets the skill of the same version as the tools, with no separate install.
   to read. A tool whose gate the programmatic route cannot evaluate takes the
   CLI instead: `min_score` in the `health.rs` `requires_cli_fallback`, and
   `threshold` in `fallback_policy::duplication_needs_cli`. Without the
-  `threshold` check, `find_dupes` with a failing `threshold` returned a
+  `threshold` check, `find_duplication` with a failing `threshold` returned a
   clean-looking result, while the same call with a `group_by` beside it
   reported the gate. Audit's verdict is not routed that
   way, because every audit computes one and forcing the CLI would retire the
@@ -351,7 +351,7 @@ gets the skill of the same version as the tools, with no separate install.
   guide, and `crates/mcp/src/server/tests/resources.rs` checks both sides.
 - A tool that can write a file declares `read_only_hint = false`. `fix_apply`
   changes source and declares `destructive_hint = true`. `analyze`,
-  `check_changed`, `find_dupes` and `check_health` write only a baseline,
+  `check_changed`, `find_duplication` and `check_health` write only a baseline,
   regression baseline or snapshot file when the caller asks. They declare
   `destructive_hint = false` explicitly, because MCP defaults `destructiveHint`
   to true when `readOnlyHint` is false. They declare no idempotent hint,
@@ -404,7 +404,7 @@ gets the skill of the same version as the tools, with no separate install.
   the per-file parse loop, which is the one place work stops per item. That has
   no upper bound, because duplication detection and the dead-code detectors
   hold no check once entered and are each seconds of work on a large
-  repository. So the whole-project analyses (`analyze`, `find_dupes`,
+  repository. So the whole-project analyses (`analyze`, `find_duplication`,
   `check_health`, `audit`) still take the killable subprocess even though a
   typed route exists for them: killing the child is the only stop `timeout_ms`
   can promise. `check_health` also builds its own session below the API
@@ -523,7 +523,7 @@ gets the skill of the same version as the tools, with no separate install.
   from there, so the shared-session paths of combined and audit apply them
   too. A key that names a missing file fails with
   `FALLOW_CONFIG_BASELINE_MISSING`. The `no_baseline` parameter of `analyze`,
-  `check_health`, `find_dupes`, `check_architecture`, `audit`,
+  `check_health`, `find_duplication`, `check_architecture`, `audit`,
   `check_changed` and the code-mode `combined` call sets
   `AnalysisOptions::no_baseline` on the typed route and passes
   `--no-baseline` on the CLI route. The
@@ -648,8 +648,8 @@ and no `package.json` takes it. Without `root`, the server folder decides.
   key that it does not map (`FALLOW_RUST_UNSUPPORTED_PARAMS`). `null` and
   `false` count as not set. A new parameter is so rejected until someone maps
   it.
-- `analyze` runs `check --only deps --only visibility`. `find_dupes`,
-  `check_health` and `check_architecture` run `dupes`, `complexity` and
+- `analyze` runs `check --only deps --only visibility`. `find_duplication`,
+  `check_health` and `check_architecture` run `duplication`, `complexity` and
   `boundaries`.
 - `mutation_plan` runs `mutants --list`, and `mutation_inspect` runs
   `mutants --inspect <id> --no-build`. Without `paths` or `changed_since`, the

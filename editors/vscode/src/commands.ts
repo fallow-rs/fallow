@@ -92,7 +92,7 @@ import type {
   FallowAnalysisScope,
   FallowCheckResult,
   FallowCombinedResult,
-  FallowDupesResult,
+  FallowDuplicationResult,
   FallowInspectResult,
   FallowFixResult,
   FixAction,
@@ -734,7 +734,7 @@ export const runAnalysis = async (
   options: RunAnalysisOptions = {},
 ): Promise<{
   check: FallowCheckResult | null;
-  dupes: FallowDupesResult | null;
+  duplication: FallowDuplicationResult | null;
   scope: FallowAnalysisScope | null;
 }> => {
   const root = getWorkspaceRoot();
@@ -742,11 +742,11 @@ export const runAnalysis = async (
     if (options.silent !== true) {
       void vscode.window.showWarningMessage("Fallow: no workspace folder open.");
     }
-    return { check: null, dupes: null, scope: null };
+    return { check: null, duplication: null, scope: null };
   }
 
   let check: FallowCheckResult | null = null;
-  let dupes: FallowDupesResult | null = null;
+  let duplication: FallowDuplicationResult | null = null;
   let scope: FallowAnalysisScope | null = null;
   let backoffKey: string | null = null;
   const backoff = options.backoff ?? analysisBackoff;
@@ -774,16 +774,16 @@ export const runAnalysis = async (
       workspace: resolveActiveWorkspaceScope(context),
       configPath: getResolvedConfigPath(),
       allowRemoteExtends: getAllowRemoteExtends(),
-      dupesMode: getDuplicationModeOverride(),
-      dupesNear: getDuplicationNearOverride(),
-      dupesThreshold: getDuplicationThresholdOverride(),
-      dupesMinTokens: getDuplicationMinTokensOverride(),
-      dupesMinLines: getDuplicationMinLinesOverride(),
+      duplicationMode: getDuplicationModeOverride(),
+      duplicationNear: getDuplicationNearOverride(),
+      duplicationThreshold: getDuplicationThresholdOverride(),
+      duplicationMinTokens: getDuplicationMinTokensOverride(),
+      duplicationMinLines: getDuplicationMinLinesOverride(),
       minOccurrences: getDuplicationMinOccurrencesOverride(),
-      dupesSkipLocal: getDuplicationSkipLocalOverride(),
-      dupesCrossLanguage: getDuplicationCrossLanguageOverride(),
-      dupesIgnoreImports: getDuplicationIgnoreImportsOverride(),
-      dupesIgnoreSymlinks: getDuplicationIgnoreSymlinksOverride(),
+      duplicationSkipLocal: getDuplicationSkipLocalOverride(),
+      duplicationCrossLanguage: getDuplicationCrossLanguageOverride(),
+      duplicationIgnoreImports: getDuplicationIgnoreImportsOverride(),
+      duplicationIgnoreSymlinks: getDuplicationIgnoreSymlinksOverride(),
       typeAware: getTypeAwareSettings(),
       cliVersion,
     });
@@ -799,7 +799,7 @@ export const runAnalysis = async (
     noteSkippedCapabilities(skipped, cliBinary, outputChannel);
     if (needsDuplicationConfig) {
       showBinarySkewToastOnce(
-        "Fallow v4 uses the duplicates section of your project config for combined analysis. Move your duplication settings there to apply them in the sidebar.",
+        "Fallow v4 uses the duplication section of your project config for combined analysis. Move your duplication settings there to apply them in the sidebar.",
       );
     }
 
@@ -810,15 +810,15 @@ export const runAnalysis = async (
     if (output.trim().length === 0) {
       // execFallow already rejects on non-zero exit codes (other than 0/1);
       // an empty stdout on a successful exit means there was nothing to
-      // report. Leave check/dupes null and return without raising.
+      // report. Leave check/duplication null and return without raising.
       backoff.recordSuccess(backoffKey);
-      return { check, dupes, scope };
+      return { check, duplication, scope };
     }
 
     const result = parseReport(output) as FallowCombinedResult;
     noteTypeAwareDegradation(typeAwareDegradationWarnings(result), outputChannel);
     check = result.check ? filterCheckResult(result.check) : null;
-    dupes = result.dupes ?? null;
+    duplication = result.duplication ?? null;
     scope = {
       request_outcomes: result.request_outcomes,
       package_baselines: result.package_baselines,
@@ -851,7 +851,7 @@ export const runAnalysis = async (
     throw err;
   }
 
-  return { check, dupes, scope };
+  return { check, duplication, scope };
 };
 
 /**
@@ -1398,7 +1398,7 @@ export const securityInputKey = (context: vscode.ExtensionContext): string =>
  * Run `fallow security --format json` and parse its `SecurityOutput` envelope.
  * This is a SEPARATE, independent process from the combined sidebar analysis
  * (security findings are `#[serde(skip)]` on `AnalysisResults` and never appear
- * under bare `fallow`), so the dead-code / duplicates sidebar latency path is
+ * under bare `fallow`), so the dead-code / duplication sidebar latency path is
  * untouched (#902).
  *
  * Findings are UNVERIFIED candidates, not confirmed vulnerabilities; the caller

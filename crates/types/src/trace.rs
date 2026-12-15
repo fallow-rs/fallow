@@ -6,7 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Serialize;
 
 use crate::cache_rejection::CacheRejection;
-use crate::duplicates::{CloneInstance, RefactoringSuggestion};
+use crate::duplication::{CloneInstance, RefactoringSuggestion};
 use crate::semantic::SemanticNamespace;
 use crate::serde_path;
 use crate::trace_chain::StarExportAmbiguity;

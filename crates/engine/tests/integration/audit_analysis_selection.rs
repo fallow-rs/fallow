@@ -1,5 +1,5 @@
 //! `fallow_engine::programmatic::run_audit` skips a domain when `audit.deadCode`,
-//! `audit.health` or `audit.dupes` is false, or when the matching
+//! `audit.health` or `audit.duplication` is false, or when the matching
 //! `AuditOptions` field is `Some(false)`, the same as `fallow audit --skip`
 //! (#3381). The option wins over the config.
 
@@ -126,7 +126,7 @@ fn health_and_duplication_follow_the_config_and_the_options() {
         assert_eq!(report["summary"]["complexity_findings"], 0, "{report:#}");
     };
 
-    let config = repository(r#"{"health": false, "dupes": false}"#);
+    let config = repository(r#"{"health": false, "duplication": false}"#);
     assert_health_and_duplication_skipped(&audit(&config.path().join("project"), None));
 
     let options = repository("{}");
@@ -148,10 +148,10 @@ fn health_and_duplication_follow_the_config_and_the_options() {
 }
 
 #[test]
-fn duplicates_enabled_false_is_the_default_of_the_duplication_domain() {
+fn duplication_enabled_false_is_the_default_of_the_duplication_domain() {
     // `repository` puts its argument after `"audit": `, so each text closes
-    // that section and adds the `duplicates` section.
-    let off = repository(r#"{}, "duplicates": {"enabled": false}"#);
+    // that section and adds the `duplication` section.
+    let off = repository(r#"{}, "duplication": {"enabled": false}"#);
     let skipped = audit(&off.path().join("project"), None);
     assert!(skipped.get("duplication").is_none(), "{skipped:#}");
     assert_eq!(
@@ -168,16 +168,16 @@ fn duplicates_enabled_false_is_the_default_of_the_duplication_domain() {
     );
     assert!(from_option.get("duplication").is_some(), "{from_option:#}");
 
-    let config = repository(r#"{"dupes": true}, "duplicates": {"enabled": false}"#);
+    let config = repository(r#"{"duplication": true}, "duplication": {"enabled": false}"#);
     let from_config = audit(&config.path().join("project"), None);
     assert!(from_config.get("duplication").is_some(), "{from_config:#}");
 }
 
-/// `audit.deadCode: false` and `duplicates.enabled: false` each skip their
+/// `audit.deadCode: false` and `duplication.enabled: false` each skip their
 /// own domain in one run.
 #[test]
-fn audit_dead_code_false_and_duplicates_enabled_false_skip_together() {
-    let dir = repository(r#"{"deadCode": false}, "duplicates": {"enabled": false}"#);
+fn audit_dead_code_false_and_duplication_enabled_false_skip_together() {
+    let dir = repository(r#"{"deadCode": false}, "duplication": {"enabled": false}"#);
     let report = audit(&dir.path().join("project"), None);
 
     assert_skipped(&report);
@@ -187,7 +187,7 @@ fn audit_dead_code_false_and_duplicates_enabled_false_skip_together() {
 
 #[test]
 fn a_selection_without_any_domain_is_an_error() {
-    let dir = repository(r#"{"deadCode": false, "health": false, "dupes": false}"#);
+    let dir = repository(r#"{"deadCode": false, "health": false, "duplication": false}"#);
     let root = dir.path().join("project");
     let options = AuditOptions {
         analysis: AnalysisOptions {
@@ -285,10 +285,10 @@ fn empty_diff_omits_all_analysis_sections_and_keeps_skip_flags() {
     let by_config = [
         ("dead_code_skipped", r#"{"deadCode": false}"#),
         ("complexity_skipped", r#"{"health": false}"#),
-        ("duplication_skipped", r#"{"dupes": false}"#),
+        ("duplication_skipped", r#"{"duplication": false}"#),
         (
             "duplication_skipped",
-            r#"{}, "duplicates": {"enabled": false}"#,
+            r#"{}, "duplication": {"enabled": false}"#,
         ),
     ];
     for (flag, audit) in by_config {

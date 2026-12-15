@@ -312,13 +312,13 @@ Focused integration checks:
   start it with `process.execPath` and check that its work began.
   A guard that never matches makes the script exit with 0 and do nothing, and
   only a start test finds this.
-- `npm run check:dupes-accuracy` for duplication changes: it re-runs the
+- `npm run check:duplication-accuracy` for duplication changes: it re-runs the
   hand-written corpus in `tests/benchmark-corpus/` and exits non-zero below the
   committed floor in `results/accuracy-baseline.json`. Runs in `verify:full`.
   The floor is a regression tripwire, not a published accuracy claim.
 - `npm run check:self-analysis` for detection changes: it runs the `--root`
   dogfood steps of the CI `Fallow Self Analysis` job (`dead-code`, `health`
-  and `dupes` on `editors/vscode` and `npm/fallow`) with `cargo run`. It reads
+  and `duplication` on `editors/vscode` and `npm/fallow`) with `cargo run`. It reads
   the steps from `.github/workflows/ci.yml`, so it runs the same commands as
   CI. A change that reports more findings fails this job and no other gate.
   Needs the `editors/vscode` install. Runs in `verify:full`.
@@ -446,7 +446,7 @@ removed site asks for a smaller count.
   outside `[dev-dependencies]`. A release build then has no session
   constructor that takes a config without a run.
 - `runs_by_default_owner_tests.rs`: each production call of
-  `DuplicatesConfig::runs_by_default` outside `fallow-config`. The plan of the
+  `DuplicationConfig::runs_by_default` outside `fallow-config`. The plan of the
   run decides the duplication analysis; the health score is the one owner.
 - `selection_key_guard_tests.rs`: each read of a selection key outside
   `fallow-config`.
@@ -957,9 +957,9 @@ to get them. In a worktree, the script uses the fixtures of the main checkout.
 
 The command set must cover every analysis that reads the changed facts. Bare
 `fallow` does not run opt-in analyses such as `security`. The default set is
-bare `fallow`, `security`, `health` and `dupes`. When a change touches facts
+bare `fallow`, `security`, `health` and `duplication`. When a change touches facts
 that other commands read, add each command with `--command`, for example
-`--command flags` or `--command "dupes --mode semantic"`.
+`--command flags` or `--command "duplication --mode semantic"`.
 
 `--base-ref <ref>` and `--head-ref <ref>` replace `--base` and `--head`. The
 script builds a debug binary of each ref in a temporary worktree. Without
@@ -1006,7 +1006,7 @@ Each pair gives one line:
 
 The script exits 1 on `STALE`, `ERROR` or an exit-code mismatch between the
 replay and the reference. The default command set is bare `fallow`,
-`security` and `health`. The mode refuses the `dupes` command, because the
+`security` and `health`. The mode refuses the `duplication` command, because the
 probe reads the parse cache counts only. Bare `fallow` runs duplication too.
 For the same reason, the mode shows a stale graph cache or duplication token
 cache only through a `STALE` difference, not through the reuse counts.

@@ -426,15 +426,15 @@ pub(super) fn baselines_config_project(baselines: &str) -> tempfile::TempDir {
         serde_json::json!({"version": 4, "dead_code": dead}).to_string(),
     )
     .expect("write dead-code baseline");
-    let settings = fallow_engine::baseline::BaselineSettings::dupes(
-        &fallow_config::DuplicatesConfig::default(),
+    let settings = fallow_engine::baseline::BaselineSettings::duplication(
+        &fallow_config::DuplicationConfig::default(),
         false,
     );
-    let dupes = serde_json::json!({
+    let duplication = serde_json::json!({
         "version": 4,
-        "dupes": {"settings": settings, "normalized_clone_fingerprints": []}
+        "duplication": {"settings": settings, "normalized_clone_fingerprints": []}
     });
-    std::fs::write(project.path().join("x.json"), dupes.to_string())
+    std::fs::write(project.path().join("x.json"), duplication.to_string())
         .expect("write duplication baseline");
     project
 }
@@ -499,7 +499,7 @@ mod tests {
     fn typed_refusal_names_the_parameters_that_narrow_the_tool() {
         let value = serde_json::json!({ "clone_groups": ["x".repeat(64)] });
 
-        let result = json_success_with_limit("find_dupes", &value, 32);
+        let result = json_success_with_limit("find_duplication", &value, 32);
 
         let body: serde_json::Value =
             serde_json::from_str(result_text(&result)).expect("over-limit body is JSON");
@@ -525,7 +525,7 @@ mod tests {
     fn typed_result_within_the_cap_is_returned_unchanged() {
         let value = serde_json::json!({ "ok": true });
 
-        let result = json_success_with_limit("find_dupes", &value, 1024);
+        let result = json_success_with_limit("find_duplication", &value, 1024);
 
         assert_eq!(result.is_error, Some(false));
         assert_eq!(result_text(&result), value.to_string());

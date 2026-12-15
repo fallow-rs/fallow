@@ -5,7 +5,7 @@ use std::path::Path;
 use fallow_types::trace::PeerClosureSeeds;
 use rustc_hash::FxHashSet;
 
-use crate::duplicates::DuplicationReport;
+use crate::duplication::DuplicationReport;
 use crate::module_graph::RetainedModuleGraph;
 
 #[path = "trace_export_reason.rs"]

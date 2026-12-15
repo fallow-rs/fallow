@@ -50,7 +50,7 @@ pub fn advisory_line(envelope: &Value) -> Option<String> {
 /// render byte-identically to the direct `--format` run, which is a contract
 /// with its own parity suite, so the live and saved paths cannot each format
 /// the advisory their own way. The root site is unlabelled, which is where
-/// `dead-code` and `dupes` publish and how `health`'s `summary` site is also
+/// `dead-code` and `duplication` publish and how `health`'s `summary` site is also
 /// reported, so a single-baseline command renders one unqualified sentence.
 pub fn advisory_line_for_staleness(
     staleness: Option<&fallow_output::BaselineStaleness>,

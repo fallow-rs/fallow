@@ -34,7 +34,7 @@ use fallow_engine::programmatic::{
 };
 use fallow_engine::{
     dead_code::DeadCodeAnalysisArtifacts,
-    duplicates::{CloneFingerprintSet, DuplicationReport},
+    duplication::{CloneFingerprintSet, DuplicationReport},
     module_graph::impact_closure_for_changed_paths,
     session::AnalysisSession,
 };
@@ -232,11 +232,11 @@ fn create_trace_clone_project() -> TraceCloneInput {
 
     let session = AnalysisSession::load(&root, None).expect("trace clone session loads");
     let trace_root = session.root().to_path_buf();
-    let mut config = session.config().duplicates.clone();
+    let mut config = session.config().duplication.clone();
     config.min_tokens = 35;
     config.min_lines = 5;
     config.min_occurrences = TRACE_CLONE_FILE_COUNT;
-    let report = session.find_duplicates_with_defaults(&config, None).report;
+    let report = session.find_duplication_with_defaults(&config, None).report;
     let group = report
         .clone_groups
         .iter()
@@ -1302,7 +1302,7 @@ fn stable_editor_workspace_repeated_session_analysis(c: &mut Criterion) {
                 |input| {
                     input
                         .session
-                        .analyze_project_with(&input.session.config().duplicates, true)
+                        .analyze_project_with(&input.session.config().duplication, true)
                 },
                 BatchSize::LargeInput,
             );

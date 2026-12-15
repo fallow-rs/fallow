@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use fallow_config::{DuplicatesConfig, TypeAwareRequire};
+use fallow_config::{DuplicationConfig, TypeAwareRequire};
 use fallow_engine::programmatic::TypeAwareOptions;
 use fallow_engine::programmatic::run::{CommandKind, EnvSnapshot, SelectionInput, Surface};
 use fallow_lsp::editor::EditorAnalysisSession;
@@ -132,7 +132,7 @@ fn changed_files_scope_after_type_aware_pass_keeps_real_finding() {
         .expect("resolve the run");
     let session = EditorAnalysisSession::open(&run).expect("open the editor session");
     let mut output = session
-        .analyze_project_with_changed_files(&DuplicatesConfig::default(), false, Some(&changed))
+        .analyze_project_with_changed_files(&DuplicationConfig::default(), false, Some(&changed))
         .expect("analyze project");
     let mut semantic = TypeAwareSession::new(&root).expect("start type-aware session");
     session

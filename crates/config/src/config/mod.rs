@@ -5,7 +5,7 @@ mod baselines_config;
 mod boundaries;
 mod config_regex;
 mod dependency_ignore;
-mod duplicates_config;
+mod duplication_config;
 mod entry_effect;
 mod entry_span;
 mod finding_ignore;
@@ -60,8 +60,8 @@ pub use boundaries::{
 pub(crate) use boundaries::{expand_boundary_preset, wildcard_placement_error};
 pub use config_regex::{compile_config_regex, config_regex_error_reason};
 pub use dependency_ignore::{IgnoreDependencyMatcher, is_dependency_glob};
-pub use duplicates_config::{
-    DetectionMode, DuplicatesConfig, DuplicatesTestsConfig, NormalizationConfig,
+pub use duplication_config::{
+    DetectionMode, DuplicationConfig, DuplicationTestsConfig, NormalizationConfig,
     ResolvedNormalization, is_valid_ignored_clone_key, reject_legacy_clone_handle,
 };
 pub use entry_effect::EntryEffectRecord;
@@ -656,22 +656,22 @@ pub struct FallowConfig {
     #[serde(default)]
     pub used_class_members: Vec<UsedClassMemberRule>,
 
-    /// Configuration for code duplication detection (`fallow dupes`, bare `fallow`, `fallow audit`, and the health score).
+    /// Configuration for code duplication detection (`fallow duplication`, bare `fallow`, `fallow audit`, and the health score).
     ///
     /// The default mode matches exact AST tokens. Structural mode permits local
     /// renames. Loose mode also normalizes API names and literals. The minimum
     /// is 50 tokens, 5 lines and 2 instances. Near matches are opt-in and do
     /// not count toward the optional percentage threshold.
     /// Generated output, symlinked paths and imports are excluded by default.
-    /// Use duplicates.tests.ignore to exclude test files.
+    /// Use duplication.tests.ignore to exclude test files.
     #[serde(default)]
-    pub duplicates: DuplicatesConfig,
+    pub duplication: DuplicationConfig,
 
     /// Configuration for the opt-in local `similar-code` workflow: `threshold` (default `0.80`, model-specific cosine similarity floor), `minLines` (default `3`), and extra `ignore` globs. Provider identity, setup, executables, endpoints, credentials, and consent cannot be configured in a project config file.
     #[serde(default)]
     pub similar_code: SimilarCodeConfig,
 
-    /// Configuration for the opt-in `fallow mutation` workflow: `runner` (`auto`, `vitest`, `node-test`, or `bun-test`), `include` and `ignore` (project-root-relative globs scoping mutation runs without affecting `check`, `health`, or `dupes`), `operators` (kebab-case operator names, defaulting to the standard set), `minScore` (`0` to `100`; a lower score exits with code 1), `minCoverage` (`0` to `100`; lower mutant coverage exits with code 1), `ignoreStatic` (default `false`; skip covered module-load mutants without running tests), and `concurrency` (one worker per usable core up to 4, then half of remaining cores). Setting keys here never starts a mutation run, and the side-effect override is available only as a CLI flag.
+    /// Configuration for the opt-in `fallow mutation` workflow: `runner` (`auto`, `vitest`, `node-test`, or `bun-test`), `include` and `ignore` (project-root-relative globs scoping mutation runs without affecting `check`, `health`, or `duplication`), `operators` (kebab-case operator names, defaulting to the standard set), `minScore` (`0` to `100`; a lower score exits with code 1), `minCoverage` (`0` to `100`; lower mutant coverage exits with code 1), `ignoreStatic` (default `false`; skip covered module-load mutants without running tests), and `concurrency` (one worker per usable core up to 4, then half of remaining cores). Setting keys here never starts a mutation run, and the side-effect override is available only as a CLI flag.
     #[serde(default, skip_serializing_if = "MutationConfig::is_default")]
     pub mutation: MutationConfig,
 
@@ -762,9 +762,9 @@ pub struct FallowConfig {
 
     /// Enable production mode, which excludes test, spec, story, and dev files from discovery and sets `unused-dev-dependencies` and `unused-optional-dependencies` to `off`.
     ///
-    /// Accepts a boolean (`false` by default) applied to all analyses, or a per-analysis object `{ deadCode?, health?, dupes?, ignore? }`. Each analysis flag (boolean, default `false`) scopes production mode to its standalone command (`fallow dead-code`, `fallow health`, `fallow dupes`) and its pass in bare `fallow` and `fallow audit`. `ignore` adds extra globs excluded only in production mode.
+    /// Accepts a boolean (`false` by default) applied to all analyses, or a per-analysis object `{ deadCode?, health?, duplication?, ignore? }`. Each analysis flag (boolean, default `false`) scopes production mode to its standalone command (`fallow dead-code`, `fallow health`, `fallow duplication`) and its pass in bare `fallow` and `fallow audit`. `ignore` adds extra globs excluded only in production mode.
     ///
-    /// Precedence from highest to lowest: CLI flags (`--production`, `--no-production`, `--production-dead-code`, `--production-health`, `--production-dupes`), per-analysis `FALLOW_PRODUCTION_*` env vars, `FALLOW_PRODUCTION`, and this config value.
+    /// Precedence from highest to lowest: CLI flags (`--production`, `--no-production`, `--production-dead-code`, `--production-health`, `--production-duplication`), per-analysis `FALLOW_PRODUCTION_*` env vars, `FALLOW_PRODUCTION`, and this config value.
     #[serde(default)]
     pub production: ProductionConfig,
 
@@ -814,11 +814,11 @@ pub struct FallowConfig {
     #[serde(default)]
     pub public_packages: Vec<String>,
 
-    /// In-repo defaults for `fallow audit` (the changed-code check), so CLI flags do not need to be repeated on every run. Supports `gate` (`new-only` or `all`), `worsened` (`warn`, `error`, or `off`), `failOnWarnings` (fail the verdict on a counted `warn` finding), sub-analysis toggles (`deadCode`, `health`, `dupes`, `css`, `cssDeep`), `typeAware`, `cacheMaxAgeDays` (retention window in days for reusable base-snapshot worktree caches). The matching CLI flag overrides each field.
+    /// In-repo defaults for `fallow audit` (the changed-code check), so CLI flags do not need to be repeated on every run. Supports `gate` (`new-only` or `all`), `worsened` (`warn`, `error`, or `off`), `failOnWarnings` (fail the verdict on a counted `warn` finding), sub-analysis toggles (`deadCode`, `health`, `duplication`, `css`, `cssDeep`), `typeAware`, `cacheMaxAgeDays` (retention window in days for reusable base-snapshot worktree caches). The matching CLI flag overrides each field.
     #[serde(default, skip_serializing_if = "AuditConfig::is_empty")]
     pub audit: AuditConfig,
 
-    /// Shared baseline file paths (`dead_code`, `health`, and `dupes`), resolved relative to the project root and read by every command that accepts that baseline without a CLI flag. A baseline flag overrides the matching key for that run, and `--no-baseline` disables all baselines for that run. Use one file for all analyses or a different path for each analysis.
+    /// Shared baseline file paths (`dead_code`, `health`, and `duplication`), resolved relative to the project root and read by every command that accepts that baseline without a CLI flag. A baseline flag overrides the matching key for that run, and `--no-baseline` disables all baselines for that run. Use one file for all analyses or a different path for each analysis.
     #[serde(default, skip_serializing_if = "BaselinesConfig::is_empty")]
     pub baselines: BaselinesConfig,
 
@@ -948,7 +948,7 @@ pub enum ProductionAnalysis {
     /// Complexity and health scoring.
     Health,
     /// Clone detection.
-    Dupes,
+    Duplication,
 }
 
 /// Configuration for `production`: excludes test, spec, story, and dev files from discovery, either globally or per analysis.
@@ -958,7 +958,7 @@ pub enum ProductionAnalysis {
 pub enum ProductionConfig {
     /// Boolean applied to every analysis (default: `false`).
     Global(bool),
-    /// Per-analysis object (`{ deadCode?, health?, dupes?, ignore? }`) scoping production mode individually.
+    /// Per-analysis object (`{ deadCode?, health?, duplication?, ignore? }`) scoping production mode individually.
     PerAnalysis(PerAnalysisProductionConfig),
 }
 
@@ -1035,7 +1035,7 @@ impl ProductionConfig {
             Self::PerAnalysis(config) => match analysis {
                 ProductionAnalysis::DeadCode => config.dead_code,
                 ProductionAnalysis::Health => config.health,
-                ProductionAnalysis::Dupes => config.dupes,
+                ProductionAnalysis::Duplication => config.duplication,
             },
         }
     }
@@ -1045,7 +1045,7 @@ impl ProductionConfig {
     pub const fn global(&self) -> bool {
         match self {
             Self::Global(value) => *value,
-            Self::PerAnalysis(config) => config.dead_code && config.health && config.dupes,
+            Self::PerAnalysis(config) => config.dead_code && config.health && config.duplication,
         }
     }
 
@@ -1054,7 +1054,7 @@ impl ProductionConfig {
     pub const fn any_enabled(&self) -> bool {
         match self {
             Self::Global(value) => *value,
-            Self::PerAnalysis(config) => config.dead_code || config.health || config.dupes,
+            Self::PerAnalysis(config) => config.dead_code || config.health || config.duplication,
         }
     }
 
@@ -1077,7 +1077,7 @@ impl ProductionConfig {
         Self::PerAnalysis(PerAnalysisProductionConfig {
             dead_code: enabled,
             health: enabled,
-            dupes: enabled,
+            duplication: enabled,
             ignore: ignore.to_vec(),
         })
     }
@@ -1093,7 +1093,7 @@ pub struct PerAnalysisProductionConfig {
     /// Enable production mode for health analysis only (default: `false`). Scores only shipped code (excluding test, spec, story, and dev files), while dead-code and duplication still analyze the full project.
     pub health: bool,
     /// Enable production mode for duplication analysis only (default: `false`). Runs clone detection on shipped code only (excluding test, spec, story, and dev files), while dead-code and health still analyze the full project.
-    pub dupes: bool,
+    pub duplication: bool,
     /// Project-root-relative glob patterns for extra paths excluded only in production mode, on top of the built-in test, spec, story, and dev patterns (default: `[]`).
     ///
     /// Normal runs keep these paths. Applies to every analysis running in production mode, including when activated by `--production` or `FALLOW_PRODUCTION*`. Use this for tooling, CI scripts, seeds, and test harnesses that never ship (for example, `["scripts/**"]`). A single `*` matches within one path segment; use `**` to match across directories.
@@ -1122,7 +1122,7 @@ pub struct AuditConfig {
 
     /// Fail the `fallow audit` verdict on a `warn` finding that the active gate counts (default: `false`; CLI override: `--fail-on-warnings` and `--no-fail-on-warnings`).
     ///
-    /// Under `gate: new-only`, the gate counts introduced findings, and worsened complexity findings under `worsened: error`. Under `gate: all`, it counts every finding in the changed files. A counted `warn` dead-code, complexity, or clone-group finding then fails the audit with exit code 1, and the JSON `verdict` is `fail`. Each finding keeps its configured severity. Diff-risk findings, worsened findings that the gate does not count, and advisory component-health warnings stay `warn`. To gate on dead code only, set `health: false` and `dupes: false`, or pass `--only dead-code`. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
+    /// Under `gate: new-only`, the gate counts introduced findings, and worsened complexity findings under `worsened: error`. Under `gate: all`, it counts every finding in the changed files. A counted `warn` dead-code, complexity, or clone-group finding then fails the audit with exit code 1, and the JSON `verdict` is `fail`. Each finding keeps its configured severity. Diff-risk findings, worsened findings that the gate does not count, and advisory component-health warnings stay `warn`. To gate on dead code only, set `health: false` and `duplication: false`, or pass `--only dead-code`. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fail_on_warnings: Option<bool>,
 
@@ -1150,11 +1150,11 @@ pub struct AuditConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub health: Option<bool>,
 
-    /// Run the duplication pass in `fallow audit`. When unset, inherits `duplicates.enabled` (enabled by default).
+    /// Run the duplication pass in `fallow audit`. When unset, inherits `duplication.enabled` (enabled by default).
     ///
-    /// Set to `false` to omit clone groups from the verdict, summary, and base-snapshot comparison. `--skip dupes` disables it for one run, and `--only` replaces this selection.
+    /// Set to `false` to omit clone groups from the verdict, summary, and base-snapshot comparison. `--skip duplication` disables it for one run, and `--only` replaces this selection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dupes: Option<bool>,
+    pub duplication: Option<bool>,
 
     /// Run styling analytics (CSS and CSS-in-JS) during the `fallow audit` health pass (enabled by default when unset). Styling findings do not change the verdict unless a `css-*` rule is set to `error`. Set to `false` to skip styling analysis; `--no-css` disables it regardless.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1200,7 +1200,7 @@ impl AuditConfig {
             && self.gate_test_files.is_none()
             && self.dead_code.is_none()
             && self.health.is_none()
-            && self.dupes.is_none()
+            && self.duplication.is_none()
             && self.css.is_none()
             && self.css_deep.is_none()
             && self.cache_max_age_days.is_none()
@@ -1414,7 +1414,7 @@ mod tests {
             "production": true,
             "plugins": ["custom-plugin.toml"],
             "rules": {"unused-files": "warn"},
-            "duplicates": {"enabled": false},
+            "duplication": {"enabled": false},
             "health": {"maxCyclomatic": 30}
         }"#;
         let config: FallowConfig = serde_json::from_str(json).unwrap();
@@ -1432,7 +1432,7 @@ mod tests {
         assert!(config.production);
         assert_eq!(config.plugins, vec!["custom-plugin.toml"]);
         assert_eq!(config.rules.unused_files, Severity::Warn);
-        assert!(!config.duplicates.enabled);
+        assert!(!config.duplication.enabled);
         assert_eq!(config.health.max_cyclomatic, 30);
     }
 
@@ -1480,12 +1480,16 @@ mod tests {
     #[test]
     fn deserialize_json_per_analysis_production_mode() {
         let config: FallowConfig = serde_json::from_str(
-            r#"{"production": {"deadCode": false, "health": true, "dupes": false}}"#,
+            r#"{"production": {"deadCode": false, "health": true, "duplication": false}}"#,
         )
         .unwrap();
         assert!(!config.production.for_analysis(ProductionAnalysis::DeadCode));
         assert!(config.production.for_analysis(ProductionAnalysis::Health));
-        assert!(!config.production.for_analysis(ProductionAnalysis::Dupes));
+        assert!(
+            !config
+                .production
+                .for_analysis(ProductionAnalysis::Duplication)
+        );
     }
 
     #[test]
@@ -1524,7 +1528,7 @@ mod tests {
             serde_json::from_str(r#"{"production": {"deadCode": true, "health": true}}"#).unwrap();
         assert!(!partial.production.global());
         let all: FallowConfig = serde_json::from_str(
-            r#"{"production": {"deadCode": true, "health": true, "dupes": true}}"#,
+            r#"{"production": {"deadCode": true, "health": true, "duplication": true}}"#,
         )
         .unwrap();
         assert!(all.production.global());

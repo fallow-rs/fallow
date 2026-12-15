@@ -213,7 +213,7 @@ fn noun(root: &Map<String, Value>) -> &'static str {
         Some("dead-code" | "dead-code-grouped" | "architecture" | "architecture-grouped") => {
             "issue"
         }
-        Some("dupes") => "clone group",
+        Some("duplication") => "clone group",
         _ => "finding",
     }
 }
@@ -689,7 +689,7 @@ mod tests {
             ("architecture", "issue"),
             ("dead-code-grouped", "issue"),
             ("architecture-grouped", "issue"),
-            ("dupes", "clone group"),
+            ("duplication", "clone group"),
             ("health", "finding"),
         ] {
             let root = serde_json::json!({ "kind": kind });
@@ -807,7 +807,7 @@ mod tests {
     #[test]
     fn an_unjudged_baseline_without_scope_reasons_drops_the_clause() {
         let warnings = warnings_of(&serde_json::json!({
-            "kind": "dupes",
+            "kind": "duplication",
             "baseline_staleness": {
                 "baseline_entries": 3,
                 "matched_entries": 0,
@@ -862,7 +862,7 @@ mod tests {
         unrecognised["unrecognised_format"] = serde_json::json!(true);
         unrecognised["saved_by"] = serde_json::json!("health");
         let warnings = warnings_of(&serde_json::json!({
-            "kind": "dupes",
+            "kind": "duplication",
             "baseline_staleness": unrecognised,
         }));
         assert_eq!(warnings.len(), 1, "{warnings:?}");
@@ -877,7 +877,7 @@ mod tests {
         odd["unrecognised_format"] = serde_json::json!(true);
         odd["saved_by"] = serde_json::json!("Not A Token");
         let warnings = warnings_of(&serde_json::json!({
-            "kind": "dupes",
+            "kind": "duplication",
             "baseline_staleness": odd,
         }));
         assert!(
@@ -894,7 +894,7 @@ mod tests {
         let mut unrecognised = staleness("none", 0, 0, false);
         unrecognised["unrecognised_format"] = serde_json::json!(true);
         let warnings = warnings_of(&serde_json::json!({
-            "kind": "dupes",
+            "kind": "duplication",
             "baseline_staleness": unrecognised,
         }));
 
@@ -915,7 +915,7 @@ mod tests {
         let mut unrecognised = staleness("none", 0, 0, true);
         unrecognised["unrecognised_format"] = serde_json::json!(true);
         let warnings = warnings_of(&serde_json::json!({
-            "kind": "dupes",
+            "kind": "duplication",
             "baseline_staleness": unrecognised,
         }));
 
@@ -983,7 +983,7 @@ mod tests {
         let mut unrecognised = staleness("none", 0, 0, true);
         unrecognised["unrecognised_format"] = serde_json::json!(true);
         let warnings = warnings_of(&serde_json::json!({
-            "kind": "dupes",
+            "kind": "duplication",
             "baseline_staleness": unrecognised,
             "gate_outcomes": {
                 "stale-baseline": { "status": "fail", "enforced": false },
@@ -1002,7 +1002,7 @@ mod tests {
     #[test]
     fn an_empty_baseline_of_this_command_is_not_reported() {
         let warnings = warnings_of(&serde_json::json!({
-            "kind": "dupes",
+            "kind": "duplication",
             "baseline_staleness": staleness("none", 0, 0, false),
         }));
 
@@ -1333,10 +1333,10 @@ mod tests {
         let entry = serde_json::json!({
             "kind": "inert-flag",
             "path": ".",
-            "flag": "--dupes-baseline",
+            "flag": "--duplication-baseline",
             "analysis": "duplication",
             "reason": "off-by-config",
-            "key": "duplicates.enabled",
+            "key": "duplication.enabled",
         });
         let warnings = warnings_of(&serde_json::json!({
             "workspace_diagnostics": [entry],
@@ -1345,7 +1345,7 @@ mod tests {
 
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(
-            warnings[0].contains("--dupes-baseline (duplication)"),
+            warnings[0].contains("--duplication-baseline (duplication)"),
             "{warnings:?}"
         );
     }

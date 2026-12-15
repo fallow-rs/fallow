@@ -1486,7 +1486,12 @@ fn duplicate_export_add_to_config_is_auto_fixable_with_explicit_config() {
 fn combined_performance_includes_duplication_stage() {
     let output = run_fallow_combined(
         "duplicate-code",
-        &["--only", "dead-code,dupes", "--performance", "--quiet"],
+        &[
+            "--only",
+            "dead-code,duplication",
+            "--performance",
+            "--quiet",
+        ],
     );
     assert!(
         output.code == 0 || output.code == 1,
@@ -1687,7 +1692,7 @@ fn combined_performance_json_has_a_duplication_span() {
         "duplicate-code",
         &[
             "--only",
-            "dead-code,dupes",
+            "dead-code,duplication",
             "--performance",
             "--format",
             "json",
@@ -1746,7 +1751,7 @@ fn audit_performance_reports_no_process_clock() {
     );
 }
 
-/// Combined mode runs check and dupes via `rayon::join`. Verify the parallel
+/// Combined mode runs check and duplication via `rayon::join`. Verify the parallel
 /// scheduling does not leak nondeterminism into the rendered JSON: repeated
 /// runs against the same fixture must produce byte-identical output once the
 /// inherently nondeterministic wall-clock fields are stripped.
@@ -1759,7 +1764,7 @@ fn combined_parallel_output_is_deterministic() {
             "--root",
             project.path().to_str().expect("fixture path"),
             "--only",
-            "dead-code,dupes",
+            "dead-code,duplication",
             "--format",
             "json",
             "--quiet",
@@ -2641,12 +2646,12 @@ fn combined_json_root_carries_analysis_stage_workspace_diagnostics() {
     );
     assert_eq!(malformed[0]["path"], "pnpm-workspace.yaml");
     assert!(
-        json["check"].is_object() && json["dupes"].is_object() && json["health"].is_object(),
+        json["check"].is_object() && json["duplication"].is_object() && json["health"].is_object(),
         "all three sections ran, so the absence checks below are not vacuous: {json}"
     );
     assert!(
         json["check"].get("workspace_diagnostics").is_none()
-            && json["dupes"].get("workspace_diagnostics").is_none()
+            && json["duplication"].get("workspace_diagnostics").is_none()
             && json["health"].get("workspace_diagnostics").is_none(),
         "the root is the only carrier; no section repeats the array: {json}"
     );
@@ -2682,17 +2687,17 @@ fn combined_json_carries_workspace_diagnostics_without_a_check_section() {
     }
 }
 
-/// Issue #2366: `--only dupes` runs no dead-code analyze pass, so it records no
+/// Issue #2366: `--only duplication` runs no dead-code analyze pass, so it records no
 /// analysis-stage kind, but the workspace-discovery diagnostics config load
 /// records still reach the combined root.
 #[test]
-fn combined_json_only_dupes_carries_workspace_discovery_diagnostics() {
+fn combined_json_only_duplication_carries_workspace_discovery_diagnostics() {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::create_dir_all(dir.path().join("packages/no-manifest/src")).expect("create packages");
     std::fs::create_dir_all(dir.path().join("src")).expect("create src");
     std::fs::write(
         dir.path().join("package.json"),
-        r#"{"name":"issue-2366-only-dupes","private":true,"main":"src/index.ts","workspaces":["packages/*"]}"#,
+        r#"{"name":"issue-2366-only-duplication","private":true,"main":"src/index.ts","workspaces":["packages/*"]}"#,
     )
     .expect("write package.json");
     std::fs::write(dir.path().join("src/index.ts"), "export const value = 1;\n")
@@ -2711,18 +2716,20 @@ fn combined_json_only_dupes_carries_workspace_discovery_diagnostics() {
         "--quiet",
         "--no-cache",
         "--only",
-        "dupes",
+        "duplication",
     ]);
     let json = crate::common::parse_analysis(&output);
     assert!(
-        json["dupes"].is_object() && json.get("check").is_none() && json.get("health").is_none(),
-        "only the dupes section ran: {json}"
+        json["duplication"].is_object()
+            && json.get("check").is_none()
+            && json.get("health").is_none(),
+        "only the duplication section ran: {json}"
     );
     let unmatched = combined_root_diagnostics_of_kind(&json, "glob-matched-no-package-json");
     assert_eq!(
         unmatched.len(),
         1,
-        "the workspace glob diagnostic reaches a dupes-only combined run: {}",
+        "the workspace glob diagnostic reaches a duplication-only combined run: {}",
         json["workspace_diagnostics"]
     );
     assert_eq!(unmatched[0]["path"], "packages/no-manifest");
@@ -2980,7 +2987,7 @@ fn unconfigured_check_diagnostics_stay_out_of_stderr_but_reach_json() {
 #[test]
 fn combined_json_root_workspace_diagnostics_are_byte_identical_across_repeat_runs() {
     let dir = split_production_two_large_files_project(
-        r#"{"production":{"deadCode":true,"health":false,"dupes":false}}"#,
+        r#"{"production":{"deadCode":true,"health":false,"duplication":false}}"#,
     );
     let root = dir.path().to_str().expect("temp path is UTF-8");
     let mut observed: Vec<serde_json::Value> = Vec::new();
@@ -3056,13 +3063,13 @@ fn combined_json_root_workspace_diagnostics_are_byte_identical_across_repeat_run
 /// built from different inputs (the CLI folds each analysis's captured list
 /// plus a final registry read, the programmatic route folds the typed
 /// sections' own lists), so pin that a non-production dead-code pass under a
-/// production health/dupes split reaches the standalone envelope and the
+/// production health/duplication split reaches the standalone envelope and the
 /// combined root alike. Without the union the combined root is empty here
 /// while `dead-code --format json` on the same project reports the entry.
 #[test]
 fn combined_json_root_matches_standalone_dead_code_under_a_production_split() {
     let dir = split_production_large_test_file_project(
-        r#"{"production":{"deadCode":false,"health":true,"dupes":true}}"#,
+        r#"{"production":{"deadCode":false,"health":true,"duplication":true}}"#,
     );
     let root = dir.path().to_str().expect("temp path is UTF-8");
     let standalone = parse_json(&run_fallow_raw(&[
@@ -3101,7 +3108,7 @@ fn combined_json_root_matches_standalone_dead_code_under_a_production_split() {
 
 /// Issue #2366: with `--production-dead-code --production-health` the only
 /// analysis that walks the full file set is duplication, so the oversized test
-/// file is recorded by the dupes walk alone and neither the dead-code nor the
+/// file is recorded by the duplication walk alone and neither the dead-code nor the
 /// health section's own list carries it. The combined root must still report
 /// it, from the duplication section's own captured list.
 ///
@@ -3109,11 +3116,11 @@ fn combined_json_root_matches_standalone_dead_code_under_a_production_split() {
 /// under `rayon::join`, so a registry read would answer "whichever walk wrote
 /// last" and the assertion below would hold only on some runs.
 #[test]
-fn combined_json_root_carries_a_diagnostic_only_the_dupes_walk_recorded() {
+fn combined_json_root_carries_a_diagnostic_only_the_duplication_walk_recorded() {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(
         dir.path().join("package.json"),
-        r#"{"name":"issue-2366-dupes-only-carrier","private":true,"main":"src/index.ts"}"#,
+        r#"{"name":"issue-2366-duplication-only-carrier","private":true,"main":"src/index.ts"}"#,
     )
     .expect("write package.json");
     std::fs::create_dir_all(dir.path().join("src")).expect("create src");
@@ -3137,12 +3144,15 @@ fn combined_json_root_carries_a_diagnostic_only_the_dupes_walk_recorded() {
         "--quiet",
         "--no-cache",
     ]));
-    assert!(json["dupes"].is_object(), "the dupes section ran: {json}");
+    assert!(
+        json["duplication"].is_object(),
+        "the duplication section ran: {json}"
+    );
     let skipped = combined_root_diagnostics_of_kind(&json, "skipped-large-file");
     assert_eq!(
         skipped.len(),
         1,
-        "the combined root reports what only the dupes walk saw: {}",
+        "the combined root reports what only the duplication walk saw: {}",
         json["workspace_diagnostics"]
     );
     assert_eq!(skipped[0]["path"], "src/huge.test.ts");
@@ -3223,7 +3233,7 @@ fn analysis_envelopes_agree_with_the_workspace_listing_on_undeclared_workspaces(
         "the combined root reports what the workspace listing reports",
     );
 
-    for command in ["dead-code", "health", "dupes"] {
+    for command in ["dead-code", "health", "duplication"] {
         let output = parse_json(&run_fallow_raw(&[
             command,
             "--root",
@@ -4995,7 +5005,7 @@ pub fn unmatched_ignore_list_entries(json: &serde_json::Value) -> Vec<(String, S
     const KINDS: [&str; 4] = [
         "ignore-exports-file-unmatched",
         "ignore-exports-name-unmatched",
-        "duplicates-ignore-unmatched",
+        "duplication-ignore-unmatched",
         "health-ignore-unmatched",
     ];
     json["workspace_diagnostics"]
@@ -5056,7 +5066,7 @@ pub fn stale_ignore_list_project() -> tempfile::TempDir {
                 { "file": "src/barrel.ts", "exports": ["anything"] },
                 { "file": "src/re.ts", "exports": ["alias", "default"] }
             ],
-            "duplicates": { "ignore": ["src/gen/**", "src/never/**"] },
+            "duplication": { "ignore": ["src/gen/**", "src/never/**"] },
             "health": { "ignore": ["src/gen/**", "docs/**", "src/nothing/**"] }
         }"#,
     )
@@ -5085,7 +5095,7 @@ fn stale_ignore_list_entries_are_reported_and_matching_entries_are_not() {
                 "gone in src/a.ts".to_owned()
             ),
             (
-                "duplicates-ignore-unmatched".to_owned(),
+                "duplication-ignore-unmatched".to_owned(),
                 "src/never/**".to_owned()
             ),
             (
@@ -5103,7 +5113,7 @@ fn stale_ignore_list_entries_are_reported_and_matching_entries_are_not() {
     for note in [
         "Note: ignoreExports file glob matched no file this run: src/missing.ts",
         "Note: ignoreExports name is not an export of its files this run: gone in src/a.ts",
-        "Note: duplicates.ignore glob matched no file this run: src/never/**",
+        "Note: duplication.ignore glob matched no file this run: src/never/**",
         "Note: health.ignore glob matched no file this run: src/nothing/**",
     ] {
         assert!(human.stderr.contains(note), "{note}\n{}", human.stderr);

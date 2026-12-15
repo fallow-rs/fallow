@@ -4,11 +4,11 @@ use fallow_types::sort_rows;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use fallow_types::duplicates::{CloneGroup, DuplicationReport};
+use fallow_types::duplication::{CloneGroup, DuplicationReport};
 use fallow_types::results::AnalysisResults;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::dupes_output::CloneMetadata;
+use crate::duplication_output::CloneMetadata;
 use crate::{
     AttributedCloneGroup, AttributedCloneGroupFinding, AttributedInstance, CloneFamilyFinding,
     DuplicationGroup, DuplicationGrouping,

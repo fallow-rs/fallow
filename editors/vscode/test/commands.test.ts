@@ -249,7 +249,7 @@ const emptyCheck = {
   },
 };
 
-const emptyDupes = {
+const emptyDuplication = {
   clone_groups: [],
   summary: { by_rule: {} },
   near_clone_groups: [],
@@ -820,7 +820,7 @@ describe("runAnalysis retry backoff", () => {
     const logPath = join(dir, "spawn.log");
     const output = JSON.stringify({
       check: emptyCheck,
-      dupes: emptyDupes,
+      duplication: emptyDuplication,
       package_baselines: [{ workspace_root: "packages/web", reference: "main" }],
     });
 
@@ -864,7 +864,7 @@ describe("runAnalysis retry backoff", () => {
     const dir = await mkdtemp(join(tmpdir(), "fallow-vscode-analysis-timeout-"));
     const script = join(dir, "fallow-cli.js");
     const logPath = join(dir, "spawn.log");
-    const output = JSON.stringify({ check: emptyCheck, dupes: emptyDupes });
+    const output = JSON.stringify({ check: emptyCheck, duplication: emptyDuplication });
 
     try {
       await writeFile(
@@ -900,7 +900,7 @@ describe("runAnalysis retry backoff", () => {
     const output = JSON.stringify({
       _meta: { check: { type_aware: { executed: false, warnings: [warning, warning] } } },
       check: emptyCheck,
-      dupes: emptyDupes,
+      duplication: emptyDuplication,
     });
 
     try {
@@ -1040,7 +1040,7 @@ describe("runAnalysis retry backoff", () => {
       await writeFile(modePath, "empty", "utf8");
       await expect(runAnalysis(workspaceContext, undefined, { backoff })).resolves.toEqual({
         check: null,
-        dupes: null,
+        duplication: null,
         scope: null,
       });
 

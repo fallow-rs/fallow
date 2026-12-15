@@ -340,7 +340,7 @@ pub fn stated_verdict(envelope: &serde_json::Value) -> Option<StatedVerdict> {
 /// One command of an I7 comparison: its machine runs and its human run.
 pub struct VerdictRuns<'a> {
     pub command: &'a str,
-    /// Whether the envelope must carry `gate_outcomes`. `dupes` has no default
+    /// Whether the envelope must carry `gate_outcomes`. `duplication` has no default
     /// exit rule, so its object is absent when no gate armed.
     pub requires_object: bool,
     /// Each machine envelope with its exit code, labelled.

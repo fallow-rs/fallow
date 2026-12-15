@@ -7,7 +7,7 @@ use crate::editor::{
     EditorAnalysisSession as AnalysisSession, EditorDuplicationReport as DuplicationReport,
     EditorInlineComplexityFinding as InlineComplexityFinding,
 };
-use fallow_config::{DuplicatesConfig, EnvSnapshot, RunInputs};
+use fallow_config::{DuplicationConfig, EnvSnapshot, RunInputs};
 use fallow_engine::change_scope::{ChangeScope, ChangeScopeOwner, ChangeScopeRequest};
 use fallow_engine::package_baselines::PackageChangeScope;
 use ls_types::MessageType;
@@ -378,12 +378,12 @@ pub fn analyze_project_root(
         .config_messages
         .extend(notice_messages(input.project_root, sources.notices()));
 
-    let duplicates_config = input.duplication_options.map_or_else(
-        || session.config().duplicates.clone(),
-        |options| session.config().duplicates.merged(&options.inputs()),
+    let duplication_config = input.duplication_options.map_or_else(
+        || session.config().duplication.clone(),
+        |options| session.config().duplication.merged(&options.inputs()),
     );
     let before = session.parse_counts();
-    let result = run_typed_project_analysis(input, &session, &duplicates_config);
+    let result = run_typed_project_analysis(input, &session, &duplication_config);
     input.parse_work.add(session.parse_counts().since(before));
     // A failed run may leave a session in a state that the next run should
     // not trust, so only a finished or cancelled run keeps it.
@@ -404,7 +404,7 @@ pub fn analyze_project_root(
 fn run_typed_project_analysis(
     input: &mut ProjectRootAnalysisInput<'_>,
     session: &AnalysisSession,
-    duplicates_config: &DuplicatesConfig,
+    duplication_config: &DuplicationConfig,
 ) -> Result<(), ProjectAnalysisError> {
     if input.run_cancellation.load(Ordering::SeqCst) {
         return Err(ProjectAnalysisError::cancelled(input.project_root));
@@ -412,7 +412,7 @@ fn run_typed_project_analysis(
     let change_scope = resolve_project_change_scope(input, session);
     let mut output = session
         .analyze_project_with_changed_files(
-            duplicates_config,
+            duplication_config,
             input.inline_complexity_enabled,
             input.changed_files,
         )

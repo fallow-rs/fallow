@@ -10,7 +10,7 @@
  *
  * The `Fallow*Result` aliases below preserve the historical names used by
  * existing consumers. New code should prefer the schema-derived names
- * (`CheckOutput`, `DupesOutput`, `CombinedOutput`).
+ * (`CheckOutput`, `DuplicationOutput`, `CombinedOutput`).
  */
 
 export type {
@@ -41,8 +41,8 @@ export type {
   RuntimeCoverageWatermark,
   DuplicateExportFinding,
   DuplicateLocation,
-  DupesOutput,
-  DupesReportPayload,
+  DuplicationOutput,
+  DuplicationReportPayload,
   DuplicationStats,
   EmptyCatalogGroupFinding,
   EntryPoints,
@@ -91,7 +91,7 @@ import type { CombinedOutput, FallowOutput } from "./generated/output-contract.j
 export type {
   CheckResult as FallowCheckResult,
   CombinedResult as FallowCombinedResult,
-  DupesResult as FallowDupesResult,
+  DuplicationResult as FallowDuplicationResult,
   HealthReport,
   HealthOutput,
   SecurityOutput,

@@ -26,7 +26,7 @@ pub struct LoadedBaselineFacts {
 /// baseline still describes the project.
 ///
 /// Every command that accepts `--baseline` builds one of these and asks it the
-/// same two questions, so `dead-code`, `dupes` and `health` cannot answer
+/// same two questions, so `dead-code`, `duplication` and `health` cannot answer
 /// "is this baseline stale enough to say something" three different ways.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BaselineStaleness {

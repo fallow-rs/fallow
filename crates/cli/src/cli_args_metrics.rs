@@ -100,7 +100,7 @@ pub struct HealthArgs {
     ///
     /// In JSON output, the `evidence` object of a target can hold
     /// `direct_callers[]` and `clone_siblings[]`. A clone sibling has a
-    /// `dup:` fingerprint for `fallow dupes --trace`.
+    /// `dup:` fingerprint for `fallow duplication --trace`.
     #[arg(long, help_heading = "Sections")]
     pub targets: bool,
 
@@ -313,8 +313,8 @@ pub struct AuditArgs {
     pub production_health: bool,
 
     /// Run duplication analysis in production mode for this audit.
-    #[arg(long = "production-dupes", help_heading = "Scope")]
-    pub production_dupes: bool,
+    #[arg(long = "production-duplication", help_heading = "Scope")]
+    pub production_duplication: bool,
 
     /// Compare dead-code findings against a saved baseline (created by
     /// `fallow dead-code --save-baseline`).
@@ -331,11 +331,11 @@ pub struct AuditArgs {
     pub health_baseline: Option<PathBuf>,
 
     /// Compare clone groups against a saved baseline (created by
-    /// `fallow dupes --save-baseline`).
+    /// `fallow duplication --save-baseline`).
     ///
     /// Clone groups in the baseline do not count toward the verdict.
     #[arg(long, help_heading = "Baselines")]
-    pub dupes_baseline: Option<PathBuf>,
+    pub duplication_baseline: Option<PathBuf>,
 
     /// Maximum CRAP score threshold (overrides the config file; default:
     /// 30.0). Functions at or above this score fail the audit; pair with
@@ -361,7 +361,7 @@ pub struct AuditArgs {
 
     /// Run only these analyses (comma-separated: `dead-code`,
     /// `architecture`, `duplication`, `health`), replacing `audit.deadCode`,
-    /// `audit.health`, and `audit.dupes`. Review briefs (`--brief`) always run every analysis.
+    /// `audit.health`, and `audit.duplication`. Review briefs (`--brief`) always run every analysis.
     #[arg(
         long = "only-analyses",
         alias = "only",

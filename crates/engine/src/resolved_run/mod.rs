@@ -155,8 +155,8 @@ const fn config_key_name(key: ConfigKey) -> &'static str {
     match key {
         ConfigKey::AuditDeadCode => "audit.deadCode",
         ConfigKey::AuditHealth => "audit.health",
-        ConfigKey::AuditDupes => "audit.dupes",
-        ConfigKey::DuplicatesEnabled => "duplicates.enabled",
+        ConfigKey::AuditDuplication => "audit.duplication",
+        ConfigKey::DuplicationEnabled => "duplication.enabled",
     }
 }
 
@@ -228,7 +228,7 @@ impl ResolvedRun {
         ProductionModes {
             dead_code: *self.dead_code.production.value(),
             health: *self.health.production.value(),
-            dupes: *self.duplication.production.value(),
+            duplication: *self.duplication.production.value(),
         }
     }
 
@@ -447,12 +447,16 @@ impl<'run> Runnable<'run> {
     /// when duplication runs in the same production mode, else the files of
     /// the config of the duplication mode.
     fn duplication_scope(&self) -> DuplicationScope {
-        let dupes = *self.run.duplication.production.value();
-        if dupes == *self.production().value() {
+        let duplication = *self.run.duplication.production.value();
+        if duplication == *self.production().value() {
             return DuplicationScope::SameAsSession;
         }
         let mut config = self.run.file.clone();
-        steps::flatten_production(&mut config, self.run.config_file.value().is_some(), dupes);
+        steps::flatten_production(
+            &mut config,
+            self.run.config_file.value().is_some(),
+            duplication,
+        );
         DuplicationScope::Own {
             config: Box::new(config),
             options: self.run.settings.resolve_options(),

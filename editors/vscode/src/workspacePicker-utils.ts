@@ -187,13 +187,13 @@ export const buildWorkspaceQuickPickItems = (
 
 /**
  * Disclosure appended to the select/clear toasts. The scope
- * drives the CLI-backed views (Unused Code, Duplicates, Health, Security); the
+ * drives the CLI-backed views (Unused Code, Duplication, Health, Security); the
  * LSP is not yet workspace-scoped, so editor gutter diagnostics stay
  * project-wide. Stated plainly so a scoped developer is not surprised by
  * whole-project squiggles. Health and Security ARE scoped (see #906 C2).
  */
 export const WORKSPACE_SCOPE_DISCLOSURE =
-  "Scopes the Unused Code, Duplicates, Health, and Security views; editor diagnostics remain project-wide for now.";
+  "Scopes the Unused Code, Duplication, Health, and Security views; editor diagnostics remain project-wide for now.";
 
 /**
  * Resolve the effective workspace scope. A per-folder `workspaceState`

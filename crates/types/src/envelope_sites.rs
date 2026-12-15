@@ -24,12 +24,8 @@ pub struct BaselineSite {
 /// Every site a fallow envelope can carry a staleness object at, in the order
 /// a consumer reports them.
 ///
-/// Every row is a path a run actually emits, measured rather than inferred.
-/// `dead-code` and `dupes` publish it at the root and `health` inside
-/// `summary`; the combined envelope repeats those under `check`, `dupes` and
-/// `health`. `audit` publishes one per baseline it loaded, at the root of its
-/// `dead_code` and `duplication` sections and inside its `complexity`
-/// section's own `summary`, so all three of its baselines have a row.
+/// Combined and audit reports share the `duplication` path. Both report
+/// dead code before duplication and health or complexity after it.
 ///
 /// The label is the section the envelope actually uses, not the command the
 /// baseline came from, because that is what a reader goes looking for.
@@ -47,20 +43,16 @@ pub const BASELINE_STALENESS_SITES: &[BaselineSite] = &[
         analysis: Some("dead-code"),
     },
     BaselineSite {
-        path: &["dupes", "baseline_staleness"],
-        analysis: Some("duplication"),
-    },
-    BaselineSite {
-        path: &["health", "summary", "baseline_staleness"],
-        analysis: Some("health"),
-    },
-    BaselineSite {
         path: &["dead_code", "baseline_staleness"],
         analysis: Some("dead-code"),
     },
     BaselineSite {
         path: &["duplication", "baseline_staleness"],
         analysis: Some("duplication"),
+    },
+    BaselineSite {
+        path: &["health", "summary", "baseline_staleness"],
+        analysis: Some("health"),
     },
     BaselineSite {
         path: &["complexity", "summary", "baseline_staleness"],
@@ -95,7 +87,7 @@ pub fn baseline_staleness_objects(
                 Some("combined" | "audit" | "audit-brief")
             )
     });
-    ["dead_code", "architecture", "dupes", "health"]
+    ["dead_code", "architecture", "duplication", "health"]
         .into_iter()
         .filter_map(move |name| Some((sections?.get(name)?, Some(name))))
         .chain(

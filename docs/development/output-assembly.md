@@ -37,7 +37,7 @@ same projection at the JSON boundary.
 `fallow-output` builds Markdown, compact text and CodeClimate reports.
 `crates/engine/src/clone_metadata.rs` supplies fingerprints and names for
 duplication reports. The formatters take this information through the
-`CloneMetadata` trait in `crates/output/src/dupes_output.rs`.
+`CloneMetadata` trait in `crates/output/src/duplication_output.rs`.
 
 ## Saved-envelope renderers of `fallow report --from`
 

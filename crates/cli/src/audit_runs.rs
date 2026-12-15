@@ -42,7 +42,7 @@ fn options_inputs(opts: &AuditOptions<'_>) -> RunInputs {
             duplication: Some(
                 opts.analyses
                     .flags
-                    .contains(AuditAnalysisSelectionFlags::DUPES),
+                    .contains(AuditAnalysisSelectionFlags::DUPLICATION),
             ),
             health: Some(
                 opts.analyses
@@ -75,7 +75,9 @@ fn options_inputs(opts: &AuditOptions<'_>) -> RunInputs {
         .production_dead_code
         .map(flag("--production-dead-code"));
     inputs.production_health = opts.production_health.map(flag("--production-health"));
-    inputs.production_dupes = opts.production_dupes.map(flag("--production-dupes"));
+    inputs.production_duplication = opts
+        .production_duplication
+        .map(flag("--production-duplication"));
     inputs.output = opts.output;
     inputs.quiet = opts.flags.contains(AuditFlags::QUIET);
     inputs

@@ -8,7 +8,7 @@ use crate::common::{
     canonical_report, commit_all, fallow_bin, git, git_capture, git_command, parse_json,
     run_fallow_raw,
 };
-use fallow_engine::duplicates::EngineCloneMetadata;
+use fallow_engine::duplication::EngineCloneMetadata;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -1920,7 +1920,7 @@ fn assert_no_deep_css_findings(findings: &[serde_json::Value]) {
 }
 
 /// Audit's HEAD analyses and base-snapshot computation run concurrently via
-/// `rayon::join`; inside the base snapshot, check and dupes also run
+/// `rayon::join`; inside the base snapshot, check and duplication also run
 /// concurrently. Verify nondeterministic scheduling does not leak into the
 /// rendered JSON: repeated runs against the same fixture must produce
 /// byte-identical output once wall-clock fields are stripped.
@@ -2384,7 +2384,7 @@ fn audit_demotion_skipped_diff_source_prints_explain_line() {
     .unwrap();
     fs::write(
         dir.join(".fallowrc.json"),
-        r#"{"duplicates":{"threshold":1.0}}"#,
+        r#"{"duplication":{"threshold":1.0}}"#,
     )
     .unwrap();
     fs::write(
@@ -3224,7 +3224,7 @@ fn audit_rejects_global_baseline_flag() {
     assert!(
         combined.contains("--dead-code-baseline")
             || combined.contains("--health-baseline")
-            || combined.contains("--dupes-baseline"),
+            || combined.contains("--duplication-baseline"),
         "error should point users at per-analysis flags, got: {combined}"
     );
 }
@@ -6372,7 +6372,7 @@ fn audit_json_root_carries_a_skip_only_the_dead_code_walk_saw() {
     .unwrap();
     fs::write(
         dir.join(".fallowrc.json"),
-        r#"{"production":{"deadCode":false,"health":true,"dupes":true}}"#,
+        r#"{"production":{"deadCode":false,"health":true,"duplication":true}}"#,
     )
     .unwrap();
     fs::write(dir.join("src/index.ts"), "export const value = 1;\n").unwrap();
@@ -6422,7 +6422,7 @@ fn audit_json_root_carries_a_skip_only_the_dead_code_walk_saw() {
 /// The section folds the dead-code analysis's own list with the registry, and
 /// the registry holds whichever walk wrote last. Under `production.deadCode`
 /// the dead-code walk skips test files entirely while the non-production health
-/// and dupes walks read the oversized one and record the skip, so an unfiltered
+/// and duplication walks read the oversized one and record the skip, so an unfiltered
 /// registry leg made `fallow audit --format json` report a diagnostic its
 /// dead-code analysis never saw, disagreeing with the MCP `audit` tool and with
 /// the standalone `dead-code` envelope.
@@ -6438,7 +6438,7 @@ fn audit_json_root_omits_a_skip_only_another_walk_saw() {
     .unwrap();
     fs::write(
         dir.join(".fallowrc.json"),
-        r#"{"production":{"deadCode":true,"health":false,"dupes":false}}"#,
+        r#"{"production":{"deadCode":true,"health":false,"duplication":false}}"#,
     )
     .unwrap();
     fs::write(dir.join("src/index.ts"), "export const value = 1;\n").unwrap();
@@ -6668,11 +6668,11 @@ fn save_audit_baselines(
     root: &str,
 ) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
     let dead_code = dir.join("dc-baseline.json");
-    let dupes = dir.join("du-baseline.json");
+    let duplication = dir.join("du-baseline.json");
     let health = dir.join("he-baseline.json");
     for (command, path, extra) in [
         ("dead-code", &dead_code, None),
-        ("dupes", &dupes, None),
+        ("duplication", &duplication, None),
         ("health", &health, Some("--complexity")),
     ] {
         let mut args = vec![
@@ -6695,13 +6695,13 @@ fn save_audit_baselines(
             saved.stderr
         );
     }
-    (dead_code, dupes, health)
+    (dead_code, duplication, health)
 }
 
 /// Every audit narrows to the changed slice, so a whole-project baseline cannot
 /// be judged there and the gate is inert by design. `scope_reasons` is the one
 /// value measured rather than assumed: the audit resolves its base ref and
-/// hands the dead-code sub-pass a ref, while dupes and health receive an
+/// hands the dead-code sub-pass a ref, while duplication and health receive an
 /// already resolved changed-file set and can only name that.
 fn assert_audit_baseline_stood_down(staleness: &serde_json::Value, reasons: &serde_json::Value) {
     assert!(
@@ -6733,7 +6733,8 @@ fn audit_publishes_staleness_for_every_baseline_it_loaded() {
     let fixture = create_audit_fixture("baseline-staleness");
     let dir = fixture.path();
     let root = dir.to_str().expect("fixture path should be UTF-8");
-    let (dead_code_baseline, dupes_baseline, health_baseline) = save_audit_baselines(dir, root);
+    let (dead_code_baseline, duplication_baseline, health_baseline) =
+        save_audit_baselines(dir, root);
 
     // A second commit gives the audit a changed slice to analyze.
     fs::write(
@@ -6751,8 +6752,8 @@ fn audit_publishes_staleness_for_every_baseline_it_loaded() {
         "HEAD~1",
         "--dead-code-baseline",
         dead_code_baseline.to_str().expect("utf8"),
-        "--dupes-baseline",
-        dupes_baseline.to_str().expect("utf8"),
+        "--duplication-baseline",
+        duplication_baseline.to_str().expect("utf8"),
         "--health-baseline",
         health_baseline.to_str().expect("utf8"),
         "--format",
@@ -6766,7 +6767,7 @@ fn audit_publishes_staleness_for_every_baseline_it_loaded() {
         &serde_json::json!(["changed-since"]),
     );
     assert_audit_baseline_stood_down(
-        &envelope["baseline_staleness"]["dupes"],
+        &envelope["baseline_staleness"]["duplication"],
         &serde_json::json!(["changed-files"]),
     );
     assert_audit_baseline_stood_down(
@@ -6776,7 +6777,7 @@ fn audit_publishes_staleness_for_every_baseline_it_loaded() {
 
     for staleness in [
         &envelope["baseline_staleness"]["dead_code"],
-        &envelope["baseline_staleness"]["dupes"],
+        &envelope["baseline_staleness"]["duplication"],
         &envelope["baseline_staleness"]["health"],
     ] {
         assert_eq!(staleness["source"], "flag", "{envelope}");
@@ -6799,7 +6800,8 @@ fn audit_refuses_a_missing_analysis_section() {
     let fixture = create_audit_fixture("baseline-kinds");
     let dir = fixture.path();
     let root = dir.to_str().expect("fixture path should be UTF-8");
-    let (dead_code_baseline, dupes_baseline, health_baseline) = save_audit_baselines(dir, root);
+    let (dead_code_baseline, duplication_baseline, health_baseline) =
+        save_audit_baselines(dir, root);
 
     fs::write(
         dir.join("src/added.ts"),
@@ -6816,8 +6818,8 @@ fn audit_refuses_a_missing_analysis_section() {
         "--base",
         "HEAD~1",
         "--dead-code-baseline",
-        dupes_baseline.to_str().expect("utf8"),
-        "--dupes-baseline",
+        duplication_baseline.to_str().expect("utf8"),
+        "--duplication-baseline",
         health_baseline.to_str().expect("utf8"),
         "--health-baseline",
         dead_code_baseline.to_str().expect("utf8"),
@@ -6837,7 +6839,7 @@ fn audit_cache_prune_reports_and_removes_aged_snapshot_files() {
     let root = fixture.path();
     let scan = TempDir::new().expect("scan root should be created");
     // The current `AUDIT_BASE_SNAPSHOT_CACHE_VERSION` directory.
-    let snapshot_dir = root.join(".fallow/cache/audit-base-v36");
+    let snapshot_dir = root.join(".fallow/cache/audit-base-v37");
     fs::create_dir_all(&snapshot_dir).unwrap();
     let aged = snapshot_dir.join("00000000000000aa.bin");
     let fresh = snapshot_dir.join("00000000000000bb.bin");
@@ -7199,7 +7201,7 @@ fn audit_brief_with_split_production_modes_reports_only_new_public_exports() {
     .unwrap();
     fs::write(
         root.join(".fallowrc.json"),
-        r#"{"production":{"deadCode":true,"health":false,"dupes":false}}"#,
+        r#"{"production":{"deadCode":true,"health":false,"duplication":false}}"#,
     )
     .unwrap();
     fs::write(
@@ -7338,7 +7340,7 @@ fn audit_json_sections_carry_their_own_schema_version() {
     for (section, version) in [
         ("dead_code", fallow_output::CHECK_SCHEMA_VERSION),
         ("architecture", fallow_output::ARCHITECTURE_SCHEMA_VERSION),
-        ("dupes", fallow_output::DUPES_SCHEMA_VERSION),
+        ("duplication", fallow_output::DUPLICATION_SCHEMA_VERSION),
         ("health", fallow_output::HEALTH_SCHEMA_VERSION),
     ] {
         assert_eq!(

@@ -530,7 +530,7 @@ fn collect_inspect_child_evidence(
         let duplication = scope.spawn(|| {
             optional_section(
                 opts,
-                dupes_args(),
+                duplication_args(),
                 InspectEvidenceScope::ProjectFilteredToFile,
                 optional_threads,
                 transport,
@@ -1060,8 +1060,8 @@ fn dead_code_args(file: &str) -> Vec<String> {
     ]
 }
 
-fn dupes_args() -> Vec<String> {
-    vec!["dupes".to_string()]
+fn duplication_args() -> Vec<String> {
+    vec!["duplication".to_string()]
 }
 
 fn health_args() -> Vec<String> {
@@ -1350,7 +1350,7 @@ pub fn create_inspect_benchmark_corpus(root: &Path, threads: usize) -> InspectBe
             json!({"issues": file_items("unused_export"), "summary": {"total": INSPECT_BENCH_FILTERED_COUNT}}),
         ),
         benchmark_json_response(
-            dupes_args(),
+            duplication_args(),
             false,
             json!({"clone_groups": target_and_other("path"), "summary": {"groups": INSPECT_BENCH_FILTERED_COUNT * 2}, "stats": {"files": 2}}),
         ),

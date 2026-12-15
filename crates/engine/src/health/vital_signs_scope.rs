@@ -7,7 +7,7 @@ use crate::vital_signs;
 pub fn apply_duplication_metrics(
     vital_signs: &mut fallow_output::VitalSigns,
     counts: &mut fallow_output::VitalSignsCounts,
-    stats: &crate::duplicates::DuplicationStats,
+    stats: &crate::duplication::DuplicationStats,
 ) {
     let pct = stats.duplication_percentage;
     vital_signs.duplication_pct = Some((pct * 10.0).round() / 10.0);

@@ -2,7 +2,7 @@ use crate::report::sink::outln;
 use std::path::Path;
 
 use fallow_output::grouped_output::ResultGroup;
-use fallow_types::duplicates::DuplicationReport;
+use fallow_types::duplication::DuplicationReport;
 use fallow_types::results::AnalysisResults;
 
 pub(super) fn print_compact(results: &AnalysisResults, root: &Path) {
@@ -28,7 +28,7 @@ pub(super) fn print_health_compact(report: &fallow_output::HealthReport, root: &
 
 pub(super) fn print_duplication_compact(report: &DuplicationReport, root: &Path) {
     let fingerprints =
-        fallow_engine::duplicates::CloneFingerprintSet::from_groups(&report.clone_groups);
+        fallow_engine::duplication::CloneFingerprintSet::from_groups(&report.clone_groups);
     print_lines(
         fallow_output::compact_output::build_duplication_compact_lines(report, root, |group| {
             fingerprints.fingerprint_for_group(group)

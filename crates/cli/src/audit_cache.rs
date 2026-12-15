@@ -76,7 +76,7 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// that the base pass reads and the effective type-aware selection, and
 /// it holds no saved-baseline path. A version-23 snapshot of a type-aware
 /// base could serve a syntactic run.
-/// Version 25 keeps the clone groups that `duplicates.ignoredClones` hid at
+/// Version 25 keeps the clone groups that `duplication.ignoredClones` hid at
 /// the base. A version-24 snapshot has no such groups, so an accepted clone
 /// that the change edited in every copy would look introduced.
 /// Version 26 adds a styling key for each file that uses the value of a
@@ -111,7 +111,8 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// could reuse a stale base snapshot.
 /// Version 35 stores the eager closure of each `--critical-entry` selector
 /// (#6140).
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 36;
+/// Version 37 uses `duplication` in the snapshot and the serialized cache key.
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 37;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a
@@ -156,7 +157,7 @@ pub(super) struct CachedAuditKeySnapshot {
     /// Base complexity findings, sorted by key and line.
     pub(super) health: Vec<CachedComplexityFinding>,
     pub(super) styling: Vec<String>,
-    pub(super) dupes: Vec<String>,
+    pub(super) duplication: Vec<String>,
     pub(super) boundary_edges: Vec<String>,
     pub(super) cycles: Vec<String>,
     pub(super) public_api: Vec<String>,
@@ -172,7 +173,7 @@ pub(super) struct CachedAuditKeySnapshot {
     pub(super) split_facts: Vec<CachedFileSplitFacts>,
     /// Instance locations of each base clone group, in snapshot order.
     pub(super) dupe_groups: Vec<Vec<CachedCloneSpan>>,
-    /// The base clone groups that `duplicates.ignoredClones` hid, each with
+    /// The base clone groups that `duplication.ignoredClones` hid, each with
     /// the entry that hid it, in snapshot order.
     pub(super) accepted_dupe_groups: Vec<CachedAcceptedCloneGroup>,
     /// Unused-code keys of the base under its own config, sorted.
@@ -370,7 +371,7 @@ pub(super) fn snapshot_from_cached(cached: CachedAuditKeySnapshot) -> Option<Aud
         unprovable_dead_code: cached.unprovable_dead_code.into_iter().collect(),
         health: complexity_from_cached(cached.health)?,
         styling: cached.styling.into_iter().collect(),
-        dupes: cached.dupes.into_iter().collect(),
+        duplication: cached.duplication.into_iter().collect(),
         boundary_edges: cached.boundary_edges.into_iter().collect(),
         cycles: cached.cycles.into_iter().collect(),
         public_api: cached.public_api.into_iter().collect(),
@@ -453,7 +454,7 @@ pub(super) fn cached_from_snapshot(
         unprovable_dead_code: sorted_keys(&snapshot.unprovable_dead_code),
         health: sorted_complexity(&snapshot.health),
         styling: sorted_keys(&snapshot.styling),
-        dupes: sorted_keys(&snapshot.dupes),
+        duplication: sorted_keys(&snapshot.duplication),
         boundary_edges: sorted_keys(&snapshot.boundary_edges),
         cycles: sorted_keys(&snapshot.cycles),
         public_api: sorted_keys(&snapshot.public_api),
@@ -1123,7 +1124,7 @@ pub(super) fn audit_base_snapshot_cache_key(
         base.flags.contains(AuditFlags::PRODUCTION),
         base.production_dead_code,
         base.production_health,
-        base.production_dupes,
+        base.production_duplication,
     )
     // The base pass reads these two from the head options: only a brief
     // base pass computes the public-export set of the snapshot, and the
@@ -1155,7 +1156,7 @@ pub(super) fn audit_base_snapshot_cache_key(
             .contains(AuditAnalysisSelectionFlags::HEALTH),
         base.analyses
             .flags
-            .contains(AuditAnalysisSelectionFlags::DUPES),
+            .contains(AuditAnalysisSelectionFlags::DUPLICATION),
         base.analyses.architecture_label(),
     )
     .styling(
@@ -1188,7 +1189,7 @@ mod tests {
     #[test]
     fn config_bytes_match_the_audit_cache_key_input() {
         let config: fallow_config::FallowConfig = serde_json::from_str(
-            r#"{"entry":["z.ts","a.ts"],"duplicates":{"threshold":5.5},"minimumVersion":"3.34.0"}"#,
+            r#"{"entry":["z.ts","a.ts"],"duplication":{"threshold":5.5},"minimumVersion":"3.34.0"}"#,
         )
         .expect("config");
         assert_eq!(

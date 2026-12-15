@@ -122,7 +122,7 @@ args_flag_values() {
 }
 
 # Print the path that the config names for one baseline key (`dead_code`,
-# `health` or `dupes`), when the run reads it. The CLI reads no config
+# `health` or `duplication`), when the run reads it. The CLI reads no config
 # baseline under `--no-baseline`, or for a baseline that the run saves. A
 # second argument "saves" marks that the run saves this baseline. Prints
 # nothing when the config cannot be read: the run itself reports that error.

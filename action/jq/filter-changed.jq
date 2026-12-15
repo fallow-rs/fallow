@@ -4,7 +4,7 @@
 # Filter fallow results to only include issues in changed files.
 # Usage: jq --argjson changed '["src/a.ts","src/b.ts"]' -f filter-changed.jq results.json
 #
-# Handles single-command output (check, dupes, health) and combined output.
+# Handles single-command output (check, duplication, health) and combined output.
 # Paths in $changed must be relative to the project root (matching fallow JSON paths).
 
 def in_changed: . as $path | $changed | any(. == $path);
@@ -210,7 +210,7 @@ def filter_check:
   else . end);
 
 # Filter duplication results and recompute stats
-def filter_dupes:
+def filter_duplication:
   (if .clone_groups then
     .clone_groups |= map(select(.instances | any(.file | in_changed)))
   else . end) |
@@ -248,14 +248,14 @@ def filter_health:
     .targets |= map(select(.path | in_changed))
   else . end);
 
-if .check or .dupes or .health then
+if .check or .duplication or .health then
   (if .check  then .check  |= filter_check  else . end) |
-  (if .dupes  then .dupes  |= filter_dupes  else . end) |
+  (if .duplication  then .duplication  |= filter_duplication  else . end) |
   (if .health then .health |= filter_health else . end)
 elif .total_issues != null then
   filter_check
 elif .clone_groups then
-  filter_dupes
+  filter_duplication
 elif .findings then
   filter_health
 else

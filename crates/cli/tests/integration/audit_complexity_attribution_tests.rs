@@ -368,7 +368,7 @@ fn split_fixture() -> TempDir {
         hotspot("second", 18),
         hotspot("third", 20)
     );
-    fixture_with_health_config(&source, r#""duplicates": {"minLines": 1000},"#)
+    fixture_with_health_config(&source, r#""duplication": {"minLines": 1000},"#)
 }
 
 /// Delete `src/index.js` and write each `(file, source)` pair on the head

@@ -190,7 +190,7 @@ const RENAMED_TYPE_ALIASES = [
   {
     from: "HealthBaselineStaleness",
     to: "BaselineStaleness",
-    note: "Renamed to BaselineStaleness in 3.27.0, when dead-code and dupes started carrying the same shape. The members are unchanged.",
+    note: "Renamed to BaselineStaleness in 3.27.0, when dead-code and duplication started carrying the same shape. The members are unchanged.",
   },
 ];
 

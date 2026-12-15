@@ -27,7 +27,7 @@
 #
 # Non-dead-code kinds (security-*, code-duplication, complexity, coverage-gaps,
 # feature-flag) are NOT summarised by these dead-code surfaces: they belong to
-# the dupes / health / flags / security surfaces. They have no mapping entry
+# the duplication / health / flags / security surfaces. They have no mapping entry
 # and are reported as deliberate skips rather than failures.
 #
 # Per-surface expectation. Each surface declares whether it SHOULD carry every
@@ -368,7 +368,7 @@ assert_issuekind_summary_coverage() {
   while IFS= read -r id; do
     [ -z "$id" ] && continue
     if ! key="$(issuekind_json_key "$id")"; then
-      # Non-dead-code kinds (security, dupes, health, flags) live on other
+      # Non-dead-code kinds (security, duplication, health, flags) live on other
       # surfaces; only the suppress.rs fallback yields them. Skip, don't fail.
       #
       # Native Rust reports and LSP diagnostics cover these opt-in families;

@@ -5,7 +5,7 @@ use fallow_config::ResolvedConfig;
 use fallow_output::{FileHealthScore, HotspotEntry, HotspotSummary, RefactoringTarget};
 
 use crate::baseline::{HealthBaselineData, filter_new_health_targets};
-use crate::duplicates::DuplicationReport;
+use crate::duplication::DuplicationReport;
 
 use super::HealthExecutionOptions;
 use super::change_coupling_section::{ChangeCouplingOutcome, compute_change_coupling};
@@ -36,7 +36,7 @@ pub struct HealthDerivedSectionInput<'a> {
 
 pub struct HealthDerivedSections {
     pub(crate) candidate_paths: rustc_hash::FxHashSet<std::path::PathBuf>,
-    pub(crate) dupes_report: Option<crate::duplicates::DuplicationReport>,
+    pub(crate) duplication_report: Option<crate::duplication::DuplicationReport>,
     pub(crate) duplication_ms: f64,
     pub(crate) hotspots: Vec<HotspotEntry>,
     pub(crate) hotspot_summary: Option<HotspotSummary>,
@@ -65,8 +65,8 @@ pub fn prepare_health_derived_sections(
     mut input: HealthDerivedSectionInput<'_>,
 ) -> HealthDerivedSections {
     let pre_computed_duplication = input.pre_computed_duplication.take();
-    let (candidate_paths, dupes_report, duplication_ms) =
-        prepare_health_section_dupes(opts, &input, pre_computed_duplication);
+    let (candidate_paths, duplication_report, duplication_ms) =
+        prepare_health_section_duplication(opts, &input, pre_computed_duplication);
     let coupling = prepare_change_coupling(opts, &input);
     let (hotspots, group_hotspots, hotspot_summary, hotspots_ms) = prepare_health_section_hotspots(
         opts,
@@ -89,7 +89,7 @@ pub fn prepare_health_derived_sections(
         loaded_baseline: input.loaded_baseline,
         config: input.config,
         diff_index: input.diff_index,
-        dupes_report: dupes_report.as_ref(),
+        duplication_report: duplication_report.as_ref(),
         max_crap: input.max_crap,
         co_change: coupling.as_ref().map(|outcome| &outcome.analysis),
     };
@@ -98,7 +98,7 @@ pub fn prepare_health_derived_sections(
 
     HealthDerivedSections {
         candidate_paths,
-        dupes_report,
+        duplication_report,
         duplication_ms,
         hotspots,
         hotspot_summary,
@@ -114,13 +114,13 @@ pub fn prepare_health_derived_sections(
     }
 }
 
-fn prepare_health_section_dupes(
+fn prepare_health_section_duplication(
     opts: &HealthExecutionOptions<'_>,
     input: &HealthDerivedSectionInput<'_>,
     pre_computed_duplication: Option<DuplicationReport>,
 ) -> (
     rustc_hash::FxHashSet<std::path::PathBuf>,
-    Option<crate::duplicates::DuplicationReport>,
+    Option<crate::duplication::DuplicationReport>,
     f64,
 ) {
     prepare_health_duplication_data(HealthDuplicationDataInput {
@@ -214,7 +214,7 @@ struct HealthTargetSectionInput<'a> {
     loaded_baseline: Option<&'a HealthBaselineData>,
     config: &'a ResolvedConfig,
     diff_index: Option<&'a fallow_output::DiffIndex>,
-    dupes_report: Option<&'a crate::duplicates::DuplicationReport>,
+    duplication_report: Option<&'a crate::duplication::DuplicationReport>,
     max_crap: f64,
     co_change: Option<&'a crate::change_coupling::ChangeHistoryAnalysis>,
 }
@@ -245,7 +245,7 @@ fn prepare_health_section_targets(
                 loaded_baseline: input.loaded_baseline,
                 config: input.config,
                 diff_index: input.diff_index,
-                dupes_report: input.dupes_report,
+                duplication_report: input.duplication_report,
                 max_crap: input.max_crap,
                 co_change: input.co_change,
             },
@@ -326,7 +326,7 @@ struct FilteredTargetInput<'a> {
     loaded_baseline: Option<&'a HealthBaselineData>,
     config: &'a ResolvedConfig,
     diff_index: Option<&'a fallow_output::DiffIndex>,
-    dupes_report: Option<&'a crate::duplicates::DuplicationReport>,
+    duplication_report: Option<&'a crate::duplication::DuplicationReport>,
     max_crap: f64,
     co_change: Option<&'a crate::change_coupling::ChangeHistoryAnalysis>,
 }
@@ -368,7 +368,7 @@ fn prepare_health_duplication_data(
     input: HealthDuplicationDataInput<'_>,
 ) -> (
     rustc_hash::FxHashSet<std::path::PathBuf>,
-    Option<crate::duplicates::DuplicationReport>,
+    Option<crate::duplication::DuplicationReport>,
     f64,
 ) {
     let candidate_paths = collect_candidate_paths(
@@ -378,7 +378,7 @@ fn prepare_health_duplication_data(
         input.ws_roots,
         input.ignore_set,
     );
-    let (dupes_report, duplication_ms) =
+    let (duplication_report, duplication_ms) =
         compute_health_duplication_report(HealthDuplicationReportInput {
             opts: input.opts,
             config: input.config,
@@ -386,7 +386,7 @@ fn prepare_health_duplication_data(
             candidate_paths: &candidate_paths,
             pre_computed_duplication: input.pre_computed_duplication,
         });
-    (candidate_paths, dupes_report, duplication_ms)
+    (candidate_paths, duplication_report, duplication_ms)
 }
 
 struct HealthDuplicationReportInput<'a> {
@@ -399,14 +399,14 @@ struct HealthDuplicationReportInput<'a> {
 
 fn compute_health_duplication_report(
     input: HealthDuplicationReportInput<'_>,
-) -> (Option<crate::duplicates::DuplicationReport>, f64) {
+) -> (Option<crate::duplication::DuplicationReport>, f64) {
     let t = Instant::now();
-    // `duplicates.enabled: false` leaves the score without a duplication
+    // `duplication.enabled: false` leaves the score without a duplication
     // measure and the targets without clone evidence. A run that names the
     // duplication analysis does not change this, so the score of a project
     // does not depend on the analyses that one run selects.
-    let measures_duplication = input.config.duplicates.runs_by_default();
-    let dupes_report = if measures_duplication
+    let measures_duplication = input.config.duplication.runs_by_default();
+    let duplication_report = if measures_duplication
         && (input.opts.flags.contains(HealthExecutionFlags::SCORE)
             || input.opts.flags.contains(HealthExecutionFlags::TARGETS))
     {
@@ -425,10 +425,10 @@ fn compute_health_duplication_report(
         let cache_dir = (!input.opts.flags.contains(HealthExecutionFlags::NO_CACHE))
             .then_some(input.config.cache_dir.as_path());
         Some(
-            crate::duplicates::find_duplicates_with_defaults(
+            crate::duplication::find_duplication_with_defaults(
                 &input.config.root,
                 &scoped_files,
-                &input.config.duplicates,
+                &input.config.duplication,
                 cache_dir,
             )
             .report,
@@ -436,7 +436,7 @@ fn compute_health_duplication_report(
     } else {
         None
     };
-    (dupes_report, t.elapsed().as_secs_f64() * 1000.0)
+    (duplication_report, t.elapsed().as_secs_f64() * 1000.0)
 }
 
 /// Compute refactoring targets when requested, applying the baseline and effort
@@ -454,7 +454,7 @@ fn compute_targets(
         return (Vec::new(), None);
     };
     let clone_siblings = input
-        .dupes_report
+        .duplication_report
         .map_or_else(rustc_hash::FxHashMap::default, |report| {
             targets::build_clone_sibling_evidence(report)
         });

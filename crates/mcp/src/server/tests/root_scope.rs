@@ -278,7 +278,7 @@ fn every_file_that_the_cli_saves_is_recognised() {
         );
     };
     save(&["dead-code", "--save-baseline", "dead.json"]);
-    save(&["dupes", "--save-baseline", "dupes.json"]);
+    save(&["duplication", "--save-baseline", "duplication.json"]);
     save(&[
         "health",
         "--save-baseline",
@@ -289,7 +289,7 @@ fn every_file_that_the_cli_saves_is_recognised() {
     save(&["dead-code", "--save-regression-baseline", "regression.json"]);
     for file in [
         "dead.json",
-        "dupes.json",
+        "duplication.json",
         "health.json",
         "snapshot.json",
         "regression.json",

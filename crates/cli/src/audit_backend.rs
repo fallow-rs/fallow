@@ -157,7 +157,7 @@ impl AuditBackend for CliAuditBackend<'_> {
             self.opts
                 .analyses
                 .flags
-                .contains(AuditAnalysisSelectionFlags::DUPES),
+                .contains(AuditAnalysisSelectionFlags::DUPLICATION),
         ) {
             return Some(fallow_engine::diff_risk::DiffRiskRules::Config(
                 duplication.config(),

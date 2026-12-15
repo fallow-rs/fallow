@@ -5,7 +5,7 @@
 //! tool parameters into one [`RunInputs`]. The engine resolves the inputs,
 //! the config file and the [`EnvSnapshot`] into one decision per setting.
 
-mod dupes;
+mod duplication;
 mod env;
 
 use std::path::PathBuf;
@@ -14,7 +14,7 @@ use fallow_types::output_format::OutputFormat;
 use fallow_types::sourced::{Given, Origin};
 use serde::Serialize;
 
-pub use dupes::DupesInputs;
+pub use duplication::DuplicationInputs;
 pub use env::{EnvProblem, EnvSnapshot, EnvValue, EnvVar};
 
 use crate::{PlannedAnalysis, TypeAwareRequire};
@@ -60,8 +60,8 @@ pub enum CommandKind {
     Audit,
     /// `fallow dead-code` and the dead-code routes.
     DeadCode,
-    /// `fallow dupes` and the duplication routes.
-    Dupes,
+    /// `fallow duplication` and the duplication routes.
+    Duplication,
     /// `fallow health` and the health routes.
     Health,
     /// `fallow list`.
@@ -203,7 +203,7 @@ pub struct RunInputs {
     /// The production mode of the health analysis.
     pub production_health: Option<Given<bool>>,
     /// The production mode of the duplication analysis.
-    pub production_dupes: Option<Given<bool>>,
+    pub production_duplication: Option<Given<bool>>,
     /// The analysis flags of the run, such as `--unused-exports`, with the
     /// analysis that each flag belongs to.
     pub analysis_flags: Vec<(PlannedAnalysis, Origin)>,
@@ -246,7 +246,7 @@ impl RunInputs {
             production: None,
             production_dead_code: None,
             production_health: None,
-            production_dupes: None,
+            production_duplication: None,
             analysis_flags: Vec::new(),
             type_aware: TypeAwareInputs::default(),
             audit_base: None,

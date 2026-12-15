@@ -326,7 +326,7 @@ pub fn crate_dir() -> std::path::PathBuf {
 /// of a single-analysis command, else dead code.
 const fn benchmark_analysis(command: CommandKind) -> PlannedAnalysis {
     match command {
-        CommandKind::Dupes => PlannedAnalysis::Duplication,
+        CommandKind::Duplication => PlannedAnalysis::Duplication,
         CommandKind::Health => PlannedAnalysis::Health,
         _ => PlannedAnalysis::DeadCode,
     }
@@ -460,10 +460,10 @@ const fn nothing_selected_message(command: CommandKind, cause: EmptyCause) -> Op
             "--skip-analyses leaves no analysis to run: keep at least one of dead-code, architecture, duplication and health",
         ),
         (CommandKind::Combined, EmptyCause::Config) => Some(
-            "--skip-analyses leaves no analysis to run: duplicates.enabled is false in the config, so dupes does not run. Keep dead-code, architecture or health, or pass --only-analyses duplication",
+            "--skip-analyses leaves no analysis to run: duplication.enabled is false in the config, so duplication does not run. Keep dead-code, architecture or health, or pass --only-analyses duplication",
         ),
         (CommandKind::Audit, _) => Some(
-            "this audit selects no sub-analysis: --skip-analyses, the audit.deadCode, audit.health and audit.dupes config keys, and duplicates.enabled leave nothing to run",
+            "this audit selects no sub-analysis: --skip-analyses, the audit.deadCode, audit.health and audit.duplication config keys, and duplication.enabled leave nothing to run",
         ),
         _ => None,
     }

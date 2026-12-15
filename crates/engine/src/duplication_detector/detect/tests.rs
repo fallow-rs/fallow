@@ -5,27 +5,27 @@ use rustc_hash::FxHashMap;
 
 use super::concatenation::SuffixIndex;
 use super::*;
-use crate::duplicates::normalize::HashedToken;
-use crate::duplicates::tokenize::{FileTokens, SourceToken, TokenKind};
+use crate::duplication::normalize::HashedToken;
+use crate::duplication::tokenize::{FileTokens, SourceToken, TokenKind};
 
 fn make_hashed_tokens(hashes: &[u64]) -> Vec<HashedToken> {
     hashes.iter().map(|&hash| HashedToken { hash }).collect()
 }
 
 fn compute_stats(
-    groups: &[crate::duplicates::types::CloneGroup],
+    groups: &[crate::duplication::types::CloneGroup],
     files: usize,
     lines: usize,
     tokens: usize,
 ) -> DuplicationStats {
-    crate::duplicates::duplication_stats(
+    crate::duplication::duplication_stats(
         groups,
         CorpusTotals {
             files,
             lines,
             tokens,
         },
-        crate::duplicates::CarriedCounters::default(),
+        crate::duplication::CarriedCounters::default(),
     )
 }
 
@@ -38,7 +38,7 @@ fn make_source_tokens(count: usize) -> Vec<SourceToken> {
         .map(|i| SourceToken {
             kind: TokenKind::Identifier(
                 format!("t{i}"),
-                crate::duplicates::tokenize::IdentifierRole::Local,
+                crate::duplication::tokenize::IdentifierRole::Local,
             ),
             span: Span::new((i * 3) as u32, (i * 3 + 2) as u32),
         })
@@ -62,7 +62,7 @@ fn make_boundary_test_file(path: &str, has_boundary: bool) -> FileData {
     } else {
         TokenKind::Identifier(
             "value".to_string(),
-            crate::duplicates::tokenize::IdentifierRole::Local,
+            crate::duplication::tokenize::IdentifierRole::Local,
         )
     };
     FileData {
@@ -320,7 +320,7 @@ fn skip_local_keeps_cross_directory() {
 
 #[test]
 fn stats_computation() {
-    use crate::duplicates::types::{CloneGroup, CloneInstance};
+    use crate::duplication::types::{CloneGroup, CloneInstance};
 
     let groups = vec![CloneGroup {
         instances: vec![
@@ -348,7 +348,7 @@ fn stats_computation() {
         token_count: 50,
         line_count: 5,
         similarity: None,
-        location: fallow_types::duplicates::CloneLocation::Source,
+        location: fallow_types::duplication::CloneLocation::Source,
     }];
 
     let stats = compute_stats(&groups, 10, 200, 1000);
@@ -867,7 +867,7 @@ fn stats_empty_groups() {
 
 #[test]
 fn stats_multiple_groups_same_file() {
-    use crate::duplicates::types::{CloneGroup, CloneInstance};
+    use crate::duplication::types::{CloneGroup, CloneInstance};
 
     let groups = vec![
         CloneGroup {
@@ -896,7 +896,7 @@ fn stats_multiple_groups_same_file() {
             token_count: 20,
             line_count: 5,
             similarity: None,
-            location: fallow_types::duplicates::CloneLocation::Source,
+            location: fallow_types::duplication::CloneLocation::Source,
         },
         CloneGroup {
             instances: vec![
@@ -924,7 +924,7 @@ fn stats_multiple_groups_same_file() {
             token_count: 30,
             line_count: 6,
             similarity: None,
-            location: fallow_types::duplicates::CloneLocation::Source,
+            location: fallow_types::duplication::CloneLocation::Source,
         },
     ];
 
@@ -937,7 +937,7 @@ fn stats_multiple_groups_same_file() {
 
 #[test]
 fn stats_coalesces_nested_adjacent_and_disjoint_ranges_per_file() {
-    use crate::duplicates::types::{CloneGroup, CloneInstance};
+    use crate::duplication::types::{CloneGroup, CloneInstance};
 
     let instance = |file: &str, start_line, end_line| CloneInstance {
         is_symlink: false,
@@ -960,14 +960,14 @@ fn stats_coalesces_nested_adjacent_and_disjoint_ranges_per_file() {
             token_count: 10,
             line_count: 11,
             similarity: None,
-            location: fallow_types::duplicates::CloneLocation::Source,
+            location: fallow_types::duplication::CloneLocation::Source,
         },
         CloneGroup {
             instances: vec![instance("b.ts", 5, 5), instance("b.ts", 9, 8)],
             token_count: 5,
             line_count: 1,
             similarity: None,
-            location: fallow_types::duplicates::CloneLocation::Source,
+            location: fallow_types::duplication::CloneLocation::Source,
         },
     ];
 
@@ -1209,7 +1209,7 @@ mod proptests {
         fn stats_line_union_matches_set_reference(
             ranges in prop::collection::vec((0usize..200, 0usize..50), 0..100)
         ) {
-            use crate::duplicates::types::{CloneGroup, CloneInstance};
+            use crate::duplication::types::{CloneGroup, CloneInstance};
 
             let instances = ranges
                 .iter()
@@ -1233,7 +1233,7 @@ mod proptests {
                 token_count: 1,
                 line_count: 1,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                location: fallow_types::duplication::CloneLocation::Source,
             }];
 
             let stats = compute_stats(&groups, 1, 300, 300);

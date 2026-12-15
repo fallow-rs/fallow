@@ -3069,9 +3069,9 @@ fn react_context_none_for_non_react_finding() {
 }
 
 /// `health.ignore` removes files from the complexity analysis only. The
-/// duplication deduction follows `duplicates.ignore`, so the tip names that key.
+/// duplication deduction follows `duplication.ignore`, so the tip names that key.
 #[test]
-fn duplication_tip_names_the_duplicates_ignore_key() {
+fn duplication_tip_names_the_duplication_ignore_key() {
     let root = PathBuf::from("/project");
     let mut report = empty_report();
     report.health_score = Some(fallow_output::HealthScore {
@@ -3095,7 +3095,7 @@ fn duplication_tip_names_the_duplicates_ignore_key() {
     });
     let text = plain(&build_health_human_lines(&report, &root));
     assert!(
-        text.contains("to duplicates.ignore in your config to exclude from duplication analysis"),
+        text.contains("to duplication.ignore in your config to exclude from duplication analysis"),
         "{text}"
     );
     assert!(!text.contains("health.ignore"), "{text}");

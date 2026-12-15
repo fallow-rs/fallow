@@ -56,11 +56,11 @@ pub struct AuditKeySnapshot {
     /// Styling keys.
     pub styling: FxHashSet<String>,
     /// Clone-group keys.
-    pub dupes: FxHashSet<String>,
+    pub duplication: FxHashSet<String>,
     /// Instance locations of the clone groups, for the `diverged-clone-sibling`
     /// rule. The paths stay base paths: the rename remap does not move them.
     pub dupe_groups: Vec<crate::diff_risk::clones::BaseCloneGroup>,
-    /// Instance locations of the clone groups that `duplicates.ignoredClones`
+    /// Instance locations of the clone groups that `duplication.ignoredClones`
     /// hid, with the entry that hid each one. An entry follows a clone that
     /// the change edited in every copy. The paths stay base paths.
     pub accepted_dupe_groups: Vec<crate::diff_risk::clones::AcceptedCloneGroup>,
@@ -185,7 +185,7 @@ impl AuditKeySnapshot {
                 });
         }
         if let Some(duplication) = view.duplication.as_ref() {
-            snapshot.dupes = duplication
+            snapshot.duplication = duplication
                 .clone_groups
                 .iter()
                 .map(|group| crate::audit::audit_keys::dupe_group_key(group, duplication.root))
@@ -289,7 +289,7 @@ impl AuditKeySnapshot {
         self.unprovable_dead_code
             .extend(inherited.unprovable_dead_code);
         self.styling.extend(inherited.styling);
-        self.dupes.extend(inherited.dupes);
+        self.duplication.extend(inherited.duplication);
         self.boundary_edges.extend(inherited.boundary_edges);
         self.cycles.extend(inherited.cycles);
         let mut in_every_base = self
@@ -367,7 +367,7 @@ impl AuditKeySnapshot {
         self.health =
             remap_complexity_baseline_for_renames(std::mem::take(&mut self.health), &rename_map);
         self.styling = remap_keys_for_renames(&self.styling, &rename_map);
-        self.dupes = remap_keys_for_renames(&self.dupes, &rename_map);
+        self.duplication = remap_keys_for_renames(&self.duplication, &rename_map);
         self.cycles = remap_keys_for_renames(&self.cycles, &rename_map);
         self.public_api = self
             .public_api
@@ -416,7 +416,7 @@ impl AuditKeySnapshot {
         AuditProgrammaticKeySnapshot {
             dead_code: self.dead_code.clone(),
             health,
-            dupes: self.dupes.clone(),
+            duplication: self.duplication.clone(),
         }
     }
 }

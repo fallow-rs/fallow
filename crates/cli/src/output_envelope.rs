@@ -1,7 +1,7 @@
 //! Schema-side aliases for fallow's top-level JSON output contract.
 
 #[cfg(test)]
-use fallow_engine::duplicates::EngineCloneMetadata;
+use fallow_engine::duplication::EngineCloneMetadata;
 #[cfg(test)]
 use fallow_output::CombinedMeta;
 #[cfg(test)]
@@ -57,7 +57,7 @@ mod tests {
             elapsed_ms: ElapsedMs(0),
             meta: None,
             check: None,
-            dupes: None,
+            duplication: None,
             health: None,
             workspace_diagnostics: Vec::new(),
             next_steps: Vec::new(),
@@ -95,7 +95,7 @@ mod tests {
                 docs: Some("https://example.com/check".to_string()),
                 ..Meta::default()
             }),
-            dupes: None,
+            duplication: None,
             health: None,
             telemetry: None,
         });

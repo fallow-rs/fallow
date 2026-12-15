@@ -161,7 +161,7 @@ fn commands(base: &str, dependency: &str, symbol: &str) -> Vec<(Vec<String>, Vec
     health_formats.push("badge");
     vec![
         (owned(&["dead-code"]), REPORT_FORMATS.to_vec()),
-        (owned(&["dupes"]), REPORT_FORMATS.to_vec()),
+        (owned(&["duplication"]), REPORT_FORMATS.to_vec()),
         (owned(&["health"]), health_formats),
         (owned(&["audit", "--base", base]), REPORT_FORMATS.to_vec()),
         (

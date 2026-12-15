@@ -140,17 +140,17 @@ pub const TASTE_CHOICES: &[TasteChoice] = &[
         ],
     },
     TasteChoice {
-        id: "dupes-sensitivity",
-        header: "Dupes",
+        id: "duplication-sensitivity",
+        header: "Duplication",
         prompt: "Code-duplication sensitivity (how large and how repeated a clone must be \
                  before it is reported).",
         tier: Tier::Default,
         first_run: false,
         framework_gated: false,
         config_paths: &[
-            "duplicates.mode",
-            "duplicates.minTokens",
-            "duplicates.minOccurrences",
+            "duplication.mode",
+            "duplication.minTokens",
+            "duplication.minOccurrences",
         ],
         default_summary: "mild mode, minTokens 50, minOccurrences 2: reports moderately \
                           sized clones that appear at least twice. Raise minOccurrences to 3 \

@@ -28,7 +28,7 @@ use std::sync::OnceLock;
 
 use fallow_config::{ResolvedConfig, WorkspaceInfo};
 use fallow_output::{PackageBaselineStatus, RequestName, RequestOutcome};
-use fallow_types::duplicates::DuplicationReport;
+use fallow_types::duplication::DuplicationReport;
 use fallow_types::results::AnalysisResults;
 use rustc_hash::FxHashSet;
 
@@ -281,7 +281,7 @@ impl ChangeScope {
     /// The `scope_reasons` channel that narrowed the run, when a change ref
     /// did: the package map, or a global ref. The saved-baseline comparison of
     /// `check` and finding-id queries read this: a finding outside the scope
-    /// is hidden, not gone. `dupes` compares its baseline with the report
+    /// is hidden, not gone. `duplication` compares its baseline with the report
     /// before the package map narrows it, so it reads only the global ref.
     #[must_use]
     pub const fn scope_reason(&self) -> Option<fallow_output::ScopeReason> {

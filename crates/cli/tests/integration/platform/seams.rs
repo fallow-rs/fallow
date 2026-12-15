@@ -8,14 +8,14 @@
 //! or the drive root `C:/work`) and a tail below it with backslashes. Each key
 //! must be the same as for the tail with forward slashes.
 
-use fallow_engine::duplicates::EngineCloneMetadata;
+use fallow_engine::duplication::EngineCloneMetadata;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use fallow_engine::baseline::{
     BaselineData, DuplicationBaselineData, apply_dead_code_baseline, filter_new_clone_groups,
 };
-use fallow_types::duplicates::{CloneGroup, CloneInstance, DuplicationReport};
+use fallow_types::duplication::{CloneGroup, CloneInstance, DuplicationReport};
 use fallow_types::identity::stamp_dead_code_finding_ids;
 use fallow_types::output_dead_code::{UnusedExportFinding, UnusedFileFinding};
 use fallow_types::path_util::display_relative;
@@ -146,7 +146,7 @@ fn clone_report(
             token_count: 20 + lines * 9,
             line_count: lines + 4,
             similarity: None,
-            location: fallow_types::duplicates::CloneLocation::Source,
+            location: fallow_types::duplication::CloneLocation::Source,
         }],
         ..DuplicationReport::default()
     }
@@ -195,11 +195,11 @@ proptest! {
         prop_assert_eq!(left_after_baseline(slash, &backslash_baseline, root_path), 0);
     }
 
-    /// A `dupes` baseline that one form saves is the same file as the
+    /// A `duplication` baseline that one form saves is the same file as the
     /// baseline of the other form, and it removes each clone group of the
     /// other form.
     #[test]
-    fn dupes_baselines_ignore_the_separator_and_line_endings(
+    fn duplication_baselines_ignore_the_separator_and_line_endings(
         root in root(),
         files in distinct_files(2..5),
         lines in 3usize..8,
@@ -231,7 +231,7 @@ fn codeclimate_clone_fingerprints_ignore_line_endings() {
     let files = vec![vec!["a.ts".to_owned()], vec!["b.ts".to_owned()]];
     let fingerprints = |crlf: bool| -> Vec<String> {
         let report = clone_report("/work/repo", &files, false, 3, crlf);
-        fallow_output::dupes_output::build_duplication_codeclimate::<EngineCloneMetadata>(
+        fallow_output::duplication_output::build_duplication_codeclimate::<EngineCloneMetadata>(
             &report,
             Path::new("/work/repo"),
         )

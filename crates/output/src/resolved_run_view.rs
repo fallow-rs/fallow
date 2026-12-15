@@ -151,7 +151,7 @@ mod tests {
                 SelectionView::OffByConfig,
                 Source::ConfigFile {
                     file: PathBuf::from("project/.fallowrc.json"),
-                    key: "duplicates.enabled",
+                    key: "duplication.enabled",
                 },
                 Scope::Analysis,
             ),
@@ -171,7 +171,7 @@ mod tests {
                     "source": {
                         "kind": "config-file",
                         "file": "project/.fallowrc.json",
-                        "key": "duplicates.enabled",
+                        "key": "duplication.enabled",
                     },
                     "scope": "analysis",
                 },

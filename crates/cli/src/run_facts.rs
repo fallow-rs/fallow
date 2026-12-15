@@ -252,7 +252,7 @@ fn command_runs_full_project_analysis(command: Option<&Command>) -> bool {
         None | Some(
             Command::Check(_)
                 | Command::Architecture(_)
-                | Command::Dupes(_)
+                | Command::Duplication(_)
                 | Command::Health(_)
                 | Command::Flags(_)
                 | Command::Suppressions { .. }
@@ -319,7 +319,7 @@ fn telemetry_analysis_mode_for_command(command: Option<&Command>) -> telemetry::
         | Some(
             Command::Check(_)
             | Command::Architecture(_)
-            | Command::Dupes(_)
+            | Command::Duplication(_)
             | Command::Health(_)
             | Command::Audit(_)
             | Command::Flags(_)
@@ -349,7 +349,7 @@ pub fn telemetry_workflow_for_command(
         }
         Some(Command::Check(_)) => telemetry::Workflow::DeadCode,
         Some(Command::Architecture(_)) => telemetry::Workflow::Architecture,
-        Some(Command::Dupes(_)) => telemetry::Workflow::Dupes,
+        Some(Command::Duplication(_)) => telemetry::Workflow::Duplication,
         Some(Command::Health(_)) => telemetry::Workflow::Health,
         Some(Command::Audit(_) | Command::DecisionSurface { .. }) => telemetry::Workflow::Audit,
         Some(Command::Connect(_) | Command::Runtime(_) | Command::Extension(_)) => {

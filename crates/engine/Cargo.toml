@@ -102,11 +102,11 @@ tracing-subscriber = { workspace = true }
 workspace = true
 
 [[bench]]
-name = "dupes_detect"
+name = "duplication_detect"
 harness = false
 
 [[bench]]
-name = "dupes_pipeline"
+name = "duplication_pipeline"
 harness = false
 
 [[bench]]

@@ -239,13 +239,13 @@ pub fn load_health_config_in(
 ///
 /// Skips file discovery and parsing (saves ~1.9s on 21K-file projects).
 /// `pre_computed_duplication` is a duplication report over the project files
-/// with the duplicates config. Health uses it in place of its own duplicate
+/// with the duplication config. Health uses it in place of its own duplicate
 /// detection when the health scope holds every file, and runs the scoped
 /// detection otherwise. `run` is the health analysis of a resolved run.
 pub fn execute_health_with_shared_parse_in(
     opts: &HealthOptions<'_>,
     shared: HealthSharedParseData,
-    pre_computed_duplication: Option<fallow_engine::duplicates::DuplicationReport>,
+    pre_computed_duplication: Option<fallow_engine::duplication::DuplicationReport>,
     run: Runnable<'_>,
 ) -> Result<HealthResult, ExitCode> {
     let (config, config_ms) = load_health_config_in(opts, run)?;
@@ -263,7 +263,7 @@ pub fn execute_health_with_shared_parse_in(
 pub fn execute_health_with_shared_parse_and_delta_in<'a>(
     opts: &HealthOptions<'a>,
     shared: HealthSharedParseData,
-    pre_computed_duplication: Option<fallow_engine::duplicates::DuplicationReport>,
+    pre_computed_duplication: Option<fallow_engine::duplication::DuplicationReport>,
     run: Runnable<'_>,
     delta_mode: Option<HealthDeltaMode<'a>>,
 ) -> Result<HealthResult, ExitCode> {
@@ -283,7 +283,7 @@ pub fn execute_health_with_shared_parse_and_delta_in<'a>(
 pub fn execute_health_with_shared_parse_and_config(
     opts: &HealthOptions<'_>,
     shared: HealthSharedParseData,
-    pre_computed_duplication: Option<fallow_engine::duplicates::DuplicationReport>,
+    pre_computed_duplication: Option<fallow_engine::duplication::DuplicationReport>,
     config: fallow_config::ResolvedConfig,
     config_ms: f64,
 ) -> Result<HealthResult, ExitCode> {
@@ -300,7 +300,7 @@ pub fn execute_health_with_shared_parse_and_config(
 fn execute_health_with_shared_parse_and_config_with_delta<'a>(
     opts: &HealthOptions<'a>,
     shared: HealthSharedParseData,
-    pre_computed_duplication: Option<fallow_engine::duplicates::DuplicationReport>,
+    pre_computed_duplication: Option<fallow_engine::duplication::DuplicationReport>,
     config: fallow_config::ResolvedConfig,
     config_ms: f64,
     delta_mode: Option<HealthDeltaMode<'a>>,
@@ -1089,7 +1089,7 @@ fn report_loaded_baseline(result: &mut HealthResult, baseline_path: Option<&std:
 /// Split from [`report_loaded_baseline`] because `fallow audit` needs the note
 /// and must not get the `recheck-baseline` record beside it: the audit envelope
 /// is not health's, so a `fallow health` next step on it would point at the
-/// wrong report. `dupes` and `dead-code` reach their notes through their own
+/// wrong report. `duplication` and `dead-code` reach their notes through their own
 /// load sites, which audit shares.
 ///
 /// `flag` is the argument that carried the path: `--health-baseline` on an audit

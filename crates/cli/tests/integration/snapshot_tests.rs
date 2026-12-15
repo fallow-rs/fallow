@@ -4,7 +4,7 @@
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
 
-use fallow_engine::duplicates::EngineCloneMetadata;
+use fallow_engine::duplication::EngineCloneMetadata;
 use fallow_output::DeadCodeNextStepsInputFlags;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -21,13 +21,13 @@ use fallow_cli::report::{
 };
 use fallow_config::RulesConfig;
 use fallow_output::codeclimate_issues_to_value;
-use fallow_output::dupes_output::build_duplication_codeclimate;
+use fallow_output::duplication_output::build_duplication_codeclimate;
 use fallow_output::*;
 use fallow_output::{
     build_dead_code_codeclimate as build_codeclimate, build_dead_code_sarif as build_api_sarif,
     build_health_codeclimate, build_health_sarif as build_api_health_sarif,
 };
-use fallow_types::duplicates::{CloneGroup, CloneInstance, DuplicationReport, DuplicationStats};
+use fallow_types::duplication::{CloneGroup, CloneInstance, DuplicationReport, DuplicationStats};
 use fallow_types::extract::MemberKind;
 use fallow_types::output_dead_code::*;
 use fallow_types::results::*;
@@ -116,13 +116,13 @@ fn api_health_json_document(
 
 fn api_grouped_duplication_json_document(
     report: &DuplicationReport,
-    grouping: &fallow_output::dupes_output::DuplicationGrouping<EngineCloneMetadata>,
+    grouping: &fallow_output::duplication_output::DuplicationGrouping<EngineCloneMetadata>,
     root: &Path,
     elapsed: Duration,
     explain: bool,
 ) -> Result<serde_json::Value, serde_json::Error> {
     let payload =
-        fallow_output::dupes_output::DupesReportPayload::<EngineCloneMetadata>::from_report(report);
+        fallow_output::duplication_output::DuplicationReportPayload::<EngineCloneMetadata>::from_report(report);
     let fingerprints: Vec<&str> = payload
         .clone_groups
         .iter()
@@ -139,9 +139,9 @@ fn api_grouped_duplication_json_document(
             root,
             elapsed,
             include_fragments: true,
-            meta: explain.then(dupes_meta),
+            meta: explain.then(duplication_meta),
             workspace_diagnostics: Vec::new(),
-            next_steps: build_dupes_next_steps(DupesNextStepsInput {
+            next_steps: build_duplication_next_steps(DuplicationNextStepsInput {
                 suggestions_enabled: true,
                 clone_fingerprints: &fingerprints,
                 offer_setup: false,
@@ -3408,7 +3408,7 @@ fn sample_duplication_report(root: &Path) -> DuplicationReport {
             token_count: 25,
             line_count: 11,
             similarity: None,
-            location: fallow_types::duplicates::CloneLocation::Source,
+            location: fallow_types::duplication::CloneLocation::Source,
         }],
         near_clone_groups: Vec::new(),
         clone_families: vec![],
@@ -3512,7 +3512,7 @@ fn sample_grouped_duplication_report(root: &Path) -> DuplicationReport {
                 token_count: 25,
                 line_count: 11,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                location: fallow_types::duplication::CloneLocation::Source,
             },
             CloneGroup {
                 instances: vec![
@@ -3540,7 +3540,7 @@ fn sample_grouped_duplication_report(root: &Path) -> DuplicationReport {
                 token_count: 18,
                 line_count: 8,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                location: fallow_types::duplication::CloneLocation::Source,
             },
         ],
         near_clone_groups: Vec::new(),
@@ -3572,8 +3572,9 @@ fn grouped_duplication_json_directory_snapshot() {
     let root = PathBuf::from("/project");
     let report = sample_grouped_duplication_report(&root);
     let resolver = fallow_cli::report::OwnershipResolver::Directory;
-    let grouping =
-        fallow_cli::report::dupes_grouping::build_duplication_grouping(&report, &root, &resolver);
+    let grouping = fallow_cli::report::duplication_grouping::build_duplication_grouping(
+        &report, &root, &resolver,
+    );
     let value = api_grouped_duplication_json_document(
         &report,
         &grouping,
@@ -3598,12 +3599,13 @@ fn grouped_duplication_codeclimate_directory_snapshot() {
     let root = project.path();
     let report = sample_grouped_duplication_report(root);
     let resolver = fallow_cli::report::OwnershipResolver::Directory;
-    let grouping =
-        fallow_cli::report::dupes_grouping::build_duplication_grouping(&report, root, &resolver);
+    let grouping = fallow_cli::report::duplication_grouping::build_duplication_grouping(
+        &report, root, &resolver,
+    );
     let saved =
         api_grouped_duplication_json_document(&report, &grouping, root, Duration::ZERO, false)
             .expect("serialize duplication report");
-    let path = root.join("dupes.json");
+    let path = root.join("duplication.json");
     std::fs::write(&path, saved.to_string()).expect("save duplication report");
     let rendered = crate::common::run_fallow_in_root(
         "report",

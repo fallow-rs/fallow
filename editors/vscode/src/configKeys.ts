@@ -30,7 +30,7 @@ export const REANALYSIS_CONFIG_KEYS = [
   "fallow.changedSince",
   "fallow.packageBaselines",
   "fallow.typeAware",
-  // A pinned workspace-scope change re-runs the dead-code/dupes sidebar + status
+  // A pinned workspace-scope change re-runs the dead-code/duplication sidebar + status
   // bar so they reflect the new scope. Deliberately NOT in RESTART_CONFIG_KEYS:
   // the LSP is not workspace-scoped, so a workspace change must not restart it.
   "fallow.workspace",

@@ -62,7 +62,7 @@ pub struct ProductionModes {
     /// Production mode of the health analysis.
     pub health: bool,
     /// Production mode of the duplication analysis.
-    pub dupes: bool,
+    pub duplication: bool,
 }
 
 impl ProductionModes {
@@ -72,7 +72,7 @@ impl ProductionModes {
         match analysis {
             ProductionAnalysis::DeadCode => self.dead_code,
             ProductionAnalysis::Health => self.health,
-            ProductionAnalysis::Dupes => self.dupes,
+            ProductionAnalysis::Duplication => self.duplication,
         }
     }
 
@@ -85,14 +85,14 @@ impl ProductionModes {
     /// Whether duplication can reuse the dead-code files: both run in the same
     /// mode.
     #[must_use]
-    pub(crate) const fn dead_code_matches_dupes(self) -> bool {
-        self.dead_code == self.dupes
+    pub(crate) const fn dead_code_matches_duplication(self) -> bool {
+        self.dead_code == self.duplication
     }
 
     /// Whether all three analyses run in the same mode.
     #[must_use]
     pub const fn all_match(self) -> bool {
-        self.dead_code_matches_health() && self.dead_code_matches_dupes()
+        self.dead_code_matches_health() && self.dead_code_matches_duplication()
     }
 }
 

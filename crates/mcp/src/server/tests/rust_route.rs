@@ -7,8 +7,8 @@ use rmcp::model::CallToolResult;
 
 use super::super::FallowMcp;
 use crate::params::{
-    AnalyzeParams, CodeExecuteParams, FindDupesParams, MutationInspectParams, MutationPlanParams,
-    ProjectInfoParams,
+    AnalyzeParams, CodeExecuteParams, FindDuplicationParams, MutationInspectParams,
+    MutationPlanParams, ProjectInfoParams,
 };
 
 /// A stub binary that writes its arguments to `args.txt` and prints `stdout`.
@@ -146,13 +146,13 @@ async fn mutation_plan_on_a_rust_root_lists_the_mutants() {
 #[tokio::test]
 async fn a_mixed_root_keeps_the_javascript_route_and_gets_a_warning() {
     let fixture = Fixture::new(&["Cargo.toml", "package.json"]);
-    let params = FindDupesParams {
+    let params = FindDuplicationParams {
         root: Some(fixture.root()),
-        ..FindDupesParams::default()
+        ..FindDuplicationParams::default()
     };
     let result = fixture
         .server
-        .find_dupes(Parameters(params))
+        .find_duplication(Parameters(params))
         .await
         .expect("result");
     assert_ne!(result.is_error, Some(true), "{result:?}");
@@ -200,7 +200,7 @@ async fn a_call_without_a_root_takes_the_route_of_the_server_folder() {
     let fixture = Fixture::new(&[]);
     let result = fixture
         .server
-        .find_dupes(Parameters(FindDupesParams::default()))
+        .find_duplication(Parameters(FindDuplicationParams::default()))
         .await
         .expect("result");
     assert_eq!(json_of(&result)["language"], "rust");

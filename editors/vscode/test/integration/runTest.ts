@@ -94,7 +94,7 @@ const outputs = {
       type_only_dependencies: [],
       circular_dependencies: [],
     },
-    dupes: {
+    duplication: {
       clone_groups: [{
         instances: [{
           file: "src/index.ts",
@@ -136,7 +136,7 @@ const outputs = {
     type_only_dependencies: [],
     circular_dependencies: [],
   },
-  "dupes": {
+  "duplication": {
     clone_groups: [{
       instances: [{
         file: "src/index.ts",

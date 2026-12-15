@@ -18,7 +18,7 @@
 //! definitions, merges them with the committed schema, and prints draft-07 JSON
 //! Schema to stdout.
 
-use fallow_engine::duplicates::EngineCloneMetadata;
+use fallow_engine::duplication::EngineCloneMetadata;
 #[cfg(not(test))]
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -27,9 +27,9 @@ use schemars::generate::SchemaSettings;
 use serde_json::{Map, Value};
 
 use fallow_config::{AuthoredRule, LogicalGroup, LogicalGroupStatus};
-use fallow_output::dupes_output::{
+use fallow_output::duplication_output::{
     AttributedCloneGroup, AttributedCloneGroupFinding, AttributedInstance, CloneFamilyFinding,
-    CloneGroupFinding, DupesReportPayload, DuplicationGroup,
+    CloneGroupFinding, DuplicationGroup, DuplicationReportPayload,
 };
 use fallow_output::output_contracts::{
     AuditOutput, BoundariesListLogicalGroup, BoundariesListing, CombinedOutput, FallowOutput,
@@ -49,7 +49,7 @@ use fallow_output::{
     Decision, DecisionAction, DecisionActionType, DecisionCategory, DecisionSurface,
     DecisionSurfaceOutput, DecisionSurfaceSchemaVersion, DecisionWithActions, DiffTriage,
     DirectionUnit, DoctorCheck, DoctorCheckCategory, DoctorCheckId, DoctorCheckStatus,
-    DoctorOutput, DoctorRemediation, DoctorStatus, DoctorSummary, DupesOutput, EnabledSource,
+    DoctorOutput, DoctorRemediation, DoctorStatus, DoctorSummary, DuplicationOutput, EnabledSource,
     ExceededThreshold, ExplainOutput, FileHealthScore, FindingSeverity, FocusLabel, FocusMap,
     FocusScore, FocusUnit, GateName, GateOutcome, GateStatus, GitHubReviewComment,
     GitHubReviewSide, GitLabReviewComment, GitLabReviewPosition, GitLabReviewPositionType,
@@ -83,7 +83,7 @@ use fallow_output::{
     CodeClimateIssue, CodeClimateIssueKind, CodeClimateLines, CodeClimateLocation,
     CodeClimateOutput, CodeClimateSeverity, LeanOutput,
 };
-use fallow_types::duplicates::{
+use fallow_types::duplication::{
     CloneFamily, CloneGroup, CloneInstance, DuplicationReport, DuplicationStats, MirroredDirectory,
     RefactoringKind, RefactoringSuggestion,
 };
@@ -366,7 +366,7 @@ const DERIVED_DEFINITION_NAMES: &[&str] = &[
     "CheckSchemaVersion",
     "ArchitectureSchemaVersion",
     "CombinedSchemaVersion",
-    "DupesSchemaVersion",
+    "DuplicationSchemaVersion",
     "FeatureFlagsSchemaVersion",
     "HealthSchemaVersion",
     "DoctorSchemaVersion",
@@ -434,7 +434,7 @@ const DERIVED_DEFINITION_NAMES: &[&str] = &[
     "CoverageSetupMember",
     "CoverageSetupOutput",
     "CoverageSetupSnippet",
-    "DupesOutput",
+    "DuplicationOutput",
     "ExplainOutput",
     "InspectEvidence",
     "InspectEvidenceSection",
@@ -487,7 +487,7 @@ const DERIVED_DEFINITION_NAMES: &[&str] = &[
     "CloneGroupAction",
     "CloneGroupActionType",
     "CloneGroupFinding",
-    "DupesReportPayload",
+    "DuplicationReportPayload",
     "CoverageAnalyzeOutput",
     "CoverageAnalyzeSchemaVersion",
     "ContainmentEvent",
@@ -820,7 +820,7 @@ fn register_duplication_definitions(generator: &mut schemars::SchemaGenerator) {
     let _ = generator.subschema_for::<CloneGroupActionType>();
     let _ = generator.subschema_for::<CloneFamilyAction>();
     let _ = generator.subschema_for::<CloneFamilyActionType>();
-    let _ = generator.subschema_for::<DupesReportPayload<EngineCloneMetadata>>();
+    let _ = generator.subschema_for::<DuplicationReportPayload<EngineCloneMetadata>>();
 }
 
 fn register_dead_code_action_definitions(generator: &mut schemars::SchemaGenerator) {
@@ -1076,11 +1076,10 @@ fn register_per_command_envelope_definitions(generator: &mut schemars::SchemaGen
     let _ = generator.subschema_for::<CheckGroupedOutput>();
     let _ = generator.subschema_for::<CheckGroupedEntry>();
     let _ = generator.subschema_for::<ArchitectureSchemaVersion>();
-    let _ =
-        generator.subschema_for::<DupesOutput<
-            DupesReportPayload<EngineCloneMetadata>,
-            DuplicationGroup<EngineCloneMetadata>,
-        >>();
+    let _ = generator.subschema_for::<DuplicationOutput<
+        DuplicationReportPayload<EngineCloneMetadata>,
+        DuplicationGroup<EngineCloneMetadata>,
+    >>();
     let _ = generator.subschema_for::<HealthOutput<HealthReport, HealthGroup>>();
     let _ = generator.subschema_for::<HealthGroup>();
     let _ = generator.subschema_for::<HealthReport>();

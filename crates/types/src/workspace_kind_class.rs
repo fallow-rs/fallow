@@ -58,7 +58,7 @@ impl WorkspaceDiagnosticKind {
             Self::IgnorePatternsEntryRedundant { .. } => "ignore-patterns-entry-redundant",
             Self::IgnoreExportsFileUnmatched { .. } => "ignore-exports-file-unmatched",
             Self::IgnoreExportsNameUnmatched { .. } => "ignore-exports-name-unmatched",
-            Self::DuplicatesIgnoreUnmatched { .. } => "duplicates-ignore-unmatched",
+            Self::DuplicationIgnoreUnmatched { .. } => "duplication-ignore-unmatched",
             Self::HealthIgnoreUnmatched { .. } => "health-ignore-unmatched",
             Self::OverrideFilesUnmatched { .. } => "override-files-unmatched",
             Self::CircularDependenciesAllowUnmatched { .. } => {
@@ -126,7 +126,7 @@ impl WorkspaceDiagnosticKind {
             | Self::IgnorePatternsEntryRedundant { .. }
             | Self::IgnoreExportsFileUnmatched { .. }
             | Self::IgnoreExportsNameUnmatched { .. }
-            | Self::DuplicatesIgnoreUnmatched { .. }
+            | Self::DuplicationIgnoreUnmatched { .. }
             | Self::HealthIgnoreUnmatched { .. }
             | Self::OverrideFilesUnmatched { .. }
             | Self::CircularDependenciesAllowUnmatched { .. }
@@ -182,7 +182,7 @@ impl WorkspaceDiagnosticKind {
     /// `stash_workspace_diagnostics` must preserve them when it replaces the
     /// workspace-discovery set, otherwise the per-analysis config re-loads in
     /// combined-mode (`fallow` with no subcommand re-loads config for check,
-    /// dupes, and health) wipe them before the JSON envelope is built (issue
+    /// duplication, and health) wipe them before the JSON envelope is built (issue
     /// #1086).
     #[must_use]
     pub const fn is_source_discovery(&self) -> bool {
@@ -318,7 +318,7 @@ impl WorkspaceDiagnosticKind {
             | Self::IgnorePatternsEntryRedundant { .. }
             | Self::IgnoreExportsFileUnmatched { .. }
             | Self::IgnoreExportsNameUnmatched { .. }
-            | Self::DuplicatesIgnoreUnmatched { .. }
+            | Self::DuplicationIgnoreUnmatched { .. }
             | Self::HealthIgnoreUnmatched { .. }
             | Self::OverrideFilesUnmatched { .. }
             | Self::CircularDependenciesAllowUnmatched { .. }
@@ -401,7 +401,7 @@ impl WorkspaceDiagnosticKind {
             | Self::IgnorePatternsEntryRedundant { .. }
             | Self::IgnoreExportsFileUnmatched { .. }
             | Self::IgnoreExportsNameUnmatched { .. }
-            | Self::DuplicatesIgnoreUnmatched { .. }
+            | Self::DuplicationIgnoreUnmatched { .. }
             | Self::HealthIgnoreUnmatched { .. }
             | Self::OverrideFilesUnmatched { .. }
             | Self::CircularDependenciesAllowUnmatched { .. }
@@ -486,7 +486,7 @@ impl WorkspaceDiagnosticKind {
             | Self::IgnorePatternsEntryRedundant { .. }
             | Self::IgnoreExportsFileUnmatched { .. }
             | Self::IgnoreExportsNameUnmatched { .. }
-            | Self::DuplicatesIgnoreUnmatched { .. }
+            | Self::DuplicationIgnoreUnmatched { .. }
             | Self::HealthIgnoreUnmatched { .. }
             | Self::OverrideFilesUnmatched { .. }
             | Self::CircularDependenciesAllowUnmatched { .. }
@@ -572,7 +572,7 @@ impl WorkspaceDiagnosticKind {
             | Self::IgnorePatternsEntryRedundant { .. }
             | Self::IgnoreExportsFileUnmatched { .. }
             | Self::IgnoreExportsNameUnmatched { .. }
-            | Self::DuplicatesIgnoreUnmatched { .. }
+            | Self::DuplicationIgnoreUnmatched { .. }
             | Self::HealthIgnoreUnmatched { .. }
             | Self::OverrideFilesUnmatched { .. }
             | Self::CircularDependenciesAllowUnmatched { .. }

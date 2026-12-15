@@ -93,7 +93,7 @@ pub struct DeadCodeNextStepsInput<'a> {
 
 /// Runtime-independent inputs for standalone duplication next steps.
 #[derive(Debug, Clone, Copy)]
-pub struct DupesNextStepsInput<'a> {
+pub struct DuplicationNextStepsInput<'a> {
     /// False when `FALLOW_SUGGESTIONS=off`; suppresses all steps.
     pub suggestions_enabled: bool,
     /// Clone fingerprints from this run, used for the suppress example.
@@ -330,9 +330,9 @@ pub fn build_dead_code_next_steps(input: DeadCodeNextStepsInput<'_>) -> Vec<Next
     steps
 }
 
-/// Next-steps for standalone `fallow dupes`.
+/// Next-steps for standalone `fallow duplication`.
 #[must_use]
-pub fn build_dupes_next_steps(input: DupesNextStepsInput<'_>) -> Vec<NextStep> {
+pub fn build_duplication_next_steps(input: DuplicationNextStepsInput<'_>) -> Vec<NextStep> {
     if !input.suggestions_enabled {
         return Vec::new();
     }
@@ -546,7 +546,7 @@ fn trace_clone(fingerprints: &[&str]) -> Option<NextStep> {
     let fingerprint = fingerprints.iter().copied().min()?;
     Some(next_step(
         "trace-clone",
-        format!("fallow dupes --trace {fingerprint}"),
+        format!("fallow duplication --trace {fingerprint}"),
         "see sibling locations and an extract-function suggestion",
     ))
 }
@@ -768,8 +768,8 @@ mod tests {
         }
     }
 
-    fn dupes_input<'a>(clone_fingerprints: &'a [&'a str]) -> DupesNextStepsInput<'a> {
-        DupesNextStepsInput {
+    fn duplication_input<'a>(clone_fingerprints: &'a [&'a str]) -> DuplicationNextStepsInput<'a> {
+        DuplicationNextStepsInput {
             suggestions_enabled: true,
             clone_fingerprints,
             offer_setup: false,
@@ -1177,24 +1177,24 @@ mod tests {
     }
 
     #[test]
-    fn dupes_steps_trace_smallest_clone_fingerprint() {
+    fn duplication_steps_trace_smallest_clone_fingerprint() {
         let fingerprints = ["dup:bbbbbbbb", "dup:aaaaaaaa"];
 
-        let steps = build_dupes_next_steps(dupes_input(&fingerprints));
+        let steps = build_duplication_next_steps(duplication_input(&fingerprints));
 
         assert_eq!(steps[0].id, "trace-clone");
-        assert_eq!(steps[0].command, "fallow dupes --trace dup:aaaaaaaa");
+        assert_eq!(steps[0].command, "fallow duplication --trace dup:aaaaaaaa");
         assert_valid(&steps[0]);
     }
 
     #[test]
-    fn dupes_steps_order_setup_impact_trace_then_audit() {
+    fn duplication_steps_order_setup_impact_trace_then_audit() {
         let fingerprints = ["dup:aaaaaaaa"];
-        let steps = build_dupes_next_steps(DupesNextStepsInput {
+        let steps = build_duplication_next_steps(DuplicationNextStepsInput {
             offer_setup: true,
             impact_digest: Some(digest(2, 1)),
             audit_changed: true,
-            ..dupes_input(&fingerprints)
+            ..duplication_input(&fingerprints)
         });
         let ids = steps
             .iter()
@@ -1672,12 +1672,12 @@ mod tests {
                 ..base
             }
         }));
-        every_step.extend(build_dupes_next_steps(DupesNextStepsInput {
+        every_step.extend(build_duplication_next_steps(DuplicationNextStepsInput {
             offer_setup: true,
             impact_digest: Some(digest(2, 1)),
             audit_changed: true,
-            baseline_recheck: Some(narrowed_baseline("dupes")),
-            ..dupes_input(&fingerprints)
+            baseline_recheck: Some(narrowed_baseline("duplication")),
+            ..duplication_input(&fingerprints)
         }));
         every_step.extend(build_health_next_steps(HealthNextStepsInput {
             baseline_recheck: Some(narrowed_baseline("health")),

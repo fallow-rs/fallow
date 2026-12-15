@@ -366,7 +366,7 @@ fn keep_head_decisions(inputs: &mut RunInputs, head: &ResolvedRun, origin: Origi
     inputs.production = None;
     inputs.production_dead_code = production(PlannedAnalysis::DeadCode);
     inputs.production_health = production(PlannedAnalysis::Health);
-    inputs.production_dupes = production(PlannedAnalysis::Duplication);
+    inputs.production_duplication = production(PlannedAnalysis::Duplication);
 }
 
 /// The config file of a base side with its source, or `None` for discovery
@@ -424,6 +424,18 @@ fn resolve_with(
 ) -> Result<ResolvedRun, ResolveError> {
     let surface = inputs.surface();
     let (env, env_read, env_ignored) = split_env(inputs.env(), surface, inputs.command);
+    let removed = EnvVar::RemovedProductionDuplication;
+    if env.get(removed).is_some() {
+        return Err(ResolveError::input(
+            InputField::Env(removed),
+            InputProblem::Invalid,
+            format!(
+                "{} was removed. Use {}.",
+                removed.name(),
+                EnvVar::ProductionDuplication.name()
+            ),
+        ));
+    }
     if inputs
         .threads
         .as_ref()
@@ -487,7 +499,7 @@ fn resolve_with(
         config_snapshot,
         file,
         dead_code: decisions.dead_code,
-        duplication: decisions.dupes,
+        duplication: decisions.duplication,
         health: decisions.health,
         off,
         on,
@@ -720,9 +732,9 @@ impl Context<'_> {
                 selection: selection.health,
                 production: production.health,
             },
-            dupes: AnalysisDecision {
-                selection: selection.dupes,
-                production: production.dupes,
+            duplication: AnalysisDecision {
+                selection: selection.duplication,
+                production: production.duplication,
             },
         };
         let mut settings = self.settings(&file, path.as_deref());
@@ -801,13 +813,13 @@ impl Context<'_> {
             own_flag: PerAnalysis {
                 dead_code: self.inputs.production_dead_code,
                 health: self.inputs.production_health,
-                dupes: self.inputs.production_dupes,
+                duplication: self.inputs.production_duplication,
             },
             global_env: env(EnvVar::Production),
             own_env: PerAnalysis {
                 dead_code: env(EnvVar::ProductionDeadCode),
                 health: env(EnvVar::ProductionHealth),
-                dupes: env(EnvVar::ProductionDupes),
+                duplication: env(EnvVar::ProductionDuplication),
             },
         }
     }
@@ -823,11 +835,13 @@ impl Context<'_> {
         lossy: bool,
     ) -> Result<(Option<ModeEntry>, Option<ModeEntry>), ResolveError> {
         let needs = |on: bool| {
-            [&decisions.dead_code, &decisions.dupes, &decisions.health]
-                .iter()
-                .any(|decision| {
-                    decision.selection.value().runs() && *decision.production.value() == on
-                })
+            [
+                &decisions.dead_code,
+                &decisions.duplication,
+                &decisions.health,
+            ]
+            .iter()
+            .any(|decision| decision.selection.value().runs() && *decision.production.value() == on)
         };
         let entry = |on: bool| -> Result<Option<ModeEntry>, ResolveError> {
             if !needs(on) {
@@ -951,7 +965,7 @@ fn plan_selections(
     PerAnalysis {
         dead_code: sourced(plan.dead_code, PlannedAnalysis::DeadCode),
         health: sourced(plan.health, PlannedAnalysis::Health),
-        dupes: sourced(plan.duplication, PlannedAnalysis::Duplication),
+        duplication: sourced(plan.duplication, PlannedAnalysis::Duplication),
     }
 }
 

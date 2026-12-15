@@ -94,7 +94,7 @@ lifecycle behavior.
   so the VS Code status bar counted fewer findings than the sidebar (#5321).
   Drift invariant I15 compares the counts of the server with the CLI.
 - The run plans dead code and duplication, never health. Duplication
-  follows `duplicates.enabled`: when the plan skips it, the session does no
+  follows `duplication.enabled`: when the plan skips it, the session does no
   duplication work. Inline complexity reads the config of the dead-code
   session, so it uses the dead-code production mode.
 - The `fallow.production` setting (`initializationOptions.production`) acts
@@ -102,9 +102,9 @@ lifecycle behavior.
   production mode before config resolution, so the rules that production
   mode turns off, such as `unused-dev-dependencies`, are off in the editor
   too. Without the setting, a per-analysis `production` config such as
-  `{"deadCode": true, "dupes": false}` gives the session the dead-code mode.
+  `{"deadCode": true, "duplication": false}` gives the session the dead-code mode.
   The engine session then walks the files of the duplication mode for the
-  duplication pass, so the clone diagnostics match `fallow dupes`.
+  duplication pass, so the clone diagnostics match `fallow duplication`.
 - A discovered config that fails to load, to validate (an external plugin,
   a boundary or a rule pack) or to give workspace metadata gives the default
   config with the editor settings, `fallow.production` included. The run

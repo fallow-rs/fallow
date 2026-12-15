@@ -175,22 +175,22 @@ _FALLOW_TMPS+=("$ANNOTATIONS_FILE")
 case "$FALLOW_COMMAND" in
   dead-code|check|architecture)
     jq -r -f "${ACTION_JQ_DIR}/annotations-check.jq" "$RESULTS_FILE" > "$ANNOTATIONS_FILE" 2>/dev/null || true ;;
-  dupes)
-    jq -r -f "${ACTION_JQ_DIR}/annotations-dupes.jq" "$RESULTS_FILE" > "$ANNOTATIONS_FILE" 2>/dev/null || true ;;
+  duplication)
+    jq -r -f "${ACTION_JQ_DIR}/annotations-duplication.jq" "$RESULTS_FILE" > "$ANNOTATIONS_FILE" 2>/dev/null || true ;;
   health)
     jq -r -f "${ACTION_JQ_DIR}/annotations-health.jq" "$RESULTS_FILE" > "$ANNOTATIONS_FILE" 2>/dev/null || true ;;
   audit)
     {
       jq '.dead_code // empty' "$RESULTS_FILE" | jq -r -f "${ACTION_JQ_DIR}/annotations-check.jq" 2>/dev/null || true
       jq '.complexity // empty' "$RESULTS_FILE" | jq -r -f "${ACTION_JQ_DIR}/annotations-health.jq" 2>/dev/null || true
-      jq '.duplication // empty' "$RESULTS_FILE" | jq -r -f "${ACTION_JQ_DIR}/annotations-dupes.jq" 2>/dev/null || true
+      jq '.duplication // empty' "$RESULTS_FILE" | jq -r -f "${ACTION_JQ_DIR}/annotations-duplication.jq" 2>/dev/null || true
     } > "$ANNOTATIONS_FILE" ;;
   fix) ;;
   "")
     {
       jq '.check // empty' "$RESULTS_FILE" | jq -r -f "${ACTION_JQ_DIR}/annotations-check.jq" 2>/dev/null || true
       jq '.health // empty' "$RESULTS_FILE" | jq -r -f "${ACTION_JQ_DIR}/annotations-health.jq" 2>/dev/null || true
-      jq '.dupes // empty' "$RESULTS_FILE" | jq -r -f "${ACTION_JQ_DIR}/annotations-dupes.jq" 2>/dev/null || true
+      jq '.duplication // empty' "$RESULTS_FILE" | jq -r -f "${ACTION_JQ_DIR}/annotations-duplication.jq" 2>/dev/null || true
     } > "$ANNOTATIONS_FILE" ;;
 esac
 

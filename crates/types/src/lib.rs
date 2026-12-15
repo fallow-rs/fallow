@@ -42,7 +42,7 @@ pub mod discover;
 /// Display forms of project strings for text output and shell commands.
 pub mod display_text;
 /// Shared duplicate-code output contracts.
-pub mod duplicates;
+pub mod duplication;
 /// JSON-output envelope and utility types: `SchemaVersion`, `ToolVersion`,
 /// `ElapsedMs`, `AuditIntroduced`, plus the shared `Meta`, `BaselineDeltas`,
 /// `BaselineMatch`, `RegressionResult`, `EntryPoints`, and `CheckSummary`

@@ -15,7 +15,7 @@ fn telemetry_context_field_purposes() -> Vec<(&'static str, &'static str)> {
     vec![
         (
             "workflow",
-            "Prioritizes audit, dead-code, architecture, health, dupes, and integration workflows.",
+            "Prioritizes audit, dead-code, architecture, health, duplication, and integration workflows.",
         ),
         (
             "integration_surface",
@@ -85,7 +85,7 @@ fn telemetry_result_field_purposes() -> Vec<(&'static str, &'static str)> {
     vec![
         (
             "findings_present",
-            "Whether the analysis surfaced any findings, decoupled from the exit-code gate. On combined and audit workflows it is an OR across sub-analyses; per-analysis find-rate is answerable on the standalone dead_code, architecture, dupes, health, and security workflows.",
+            "Whether the analysis surfaced any findings, decoupled from the exit-code gate. On combined and audit workflows it is an OR across sub-analyses; per-analysis find-rate is answerable on the standalone dead_code, architecture, duplication, health, and security workflows.",
         ),
         (
             "result_count_bucket",

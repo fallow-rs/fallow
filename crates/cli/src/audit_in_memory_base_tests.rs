@@ -103,13 +103,13 @@ fn test_audit_options<'a>(
         changed_since: None,
         production_dead_code: None,
         production_health: None,
-        production_dupes: None,
+        production_duplication: None,
         workspace: None,
         changed_workspaces: None,
         group_by: None,
         dead_code_baseline: None,
         health_baseline: None,
-        dupes_baseline: None,
+        duplication_baseline: None,
         health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
         max_crap: None,
         coverage: None,
@@ -154,7 +154,7 @@ fn run_worktree_snapshot(
 
 fn assert_snapshots_equal(in_memory: &AuditKeySnapshot, worktree: &AuditKeySnapshot) {
     assert_eq!(in_memory.dead_code, worktree.dead_code);
-    assert_eq!(in_memory.dupes, worktree.dupes);
+    assert_eq!(in_memory.duplication, worktree.duplication);
     assert_eq!(in_memory.dupe_groups, worktree.dupe_groups);
     assert_eq!(
         in_memory.accepted_dupe_groups,
@@ -279,7 +279,7 @@ fn in_memory_base_matches_worktree_base_snapshot_on_modified_sources_and_markdow
     };
 
     assert!(!worktree_snapshot.dead_code.is_empty());
-    assert!(!worktree_snapshot.dupes.is_empty());
+    assert!(!worktree_snapshot.duplication.is_empty());
     assert!(!worktree_snapshot.dupe_groups.is_empty());
     assert!(!worktree_snapshot.styling.is_empty());
     assert!(!worktree_snapshot.public_api.is_empty());
@@ -987,7 +987,7 @@ fn no_cache_audit_without_head_styling_findings_matches_worktree_audit() {
     let worktree = run_worktree_snapshot(&backend, &root, "HEAD", &changed_files);
     assert_eq!(snapshot.dead_code, worktree.dead_code);
     assert_eq!(snapshot.health, worktree.health);
-    assert_eq!(snapshot.dupes, worktree.dupes);
+    assert_eq!(snapshot.duplication, worktree.duplication);
 }
 
 fn assert_no_cache_in_memory_matches_worktree_attribution(

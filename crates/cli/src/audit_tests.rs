@@ -2446,7 +2446,7 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
         ))
         .collect(),
         styling: std::iter::once("styling:a".to_string()).collect(),
-        dupes: ["dupe:a".to_string(), "dupe:b".to_string()]
+        duplication: ["dupe:a".to_string(), "dupe:b".to_string()]
             .into_iter()
             .collect(),
         boundary_edges: std::iter::once("ui->-db".to_string()).collect(),
@@ -2585,7 +2585,7 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
     );
     assert_eq!(decoded.health, snapshot.health);
     assert_eq!(decoded.styling, snapshot.styling);
-    assert_eq!(decoded.dupes, snapshot.dupes);
+    assert_eq!(decoded.duplication, snapshot.duplication);
     assert_eq!(decoded.boundary_edges, snapshot.boundary_edges);
     assert_eq!(decoded.cycles, snapshot.cycles);
     assert_eq!(decoded.public_api, snapshot.public_api);
@@ -3010,13 +3010,13 @@ fn audit_base_snapshot_cache_rejects_mismatched_key() {
         changed_since: Some("HEAD"),
         production_dead_code: None,
         production_health: None,
-        production_dupes: None,
+        production_duplication: None,
         workspace: None,
         changed_workspaces: None,
         group_by: None,
         dead_code_baseline: None,
         health_baseline: None,
-        dupes_baseline: None,
+        duplication_baseline: None,
         health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
         max_crap: None,
         coverage: None,
@@ -3056,7 +3056,7 @@ fn audit_base_snapshot_cache_rejects_mismatched_key() {
         unprovable_dead_code: vec![],
         health: vec![],
         styling: vec![],
-        dupes: vec![],
+        duplication: vec![],
         boundary_edges: vec![],
         cycles: vec![],
         public_api: vec![],
@@ -3104,13 +3104,13 @@ fn audit_base_snapshot_cache_key_includes_extended_config() {
         changed_since: Some("HEAD"),
         production_dead_code: None,
         production_health: None,
-        production_dupes: None,
+        production_duplication: None,
         workspace: None,
         changed_workspaces: None,
         group_by: None,
         dead_code_baseline: None,
         health_baseline: None,
-        dupes_baseline: None,
+        duplication_baseline: None,
         health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
         max_crap: None,
         coverage: None,
@@ -3186,13 +3186,13 @@ fn audit_gate_all_skips_base_snapshot() {
         changed_since: Some("HEAD"),
         production_dead_code: None,
         production_health: None,
-        production_dupes: None,
+        production_duplication: None,
         workspace: None,
         changed_workspaces: None,
         group_by: None,
         dead_code_baseline: None,
         health_baseline: None,
-        dupes_baseline: None,
+        duplication_baseline: None,
         health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
         max_crap: None,
         coverage: None,
@@ -3246,7 +3246,7 @@ fn audit_gate_new_only_skips_base_snapshot_for_docs_only_diff() {
     .expect("package.json should be written");
     fs::write(
         root.join(".fallowrc.json"),
-        r#"{"duplicates":{"minTokens":5,"minLines":2,"mode":"strict"}}"#,
+        r#"{"duplication":{"minTokens":5,"minLines":2,"mode":"strict"}}"#,
     )
     .expect("config should be written");
     let duplicated = "export function same(input: number): number {\n  const doubled = input * 2;\n  const shifted = doubled + 1;\n  return shifted;\n}\n";
@@ -3261,10 +3261,10 @@ fn audit_gate_new_only_skips_base_snapshot_for_docs_only_diff() {
         &["-c", "commit.gpgsign=false", "commit", "-m", "initial"],
     );
     fs::write(root.join("README.md"), "after\n").expect("readme should be modified");
-    fs::create_dir_all(root.join(".fallow/cache/dupes-tokens-v2"))
+    fs::create_dir_all(root.join(".fallow/cache/duplication-tokens-v2"))
         .expect("cache dir should be created");
     fs::write(
-        root.join(".fallow/cache/dupes-tokens-v2/cache.bin"),
+        root.join(".fallow/cache/duplication-tokens-v2/cache.bin"),
         b"cache",
     )
     .expect("cache artifact should be written");
@@ -3288,13 +3288,13 @@ fn audit_gate_new_only_skips_base_snapshot_for_docs_only_diff() {
         changed_since: Some("HEAD"),
         production_dead_code: None,
         production_health: None,
-        production_dupes: None,
+        production_duplication: None,
         workspace: None,
         changed_workspaces: None,
         group_by: None,
         dead_code_baseline: None,
         health_baseline: None,
-        dupes_baseline: None,
+        duplication_baseline: None,
         health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
         max_crap: None,
         coverage: None,
@@ -3391,13 +3391,13 @@ fn audit_reuses_dead_code_parse_for_health_when_production_matches() {
         changed_since: Some("HEAD"),
         production_dead_code: None,
         production_health: None,
-        production_dupes: None,
+        production_duplication: None,
         workspace: None,
         changed_workspaces: None,
         group_by: None,
         dead_code_baseline: None,
         health_baseline: None,
-        dupes_baseline: None,
+        duplication_baseline: None,
         health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
         max_crap: None,
         coverage: None,
@@ -3423,8 +3423,8 @@ fn audit_reuses_dead_code_parse_for_health_when_production_matches() {
     assert!(timings.discover_ms.abs() < f64::EPSILON);
     assert!(timings.parse_ms.abs() < f64::EPSILON);
     assert!(
-        result.dupes.is_some(),
-        "dupes should run when changed files exist"
+        result.duplication.is_some(),
+        "duplication should run when changed files exist"
     );
 }
 
@@ -3446,7 +3446,7 @@ fn audit_new_only_does_not_gate_reshaped_clone_group_without_added_lines() {
     fs::create_dir_all(root.join("src")).expect("src dir should be created");
     fs::write(
         root.join("package.json"),
-        r#"{"name":"audit-dupes-reshape","main":"src/index.ts"}"#,
+        r#"{"name":"audit-duplication-reshape","main":"src/index.ts"}"#,
     )
     .expect("package.json should be written");
     fs::write(
@@ -3485,13 +3485,13 @@ fn audit_new_only_does_not_gate_reshaped_clone_group_without_added_lines() {
         changed_since: Some("HEAD"),
         production_dead_code: None,
         production_health: None,
-        production_dupes: None,
+        production_duplication: None,
         workspace: None,
         changed_workspaces: None,
         group_by: None,
         dead_code_baseline: None,
         health_baseline: None,
-        dupes_baseline: None,
+        duplication_baseline: None,
         health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
         max_crap: None,
         coverage: None,
@@ -3512,9 +3512,9 @@ fn audit_new_only_does_not_gate_reshaped_clone_group_without_added_lines() {
     };
 
     let result = execute_audit(&opts).expect("audit should execute");
-    let dupes = result.dupes.as_ref().expect("dupes should run");
+    let duplication = result.duplication.as_ref().expect("duplication should run");
     assert!(
-        !dupes.report.clone_groups.is_empty(),
+        !duplication.report.clone_groups.is_empty(),
         "the scaffolding clone group should still be reported"
     );
     assert!(
@@ -3538,11 +3538,11 @@ fn audit_new_only_does_not_gate_reshaped_clone_group_without_added_lines() {
 fn assert_reshaped_demotion_observability(result: &AuditResult) {
     let comparison = result.comparison.as_ref().expect("comparison retained");
     assert!(
-        comparison.dupes.demoted_count() >= 1,
+        comparison.duplication.demoted_count() >= 1,
         "the re-shaped group must be recorded as demoted"
     );
     assert!(
-        comparison.dupes.demoted_count() <= comparison.dupes.inherited_count(),
+        comparison.duplication.demoted_count() <= comparison.duplication.inherited_count(),
         "demoted groups stay counted as inherited"
     );
     assert!(
@@ -3593,12 +3593,12 @@ fn pasted_clone_audit_repo() -> tempfile::TempDir {
     fs::create_dir_all(root.join("src")).expect("src dir should be created");
     fs::write(
         root.join("package.json"),
-        r#"{"name":"audit-dupes-paste","main":"src/index.ts"}"#,
+        r#"{"name":"audit-duplication-paste","main":"src/index.ts"}"#,
     )
     .expect("package.json should be written");
     fs::write(
         root.join(".fallowrc.json"),
-        r#"{"duplicates":{"threshold":1.0}}"#,
+        r#"{"duplication":{"threshold":1.0}}"#,
     )
     .expect("config should be written");
     fs::write(
@@ -3654,13 +3654,13 @@ fn audit_new_only_still_gates_pasted_clone_as_introduced() {
         changed_since: Some("HEAD"),
         production_dead_code: None,
         production_health: None,
-        production_dupes: None,
+        production_duplication: None,
         workspace: None,
         changed_workspaces: None,
         group_by: None,
         dead_code_baseline: None,
         health_baseline: None,
-        dupes_baseline: None,
+        duplication_baseline: None,
         health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
         max_crap: None,
         coverage: None,
@@ -3681,9 +3681,9 @@ fn audit_new_only_still_gates_pasted_clone_as_introduced() {
     };
 
     let result = execute_audit(&opts).expect("audit should execute");
-    let dupes = result.dupes.as_ref().expect("dupes should run");
+    let duplication = result.duplication.as_ref().expect("duplication should run");
     assert!(
-        !dupes.report.clone_groups.is_empty(),
+        !duplication.report.clone_groups.is_empty(),
         "the pasted clone group should be reported"
     );
     assert!(
@@ -3703,7 +3703,7 @@ fn audit_new_only_still_gates_pasted_clone_as_introduced() {
     // Issue #2220: no demotion happened, so nothing may carry the marker and
     // the verdict/exit code stay exactly as pinned above.
     let comparison = result.comparison.as_ref().expect("comparison retained");
-    assert_eq!(comparison.dupes.demoted_count(), 0);
+    assert_eq!(comparison.duplication.demoted_count(), 0);
     assert_eq!(
         crate::audit::print_audit_result(&result, true, false),
         exit_gate_failed(),
@@ -3722,13 +3722,13 @@ fn audit_new_only_still_gates_pasted_clone_as_introduced() {
 }
 
 #[test]
-fn audit_dupes_falls_back_to_own_discovery_when_health_off() {
+fn audit_duplication_falls_back_to_own_discovery_when_health_off() {
     let tmp = tempfile::TempDir::new().expect("temp dir should be created");
     let root = tmp.path();
     fs::create_dir_all(root.join("src")).expect("src dir should be created");
     fs::write(
         root.join("package.json"),
-        r#"{"name":"audit-dupes-fallback","main":"src/index.ts"}"#,
+        r#"{"name":"audit-duplication-fallback","main":"src/index.ts"}"#,
     )
     .expect("package.json should be written");
     fs::write(
@@ -3771,13 +3771,13 @@ fn audit_dupes_falls_back_to_own_discovery_when_health_off() {
         changed_since: Some("HEAD"),
         production_dead_code: Some(true),
         production_health: Some(false),
-        production_dupes: Some(false),
+        production_duplication: Some(false),
         workspace: None,
         changed_workspaces: None,
         group_by: None,
         dead_code_baseline: None,
         health_baseline: None,
-        dupes_baseline: None,
+        duplication_baseline: None,
         health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
         max_crap: None,
         coverage: None,
@@ -3798,7 +3798,7 @@ fn audit_dupes_falls_back_to_own_discovery_when_health_off() {
     };
 
     let result = execute_audit(&opts).expect("audit should execute");
-    assert!(result.dupes.is_some(), "dupes should still run");
+    assert!(result.duplication.is_some(), "duplication should still run");
 }
 
 fn inherited_duplicate_audit_repo() -> tempfile::TempDir {
@@ -3815,7 +3815,7 @@ fn inherited_duplicate_audit_repo() -> tempfile::TempDir {
     .expect("package.json should be written");
     fs::write(
         root.join(".fallowrc.json"),
-        r#"{"duplicates":{"minTokens":10,"minLines":3,"mode":"strict"}}"#,
+        r#"{"duplication":{"minTokens":10,"minLines":3,"mode":"strict"}}"#,
     )
     .expect("config should be written");
 
@@ -3865,13 +3865,13 @@ fn audit_gate_new_only_inherits_pre_existing_duplicates_in_focused_files() {
         changed_since: Some("HEAD~1"),
         production_dead_code: None,
         production_health: None,
-        production_dupes: None,
+        production_duplication: None,
         workspace: None,
         changed_workspaces: None,
         group_by: None,
         dead_code_baseline: None,
         health_baseline: None,
-        dupes_baseline: None,
+        duplication_baseline: None,
         health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
         max_crap: None,
         coverage: None,
@@ -3896,9 +3896,13 @@ fn audit_gate_new_only_inherits_pre_existing_duplicates_in_focused_files() {
         result.base_snapshot_skipped,
         "comment-only JS/TS diffs should reuse current keys as the base snapshot"
     );
-    let dupes_report = &result.dupes.as_ref().expect("dupes should run").report;
+    let duplication_report = &result
+        .duplication
+        .as_ref()
+        .expect("duplication should run")
+        .report;
     assert!(
-        !dupes_report.clone_groups.is_empty(),
+        !duplication_report.clone_groups.is_empty(),
         "current run should detect the pre-existing duplicate"
     );
     assert_eq!(
@@ -4007,13 +4011,13 @@ export function App() {
         changed_since: Some("HEAD"),
         production_dead_code: None,
         production_health: None,
-        production_dupes: None,
+        production_duplication: None,
         workspace: None,
         changed_workspaces: None,
         group_by: None,
         dead_code_baseline: None,
         health_baseline: None,
-        dupes_baseline: None,
+        duplication_baseline: None,
         health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
         max_crap: None,
         coverage: None,
@@ -4094,13 +4098,13 @@ fn audit_base_uses_new_explicit_config_without_hard_failure() {
         changed_since: Some("HEAD"),
         production_dead_code: None,
         production_health: None,
-        production_dupes: None,
+        production_duplication: None,
         workspace: None,
         changed_workspaces: None,
         group_by: None,
         dead_code_baseline: None,
         health_baseline: None,
-        dupes_baseline: None,
+        duplication_baseline: None,
         health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
         max_crap: None,
         coverage: None,
@@ -4179,13 +4183,13 @@ fn audit_base_current_config_attribution_survives_cache_hit() {
         changed_since: Some("HEAD"),
         production_dead_code: None,
         production_health: None,
-        production_dupes: None,
+        production_duplication: None,
         workspace: None,
         changed_workspaces: None,
         group_by: None,
         dead_code_baseline: None,
         health_baseline: None,
-        dupes_baseline: None,
+        duplication_baseline: None,
         health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
         max_crap: None,
         coverage: None,
@@ -4247,7 +4251,7 @@ fn audit_base_current_config_attribution_survives_cache_hit() {
 }
 
 #[test]
-fn audit_dupes_only_materializes_groups_touching_changed_files() {
+fn audit_duplication_only_materializes_groups_touching_changed_files() {
     let tmp = tempfile::TempDir::new().expect("temp dir should be created");
     // The audit names files under the `dunce` spelling of the root, without
     // the Windows `\\?\` verbatim prefix that `std::fs::canonicalize` adds.
@@ -4256,12 +4260,12 @@ fn audit_dupes_only_materializes_groups_touching_changed_files() {
     fs::create_dir_all(root.join("src")).expect("src dir should be created");
     fs::write(
         root.join("package.json"),
-        r#"{"name":"audit-dupes-focus","main":"src/changed.ts"}"#,
+        r#"{"name":"audit-duplication-focus","main":"src/changed.ts"}"#,
     )
     .expect("package.json should be written");
     fs::write(
         root.join(".fallowrc.json"),
-        r#"{"duplicates":{"minTokens":5,"minLines":2,"mode":"strict"}}"#,
+        r#"{"duplication":{"minTokens":5,"minLines":2,"mode":"strict"}}"#,
     )
     .expect("config should be written");
 
@@ -4297,13 +4301,13 @@ fn audit_dupes_only_materializes_groups_touching_changed_files() {
         changed_since: Some("HEAD"),
         production_dead_code: None,
         production_health: None,
-        production_dupes: None,
+        production_duplication: None,
         workspace: None,
         changed_workspaces: None,
         group_by: None,
         dead_code_baseline: None,
         health_baseline: None,
-        dupes_baseline: None,
+        duplication_baseline: None,
         health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
         max_crap: None,
         coverage: None,
@@ -4324,14 +4328,14 @@ fn audit_dupes_only_materializes_groups_touching_changed_files() {
     };
 
     let result = execute_audit(&opts).expect("audit should execute");
-    let dupes = result.dupes.expect("dupes should run");
+    let duplication = result.duplication.expect("duplication should run");
     let changed_path = root.join("src/changed.ts");
 
     assert!(
-        !dupes.report.clone_groups.is_empty(),
+        !duplication.report.clone_groups.is_empty(),
         "changed file should still match unchanged duplicate code"
     );
-    assert!(dupes.report.clone_groups.iter().all(|group| {
+    assert!(duplication.report.clone_groups.iter().all(|group| {
         group
             .instances
             .iter()
@@ -4463,13 +4467,13 @@ fn audit_envelope_states_a_failed_type_aware_completeness_gate() {
         changed_since: Some("HEAD"),
         production_dead_code: None,
         production_health: None,
-        production_dupes: None,
+        production_duplication: None,
         workspace: None,
         changed_workspaces: None,
         group_by: None,
         dead_code_baseline: None,
         health_baseline: None,
-        dupes_baseline: None,
+        duplication_baseline: None,
         health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
         max_crap: None,
         coverage: None,

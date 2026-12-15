@@ -76,7 +76,7 @@ pub enum ProgrammaticEntry {
         /// The production mode of the health analysis.
         production_health: Option<bool>,
         /// The production mode of the duplication analysis.
-        production_dupes: Option<bool>,
+        production_duplication: Option<bool>,
     },
     /// The audit runner.
     Audit {
@@ -94,7 +94,7 @@ pub enum ProgrammaticEntry {
         /// The production mode of the health analysis.
         production_health: Option<bool>,
         /// The production mode of the duplication analysis.
-        production_dupes: Option<bool>,
+        production_duplication: Option<bool>,
     },
 }
 
@@ -104,7 +104,7 @@ impl ProgrammaticEntry {
     pub const fn command(&self) -> CommandKind {
         match self {
             Self::DeadCode => CommandKind::DeadCode,
-            Self::Duplication => CommandKind::Dupes,
+            Self::Duplication => CommandKind::Duplication,
             Self::Health => CommandKind::Health,
             Self::FeatureFlags => CommandKind::Flags,
             Self::List => CommandKind::List,
@@ -298,10 +298,10 @@ const PRODUCTION_HEALTH: OptionName = OptionName {
     node: "productionHealth",
     mcp: "production_health",
 };
-const PRODUCTION_DUPES: OptionName = OptionName {
-    api: "production_dupes",
-    node: "productionDupes",
-    mcp: "production_dupes",
+const PRODUCTION_DUPLICATION: OptionName = OptionName {
+    api: "production_duplication",
+    node: "productionDuplication",
+    mcp: "production_duplication",
 };
 const AUDIT_BASE: OptionName = OptionName {
     api: "audit.base",
@@ -407,28 +407,36 @@ fn set_production(
             production,
             production_dead_code,
             production_health,
-            production_dupes,
+            production_duplication,
             ..
         } => (
             global_option(*production, AUDIT_PRODUCTION),
-            Some((*production_dead_code, *production_health, *production_dupes)),
+            Some((
+                *production_dead_code,
+                *production_health,
+                *production_duplication,
+            )),
         ),
         ProgrammaticEntry::Combined {
             production_dead_code,
             production_health,
-            production_dupes,
+            production_duplication,
             ..
         } => (
             global_option(options.production, PRODUCTION),
-            Some((*production_dead_code, *production_health, *production_dupes)),
+            Some((
+                *production_dead_code,
+                *production_health,
+                *production_duplication,
+            )),
         ),
         _ => (global_option(options.production, PRODUCTION), None),
     };
     inputs.production = global;
-    if let Some((dead_code, health, dupes)) = per_analysis {
+    if let Some((dead_code, health, duplication)) = per_analysis {
         inputs.production_dead_code = own(dead_code, PRODUCTION_DEAD_CODE);
         inputs.production_health = own(health, PRODUCTION_HEALTH);
-        inputs.production_dupes = own(dupes, PRODUCTION_DUPES);
+        inputs.production_duplication = own(duplication, PRODUCTION_DUPLICATION);
     }
 }
 
@@ -439,7 +447,7 @@ const CONFIG_PATH_CONTEXT: &str = "analysis.configPath";
 pub const COMBINED_EMPTY_MESSAGE: &str = "combined analysis requires at least one enabled section";
 
 /// The message of `FALLOW_AUDIT_NO_ANALYSIS`.
-pub const AUDIT_NO_ANALYSIS_MESSAGE: &str = "this audit selects no domain: the options, the audit.deadCode, audit.health and audit.dupes config keys, and duplicates.enabled leave nothing to run";
+pub const AUDIT_NO_ANALYSIS_MESSAGE: &str = "this audit selects no domain: the options, the audit.deadCode, audit.health and audit.duplication config keys, and duplication.enabled leave nothing to run";
 
 /// The structured error of a resolver error, with the code and the context
 /// that the typed runners return.

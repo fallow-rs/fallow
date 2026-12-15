@@ -1,4 +1,4 @@
-use crate::duplicates::EngineCloneMetadata;
+use crate::duplication::EngineCloneMetadata;
 use crate::programmatic::ComplexityFlags;
 use fallow_config::{AuditGate, FallowConfig, HealthConfig};
 use fallow_types::output_format::OutputFormat;
@@ -384,7 +384,7 @@ fn audit_production_mode_branches_preserve_per_section_workspace_scope() {
         let output = run_fixture_audit(&AuditOptions {
             production_dead_code: Some(modes.dead_code),
             production_health: Some(modes.health),
-            production_dupes: Some(modes.dupes),
+            production_duplication: Some(modes.duplication),
             ..workspace_modes_audit_options(project.path())
         })
         .unwrap_or_else(|error| panic!("audit mask {mask:03b} failed: {error}"));
@@ -401,8 +401,8 @@ fn audit_config_production_modes_scope_each_section() {
     for mask in 0_u8..8 {
         let modes = ProductionModesMask::from(mask);
         let project = audit_workspace_modes_fixture(&format!(
-            r#","production":{{"deadCode":{},"health":{},"dupes":{}}}"#,
-            modes.dead_code, modes.health, modes.dupes
+            r#","production":{{"deadCode":{},"health":{},"duplication":{}}}"#,
+            modes.dead_code, modes.health, modes.duplication
         ));
         let output = run_fixture_audit(&workspace_modes_audit_options(project.path()))
             .unwrap_or_else(|error| panic!("audit mask {mask:03b} failed: {error}"));
@@ -414,7 +414,7 @@ fn audit_config_production_modes_scope_each_section() {
 struct ProductionModesMask {
     dead_code: bool,
     health: bool,
-    dupes: bool,
+    duplication: bool,
 }
 
 impl From<u8> for ProductionModesMask {
@@ -422,7 +422,7 @@ impl From<u8> for ProductionModesMask {
         Self {
             dead_code: mask & 0b001 != 0,
             health: mask & 0b010 != 0,
-            dupes: mask & 0b100 != 0,
+            duplication: mask & 0b100 != 0,
         }
     }
 }
@@ -452,7 +452,7 @@ fn assert_audit_sections_follow_modes(
 
     let dead_code = json["dead_code"].to_string();
     let complexity = json["health"].to_string();
-    let duplication = json["dupes"].to_string();
+    let duplication = json["duplication"].to_string();
     assert_eq!(
         dead_code.contains("mode-sentinel.test.ts"),
         !modes.dead_code,
@@ -465,7 +465,7 @@ fn assert_audit_sections_follow_modes(
     );
     assert_eq!(
         duplication.contains("mode-sentinel.test.ts"),
-        !modes.dupes,
+        !modes.duplication,
         "duplication scope mismatch for mask {mask:03b}: {duplication}"
     );
 
@@ -478,7 +478,11 @@ fn assert_audit_sections_follow_modes(
     // A clone group is in scope when one of its instances is, and it
     // keeps every instance, so a copy in workspace B may show next to
     // the copy in workspace A. No group may be only in workspace B.
-    for group in json["dupes"]["findings"].as_array().into_iter().flatten() {
+    for group in json["duplication"]["findings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
         assert!(
             group["details"]["instances"]
                 .as_array()
@@ -609,7 +613,7 @@ fn audit_workspace_modes_fixture(extra_config: &str) -> tempfile::TempDir {
         project.path().join(".fallowrc.json"),
         format!(
             r#"{{
-  "duplicates": {{
+  "duplication": {{
 "minTokens": 10,
 "minLines": 2,
 "ignoreDefaults": false

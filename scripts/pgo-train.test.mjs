@@ -136,9 +136,9 @@ test("training passes when a later run gets the process ID of an earlier run", (
 
 test("training stops when a CLI run writes no raw profile", () => {
   withTrainingSetup(({ trainWith }) => {
-    const result = trainWith({ FAKE_NO_PROFILE: "dupes" });
+    const result = trainWith({ FAKE_NO_PROFILE: "duplication" });
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /preact dupes wrote no raw profile/u);
+    assert.match(result.stderr, /preact duplication wrote no raw profile/u);
   });
 });
 

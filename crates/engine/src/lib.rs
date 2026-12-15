@@ -101,7 +101,7 @@ pub mod diff_source;
 #[cfg(feature = "analysis")]
 pub mod discover;
 #[cfg(feature = "analysis")]
-pub mod duplicates;
+pub mod duplication;
 #[cfg(feature = "analysis")]
 mod effective_severity;
 #[cfg(feature = "analysis")]
@@ -704,7 +704,7 @@ mod tests {
 
         let session = AnalysisSession::load(temp.path(), None).expect("session loads");
         let first = session
-            .analyze_project_with(&fallow_config::DuplicatesConfig::default(), true)
+            .analyze_project_with(&fallow_config::DuplicationConfig::default(), true)
             .expect("first analysis succeeds");
         assert!(first.dead_code.results.unused_exports.is_empty());
 
@@ -715,7 +715,7 @@ mod tests {
         .expect("updated source file");
 
         let second = session
-            .analyze_project_with(&fallow_config::DuplicatesConfig::default(), true)
+            .analyze_project_with(&fallow_config::DuplicationConfig::default(), true)
             .expect("second analysis succeeds");
         assert!(
             second
@@ -738,7 +738,7 @@ mod tests {
         std::fs::write(src.join("b.ts"), repeated).expect("source file");
 
         let session = AnalysisSession::load(temp.path(), None).expect("session loads");
-        let mut config = session.config().duplicates.clone();
+        let mut config = session.config().duplication.clone();
         config.min_tokens = 1;
         config.min_lines = 1;
 
@@ -910,7 +910,7 @@ mod tests {
         changed_files.insert(source.clone());
         let artifacts = session
             .analyze_project_with_artifacts(
-                &session.config().duplicates,
+                &session.config().duplication,
                 ProjectAnalysisArtifactOptions {
                     retain_complexity_artifacts: true,
                     retain_graph: true,
@@ -937,7 +937,7 @@ mod tests {
 
         let lightweight = session
             .analyze_project_with_artifacts(
-                &session.config().duplicates,
+                &session.config().duplication,
                 ProjectAnalysisArtifactOptions::default(),
             )
             .expect("project analysis succeeds");
@@ -963,7 +963,7 @@ mod tests {
         std::fs::write(src.join("b.ts"), repeated).expect("source file");
 
         let session = AnalysisSession::load(temp.path(), None).expect("session loads");
-        let mut config = session.config().duplicates.clone();
+        let mut config = session.config().duplication.clone();
         config.min_tokens = 1;
         config.min_lines = 1;
 
@@ -1013,11 +1013,11 @@ mod tests {
         std::fs::write(generated.join("generated.ts"), repeated).expect("generated file");
 
         let session = AnalysisSession::load(temp.path(), None).expect("session loads");
-        let mut config = session.config().duplicates.clone();
+        let mut config = session.config().duplication.clone();
         config.min_tokens = 1;
         config.min_lines = 1;
 
-        let analysis = session.find_duplicates_with_defaults(&config, None);
+        let analysis = session.find_duplication_with_defaults(&config, None);
 
         assert!(!analysis.report.clone_groups.is_empty());
         assert!(analysis.default_ignore_skips.total > 0);

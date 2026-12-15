@@ -117,7 +117,7 @@ fn a_run_asked_for_nothing_emits_no_request_outcomes_key() {
     let root = root_arg(&project);
     for args in [
         vec!["dead-code", "--root", root, "--format", "json", "--quiet"],
-        vec!["dupes", "--root", root, "--format", "json", "--quiet"],
+        vec!["duplication", "--root", root, "--format", "json", "--quiet"],
         vec!["health", "--root", root, "--format", "json", "--quiet"],
         vec!["security", "--root", root, "--format", "json", "--quiet"],
         vec!["flags", "--root", root, "--format", "json", "--quiet"],
@@ -149,7 +149,7 @@ fn an_unresolvable_changed_since_reports_not_applied_on_every_carrying_command()
     let root = root_arg(&project);
     for command in [
         vec!["dead-code"],
-        vec!["dupes"],
+        vec!["duplication"],
         vec!["health"],
         vec!["security"],
         vec!["flags"],
@@ -759,7 +759,7 @@ fn an_applied_changed_since_publishes_the_analyzed_files_it_left() {
     };
     for command in [
         vec!["dead-code"],
-        vec!["dupes"],
+        vec!["duplication"],
         vec!["health"],
         vec!["security"],
         vec!["flags"],
@@ -803,7 +803,7 @@ fn changed_since_scope_size_is_the_union_over_the_analyses_of_a_run() {
     let root = root_arg(&repo);
     std::fs::write(
         root_path.join(".fallowrc.json"),
-        r#"{"production":{"deadCode":false,"health":true,"dupes":true}}"#,
+        r#"{"production":{"deadCode":false,"health":true,"duplication":true}}"#,
     )
     .expect("config");
     git(root_path, &["add", "."]);
@@ -837,14 +837,18 @@ fn changed_since_scope_size_is_the_union_over_the_analyses_of_a_run() {
         "dead code keeps the test file"
     );
     assert_eq!(scope_size(&["health"]), 0, "health drops the test file");
-    assert_eq!(scope_size(&["dupes"]), 0, "duplication drops the test file");
+    assert_eq!(
+        scope_size(&["duplication"]),
+        0,
+        "duplication drops the test file"
+    );
     assert_eq!(
         scope_size(&[]),
         1,
         "the combined run counts the file its dead-code section analyzed"
     );
     assert_eq!(
-        scope_size(&["--only", "health,dupes"]),
+        scope_size(&["--only", "health,duplication"]),
         0,
         "a combined run without dead code analyzed no changed file"
     );

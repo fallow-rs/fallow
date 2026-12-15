@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 use fallow_extract::suppress::ParsedSuppressions;
-use fallow_types::duplicates::RangeMarkerFinding;
+use fallow_types::duplication::RangeMarkerFinding;
 use rustc_hash::FxHashMap;
 
 use super::TokenizedFile;

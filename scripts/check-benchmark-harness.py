@@ -37,7 +37,7 @@ TYPE_AWARE_MANIFEST = REPO_ROOT / "tools" / "type-aware-sidecar" / "package.json
 MAX_BENCHES_PER_SHARD = 1_000
 NOISY_FAST_TARGETS = {
     ("fallow-core", "scaling_analysis"),
-    ("fallow-engine", "dupes_pipeline"),
+    ("fallow-engine", "duplication_pipeline"),
 }
 LOCAL_ONLY_TARGETS = {
     ("fallow-benchmarks", "programmatic_commands"),
@@ -46,7 +46,7 @@ LOCAL_ONLY_TARGETS = {
 REQUIRED_FAST_TARGETS = {
     ("fallow-core", "analysis"),
     ("fallow-core", "entry_point_discovery"),
-    ("fallow-engine", "dupes_detect"),
+    ("fallow-engine", "duplication_detect"),
     ("fallow-engine", "similar_code"),
     ("fallow-benchmarks", "programmatic_stable"),
     ("fallow-benchmarks", "representative_sources"),
@@ -59,7 +59,7 @@ REQUIRED_FAST_TARGETS = {
 }
 REQUIRED_FULL_TARGETS = {
     ("fallow-core", "scaling_analysis"),
-    ("fallow-engine", "dupes_pipeline"),
+    ("fallow-engine", "duplication_pipeline"),
 }
 
 

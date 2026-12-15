@@ -57,7 +57,7 @@ static CHANGED_SINCE_ANALYZED: Mutex<Option<FxHashSet<PathBuf>>> = Mutex::new(No
 
 /// The `workspaces.changedSince` map as the run's first analysis resolved it.
 ///
-/// `check` and `dupes` of a combined run resolve the same map against the
+/// `check` and `duplication` of a combined run resolve the same map against the
 /// same workspaces, so they share one resolution: Git resolves each mapped
 /// ref once per run, and both sections publish the same outcome.
 static PACKAGE_BASELINES: PackageBaselineCache = PackageBaselineCache::new();

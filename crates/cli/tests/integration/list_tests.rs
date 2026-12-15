@@ -609,7 +609,7 @@ fn every_envelope_reports_one_entry_per_directory_for_a_glob_in_two_manifests() 
         ["--only", "health", "--format", "json", "--quiet"].as_slice(),
         ["dead-code", "--format", "json", "--quiet"].as_slice(),
         ["health", "--format", "json", "--quiet"].as_slice(),
-        ["dupes", "--format", "json", "--quiet"].as_slice(),
+        ["duplication", "--format", "json", "--quiet"].as_slice(),
         ["list", "--format", "json", "--quiet"].as_slice(),
         ["list", "--workspaces", "--format", "json", "--quiet"].as_slice(),
         ["workspaces", "--format", "json", "--quiet"].as_slice(),
@@ -668,7 +668,7 @@ fn a_dotted_glob_declared_once_reports_the_undotted_spelling_everywhere() {
     for args in [
         ["dead-code", "--format", "json", "--quiet"].as_slice(),
         ["health", "--format", "json", "--quiet"].as_slice(),
-        ["dupes", "--format", "json", "--quiet"].as_slice(),
+        ["duplication", "--format", "json", "--quiet"].as_slice(),
         ["list", "--format", "json", "--quiet"].as_slice(),
         ["list", "--workspaces", "--format", "json", "--quiet"].as_slice(),
         ["workspaces", "--format", "json", "--quiet"].as_slice(),
@@ -743,7 +743,11 @@ fn list_rejects_global_baseline_flags() {
         let message = doc["message"].as_str().unwrap_or_default();
         assert!(message.contains("`fallow list`"), "{message}");
         assert!(message.contains(flag), "{message}");
-        for supported in ["`fallow dead-code`", "`fallow dupes`", "`fallow health`"] {
+        for supported in [
+            "`fallow dead-code`",
+            "`fallow duplication`",
+            "`fallow health`",
+        ] {
             assert!(
                 message.contains(supported),
                 "list {flag}: message names {supported}: {message}"

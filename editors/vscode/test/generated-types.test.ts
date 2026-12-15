@@ -17,8 +17,8 @@ import type {
   CheckSchemaVersion,
   CombinedOutput,
   CombinedSchemaVersion,
-  DupesSchemaVersion,
-  DupesOutput,
+  DuplicationSchemaVersion,
+  DuplicationOutput,
   FeatureFlagsSchemaVersion,
   HealthSchemaVersion,
   HealthOutput,
@@ -59,7 +59,7 @@ describe("generated/output-contract.d.ts", () => {
     expectTypeOf<IsNarrowNumber<AuditSchemaVersion>>().toEqualTypeOf<true>();
     expectTypeOf<IsNarrowNumber<CheckSchemaVersion>>().toEqualTypeOf<true>();
     expectTypeOf<IsNarrowNumber<CombinedSchemaVersion>>().toEqualTypeOf<true>();
-    expectTypeOf<IsNarrowNumber<DupesSchemaVersion>>().toEqualTypeOf<true>();
+    expectTypeOf<IsNarrowNumber<DuplicationSchemaVersion>>().toEqualTypeOf<true>();
     expectTypeOf<IsNarrowNumber<FeatureFlagsSchemaVersion>>().toEqualTypeOf<true>();
     expectTypeOf<IsNarrowNumber<HealthSchemaVersion>>().toEqualTypeOf<true>();
     expectTypeOf<IsNarrowNumber<TypeAwareStatusSchemaVersion>>().toEqualTypeOf<true>();
@@ -106,7 +106,7 @@ describe("generated/output-contract.d.ts", () => {
     expect(sample.mutedCategories).toEqual(["code-duplication"]);
   });
 
-  it("exposes CombinedOutput with optional dead_code/dupes/health branches", () => {
+  it("exposes CombinedOutput with optional dead_code/duplication/health branches", () => {
     const sample: CombinedOutput = {
       protocol_version: 1,
       exit_code: 0,
@@ -117,7 +117,7 @@ describe("generated/output-contract.d.ts", () => {
       elapsed_ms: 0,
     };
     expect(sample.dead_code).toBeUndefined();
-    expect(sample.dupes).toBeUndefined();
+    expect(sample.duplication).toBeUndefined();
     expect(sample.health).toBeUndefined();
   });
 
@@ -161,10 +161,10 @@ describe("generated/output-contract.d.ts", () => {
     expect(sample.total_issues).toBe(0);
   });
 
-  it("describes DupesOutput and HealthOutput as object shapes", () => {
-    const dupes: Partial<DupesOutput> = {};
+  it("describes DuplicationOutput and HealthOutput as object shapes", () => {
+    const duplication: Partial<DuplicationOutput> = {};
     const health: Partial<HealthOutput> = {};
-    expect(dupes).toEqual({});
+    expect(duplication).toEqual({});
     expect(health).toEqual({});
   });
 

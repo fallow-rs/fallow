@@ -30,7 +30,7 @@ fn create_production_config(root: std::path::PathBuf) -> fallow_config::Resolved
         effect: fallow_config::EffectConfig::default(),
         test_only_exports: fallow_config::TestOnlyExportsConfig::default(),
         low_signal_tests: fallow_config::LowSignalTestsConfig::default(),
-        duplicates: fallow_config::DuplicatesConfig::default(),
+        duplication: fallow_config::DuplicationConfig::default(),
         similar_code: fallow_config::SimilarCodeConfig::default(),
         mutation: fallow_config::MutationConfig::default(),
         health: fallow_config::HealthConfig::default(),
@@ -244,7 +244,7 @@ fn analyze_project_honors_per_analysis_dead_code_production() {
     std::fs::write(root.join("src/utils.test.ts"), "export const dead = 1;\n").unwrap();
     std::fs::write(
         root.join(".fallowrc.json"),
-        r#"{"production":{"deadCode":true,"health":false,"dupes":false}}"#,
+        r#"{"production":{"deadCode":true,"health":false,"duplication":false}}"#,
     )
     .unwrap();
 

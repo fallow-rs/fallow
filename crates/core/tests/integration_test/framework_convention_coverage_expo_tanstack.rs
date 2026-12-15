@@ -617,7 +617,7 @@ fn tanstack_router_non_route_duplicate_route_exports_are_still_reported() {
         root,
         "package.json",
         r#"{
-  "name": "tanstack-non-route-duplicates",
+  "name": "tanstack-non-route-duplication",
   "main": "src/main.ts",
   "dependencies": {
     "@tanstack/react-router": "1.0.0"

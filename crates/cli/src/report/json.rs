@@ -1,13 +1,13 @@
 use crate::{exit_codes::exit_invalid_input, report::sink::outln};
-use fallow_engine::duplicates::EngineCloneMetadata;
+use fallow_engine::duplication::EngineCloneMetadata;
 use std::{path::Path, process::ExitCode, time::Duration};
 
-use fallow_output::dupes_output::DuplicationGrouping;
+use fallow_output::duplication_output::DuplicationGrouping;
 use fallow_output::json_output::{
     CheckJsonExtraOutputs, CheckJsonOutputInput, CheckJsonPayloadInput,
     GroupedCheckJsonOutputInput, serialize_grouped_check_json,
 };
-use fallow_types::duplicates::DuplicationReport;
+use fallow_types::duplication::DuplicationReport;
 #[cfg(test)]
 use fallow_types::envelope::{ElapsedMs, SchemaVersion, ToolVersion};
 use fallow_types::results::AnalysisResults;
@@ -526,7 +526,7 @@ pub(super) fn print_grouped_health_json(
     }
 }
 
-pub(super) use super::dupes_json::{
+pub(super) use super::duplication_json::{
     DuplicationJsonRender, api_duplication_json_document, api_grouped_duplication_json_document,
     print_duplication_json,
 };

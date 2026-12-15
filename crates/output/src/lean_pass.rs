@@ -79,9 +79,9 @@ fn trim_combined(root: &mut Map<String, Value>, table_cap: Option<usize>) {
         trim_dead_code_body(check);
         group_workspace_diagnostics(check);
     }
-    if let Some(Value::Object(dupes)) = root.get_mut("dupes") {
-        drop_empty_arrays(dupes);
-        group_workspace_diagnostics(dupes);
+    if let Some(Value::Object(duplication)) = root.get_mut("duplication") {
+        drop_empty_arrays(duplication);
+        group_workspace_diagnostics(duplication);
     }
     if let Some(Value::Object(health)) = root.get_mut("health") {
         trim_health_body(health, table_cap);
@@ -371,7 +371,7 @@ mod tests {
     #[test]
     fn other_kinds_stay_unchanged() {
         let document = json!({
-            "kind": "dupes",
+            "kind": "duplication",
             "schema_version": 3,
             "clone_groups": [],
             "stats": { "clone_groups": 0 }
@@ -553,7 +553,7 @@ mod tests {
                     "summary": { "unused_files": 0, "unused_exports": 0 },
                     "unused_files": []
                 },
-                "dupes": { "clone_groups": [], "stats": { "clone_groups": 0 } },
+                "duplication": { "clone_groups": [], "stats": { "clone_groups": 0 } },
                 "health": { "findings": [], "summary": { "files_analyzed": 0 }, "hotspots": rows },
                 "workspace_diagnostics": [
                     { "path": ".", "kind": "missing", "message": "m" },
@@ -567,7 +567,10 @@ mod tests {
             document["check"],
             json!({ "total_issues": 0, "summary": {} })
         );
-        assert_eq!(document["dupes"], json!({ "stats": { "clone_groups": 0 } }));
+        assert_eq!(
+            document["duplication"],
+            json!({ "stats": { "clone_groups": 0 } })
+        );
         assert_eq!(
             document["health"]["summary"],
             json!({ "files_analyzed": 0 }),

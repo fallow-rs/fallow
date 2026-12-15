@@ -5,7 +5,7 @@ use std::path::Path;
 use fallow_types::extract::is_anonymous_function_name;
 use fallow_types::identity::{IdentifiedFinding, IdentityPaths};
 
-use crate::duplicates::DuplicationReport;
+use crate::duplication::DuplicationReport;
 
 mod upgrade_clones;
 pub use upgrade_clones::CloneKeys;
@@ -99,7 +99,7 @@ macro_rules! with_baseline_fields {
 }
 
 mod config_keys;
-mod dupes_load;
+mod duplication_load;
 mod finding_counts;
 mod install_state;
 
@@ -135,7 +135,7 @@ pub(crate) use config_keys::configured_baseline_key;
 pub use config_keys::{
     BaselineConfigKeys, BaselineRequest, EffectiveBaseline, configured_baseline, effective_baseline,
 };
-pub use dupes_load::{
+pub use duplication_load::{
     AppliedDuplicationBaseline, apply_duplication_baseline, duplication_comparison_scope_reasons,
     filter_new_clone_groups,
 };
@@ -144,7 +144,7 @@ pub use install_state::install_state_diagnostic;
 pub(crate) use install_state::saved_node_modules_state;
 pub use prune::{
     BaselinePrune, BaselinePruneRefusal, PrunedEntry, TightenedEntry, prune_dead_code_baseline,
-    prune_dupes_baseline, prune_health_baseline,
+    prune_duplication_baseline, prune_health_baseline,
 };
 pub use saved_scope::*;
 pub use staleness::health_stale_baseline_gate_trips;
@@ -225,8 +225,8 @@ pub enum BaselineKind {
     /// architecture` runs the dead-code analysis, so it writes and reads this
     /// format although its JSON envelope has `kind: "architecture"`.
     DeadCode,
-    /// Saved by `fallow dupes`.
-    Dupes,
+    /// Saved by `fallow duplication`.
+    Duplication,
     /// Saved by `fallow health`.
     Health,
 }
@@ -237,7 +237,7 @@ impl BaselineKind {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::DeadCode => "dead-code",
-            Self::Dupes => "dupes",
+            Self::Duplication => "duplication",
             Self::Health => "health",
         }
     }
@@ -515,7 +515,7 @@ impl DuplicationBaselineData {
     /// Build the sorted list of clone identities.
     pub fn from_report(report: &DuplicationReport, _root: &Path) -> Self {
         let fingerprints =
-            crate::duplicates::CloneFingerprintSet::from_groups(&report.clone_groups);
+            crate::duplication::CloneFingerprintSet::from_groups(&report.clone_groups);
         let mut keys: Vec<_> = report
             .clone_groups
             .iter()
@@ -523,7 +523,10 @@ impl DuplicationBaselineData {
             .collect();
         keys.sort();
         Self {
-            settings: BaselineSettings::dupes(&fallow_config::DuplicatesConfig::default(), false),
+            settings: BaselineSettings::duplication(
+                &fallow_config::DuplicationConfig::default(),
+                false,
+            ),
             normalized_clone_fingerprints: keys,
         }
     }
@@ -534,7 +537,7 @@ impl DuplicationBaselineData {
     fn has_unparsed_collision_keys(&self) -> bool {
         self.normalized_clone_fingerprints
             .iter()
-            .any(|key| crate::duplicates::is_unparsed_collision_key(key))
+            .any(|key| crate::duplication::is_unparsed_collision_key(key))
     }
 
     /// Number of baseline entries actually used for comparison.
@@ -546,8 +549,8 @@ impl DuplicationBaselineData {
 
 /// Generate the normalized, location-independent key written by new baselines.
 fn clone_group_fingerprint_key(
-    group: &crate::duplicates::CloneGroup,
-    fingerprints: &crate::duplicates::CloneFingerprintSet,
+    group: &crate::duplication::CloneGroup,
+    fingerprints: &crate::duplication::CloneFingerprintSet,
 ) -> String {
     fingerprints.ignored_clone_key_for_group(group)
 }
@@ -566,8 +569,8 @@ fn consume_baseline_key(remaining: &mut FxHashMap<&str, usize>, key: &str) -> bo
 ///
 /// Covered lines are the union of the line ranges of each file, so
 /// overlapping clone instances do not count a line two times.
-pub fn recompute_stats(report: &DuplicationReport) -> crate::duplicates::DuplicationStats {
-    crate::duplicates::recompute_stats(report)
+pub fn recompute_stats(report: &DuplicationReport) -> crate::duplication::DuplicationStats {
+    crate::duplication::recompute_stats(report)
 }
 
 /// Per-function health identities and severity counts.

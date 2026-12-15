@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use fallow_config::{DetectionMode, DupesInputs};
+use fallow_config::{DetectionMode, DuplicationInputs};
 use serde::Deserialize;
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
@@ -123,8 +123,8 @@ pub struct LspDuplicationOptions {
 impl LspDuplicationOptions {
     /// The duplication inputs of the editor. A `minOccurrences` below 2 is
     /// not an input, so the config value stays.
-    pub fn inputs(&self) -> DupesInputs {
-        DupesInputs {
+    pub fn inputs(&self) -> DuplicationInputs {
+        DuplicationInputs {
             mode: self.mode,
             near: self.near,
             min_tokens: self.min_tokens,

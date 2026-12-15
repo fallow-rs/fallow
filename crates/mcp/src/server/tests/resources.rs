@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use fallow_output::explain::{
-    AUDIT_RULES, CHECK_RULES, DUPES_RULES, FLAGS_RULES, HEALTH_RULES, MUTATION_RULES,
+    AUDIT_RULES, CHECK_RULES, DUPLICATION_RULES, FLAGS_RULES, HEALTH_RULES, MUTATION_RULES,
     SECURITY_RULES, bare_rule_id,
 };
 use fallow_types::mcp_manifest::MCP_RESOURCES;
@@ -166,7 +166,7 @@ fn issue_types_resource_carries_severity_fixable_and_explain_uri() {
     let expected: usize = [
         CHECK_RULES,
         HEALTH_RULES,
-        DUPES_RULES,
+        DUPLICATION_RULES,
         FLAGS_RULES,
         SECURITY_RULES,
         AUDIT_RULES,

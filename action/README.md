@@ -36,9 +36,9 @@ Set `fail-on-stale-baseline: true` to fail the job on a stale baseline. This gat
 
 The action can still be unable to judge the baseline with `production: true`, `workspace`, `changed-workspaces`, or a positional path in `args`. It emits a `::warning::` when the gate was requested, or a `::notice::` otherwise.
 
-If the installed fallow predates this feature or a command reports no staleness, the action warns without failing on the stale-baseline gate. Other gates can still fail the job. Invalid input combinations exit 2 before analysis: the gate without a baseline input or a `baselines` config key for the command (on the combined run, `health-baseline`, `dupes-baseline` or the `health` or `dupes` key is enough), or the gate with `command: fix` or `command: security`. When `fallow config` fails, the gate without a baseline input also exits 2, and the error gives the cause. An older fallow that rejects the `baselines` key fails this way.
+If the installed fallow predates this feature or a command reports no staleness, the action warns without failing on the stale-baseline gate. Other gates can still fail the job. Invalid input combinations exit 2 before analysis: the gate without a baseline input or a `baselines` config key for the command (on the combined run, `health-baseline`, `duplication-baseline` or the `health` or `duplication` key is enough), or the gate with `command: fix` or `command: security`. When `fallow config` fails, the gate without a baseline input also exits 2, and the error gives the cause. An older fallow that rejects the `baselines` key fails this way.
 
-On the combined run (empty `command`), `baseline` holds the dead-code baseline only. Pass the health baseline with `health-baseline` and the duplication baseline with `dupes-baseline`. Create them with `fallow health --save-baseline` and `fallow dupes --save-baseline`. The action reports and gates each of these baselines in the same way as `baseline`, and names the file in each step log line. A `--health-baseline` or `--dupes-baseline` flag in `args` counts as well. The job summary and the `baseline-*` outputs describe the `baseline` input only.
+On the combined run (empty `command`), `baseline` holds the dead-code baseline only. Pass the health baseline with `health-baseline` and the duplication baseline with `duplication-baseline`. Create them with `fallow health --save-baseline` and `fallow duplication --save-baseline`. The action reports and gates each of these baselines in the same way as `baseline`, and names the file in each step log line. A `--health-baseline` or `--duplication-baseline` flag in `args` counts as well. The job summary and the `baseline-*` outputs describe the `baseline` input only.
 
 Do not point `baseline` and `save-baseline` at the same file. The run saves before it compares, so it replaces the reference baseline and cannot report stale entries. The action warns about this configuration.
 
@@ -121,7 +121,7 @@ unenforced and reports that in the analysis output. The action warns about an
 unenforced duplication gate without failing on that gate. Other gates can still
 fail the job. Passing `--fail-on-issues` through `args:` can enforce the combined
 threshold; the action fails on it only when its `fail-on-issues` input is true.
-Use `command: dupes` to enforce the threshold directly.
+Use `command: duplication` to enforce the threshold directly.
 
 On a fallow older than 3.27.0 the envelope carries no gate verdicts. The action
 falls back to the fields those releases already published for `regression`,

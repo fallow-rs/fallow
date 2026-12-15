@@ -45,7 +45,7 @@ use crate::semantic::{
 /// changes do not advance dead-code or unrelated sibling envelopes. The
 /// runtime-coverage block is extended additively as the protocol evolves
 /// (currently 0.3, which adds an optional capture_quality summary field). Other
-/// additive examples: dupes --group-by adds optional grouped_by, total_issues,
+/// additive examples: duplication --group-by adds optional grouped_by, total_issues,
 /// groups fields without bumping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -71,7 +71,7 @@ pub struct ElapsedMs(pub u64);
 /// present at the base ref (introduced by the current changeset); `false`
 /// means it was inherited. Clone groups compare by content, not by key alone:
 /// `true` means the group adds a copy that the base did not have, or makes
-/// two different pieces of old code equal, and no `duplicates.ignoredClones`
+/// two different pieces of old code equal, and no `duplication.ignoredClones`
 /// entry accepts it. A group whose copies the change edited inside one base
 /// clone serializes `false`, and its region has the grade `inherited-edited`
 /// (issue #4968). A clone group whose key is new but whose instances contain

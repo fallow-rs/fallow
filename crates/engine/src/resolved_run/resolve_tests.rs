@@ -50,7 +50,7 @@ const fn planned(analysis: ProductionAnalysis) -> PlannedAnalysis {
     match analysis {
         ProductionAnalysis::DeadCode => PlannedAnalysis::DeadCode,
         ProductionAnalysis::Health => PlannedAnalysis::Health,
-        ProductionAnalysis::Dupes => PlannedAnalysis::Duplication,
+        ProductionAnalysis::Duplication => PlannedAnalysis::Duplication,
     }
 }
 
@@ -58,7 +58,7 @@ const fn single_command(analysis: ProductionAnalysis) -> CommandKind {
     match analysis {
         ProductionAnalysis::DeadCode => CommandKind::DeadCode,
         ProductionAnalysis::Health => CommandKind::Health,
-        ProductionAnalysis::Dupes => CommandKind::Dupes,
+        ProductionAnalysis::Duplication => CommandKind::Duplication,
     }
 }
 
@@ -82,7 +82,7 @@ fn fixture_roots() -> Vec<PathBuf> {
 }
 
 const PRODUCTION_IGNORE_CONFIG: &str =
-    r#"{ "production": { "deadCode": true, "dupes": false, "ignore": ["scripts/**"] } }"#;
+    r#"{ "production": { "deadCode": true, "duplication": false, "ignore": ["scripts/**"] } }"#;
 
 /// The variables that every host applies to a resolved config.
 const HOST_ENV: [(&str, &str); 4] = [
@@ -114,7 +114,7 @@ fn resolve_run_equals_config_for_project_analysis() {
     let analyses = [
         ProductionAnalysis::DeadCode,
         ProductionAnalysis::Health,
-        ProductionAnalysis::Dupes,
+        ProductionAnalysis::Duplication,
     ];
     let env = |root: &Path| EnvSnapshot::from_pairs(&HOST_ENV, Some(root));
     for root in &roots {
@@ -191,7 +191,7 @@ fn assert_same_result(
 /// A config with production `ignore` globs and a cache size, at a path that
 /// discovery does not find.
 const FIXED_CONFIG: &str = r#"{
-  "production": { "deadCode": true, "dupes": false, "ignore": ["scripts/**"] },
+  "production": { "deadCode": true, "duplication": false, "ignore": ["scripts/**"] },
   "cache": { "maxSizeMb": 4 }
 }"#;
 
@@ -206,7 +206,7 @@ fn resolve_run_gives_fixed_values() {
     for (analysis, production) in [
         (ProductionAnalysis::DeadCode, true),
         (ProductionAnalysis::Health, false),
-        (ProductionAnalysis::Dupes, false),
+        (ProductionAnalysis::Duplication, false),
     ] {
         let mut run_inputs = inputs(
             &root,
@@ -648,7 +648,7 @@ fn skip(analyses: &[PlannedAnalysis]) -> SelectionInput {
     }
 }
 
-const DUPES_OFF: &str = r#"{ "duplicates": { "enabled": false } }"#;
+const DUPLICATION_OFF: &str = r#"{ "duplication": { "enabled": false } }"#;
 
 #[test]
 fn empty_selection_rules() {
@@ -657,8 +657,8 @@ fn empty_selection_rules() {
         PlannedAnalysis::Duplication,
         PlannedAnalysis::Health,
     ];
-    let no_dupes = [PlannedAnalysis::DeadCode, PlannedAnalysis::Health];
-    let config = [(".fallowrc.json", DUPES_OFF)];
+    let no_duplication = [PlannedAnalysis::DeadCode, PlannedAnalysis::Health];
+    let config = [(".fallowrc.json", DUPLICATION_OFF)];
 
     // CLI bare: an empty plan fails, from the request and from the config.
     assert_eq!(
@@ -670,14 +670,19 @@ fn empty_selection_rules() {
             &config,
             Surface::Cli,
             CommandKind::Combined,
-            skip(&no_dupes)
+            skip(&no_duplication)
         ),
         Some(EmptyCause::Config)
     );
 
-    // CLI audit: `duplicates.enabled` also empties the plan.
+    // CLI audit: `duplication.enabled` also empties the plan.
     assert_eq!(
-        selection_run(&config, Surface::Cli, CommandKind::Audit, skip(&no_dupes)),
+        selection_run(
+            &config,
+            Surface::Cli,
+            CommandKind::Audit,
+            skip(&no_duplication)
+        ),
         Some(EmptyCause::Config)
     );
 

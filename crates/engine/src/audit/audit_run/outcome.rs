@@ -6,7 +6,7 @@ use fallow_config::{AuditGate, AuditWorsened, ResolvedConfig, Severity};
 
 use crate::changed_files::RenamedFile;
 use crate::module_graph::relative_key_path;
-use fallow_types::duplicates::CloneGroup;
+use fallow_types::duplication::CloneGroup;
 use fallow_types::output_dead_code::EffectiveSeverity;
 use rustc_hash::FxHashSet;
 
@@ -226,14 +226,14 @@ pub fn compare(
         });
     // The key compare is the attribution until `attribute_clone_regions`
     // grades the regions with the diff.
-    let dupes = AuditDomainLedger::compare(
+    let duplication = AuditDomainLedger::compare(
         view.duplication.iter().flat_map(|duplication| {
             duplication
                 .clone_groups
                 .iter()
                 .map(|group| dupe_group_key(group, duplication.root))
         }),
-        base.map(|snapshot| &snapshot.dupes),
+        base.map(|snapshot| &snapshot.duplication),
     );
     let styling = AuditDomainLedger::compare(
         view.health
@@ -245,7 +245,7 @@ pub fn compare(
         dead_code,
         health,
         health_classes,
-        dupes,
+        duplication,
         dupe_regions: super::clone_regions::CloneRegions::default(),
         styling,
     }
@@ -271,7 +271,7 @@ pub struct DupeBase<'a> {
     pub keys: &'a FxHashSet<String>,
     /// Instance locations of the base clone groups, at base paths.
     pub groups: &'a [BaseCloneGroup],
-    /// Base clone groups that `duplicates.ignoredClones` hid, at base paths.
+    /// Base clone groups that `duplication.ignoredClones` hid, at base paths.
     pub accepted: &'a [AcceptedCloneGroup],
     /// The renamed files of the change.
     pub renames: &'a [RenamedFile],
@@ -298,7 +298,7 @@ pub fn attribute_clone_regions(
         groups: &duplication.clone_groups,
         ignored: duplication.ignored_groups,
         root: duplication.root,
-        min_lines: duplication.config.duplicates.min_lines,
+        min_lines: duplication.config.duplication.min_lines,
     };
     let changed = changed_paths_of(change.changed_files, duplication.root);
     let region_base = CloneRegionBase {
@@ -345,7 +345,7 @@ pub fn attribute_clone_regions(
         true,
     );
     ledger.demote_introductions(&demoted);
-    comparison.dupes = ledger;
+    comparison.duplication = ledger;
     comparison.dupe_regions = regions;
     source
 }
@@ -547,7 +547,7 @@ fn duplication_verdict_flags(
     let Some(duplication) = view.duplication.as_ref() else {
         return (false, false);
     };
-    let introduced: Vec<bool> = comparison.dupes.introduced().collect();
+    let introduced: Vec<bool> = comparison.duplication.introduced().collect();
     let mut errors = false;
     let mut warnings = false;
     for (index, group) in duplication.clone_groups.iter().enumerate() {

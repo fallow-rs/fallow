@@ -95,7 +95,7 @@ pub(crate) fn baseline_growth(kind: BaselineKind, base: &Value, head: &Value) ->
                 add_new_occurrences(&mut grown, category, base, head);
             }
         }
-        BaselineKind::Dupes => {
+        BaselineKind::Duplication => {
             add_new_occurrences(&mut grown, "normalized_clone_fingerprints", base, head);
         }
         BaselineKind::Health => {
@@ -484,7 +484,7 @@ mod tests {
     }
 
     #[test]
-    fn dupes_growth_counts_one_key_per_clone_group() {
+    fn duplication_growth_counts_one_key_per_clone_group() {
         let base = json!({
             "clone_groups": ["a.ts:1-9|b.ts:1-9"],
             "clone_fingerprints": ["f1"],
@@ -495,7 +495,7 @@ mod tests {
             "clone_fingerprints": ["f1", "f2"],
             "normalized_clone_fingerprints": ["n1", "n2"],
         });
-        let growth = baseline_growth(BaselineKind::Dupes, &base, &head);
+        let growth = baseline_growth(BaselineKind::Duplication, &base, &head);
         assert_eq!(
             keys(&growth),
             vec![(

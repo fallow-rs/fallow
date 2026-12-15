@@ -112,7 +112,7 @@ pub struct AuditOptions {
     pub production_health: Option<bool>,
     /// Production override for the duplication domain; `None` defers to
     /// config.
-    pub production_dupes: Option<bool>,
+    pub production_duplication: Option<bool>,
     /// Run the dead-code domain; `None` defers to `audit.deadCode` in config,
     /// which defaults to on. When off, the verdict comes from the domains that
     /// run.
@@ -120,7 +120,7 @@ pub struct AuditOptions {
     /// Run the health domain; `None` defers to `audit.health` in config,
     /// which defaults to on.
     pub health: Option<bool>,
-    /// Run the duplication domain; `None` defers to `audit.dupes` in config,
+    /// Run the duplication domain; `None` defers to `audit.duplication` in config,
     /// which defaults to on.
     pub duplication: Option<bool>,
     /// `Some(false)` skips CSS / styling analysis, as `--no-css` does. `None`
@@ -187,7 +187,7 @@ pub struct CombinedOptions {
     pub production_health: Option<bool>,
     /// Production override of the duplication domain, as
     /// `production_dead_code`.
-    pub production_dupes: Option<bool>,
+    pub production_duplication: Option<bool>,
     /// Flags for this request.
     pub flags: CombinedFlags,
     /// Options for the duplication domain.
@@ -207,7 +207,7 @@ impl Default for CombinedOptions {
             analysis: AnalysisOptions::default(),
             production_dead_code: None,
             production_health: None,
-            production_dupes: None,
+            production_duplication: None,
             flags: CombinedFlags::ALL_DOMAINS,
             duplication_options: DuplicationOptions::default(),
             health_options: ComplexityOptions::default(),
@@ -291,7 +291,7 @@ pub struct DuplicationOptions {
     /// Cap on the number of reported clone groups.
     pub top: Option<usize>,
     /// Emit the verbatim source text on each clone instance. `None` keeps the
-    /// text, matching `fallow dupes` without `--no-fragments`; `Some(false)`
+    /// text, matching `fallow duplication` without `--no-fragments`; `Some(false)`
     /// yields a location-only payload.
     pub include_fragments: Option<bool>,
 }

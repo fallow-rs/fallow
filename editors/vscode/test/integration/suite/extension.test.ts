@@ -5,12 +5,12 @@ import * as path from "node:path";
 // fallow-ignore-next-line unlisted-dependency
 import * as vscode from "vscode";
 import { openFileCommand } from "../../../src/openFileCommand.js";
-import type { FallowCheckResult, FallowDupesResult, FallowFixResult } from "../../../src/types.js";
+import type { FallowCheckResult, FallowDuplicationResult, FallowFixResult } from "../../../src/types.js";
 
 interface ExtensionApi {
   readonly runAnalysis: (context: vscode.ExtensionContext) => Promise<{
     check: FallowCheckResult | null;
-    dupes: FallowDupesResult | null;
+    duplication: FallowDuplicationResult | null;
   }>;
   readonly runFix: (
     context: vscode.ExtensionContext,
@@ -108,7 +108,7 @@ const runAnalysisAndReadCliLog = async (
   const result = await api.runAnalysis(testContext());
 
   assert.ok(result.check, "check result should be available");
-  assert.ok(result.dupes, "duplication result should be available");
+  assert.ok(result.duplication, "duplication result should be available");
 
   return readCliLog();
 };
@@ -296,11 +296,11 @@ describe("Fallow VS Code extension", () => {
     const result = await api.runAnalysis(testContext());
 
     assert.ok(result.check, "check result should be available");
-    assert.ok(result.dupes, "duplication result should be available");
+    assert.ok(result.duplication, "duplication result should be available");
     assert.equal(result.check.unused_files.length, 1);
     assert.equal(result.check.unused_exports.length, 0);
     assert.equal(result.check.unused_optional_dependencies?.length, 1);
-    assert.equal(result.dupes.clone_groups.length, 1);
+    assert.equal(result.duplication.clone_groups.length, 1);
 
     // The sidebar's dead-code + duplication analysis must be ONE combined call,
     // never split into per-issue-type calls. Calls that are not the sidebar

@@ -135,7 +135,7 @@
       }
     ]
   },
-  "dupes": {
+  "duplication": {
     "clone_groups": [
       {
         "instances": [

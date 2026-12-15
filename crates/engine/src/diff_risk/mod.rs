@@ -37,7 +37,7 @@ use fallow_output::{
     DiffRiskAction, DiffRiskActionType, DiffRiskFinding, DiffRiskLocation, DiffRiskReport,
     DiffRiskRule, DiffRiskSeverity, DiffRiskSuppression, WeakenedTestsKind,
 };
-use fallow_types::duplicates::CloneGroup;
+use fallow_types::duplication::CloneGroup;
 use fallow_types::suppress::{Rule, Suppression, SuppressionTarget};
 use rustc_hash::{FxHashMap, FxHashSet};
 

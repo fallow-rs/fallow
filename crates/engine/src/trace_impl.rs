@@ -10,7 +10,7 @@ use fallow_types::trace::{
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::trace_export_references::{crediting_export_references, implicit_default_references};
-use crate::duplicates::{
+use crate::duplication::{
     CloneFingerprintSet, CloneGroup, CloneInstance, DuplicationReport, dominant_identifier,
     group_refactoring_suggestion,
 };
@@ -2728,7 +2728,7 @@ mod tests {
 
     #[test]
     fn trace_clone_finds_matching_group() {
-        use crate::duplicates::{CloneGroup, CloneInstance, DuplicationReport, DuplicationStats};
+        use crate::duplication::{CloneGroup, CloneInstance, DuplicationReport, DuplicationStats};
         let report = DuplicationReport {
             clone_groups: vec![CloneGroup {
                 instances: vec![
@@ -2776,7 +2776,7 @@ mod tests {
 
     #[test]
     fn trace_clone_by_fingerprint_resolves_and_misses() {
-        use crate::duplicates::{
+        use crate::duplication::{
             CloneGroup, CloneInstance, DuplicationReport, DuplicationStats, clone_fingerprint,
         };
         let report = DuplicationReport {
@@ -2819,7 +2819,7 @@ mod tests {
 
     #[test]
     fn trace_clone_no_match() {
-        use crate::duplicates::{CloneGroup, CloneInstance, DuplicationReport, DuplicationStats};
+        use crate::duplication::{CloneGroup, CloneInstance, DuplicationReport, DuplicationStats};
         let report = DuplicationReport {
             clone_groups: vec![CloneGroup {
                 instances: vec![CloneInstance {
@@ -2855,7 +2855,7 @@ mod tests {
 
     #[test]
     fn trace_clone_line_boundary() {
-        use crate::duplicates::{CloneGroup, CloneInstance, DuplicationReport, DuplicationStats};
+        use crate::duplication::{CloneGroup, CloneInstance, DuplicationReport, DuplicationStats};
         let report = DuplicationReport {
             clone_groups: vec![CloneGroup {
                 instances: vec![
@@ -2913,7 +2913,7 @@ mod tests {
 
     #[test]
     fn trace_clone_returns_relative_instance_paths() {
-        use crate::duplicates::{CloneGroup, CloneInstance, DuplicationReport, DuplicationStats};
+        use crate::duplication::{CloneGroup, CloneInstance, DuplicationReport, DuplicationStats};
         let report = DuplicationReport {
             clone_groups: vec![CloneGroup {
                 instances: vec![

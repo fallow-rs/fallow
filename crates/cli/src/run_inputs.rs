@@ -128,7 +128,7 @@ fn analysis_route(command: &Command) -> Option<CommandRoute> {
         Command::Check(_) | Command::Architecture(_) => {
             CommandRoute::single(Kind::DeadCode, DeadCode, Full)
         }
-        Command::Dupes(_) => CommandRoute::single(Kind::Dupes, Duplication, Full),
+        Command::Duplication(_) => CommandRoute::single(Kind::Duplication, Duplication, Full),
         Command::Health(_) => CommandRoute::single(Kind::Health, Health, Full),
         Command::Audit(args) => {
             let crate::cli_args::AuditArgs {
@@ -211,7 +211,9 @@ fn config_view_route(args: &crate::cli_args::ConfigArgs) -> CommandRoute {
             Full,
         ),
         ForCommand::DeadCode => CommandRoute::single(CommandKind::DeadCode, DeadCode, Full),
-        ForCommand::Dupes => CommandRoute::single(CommandKind::Dupes, Duplication, Full),
+        ForCommand::Duplication => {
+            CommandRoute::single(CommandKind::Duplication, Duplication, Full)
+        }
         ForCommand::Health => CommandRoute::single(CommandKind::Health, Health, Full),
     }
 }
@@ -261,17 +263,17 @@ const fn per_analysis_flags(cli: &Cli) -> [bool; 3] {
         None => [
             cli.global.production_dead_code,
             cli.global.production_health,
-            cli.global.production_dupes,
+            cli.global.production_duplication,
         ],
         Some(Command::Audit(args)) => [
             args.production_dead_code,
             args.production_health,
-            args.production_dupes,
+            args.production_duplication,
         ],
         Some(Command::Config(args)) => [
             args.production_dead_code,
             args.production_health,
-            args.production_dupes,
+            args.production_duplication,
         ],
         Some(_) => [false; 3],
     }
@@ -339,10 +341,10 @@ pub fn command_run_inputs(cli: &Cli, env: EnvSnapshot) -> Option<RunInputs> {
             } else {
                 None
             };
-            let [dead_code, health, dupes] = per_analysis_flags(cli);
+            let [dead_code, health, duplication] = per_analysis_flags(cli);
             inputs.production_dead_code = flag_on(dead_code, "--production-dead-code");
             inputs.production_health = flag_on(health, "--production-health");
-            inputs.production_dupes = flag_on(dupes, "--production-dupes");
+            inputs.production_duplication = flag_on(duplication, "--production-duplication");
         }
         ProductionRule::ConfigOnly => {
             inputs.production = flag_on(

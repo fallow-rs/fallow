@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use fallow_output::{CodeClimateAnnotationField, CodeClimateIssue, annotate_codeclimate_issues};
-use fallow_types::duplicates::DuplicationReport;
+use fallow_types::duplication::DuplicationReport;
 
 use super::super::github_annotations::EnvelopeKind;
 use super::super::grouping::{self, OwnershipResolver};
@@ -45,7 +45,7 @@ pub(super) fn annotate_duplication_groups(
     // The CodeClimate builder emits one issue per instance in clone group order.
     let mut issues = issues.iter_mut();
     for group in &report.clone_groups {
-        let owner = super::super::dupes_grouping::largest_owner(group, root, resolver);
+        let owner = super::super::duplication_grouping::largest_owner(group, root, resolver);
         for issue in issues.by_ref().take(group.instances.len()) {
             issue.group = Some(owner.clone());
         }
@@ -58,7 +58,9 @@ pub(super) fn annotate_saved_fallback_grouping(
     resolver: Option<&OwnershipResolver>,
 ) {
     match kind {
-        EnvelopeKind::Health | EnvelopeKind::Dupes => annotate_health_groups(issues, resolver),
+        EnvelopeKind::Health | EnvelopeKind::Duplication => {
+            annotate_health_groups(issues, resolver);
+        }
         _ => annotate_dead_code_owner(issues, resolver),
     }
 }

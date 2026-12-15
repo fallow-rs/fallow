@@ -51,8 +51,8 @@ fn resolve(inputs: &RunInputs) -> ResolvedRun {
 }
 
 const SPLIT_CONFIG: &str = r#"{
-  "production": { "deadCode": true, "health": true, "dupes": false },
-  "duplicates": { "enabled": true }
+  "production": { "deadCode": true, "health": true, "duplication": false },
+  "duplication": { "enabled": true }
 }"#;
 
 #[test]
@@ -83,7 +83,7 @@ fn each_production_mode_gets_its_own_config() {
         ProductionModes {
             dead_code: true,
             health: true,
-            dupes: false,
+            duplication: false,
         }
     );
     let runnable = |analysis| match run.analysis(analysis) {
@@ -91,19 +91,19 @@ fn each_production_mode_gets_its_own_config() {
         AnalysisSlot::Skipped { .. } => panic!("{analysis:?} runs"),
     };
     let dead_code = runnable(PlannedAnalysis::DeadCode);
-    let dupes = runnable(PlannedAnalysis::Duplication);
+    let duplication = runnable(PlannedAnalysis::Duplication);
     let health = runnable(PlannedAnalysis::Health);
     assert_eq!(dead_code.analysis(), PlannedAnalysis::DeadCode);
     assert!(dead_code.config().production());
-    assert!(!dupes.config().production());
+    assert!(!duplication.config().production());
     assert!(dead_code.shares_files_with(health));
-    assert!(!dead_code.shares_files_with(dupes));
+    assert!(!dead_code.shares_files_with(duplication));
     assert_eq!(
         run.config().production,
         fallow_config::ProductionConfig::PerAnalysis(fallow_config::PerAnalysisProductionConfig {
             dead_code: true,
             health: true,
-            dupes: false,
+            duplication: false,
             ignore: Vec::new(),
         }),
         "the run keeps the config before the production mode is flattened"
@@ -118,20 +118,20 @@ fn each_production_mode_gets_its_own_config() {
 
 #[test]
 fn a_skipped_analysis_has_its_config_key() {
-    let (_dir, root) = project(Some(r#"{ "duplicates": { "enabled": false } }"#));
+    let (_dir, root) = project(Some(r#"{ "duplication": { "enabled": false } }"#));
     let run = resolve(&combined(&root));
     let AnalysisSlot::Skipped { reason } = run.analysis(PlannedAnalysis::Duplication) else {
         panic!("duplication is off");
     };
     assert_eq!(
         reason.value(),
-        &AnalysisSelection::Skipped(SkipReason::Config(ConfigKey::DuplicatesEnabled))
+        &AnalysisSelection::Skipped(SkipReason::Config(ConfigKey::DuplicationEnabled))
     );
     assert_eq!(
         reason.source(),
         &Source::ConfigFile {
             file: root.join(".fallowrc.json"),
-            key: "duplicates.enabled",
+            key: "duplication.enabled",
         }
     );
 }
@@ -162,7 +162,7 @@ fn the_view_names_each_decision_and_no_env_value() {
     let (_dir, root) = project(Some(SPLIT_CONFIG));
     let env = EnvSnapshot::from_pairs(
         &[
-            ("FALLOW_PRODUCTION_DUPES", "true"),
+            ("FALLOW_PRODUCTION_DUPLICATION", "true"),
             ("FALLOW_CHANGED_SINCE", "secret-ref"),
         ],
         Some(&root),
@@ -181,7 +181,7 @@ fn the_view_names_each_decision_and_no_env_value() {
     assert_eq!(view["command"], "combined");
     assert_eq!(
         view["analyses"]["duplication"]["production"]["source"],
-        serde_json::json!({ "kind": "environment", "name": "FALLOW_PRODUCTION_DUPES" })
+        serde_json::json!({ "kind": "environment", "name": "FALLOW_PRODUCTION_DUPLICATION" })
     );
     assert_eq!(
         view["analyses"]["dead_code"]["production"]["source"]["key"],
@@ -197,7 +197,7 @@ fn the_view_names_each_decision_and_no_env_value() {
     assert_eq!(
         view["env"],
         serde_json::json!({
-            "read": ["FALLOW_PRODUCTION_DUPES"],
+            "read": ["FALLOW_PRODUCTION_DUPLICATION"],
             "ignored": ["FALLOW_CHANGED_SINCE"],
         })
     );
@@ -318,14 +318,14 @@ fn the_own_duplication_scope_keeps_the_given_settings() {
     inputs.cache_dir = Some(given(PathBuf::from("given-cache")));
     inputs.include_entry_exports = Some(given(true));
     let run = resolve(&inputs);
-    let dupes = runnable(&run, PlannedAnalysis::Duplication);
-    assert_eq!(dupes.config().max_file_size_bytes, Some(MB));
+    let duplication = runnable(&run, PlannedAnalysis::Duplication);
+    assert_eq!(duplication.config().max_file_size_bytes, Some(MB));
     let own = own_duplication_config(&run);
     assert!(!own.production());
     assert_eq!(own.max_file_size_bytes, Some(MB));
     assert_eq!(own.cache_dir, root.join("given-cache"));
     assert!(own.include_entry_exports());
-    assert_eq!(own.cache_dir, dupes.config().cache_dir);
+    assert_eq!(own.cache_dir, duplication.config().cache_dir);
 }
 
 #[test]
@@ -345,7 +345,7 @@ fn the_own_duplication_scope_reads_the_environment() {
 
 /// A split production config with a package baseline.
 const BASELINE_CONFIG: &str = r#"{
-  "production": { "deadCode": true, "health": true, "dupes": false },
+  "production": { "deadCode": true, "health": true, "duplication": false },
   "workspaces": { "changedSince": { "packages/web": "main" } }
 }"#;
 
@@ -482,7 +482,7 @@ fn an_unknown_type_aware_value_fails_only_the_type_aware_reader() {
     let inputs = RunInputs::new(
         Surface::Cli,
         env.clone(),
-        CommandKind::Dupes,
+        CommandKind::Duplication,
         SelectionInput::Single(PlannedAnalysis::Duplication),
     );
     let run = resolve(&inputs);

@@ -77,14 +77,14 @@ fn dead_code_reads_the_dead_code_baseline_from_the_config() {
 }
 
 #[test]
-fn health_and_dupes_read_their_baselines_from_the_config() {
-    let dir = project(r#"{"baselines":{"health":"health.json","dupes":"dupes.json"}}"#);
+fn health_and_duplication_read_their_baselines_from_the_config() {
+    let dir = project(r#"{"baselines":{"health":"health.json","duplication":"duplication.json"}}"#);
     save(&dir, "health", "health.json");
-    save(&dir, "dupes", "dupes.json");
+    save(&dir, "duplication", "duplication.json");
 
     let json = parse_json(&run(&dir, &["health"]));
     assert!(json["baseline_staleness"].is_object(), "{json}");
-    let json = parse_json(&run(&dir, &["dupes"]));
+    let json = parse_json(&run(&dir, &["duplication"]));
     assert!(json["baseline_staleness"].is_object(), "{json}");
 
     let json = parse_json(&run(&dir, &["health", "--no-baseline"]));
@@ -94,11 +94,11 @@ fn health_and_dupes_read_their_baselines_from_the_config() {
 #[test]
 fn the_bare_run_reads_every_section_baseline_from_the_config() {
     let dir = project(
-        r#"{"baselines":{"dead_code":"dead-code.json","health":"health.json","dupes":"dupes.json"}}"#,
+        r#"{"baselines":{"dead_code":"dead-code.json","health":"health.json","duplication":"duplication.json"}}"#,
     );
     save(&dir, "dead-code", "dead-code.json");
     save(&dir, "health", "health.json");
-    save(&dir, "dupes", "dupes.json");
+    save(&dir, "duplication", "duplication.json");
 
     let output = run(&dir, &[]);
     let json = parse_json(&output);
@@ -107,7 +107,10 @@ fn the_bare_run_reads_every_section_baseline_from_the_config() {
         json["baseline_staleness"]["dead_code"].is_object(),
         "{json}"
     );
-    assert!(json["baseline_staleness"]["dupes"].is_object(), "{json}");
+    assert!(
+        json["baseline_staleness"]["duplication"].is_object(),
+        "{json}"
+    );
     assert!(json["baseline_staleness"]["health"].is_object(), "{json}");
 }
 
@@ -168,7 +171,7 @@ fn removed_keys_fail_with_migration_advice() {
         (r#"{"audit":{"healthBaseline":null}}"#, "baselines.health"),
         (
             r#"{"audit":{"dupesBaseline":"old.json"}}"#,
-            "baselines.dupes",
+            "baselines.duplication",
         ),
         (r#"{"regression":{"baseline":{}}}"#, "--regression-baseline"),
     ] {
@@ -182,9 +185,10 @@ fn removed_keys_fail_with_migration_advice() {
 
 #[test]
 fn shared_file_keeps_each_section_and_refuses_incompatible_settings() {
-    let dir =
-        project(r#"{"baselines":{"health":"all.json","dead_code":"all.json","dupes":"all.json"}}"#);
-    for command in ["dead-code", "architecture", "health", "dupes"] {
+    let dir = project(
+        r#"{"baselines":{"health":"all.json","dead_code":"all.json","duplication":"all.json"}}"#,
+    );
+    for command in ["dead-code", "architecture", "health", "duplication"] {
         save(&dir, command, "all.json");
     }
     let path = dir.path().join("all.json");
@@ -207,13 +211,13 @@ fn shared_file_keeps_each_section_and_refuses_incompatible_settings() {
     assert_eq!(counts.code, 2, "{}", counts.stdout);
     assert_eq!(file["health"]["settings"]["mode"], "identity");
     assert!(file["health"].get("finding_counts").is_none());
-    assert!(file["dupes"].get("clone_groups").is_none());
+    assert!(file["duplication"].get("clone_groups").is_none());
     let json = parse_json(&run(&dir, &[]));
     assert_eq!(unused_export_count(&json["dead_code"]), 0, "{json}");
     for flags in [
         &["dead-code", "--production"][..],
         &["health", "--max-cyclomatic", "3"],
-        &["dupes", "--min-tokens", "63"],
+        &["duplication", "--min-tokens", "63"],
     ] {
         let output = run(&dir, flags);
         assert_eq!(output.code, 2, "{flags:?}: {}", output.stdout);
@@ -270,17 +274,17 @@ fn baselines_prune_reads_the_baselines_section() {
 #[test]
 fn baseline_staleness_names_the_source_of_the_baseline_path() {
     let dir = project(
-        r#"{"baselines":{"dead_code":"dead-code.json","health":"health.json","dupes":"dupes.json"}}"#,
+        r#"{"baselines":{"dead_code":"dead-code.json","health":"health.json","duplication":"duplication.json"}}"#,
     );
     save(&dir, "dead-code", "dead-code.json");
     save(&dir, "health", "health.json");
-    save(&dir, "dupes", "dupes.json");
+    save(&dir, "duplication", "duplication.json");
 
     let json = parse_json(&run(&dir, &["dead-code"]));
     assert_eq!(json["baseline_staleness"]["source"], "config", "{json}");
     let json = parse_json(&run(&dir, &["health"]));
     assert_eq!(json["baseline_staleness"]["source"], "config", "{json}");
-    let json = parse_json(&run(&dir, &["dupes"]));
+    let json = parse_json(&run(&dir, &["duplication"]));
     assert_eq!(json["baseline_staleness"]["source"], "config", "{json}");
 
     let json = parse_json(&run(&dir, &[]));
@@ -289,7 +293,7 @@ fn baseline_staleness_names_the_source_of_the_baseline_path() {
         "{json}"
     );
     assert_eq!(
-        json["baseline_staleness"]["dupes"]["source"], "config",
+        json["baseline_staleness"]["duplication"]["source"], "config",
         "{json}"
     );
     assert_eq!(
@@ -340,6 +344,7 @@ fn migrate_v4_reads_the_container_and_regression_file_from_the_v3_migrator() {
     }});
     let regression = serde_json::json!({"schema_version":2,"fallow_version":"3.59.0",
         "timestamp":"2026-01-01T00:00:00Z","check":{"total_issues":1,"unused_exports":1},
+        "dupes":{"clone_groups":3,"duplication_percentage":4.5},
         "analysis_identity":fallow_types::semantic::SemanticAnalysisIdentity::syntactic()});
     let counts = root.join("fallow-regression.json");
     std::fs::write(root.join("dead.json"), container.to_string()).unwrap();
@@ -361,6 +366,8 @@ fn migrate_v4_reads_the_container_and_regression_file_from_the_v3_migrator() {
     assert_eq!(saved["schema_version"], 3);
     assert_eq!(saved["timestamp"], regression["timestamp"]);
     assert_eq!(saved["dead_code"], regression["check"]);
+    assert_eq!(saved["duplication"], regression["dupes"]);
+    assert!(saved.get("dupes").is_none());
     assert!(saved.get("check").is_none());
     let output = run(
         &dir,

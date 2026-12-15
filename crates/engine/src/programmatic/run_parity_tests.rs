@@ -48,7 +48,7 @@ struct ApiOptions {
     audit_production: bool,
     production_dead_code: Option<bool>,
     production_health: Option<bool>,
-    production_dupes: Option<bool>,
+    production_duplication: Option<bool>,
     type_aware: Option<bool>,
     base: Option<String>,
 }
@@ -72,7 +72,7 @@ fn entry(name: &str, options: &ApiOptions) -> Option<ProgrammaticEntry> {
             health: options.health.unwrap_or(true),
             production_dead_code: options.production_dead_code,
             production_health: options.production_health,
-            production_dupes: options.production_dupes,
+            production_duplication: options.production_duplication,
         },
         _ => return None,
     };
@@ -92,7 +92,7 @@ fn audit_options(
         production: options.audit_production,
         production_dead_code: options.production_dead_code,
         production_health: options.production_health,
-        production_dupes: options.production_dupes,
+        production_duplication: options.production_duplication,
         base: options.base.clone(),
         ..crate::programmatic::AuditOptions::default()
     }

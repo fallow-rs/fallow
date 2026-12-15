@@ -653,7 +653,7 @@ fn append_production_ignore(config: &mut JsonMap, globs: Vec<String>) {
         *production = serde_json::json!({
             "deadCode": enabled,
             "health": enabled,
-            "dupes": enabled,
+            "duplication": enabled,
         });
     }
     if let Some(production) = production.as_object_mut() {

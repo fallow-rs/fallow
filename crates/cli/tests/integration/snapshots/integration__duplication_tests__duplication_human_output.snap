@@ -1,0 +1,17 @@
+---
+source: crates/cli/tests/integration/duplication_tests.rs
+expression: redacted
+---
+● Duplication (2 clone groups)
+
+     27 lines  2 instances  dup:7433669c4e50b434
+    src/copy1.ts:1-27
+    src/original.ts:1-27
+
+     12 lines  3 instances  dup:2d7bea8431da35a4
+    src/copy1.ts:1-12
+    src/original.ts:1-12
+    src/partial.ts:2-13
+
+  Duplicate code blocks
+  https://fallow.tools/docs/explanations/duplication/#clone-groups

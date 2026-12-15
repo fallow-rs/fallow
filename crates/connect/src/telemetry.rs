@@ -94,7 +94,7 @@ impl FindingWorkflow for Workflow {
             | Workflow::DeadCode
             | Workflow::Architecture
             | Workflow::Health
-            | Workflow::Dupes
+            | Workflow::Duplication
             | Workflow::CodeQualityReview
             | Workflow::Security
             | Workflow::SimilarCode => true,
@@ -217,7 +217,7 @@ enum FollowupKind {
     Security,
     Health,
     Check,
-    Dupes,
+    Duplication,
     Fix,
     Explain,
     Unknown,
@@ -350,7 +350,7 @@ struct TelemetryEvent {
     /// `outcome` gate. Absent on commands that run no analysis (admin commands)
     /// and on older binaries. On the combined `code_quality_review` and `audit`
     /// workflows this is an OR across the sub-analyses; per-analysis find-rate
-    /// is answerable on the standalone `dead_code` / `architecture` / `dupes` /
+    /// is answerable on the standalone `dead_code` / `architecture` / `duplication` /
     /// `health` / `security` workflows.
     #[serde(skip_serializing_if = "Option::is_none")]
     findings_present: Option<bool>,
@@ -858,7 +858,7 @@ fn example_event() -> TelemetryEvent {
         report_truncated: Some(true),
         truncation_reason: Some(TruncationReason::CommentLimit),
         cache_state: Some(CacheState::Warm),
-        mcp_tool: Some("find_dupes"),
+        mcp_tool: Some("find_duplication"),
         has_parent_run: true,
         run_role: RunRole::Followup,
         followup_kind: FollowupKind::Audit,
@@ -1497,7 +1497,7 @@ fn followup_kind(workflow: Workflow) -> FollowupKind {
         Workflow::Security => FollowupKind::Security,
         Workflow::Health => FollowupKind::Health,
         Workflow::DeadCode | Workflow::Architecture => FollowupKind::Check,
-        Workflow::Dupes => FollowupKind::Dupes,
+        Workflow::Duplication => FollowupKind::Duplication,
         Workflow::Fix => FollowupKind::Fix,
         Workflow::Explain => FollowupKind::Explain,
         Workflow::SimilarCode
@@ -1897,7 +1897,7 @@ mod tests {
             Workflow::DeadCode,
             Workflow::Architecture,
             Workflow::Health,
-            Workflow::Dupes,
+            Workflow::Duplication,
             Workflow::CodeQualityReview,
             Workflow::Security,
             Workflow::SimilarCode,
@@ -1952,7 +1952,7 @@ mod tests {
             Some(false)
         ));
         assert!(!find_state_invariant_violated(
-            Workflow::Dupes,
+            Workflow::Duplication,
             "issues_found",
             Some(true)
         ));
@@ -1963,33 +1963,21 @@ mod tests {
             "failed",
             None
         ));
-        // Non-surfacing workflows never require findings_present.
-        assert!(!find_state_invariant_violated(
-            Workflow::License,
-            "success",
-            None
-        ));
-        assert!(!find_state_invariant_violated(
-            Workflow::Fix,
-            "success",
-            None
-        ));
+        for workflow in [Workflow::License, Workflow::Fix] {
+            assert!(!find_state_invariant_violated(workflow, "success", None));
+        }
     }
 
     #[test]
     fn mcp_tool_value_is_allowlist_validated() {
-        // Known tool names round-trip to the static allowlist entry.
-        assert_eq!(mcp_tool_from_value("code_execute"), Some("code_execute"));
-        assert_eq!(
-            mcp_tool_from_value("inspect_target"),
-            Some("inspect_target")
-        );
-        assert_eq!(mcp_tool_from_value("find_dupes"), Some("find_dupes"));
+        for name in ["code_execute", "inspect_target", "find_duplication"] {
+            assert_eq!(mcp_tool_from_value(name), Some(name));
+        }
         assert_eq!(mcp_tool_from_value("  audit  "), Some("audit"));
         // Anything off-allowlist is dropped, never echoed into the payload.
         assert_eq!(mcp_tool_from_value("/etc/passwd"), None);
         assert_eq!(mcp_tool_from_value(""), None);
-        assert_eq!(mcp_tool_from_value("dupes"), None);
+        assert_eq!(mcp_tool_from_value("duplication"), None);
     }
 
     #[test]
@@ -2647,7 +2635,13 @@ mod tests {
             .iter()
             .find(|(field, _)| *field == "findings_present")
             .expect("findings_present purpose");
-        for workflow in ["dead_code", "architecture", "dupes", "health", "security"] {
+        for workflow in [
+            "dead_code",
+            "architecture",
+            "duplication",
+            "health",
+            "security",
+        ] {
             assert!(purpose.contains(workflow), "{workflow}: {purpose}");
         }
     }
@@ -2875,7 +2869,7 @@ mod tests {
             (Workflow::Security, FollowupKind::Security),
             (Workflow::Health, FollowupKind::Health),
             (Workflow::DeadCode, FollowupKind::Check),
-            (Workflow::Dupes, FollowupKind::Dupes),
+            (Workflow::Duplication, FollowupKind::Duplication),
             (Workflow::Fix, FollowupKind::Fix),
             (Workflow::Explain, FollowupKind::Explain),
             (Workflow::Unknown, FollowupKind::Unknown),

@@ -3,7 +3,7 @@ source: crates/cli/tests/integration/snapshot_tests.rs
 expression: "json_str.replace(&format!(\"\\\"version\\\": \\\"{}\\\"\", env!(\"CARGO_PKG_VERSION\")),\n\"\\\"version\\\": \\\"[VERSION]\\\"\",)"
 ---
 {
-  "kind": "dupes",
+  "kind": "duplication",
   "protocol_version": 1,
   "schema_version": 1,
   "version": "[VERSION]",
@@ -31,7 +31,7 @@ expression: "json_str.replace(&format!(\"\\\"version\\\": \\\"{}\\\"\", env!(\"C
   "next_steps": [
     {
       "id": "trace-clone",
-      "command": "fallow dupes --trace dup:1e5f71ff77dc5951",
+      "command": "fallow duplication --trace dup:1e5f71ff77dc5951",
       "reason": "see sibling locations and an extract-function suggestion"
     }
   ],

@@ -12,7 +12,7 @@ Use this file when editing `crates/cli/**`.
 - `audit.rs`: changed-code audit orchestration and base snapshot comparison.
 - `report/`: user-visible and machine-readable output formats.
 - `fix/`: mutation logic for auto-fixes.
-- `health/`, `dupes.rs`, `ext_dispatch.rs`: CLI adapters for engine runs and extensions.
+- `health/`, `duplication.rs`, `ext_dispatch.rs`: CLI adapters for engine runs and extensions.
 - `crates/coverage-runner/`: coverage commands and the runtime coverage provider.
 - `crates/engine/`: typed options and analysis runs in `programmatic`.
 - `crates/type-aware/` owns the TypeScript companion client.

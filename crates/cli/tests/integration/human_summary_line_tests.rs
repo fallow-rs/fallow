@@ -131,14 +131,18 @@ fn bare_failed_line_omits_clone_groups_that_do_not_fail_the_run() {
     ]);
     assert_eq!(output.code, 1, "{}", output.stderr);
     assert!(
-        output.stdout.contains("Duplicates (1 clone group)"),
+        output.stdout.contains("Duplication (1 clone group)"),
         "the fixture needs a clone group: {}{}",
         output.stdout,
         output.stderr
     );
-    assert!(!failed_line(&output).contains("dupes"), "{}", output.stderr);
+    assert!(
+        !failed_line(&output).contains("duplication"),
+        "{}",
+        output.stderr
+    );
     insta::assert_snapshot!(
-        "bare_failed_line_without_dupes",
+        "bare_failed_line_without_duplication",
         failed_line(&output).to_owned()
     );
 }
@@ -227,7 +231,7 @@ fn bare_failed_line_omits_health_when_the_baseline_hides_every_finding() {
         dir.path().to_str().expect("utf-8 path"),
         "--no-cache",
         "--skip",
-        "dupes",
+        "duplication",
     ]);
     assert_eq!(output.code, 1, "{}", output.stderr);
     assert!(

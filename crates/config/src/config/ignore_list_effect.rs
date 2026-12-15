@@ -1,4 +1,4 @@
-//! Which entries of `ignoreExports`, `duplicates.ignore`, `health.ignore`
+//! Which entries of `ignoreExports`, `duplication.ignore`, `health.ignore`
 //! and `overrides[].files` matched a file or an export in the latest
 //! dead-code pass (issues #5167 and #5227).
 
@@ -21,8 +21,8 @@ pub struct IgnoreListEffect {
     /// One flag per name of [`ResolvedConfig::ignore_export_names`]: a file
     /// of its rule declares the name.
     pub ignore_export_names: EntryEffectRecord,
-    /// One flag per `duplicates.ignore` glob: it matched a file.
-    pub duplicates_ignore: EntryEffectRecord,
+    /// One flag per `duplication.ignore` glob: it matched a file.
+    pub duplication_ignore: EntryEffectRecord,
     /// One flag per `health.ignore` glob: it matched a file.
     pub health_ignore: EntryEffectRecord,
     /// One flag per glob of [`ResolvedConfig::override_globs`]: it matched a

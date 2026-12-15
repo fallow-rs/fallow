@@ -40,7 +40,7 @@ const fn combined() -> ProgrammaticEntry {
         health: true,
         production_dead_code: None,
         production_health: None,
-        production_dupes: None,
+        production_duplication: None,
     }
 }
 
@@ -52,7 +52,7 @@ fn audit(production: bool) -> ProgrammaticEntry {
         production,
         production_dead_code: None,
         production_health: None,
-        production_dupes: None,
+        production_duplication: None,
     }
 }
 
@@ -140,7 +140,7 @@ fn each_entry_has_one_command_and_selection() {
         ),
         (
             ProgrammaticEntry::Duplication,
-            CommandKind::Dupes,
+            CommandKind::Duplication,
             single(PlannedAnalysis::Duplication),
         ),
         (
@@ -275,8 +275,8 @@ fn the_api_reads_no_production_variable() {
 }
 
 #[test]
-fn a_combined_call_with_duplicates_off_skips_duplication_by_config() {
-    let (_dir, root) = project(Some(r#"{ "duplicates": { "enabled": false } }"#));
+fn a_combined_call_with_duplication_off_skips_duplication_by_config() {
+    let (_dir, root) = project(Some(r#"{ "duplication": { "enabled": false } }"#));
     let run =
         resolve_programmatic_run(&options(&root, Surface::Api, &[]), &combined()).expect("run");
     let AnalysisSlot::Skipped { reason } = run.analysis(PlannedAnalysis::Duplication) else {
@@ -285,7 +285,7 @@ fn a_combined_call_with_duplicates_off_skips_duplication_by_config() {
     assert!(matches!(
         reason.source(),
         Source::ConfigFile {
-            key: "duplicates.enabled",
+            key: "duplication.enabled",
             ..
         }
     ));
@@ -294,12 +294,12 @@ fn a_combined_call_with_duplicates_off_skips_duplication_by_config() {
 #[test]
 fn production_modes_follow_the_per_analysis_config() {
     let (_dir, root) = project(Some(
-        r#"{"production":{"deadCode":false,"health":true,"dupes":false}}"#,
+        r#"{"production":{"deadCode":false,"health":true,"duplication":false}}"#,
     ));
     let run =
         resolve_programmatic_run(&options(&root, Surface::Api, &[]), &combined()).expect("run");
     let modes = run.production_modes();
     assert!(!modes.dead_code);
     assert!(modes.health);
-    assert!(!modes.dupes);
+    assert!(!modes.duplication);
 }

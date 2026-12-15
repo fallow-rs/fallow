@@ -252,13 +252,13 @@ pub fn build_json_config(info: &ProjectInfo) -> String {
     // The detection-derived base ($schema, entry, workspaces.patterns,
     // ignorePatterns) comes from the shared `fallow recommend` core so init and
     // recommend can never drift on it. init layers its human-oriented scaffold
-    // (the rules heuristic + the commented duplicates template) on top.
+    // (the rules heuristic + the commented duplication template) on top.
     let mut config = crate::onboarding::proposed_config_value(info);
     add_json_rules_config(&mut config, info);
 
     let mut output = serde_json::to_string_pretty(&config)
         .expect("config built from json! literals is always serializable");
-    insert_json_duplicates_template(&mut output);
+    insert_json_duplication_template(&mut output);
     insert_json_header_comment(&mut output);
     output.push('\n');
     output
@@ -284,10 +284,10 @@ fn add_json_rules_config(config: &mut serde_json::Value, info: &ProjectInfo) {
     config["rules"] = serde_json::Value::Object(rules);
 }
 
-fn insert_json_duplicates_template(output: &mut String) {
+fn insert_json_duplication_template(output: &mut String) {
     *output = output.replacen(
         "  \"rules\":",
-        "  \"duplicates\": {\n    // Hide pair-only clones; focus on widespread copy-paste\n    // worth refactoring. Lower to 2 to report every duplicate pair.\n    \"minOccurrences\": 3\n    // Common additions (uncomment to enable):\n    // \"ignore\": [\n    //   \"**/lib/**\",          // for repos that publish transpiled output to lib/\n    //   \"**/legacy/**\",       // for repos with legacy-build artifacts\n    //   \"**/__generated__/**\", // Relay, GraphQL Code Generator\n    //   \"**/generated/**\"     // OpenAPI, Protobuf codegen\n    // ]\n  },\n  \"rules\":",
+        "  \"duplication\": {\n    // Hide pair-only clones; focus on widespread copy-paste\n    // worth refactoring. Lower to 2 to report every duplicate pair.\n    \"minOccurrences\": 3\n    // Common additions (uncomment to enable):\n    // \"ignore\": [\n    //   \"**/lib/**\",          // for repos that publish transpiled output to lib/\n    //   \"**/legacy/**\",       // for repos with legacy-build artifacts\n    //   \"**/__generated__/**\", // Relay, GraphQL Code Generator\n    //   \"**/generated/**\"     // OpenAPI, Protobuf codegen\n    // ]\n  },\n  \"rules\":",
         1,
     );
 }
@@ -339,7 +339,7 @@ This file gives coding agents project-specific context. Keep it short and update
 - Before you edit a shared module, check architecture rules with `fallow guard <files>`. Trace callers with `fallow trace <file>:<symbol>` or import paths with `fallow trace --path <from> <to>`. Check exact TypeScript consumers with `fallow dead-code --type-aware --symbol-impact <file>:<export>`.
 - Use `fallow audit --format json --quiet` as the end-of-change check before each commit, not mid-task to polish functions.
 - When `fallow audit` or `fallow health` flags a function above the complexity threshold, simplify its control flow. Do not extract single-use helpers only to clear the threshold. When a change clears a finding against a base, `fallow audit` reports `cleared_complexity.functions[].expanded_cognitive` with single-use helpers inlined.
-- Use `fallow dead-code --format json --quiet`, `fallow dupes --format json --quiet`, and `fallow health --format json --quiet` for targeted checks.
+- Use `fallow dead-code --format json --quiet`, `fallow duplication --format json --quiet`, and `fallow health --format json --quiet` for targeted checks.
 - Use `fallow list --entry-points --format json --quiet` and `fallow list --boundaries --format json --quiet` to inspect project shape.
 
 {task_matrix_block}
@@ -520,7 +520,7 @@ fn build_toml_config(info: &ProjectInfo) -> String {
         lines.push(String::new());
     }
 
-    lines.push("[duplicates]".to_string());
+    lines.push("[duplication]".to_string());
     lines.push(
         "# Hide pair-only clones; focus on widespread copy-paste worth refactoring.".to_string(),
     );
@@ -1198,7 +1198,7 @@ mod tests {
         let content = std::fs::read_to_string(root.join(".fallowrc.json")).unwrap();
         let parsed = parse_jsonc_config(&content);
         assert_eq!(
-            parsed["duplicates"]["minOccurrences"], 3,
+            parsed["duplication"]["minOccurrences"], 3,
             "fresh installs default minOccurrences to 3 to hide pair-only noise"
         );
     }
@@ -1885,7 +1885,7 @@ mod tests {
         let parsed = parse_jsonc_config(&json);
         assert!(parsed["$schema"].is_string());
         assert!(parsed["entry"].is_array());
-        assert!(parsed["duplicates"].is_object());
+        assert!(parsed["duplication"].is_object());
         assert!(parsed["rules"].is_object());
         assert!(json.contains("{js,jsx,mjs}"));
     }
@@ -2081,7 +2081,7 @@ mod tests {
         };
         let toml = build_toml_config(&info);
         assert!(toml.contains("ignorePatterns = [\".storybook/**\"]"));
-        assert!(toml.contains("[duplicates]"));
+        assert!(toml.contains("[duplication]"));
         assert!(toml.contains("#   \"**/lib/**\""));
     }
 }

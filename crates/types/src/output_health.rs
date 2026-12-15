@@ -83,7 +83,7 @@ pub struct CloneSiblingEvidence {
     pub start_line: usize,
     /// 1-based end line of the sibling clone.
     pub end_line: usize,
-    /// Stable duplicate-group handle, matching `dupes --trace dup:<id>`.
+    /// Stable duplicate-group handle, matching `duplication --trace dup:<id>`.
     pub fingerprint: String,
 }
 

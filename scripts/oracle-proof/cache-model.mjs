@@ -152,7 +152,7 @@ const REGRESSION_TEST = [
  */
 export const cacheModel = {
   name: "cache-model",
-  description: "read-set oracle and warm equals cold for the graph, extract and dupes caches",
+  description: "read-set oracle and warm equals cold for the graph, extract and duplication caches",
   fixes: [
     { commit: "fcabf4647", scope: "every cache model test" },
     {

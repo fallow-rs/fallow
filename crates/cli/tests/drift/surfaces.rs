@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime};
 use serde_json::{Value, json};
 
 use crate::common::{CommandOutput, fallow_bin};
-use crate::keys::{KeySet, dead_code_keys, dupes_keys, health_keys, mcp_result_envelope};
+use crate::keys::{KeySet, dead_code_keys, duplication_keys, health_keys, mcp_result_envelope};
 
 /// How long one MCP request may take before the harness gives up.
 const MCP_TIMEOUT: Duration = Duration::from_mins(3);
@@ -25,17 +25,17 @@ const KEPT_FALLOW_VARS: &[&str] = &["FALLOW_BIN"];
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Analysis {
     DeadCode,
-    Dupes,
+    Duplication,
     Health,
 }
 
 impl Analysis {
-    pub const ALL: [Self; 3] = [Self::DeadCode, Self::Dupes, Self::Health];
+    pub const ALL: [Self; 3] = [Self::DeadCode, Self::Duplication, Self::Health];
 
     pub const fn cli_command(self) -> &'static str {
         match self {
             Self::DeadCode => "dead-code",
-            Self::Dupes => "dupes",
+            Self::Duplication => "duplication",
             Self::Health => "health",
         }
     }
@@ -44,7 +44,7 @@ impl Analysis {
     pub fn keys(self, envelope: &Value) -> KeySet {
         match self {
             Self::DeadCode => dead_code_keys(envelope),
-            Self::Dupes => dupes_keys(envelope),
+            Self::Duplication => duplication_keys(envelope),
             Self::Health => health_keys(envelope),
         }
     }
@@ -230,7 +230,7 @@ pub fn cli_analysis_envelope(
 /// Run bare `fallow` through the CLI with one baseline per analysis, and
 /// return its envelope.
 pub fn cli_combined(root: &Path, baselines: Option<&[PathBuf; 3]>) -> Value {
-    let Some([dead_code, dupes, health]) = baselines else {
+    let Some([dead_code, duplication, health]) = baselines else {
         return cli_envelope(&run_cli(root, &[]));
     };
     let files = tempfile::tempdir_in(root).expect("baseline directory");
@@ -240,7 +240,7 @@ pub fn cli_combined(root: &Path, baselines: Option<&[PathBuf; 3]>) -> Value {
     }
     for (name, path) in [
         ("dead_code", dead_code),
-        ("dupes", dupes),
+        ("duplication", duplication),
         ("health", health),
     ] {
         let local = files.path().join(format!("{name}.json"));
@@ -448,7 +448,7 @@ impl McpServer {
         self.stdin.flush().expect("flush fallow-mcp stdin");
     }
 
-    fn request(&mut self, method: &str, params: &Value) -> Value {
+    pub(super) fn request(&mut self, method: &str, params: &Value) -> Value {
         let id = self.next_id;
         self.next_id += 1;
         self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
@@ -511,7 +511,7 @@ pub const fn mcp_supports(analysis: Analysis, scope: &Scope) -> bool {
     if scope.diff_file.is_some() || scope.changed_workspaces.is_some() {
         return false;
     }
-    if matches!(analysis, Analysis::Dupes) && scope.production {
+    if matches!(analysis, Analysis::Duplication) && scope.production {
         return false;
     }
     if scope.no_package_baselines
@@ -542,7 +542,7 @@ pub fn mcp_envelope(
     let tool = match analysis {
         Analysis::DeadCode if scope.changed_since.is_some() => "check_changed",
         Analysis::DeadCode => "analyze",
-        Analysis::Dupes => "find_dupes",
+        Analysis::Duplication => "find_duplication",
         Analysis::Health => "check_health",
     };
     if let Some(reference) = &scope.changed_since {
@@ -685,7 +685,7 @@ pub fn api_envelope(analysis: Analysis, root: &Path, scope: &Scope) -> Value {
             },
         )
         .and_then(fallow_engine::programmatic::serialize_dead_code_programmatic_json),
-        Analysis::Dupes => fallow_engine::programmatic::run_dupes(
+        Analysis::Duplication => fallow_engine::programmatic::run_duplication(
             &fallow_engine::programmatic::DuplicationOptions {
                 analysis: options,
                 ..fallow_engine::programmatic::DuplicationOptions::default()

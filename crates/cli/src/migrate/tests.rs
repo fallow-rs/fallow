@@ -31,9 +31,9 @@ fn migrate_both_knip_and_jscpd() {
         config_map.get("ignoreFindings").unwrap(),
         &serde_json::json!(["dist/**"])
     );
-    let dupes = config_map.get("duplicates").unwrap().as_object().unwrap();
-    assert_eq!(dupes.get("minTokens").unwrap(), 100);
-    assert_eq!(dupes.get("skipLocal").unwrap(), true);
+    let duplication = config_map.get("duplication").unwrap().as_object().unwrap();
+    assert_eq!(duplication.get("minTokens").unwrap(), 100);
+    assert_eq!(duplication.get("skipLocal").unwrap(), true);
     assert!(warnings.is_empty());
 }
 
@@ -109,7 +109,7 @@ fn custom_filenames_use_tool_specific_settings() {
     let cpd = temp.path().join("cpd.json");
     std::fs::write(&cpd, r#"{"minTokens":80,"ignore":["build/**"]}"#).unwrap();
     let duplication = migrate_from_file(&cpd).unwrap();
-    assert_eq!(duplication.config["duplicates"]["minTokens"], 80);
+    assert_eq!(duplication.config["duplication"]["minTokens"], 80);
 }
 
 #[test]
@@ -324,7 +324,7 @@ fn standalone_jscpd_preserves_package_knip_settings() {
 
     let result = migrate_auto_detect(root).unwrap();
     assert_eq!(result.config["entry"], serde_json::json!(["src/main.ts"]));
-    assert_eq!(result.config["duplicates"]["minTokens"], 80);
+    assert_eq!(result.config["duplication"]["minTokens"], 80);
 }
 
 #[test]
@@ -458,9 +458,9 @@ fn migrate_from_file_jscpd_json() {
     let result = migrate_from_file(&path).unwrap();
     assert_eq!(result.sources.len(), 1);
     let config_obj = result.config.as_object().unwrap();
-    let dupes = config_obj.get("duplicates").unwrap().as_object().unwrap();
-    assert_eq!(dupes.get("minTokens").unwrap(), 50);
-    assert_eq!(dupes.get("mode").unwrap(), "exact");
+    let duplication = config_obj.get("duplication").unwrap().as_object().unwrap();
+    assert_eq!(duplication.get("minTokens").unwrap(), 50);
+    assert_eq!(duplication.get("mode").unwrap(), "exact");
 }
 
 #[test]
@@ -487,7 +487,7 @@ fn migrate_from_file_package_json_with_both_knip_and_jscpd() {
     assert!(config_obj.contains_key("entry"));
     assert!(config_obj.contains_key("ignoreFindings"));
     assert!(!config_obj.contains_key("ignorePatterns"));
-    assert!(config_obj.contains_key("duplicates"));
+    assert!(config_obj.contains_key("duplication"));
 }
 
 #[test]
@@ -524,13 +524,13 @@ fn migrate_from_file_unrecognized_file_detected_as_knip() {
 fn migrate_from_file_unrecognized_file_detected_as_jscpd() {
     let temp = tempfile::tempdir().expect("create temp dir");
     let tmpdir = temp.path();
-    let path = tmpdir.join("custom-dupes.json");
+    let path = tmpdir.join("custom-duplication.json");
     std::fs::write(&path, r#"{"minTokens": 100, "threshold": 5.0}"#).unwrap();
 
     let result = migrate_from_file(&path).unwrap();
     assert_eq!(result.sources.len(), 1);
     let config_obj = result.config.as_object().unwrap();
-    assert!(config_obj.contains_key("duplicates"));
+    assert!(config_obj.contains_key("duplication"));
 }
 
 #[test]
@@ -556,8 +556,8 @@ fn migrate_from_file_jscpd_heuristic_via_mode() {
     let result = migrate_from_file(&path).unwrap();
     assert_eq!(result.sources.len(), 1);
     let config_obj = result.config.as_object().unwrap();
-    let dupes = config_obj.get("duplicates").unwrap().as_object().unwrap();
-    assert_eq!(dupes.get("mode").unwrap(), "exact");
+    let duplication = config_obj.get("duplication").unwrap().as_object().unwrap();
+    assert_eq!(duplication.get("mode").unwrap(), "exact");
 }
 
 #[test]
@@ -695,8 +695,8 @@ fn auto_detect_standalone_jscpd_prevents_package_json_jscpd() {
         .expect("should have jscpd source");
     assert_eq!(jscpd_source, ".jscpd.json");
     let config_obj = result.config.as_object().unwrap();
-    let dupes = config_obj.get("duplicates").unwrap().as_object().unwrap();
-    assert_eq!(dupes.get("minTokens").unwrap(), 200);
+    let duplication = config_obj.get("duplication").unwrap().as_object().unwrap();
+    assert_eq!(duplication.get("minTokens").unwrap(), 200);
 }
 
 #[test]
@@ -731,7 +731,7 @@ fn auto_detect_package_json_with_both_knip_and_jscpd() {
 fn jsonc_output_keys_ordered_correctly() {
     let result = MigrationResult {
         config: serde_json::json!({
-            "duplicates": {"minTokens": 50},
+            "duplication": {"minTokens": 50},
             "rules": {"unused-files": "warn"},
             "entry": ["src/index.ts"],
             "ignoreDependencies": ["lodash"],
@@ -749,13 +749,13 @@ fn jsonc_output_keys_ordered_correctly() {
     let ignore_deps_pos = output.find("\"ignoreDependencies\"").unwrap();
     let ignore_exports_used_in_file_pos = output.find("\"ignoreExportsUsedInFile\"").unwrap();
     let rules_pos = output.find("\"rules\"").unwrap();
-    let dupes_pos = output.find("\"duplicates\"").unwrap();
+    let duplication_pos = output.find("\"duplication\"").unwrap();
     assert!(entry_pos < ignore_pos);
     assert!(ignore_pos < ignore_findings_pos);
     assert!(ignore_findings_pos < ignore_deps_pos);
     assert!(ignore_deps_pos < ignore_exports_used_in_file_pos);
     assert!(ignore_exports_used_in_file_pos < rules_pos);
-    assert!(rules_pos < dupes_pos);
+    assert!(rules_pos < duplication_pos);
 }
 
 #[test]
@@ -797,7 +797,7 @@ fn indent_json_value_multiline_indents_continuation_lines() {
 fn toml_output_duplicates_string_and_array_values() {
     let result = MigrationResult {
         config: serde_json::json!({
-            "duplicates": {
+            "duplication": {
                 "mode": "strict",
                 "ignore": ["dist/**", "node_modules/**"],
                 "threshold": 5.5
@@ -807,7 +807,7 @@ fn toml_output_duplicates_string_and_array_values() {
         sources: vec![".jscpd.json".to_string()],
     };
     let output = generate_toml(&result).unwrap();
-    assert!(output.contains("[duplicates]"));
+    assert!(output.contains("[duplication]"));
     assert!(output.contains("mode = \"strict\""));
     assert!(output.contains("ignore = [\"dist/**\", \"node_modules/**\"]"));
     assert!(output.contains("threshold = 5.5"));
@@ -830,13 +830,13 @@ fn toml_output_empty_rules_omits_section() {
 fn toml_output_empty_duplicates_omits_section() {
     let result = MigrationResult {
         config: serde_json::json!({
-            "duplicates": {}
+            "duplication": {}
         }),
         warnings: vec![],
         sources: vec![".jscpd.json".to_string()],
     };
     let output = generate_toml(&result).unwrap();
-    assert!(!output.contains("[duplicates]"));
+    assert!(!output.contains("[duplication]"));
 }
 
 #[test]
@@ -852,7 +852,7 @@ fn toml_full_roundtrip_with_duplicates() {
                 "unused-exports": "warn",
                 "unused-types": "off"
             },
-            "duplicates": {
+            "duplication": {
                 "minTokens": 75,
                 "minLines": 5,
                 "threshold": 10.0,
@@ -873,9 +873,9 @@ fn toml_full_roundtrip_with_duplicates() {
         vec!["src/generated/**", "!src/generated/keep.ts"]
     );
     assert_eq!(config.ignore_dependencies, vec!["lodash"]);
-    assert_eq!(config.duplicates.min_tokens, 75);
-    assert_eq!(config.duplicates.min_lines, 5);
-    assert!(config.duplicates.skip_local);
+    assert_eq!(config.duplication.min_tokens, 75);
+    assert_eq!(config.duplication.min_lines, 5);
+    assert!(config.duplication.skip_local);
 }
 
 #[test]
@@ -891,7 +891,7 @@ fn jsonc_full_roundtrip_with_all_fields() {
                 "unused-exports": "off",
                 "unused-types": "warn"
             },
-            "duplicates": {
+            "duplication": {
                 "minTokens": 120,
                 "skipLocal": false
             }
@@ -925,7 +925,7 @@ fn jsonc_output_empty_config() {
     assert!(!output.contains("\"entry\""));
     assert!(!output.contains("\"rules\""));
     assert!(!output.contains("\"ignorePatterns\""));
-    assert!(!output.contains("\"duplicates\""));
+    assert!(!output.contains("\"duplication\""));
     assert!(output.starts_with('{'));
     assert!(output.trim_end().ends_with('}'));
 }
@@ -940,7 +940,7 @@ fn toml_output_empty_config() {
     let output = generate_toml(&result).unwrap();
     assert!(output.contains("# Migrated from knip.json"));
     assert!(!output.contains("[rules]"));
-    assert!(!output.contains("[duplicates]"));
+    assert!(!output.contains("[duplication]"));
     assert!(!output.contains("entry"));
     assert!(!output.contains("ignorePatterns"));
 }
@@ -1010,7 +1010,7 @@ fn glob_caveat_suppressed_for_knip_without_globs() {
 #[test]
 fn glob_caveat_suppressed_for_jscpd_only() {
     let result = MigrationResult {
-        config: serde_json::json!({"duplicates": {"minTokens": 100}}),
+        config: serde_json::json!({"duplication": {"minTokens": 100}}),
         warnings: vec![],
         sources: vec![".jscpd.json".to_string()],
     };
@@ -1098,7 +1098,7 @@ fn toml_output_keeps_jscpd_weak_mode_normalization() {
         sources: vec![".jscpd.json".to_string()],
     };
     let output = generate_toml(&result).unwrap();
-    assert!(output.contains("[duplicates.normalization]"), "{output}");
+    assert!(output.contains("[duplication.normalization]"), "{output}");
     assert!(output.contains("ignoreStringValues = false"), "{output}");
     toml::from_str::<fallow_config::FallowConfig>(&output).unwrap();
 }
@@ -1114,7 +1114,7 @@ fn toml_and_jsonc_output_hold_the_same_settings() {
             "ignoreExports": [{"file": "src/a.ts", "exports": ["*"]}],
             "overrides": [{"files": ["src/b.ts"], "rules": {"unused-files": "off"}}],
             "workspaces": {"settings": {"packages/a": {"ignoreDependencies": ["lodash"]}}},
-            "duplicates": {"mode": "weak", "normalization": {"ignoreStringValues": false}}
+            "duplication": {"mode": "weak", "normalization": {"ignoreStringValues": false}}
         }),
         warnings: vec![],
         sources: vec!["knip.json".to_string()],
@@ -1138,7 +1138,7 @@ fn toml_output_clamps_jscpd_count_above_i64_max() {
     let output = generate_toml(&result).unwrap();
     let config: fallow_config::FallowConfig = toml::from_str(&output).unwrap();
     assert_eq!(
-        u64::try_from(config.duplicates.min_tokens).unwrap(),
+        u64::try_from(config.duplication.min_tokens).unwrap(),
         u64::try_from(i64::MAX).unwrap(),
         "{output}"
     );

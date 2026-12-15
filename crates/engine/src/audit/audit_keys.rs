@@ -359,7 +359,7 @@ pub struct AuditComparison {
     pub health_classes: Vec<crate::audit::audit_complexity::ComplexityClass>,
     /// Duplication group membership. The introduced flag of a group is the
     /// gate result of its region.
-    pub dupes: AuditDomainLedger,
+    pub duplication: AuditDomainLedger,
     /// The clone regions: the head groups whose instances overlap, with a
     /// grade each. Empty until the audit grades them, or without a base.
     pub dupe_regions: crate::audit::audit_run::CloneRegions,
@@ -373,7 +373,7 @@ impl AuditComparison {
     #[must_use]
     pub(crate) fn duplication_introduced_count(&self) -> usize {
         if self.dupe_regions.regions().is_empty() {
-            self.dupes.introduced_count()
+            self.duplication.introduced_count()
         } else {
             self.dupe_regions.introduced_count()
         }
@@ -384,7 +384,7 @@ impl AuditComparison {
     #[must_use]
     pub(crate) fn duplication_inherited_count(&self) -> usize {
         if self.dupe_regions.regions().is_empty() {
-            self.dupes.inherited_count()
+            self.duplication.inherited_count()
         } else {
             self.dupe_regions.inherited_count()
         }
@@ -1779,9 +1779,9 @@ pub fn annotate_health_json(
     clippy::implicit_hasher,
     reason = "fallow standardizes on FxHashSet across audit attribution keys"
 )]
-pub fn annotate_dupes_json(
+pub fn annotate_duplication_json(
     json: &mut serde_json::Value,
-    report: &fallow_types::duplicates::DuplicationReport,
+    report: &fallow_types::duplication::DuplicationReport,
     root: &Path,
     base: &FxHashSet<String>,
 ) {
@@ -1818,7 +1818,7 @@ pub fn annotate_domain_demotions_json(
     json: &mut serde_json::Value,
     collection: &str,
     demoted: impl IntoIterator<Item = bool>,
-    reason: fallow_output::dupes_output::CloneDemotionReason,
+    reason: fallow_output::duplication_output::CloneDemotionReason,
 ) {
     let Some(items) = json
         .get_mut(collection)
@@ -1862,8 +1862,8 @@ pub(crate) fn health_finding_key(
 
 /// Attribution key set for every clone group in a duplication report.
 #[cfg(test)]
-fn dupes_keys(
-    report: &fallow_types::duplicates::DuplicationReport,
+fn duplication_keys(
+    report: &fallow_types::duplication::DuplicationReport,
     root: &Path,
 ) -> FxHashSet<String> {
     report
@@ -1875,7 +1875,7 @@ fn dupes_keys(
 
 /// Prefix the normalized duplication key with the file set for rename and move attribution.
 /// The instance count distinguishes a new copy within the same file.
-pub(crate) fn dupe_group_key(group: &fallow_types::duplicates::CloneGroup, root: &Path) -> String {
+pub(crate) fn dupe_group_key(group: &fallow_types::duplication::CloneGroup, root: &Path) -> String {
     let mut files: Vec<String> = group
         .instances
         .iter()
@@ -1883,7 +1883,7 @@ pub(crate) fn dupe_group_key(group: &fallow_types::duplicates::CloneGroup, root:
         .collect();
     files.sort();
     files.dedup();
-    let fingerprint = crate::duplicates::clone_fingerprint(&group.instances);
+    let fingerprint = crate::duplication::clone_fingerprint(&group.instances);
     format!(
         "dupe:{}:{fingerprint}:{}",
         files.join("|"),

@@ -46,7 +46,7 @@ fn all_tools_registered() {
     assert!(names.contains(&"inspect_similar_code".to_string()));
     assert!(names.contains(&"inspect_target".to_string()));
     assert!(names.contains(&"guard".to_string()));
-    assert!(names.contains(&"find_dupes".to_string()));
+    assert!(names.contains(&"find_duplication".to_string()));
     assert!(names.contains(&"fix_preview".to_string()));
     assert!(names.contains(&"fix_apply".to_string()));
     assert!(names.contains(&"project_info".to_string()));
@@ -159,7 +159,12 @@ const EXTERNAL_WRITE_TOOL: &str = "submit_feedback";
 
 /// Tools that write a file when the caller asks for it: a baseline, a
 /// regression baseline or a snapshot. They do not change project source.
-const FILE_WRITING_TOOLS: [&str; 4] = ["analyze", "check_changed", "find_dupes", "check_health"];
+const FILE_WRITING_TOOLS: [&str; 4] = [
+    "analyze",
+    "check_changed",
+    "find_duplication",
+    "check_health",
+];
 
 /// A tool that can write a file must not declare a read-only hint, because a
 /// host can then approve the write with no prompt. MCP defaults
@@ -206,7 +211,7 @@ fn open_world_hint_on_analysis_tools() {
         "check_changed",
         "security_candidates",
         "inspect_target",
-        "find_dupes",
+        "find_duplication",
         "fix_preview",
         "project_info",
         "trace_export",
@@ -446,7 +451,7 @@ const TOOL_SCHEMA_EXPECTATIONS: &[(&str, &[&str], &[&str])] = &[
     ),
     ("guard", &["files", "root"], &["files"]),
     (
-        "find_dupes",
+        "find_duplication",
         &[
             "root",
             "config",
@@ -1233,7 +1238,7 @@ fn converted_field_descriptions_render_in_schema() {
             &["root", "config", "no_cache", "threads"],
         ),
         ("analyze", &["boundary_violations"]),
-        ("find_dupes", &["changed_since"]),
+        ("find_duplication", &["changed_since"]),
     ];
 
     for (tool_name, fields) in cases {

@@ -13,7 +13,7 @@ pub use fallow_output::audit_output::{AuditAttribution, AuditSummary, AuditVerdi
 use crate::base_worktree::git_rev_parse;
 use crate::base_worktree::{BaseWorktree, sweep_reusable_caches_for_audit};
 use crate::check::CheckResult;
-use crate::dupes::DupesResult;
+use crate::duplication::DuplicationResult;
 use crate::error::emit_input_error;
 use crate::exit_codes::exit_invalid_input;
 use crate::health::HealthResult;
@@ -63,7 +63,7 @@ pub struct AuditResult {
     pub output: OutputFormat,
     pub performance: bool,
     pub check: Option<CheckResult>,
-    pub dupes: Option<DupesResult>,
+    pub duplication: Option<DuplicationResult>,
     pub health: Option<HealthResult>,
     pub elapsed: Duration,
     /// Review-brief data, populated only on the brief path. The deltas are
@@ -176,7 +176,7 @@ pub struct AuditOptions<'a> {
     pub changed_since: Option<&'a str>,
     pub production_dead_code: Option<bool>,
     pub production_health: Option<bool>,
-    pub production_dupes: Option<bool>,
+    pub production_duplication: Option<bool>,
     pub workspace: Option<&'a [String]>,
     pub changed_workspaces: Option<&'a str>,
     pub group_by: Option<crate::GroupBy>,
@@ -184,8 +184,8 @@ pub struct AuditOptions<'a> {
     pub dead_code_baseline: Option<&'a std::path::Path>,
     /// Baseline file for health analysis (as produced by `fallow health --save-baseline`).
     pub health_baseline: Option<&'a std::path::Path>,
-    /// Baseline file for duplication analysis (as produced by `fallow dupes --save-baseline`).
-    pub dupes_baseline: Option<&'a std::path::Path>,
+    /// Baseline file for duplication analysis (as produced by `fallow duplication --save-baseline`).
+    pub duplication_baseline: Option<&'a std::path::Path>,
     /// How the health baseline is matched against current findings.
     pub health_baseline_mode: fallow_engine::baseline::HealthBaselineMode,
     /// Maximum CRAP score threshold (overrides `health.maxCrap` from config).
@@ -348,7 +348,7 @@ mod base_run;
 use base_run::BaseRunInputs;
 #[path = "audit_dead_code.rs"]
 mod dead_code;
-use dead_code::{CheckPass, run_audit_check_and_dupes, validate_audit_type_aware_options};
+use dead_code::{CheckPass, run_audit_check_and_duplication, validate_audit_type_aware_options};
 #[path = "audit_in_memory_base.rs"]
 mod in_memory_base;
 use in_memory_base::run_audit_head_analyses;
@@ -372,7 +372,7 @@ type HeadAnalyses = Box<AuditReports>;
 
 struct AuditReports {
     check: Option<CheckResult>,
-    dupes: Option<DupesResult>,
+    duplication: Option<DuplicationResult>,
     health: Option<HealthResult>,
     /// The HEAD diff evidence of the brief pass, which the brief data reuses.
     brief_diff_evidence: Option<BriefDiffEvidence>,
@@ -384,7 +384,7 @@ impl AuditAnalyses for HeadAnalyses {
     fn view(&self) -> AuditAnalysesView<'_> {
         let mut view = analyses_view(
             self.check.as_ref(),
-            self.dupes.as_ref(),
+            self.duplication.as_ref(),
             self.health.as_ref(),
         );
         if let Some(dead_code) = view.dead_code.as_mut() {
@@ -415,7 +415,7 @@ impl AuditAnalyses for HeadAnalyses {
 /// The audit view of the CLI analysis results.
 fn analyses_view<'a>(
     check: Option<&'a CheckResult>,
-    dupes: Option<&'a DupesResult>,
+    duplication: Option<&'a DuplicationResult>,
     health: Option<&'a HealthResult>,
 ) -> AuditAnalysesView<'a> {
     AuditAnalysesView {
@@ -433,7 +433,7 @@ fn analyses_view<'a>(
             unscoped_keys: check.unscoped_base_keys.as_ref(),
             critical_entries: check.critical_entries.as_ref(),
         }),
-        duplication: dupes.map(DupesResult::audit_view),
+        duplication: duplication.map(DuplicationResult::audit_view),
         health: health.map(HealthResult::audit_view),
     }
 }
@@ -444,7 +444,7 @@ impl BaseCheckout for BaseWorktree {
     }
 }
 
-/// The CLI runners of `fallow audit`: `execute_check`, `execute_dupes` and
+/// The CLI runners of `fallow audit`: `execute_check`, `execute_duplication` and
 /// `execute_health_in`, with baselines, type-aware analysis, runtime coverage,
 /// the reusable base worktree and the base-snapshot cache.
 struct CliAuditBackend<'a> {
@@ -521,9 +521,9 @@ fn run_audit_base_analyses(
         public_api_signatures: opts.flags.contains(AuditFlags::BRIEF),
         snapshot: fallow_config::AnalysisSnapshot::Base,
         handover: crate::check::RunHandover::default(),
-        delta_dupes: None,
+        delta_duplication: None,
     };
-    let (mut check, dupes) = run_audit_check_and_dupes(&base_opts, type_aware, pass)?;
+    let (mut check, duplication) = run_audit_check_and_duplication(&base_opts, type_aware, pass)?;
     // The public-export set of the base graph is brief-only. The pass keeps
     // the graph for it, as the base options turn the brief off.
     if opts.flags.contains(AuditFlags::BRIEF)
@@ -562,7 +562,7 @@ fn run_audit_base_analyses(
         });
     Ok(Box::new(AuditReports {
         check,
-        dupes,
+        duplication,
         health,
         brief_diff_evidence: None,
         own_config_unused_code,
@@ -588,7 +588,7 @@ struct AuditResultParts {
     output: OutputFormat,
     performance: bool,
     check: Option<CheckResult>,
-    dupes: Option<DupesResult>,
+    duplication: Option<DuplicationResult>,
     health: Option<HealthResult>,
     elapsed: Duration,
     review_deltas: Option<crate::audit_brief::ReviewDeltas>,
@@ -620,7 +620,7 @@ struct AuditBriefDataInput<'a> {
     opts: &'a AuditOptions<'a>,
     rule_packs: Option<&'a fallow_config::ResolvedConfig>,
     check: Option<&'a CheckResult>,
-    dupes: Option<&'a DupesResult>,
+    duplication: Option<&'a DuplicationResult>,
     health: Option<&'a HealthResult>,
     base_snapshot: Option<&'a AuditKeySnapshot>,
     changed_files: &'a FxHashSet<PathBuf>,
@@ -921,7 +921,7 @@ fn validate_empty_audit_baselines(opts: &AuditOptions<'_>) -> Result<(), ExitCod
     for (kind, path) in [
         (BaselineKind::DeadCode, opts.dead_code_baseline),
         (BaselineKind::Health, opts.health_baseline),
-        (BaselineKind::Dupes, opts.dupes_baseline),
+        (BaselineKind::Duplication, opts.duplication_baseline),
     ] {
         let Some(path) = path else { continue };
         let content =
@@ -933,7 +933,7 @@ fn validate_empty_audit_baselines(opts: &AuditOptions<'_>) -> Result<(), ExitCod
         let present = match kind {
             BaselineKind::DeadCode => file.dead_code.is_some(),
             BaselineKind::Health => file.health.is_some(),
-            BaselineKind::Dupes => file.dupes.is_some(),
+            BaselineKind::Duplication => file.duplication.is_some(),
         };
         if !present {
             return Err(emit_input_error(
@@ -1090,7 +1090,7 @@ fn finish_audit_result(
     let AuditShas { base_sha, head_sha } = input.shas;
     let AuditReports {
         check,
-        dupes,
+        duplication,
         health,
         brief_diff_evidence,
         own_config_unused_code: _,
@@ -1105,7 +1105,7 @@ fn finish_audit_result(
         opts,
         rule_packs: input.rule_packs,
         check: check.as_ref(),
-        dupes: dupes.as_ref(),
+        duplication: duplication.as_ref(),
         health: health.as_ref(),
         base_snapshot: outcome.base_snapshot.as_ref(),
         changed_files: &changed_files,
@@ -1148,7 +1148,7 @@ fn finish_audit_result(
         output: opts.output,
         performance: opts.flags.contains(AuditFlags::PERFORMANCE),
         check,
-        dupes,
+        duplication,
         health,
         elapsed: input.start.elapsed(),
         review_deltas: brief.review_deltas,
@@ -1248,7 +1248,7 @@ pub fn create_audit_review_benchmark_corpus(
     // The benchmark targets review assembly. Keeping the duplication and health
     // domains empty prevents their optional diff and snapshot side effects from
     // entering the timed path while dead-code attribution remains scalable.
-    head.dupes = None;
+    head.duplication = None;
     head.health = None;
     if let Some(check) = head.check.as_mut() {
         check.public_api_keys = Some(
@@ -1373,9 +1373,9 @@ pub fn benchmark_audit_analyses(
     let run = attribute_preloaded_run(&opts, head, base_snapshot, changed_files);
     let clone_group_count = run
         .analyses
-        .dupes
+        .duplication
         .as_ref()
-        .map_or(0, |dupes| dupes.report.clone_groups.len());
+        .map_or(0, |duplication| duplication.report.clone_groups.len());
     let health_finding_count = run
         .analyses
         .health
@@ -1469,7 +1469,7 @@ fn benchmark_audit_review_brief_started_at(
     corpus.state = Some(AuditReviewBenchmarkState {
         head: Box::new(AuditReports {
             check: result.check.take(),
-            dupes: result.dupes.take(),
+            duplication: result.duplication.take(),
             health: result.health.take(),
             brief_diff_evidence: None,
             own_config_unused_code: None,
@@ -1587,7 +1587,7 @@ fn compute_audit_brief_data_with_lookups(
     // Graph-snapshot hash pins key sets, resolved base, head sha, and anchors.
     let graph_snapshot_hash = Some(compute_graph_snapshot_hash(
         input.check,
-        input.dupes,
+        input.duplication,
         input.health,
         input.base_ref,
         input.head_sha,
@@ -1750,7 +1750,7 @@ fn build_audit_result(parts: AuditResultParts) -> AuditResult {
         output: parts.output,
         performance: parts.performance,
         check: parts.check,
-        dupes: parts.dupes,
+        duplication: parts.duplication,
         health: parts.health,
         elapsed: parts.elapsed,
         review_deltas: parts.review_deltas,

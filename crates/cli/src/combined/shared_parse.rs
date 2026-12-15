@@ -5,37 +5,40 @@ use std::process::ExitCode;
 use std::sync::Mutex;
 
 use fallow_engine::discover::DiscoveredFile;
-use fallow_engine::duplicates::{AuditDupeDeltaSlot, SharedParseTokens};
+use fallow_engine::duplication::{AuditDupeDeltaSlot, SharedParseTokens};
 
-use crate::check::DupesOnSharedParse;
-use crate::dupes::{DupesOptions, DupesResult};
+use crate::check::DuplicationOnSharedParse;
+use crate::duplication::{DuplicationOptions, DuplicationResult};
 
 /// The duplication pass that the dead-code pass runs after its parse, beside
 /// its module graph. The parse gives the duplication tokens of each
 /// JavaScript or TypeScript file. Uncached focused runs keep only token hashes
 /// for non-focus files and hydrate surviving clone candidates from disk.
-pub struct CombinedDupesOnParse<'a> {
-    dupes_opts: DupesOptions<'a>,
+pub struct CombinedDuplicationOnParse<'a> {
+    duplication_opts: DuplicationOptions<'a>,
     worker: crate::run_facts::Worker,
     tokens: SharedParseTokens,
     delta_slot: Option<&'a AuditDupeDeltaSlot>,
     files: Mutex<Option<Vec<DiscoveredFile>>>,
-    result: Mutex<Option<Result<DupesResult, ExitCode>>>,
+    result: Mutex<Option<Result<DuplicationResult, ExitCode>>>,
 }
 
-impl<'a> CombinedDupesOnParse<'a> {
-    pub fn new(dupes_opts: DupesOptions<'a>) -> Self {
-        Self::with_files_and_delta_slot(dupes_opts, None, None)
+impl<'a> CombinedDuplicationOnParse<'a> {
+    pub fn new(duplication_opts: DuplicationOptions<'a>) -> Self {
+        Self::with_files_and_delta_slot(duplication_opts, None, None)
     }
 
     pub fn with_files_and_delta_slot(
-        dupes_opts: DupesOptions<'a>,
+        duplication_opts: DuplicationOptions<'a>,
         files: Option<Vec<DiscoveredFile>>,
         delta_slot: Option<&'a AuditDupeDeltaSlot>,
     ) -> Self {
-        let tokens = crate::dupes::shared_parse_tokens(&dupes_opts, files.as_ref().map(Vec::len));
+        let tokens = crate::duplication::shared_parse_tokens(
+            &duplication_opts,
+            files.as_ref().map(Vec::len),
+        );
         Self {
-            dupes_opts,
+            duplication_opts,
             worker: crate::run_facts::Worker::capture(),
             tokens,
             delta_slot,
@@ -54,13 +57,15 @@ impl<'a> CombinedDupesOnParse<'a> {
     /// The result of the pass. When the dead-code pass did not run it, for
     /// example because its session reused an earlier parse, the pass runs
     /// here on its own parse.
-    pub fn finish(&self) -> Result<DupesResult, ExitCode> {
+    pub fn finish(&self) -> Result<DuplicationResult, ExitCode> {
         if let Some(result) = self.result.lock().ok().and_then(|mut slot| slot.take()) {
             return result;
         }
         match self.take_files() {
-            Some(files) => crate::dupes::execute_dupes_with_files(&self.dupes_opts, files),
-            None => crate::dupes::execute_dupes(&self.dupes_opts),
+            Some(files) => {
+                crate::duplication::execute_duplication_with_files(&self.duplication_opts, files)
+            }
+            None => crate::duplication::execute_duplication(&self.duplication_opts),
         }
     }
 
@@ -69,7 +74,7 @@ impl<'a> CombinedDupesOnParse<'a> {
     }
 }
 
-impl DupesOnSharedParse for CombinedDupesOnParse<'_> {
+impl DuplicationOnSharedParse for CombinedDuplicationOnParse<'_> {
     fn tokens(&self) -> &SharedParseTokens {
         &self.tokens
     }
@@ -79,8 +84,8 @@ impl DupesOnSharedParse for CombinedDupesOnParse<'_> {
             return;
         };
         let result = self.worker.collect(|| {
-            crate::dupes::analysis::execute_dupes_sharing_parse_with_delta(
-                &self.dupes_opts,
+            crate::duplication::analysis::execute_duplication_sharing_parse_with_delta(
+                &self.duplication_opts,
                 files,
                 &self.tokens,
                 self.delta_slot,

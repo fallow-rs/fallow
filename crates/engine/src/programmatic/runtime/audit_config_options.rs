@@ -8,7 +8,7 @@ use crate::programmatic::AuditOptions;
 /// `--no-fail-on-warnings` and `--css-deep` / `--no-css-deep` do. `css` can only turn
 /// styling off, as `--no-css` does: the CLI has no flag that overrides
 /// `audit.css: false`. [`fallow_config::plan_run`] decides the three domains:
-/// the option wins, then the `audit` key, then `duplicates.enabled`.
+/// the option wins, then the `audit` key, then `duplication.enabled`.
 ///
 /// The destructure names every field, so a new `audit` key does not compile
 /// until the typed route applies it, rejects it, or states why it does not
@@ -16,7 +16,7 @@ use crate::programmatic::AuditOptions;
 pub(super) fn options_with_audit_config(
     options: &AuditOptions,
     config: &fallow_config::AuditConfig,
-    duplicates: &fallow_config::DuplicatesConfig,
+    duplication: &fallow_config::DuplicationConfig,
 ) -> AuditOptions {
     let fallow_config::AuditConfig {
         gate,
@@ -28,7 +28,7 @@ pub(super) fn options_with_audit_config(
         // The run plan reads these keys.
         dead_code: _,
         health: _,
-        dupes: _,
+        duplication: _,
         css,
         css_deep,
         // The typed audit uses a temporary base worktree, not the persistent
@@ -45,7 +45,7 @@ pub(super) fn options_with_audit_config(
     let css_deep = css && options.css_deep.or(*css_deep).unwrap_or(true);
     let plan = fallow_config::plan_run(
         fallow_config::PlanSections {
-            duplicates,
+            duplication,
             audit: config,
         },
         fallow_config::RunRequest::from_options(
@@ -96,7 +96,7 @@ mod tests {
         options_with_audit_config(
             &options,
             &config,
-            &fallow_config::DuplicatesConfig::default(),
+            &fallow_config::DuplicationConfig::default(),
         )
         .gate_test_files
     }

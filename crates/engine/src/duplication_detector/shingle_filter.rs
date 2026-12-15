@@ -326,7 +326,7 @@ pub(super) fn has_matching_rolling_shingle(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::duplicates::tokenize::FileTokens;
+    use crate::duplication::tokenize::FileTokens;
     use proptest::prelude::*;
 
     fn file(path: &str, hashes: &[u64]) -> TokenizedFile {
@@ -334,7 +334,7 @@ mod tests {
             path: PathBuf::from(path),
             hashed_tokens: hashes.iter().map(|&hash| HashedToken { hash }).collect(),
             file_tokens: FileTokens {
-                tokens: crate::duplicates::tokenize::TokenStream::default(),
+                tokens: crate::duplication::tokenize::TokenStream::default(),
                 function_spans: Vec::new(),
                 atomic_invocation_spans: Vec::new(),
                 literal_argument_spans: Vec::new(),

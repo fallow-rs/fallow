@@ -48,7 +48,7 @@ test("each command runs through cargo, and the first failure stops the run", () 
   const exitCode = runSelfAnalysis(
     [
       ["dead-code", "--root", "a"],
-      ["dupes", "--root", "a"],
+      ["duplication", "--root", "a"],
     ],
     (command, args) => {
       calls.push([command, ...args]);

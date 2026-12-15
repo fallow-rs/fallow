@@ -15,7 +15,7 @@ mod code_mode;
 #[cfg(test)]
 mod coverage_fixture;
 mod decision_surface;
-mod dupes;
+mod duplication;
 mod explain;
 mod fallback_policy;
 mod feedback;
@@ -74,7 +74,7 @@ pub use code_mode::{
     CODE_MODE_WORKER_FLAG, CodeModeWorker, execute_code_mode_isolated, run_code_mode_worker,
 };
 pub use decision_surface::run_decision_surface;
-pub use dupes::{build_find_dupes_args, run_find_dupes};
+pub use duplication::{build_find_duplication_args, run_find_duplication};
 pub use explain::{build_explain_args, run_explain};
 pub use feedback::run_submit_feedback;
 #[cfg(test)]
@@ -102,7 +102,7 @@ pub use mutation::{run_mutation_inspect, run_mutation_plan, run_mutation_tasks};
 pub use project_info::{build_project_info_args, run_project_info};
 pub use recommend::run_recommend;
 pub use rust::{
-    analyze_call, architecture_call, dupes_call, health_call, mutation_inspect_call,
+    analyze_call, architecture_call, duplication_call, health_call, mutation_inspect_call,
     mutation_plan_call, resolve_cargo_fallow, run_rust_call, rust_manifest, unsupported_tool_body,
     with_mixed_root_warning,
 };
@@ -264,8 +264,8 @@ fn push_regression(
     push_str_flag(args, "--save-regression-baseline", save);
 }
 
-/// Valid detection modes for the `find_dupes` tool.
-pub const VALID_DUPES_MODES: &[&str] = &[
+/// Valid detection modes for the `find_duplication` tool.
+pub const VALID_DUPLICATION_MODES: &[&str] = &[
     "exact",
     "structural",
     "loose",
@@ -289,7 +289,7 @@ fn duplication_mode_from_param(
         Some("loose" | "semantic") => Ok(Some(DuplicationMode::Loose)),
         Some(mode) => Err(validation_error_body(format!(
             "Invalid mode '{mode}'. Valid values: {}",
-            VALID_DUPES_MODES.join(", ")
+            VALID_DUPLICATION_MODES.join(", ")
         ))),
     }
 }

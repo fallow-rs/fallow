@@ -4,7 +4,7 @@ use fallow_config::ResolvedConfigFlags;
 use std::path::PathBuf;
 
 use fallow_config::{
-    AnalysisSnapshot, DuplicatesConfig, ResolvedConfig, RulePackDef, RulesConfig, TypeAwareConfig,
+    AnalysisSnapshot, DuplicationConfig, ResolvedConfig, RulePackDef, RulesConfig, TypeAwareConfig,
 };
 
 fallow_types::flag_set! {
@@ -47,7 +47,7 @@ pub struct SessionAdjustments {
     /// Rule defaults and extra facts to collect for this session.
     pub flags: SessionAdjustmentsFlags,
     /// Detector options for a duplication request.
-    pub duplicates: Option<DuplicatesConfig>,
+    pub duplication: Option<DuplicationConfig>,
     /// Rule packs and their source paths for a rule pack test.
     pub rule_packs: Option<(Vec<RulePackDef>, Vec<PathBuf>)>,
     /// The side of a comparison.
@@ -77,8 +77,8 @@ impl SessionAdjustments {
                 config.apply_type_aware_rule_defaults(false);
             }
         }
-        if let Some(duplicates) = self.duplicates {
-            config.duplicates = duplicates;
+        if let Some(duplication) = self.duplication {
+            config.duplication = duplication;
         }
         if let Some((packs, sources)) = self.rule_packs {
             config.rule_packs = packs;

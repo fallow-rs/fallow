@@ -4,7 +4,7 @@
 //! NAPI, and other protocol surfaces call these serializers at their JSON
 //! boundary.
 
-use crate::duplicates::EngineCloneMetadata;
+use crate::duplication::EngineCloneMetadata;
 use fallow_output::ProgrammaticError;
 use fallow_output::runtime_output::{
     ArchitectureProgrammaticOutput, AuditProgrammaticOutput, BoundaryViolationsProgrammaticOutput,
@@ -19,7 +19,7 @@ use fallow_output::{
     AUDIT_SCHEMA_VERSION, AuditVerdict, CheckOutput, GateName, GateOutcome, GateOutcomes,
     GateStatus, GroupByMode, build_decision_surface_output, serialize_architecture_json_output,
     serialize_check_json_output, serialize_decision_surface_json_output,
-    serialize_dupes_json_output, serialize_feature_flags_json_output, strip_root_prefix,
+    serialize_duplication_json_output, serialize_feature_flags_json_output, strip_root_prefix,
 };
 use fallow_types::envelope::{ElapsedMs, SchemaVersion, ToolVersion};
 use fallow_types::workspace::{WorkspaceDiagnostic, merge_workspace_diagnostics};
@@ -64,15 +64,15 @@ pub fn serialize_combined_programmatic_json(
         .as_ref()
         .and_then(|run| run.output.gate_outcomes.clone())
         .unwrap_or_default();
-    if let Some(dupes) = duplication
+    if let Some(duplication) = duplication
         .as_ref()
         .and_then(|run| run.output.gate_outcomes.as_ref())
     {
         gates.insert_if(
             GateName::DuplicationThreshold,
-            dupes.get(&GateName::DuplicationThreshold).cloned(),
+            duplication.get(&GateName::DuplicationThreshold).cloned(),
         );
-        if let Some(stale) = dupes.get(&GateName::ErrorSeverityFindings) {
+        if let Some(stale) = duplication.get(&GateName::ErrorSeverityFindings) {
             let mut merged = stale.clone();
             if let Some(errors) = gates.get(&GateName::ErrorSeverityFindings) {
                 merged.observed =
@@ -109,7 +109,7 @@ pub fn serialize_combined_programmatic_json(
                     },
                 }
             }),
-            dupes: duplication
+            duplication: duplication
                 .as_ref()
                 .map(|duplication| &duplication.output.report),
             health: health.as_ref().map(|health| &health.report),
@@ -125,7 +125,7 @@ pub fn serialize_combined_programmatic_json(
         },
     )
     .and_then(|mut envelope| {
-        if let Some(section) = envelope.get_mut("dupes") {
+        if let Some(section) = envelope.get_mut("duplication") {
             fallow_output::wire::insert_baseline_staleness(
                 section,
                 duplication
@@ -152,7 +152,7 @@ pub fn serialize_combined_programmatic_json(
 /// entries. No single section therefore holds everything the run recorded, so
 /// the root carries the deduplicated union in section order (dead code, then
 /// health, then duplication) and a run missing a section (`--skip check`,
-/// `--only health`, `--only dupes`) still reports what its remaining analyses
+/// `--only health`, `--only duplication`) still reports what its remaining analyses
 /// recorded.
 ///
 /// Each section carries the diagnostics owned by its run. The combined root
@@ -352,7 +352,7 @@ fn serialize_audit_duplication(
     if let Some(base) = base_snapshot
         && !has_persisted_introduced_flags(&json)
     {
-        annotate_audit_duplication_json(&mut json, output, &base.dupes);
+        annotate_audit_duplication_json(&mut json, output, &base.duplication);
     }
     fallow_output::wire::insert_baseline_staleness(
         &mut json,
@@ -548,11 +548,11 @@ pub fn serialize_duplication_programmatic_json(
         ignored_clone_groups: _,
         telemetry_analysis_run_id,
     } = output;
-    let mut json = serialize_dupes_json_output(output, telemetry_analysis_run_id.as_deref())
+    let mut json = serialize_duplication_json_output(output, telemetry_analysis_run_id.as_deref())
         .map_err(|err| {
             ProgrammaticError::new(format!("failed to serialize duplication report: {err}"), 2)
                 .with_code("FALLOW_SERIALIZE_DUPLICATION_REPORT")
-                .with_context("dupes")
+                .with_context("duplication")
         })?;
     let root_prefix = format!("{}/", root.display());
     strip_root_prefix(&mut json, &root_prefix);
@@ -758,17 +758,17 @@ fn group_by_mode_from_label(label: &str) -> Option<GroupByMode> {
 #[cfg(test)]
 mod tests {
     use super::{serialize_audit_dead_code, serialize_combined_programmatic_json};
-    use crate::duplicates::EngineCloneMetadata;
-    use fallow_output::dupes_output::DupesReportPayload;
+    use crate::duplication::EngineCloneMetadata;
+    use fallow_output::duplication_output::DuplicationReportPayload;
     use fallow_output::runtime_output::{
         CombinedProgrammaticOutput, DeadCodeProgrammaticOutput, DuplicationProgrammaticOutput,
         HealthProgrammaticOutput,
     };
     use fallow_output::{
-        CHECK_SCHEMA_VERSION, CheckOutputInput, DUPES_SCHEMA_VERSION, DupesOutputInput,
-        HealthReport, build_check_output, build_dupes_output,
+        CHECK_SCHEMA_VERSION, CheckOutputInput, DUPLICATION_SCHEMA_VERSION, DuplicationOutputInput,
+        HealthReport, build_check_output, build_duplication_output,
     };
-    use fallow_types::duplicates::DuplicationReport;
+    use fallow_types::duplication::DuplicationReport;
     use fallow_types::results::AnalysisResults;
     use fallow_types::workspace::{WorkspaceDiagnostic, WorkspaceDiagnosticKind};
     use std::path::Path;
@@ -850,14 +850,14 @@ mod tests {
         workspace_diagnostics: Vec<WorkspaceDiagnostic>,
     ) -> DuplicationProgrammaticOutput<EngineCloneMetadata> {
         DuplicationProgrammaticOutput {
-            output: build_dupes_output(DupesOutputInput {
+            output: build_duplication_output(DuplicationOutputInput {
                 gate_outcomes: None,
                 request_outcomes: None,
                 baseline_staleness: None,
-                schema_version: DUPES_SCHEMA_VERSION,
+                schema_version: DUPLICATION_SCHEMA_VERSION,
                 version: "0.0.0-test".to_owned(),
                 elapsed: Duration::ZERO,
-                report: DupesReportPayload::<EngineCloneMetadata>::from_report(
+                report: DuplicationReportPayload::<EngineCloneMetadata>::from_report(
                     &DuplicationReport::default(),
                 ),
                 clone_groups_shown: 0,
@@ -1013,7 +1013,7 @@ mod tests {
         .expect("combined JSON");
         assert!(
             carried.get("check").is_none() && carried.get("health").is_none(),
-            "only the dupes section ran: {carried}"
+            "only the duplication section ran: {carried}"
         );
         assert_eq!(root_kinds(&carried), ["skipped-large-file"]);
         assert_eq!(

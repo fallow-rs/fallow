@@ -14,7 +14,7 @@ const GRAPH_FILE = "crates/graph/src/cache/mod.rs";
 const CHURN_FILE = "crates/engine/src/churn.rs";
 
 const extractSource = (version) =>
-  `pub(super) const CACHE_VERSION: u32 = ${version};\npub const DUPES_CACHE_VERSION: u32 = 21;\n`;
+  `pub(super) const CACHE_VERSION: u32 = ${version};\npub const DUPLICATION_CACHE_VERSION: u32 = 21;\n`;
 const graphSource = (version) => `pub const GRAPH_CACHE_VERSION: u32 = ${version};\n`;
 const churnSource = (version) => `const CHURN_CACHE_VERSION: u8 = ${version};\n`;
 
@@ -119,12 +119,12 @@ test("a missing or invalid label list is a usage error", (t) => {
   );
 });
 
-test("a dupes cache bump without the label fails", (t) => {
+test("a duplication cache bump without the label fails", (t) => {
   const repo = branchRepo(t, (r) =>
-    r.commit("perf: dupes format", {
+    r.commit("perf: duplication format", {
       [EXTRACT_FILE]: extractSource(432).replace(
-        "DUPES_CACHE_VERSION: u32 = 21",
-        "DUPES_CACHE_VERSION: u32 = 22",
+        "DUPLICATION_CACHE_VERSION: u32 = 21",
+        "DUPLICATION_CACHE_VERSION: u32 = 22",
       ),
     }),
   );
@@ -132,7 +132,7 @@ test("a dupes cache bump without the label fails", (t) => {
   const result = check(repo, []);
 
   assert.equal(result.status, 1, result.output);
-  assert.match(result.output, /DUPES_CACHE_VERSION 21 -> 22/u);
+  assert.match(result.output, /DUPLICATION_CACHE_VERSION 21 -> 22/u);
 });
 
 test("the label passes next to other labels", (t) => {

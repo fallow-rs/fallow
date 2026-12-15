@@ -181,7 +181,7 @@ pub enum WorkspaceDiagnosticKind {
     /// out-of-memory blowup a single multi-MB generated/vendored/bundled file
     /// causes (issue #1086). Surfaced by source discovery, not workspace
     /// discovery, but shares this channel so the skip is visible in
-    /// `workspace_diagnostics[]` on `fallow dead-code / dupes / health` JSON.
+    /// `workspace_diagnostics[]` on `fallow dead-code / duplication / health` JSON.
     SkippedLargeFile {
         /// On-disk size of the skipped file in bytes.
         size_bytes: u64,
@@ -226,7 +226,7 @@ pub enum WorkspaceDiagnosticKind {
     ///
     /// Surfaced by source discovery, not workspace discovery, but shares this
     /// channel so the skip is visible in `workspace_diagnostics[]` on
-    /// `fallow dead-code / dupes / health` JSON.
+    /// `fallow dead-code / duplication / health` JSON.
     ///
     /// Unlike the two skipped-file kinds beside it, this one is capped. To
     /// bound the directory reads the check costs, a run classifies at most 64
@@ -774,10 +774,10 @@ pub enum WorkspaceDiagnosticKind {
         /// The export name, as written in the config.
         export: String,
     },
-    /// A `duplicates.ignore` glob that matched no file of the dead-code run
+    /// A `duplication.ignore` glob that matched no file of the dead-code run
     /// (issue #5167). Not for a `--production` run. `path` is the root. Not
     /// degraded.
-    DuplicatesIgnoreUnmatched {
+    DuplicationIgnoreUnmatched {
         /// The glob, as written in the config.
         pattern: String,
     },
@@ -859,12 +859,12 @@ pub enum WorkspaceDiagnosticKind {
         run_node_modules: NodeModulesState,
     },
     /// A flag of the request had no effect on the run, for example
-    /// `--dupes-baseline` when the config turns the duplication analysis off,
+    /// `--duplication-baseline` when the config turns the duplication analysis off,
     /// or `--production` on a command that does not read the production mode.
     /// The run goes on. `path` is the root. Not degraded: the run measured
     /// what the config and the command ask for.
     InertFlag {
-        /// The flag, as the user spelled it, such as `--dupes-baseline`.
+        /// The flag, as the user spelled it, such as `--duplication-baseline`.
         flag: String,
         /// The analysis that the flag is for: `dead-code`, `duplication` or
         /// `health`.
@@ -1500,7 +1500,7 @@ fn render_message(root: &Path, path: &Path, kind: &WorkspaceDiagnosticKind) -> S
         | WorkspaceDiagnosticKind::IgnorePatternsEntryRedundant { .. }
         | WorkspaceDiagnosticKind::IgnoreExportsFileUnmatched { .. }
         | WorkspaceDiagnosticKind::IgnoreExportsNameUnmatched { .. }
-        | WorkspaceDiagnosticKind::DuplicatesIgnoreUnmatched { .. }
+        | WorkspaceDiagnosticKind::DuplicationIgnoreUnmatched { .. }
         | WorkspaceDiagnosticKind::HealthIgnoreUnmatched { .. }
         | WorkspaceDiagnosticKind::OverrideFilesUnmatched { .. }
         | WorkspaceDiagnosticKind::CircularDependenciesAllowUnmatched { .. }

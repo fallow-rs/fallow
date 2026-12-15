@@ -102,7 +102,7 @@ pub fn cli_category_counts(
     let mut counts = BTreeMap::new();
     for field in lsp.keys() {
         let count = if field == "cloneGroups" {
-            envelope["dupes"]["clone_groups"]
+            envelope["duplication"]["clone_groups"]
                 .as_array()
                 .map_or(0, Vec::len) as u64
         } else if let Some(rest) = field.strip_prefix(ENFORCED_PREFIX) {

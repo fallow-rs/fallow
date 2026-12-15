@@ -36,7 +36,7 @@ const SCHEMA = {
   version: "0.0.0-test",
   manifest_version: "1",
   default_behavior:
-    "Runs all analyses (check + dupes + health). Use --only-analyses/--skip-analyses to select.",
+    "Runs all analyses (check + duplication + health). Use --only-analyses/--skip-analyses to select.",
   global_flags: [
     stringFlag("--format", "Output format", {
       short: "-f",
@@ -52,7 +52,7 @@ const SCHEMA = {
     boolFlag("--no-production"),
     boolFlag("--production-dead-code"),
     boolFlag("--production-health"),
-    boolFlag("--production-dupes"),
+    boolFlag("--production-duplication"),
     stringFlag("--baseline"),
     stringFlag("--save-baseline"),
     stringFlag("--workspace"),
@@ -60,20 +60,20 @@ const SCHEMA = {
     boolFlag("--include-entry-exports"),
     stringFlag("--only-analyses"),
     stringFlag("--skip-analyses"),
-    stringFlag("--dupes-mode"),
-    stringFlag("--dupes-threshold"),
-    stringFlag("--dupes-min-tokens"),
-    stringFlag("--dupes-min-lines"),
-    stringFlag("--dupes-min-occurrences"),
-    boolFlag("--dupes-skip-local"),
-    boolFlag("--dupes-cross-language"),
-    boolFlag("--dupes-ignore-imports"),
+    stringFlag("--duplication-mode"),
+    stringFlag("--duplication-threshold"),
+    stringFlag("--duplication-min-tokens"),
+    stringFlag("--duplication-min-lines"),
+    stringFlag("--duplication-min-occurrences"),
+    boolFlag("--duplication-skip-local"),
+    boolFlag("--duplication-cross-language"),
+    boolFlag("--duplication-ignore-imports"),
     boolFlag("--score"),
     boolFlag("--trend"),
     stringFlag("--save-snapshot"),
     stringFlag("--coverage"),
     stringFlag("--coverage-root"),
-    stringFlag("--dupes-random"),
+    stringFlag("--duplication-random"),
     stringFlag("--root", "Project root directory", { short: "-r" }),
     stringFlag("--config", "Config file path", { short: "-c" }),
     stringFlag("--churn-file"),
@@ -105,7 +105,7 @@ const SCHEMA = {
       flags: [],
     },
     {
-      name: "dupes",
+      name: "duplication",
       description: "Find clones",
       flags: [
         stringFlag("--mode", "Detection mode", {
@@ -398,15 +398,15 @@ const DOC_CLI_REFERENCE = `# Fallow CLI Reference
 | \`unused-file\` | Curated unused files prose |
 <!-- generated:flags:dead-code-filters:end -->
 
-## \`dupes\`: Duplication Detection
+## \`duplication\`: Duplication Detection
 
 ### Flags
 
-<!-- generated:flags:dupes:start -->
+<!-- generated:flags:duplication:start -->
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | \`--mode\` | \`strict\\|mild\` | \`mild\` | Curated mode prose |
-<!-- generated:flags:dupes:end -->
+<!-- generated:flags:duplication:end -->
 
 ## \`explain\`: Rule Explanation
 
@@ -466,7 +466,7 @@ test("SKILL.md no longer carries or regenerates the commands and issue-types cat
   assert.ok(!out.includes("generated:issue-types"));
   // Neither catalogue leaks back into the entry file.
   assert.ok(!out.includes("`type-only-dependency`"));
-  assert.ok(!out.includes("| `dupes` |"));
+  assert.ok(!out.includes("| `duplication` |"));
   // The pointers to both reference files survive regeneration.
   assert.ok(out.includes("references/cli-reference.md"));
   assert.ok(out.includes("references/issue-types.md"));
@@ -603,11 +603,11 @@ test("CLI reference combined mode uses the explicit allow-list", () => {
     out.indexOf("<!-- generated:flags:fallow-combined:start -->"),
     out.indexOf("<!-- generated:flags:fallow-combined:end -->"),
   );
-  assert.match(block, /\| `--production-dupes` \|/);
+  assert.match(block, /\| `--production-duplication` \|/);
   assert.match(block, /\| `--production-health` \|/);
   assert.match(block, /\| `--production-dead-code` \|/);
   assert.match(block, /\| `--only-analyses` \| `string` \| - \| --only-analyses description \|/);
-  assert.doesNotMatch(block, /--dupes-|--coverage|--score|--trend|--save-snapshot/);
+  assert.doesNotMatch(block, /--duplication-|--coverage|--score|--trend|--save-snapshot/);
 });
 
 test("CLI reference fails loudly when an explicit global reference mapping is stale", () => {
@@ -676,7 +676,9 @@ test("--check exits 1 on drift, writes nothing, and exits 0 when in sync", async
   assert.ok(readFileSync(join(referencesDir, "mcp.md"), "utf8").includes("list_boundaries"));
   assert.ok(!readFileSync(join(dir, "SKILL.md"), "utf8").includes("generated:mcp-tools"));
   // The commands and issue-types catalogues moved to their reference files too.
-  assert.ok(readFileSync(join(referencesDir, "cli-reference.md"), "utf8").includes("`dupes`"));
+  assert.ok(
+    readFileSync(join(referencesDir, "cli-reference.md"), "utf8").includes("`duplication`"),
+  );
   assert.ok(
     readFileSync(join(referencesDir, "issue-types.md"), "utf8").includes("type-only-dependency"),
   );
@@ -687,10 +689,10 @@ test("--check exits 1 on drift, writes nothing, and exits 0 when in sync", async
 });
 
 const splitCliReference = (text) => {
-  const start = "<!-- generated:flags:dupes:start -->";
-  const end = "<!-- generated:flags:dupes:end -->";
+  const start = "<!-- generated:flags:duplication:start -->";
+  const end = "<!-- generated:flags:duplication:end -->";
   const block = text.slice(text.indexOf(start), text.indexOf(end) + end.length);
-  return { index: text.replace(block, ""), dupes: `# \`dupes\`\n\n${block}\n` };
+  return { index: text.replace(block, ""), duplication: `# \`duplication\`\n\n${block}\n` };
 };
 
 test("each references/cli file is regenerated and checked", async () => {
@@ -705,18 +707,18 @@ test("each references/cli file is regenerated and checked", async () => {
   writeFileSync(schemaPath, JSON.stringify(SCHEMA));
   writeFileSync(join(dir, "SKILL.md"), DOC);
   mkdirSync(cliDir, { recursive: true });
-  const { index, dupes } = splitCliReference(DOC_CLI_REFERENCE);
+  const { index, duplication } = splitCliReference(DOC_CLI_REFERENCE);
   writeFileSync(join(dir, "references", "cli-reference.md"), index);
-  writeFileSync(join(cliDir, "dupes.md"), dupes);
+  writeFileSync(join(cliDir, "duplication.md"), duplication);
 
   const args = ["--schema", schemaPath, "--target", dir, "--seed-record", join(dir, "seeds.json")];
   assert.equal(main(args), 0);
-  const dupesAfter = readFileSync(join(cliDir, "dupes.md"), "utf8");
-  assert.ok(dupesAfter.includes("`--mode`"), dupesAfter);
-  assert.ok(!dupesAfter.includes("](#global-flags)"), dupesAfter);
+  const duplicationAfter = readFileSync(join(cliDir, "duplication.md"), "utf8");
+  assert.ok(duplicationAfter.includes("`--mode`"), duplicationAfter);
+  assert.ok(!duplicationAfter.includes("](#global-flags)"), duplicationAfter);
   assert.equal(main([...args, "--check"]), 0);
 
-  writeFileSync(join(cliDir, "dupes.md"), dupes);
+  writeFileSync(join(cliDir, "duplication.md"), duplication);
   assert.equal(main([...args, "--check"]), 1);
   rmSync(dir, { recursive: true });
 });
@@ -734,12 +736,12 @@ test("a CLI section in two references files fails the run", async () => {
   writeFileSync(join(dir, "SKILL.md"), DOC);
   mkdirSync(cliDir, { recursive: true });
   writeFileSync(join(dir, "references", "cli-reference.md"), DOC_CLI_REFERENCE);
-  writeFileSync(join(cliDir, "dupes.md"), splitCliReference(DOC_CLI_REFERENCE).dupes);
+  writeFileSync(join(cliDir, "duplication.md"), splitCliReference(DOC_CLI_REFERENCE).duplication);
 
   const args = ["--schema", schemaPath, "--target", dir, "--seed-record", join(dir, "seeds.json")];
   assert.throws(
     () => main(args),
-    /section flags:dupes is in both .*cli-reference\.md and .*dupes\.md/,
+    /section flags:duplication is in both .*cli-reference\.md and .*duplication\.md/,
   );
   rmSync(dir, { recursive: true });
 });
@@ -816,8 +818,8 @@ test("curated seeds cover every curated column and carry the escaped manifest te
     "flags:dead-code-filters",
   ]);
 
-  assert.equal(seedOf(seeds, "commands", "dupes", "Purpose"), "Find clones");
-  assert.equal(seedOf(seeds, "commands", "dupes", "Key Flags"), "`--mode`, `--trace`");
+  assert.equal(seedOf(seeds, "commands", "duplication", "Purpose"), "Find clones");
+  assert.equal(seedOf(seeds, "commands", "duplication", "Key Flags"), "`--mode`, `--trace`");
   assert.equal(
     seedOf(seeds, "issue-types", "type-only-dependency", "Description"),
     "Dependency only used via import type; Only reported in --production mode",

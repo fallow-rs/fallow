@@ -31,7 +31,7 @@ fn line_ranges(dir: &std::path::Path, files: &[(&str, String)]) -> Vec<Vec<Strin
             }
         })
         .collect();
-    let report = find_duplicates(dir, &discovered, &DuplicatesConfig::default());
+    let report = find_duplication(dir, &discovered, &DuplicationConfig::default());
     let mut groups: Vec<Vec<String>> = report
         .clone_groups
         .iter()
@@ -159,26 +159,26 @@ fn functions_differing_only_in_regex_literal_are_not_clones() {
         DetectionMode::Weak,
         DetectionMode::Loose,
     ] {
-        let config = DuplicatesConfig {
+        let config = DuplicationConfig {
             mode,
             min_tokens: 20,
             min_lines: 4,
-            ..DuplicatesConfig::default()
+            ..DuplicationConfig::default()
         };
 
-        let pattern_report = find_duplicates(dir.path(), &diff_pattern, &config);
+        let pattern_report = find_duplication(dir.path(), &diff_pattern, &config);
         assert!(
             pattern_report.clone_groups.is_empty(),
             "mode {mode:?} must not match functions with different regex patterns"
         );
 
-        let flags_report = find_duplicates(dir.path(), &diff_flags, &config);
+        let flags_report = find_duplication(dir.path(), &diff_flags, &config);
         assert!(
             flags_report.clone_groups.is_empty(),
             "mode {mode:?} must not match functions with different regex flags"
         );
 
-        let same_report = find_duplicates(dir.path(), &same_reordered_flags, &config);
+        let same_report = find_duplication(dir.path(), &same_reordered_flags, &config);
         assert_eq!(
             same_report.clone_groups.len(),
             1,
@@ -188,22 +188,22 @@ fn functions_differing_only_in_regex_literal_are_not_clones() {
 
     // Clone fingerprints use strict token hashes, so clones containing different
     // regex literals receive distinct `dup:` fingerprints.
-    let fp_a = find_duplicates(
+    let fp_a = find_duplication(
         dir.path(),
         &write_pair("fp-a", &make_fn("/^[a-z]+$/"), &make_fn("/^[a-z]+$/")),
-        &DuplicatesConfig {
+        &DuplicationConfig {
             min_tokens: 20,
             min_lines: 4,
-            ..DuplicatesConfig::default()
+            ..DuplicationConfig::default()
         },
     );
-    let fp_b = find_duplicates(
+    let fp_b = find_duplication(
         dir.path(),
         &write_pair("fp-b", &make_fn("/^[0-9]+$/"), &make_fn("/^[0-9]+$/")),
-        &DuplicatesConfig {
+        &DuplicationConfig {
             min_tokens: 20,
             min_lines: 4,
-            ..DuplicatesConfig::default()
+            ..DuplicationConfig::default()
         },
     );
     assert_eq!(fp_a.clone_groups.len(), 1);

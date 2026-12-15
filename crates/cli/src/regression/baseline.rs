@@ -5,7 +5,7 @@ use fallow_config::OutputFormat;
 use fallow_types::results::AnalysisResults;
 
 use super::counts::{
-    CheckCounts, DupesCounts, FlagsCounts, REGRESSION_SCHEMA_VERSION, RegressionBaseline,
+    CheckCounts, DuplicationCounts, FlagsCounts, REGRESSION_SCHEMA_VERSION, RegressionBaseline,
 };
 use super::outcome::RegressionOutcome;
 use super::recovery::{BaselineCommand, RegressionArgs};
@@ -62,14 +62,14 @@ fn save_regression_baseline(
     path: &Path,
     root: &Path,
     check_counts: Option<&CheckCounts>,
-    dupes_counts: Option<&DupesCounts>,
+    duplication_counts: Option<&DuplicationCounts>,
     output: OutputFormat,
 ) -> Result<(), ExitCode> {
     save_regression_baseline_with_identity(
         path,
         root,
         check_counts,
-        dupes_counts,
+        duplication_counts,
         output,
         &fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
     )
@@ -85,7 +85,7 @@ pub fn save_regression_baseline_with_identity(
     path: &Path,
     root: &Path,
     check_counts: Option<&CheckCounts>,
-    dupes_counts: Option<&DupesCounts>,
+    duplication_counts: Option<&DuplicationCounts>,
     output: OutputFormat,
     analysis_identity: &fallow_types::semantic::SemanticAnalysisIdentity,
 ) -> Result<(), ExitCode> {
@@ -102,7 +102,7 @@ pub fn save_regression_baseline_with_identity(
         git_sha: current_git_sha(root),
         analysis_identity: analysis_identity.clone(),
         dead_code: check_counts.cloned(),
-        dupes: dupes_counts.cloned(),
+        duplication: duplication_counts.cloned(),
         entry_weight,
         flags,
     };
@@ -136,13 +136,20 @@ pub fn save_flags_regression_baseline(
         dead_code: existing
             .as_ref()
             .and_then(|existing| existing.dead_code.clone()),
-        dupes: existing
+        duplication: existing
             .as_ref()
-            .and_then(|existing| existing.dupes.clone()),
+            .and_then(|existing| existing.duplication.clone()),
         entry_weight: existing.and_then(|existing| existing.entry_weight),
         flags: Some(flags_counts.clone()),
     };
     write_regression_baseline(path, root, &baseline, output)
+}
+
+/// Unknown counts are forward compatible. A removed section would lose its counts.
+fn removed_regression_key(content: &str) -> Option<&'static str> {
+    let file: serde_json::Value = serde_json::from_str(content).ok()?;
+    (file["schema_version"] == REGRESSION_SCHEMA_VERSION && file.get("dupes").is_some())
+        .then_some("The regression baseline uses `dupes`. Use `duplication`.")
 }
 
 /// Parse a baseline with the version rule of the loader.
@@ -169,7 +176,12 @@ pub(super) fn existing_baseline_for_merge(
     output: OutputFormat,
     command: BaselineCommand<'_>,
 ) -> Result<Option<RegressionBaseline>, ExitCode> {
-    match load_existing(path, parse_existing_baseline) {
+    match load_existing(path, |content| {
+        if let Some(hint) = removed_regression_key(content) {
+            return Err(hint.to_owned());
+        }
+        parse_existing_baseline(content)
+    }) {
         Existing::Absent => Ok(None),
         Existing::Loaded(baseline) => Ok(Some(baseline)),
         Existing::Unreadable(err) => Err(unreadable_baseline_error(path, &err, output)),
@@ -199,16 +211,18 @@ fn existing_baseline_for_replace(
 ) -> Result<Option<RegressionBaseline>, ExitCode> {
     match load_existing(path, |content| {
         if fallow_engine::baseline::BaselineFile::parse(content).is_ok() {
-            return Ok(None);
+            return Ok(Err(
+                "This file holds finding identities. Use another path for regression counts.",
+            ));
         }
-        parse_existing_baseline(content).map(Some)
+        if let Some(hint) = removed_regression_key(content) {
+            return Ok(Err(hint));
+        }
+        parse_existing_baseline(content).map(Ok)
     }) {
         Existing::Absent => Ok(None),
-        Existing::Loaded(Some(baseline)) => Ok(Some(baseline)),
-        Existing::Loaded(None) => Err(emit_input_error(
-            "This file holds finding identities. Use another path for regression counts.",
-            output,
-        )),
+        Existing::Loaded(Ok(baseline)) => Ok(Some(baseline)),
+        Existing::Loaded(Err(hint)) => Err(emit_input_error(hint, output)),
         Existing::Unreadable(err) => Err(unreadable_baseline_error(path, &err, output)),
         Existing::Invalid(reason) => {
             eprintln!(
@@ -340,6 +354,9 @@ pub(super) fn load_regression_baseline_for(
             )
         }
     })?;
+    if let Some(hint) = removed_regression_key(&content) {
+        return Err(emit_input_error(hint, output));
+    }
     let baseline: RegressionBaseline = serde_json::from_str(&content).map_err(|e| {
         let message = if e.to_string().contains("missing field `schema_version`") {
             format_missing_schema_version_error(path, command)
@@ -594,7 +611,7 @@ mod tests {
             git_sha: None,
             analysis_identity: fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
             dead_code: None,
-            dupes: None,
+            duplication: None,
             entry_weight: None,
             flags: None,
         };
@@ -669,7 +686,7 @@ mod tests {
             boundary_call_violations: 0,
             policy_violations: 0,
         };
-        let dupes = DupesCounts {
+        let duplication = DuplicationCounts {
             clone_groups: 4,
             duplication_percentage: 2.5,
         };
@@ -678,7 +695,7 @@ mod tests {
             &path,
             dir.path(),
             Some(&counts),
-            Some(&dupes),
+            Some(&duplication),
             OutputFormat::Human,
         )
         .unwrap();
@@ -693,9 +710,9 @@ mod tests {
         assert_eq!(check.unused_dependencies, 1);
         assert_eq!(check.unresolved_imports, 1);
         assert_eq!(check.duplicate_exports, 1);
-        let dupes = loaded.dupes.unwrap();
-        assert_eq!(dupes.clone_groups, 4);
-        assert!((dupes.duplication_percentage - 2.5).abs() < f64::EPSILON);
+        let duplication = loaded.duplication.unwrap();
+        assert_eq!(duplication.clone_groups, 4);
+        assert!((duplication.duplication_percentage - 2.5).abs() < f64::EPSILON);
     }
 
     #[test]
@@ -1084,7 +1101,7 @@ mod tests {
             &baseline_path,
             dir.path(),
             None,
-            Some(&DupesCounts {
+            Some(&DuplicationCounts {
                 clone_groups: 1,
                 duplication_percentage: 1.0,
             }),

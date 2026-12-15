@@ -10,7 +10,7 @@ use crate::{
     build_sarif_result_with_snippet as sarif_result_with_snippet, extend_sarif_runs_with_category,
     normalize_uri,
 };
-use fallow_types::duplicates::{CloneGroup, DuplicationReport};
+use fallow_types::duplication::{CloneGroup, DuplicationReport};
 use fallow_types::output_dead_code::EffectiveSeverity;
 
 type SarifRuleBuilder<'a> = dyn Fn(&str, &str, &str) -> serde_json::Value + 'a;
@@ -43,7 +43,7 @@ pub struct DuplicationSarifInput<'a> {
 ///
 /// The bare command, `fallow audit` and `fallow report --from` merge several
 /// analyses into one document. Their duplication run has the shape of
-/// `fallow dupes --format sarif`: one result per clone instance, with a file
+/// `fallow duplication --format sarif`: one result per clone instance, with a file
 /// location, and a declared `fallow/code-duplication` rule. A run without an
 /// `automationDetails.id` gets `category`. A report with no clone groups and
 /// no stale `code-duplication` marker adds no run.
@@ -878,7 +878,7 @@ mod tests {
     use std::path::PathBuf;
 
     use crate::{SarifRuleInput, build_sarif_rule};
-    use fallow_types::duplicates::{CloneGroup, CloneInstance, DuplicationStats};
+    use fallow_types::duplication::{CloneGroup, CloneInstance, DuplicationStats};
 
     use super::*;
 
@@ -910,7 +910,7 @@ mod tests {
                 token_count: 10,
                 line_count: 4,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                location: fallow_types::duplication::CloneLocation::Source,
             }],
             near_clone_groups: Vec::new(),
             clone_families: Vec::new(),
@@ -931,7 +931,7 @@ mod tests {
     }
 
     #[test]
-    fn duplication_run_of_a_multi_run_document_has_the_dupes_shape() {
+    fn duplication_run_of_a_multi_run_document_has_the_duplication_shape() {
         let root = PathBuf::from("/repo");
         let instance = |file: &str| CloneInstance {
             is_symlink: false,
@@ -949,7 +949,7 @@ mod tests {
                 token_count: 10,
                 line_count: 4,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                location: fallow_types::duplication::CloneLocation::Source,
             }],
             ..DuplicationReport::default()
         };
@@ -961,11 +961,11 @@ mod tests {
         };
 
         let mut runs = Vec::new();
-        extend_sarif_runs_with_duplication(&mut runs, input, "fallow/test/dupes/");
+        extend_sarif_runs_with_duplication(&mut runs, input, "fallow/test/duplication/");
 
-        let dupes = build_duplication_sarif(&report, &root, &rule);
-        let mut expected = dupes["runs"][0].clone();
-        expected["automationDetails"] = serde_json::json!({ "id": "fallow/test/dupes/" });
+        let duplication = build_duplication_sarif(&report, &root, &rule);
+        let mut expected = duplication["runs"][0].clone();
+        expected["automationDetails"] = serde_json::json!({ "id": "fallow/test/duplication/" });
         assert_eq!(runs, vec![expected]);
     }
 
@@ -986,13 +986,13 @@ mod tests {
                 token_count: 10,
                 line_count: 4,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                location: fallow_types::duplication::CloneLocation::Source,
             }],
             ..DuplicationReport::default()
         }
     }
 
-    fn audit_dupes_run(
+    fn audit_duplication_run(
         report: &DuplicationReport,
         root: &std::path::Path,
         grades: &[crate::CloneGroupSarifGrade],
@@ -1006,7 +1006,7 @@ mod tests {
                 rule_builder: &rule,
                 audit: Some(grades),
             },
-            "fallow/test/dupes/",
+            "fallow/test/duplication/",
         );
         runs.remove(0)
     }
@@ -1020,7 +1020,7 @@ mod tests {
             added: vec![Some(false), Some(true)],
             levels: vec!["note", "error"],
         }];
-        let run = audit_dupes_run(&report, &root, &grades);
+        let run = audit_duplication_run(&report, &root, &grades);
         let results = &run["results"];
         assert_eq!(results[0]["level"], "note");
         assert_eq!(results[1]["level"], "error");
@@ -1042,7 +1042,7 @@ mod tests {
             added: vec![Some(false), Some(true)],
             levels: vec!["note", "error"],
         };
-        let run = audit_dupes_run(&report, &root, &[grade.clone(), grade]);
+        let run = audit_duplication_run(&report, &root, &[grade.clone(), grade]);
         for index in 0..2 {
             let result = &run["results"][index];
             assert_eq!(result["level"], "warning", "result: {result}");
@@ -1063,7 +1063,7 @@ mod tests {
                 rule_builder: &rule,
                 audit: None,
             },
-            "fallow/test/dupes/",
+            "fallow/test/duplication/",
         );
         assert!(runs.is_empty());
     }

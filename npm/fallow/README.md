@@ -22,7 +22,7 @@ This installs the `fallow` CLI plus the `fallow-lsp` and `fallow-mcp` launchers,
 npx fallow                       # Full pipeline: dead code + duplication + health
 npx fallow audit                 # Gate only what a PR changed: verdict pass/warn/fail
 npx fallow health --score        # 0 to 100 health score with a letter grade
-npx fallow dupes                 # Duplication; modes strict, mild (default), weak, semantic
+npx fallow duplication                 # Duplication; modes strict, mild (default), weak, semantic
 npx fallow fix --dry-run         # Preview automatic cleanup
 ```
 

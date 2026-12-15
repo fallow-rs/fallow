@@ -22,7 +22,7 @@ use serde_json::Value;
 
 use super::super::api_runtime::SharedParams;
 use super::super::{
-    analyze, architecture, audit, check_changed, decision_surface, dupes, flags, health,
+    analyze, architecture, audit, check_changed, decision_surface, duplication, flags, health,
     list_boundaries, mutation, project_info, trace,
 };
 use super::{ToolProduction, TypedTool, typed_call};
@@ -43,7 +43,7 @@ fn audit_entry(options: &fallow_engine::programmatic::AuditOptions) -> Programma
         production: options.production,
         production_dead_code: options.production_dead_code,
         production_health: options.production_health,
-        production_dupes: options.production_dupes,
+        production_duplication: options.production_duplication,
     }
 }
 
@@ -69,8 +69,8 @@ fn tool_call(
         TypedTool::CheckArchitecture => {
             architecture::architecture_options_from_params(&parse(params)?, None, env).analysis
         }
-        TypedTool::FindDupes => {
-            dupes::duplication_options_from_params(&parse(params)?, None, env)?.analysis
+        TypedTool::FindDuplication => {
+            duplication::duplication_options_from_params(&parse(params)?, None, env)?.analysis
         }
         TypedTool::CheckHealth => {
             health::health_options_from_params(&parse(params)?, None, env)?.analysis
@@ -252,8 +252,8 @@ fn cli_argv(tool: TypedTool, params: &Value) -> Option<Result<Vec<String>, Strin
         TypedTool::CheckArchitecture => {
             parse(params).map(|params| super::super::build_architecture_args(&params))
         }
-        TypedTool::FindDupes => {
-            parse(params).and_then(|params| super::super::build_find_dupes_args(&params))
+        TypedTool::FindDuplication => {
+            parse(params).and_then(|params| super::super::build_find_duplication_args(&params))
         }
         TypedTool::CheckHealth => {
             parse(params).map(|params| super::super::build_health_args(&params))
@@ -446,7 +446,7 @@ fn list_boundaries_honors_an_off_env_value() {
 enum Analysis {
     DeadCode,
     Health,
-    Dupes,
+    Duplication,
 }
 
 impl Analysis {
@@ -454,7 +454,7 @@ impl Analysis {
         match self {
             Self::DeadCode => "dead_code",
             Self::Health => "health",
-            Self::Dupes => "duplication",
+            Self::Duplication => "duplication",
         }
     }
 
@@ -462,7 +462,7 @@ impl Analysis {
         match self {
             Self::DeadCode => "FALLOW_PRODUCTION_DEAD_CODE",
             Self::Health => "FALLOW_PRODUCTION_HEALTH",
-            Self::Dupes => "FALLOW_PRODUCTION_DUPES",
+            Self::Duplication => "FALLOW_PRODUCTION_DUPLICATION",
         }
     }
 
@@ -477,7 +477,7 @@ impl Analysis {
                     let key = match self {
                         Self::DeadCode => "deadCode",
                         Self::Health => "health",
-                        Self::Dupes => "dupes",
+                        Self::Duplication => "duplication",
                     };
                     production[key].as_bool().unwrap_or(false)
                 })
@@ -489,9 +489,9 @@ impl Analysis {
 const fn tool_analyses(tool: TypedTool) -> &'static [Analysis] {
     match tool {
         TypedTool::Audit | TypedTool::Combined => {
-            &[Analysis::DeadCode, Analysis::Health, Analysis::Dupes]
+            &[Analysis::DeadCode, Analysis::Health, Analysis::Duplication]
         }
-        TypedTool::FindDupes | TypedTool::TraceClone => &[Analysis::Dupes],
+        TypedTool::FindDuplication | TypedTool::TraceClone => &[Analysis::Duplication],
         TypedTool::CheckHealth => &[Analysis::Health],
         _ => &[Analysis::DeadCode],
     }
@@ -501,7 +501,7 @@ const fn tool_analyses(tool: TypedTool) -> &'static [Analysis] {
 const fn has_production_param(tool: TypedTool) -> bool {
     !matches!(
         tool,
-        TypedTool::FindDupes
+        TypedTool::FindDuplication
             | TypedTool::TraceClone
             | TypedTool::ProjectInfo
             | TypedTool::ListBoundaries
@@ -544,7 +544,7 @@ fn reference_override(
         | TypedTool::TraceFile
         | TypedTool::TraceDependency
         | TypedTool::Combined => param.or(env),
-        TypedTool::FindDupes
+        TypedTool::FindDuplication
         | TypedTool::TraceClone
         | TypedTool::ProjectInfo
         | TypedTool::ListBoundaries => env,
@@ -559,7 +559,7 @@ const PARAM_VALUES: [Option<bool>; 3] = [None, Some(true), Some(false)];
 const CONFIGS: [Option<&str>; 3] = [
     None,
     Some(r#"{"production":true}"#),
-    Some(r#"{"production":{"deadCode":true,"health":false,"dupes":true}}"#),
+    Some(r#"{"production":{"deadCode":true,"health":false,"duplication":true}}"#),
 ];
 
 /// One combination of the inputs of [`typed_production_matches_the_resolver`].
@@ -599,7 +599,7 @@ impl Probe<'_> {
             production: self.param,
             dead_code: own(Analysis::DeadCode),
             health: own(Analysis::Health),
-            dupes: own(Analysis::Dupes),
+            duplication: own(Analysis::Duplication),
         };
         let call = typed_call(self.tool, shared, production, env, None);
         let run = resolve_programmatic_run(&call.analysis, &call.entry)
@@ -708,7 +708,7 @@ fn required_params(tool: TypedTool) -> Value {
 
 /// Each production parameter of each typed tool reaches the run through the
 /// real options builder of the tool. A builder that drops a parameter, such
-/// as `production` of `trace_error` or `production_dupes` of `audit`, fails.
+/// as `production` of `trace_error` or `production_duplication` of `audit`, fails.
 #[test]
 fn every_production_param_reaches_the_run() {
     let (_dir, root) = project(None);
@@ -725,7 +725,7 @@ fn every_production_param_reaches_the_run() {
     for (param, analysis) in [
         ("production_dead_code", Analysis::DeadCode),
         ("production_health", Analysis::Health),
-        ("production_dupes", Analysis::Dupes),
+        ("production_duplication", Analysis::Duplication),
     ] {
         cases.push((TypedTool::Audit, param, analysis));
     }

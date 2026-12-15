@@ -39,7 +39,7 @@ const RESULT_ENV: [&str; 16] = [
     "FALLOW_PRODUCTION",
     "FALLOW_PRODUCTION_DEAD_CODE",
     "FALLOW_PRODUCTION_HEALTH",
-    "FALLOW_PRODUCTION_DUPES",
+    "FALLOW_PRODUCTION_DUPLICATION",
     "FALLOW_PACKAGE_BASELINES",
     "FALLOW_ROOT",
     "FALLOW_TYPE_AWARE",
@@ -471,9 +471,9 @@ pub mod api {
             ..DuplicationOptions::default()
         };
         ok(
-            fallow_engine::programmatic::run_dupes(&options)
+            fallow_engine::programmatic::run_duplication(&options)
                 .and_then(fallow_engine::programmatic::serialize_duplication_programmatic_json),
-            "run_dupes",
+            "run_duplication",
         )
     }
 

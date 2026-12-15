@@ -172,7 +172,7 @@ mod tests {
         AnalysisResults, SecuritySeverity, UnresolvedImport, UnresolvedImportFinding, UnusedExport,
         UnusedExportFinding, UnusedFile, UnusedFileFinding,
     };
-    use fallow_types::duplicates::{DuplicationReport, DuplicationStats};
+    use fallow_types::duplication::{DuplicationReport, DuplicationStats};
 
     #[test]
     fn finding_id_merges_into_an_existing_data_object() {
@@ -467,7 +467,7 @@ mod severity_gate {
 
     use crate::editor::editor_results::AnalysisResults;
     use fallow_config::{RulesConfig, Severity};
-    use fallow_types::duplicates::{DuplicationReport, DuplicationStats};
+    use fallow_types::duplication::{DuplicationReport, DuplicationStats};
     use ls_types::Diagnostic;
 
     use crate::diagnostics::build_diagnostics_for_test;

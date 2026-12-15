@@ -173,9 +173,9 @@
       },
       "default": []
     },
-    "duplicates": {
-      "description": "Configuration for code duplication detection (`fallow dupes`, bare `fallow`, `fallow audit`, and the health score).\n\nThe default mode matches exact AST tokens. Structural mode permits local\nrenames. Loose mode also normalizes API names and literals. The minimum\nis 50 tokens, 5 lines and 2 instances. Near matches are opt-in and do\nnot count toward the optional percentage threshold.\nGenerated output, symlinked paths and imports are excluded by default.\nUse duplicates.tests.ignore to exclude test files.",
-      "$ref": "#/$defs/DuplicatesConfig",
+    "duplication": {
+      "description": "Configuration for code duplication detection (`fallow duplication`, bare `fallow`, `fallow audit`, and the health score).\n\nThe default mode matches exact AST tokens. Structural mode permits local\nrenames. Loose mode also normalizes API names and literals. The minimum\nis 50 tokens, 5 lines and 2 instances. Near matches are opt-in and do\nnot count toward the optional percentage threshold.\nGenerated output, symlinked paths and imports are excluded by default.\nUse duplication.tests.ignore to exclude test files.",
+      "$ref": "#/$defs/DuplicationConfig",
       "default": {
         "enabled": true,
         "mode": "exact",
@@ -208,7 +208,7 @@
       }
     },
     "mutation": {
-      "description": "Configuration for the opt-in `fallow mutation` workflow: `runner` (`auto`, `vitest`, `node-test`, or `bun-test`), `include` and `ignore` (project-root-relative globs scoping mutation runs without affecting `check`, `health`, or `dupes`), `operators` (kebab-case operator names, defaulting to the standard set), `minScore` (`0` to `100`; a lower score exits with code 1), `minCoverage` (`0` to `100`; lower mutant coverage exits with code 1), `ignoreStatic` (default `false`; skip covered module-load mutants without running tests), and `concurrency` (one worker per usable core up to 4, then half of remaining cores). Setting keys here never starts a mutation run, and the side-effect override is available only as a CLI flag.",
+      "description": "Configuration for the opt-in `fallow mutation` workflow: `runner` (`auto`, `vitest`, `node-test`, or `bun-test`), `include` and `ignore` (project-root-relative globs scoping mutation runs without affecting `check`, `health`, or `duplication`), `operators` (kebab-case operator names, defaulting to the standard set), `minScore` (`0` to `100`; a lower score exits with code 1), `minCoverage` (`0` to `100`; lower mutant coverage exits with code 1), `ignoreStatic` (default `false`; skip covered module-load mutants without running tests), and `concurrency` (one worker per usable core up to 4, then half of remaining cores). Setting keys here never starts a mutation run, and the side-effect override is available only as a CLI flag.",
       "$ref": "#/$defs/MutationConfig"
     },
     "health": {
@@ -403,7 +403,7 @@
       "default": {}
     },
     "production": {
-      "description": "Enable production mode, which excludes test, spec, story, and dev files from discovery and sets `unused-dev-dependencies` and `unused-optional-dependencies` to `off`.\n\nAccepts a boolean (`false` by default) applied to all analyses, or a per-analysis object `{ deadCode?, health?, dupes?, ignore? }`. Each analysis flag (boolean, default `false`) scopes production mode to its standalone command (`fallow dead-code`, `fallow health`, `fallow dupes`) and its pass in bare `fallow` and `fallow audit`. `ignore` adds extra globs excluded only in production mode.\n\nPrecedence from highest to lowest: CLI flags (`--production`, `--no-production`, `--production-dead-code`, `--production-health`, `--production-dupes`), per-analysis `FALLOW_PRODUCTION_*` env vars, `FALLOW_PRODUCTION`, and this config value.",
+      "description": "Enable production mode, which excludes test, spec, story, and dev files from discovery and sets `unused-dev-dependencies` and `unused-optional-dependencies` to `off`.\n\nAccepts a boolean (`false` by default) applied to all analyses, or a per-analysis object `{ deadCode?, health?, duplication?, ignore? }`. Each analysis flag (boolean, default `false`) scopes production mode to its standalone command (`fallow dead-code`, `fallow health`, `fallow duplication`) and its pass in bare `fallow` and `fallow audit`. `ignore` adds extra globs excluded only in production mode.\n\nPrecedence from highest to lowest: CLI flags (`--production`, `--no-production`, `--production-dead-code`, `--production-health`, `--production-duplication`), per-analysis `FALLOW_PRODUCTION_*` env vars, `FALLOW_PRODUCTION`, and this config value.",
       "$ref": "#/$defs/ProductionConfig",
       "default": false
     },
@@ -467,11 +467,11 @@
       "default": []
     },
     "audit": {
-      "description": "In-repo defaults for `fallow audit` (the changed-code check), so CLI flags do not need to be repeated on every run. Supports `gate` (`new-only` or `all`), `worsened` (`warn`, `error`, or `off`), `failOnWarnings` (fail the verdict on a counted `warn` finding), sub-analysis toggles (`deadCode`, `health`, `dupes`, `css`, `cssDeep`), `typeAware`, `cacheMaxAgeDays` (retention window in days for reusable base-snapshot worktree caches). The matching CLI flag overrides each field.",
+      "description": "In-repo defaults for `fallow audit` (the changed-code check), so CLI flags do not need to be repeated on every run. Supports `gate` (`new-only` or `all`), `worsened` (`warn`, `error`, or `off`), `failOnWarnings` (fail the verdict on a counted `warn` finding), sub-analysis toggles (`deadCode`, `health`, `duplication`, `css`, `cssDeep`), `typeAware`, `cacheMaxAgeDays` (retention window in days for reusable base-snapshot worktree caches). The matching CLI flag overrides each field.",
       "$ref": "#/$defs/AuditConfig"
     },
     "baselines": {
-      "description": "Shared baseline file paths (`dead_code`, `health`, and `dupes`), resolved relative to the project root and read by every command that accepts that baseline without a CLI flag. A baseline flag overrides the matching key for that run, and `--no-baseline` disables all baselines for that run. Use one file for all analyses or a different path for each analysis.",
+      "description": "Shared baseline file paths (`dead_code`, `health`, and `duplication`), resolved relative to the project root and read by every command that accepts that baseline without a CLI flag. A baseline flag overrides the matching key for that run, and `--no-baseline` disables all baselines for that run. Use one file for all analyses or a different path for each analysis.",
       "$ref": "#/$defs/BaselinesConfig"
     },
     "sealed": {
@@ -887,7 +887,7 @@
           "default": []
         },
         "changedSince": {
-          "description": "Map of workspace roots to Git refs for per-workspace changed-file\nscoping. Keys are workspace paths relative to the project root, as\nprinted by `fallow list --workspaces`.\n\nApplies to `dead-code`, `dupes`, and editor diagnostics;\n`health`, `security`, and `audit` ignore it. A global `--changed-since`\nflag takes precedence, and unlisted workspaces and root files stay in\nfull scope.\n\nIf a key matches no workspace or Git cannot resolve a ref, fallow logs\na warning and analyzes every package in full scope.",
+          "description": "Map of workspace roots to Git refs for per-workspace changed-file\nscoping. Keys are workspace paths relative to the project root, as\nprinted by `fallow list --workspaces`.\n\nApplies to `dead-code`, `duplication`, and editor diagnostics;\n`health`, `security`, and `audit` ignore it. A global `--changed-since`\nflag takes precedence, and unlisted workspaces and root files stay in\nfull scope.\n\nIf a key matches no workspace or Git cannot resolve a ref, fallow logs\na warning and analyzes every package in full scope.",
           "type": "object",
           "additionalProperties": {
             "type": "string"
@@ -1064,12 +1064,12 @@
         "@beta"
       ]
     },
-    "DuplicatesConfig": {
+    "DuplicationConfig": {
       "description": "Configuration for code duplication detection.",
       "type": "object",
       "properties": {
         "enabled": {
-          "description": "Enable duplication detection by default (default: `true`).\n\nSetting `false` skips duplication analysis whenever a command would run\nit automatically: bare `fallow`, `fallow audit`, and the duplication\nmetric and penalty in the health score. Explicit requests still run it:\n`fallow dupes`, `--only dupes`, `--include-dupes`, and\n`audit.dupes: true`.",
+          "description": "Enable duplication detection by default (default: `true`).\n\nSetting `false` skips duplication analysis whenever a command would run\nit automatically: bare `fallow`, `fallow audit`, and the duplication\nmetric and penalty in the health score. Explicit requests still run it:\n`fallow duplication`, `--only duplication`, `--include-duplication`, and\n`audit.duplication: true`.",
           "type": "boolean",
           "default": true
         },
@@ -1162,7 +1162,7 @@
         },
         "tests": {
           "description": "Test-file settings for clone groups. Each clone group has a\n`location`: `source`, `test` (every instance is in a test file) or\n`mixed`. The minimums apply only to `test` groups.",
-          "$ref": "#/$defs/DuplicatesTestsConfig",
+          "$ref": "#/$defs/DuplicationTestsConfig",
           "default": {
             "ignore": false
           }
@@ -1214,8 +1214,8 @@
       },
       "additionalProperties": false
     },
-    "DuplicatesTestsConfig": {
-      "description": "Test-file settings for duplication detection (`duplicates.tests`).\n\nA file is a test file when a built-in test pattern (`**/*.test.*`,\n`**/*.spec.*`, `**/__tests__/**`, `**/test/**`, `**/tests/**` and\nothers) or a glob in `patterns` matches its path. A clone group is `test`\nwhen every instance is in a test file.",
+    "DuplicationTestsConfig": {
+      "description": "Test-file settings for duplication detection (`duplication.tests`).\n\nA file is a test file when a built-in test pattern (`**/*.test.*`,\n`**/*.spec.*`, `**/__tests__/**`, `**/test/**`, `**/tests/**` and\nothers) or a glob in `patterns` matches its path. A clone group is `test`\nwhen every instance is in a test file.",
       "type": "object",
       "properties": {
         "ignore": {
@@ -1334,7 +1334,7 @@
           "default": []
         },
         "ignore": {
-          "description": "Project-root-relative glob patterns for files to exclude from mutation\ntesting without affecting `check`, `health`, or `dupes`. Applies to\n`--all`, changed-code, and explicit positional CLI path runs. Global\n`ignorePatterns` still apply first, and `mutation.ignore` takes\nprecedence over `mutation.include` and explicit positional CLI paths.\n\nA single `*` matches within one path segment; use `**` to match across\ndirectories.",
+          "description": "Project-root-relative glob patterns for files to exclude from mutation\ntesting without affecting `check`, `health`, or `duplication`. Applies to\n`--all`, changed-code, and explicit positional CLI path runs. Global\n`ignorePatterns` still apply first, and `mutation.ignore` takes\nprecedence over `mutation.include` and explicit positional CLI paths.\n\nA single `*` matches within one path segment; use `**` to match across\ndirectories.",
           "type": "array",
           "items": {
             "type": "string"
@@ -3215,7 +3215,7 @@
           "type": "boolean"
         },
         {
-          "description": "Per-analysis object (`{ deadCode?, health?, dupes?, ignore? }`) scoping production mode individually.",
+          "description": "Per-analysis object (`{ deadCode?, health?, duplication?, ignore? }`) scoping production mode individually.",
           "$ref": "#/$defs/PerAnalysisProductionConfig"
         }
       ]
@@ -3234,7 +3234,7 @@
           "type": "boolean",
           "default": false
         },
-        "dupes": {
+        "duplication": {
           "description": "Enable production mode for duplication analysis only (default: `false`). Runs clone detection on shipped code only (excluding test, spec, story, and dev files), while dead-code and health still analyze the full project.",
           "type": "boolean",
           "default": false
@@ -4932,7 +4932,7 @@
           "$ref": "#/$defs/AuditWorsened"
         },
         "failOnWarnings": {
-          "description": "Fail the `fallow audit` verdict on a `warn` finding that the active gate counts (default: `false`; CLI override: `--fail-on-warnings` and `--no-fail-on-warnings`).\n\nUnder `gate: new-only`, the gate counts introduced findings, and worsened complexity findings under `worsened: error`. Under `gate: all`, it counts every finding in the changed files. A counted `warn` dead-code, complexity, or clone-group finding then fails the audit with exit code 1, and the JSON `verdict` is `fail`. Each finding keeps its configured severity. Diff-risk findings, worsened findings that the gate does not count, and advisory component-health warnings stay `warn`. To gate on dead code only, set `health: false` and `dupes: false`, or pass `--only dead-code`. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.",
+          "description": "Fail the `fallow audit` verdict on a `warn` finding that the active gate counts (default: `false`; CLI override: `--fail-on-warnings` and `--no-fail-on-warnings`).\n\nUnder `gate: new-only`, the gate counts introduced findings, and worsened complexity findings under `worsened: error`. Under `gate: all`, it counts every finding in the changed files. A counted `warn` dead-code, complexity, or clone-group finding then fails the audit with exit code 1, and the JSON `verdict` is `fail`. Each finding keeps its configured severity. Diff-risk findings, worsened findings that the gate does not count, and advisory component-health warnings stay `warn`. To gate on dead code only, set `health: false` and `duplication: false`, or pass `--only dead-code`. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.",
           "type": [
             "boolean",
             "null"
@@ -4970,8 +4970,8 @@
             "null"
           ]
         },
-        "dupes": {
-          "description": "Run the duplication pass in `fallow audit`. When unset, inherits `duplicates.enabled` (enabled by default).\n\nSet to `false` to omit clone groups from the verdict, summary, and base-snapshot comparison. `--skip dupes` disables it for one run, and `--only` replaces this selection.",
+        "duplication": {
+          "description": "Run the duplication pass in `fallow audit`. When unset, inherits `duplication.enabled` (enabled by default).\n\nSet to `false` to omit clone groups from the verdict, summary, and base-snapshot comparison. `--skip duplication` disables it for one run, and `--only` replaces this selection.",
           "type": [
             "boolean",
             "null"
@@ -5169,8 +5169,8 @@
             "null"
           ]
         },
-        "dupes": {
-          "description": "Path to the duplication baseline file created by\n`fallow dupes --save-baseline <path>`, resolved relative to the project\nroot. Used by `fallow dupes`, bare `fallow`, `fallow audit`, and\n`fallow baselines prune` if no baseline flag is passed.\n\nPass `--baseline` on `fallow dupes` (or `--dupes-baseline` on bare\n`fallow` and `fallow audit`) to override it, or `--no-baseline` to\ndisable it for that run. A missing file fails the run unless you are\nsaving this baseline. Older fallow versions reject this key as unknown,\nso pair it with `minimumVersion`.",
+        "duplication": {
+          "description": "Path to the duplication baseline file created by\n`fallow duplication --save-baseline <path>`, resolved relative to the project\nroot. Used by `fallow duplication`, bare `fallow`, `fallow audit`, and\n`fallow baselines prune` if no baseline flag is passed.\n\nPass `--baseline` on `fallow duplication` (or `--duplication-baseline` on bare\n`fallow` and `fallow audit`) to override it, or `--no-baseline` to\ndisable it for that run. A missing file fails the run unless you are\nsaving this baseline. Older fallow versions reject this key as unknown,\nso pair it with `minimumVersion`.",
           "type": [
             "string",
             "null"

@@ -208,7 +208,7 @@ pub struct CheckOutput<R = AnalysisResults> {
     ///
     /// Analysis-stage and plugin-stage kinds therefore reach only the envelopes
     /// whose run includes a dead-code analyze pass, never a standalone
-    /// `fallow dupes --format json`. `path` is project-root-relative with
+    /// `fallow duplication --format json`. `path` is project-root-relative with
     /// forward slashes; the array is omitted when empty. The same list is
     /// repeated on each top-level command's envelope so single-command
     /// consumers see it without having to look at a separate top-level field.
@@ -360,7 +360,7 @@ pub struct CheckGroupedEntry {
     pub results: AnalysisResults,
 }
 
-/// Resolver mode label for grouped envelopes (dead-code, dupes, health).
+/// Resolver mode label for grouped envelopes (dead-code, duplication, health).
 ///
 /// `owner` groups by CODEOWNERS team, `directory` groups by top-level
 /// directory prefix, `package` groups by workspace package name, `section`

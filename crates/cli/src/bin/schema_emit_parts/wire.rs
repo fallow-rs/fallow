@@ -151,7 +151,11 @@ fn finding_schemas(defs: &mut Definitions) -> Result<(), String> {
     findings(
         defs,
         "DuplicationFinding",
-        &["DupesOutput", "CombinedDupesSection", "DupesReportPayload"],
+        &[
+            "DuplicationOutput",
+            "CombinedDuplicationSection",
+            "DuplicationReportPayload",
+        ],
         &[
             ("clone_groups", "code-duplication"),
             ("stale_suppressions", "stale-suppression"),
@@ -186,9 +190,9 @@ pub fn project(defs: &mut Definitions) -> Result<(), String> {
         "CombinedOutput",
         "CheckGroupedOutput",
         "ArchitectureGroupedOutput",
-        "DupesOutput",
-        "CombinedDupesSection",
-        "DupesReportPayload",
+        "DuplicationOutput",
+        "CombinedDuplicationSection",
+        "DuplicationReportPayload",
         "SecurityOutput",
     ] {
         require(&mut defs[key], "summary", reference("RuleSummary"));
@@ -200,7 +204,6 @@ pub fn project(defs: &mut Definitions) -> Result<(), String> {
         rename(&mut defs[key], "check", "dead_code");
     }
     for key in ["AuditOutput", "ReviewBriefWireOutput"] {
-        rename(&mut defs[key], "duplication", "dupes");
         rename(&mut defs[key], "complexity", "health");
     }
     remove(&mut defs["HealthSummary"], "baseline_staleness");

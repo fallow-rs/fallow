@@ -2,7 +2,7 @@ use crate::params::*;
 use crate::tools::{
     build_analyze_args, build_audit_args, build_check_changed_args,
     build_check_runtime_coverage_args, build_explain_args, build_feature_flags_args,
-    build_find_dupes_args, build_find_similar_code_args, build_fix_apply_args,
+    build_find_duplication_args, build_find_similar_code_args, build_fix_apply_args,
     build_fix_preview_args, build_get_blast_radius_args, build_get_cleanup_candidates_args,
     build_get_cloud_deployment_changes_args, build_get_cloud_review_packet_args,
     build_get_cloud_runtime_context_args, build_get_hot_paths_args, build_get_importance_args,
@@ -668,12 +668,12 @@ fn similar_code_snapshot_json(candidate_id: &str) -> serde_json::Value {
 }
 
 #[test]
-fn find_dupes_args_minimal() {
-    let args = build_find_dupes_args(&FindDupesParams::default()).unwrap();
+fn find_duplication_args_minimal() {
+    let args = build_find_duplication_args(&FindDuplicationParams::default()).unwrap();
     assert_eq!(
         args,
         [
-            "dupes",
+            "duplication",
             "--format",
             "json",
             "--quiet",
@@ -684,8 +684,8 @@ fn find_dupes_args_minimal() {
 }
 
 #[test]
-fn find_dupes_args_with_all_options() {
-    let params = FindDupesParams {
+fn find_duplication_args_with_all_options() {
+    let params = FindDuplicationParams {
         root: Some("/repo".to_string()),
         config: Some("fallow.toml".to_string()),
         allow_remote_extends: None,
@@ -712,11 +712,11 @@ fn find_dupes_args_with_all_options() {
         min_occurrences: None,
         include_fragments: Some(true),
     };
-    let args = build_find_dupes_args(&params).unwrap();
+    let args = build_find_duplication_args(&params).unwrap();
     assert_eq!(
         args,
         [
-            "dupes",
+            "duplication",
             "--format",
             "json",
             "--quiet",
@@ -757,12 +757,12 @@ fn find_dupes_args_with_all_options() {
 }
 
 #[test]
-fn find_dupes_args_invalid_mode_returns_error() {
-    let params = FindDupesParams {
+fn find_duplication_args_invalid_mode_returns_error() {
+    let params = FindDuplicationParams {
         mode: Some("aggressive".to_string()),
         ..Default::default()
     };
-    let err = build_find_dupes_args(&params).unwrap_err();
+    let err = build_find_duplication_args(&params).unwrap_err();
     let msg = parse_validation_message(&err);
     assert!(msg.contains("Invalid mode 'aggressive'"));
     assert!(msg.contains("strict"));
@@ -772,12 +772,12 @@ fn find_dupes_args_invalid_mode_returns_error() {
 }
 
 #[test]
-fn find_dupes_args_group_by_section() {
-    let params = FindDupesParams {
+fn find_duplication_args_group_by_section() {
+    let params = FindDuplicationParams {
         group_by: Some("section".to_string()),
         ..Default::default()
     };
-    let args = build_find_dupes_args(&params).unwrap();
+    let args = build_find_duplication_args(&params).unwrap();
     assert!(
         args.windows(2).any(|w| w == ["--group-by", "section"]),
         "expected --group-by section, got {args:?}"
@@ -785,12 +785,12 @@ fn find_dupes_args_group_by_section() {
 }
 
 #[test]
-fn find_dupes_args_min_occurrences_forwards_flag() {
-    let params = FindDupesParams {
+fn find_duplication_args_min_occurrences_forwards_flag() {
+    let params = FindDuplicationParams {
         min_occurrences: Some(3),
         ..Default::default()
     };
-    let args = build_find_dupes_args(&params).unwrap();
+    let args = build_find_duplication_args(&params).unwrap();
     assert!(
         args.windows(2).any(|w| w == ["--min-occurrences", "3"]),
         "expected --min-occurrences 3, got {args:?}"
@@ -798,12 +798,12 @@ fn find_dupes_args_min_occurrences_forwards_flag() {
 }
 
 #[test]
-fn find_dupes_args_min_occurrences_rejects_one() {
-    let params = FindDupesParams {
+fn find_duplication_args_min_occurrences_rejects_one() {
+    let params = FindDuplicationParams {
         min_occurrences: Some(1),
         ..Default::default()
     };
-    let err = build_find_dupes_args(&params).unwrap_err();
+    let err = build_find_duplication_args(&params).unwrap_err();
     let msg = parse_validation_message(&err);
     assert!(msg.contains("min_occurrences must be at least 2"), "{msg}");
     assert!(msg.contains("(got 1)"), "{msg}");
@@ -1180,7 +1180,7 @@ fn trace_clone_args_with_all_options() {
     assert_eq!(
         args,
         [
-            "dupes",
+            "duplication",
             "--format",
             "json",
             "--quiet",
@@ -1221,7 +1221,7 @@ fn trace_clone_args_by_fingerprint() {
     assert_eq!(
         args,
         vec![
-            "dupes".to_string(),
+            "duplication".to_string(),
             "--format".to_string(),
             "json".to_string(),
             "--quiet".to_string(),
@@ -1521,7 +1521,7 @@ fn validation_errors_use_structured_json_body() {
             threads: None,
         })
         .unwrap_err(),
-        build_find_dupes_args(&FindDupesParams {
+        build_find_duplication_args(&FindDuplicationParams {
             mode: Some("nope".to_string()),
             ..Default::default()
         })
@@ -2101,7 +2101,7 @@ fn audit_args_with_all_options() {
         production: Some(true),
         production_dead_code: None,
         production_health: Some(true),
-        production_dupes: None,
+        production_duplication: None,
         only: None,
         skip: None,
         css: None,
@@ -2120,7 +2120,7 @@ fn audit_args_with_all_options() {
         dead_code_baseline: None,
         health_baseline: None,
         health_baseline_mode: None,
-        dupes_baseline: None,
+        duplication_baseline: None,
         no_baseline: None,
         explain_skipped: Some(true),
         max_crap: Some(30.0),
@@ -2188,8 +2188,11 @@ fn audit_args_forward_the_sub_analysis_selection() {
         skip: Some(values.iter().map(ToString::to_string).collect()),
         ..Default::default()
     };
-    let args = build_audit_args(&skip(&["dead-code", "dupes"])).expect("skip is valid");
-    assert!(args.windows(2).any(|w| w == ["--skip", "dead-code,dupes"]));
+    let args = build_audit_args(&skip(&["dead-code", "duplication"])).expect("skip is valid");
+    assert!(
+        args.windows(2)
+            .any(|w| w == ["--skip", "dead-code,duplication"])
+    );
 
     let args = build_audit_args(&AuditParams {
         only: Some(vec!["health".to_string()]),
@@ -2206,7 +2209,7 @@ fn audit_args_forward_the_sub_analysis_selection() {
 fn audit_args_reject_an_invalid_sub_analysis_selection() {
     let both = build_audit_args(&AuditParams {
         only: Some(vec!["health".to_string()]),
-        skip: Some(vec!["dupes".to_string()]),
+        skip: Some(vec!["duplication".to_string()]),
         ..Default::default()
     })
     .expect_err("only and skip are exclusive");
@@ -2258,7 +2261,7 @@ fn audit_args_reject_a_baseline_for_a_left_out_sub_analysis() {
 
     for (only, baseline) in [
         ("architecture", "dead_code_baseline"),
-        ("dupes", "dupes_baseline"),
+        ("duplication", "duplication_baseline"),
     ] {
         let mut params = AuditParams {
             only: Some(vec![only.to_string()]),
@@ -2266,7 +2269,7 @@ fn audit_args_reject_a_baseline_for_a_left_out_sub_analysis() {
         };
         match baseline {
             "dead_code_baseline" => params.dead_code_baseline = Some("b.json".to_string()),
-            _ => params.dupes_baseline = Some("b.json".to_string()),
+            _ => params.duplication_baseline = Some("b.json".to_string()),
         }
         build_audit_args(&params)
             .unwrap_or_else(|err| panic!("only={only} runs the pass {baseline} reads: {err}"));
@@ -2274,7 +2277,7 @@ fn audit_args_reject_a_baseline_for_a_left_out_sub_analysis() {
 
     build_audit_args(&AuditParams {
         only: Some(Vec::new()),
-        skip: Some(vec!["dupes".to_string()]),
+        skip: Some(vec!["duplication".to_string()]),
         ..Default::default()
     })
     .expect("an empty only is unset");
@@ -2341,7 +2344,7 @@ fn audit_args_per_analysis_baselines() {
     let args = build_audit_args(&AuditParams {
         dead_code_baseline: Some(".fallow-dead-code.json".to_string()),
         health_baseline: Some(".fallow-health.json".to_string()),
-        dupes_baseline: Some(".fallow-dupes.json".to_string()),
+        duplication_baseline: Some(".fallow-duplication.json".to_string()),
         ..Default::default()
     })
     .expect("baseline paths are valid");
@@ -2357,8 +2360,8 @@ fn audit_args_per_analysis_baselines() {
     );
     assert!(
         args.windows(2)
-            .any(|w| w == ["--dupes-baseline", ".fallow-dupes.json"]),
-        "expected --dupes-baseline, got {args:?}"
+            .any(|w| w == ["--duplication-baseline", ".fallow-duplication.json"]),
+        "expected --duplication-baseline, got {args:?}"
     );
 }
 
@@ -2651,7 +2654,7 @@ fn analysis_tools_forward_no_baseline() {
     let arg_lists = [
         build_analyze_args(&params(&[])).expect("analyze args"),
         build_health_args(&params(&[])),
-        build_find_dupes_args(&params(&[])).expect("dupes args"),
+        build_find_duplication_args(&params(&[])).expect("duplication args"),
         crate::tools::build_architecture_args(&params(&[])),
         build_audit_args(&params(&[])).expect("audit args"),
         build_check_changed_args(params(&[("since", "main")])),

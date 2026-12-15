@@ -27,7 +27,7 @@ pub(super) fn resolve_audit_base_ref(
             production: options.production,
             production_dead_code: options.production_dead_code,
             production_health: options.production_health,
-            production_dupes: options.production_dupes,
+            production_duplication: options.production_duplication,
         },
         RouteSettings {
             include_entry_exports: options.include_entry_exports,

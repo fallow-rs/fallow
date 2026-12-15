@@ -72,7 +72,7 @@ fn a_health_only_badge_run_without_a_score_exits_with_invalid_input() {
             "--skip",
             "dead-code,architecture",
             "--skip",
-            "dupes",
+            "duplication",
             "--format",
             "badge",
         ][..],

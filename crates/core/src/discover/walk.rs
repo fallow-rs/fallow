@@ -1731,8 +1731,8 @@ mod tests {
         use std::path::PathBuf;
 
         use fallow_config::{
-            DuplicatesConfig, FallowConfig, FlagsConfig, HealthConfig, OutputFormat, ResolveConfig,
-            RulesConfig,
+            DuplicationConfig, FallowConfig, FlagsConfig, HealthConfig, OutputFormat,
+            ResolveConfig, RulesConfig,
         };
 
         use super::*;
@@ -2284,7 +2284,7 @@ mod tests {
                 ignore_decorators: vec![],
                 unused_component_props: fallow_config::UnusedComponentPropsConfig::default(),
                 circular_dependencies: fallow_config::CircularDependenciesConfig::default(),
-                duplicates: DuplicatesConfig::default(),
+                duplication: DuplicationConfig::default(),
                 similar_code: fallow_config::SimilarCodeConfig::default(),
                 mutation: fallow_config::MutationConfig::default(),
                 health: HealthConfig::default(),

@@ -2,7 +2,7 @@ use super::{
     BOM, ConfigFormat, ConfigWriteError, ConfigWriteResult, json_to_cst_input, json_to_toml_item,
     parse_toml_document, preserve_line_endings,
 };
-use jsonc_parser::cst::{CstObject, CstRootNode};
+use jsonc_parser::cst::{CstObject, CstRootNode, ObjectPropName};
 use serde_json::{Map, Value};
 use toml_edit::TableLike;
 
@@ -21,16 +21,52 @@ pub fn render_config_edits(
     let (bom, body) = source
         .strip_prefix(BOM)
         .map_or(("", source), |body| ("\u{feff}", body));
+    // Rename the key on the existing node so section comments and inline
+    // tables survive edits to the settings inside it.
+    let renamed = before
+        .get("duplicates")
+        .filter(|_| {
+            !before.contains_key("duplication")
+                && after.contains_key("duplication")
+                && !after.contains_key("duplicates")
+        })
+        .map(|section| {
+            let mut keys = before.clone();
+            keys.remove("duplicates");
+            keys.insert("duplication".into(), section.clone());
+            keys
+        });
+    let before = renamed.as_ref().unwrap_or(before);
     let rendered = match format {
         ConfigFormat::Json => {
             let root = CstRootNode::parse(body, &crate::jsonc::parse_options())
                 .map_err(ConfigWriteError::JsonParse)?;
             let object = root.object_value().ok_or_else(invalid_shape)?;
+            if renamed.is_some() {
+                match object
+                    .get("duplicates")
+                    .and_then(|property| property.name())
+                    .ok_or_else(invalid_shape)?
+                {
+                    ObjectPropName::String(key) => key.set_raw_value(r#""duplication""#.into()),
+                    ObjectPropName::Word(key) => key.set_raw_value("duplication".into()),
+                }
+            }
             edit_json(&object, before, after)?;
             root.to_string()
         }
         ConfigFormat::Toml => {
             let mut doc = parse_toml_document(body)?;
+            if renamed.is_some() {
+                let (old, value) = doc
+                    .as_table_mut()
+                    .remove_entry("duplicates")
+                    .ok_or_else(invalid_shape)?;
+                let key = toml_edit::Key::new("duplication")
+                    .with_leaf_decor(old.leaf_decor().clone())
+                    .with_dotted_decor(old.dotted_decor().clone());
+                doc.as_table_mut().insert_formatted(&key, value);
+            }
             edit_table(doc.as_table_mut(), before, after)?;
             doc.to_string()
         }

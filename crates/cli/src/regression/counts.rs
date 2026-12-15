@@ -29,7 +29,7 @@ pub struct RegressionBaseline {
     pub dead_code: Option<CheckCounts>,
     /// Duplication counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dupes: Option<DupesCounts>,
+    pub duplication: Option<DuplicationCounts>,
     /// Startup import weight per runtime entry, from `list --entry-weight`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entry_weight: Option<EntryWeightCounts>,
@@ -454,7 +454,7 @@ pub struct FlagsCounts {
 
 /// Duplication counts for regression baseline.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct DupesCounts {
+pub struct DuplicationCounts {
     #[serde(default)]
     pub clone_groups: usize,
     #[serde(default)]
@@ -525,7 +525,7 @@ mod tests {
             git_sha: None,
             analysis_identity: fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
             dead_code: Some(counts),
-            dupes: None,
+            duplication: None,
             entry_weight: None,
             flags: None,
         };

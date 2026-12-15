@@ -25,7 +25,7 @@ pub(super) enum TypedTool {
     Analyze,
     CheckChanged,
     CheckArchitecture,
-    FindDupes,
+    FindDuplication,
     CheckHealth,
     Audit,
     DecisionSurface,
@@ -50,7 +50,7 @@ impl TypedTool {
         Self::Analyze,
         Self::CheckChanged,
         Self::CheckArchitecture,
-        Self::FindDupes,
+        Self::FindDuplication,
         Self::CheckHealth,
         Self::Audit,
         Self::DecisionSurface,
@@ -75,7 +75,7 @@ impl TypedTool {
             Self::Analyze => "analyze",
             Self::CheckChanged => "check_changed",
             Self::CheckArchitecture => "check_architecture",
-            Self::FindDupes => "find_dupes",
+            Self::FindDuplication => "find_duplication",
             Self::CheckHealth => "check_health",
             Self::Audit => "audit",
             Self::DecisionSurface => "decision_surface",
@@ -112,7 +112,7 @@ impl TypedTool {
             Self::Analyze | Self::CheckChanged | Self::CheckArchitecture => {
                 ProgrammaticEntry::DeadCode
             }
-            Self::FindDupes | Self::TraceClone => ProgrammaticEntry::Duplication,
+            Self::FindDuplication | Self::TraceClone => ProgrammaticEntry::Duplication,
             Self::CheckHealth => ProgrammaticEntry::Health,
             Self::DecisionSurface => ProgrammaticEntry::DecisionSurface,
             Self::ProjectInfo | Self::ListBoundaries => ProgrammaticEntry::List,
@@ -133,7 +133,7 @@ impl TypedTool {
                     production: audit.production,
                     production_dead_code: audit.dead_code,
                     production_health: audit.health,
-                    production_dupes: audit.dupes,
+                    production_duplication: audit.duplication,
                 }
             }
             Self::Combined => ProgrammaticEntry::Combined {
@@ -142,7 +142,7 @@ impl TypedTool {
                 health: true,
                 production_dead_code: None,
                 production_health: None,
-                production_dupes: None,
+                production_duplication: None,
             },
         }
     }
@@ -154,7 +154,7 @@ impl TypedTool {
             Self::Analyze
             | Self::CheckChanged
             | Self::CheckArchitecture
-            | Self::FindDupes
+            | Self::FindDuplication
             | Self::CheckHealth
             | Self::FeatureFlags
             | Self::Combined => EnvScope::Ambient,
@@ -186,8 +186,8 @@ pub(super) struct ToolProduction {
     pub dead_code: Option<bool>,
     /// The `production_health` parameter of `audit`.
     pub health: Option<bool>,
-    /// The `production_dupes` parameter of `audit`.
-    pub dupes: Option<bool>,
+    /// The `production_duplication` parameter of `audit`.
+    pub duplication: Option<bool>,
 }
 
 impl ToolProduction {
@@ -197,7 +197,7 @@ impl ToolProduction {
             production,
             dead_code: None,
             health: None,
-            dupes: None,
+            duplication: None,
         }
     }
 
@@ -210,7 +210,7 @@ impl ToolProduction {
             production: self.production.unwrap_or(false),
             dead_code: on(self.dead_code),
             health: on(self.health),
-            dupes: on(self.dupes),
+            duplication: on(self.duplication),
         }
     }
 }
@@ -221,7 +221,7 @@ pub(super) struct AuditProduction {
     pub production: bool,
     pub dead_code: Option<bool>,
     pub health: Option<bool>,
-    pub dupes: Option<bool>,
+    pub duplication: Option<bool>,
 }
 
 /// The API call of one typed tool.

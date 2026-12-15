@@ -6,7 +6,7 @@
 //! Supports GitHub-native text, CodeClimate, SARIF, markdown, and GitHub/GitLab
 //! PR feedback formats. Dispatch is on the envelope's `kind` field, so any envelope
 //! produced by `--format json`
-//! (dead-code, architecture, dupes, health, audit, security, or the bare
+//! (dead-code, architecture, duplication, health, audit, security, or the bare
 //! combined run)
 //! renders byte-identically to the direct `--format` run, with one exception:
 //! the live PR comment of a combined run has its own layout, and this command
@@ -386,7 +386,7 @@ fn validate_saved_report_envelope(
         EnvelopeKind::Fix => Ok(()),
         EnvelopeKind::DeadCode
         | EnvelopeKind::Architecture
-        | EnvelopeKind::Dupes
+        | EnvelopeKind::Duplication
         | EnvelopeKind::Health
         | EnvelopeKind::Audit
         | EnvelopeKind::Combined => {
@@ -799,7 +799,7 @@ const fn command_label(kind: EnvelopeKind) -> &'static str {
     match kind {
         EnvelopeKind::DeadCode => "dead-code",
         EnvelopeKind::Architecture => "architecture",
-        EnvelopeKind::Dupes => "dupes",
+        EnvelopeKind::Duplication => "duplication",
         EnvelopeKind::Health => "health",
         EnvelopeKind::Audit => "audit",
         EnvelopeKind::Combined => "combined",
@@ -1294,7 +1294,7 @@ fn envelope_kind(
         crate::emit_known_failure(
             &format!(
                 "unsupported envelope kind `{kind}` in {}; fallow report renders dead-code, \
-                 architecture, dupes, health, audit, security, and combined envelopes",
+                 architecture, duplication, health, audit, security, and combined envelopes",
                 from.display()
             ),
             INVALID_INPUT,
@@ -1311,7 +1311,7 @@ fn parse_envelope_kind(kind: &str) -> Option<EnvelopeKind> {
     match kind {
         "dead-code" => Some(EnvelopeKind::DeadCode),
         "architecture" => Some(EnvelopeKind::Architecture),
-        "dupes" => Some(EnvelopeKind::Dupes),
+        "duplication" => Some(EnvelopeKind::Duplication),
         "health" => Some(EnvelopeKind::Health),
         "audit" => Some(EnvelopeKind::Audit),
         "security" => Some(EnvelopeKind::Security),
@@ -1407,7 +1407,7 @@ mod tests {
         for kind in [
             EnvelopeKind::DeadCode,
             EnvelopeKind::Architecture,
-            EnvelopeKind::Dupes,
+            EnvelopeKind::Duplication,
             EnvelopeKind::Health,
             EnvelopeKind::Audit,
             EnvelopeKind::Combined,

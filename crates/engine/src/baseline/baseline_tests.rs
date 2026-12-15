@@ -128,7 +128,7 @@ fn prop_baselines_match_repeated_occurrences_and_advisory_staleness() {
 
 use super::*;
 
-use crate::duplicates::{CloneGroup, CloneInstance, DuplicationReport, DuplicationStats};
+use crate::duplication::{CloneGroup, CloneInstance, DuplicationReport, DuplicationStats};
 use crate::results::{
     AnalysisResults, BoundaryViolationFinding, CircularDependencyFinding, DependencyLocation,
     UnusedDependency, UnusedDependencyFinding, UnusedDevDependencyFinding, UnusedExport,
@@ -505,7 +505,7 @@ fn make_clone_group_with_fragment(
         token_count: 50,
         line_count: 10,
         similarity: None,
-        location: fallow_types::duplicates::CloneLocation::Source,
+        location: fallow_types::duplication::CloneLocation::Source,
     }
 }
 
@@ -538,7 +538,7 @@ pub(super) fn make_duplication_report(groups: Vec<CloneGroup>) -> DuplicationRep
 
 fn normalized_clone_group_key(group: &CloneGroup) -> String {
     let fingerprints =
-        crate::duplicates::CloneFingerprintSet::from_groups(std::slice::from_ref(group));
+        crate::duplication::CloneFingerprintSet::from_groups(std::slice::from_ref(group));
     clone_group_fingerprint_key(group, &fingerprints)
 }
 

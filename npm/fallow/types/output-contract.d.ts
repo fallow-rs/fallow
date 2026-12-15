@@ -24,7 +24,7 @@
 
 
 /**
- * Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `list-boundaries`, `list-workspaces`, `health`, `dupes`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`, `mutation-verify-tests`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. A `--lean` document is not a root branch: it validates against `LeanOutput`.
+ * Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `list-boundaries`, `list-workspaces`, `health`, `duplication`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`, `mutation-verify-tests`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. A `--lean` document is not a root branch: it validates against `LeanOutput`.
  */
 export type FallowJsonOutput = (FallowOutput | CodeClimateOutput | ErrorOutput)
 /**
@@ -68,8 +68,8 @@ kind: "list-boundaries"
 kind: "list-workspaces"
 }) | (HealthOutput & {
 kind: "health"
-}) | (DupesOutput & {
-kind: "dupes"
+}) | (DuplicationOutput & {
+kind: "duplication"
 }) | (CheckGroupedOutput & {
 kind: "dead-code-grouped"
 }) | (ArchitectureGroupedOutput & {
@@ -263,7 +263,7 @@ export type BaselineStalenessAdvisory = ("none" | "zero-overlap" | "partial")
  *
  * Which names a command can emit differs per command, because the three
  * narrowing predicates see different state. `dead-code` reads the flags
- * themselves and can name every channel. `dupes` and `health` see an already
+ * themselves and can name every channel. `duplication` and `health` see an already
  * resolved changed-file set and report `changed-files`, because at that point
  * the flag that produced it is gone. `health` reports `workspace` for both
  * `--workspace` and `--changed-workspaces` for the same reason. A consumer
@@ -702,7 +702,7 @@ file: string
  */
 export: string
 } | {
-kind: "duplicates-ignore-unmatched"
+kind: "duplication-ignore-unmatched"
 /**
  * The glob, as written in the config.
  */
@@ -774,7 +774,7 @@ run_node_modules: NodeModulesState
 } | {
 kind: "inert-flag"
 /**
- * The flag, as the user spelled it, such as `--dupes-baseline`.
+ * The flag, as the user spelled it, such as `--duplication-baseline`.
  */
 flag: string
 /**
@@ -1773,7 +1773,7 @@ export type AddToConfigValue = (string | IgnoreExportsRule[] | {
  * present at the base ref (introduced by the current changeset); `false`
  * means it was inherited. Clone groups compare by content, not by key alone:
  * `true` means the group adds a copy that the base did not have, or makes
- * two different pieces of old code equal, and no `duplicates.ignoredClones`
+ * two different pieces of old code equal, and no `duplication.ignoredClones`
  * entry accepts it. A group whose copies the change edited inside one base
  * clone serializes `false`, and its region has the grade `inherited-edited`
  * (issue #4968). A clone group whose key is new but whose instances contain
@@ -1941,36 +1941,16 @@ export type DependencyOverrideSource = ("pnpm-workspace.yaml" | "package.json")
  */
 export type DependencyOverrideMisconfigReason = ("unparsable-key" | "empty-value")
 /**
- * The rule that owns a diff-risk finding.
- */
-export type DiffRiskRule = ("weakened-tests" | "added-suppression" | "test-only-branch" | "diverged-clone-sibling" | "added-dependency")
-/**
- * How a `weakened-tests` finding weakened the tests.
- */
-export type WeakenedTestsKind = ("skip-only" | "removed-tests" | "assertion-drop" | "coverage-threshold" | "rule-severity" | "ignore-pattern")
-/**
- * The severity of a diff-risk finding, from its rule.
- */
-export type DiffRiskSeverity = ("error" | "warn")
-/**
- * The type of a diff-risk action. Every type is a suppression.
- */
-export type DiffRiskActionType = ("suppress-line" | "suppress-file" | "suppress-in-config")
-/**
- * How a change of a gate setting, a seal or a policy affects the gates.
- */
-export type PolicyChangeClassification = ("relaxed" | "edited" | "unknown")
-/**
  * Schema projection for the duplication section of the audit and combined
  * envelopes. The section always carries the CLI version lineage.
  */
-export type DupesSectionSchemaVersion = 1
+export type DuplicationSectionSchemaVersion = 1
 /**
  * Where the instances of a clone group are.
  *
  * A test file is a file that a built-in test pattern (`** /*.test.*`,
  * `** /*.spec.*`, `** /__tests__/**`, `** /test/**` and others) or a
- * `duplicates.tests.patterns` glob matches.
+ * `duplication.tests.patterns` glob matches.
  */
 export type CloneLocation = ("source" | "test" | "mixed")
 /**
@@ -2033,6 +2013,26 @@ attribution?: {
 }
 details: StaleSuppressionDetails
 })
+/**
+ * The rule that owns a diff-risk finding.
+ */
+export type DiffRiskRule = ("weakened-tests" | "added-suppression" | "test-only-branch" | "diverged-clone-sibling" | "added-dependency")
+/**
+ * How a `weakened-tests` finding weakened the tests.
+ */
+export type WeakenedTestsKind = ("skip-only" | "removed-tests" | "assertion-drop" | "coverage-threshold" | "rule-severity" | "ignore-pattern")
+/**
+ * The severity of a diff-risk finding, from its rule.
+ */
+export type DiffRiskSeverity = ("error" | "warn")
+/**
+ * The type of a diff-risk action. Every type is a suppression.
+ */
+export type DiffRiskActionType = ("suppress-line" | "suppress-file" | "suppress-in-config")
+/**
+ * How a change of a gate setting, a seal or a policy affects the gates.
+ */
+export type PolicyChangeClassification = ("relaxed" | "edited" | "unknown")
 export type HealthSchemaVersion = 1
 /**
  * How `fallow health` counts cyclomatic complexity for its gates.
@@ -2595,7 +2595,7 @@ export type CoverageAnalyzeSchemaVersion = 1
  */
 export type LogicalGroupStatus = ("ok" | "empty" | "invalid_path")
 /**
- * Resolver mode label for grouped envelopes (dead-code, dupes, health).
+ * Resolver mode label for grouped envelopes (dead-code, duplication, health).
  *
  * `owner` groups by CODEOWNERS team, `directory` groups by top-level
  * directory prefix, `package` groups by workspace package name, `section`
@@ -2608,7 +2608,7 @@ export type GroupByMode = ("owner" | "directory" | "package" | "section")
  * The value set is open: read an unknown value as "no trend for this group".
  */
 export type GroupTrendStatus = ("compared" | "new_group" | "no_group_baseline")
-export type DupesSchemaVersion = 1
+export type DuplicationSchemaVersion = 1
 export type GroupedDuplicationFinding = {
 rule: "code-duplication"
 finding_id: string
@@ -3195,6 +3195,12 @@ _meta?: (Meta | null)
  */
 dead_code?: (DeadCodeSection | null)
 /**
+ * Duplication findings scoped to the audit changeset. Absent when
+ * `changed_files_count` is 0, because the audit then runs no analysis.
+ * Also absent when `summary.duplication_skipped` is true.
+ */
+duplication?: (CombinedDuplicationSection | null)
+/**
  * Diff-risk findings: facts about the change itself, such as weakened
  * tests or added suppressions. Every finding is introduced. Absent when
  * the change has no diff-risk finding.
@@ -3240,12 +3246,6 @@ next_steps?: NextStep[]
  * Output discriminator. The root envelope always has the value `audit`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "audit"
-/**
- * Duplication findings scoped to the audit changeset. Absent when
- * `changed_files_count` is 0, because the audit then runs no analysis.
- * Also absent when `summary.duplication_skipped` is true.
- */
-dupes?: (CombinedDupesSection | null)
 /**
  * Complexity findings scoped to the audit changeset. Absent when
  * `changed_files_count` is 0, because the audit then runs no analysis.
@@ -3297,9 +3297,9 @@ dead_code_skipped?: boolean
 complexity_skipped?: boolean
 /**
  * True when the audit selection skips the duplication sub-analysis: by
- * `--only-analyses`, `--skip-analyses`, `audit.dupes = false` or `AuditOptions`. The
- * config key `duplicates.enabled = false` also skips it, unless
- * `audit.dupes`, a flag or an option selects it. The clone-group counts
+ * `--only-analyses`, `--skip-analyses`, `audit.duplication = false` or `AuditOptions`. The
+ * config key `duplication.enabled = false` also skips it, unless
+ * `audit.duplication`, a flag or an option selects it. The clone-group counts
  * are then 0 and do not mean a clean result. A skip sets this field also
  * when `changed_files_count` is 0. Omitted when false.
  */
@@ -4646,7 +4646,7 @@ _meta?: (Meta | null)
  *
  * Analysis-stage and plugin-stage kinds therefore reach only the envelopes
  * whose run includes a dead-code analyze pass, never a standalone
- * `fallow dupes --format json`. `path` is project-root-relative with
+ * `fallow duplication --format json`. `path` is project-root-relative with
  * forward slashes; the array is omitted when empty. The same list is
  * repeated on each top-level command's envelope so single-command
  * consumers see it without having to look at a separate top-level field.
@@ -5160,7 +5160,7 @@ stale_entries: number
  * the current finding it covered, so `fallow baselines prune` can tighten
  * the slot down to a lower severity.
  *
- * `dead-code` and `dupes` do not emit it. An envelope from a fallow
+ * `dead-code` and `duplication` do not emit it. An envelope from a fallow
  * version before this member does not carry it either.
  */
 tightenable_entries?: (number | null)
@@ -5179,7 +5179,7 @@ current_findings: number
  * complexity findings (for example `--score`) still reports it, so a
  * reader can tell the new functions from the accepted ones.
  *
- * `dead-code` and `dupes` do not emit it. An envelope from a fallow
+ * `dead-code` and `duplication` do not emit it. An envelope from a fallow
  * version before this member does not carry it either.
  */
 remaining_findings?: (number | null)
@@ -5187,7 +5187,7 @@ remaining_findings?: (number | null)
  * True when this run cannot judge the loaded baseline, because its scope
  * differs from the scope the file records. `scope_reasons` names each
  * channel that differs, so on `dead-code` production can appear when only
- * the file used production mode. On `dupes` and `health` this is true when
+ * the file used production mode. On `duplication` and `health` this is true when
  * the run analyzed only part of the project, and production mode always
  * counts. The channels differ per command and include a diff, a base ref,
  * `--changed-since`, `--workspace`, `--changed-workspaces`, `--scope`,
@@ -5221,7 +5221,7 @@ warning: BaselineStalenessAdvisory
 gate_trips: boolean
 /**
  * Entries that matched only by following a file move. Only `health` can
- * follow one, in its identity baseline mode; `dead-code` and `dupes` match
+ * follow one, in its identity baseline mode; `dead-code` and `duplication` match
  * entries by fingerprint and never classify one as moved, so they report
  * `0`. Always `0` in health's count mode too.
  */
@@ -5244,7 +5244,7 @@ unrecognised_format?: boolean
 /**
  * The command that saved the loaded file, when `unrecognised_format` is
  * true and the file names a writer this version knows: `dead-code`,
- * `dupes` or `health`, the token the file carries in its top-level `kind`.
+ * `duplication` or `health`, the token the file carries in its top-level `kind`.
  *
  * Absent, never null, for this command's own baseline, for a file that
  * names no writer (an empty file, or a baseline saved before `kind`
@@ -5256,7 +5256,7 @@ unrecognised_format?: boolean
 saved_by?: string
 /**
  * `legacy` when the loaded baseline uses an old key form. For dead-code,
- * the file has no `identity`, so some entries hold a line. For `dupes`,
+ * the file has no `identity`, so some entries hold a line. For `duplication`,
  * some entries use the clone key that older versions shared between
  * unrelated groups whose code did not parse on its own. The run still
  * applies the file. `--save-baseline` rewrites it with current keys.
@@ -8776,6 +8776,555 @@ line: number
 component: string
 }
 /**
+ * Wire shape of the `duplication` section inside the bare combined envelope and of
+ * the `duplication` section inside the audit envelope.
+ *
+ * The section is the standalone payload plus its own `schema_version` and the
+ * view of the loaded duplication baseline. The standalone `duplication` envelope
+ * carries the same `baseline_staleness` key at its root.
+ */
+export interface CombinedDuplicationSection {
+schema_version: DuplicationSectionSchemaVersion
+/**
+ * Advisory Type-3 matches. These groups do not count toward the gate.
+ */
+near_clone_groups: CloneGroupFinding[]
+/**
+ * Clone families, each wrapped with typed actions. Inner `groups`
+ * inside each `CloneFamilyFinding` are themselves wrapped as
+ * `CloneGroupFinding` entries carrying their own `actions[]` (and
+ * optional audit-mode `introduced` flag), so JSON-Schema strict
+ * consumers and TS consumers reading `clone_families[].groups[]` see
+ * the same shape as the top-level `clone_groups[]` array (preserves
+ * the issue #393 regression contract).
+ */
+clone_families: CloneFamilyFinding[]
+/**
+ * Mirrored directory pairs.
+ */
+mirrored_directories?: MirroredDirectory[]
+/**
+ * `fallow-ignore-start` and `fallow-ignore-end` markers with a problem.
+ * A marker with a problem has no effect on clone detection.
+ */
+range_marker_problems?: RangeMarkerFinding[]
+stats: DuplicationStats
+/**
+ * Set only by `fallow audit` with a base: the clone groups whose
+ * instances overlap, graded as one finding each. The new-only gate
+ * counts these regions.
+ */
+clone_regions?: CloneRegionFinding[]
+/**
+ * This run's view of the loaded duplication baseline, present only when
+ * `--duplication-baseline` loaded one. Read `change_scoped` before dividing
+ * `matched_entries` by `baseline_entries`: a narrowed run can report
+ * `matched_entries: 0` on a healthy baseline.
+ */
+baseline_staleness?: (BaselineStaleness | null)
+findings: DuplicationFinding[]
+summary: RuleSummary
+}
+/**
+ * Wire-shape envelope for a [`CloneGroup`] finding. Flattens the bare
+ * group via `#[serde(flatten)]` and carries a typed `actions` array plus
+ * the optional audit-mode `introduced` flag. The typed envelope replaced
+ * the legacy JSON post-pass injection; a guard test in
+ * `crates/cli/src/report/json.rs` rejects any reintroduced post-pass.
+ */
+export interface CloneGroupFinding {
+/**
+ * All instances where this duplicated code appears.
+ */
+instances: CloneInstance[]
+/**
+ * Number of tokens in the duplicated block.
+ */
+token_count: number
+/**
+ * Number of lines in the duplicated block.
+ */
+line_count: number
+/**
+ * Lowest all-pairs similarity for a near-miss clone group. Exact clone
+ * groups omit this field.
+ */
+similarity?: number
+location?: CloneLocation
+/**
+ * Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow duplication --trace dup:<fp>` (and
+ * the `trace_clone` MCP tool) to deep-dive this group; shown alongside
+ * each group in the human listing.
+ */
+fingerprint: string
+/**
+ * Maximum directory-tree or same-file line distance between instances.
+ */
+spread: number
+/**
+ * Best-effort human-readable name for the clone: the dominant repeated
+ * identifier across the duplicated fragment (e.g. a shared `parseCsv`
+ * function). `None` when the clone has no clear dominant name (generic or
+ * tied identifiers); consumers then fall back to a file-based label. Lets
+ * editors and agents label a clone by what it is rather than an opaque
+ * ordinal.
+ */
+suggested_name?: (string | null)
+/**
+ * Suggested next steps: an `extract-shared` primary and a
+ * `suppress-line` secondary. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: CloneGroupAction[]
+/**
+ * Set by the audit pass when this clone group is introduced relative
+ * to the merge-base. `None` when serialized directly from Rust.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Set only by `fallow audit` under `--gate new-only`, on groups whose
+ * `introduced` flag the gate demoted to `false`: why the demotion
+ * happened. `None` everywhere else, including `fallow duplication
+ * --format json` (issue #2220).
+ */
+demotion_reason?: (CloneDemotionReason | null)
+/**
+ * Set only by `fallow audit` with a base: the index of the region of
+ * this group in `clone_regions[]`.
+ */
+region?: (number | null)
+/**
+ * Set only by `fallow audit`: the `introduced-clone-group` severity that
+ * applies to this group. With `overrides`, the rule resolves for the
+ * file of each instance, and the most severe result applies. A group
+ * that counts for the verdict fails the audit when it is `error`.
+ * Omitted when the rule is `off`.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * A single instance of duplicated code at a specific location.
+ */
+export interface CloneInstance {
+/**
+ * Path to the file containing this clone instance.
+ */
+file: string
+/**
+ * 1-based start line of the clone.
+ */
+start_line: number
+/**
+ * 1-based end line of the clone.
+ */
+end_line: number
+/**
+ * 0-based byte column offset of the start.
+ */
+start_col: number
+/**
+ * 0-based byte column offset of the end.
+ */
+end_col: number
+/**
+ * The actual source code fragment.
+ *
+ * Omitted from JSON when the caller asked for a location-only payload
+ * (`fallow duplication --no-fragments`, and the MCP `find_duplication` default). The
+ * five location fields above address the same text, so a consumer that
+ * wants the source reads it from the file.
+ */
+fragment?: string
+/**
+ * Whether the file path is a symlink, or lies under a symlinked
+ * directory, inside the project root. Omitted when `false`.
+ *
+ * A clone with a symlinked instance can be the same file under two
+ * paths, not copied code. `duplication.ignoreSymlinks` (or
+ * `fallow duplication --ignore-symlinks`) removes these instances.
+ */
+is_symlink?: boolean
+/**
+ * Set only by `fallow audit` with a base, on each instance of a clone
+ * group whose key the base does not have: whether the change added a
+ * line inside the instance. A consumer anchors an introduced clone group
+ * on an instance with `true`, the new copy. An old copy that the change
+ * edited is also `true`. Omitted everywhere else, and when the path of
+ * the instance does not map into the diff.
+ */
+added?: (boolean | null)
+}
+/**
+ * Actions for each `CloneGroupFinding` and `AttributedCloneGroupFinding` in
+ * `crates/output/src/duplication_output.rs`. The action types are `extract-shared`,
+ * `suppress-line`, and `suppress-range`.
+ */
+export interface CloneGroupAction {
+type: CloneGroupActionType
+/**
+ * Whether `fallow fix` can auto-apply this action. All variants are
+ * manual today; the field is non-singleton so a future auto-applier
+ * does not need a schema change.
+ */
+auto_fixable: boolean
+/**
+ * Human-readable description of the action.
+ */
+description: string
+/**
+ * The inline comment to insert (e.g.,
+ * `// fallow-ignore-next-line code-duplication`). Present on
+ * `suppress-line` and `suppress-range` (the start comment); absent on
+ * `extract-shared`.
+ */
+comment?: (string | null)
+/**
+ * The comment that closes the range. Present on `suppress-range` only.
+ */
+end_comment?: (string | null)
+}
+/**
+ * Wire-shape envelope for a [`CloneFamily`] finding.
+ *
+ * Unlike most `*Finding` wrappers this one is NOT `#[serde(flatten)]` over
+ * the bare [`CloneFamily`], because the family's nested
+ * `groups: Vec<CloneGroup>` field needs to carry the typed
+ * `CloneGroupFinding` wrapper too (so every nested clone group gets its
+ * own `actions[]` array, matching the legacy post-pass behavior; see issue
+ * #393 regression test). The wire shape stays byte-identical to the
+ * previous post-pass output. No `introduced` field because `fallow audit`
+ * attributes clone groups (not families) when running against a base ref.
+ */
+export interface CloneFamilyFinding {
+/**
+ * The files involved in this family.
+ */
+files: string[]
+/**
+ * Clone groups belonging to this family, each wrapped with typed
+ * `actions[]` so consumers that read `clone_families[].groups[]`
+ * directly see the same shape as the top-level `clone_groups[]`.
+ */
+groups: CloneGroupFinding[]
+/**
+ * Total number of duplicated lines across all groups.
+ */
+total_duplicated_lines: number
+/**
+ * Total number of duplicated tokens across all groups.
+ */
+total_duplicated_tokens: number
+/**
+ * Refactoring suggestions for this family.
+ */
+suggestions: RefactoringSuggestion[]
+/**
+ * Suggested next steps: an `extract-shared` primary, one
+ * `apply-suggestion` per `RefactoringSuggestion` on the family, and
+ * a trailing `suppress-line`. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: CloneFamilyAction[]
+}
+/**
+ * A refactoring suggestion for a clone family.
+ */
+export interface RefactoringSuggestion {
+kind: RefactoringKind
+/**
+ * Human-readable description of the suggestion.
+ */
+description: string
+/**
+ * Estimated lines that could be eliminated.
+ */
+estimated_savings: number
+}
+/**
+ * Per-action wire shape attached to each `CloneFamilyFinding`. Mirrors
+ * the action types previously emitted by
+ * `build_clone_family_actions`: `extract-shared`, one `apply-suggestion`
+ * per `RefactoringSuggestion` on the family, and a trailing
+ * `suppress-line`.
+ */
+export interface CloneFamilyAction {
+type: CloneFamilyActionType
+/**
+ * Whether `fallow fix` can auto-apply this action. All three variants
+ * are manual today.
+ */
+auto_fixable: boolean
+/**
+ * Human-readable description of the action.
+ */
+description: string
+/**
+ * Additional context. Present on `extract-shared` (explaining that
+ * the family's clone groups share the same files); absent otherwise.
+ */
+note?: (string | null)
+/**
+ * The inline comment to insert (e.g.,
+ * `// fallow-ignore-next-line code-duplication`). Present on
+ * `suppress-line` only.
+ */
+comment?: (string | null)
+}
+/**
+ * A mirrored directory pair: two directories with at least 3 same-named
+ * files that are mostly copies of each other (e.g., `src/` and `deno/lib/`).
+ * A file counts when duplicated code covers at least 80% of its code lines
+ * in both directories. `fallow explain mirrored-directory` describes the check.
+ */
+export interface MirroredDirectory {
+/**
+ * First directory path (lexically smaller).
+ */
+dir_a: string
+/**
+ * Second directory path.
+ */
+dir_b: string
+/**
+ * Names of the files that are mostly copies in both directories.
+ */
+shared_files: string[]
+/**
+ * Total duplicated lines across the shared files.
+ */
+total_lines: number
+}
+/**
+ * A `fallow-ignore-start` or `fallow-ignore-end` marker with a problem, in
+ * one file.
+ */
+export interface RangeMarkerFinding {
+/**
+ * Path to the file that holds the marker.
+ */
+path: string
+/**
+ * 1-based line of the marker comment.
+ */
+line: number
+problem: RangeMarkerProblemKind
+/**
+ * The kind token that the range does not support. Present only for
+ * `unsupported_kind`.
+ */
+token?: (string | null)
+}
+/**
+ * Aggregate duplication statistics.
+ */
+export interface DuplicationStats {
+/**
+ * Total files analyzed.
+ */
+total_files: number
+/**
+ * Files containing at least one clone instance.
+ */
+files_with_clones: number
+/**
+ * Total lines across all analyzed files.
+ */
+total_lines: number
+/**
+ * Lines that are part of at least one clone.
+ */
+duplicated_lines: number
+/**
+ * Total tokens across all analyzed files.
+ */
+total_tokens: number
+/**
+ * Tokens in redundant clone copies, excluding one retained copy per group.
+ */
+duplicated_tokens: number
+/**
+ * Number of clone groups the scoped corpus contains after filtering.
+ * `--top` does not change it; compare it with `clone_groups_shown` on the
+ * envelope to see how much of the corpus the array carries.
+ */
+clone_groups: number
+/**
+ * Number of clone families the scoped corpus contains after filtering.
+ * `--top` truncates `clone_families[]` along with `clone_groups[]` but
+ * does not change this counter; compare it with `clone_families_shown` on
+ * the envelope to see how much of the corpus the array carries.
+ */
+clone_families: number
+/**
+ * Total clone instances across the scoped corpus after filtering.
+ * `--top` does not change it.
+ */
+clone_instances: number
+/**
+ * Percentage of duplicated lines (0.0 to 100.0). `--top` does not change
+ * this scoped corpus metric.
+ */
+duplication_percentage: number
+/**
+ * Number of clone groups hidden by `duplication.minOccurrences`. Absent (or
+ * `0`) when the filter is at its default of `2` and nothing was hidden.
+ * This counter covers only the minimum-occurrence filter.
+ */
+clone_groups_below_min_occurrences?: number
+/**
+ * Number of `test` clone groups hidden by `duplication.tests.minTokens` or
+ * `duplication.tests.minLines`. Absent (or `0`) when nothing was hidden.
+ */
+clone_groups_below_test_minimum?: number
+/**
+ * Number of clone groups hidden by `duplication.ignoredClones`.
+ */
+clone_groups_ignored?: number
+/**
+ * Near-miss candidate comparisons skipped by bounded-work limits.
+ */
+near_candidates_skipped?: number
+}
+/**
+ * A clone region of `fallow audit`: the clone groups whose instances
+ * overlap, graded as one finding. One paste can give a long group with
+ * fewer copies and a short group with more copies; both are members of one
+ * region (issue #4967).
+ */
+export interface CloneRegionFinding {
+grade: CloneRegionGrade
+/**
+ * Whether the region fails the new-only gate. Each member group in
+ * `clone_groups[]` carries the same `introduced` value.
+ */
+introduced: boolean
+/**
+ * Indices of the member groups in `clone_groups[]`.
+ */
+groups: number[]
+/**
+ * The union of the member instance lines in each file.
+ */
+instances: CloneRegionSpan[]
+/**
+ * The `duplication.ignoredClones` entries that accept the region. An
+ * entry accepts an `inherited-edited` region when it matched the base
+ * clone, and an `introduced` region when it hid the head group of each
+ * new copy.
+ */
+accepted_by?: string[]
+/**
+ * The keys to put in `duplication.ignoredClones` in place of
+ * `accepted_by`, so that `fallow duplication` also hides the edited clone.
+ * Present only for an accepted `inherited-edited` region.
+ */
+ignore_hint?: string[]
+/**
+ * Set when the region does not fail the gate because the change wrote
+ * no line of a member group whose key is new (issue #2164).
+ */
+demotion_reason?: (CloneDemotionReason | null)
+}
+/**
+ * One file span of a clone region.
+ */
+export interface CloneRegionSpan {
+/**
+ * Project-root-relative path, with forward slashes.
+ */
+file: string
+/**
+ * 1-based first line.
+ */
+start_line: number
+/**
+ * 1-based last line, inclusive.
+ */
+end_line: number
+/**
+ * Whether the change added a line inside a member instance of the
+ * span: the `added` mark of those instances in `clone_groups[]`.
+ * Omitted when no member instance in the span has the mark.
+ */
+added?: (boolean | null)
+}
+/**
+ * Wire-shape envelope for a [`CloneGroup`] finding. Flattens the bare
+ * group via `#[serde(flatten)]` and carries a typed `actions` array plus
+ * the optional audit-mode `introduced` flag. The typed envelope replaced
+ * the legacy JSON post-pass injection; a guard test in
+ * `crates/cli/src/report/json.rs` rejects any reintroduced post-pass.
+ */
+export interface CloneGroupFindingDetails {
+/**
+ * All instances where this duplicated code appears.
+ */
+instances: CloneInstance[]
+/**
+ * Number of tokens in the duplicated block.
+ */
+token_count: number
+/**
+ * Number of lines in the duplicated block.
+ */
+line_count: number
+/**
+ * Lowest all-pairs similarity for a near-miss clone group. Exact clone
+ * groups omit this field.
+ */
+similarity?: number
+location?: CloneLocation
+/**
+ * Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow duplication --trace dup:<fp>` (and
+ * the `trace_clone` MCP tool) to deep-dive this group; shown alongside
+ * each group in the human listing.
+ */
+fingerprint: string
+/**
+ * Maximum directory-tree or same-file line distance between instances.
+ */
+spread: number
+/**
+ * Best-effort human-readable name for the clone: the dominant repeated
+ * identifier across the duplicated fragment (e.g. a shared `parseCsv`
+ * function). `None` when the clone has no clear dominant name (generic or
+ * tied identifiers); consumers then fall back to a file-based label. Lets
+ * editors and agents label a clone by what it is rather than an opaque
+ * ordinal.
+ */
+suggested_name?: (string | null)
+/**
+ * Set by the audit pass when this clone group is introduced relative
+ * to the merge-base. `None` when serialized directly from Rust.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Set only by `fallow audit` under `--gate new-only`, on groups whose
+ * `introduced` flag the gate demoted to `false`: why the demotion
+ * happened. `None` everywhere else, including `fallow duplication
+ * --format json` (issue #2220).
+ */
+demotion_reason?: (CloneDemotionReason | null)
+/**
+ * Set only by `fallow audit` with a base: the index of the region of
+ * this group in `clone_regions[]`.
+ */
+region?: (number | null)
+/**
+ * Set only by `fallow audit`: the `introduced-clone-group` severity that
+ * applies to this group. With `overrides`, the rule resolves for the
+ * file of each instance, and the most severe result applies. A group
+ * that counts for the verdict fails the audit when it is `error`.
+ * Omitted when the rule is `off`.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+export interface RuleSummary {
+by_rule: {
+[k: string]: number
+}
+}
+/**
  * The diff-risk section of `fallow audit` JSON.
  */
 export interface DiffRiskReport {
@@ -9134,555 +9683,6 @@ workspace_package_added?: string[]
  * empty.
  */
 workspace_dependency_added?: string[]
-}
-/**
- * Wire shape of the `dupes` section inside the bare combined envelope and of
- * the `duplication` section inside the audit envelope.
- *
- * The section is the standalone payload plus its own `schema_version` and the
- * view of the loaded duplication baseline. The standalone `dupes` envelope
- * carries the same `baseline_staleness` key at its root.
- */
-export interface CombinedDupesSection {
-schema_version: DupesSectionSchemaVersion
-/**
- * Advisory Type-3 matches. These groups do not count toward the gate.
- */
-near_clone_groups: CloneGroupFinding[]
-/**
- * Clone families, each wrapped with typed actions. Inner `groups`
- * inside each `CloneFamilyFinding` are themselves wrapped as
- * `CloneGroupFinding` entries carrying their own `actions[]` (and
- * optional audit-mode `introduced` flag), so JSON-Schema strict
- * consumers and TS consumers reading `clone_families[].groups[]` see
- * the same shape as the top-level `clone_groups[]` array (preserves
- * the issue #393 regression contract).
- */
-clone_families: CloneFamilyFinding[]
-/**
- * Mirrored directory pairs.
- */
-mirrored_directories?: MirroredDirectory[]
-/**
- * `fallow-ignore-start` and `fallow-ignore-end` markers with a problem.
- * A marker with a problem has no effect on clone detection.
- */
-range_marker_problems?: RangeMarkerFinding[]
-stats: DuplicationStats
-/**
- * Set only by `fallow audit` with a base: the clone groups whose
- * instances overlap, graded as one finding each. The new-only gate
- * counts these regions.
- */
-clone_regions?: CloneRegionFinding[]
-/**
- * This run's view of the loaded duplication baseline, present only when
- * `--dupes-baseline` loaded one. Read `change_scoped` before dividing
- * `matched_entries` by `baseline_entries`: a narrowed run can report
- * `matched_entries: 0` on a healthy baseline.
- */
-baseline_staleness?: (BaselineStaleness | null)
-findings: DuplicationFinding[]
-summary: RuleSummary
-}
-/**
- * Wire-shape envelope for a [`CloneGroup`] finding. Flattens the bare
- * group via `#[serde(flatten)]` and carries a typed `actions` array plus
- * the optional audit-mode `introduced` flag. The typed envelope replaced
- * the legacy JSON post-pass injection; a guard test in
- * `crates/cli/src/report/json.rs` rejects any reintroduced post-pass.
- */
-export interface CloneGroupFinding {
-/**
- * All instances where this duplicated code appears.
- */
-instances: CloneInstance[]
-/**
- * Number of tokens in the duplicated block.
- */
-token_count: number
-/**
- * Number of lines in the duplicated block.
- */
-line_count: number
-/**
- * Lowest all-pairs similarity for a near-miss clone group. Exact clone
- * groups omit this field.
- */
-similarity?: number
-location?: CloneLocation
-/**
- * Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow dupes --trace dup:<fp>` (and
- * the `trace_clone` MCP tool) to deep-dive this group; shown alongside
- * each group in the human listing.
- */
-fingerprint: string
-/**
- * Maximum directory-tree or same-file line distance between instances.
- */
-spread: number
-/**
- * Best-effort human-readable name for the clone: the dominant repeated
- * identifier across the duplicated fragment (e.g. a shared `parseCsv`
- * function). `None` when the clone has no clear dominant name (generic or
- * tied identifiers); consumers then fall back to a file-based label. Lets
- * editors and agents label a clone by what it is rather than an opaque
- * ordinal.
- */
-suggested_name?: (string | null)
-/**
- * Suggested next steps: an `extract-shared` primary and a
- * `suppress-line` secondary. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: CloneGroupAction[]
-/**
- * Set by the audit pass when this clone group is introduced relative
- * to the merge-base. `None` when serialized directly from Rust.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Set only by `fallow audit` under `--gate new-only`, on groups whose
- * `introduced` flag the gate demoted to `false`: why the demotion
- * happened. `None` everywhere else, including `fallow dupes
- * --format json` (issue #2220).
- */
-demotion_reason?: (CloneDemotionReason | null)
-/**
- * Set only by `fallow audit` with a base: the index of the region of
- * this group in `clone_regions[]`.
- */
-region?: (number | null)
-/**
- * Set only by `fallow audit`: the `introduced-clone-group` severity that
- * applies to this group. With `overrides`, the rule resolves for the
- * file of each instance, and the most severe result applies. A group
- * that counts for the verdict fails the audit when it is `error`.
- * Omitted when the rule is `off`.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * A single instance of duplicated code at a specific location.
- */
-export interface CloneInstance {
-/**
- * Path to the file containing this clone instance.
- */
-file: string
-/**
- * 1-based start line of the clone.
- */
-start_line: number
-/**
- * 1-based end line of the clone.
- */
-end_line: number
-/**
- * 0-based byte column offset of the start.
- */
-start_col: number
-/**
- * 0-based byte column offset of the end.
- */
-end_col: number
-/**
- * The actual source code fragment.
- *
- * Omitted from JSON when the caller asked for a location-only payload
- * (`fallow dupes --no-fragments`, and the MCP `find_dupes` default). The
- * five location fields above address the same text, so a consumer that
- * wants the source reads it from the file.
- */
-fragment?: string
-/**
- * Whether the file path is a symlink, or lies under a symlinked
- * directory, inside the project root. Omitted when `false`.
- *
- * A clone with a symlinked instance can be the same file under two
- * paths, not copied code. `duplicates.ignoreSymlinks` (or
- * `fallow dupes --ignore-symlinks`) removes these instances.
- */
-is_symlink?: boolean
-/**
- * Set only by `fallow audit` with a base, on each instance of a clone
- * group whose key the base does not have: whether the change added a
- * line inside the instance. A consumer anchors an introduced clone group
- * on an instance with `true`, the new copy. An old copy that the change
- * edited is also `true`. Omitted everywhere else, and when the path of
- * the instance does not map into the diff.
- */
-added?: (boolean | null)
-}
-/**
- * Actions for each `CloneGroupFinding` and `AttributedCloneGroupFinding` in
- * `crates/output/src/dupes_output.rs`. The action types are `extract-shared`,
- * `suppress-line`, and `suppress-range`.
- */
-export interface CloneGroupAction {
-type: CloneGroupActionType
-/**
- * Whether `fallow fix` can auto-apply this action. All variants are
- * manual today; the field is non-singleton so a future auto-applier
- * does not need a schema change.
- */
-auto_fixable: boolean
-/**
- * Human-readable description of the action.
- */
-description: string
-/**
- * The inline comment to insert (e.g.,
- * `// fallow-ignore-next-line code-duplication`). Present on
- * `suppress-line` and `suppress-range` (the start comment); absent on
- * `extract-shared`.
- */
-comment?: (string | null)
-/**
- * The comment that closes the range. Present on `suppress-range` only.
- */
-end_comment?: (string | null)
-}
-/**
- * Wire-shape envelope for a [`CloneFamily`] finding.
- *
- * Unlike most `*Finding` wrappers this one is NOT `#[serde(flatten)]` over
- * the bare [`CloneFamily`], because the family's nested
- * `groups: Vec<CloneGroup>` field needs to carry the typed
- * `CloneGroupFinding` wrapper too (so every nested clone group gets its
- * own `actions[]` array, matching the legacy post-pass behavior; see issue
- * #393 regression test). The wire shape stays byte-identical to the
- * previous post-pass output. No `introduced` field because `fallow audit`
- * attributes clone groups (not families) when running against a base ref.
- */
-export interface CloneFamilyFinding {
-/**
- * The files involved in this family.
- */
-files: string[]
-/**
- * Clone groups belonging to this family, each wrapped with typed
- * `actions[]` so consumers that read `clone_families[].groups[]`
- * directly see the same shape as the top-level `clone_groups[]`.
- */
-groups: CloneGroupFinding[]
-/**
- * Total number of duplicated lines across all groups.
- */
-total_duplicated_lines: number
-/**
- * Total number of duplicated tokens across all groups.
- */
-total_duplicated_tokens: number
-/**
- * Refactoring suggestions for this family.
- */
-suggestions: RefactoringSuggestion[]
-/**
- * Suggested next steps: an `extract-shared` primary, one
- * `apply-suggestion` per `RefactoringSuggestion` on the family, and
- * a trailing `suppress-line`. Always emitted (possibly empty for
- * forward-compat).
- */
-actions: CloneFamilyAction[]
-}
-/**
- * A refactoring suggestion for a clone family.
- */
-export interface RefactoringSuggestion {
-kind: RefactoringKind
-/**
- * Human-readable description of the suggestion.
- */
-description: string
-/**
- * Estimated lines that could be eliminated.
- */
-estimated_savings: number
-}
-/**
- * Per-action wire shape attached to each `CloneFamilyFinding`. Mirrors
- * the action types previously emitted by
- * `build_clone_family_actions`: `extract-shared`, one `apply-suggestion`
- * per `RefactoringSuggestion` on the family, and a trailing
- * `suppress-line`.
- */
-export interface CloneFamilyAction {
-type: CloneFamilyActionType
-/**
- * Whether `fallow fix` can auto-apply this action. All three variants
- * are manual today.
- */
-auto_fixable: boolean
-/**
- * Human-readable description of the action.
- */
-description: string
-/**
- * Additional context. Present on `extract-shared` (explaining that
- * the family's clone groups share the same files); absent otherwise.
- */
-note?: (string | null)
-/**
- * The inline comment to insert (e.g.,
- * `// fallow-ignore-next-line code-duplication`). Present on
- * `suppress-line` only.
- */
-comment?: (string | null)
-}
-/**
- * A mirrored directory pair: two directories with at least 3 same-named
- * files that are mostly copies of each other (e.g., `src/` and `deno/lib/`).
- * A file counts when duplicated code covers at least 80% of its code lines
- * in both directories. `fallow explain mirrored-directory` describes the check.
- */
-export interface MirroredDirectory {
-/**
- * First directory path (lexically smaller).
- */
-dir_a: string
-/**
- * Second directory path.
- */
-dir_b: string
-/**
- * Names of the files that are mostly copies in both directories.
- */
-shared_files: string[]
-/**
- * Total duplicated lines across the shared files.
- */
-total_lines: number
-}
-/**
- * A `fallow-ignore-start` or `fallow-ignore-end` marker with a problem, in
- * one file.
- */
-export interface RangeMarkerFinding {
-/**
- * Path to the file that holds the marker.
- */
-path: string
-/**
- * 1-based line of the marker comment.
- */
-line: number
-problem: RangeMarkerProblemKind
-/**
- * The kind token that the range does not support. Present only for
- * `unsupported_kind`.
- */
-token?: (string | null)
-}
-/**
- * Aggregate duplication statistics.
- */
-export interface DuplicationStats {
-/**
- * Total files analyzed.
- */
-total_files: number
-/**
- * Files containing at least one clone instance.
- */
-files_with_clones: number
-/**
- * Total lines across all analyzed files.
- */
-total_lines: number
-/**
- * Lines that are part of at least one clone.
- */
-duplicated_lines: number
-/**
- * Total tokens across all analyzed files.
- */
-total_tokens: number
-/**
- * Tokens in redundant clone copies, excluding one retained copy per group.
- */
-duplicated_tokens: number
-/**
- * Number of clone groups the scoped corpus contains after filtering.
- * `--top` does not change it; compare it with `clone_groups_shown` on the
- * envelope to see how much of the corpus the array carries.
- */
-clone_groups: number
-/**
- * Number of clone families the scoped corpus contains after filtering.
- * `--top` truncates `clone_families[]` along with `clone_groups[]` but
- * does not change this counter; compare it with `clone_families_shown` on
- * the envelope to see how much of the corpus the array carries.
- */
-clone_families: number
-/**
- * Total clone instances across the scoped corpus after filtering.
- * `--top` does not change it.
- */
-clone_instances: number
-/**
- * Percentage of duplicated lines (0.0 to 100.0). `--top` does not change
- * this scoped corpus metric.
- */
-duplication_percentage: number
-/**
- * Number of clone groups hidden by `duplicates.minOccurrences`. Absent (or
- * `0`) when the filter is at its default of `2` and nothing was hidden.
- * This counter covers only the minimum-occurrence filter.
- */
-clone_groups_below_min_occurrences?: number
-/**
- * Number of `test` clone groups hidden by `duplicates.tests.minTokens` or
- * `duplicates.tests.minLines`. Absent (or `0`) when nothing was hidden.
- */
-clone_groups_below_test_minimum?: number
-/**
- * Number of clone groups hidden by `duplicates.ignoredClones`.
- */
-clone_groups_ignored?: number
-/**
- * Near-miss candidate comparisons skipped by bounded-work limits.
- */
-near_candidates_skipped?: number
-}
-/**
- * A clone region of `fallow audit`: the clone groups whose instances
- * overlap, graded as one finding. One paste can give a long group with
- * fewer copies and a short group with more copies; both are members of one
- * region (issue #4967).
- */
-export interface CloneRegionFinding {
-grade: CloneRegionGrade
-/**
- * Whether the region fails the new-only gate. Each member group in
- * `clone_groups[]` carries the same `introduced` value.
- */
-introduced: boolean
-/**
- * Indices of the member groups in `clone_groups[]`.
- */
-groups: number[]
-/**
- * The union of the member instance lines in each file.
- */
-instances: CloneRegionSpan[]
-/**
- * The `duplicates.ignoredClones` entries that accept the region. An
- * entry accepts an `inherited-edited` region when it matched the base
- * clone, and an `introduced` region when it hid the head group of each
- * new copy.
- */
-accepted_by?: string[]
-/**
- * The keys to put in `duplicates.ignoredClones` in place of
- * `accepted_by`, so that `fallow dupes` also hides the edited clone.
- * Present only for an accepted `inherited-edited` region.
- */
-ignore_hint?: string[]
-/**
- * Set when the region does not fail the gate because the change wrote
- * no line of a member group whose key is new (issue #2164).
- */
-demotion_reason?: (CloneDemotionReason | null)
-}
-/**
- * One file span of a clone region.
- */
-export interface CloneRegionSpan {
-/**
- * Project-root-relative path, with forward slashes.
- */
-file: string
-/**
- * 1-based first line.
- */
-start_line: number
-/**
- * 1-based last line, inclusive.
- */
-end_line: number
-/**
- * Whether the change added a line inside a member instance of the
- * span: the `added` mark of those instances in `clone_groups[]`.
- * Omitted when no member instance in the span has the mark.
- */
-added?: (boolean | null)
-}
-/**
- * Wire-shape envelope for a [`CloneGroup`] finding. Flattens the bare
- * group via `#[serde(flatten)]` and carries a typed `actions` array plus
- * the optional audit-mode `introduced` flag. The typed envelope replaced
- * the legacy JSON post-pass injection; a guard test in
- * `crates/cli/src/report/json.rs` rejects any reintroduced post-pass.
- */
-export interface CloneGroupFindingDetails {
-/**
- * All instances where this duplicated code appears.
- */
-instances: CloneInstance[]
-/**
- * Number of tokens in the duplicated block.
- */
-token_count: number
-/**
- * Number of lines in the duplicated block.
- */
-line_count: number
-/**
- * Lowest all-pairs similarity for a near-miss clone group. Exact clone
- * groups omit this field.
- */
-similarity?: number
-location?: CloneLocation
-/**
- * Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow dupes --trace dup:<fp>` (and
- * the `trace_clone` MCP tool) to deep-dive this group; shown alongside
- * each group in the human listing.
- */
-fingerprint: string
-/**
- * Maximum directory-tree or same-file line distance between instances.
- */
-spread: number
-/**
- * Best-effort human-readable name for the clone: the dominant repeated
- * identifier across the duplicated fragment (e.g. a shared `parseCsv`
- * function). `None` when the clone has no clear dominant name (generic or
- * tied identifiers); consumers then fall back to a file-based label. Lets
- * editors and agents label a clone by what it is rather than an opaque
- * ordinal.
- */
-suggested_name?: (string | null)
-/**
- * Set by the audit pass when this clone group is introduced relative
- * to the merge-base. `None` when serialized directly from Rust.
- */
-introduced?: (AuditIntroduced | null)
-/**
- * Set only by `fallow audit` under `--gate new-only`, on groups whose
- * `introduced` flag the gate demoted to `false`: why the demotion
- * happened. `None` everywhere else, including `fallow dupes
- * --format json` (issue #2220).
- */
-demotion_reason?: (CloneDemotionReason | null)
-/**
- * Set only by `fallow audit` with a base: the index of the region of
- * this group in `clone_regions[]`.
- */
-region?: (number | null)
-/**
- * Set only by `fallow audit`: the `introduced-clone-group` severity that
- * applies to this group. With `overrides`, the rule resolves for the
- * file of each instance, and the most severe result applies. A group
- * that counts for the verdict fails the audit when it is `error`.
- * Omitted when the rule is `off`.
- */
-effective_severity?: (EffectiveSeverity | null)
-}
-export interface RuleSummary {
-by_rule: {
-[k: string]: number
-}
 }
 /**
  * Health section of an audit or combined report.
@@ -12373,7 +12373,7 @@ start_line: number
  */
 end_line: number
 /**
- * Stable duplicate-group handle, matching `dupes --trace dup:<id>`.
+ * Stable duplicate-group handle, matching `duplication --trace dup:<id>`.
  */
 fingerprint: string
 }
@@ -17161,7 +17161,7 @@ vital_signs?: (VitalSigns | null)
  * clone group with two or more instances in total and one or more in
  * this group, and counts only the lines of the instances in this group.
  * A clone that spans two groups thus lowers the score of each group.
- * `dupes --group-by` assigns each clone group to one owner instead.
+ * `duplication --group-by` assigns each clone group to one owner instead.
  */
 health_score?: (HealthScore | null)
 /**
@@ -17212,14 +17212,14 @@ actions_meta?: (HealthActionsMeta | null)
 findings: HealthReportFinding[]
 }
 /**
- * Envelope emitted by `fallow dupes --format json`.
+ * Envelope emitted by `fallow duplication --format json`.
  *
  * `Report` and `Group` are generic so the envelope can live in
  * `fallow-output` while duplication report wrappers and grouped output
  * internals continue to migrate out of CLI/API-specific crates.
  */
-export interface DupesOutput {
-schema_version: DupesSchemaVersion
+export interface DuplicationOutput {
+schema_version: DuplicationSchemaVersion
 version: ToolVersion
 elapsed_ms: ElapsedMs
 /**
@@ -17298,7 +17298,7 @@ groups?: (DuplicationGroup[] | null)
 baseline_staleness?: (BaselineStaleness | null)
 /**
  * The verdict of every gate this run armed, keyed by name, absent when
- * it armed none. `dupes` has no default exit rule: a run with no armed
+ * it armed none. `duplication` has no default exit rule: a run with no armed
  * gate always exits 0, so an absent object means that the run passed.
  * `--fail-on-issues` and `--ci` arm `duplication-findings`, which fails
  * on any clone group. A gate fails the build when `status` is `fail` and
@@ -17330,7 +17330,7 @@ _meta?: (Meta | null)
  * (issue #473). See `CheckOutput::workspace_diagnostics` for the full
  * contract; the same list is repeated on each top-level command's
  * envelope so single-command consumers see it without having to look at
- * a separate top-level field. A standalone `fallow dupes` run has no
+ * a separate top-level field. A standalone `fallow duplication` run has no
  * dead-code analyze pass, so the two analysis-stage kinds never appear
  * here.
  */
@@ -17341,9 +17341,9 @@ workspace_diagnostics?: WorkspaceDiagnostic[]
  */
 next_steps?: NextStep[]
 /**
- * Output discriminator. The root envelope always has the value `dupes`. An envelope nested in another envelope has no `kind`.
+ * Output discriminator. The root envelope always has the value `duplication`. An envelope nested in another envelope has no `kind`.
  */
-kind?: "dupes"
+kind?: "duplication"
 findings: DuplicationFinding[]
 summary: RuleSummary
 protocol_version: 1
@@ -17374,7 +17374,7 @@ findings: GroupedDuplicationFinding[]
 }
 /**
  * Wire-shape envelope for an [`AttributedCloneGroup`] finding (per-bucket
- * duplication attribution emitted under `fallow dupes --group-by`).
+ * duplication attribution emitted under `fallow duplication --group-by`).
  * Flattens the attributed group and carries the same typed
  * `CloneGroupAction` array as `CloneGroupFinding`; no `introduced`
  * field because `fallow audit` does not run on grouped output.
@@ -17404,7 +17404,7 @@ location: CloneLocation
  */
 instances: AttributedInstance[]
 /**
- * Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow dupes --trace dup:<fp>`.
+ * Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow duplication --trace dup:<fp>`.
  * Computed from the group's instances, so it matches the top-level
  * `clone_groups[].fingerprint` for the same clone.
  */
@@ -17448,7 +17448,7 @@ end_col: number
  * The actual source code fragment.
  *
  * Omitted from JSON when the caller asked for a location-only payload
- * (`fallow dupes --no-fragments`, and the MCP `find_dupes` default). The
+ * (`fallow duplication --no-fragments`, and the MCP `find_duplication` default). The
  * five location fields above address the same text, so a consumer that
  * wants the source reads it from the file.
  */
@@ -17458,8 +17458,8 @@ fragment?: string
  * directory, inside the project root. Omitted when `false`.
  *
  * A clone with a symlinked instance can be the same file under two
- * paths, not copied code. `duplicates.ignoreSymlinks` (or
- * `fallow dupes --ignore-symlinks`) removes these instances.
+ * paths, not copied code. `duplication.ignoreSymlinks` (or
+ * `fallow duplication --ignore-symlinks`) removes these instances.
  */
 is_symlink?: boolean
 /**
@@ -19467,7 +19467,7 @@ _meta?: (Meta | null)
  *
  * Analysis-stage and plugin-stage kinds therefore reach only the envelopes
  * whose run includes a dead-code analyze pass, never a standalone
- * `fallow dupes --format json`. `path` is project-root-relative with
+ * `fallow duplication --format json`. `path` is project-root-relative with
  * forward slashes; the array is omitted when empty. The same list is
  * repeated on each top-level command's envelope so single-command
  * consumers see it without having to look at a separate top-level field.
@@ -19904,7 +19904,7 @@ _meta?: (Meta | null)
  *
  * Analysis-stage and plugin-stage kinds therefore reach only the envelopes
  * whose run includes a dead-code analyze pass, never a standalone
- * `fallow dupes --format json`. `path` is project-root-relative with
+ * `fallow duplication --format json`. `path` is project-root-relative with
  * forward slashes; the array is omitted when empty. The same list is
  * repeated on each top-level command's envelope so single-command
  * consumers see it without having to look at a separate top-level field.
@@ -19983,7 +19983,7 @@ gate_outcomes?: (GateOutcomes | null)
  */
 request_outcomes?: (RequestOutcomes | null)
 /**
- * Applied package Git refs of the `check` and `dupes` sections. The map
+ * Applied package Git refs of the `check` and `duplication` sections. The map
  * does not narrow the `health` section.
  */
 package_baselines?: PackageBaselineStatus[]
@@ -19996,7 +19996,7 @@ _meta?: (CombinedMeta | null)
 /**
  * Duplication section of the combined run.
  */
-dupes?: (CombinedDupesSection | null)
+duplication?: (CombinedDuplicationSection | null)
 /**
  * Health section of the combined run.
  */
@@ -20053,7 +20053,7 @@ export interface CombinedMeta {
 /**
  * `_meta` block for the duplication section.
  */
-dupes?: (Meta | null)
+duplication?: (Meta | null)
 /**
  * `_meta` block for the health section.
  */
@@ -20076,7 +20076,7 @@ analysis: SkippedAnalysisName
 reason: SkipReasonName
 /**
  * The config key that turns the analysis off, for example
- * `duplicates.enabled`. Present only for `off-by-config`.
+ * `duplication.enabled`. Present only for `off-by-config`.
  */
 config_key?: (string | null)
 }
@@ -20701,6 +20701,11 @@ ownership?: (OwnershipFacts | null)
  */
 dead_code?: (DeadCodeSection | null)
 /**
+ * Duplication findings scoped to the audit changeset. Absent when
+ * `changed_files_count` is 0, because the audit then runs no analysis.
+ */
+duplication?: (DuplicationReportPayload | null)
+/**
  * Branching conservation across the changeset. Absent when no base
  * comparison ran.
  */
@@ -20729,11 +20734,6 @@ critical_entries?: (CriticalEntriesReport | null)
  * Output discriminator. The root envelope always has the value `audit-brief`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "audit-brief"
-/**
- * Duplication findings scoped to the audit changeset. Absent when
- * `changed_files_count` is 0, because the audit then runs no analysis.
- */
-dupes?: (DupesReportPayload | null)
 /**
  * Complexity findings scoped to the audit changeset. Absent when
  * `changed_files_count` is 0, because the audit then runs no analysis.
@@ -21561,6 +21561,51 @@ owners: string[]
 separable: boolean
 }
 /**
+ * Wire-shape payload for `fallow duplication --format json` (the body that
+ * flattens into the `DuplicationOutput` envelope and is also
+ * emitted under the `duplication` key inside the combined and
+ * audit envelopes).
+ *
+ * Mirrors [`DuplicationReport`] field-for-field, except `clone_groups`
+ * and `clone_families` carry the typed wrapper envelopes instead of bare
+ * findings, so the schema (and any TS / agent consumer) sees the typed
+ * `actions[]` natively.
+ */
+export interface DuplicationReportPayload {
+/**
+ * Advisory Type-3 matches. These groups do not count toward the gate.
+ */
+near_clone_groups: CloneGroupFinding[]
+/**
+ * Clone families, each wrapped with typed actions. Inner `groups`
+ * inside each `CloneFamilyFinding` are themselves wrapped as
+ * `CloneGroupFinding` entries carrying their own `actions[]` (and
+ * optional audit-mode `introduced` flag), so JSON-Schema strict
+ * consumers and TS consumers reading `clone_families[].groups[]` see
+ * the same shape as the top-level `clone_groups[]` array (preserves
+ * the issue #393 regression contract).
+ */
+clone_families: CloneFamilyFinding[]
+/**
+ * Mirrored directory pairs.
+ */
+mirrored_directories?: MirroredDirectory[]
+/**
+ * `fallow-ignore-start` and `fallow-ignore-end` markers with a problem.
+ * A marker with a problem has no effect on clone detection.
+ */
+range_marker_problems?: RangeMarkerFinding[]
+stats: DuplicationStats
+/**
+ * Set only by `fallow audit` with a base: the clone groups whose
+ * instances overlap, graded as one finding each. The new-only gate
+ * counts these regions.
+ */
+clone_regions?: CloneRegionFinding[]
+findings: DuplicationFinding[]
+summary: RuleSummary
+}
+/**
  * The brief's branching section.
  */
 export interface BranchingReport {
@@ -21980,51 +22025,6 @@ export interface EagerModule {
  * Root-relative path.
  */
 path: string
-}
-/**
- * Wire-shape payload for `fallow dupes --format json` (the body that
- * flattens into the `DupesOutput` envelope and is also
- * emitted under the `dupes` / `duplication` key inside the combined and
- * audit envelopes).
- *
- * Mirrors [`DuplicationReport`] field-for-field, except `clone_groups`
- * and `clone_families` carry the typed wrapper envelopes instead of bare
- * findings, so the schema (and any TS / agent consumer) sees the typed
- * `actions[]` natively.
- */
-export interface DupesReportPayload {
-/**
- * Advisory Type-3 matches. These groups do not count toward the gate.
- */
-near_clone_groups: CloneGroupFinding[]
-/**
- * Clone families, each wrapped with typed actions. Inner `groups`
- * inside each `CloneFamilyFinding` are themselves wrapped as
- * `CloneGroupFinding` entries carrying their own `actions[]` (and
- * optional audit-mode `introduced` flag), so JSON-Schema strict
- * consumers and TS consumers reading `clone_families[].groups[]` see
- * the same shape as the top-level `clone_groups[]` array (preserves
- * the issue #393 regression contract).
- */
-clone_families: CloneFamilyFinding[]
-/**
- * Mirrored directory pairs.
- */
-mirrored_directories?: MirroredDirectory[]
-/**
- * `fallow-ignore-start` and `fallow-ignore-end` markers with a problem.
- * A marker with a problem has no effect on clone detection.
- */
-range_marker_problems?: RangeMarkerFinding[]
-stats: DuplicationStats
-/**
- * Set only by `fallow audit` with a base: the clone groups whose
- * instances overlap, graded as one finding each. The new-only gate
- * counts these regions.
- */
-clone_regions?: CloneRegionFinding[]
-findings: DuplicationFinding[]
-summary: RuleSummary
 }
 /**
  * Result of complexity analysis for reporting.
@@ -22738,7 +22738,7 @@ without_reason: number
  * The dead-code stale check skips non-core marker kinds (such as
  * `code-duplication`, `complexity`, or dependency kinds), so this count
  * leaves them out and `stale_unchecked_kinds` lists every present skipped
- * kind. `fallow dupes` reports stale `code-duplication` markers.
+ * kind. `fallow duplication` reports stale `code-duplication` markers.
  */
 stale: number
 /**
@@ -22813,7 +22813,7 @@ level: SuppressionInventoryLevel
 end_line?: (number | null)
 /**
  * What is wrong with a range marker. A marker with a problem has no
- * effect. Present only on such a marker; `fallow dupes` reports it too.
+ * effect. Present only on such a marker; `fallow duplication` reports it too.
  */
 problem?: (RangeMarkerProblemKind | null)
 origin: SuppressionInventoryOrigin
@@ -28369,7 +28369,7 @@ effective_severity?: (EffectiveSeverity | null)
 }
 /**
  * Wire-shape envelope for an [`AttributedCloneGroup`] finding (per-bucket
- * duplication attribution emitted under `fallow dupes --group-by`).
+ * duplication attribution emitted under `fallow duplication --group-by`).
  * Flattens the attributed group and carries the same typed
  * `CloneGroupAction` array as `CloneGroupFinding`; no `introduced`
  * field because `fallow audit` does not run on grouped output.
@@ -28399,7 +28399,7 @@ location: CloneLocation
  */
 instances: AttributedInstance[]
 /**
- * Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow dupes --trace dup:<fp>`.
+ * Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow duplication --trace dup:<fp>`.
  * Computed from the group's instances, so it matches the top-level
  * `clone_groups[].fingerprint` for the same clone.
  */
@@ -30673,6 +30673,6 @@ export type HotspotEntry = Omit<HotspotFinding, "actions">;
 export type RefactoringTarget = Omit<RefactoringTargetFinding, "actions">;
 
 /**
- * @deprecated Renamed to BaselineStaleness in 3.27.0, when dead-code and dupes started carrying the same shape. The members are unchanged.
+ * @deprecated Renamed to BaselineStaleness in 3.27.0, when dead-code and duplication started carrying the same shape. The members are unchanged.
  */
 export type HealthBaselineStaleness = BaselineStaleness;

@@ -122,7 +122,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let root = dir.path();
         let cache = root.join(".fallow");
-        let baseline = cache.join("baselines").join("dupes.json");
+        let baseline = cache.join("baselines").join("duplication.json");
         assert!(cache_dir_warning(&baseline, &cache, root).is_some());
     }
 

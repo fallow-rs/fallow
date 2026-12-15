@@ -1,5 +1,5 @@
 //! `fallow audit --only` / `--skip` and the `audit.deadCode`, `audit.health`
-//! and `audit.dupes` config keys choose the audit sub-analyses, with the bare
+//! and `audit.duplication` config keys choose the audit sub-analyses, with the bare
 //! `fallow --only` / `--skip` semantics (#3381). A skipped sub-analysis leaves
 //! the verdict, and the summary marks it as skipped.
 
@@ -186,10 +186,12 @@ fn config_keys_match_the_skip_flag() {
     let json = report(&audit(tmp.path(), &[]));
     assert_eq!(sections(&json), [false, true, true], "{json:#}");
 
-    let tmp = fixture(&config_with_audit(r#"{"health": false, "dupes": false}"#));
+    let tmp = fixture(&config_with_audit(
+        r#"{"health": false, "duplication": false}"#,
+    ));
     let flag = fixture(BASE_CONFIG);
     let from_config = report(&audit(tmp.path(), &[]));
-    let from_flag = report(&audit(flag.path(), &["--skip", "health,dupes"]));
+    let from_flag = report(&audit(flag.path(), &["--skip", "health,duplication"]));
     for json in [&from_config, &from_flag] {
         assert_eq!(sections(json), [true, false, false], "{json:#}");
         assert_eq!(json["summary"]["complexity_findings"], 0, "{json:#}");
@@ -245,7 +247,7 @@ fn an_explicit_baseline_for_a_skipped_sub_analysis_is_an_error() {
     for (skip, flag) in [
         ("dead-code", "--dead-code-baseline"),
         ("health", "--health-baseline"),
-        ("dupes", "--dupes-baseline"),
+        ("duplication", "--duplication-baseline"),
     ] {
         let output = audit(tmp.path(), &["--skip", skip, flag, "baseline.json"]);
         assert_eq!(output.code, 2, "{flag}: {}", output.stdout);
@@ -256,13 +258,15 @@ fn an_explicit_baseline_for_a_skipped_sub_analysis_is_an_error() {
 #[test]
 fn only_and_skip_are_mutually_exclusive() {
     let tmp = fixture(BASE_CONFIG);
-    let output = audit(tmp.path(), &["--only", "health", "--skip", "dupes"]);
+    let output = audit(tmp.path(), &["--only", "health", "--skip", "duplication"]);
     assert_eq!(output.code, 2, "stdout: {}", output.stdout);
 }
 
 #[test]
 fn review_brief_keeps_every_sub_analysis() {
-    let tmp = fixture(&config_with_audit(r#"{"deadCode": false, "dupes": false}"#));
+    let tmp = fixture(&config_with_audit(
+        r#"{"deadCode": false, "duplication": false}"#,
+    ));
     let dir = tmp.path().to_str().unwrap();
     let output = run_fallow_raw(&[
         "audit",
@@ -329,7 +333,7 @@ fn bare_only_before_the_subcommand_points_at_audit() {
 #[test]
 fn a_selection_without_any_analysis_is_an_error() {
     let tmp = fixture(BASE_CONFIG);
-    let output = audit(tmp.path(), &["--skip", "dead-code,dupes,health"]);
+    let output = audit(tmp.path(), &["--skip", "dead-code,duplication,health"]);
     assert_eq!(output.code, 2, "audit: {}", output.stdout);
     assert!(
         output.stdout.contains("selects no sub-analysis"),
@@ -344,7 +348,7 @@ fn a_selection_without_any_analysis_is_an_error() {
         "json",
         "--quiet",
         "--skip",
-        "dead-code,architecture,dupes,health",
+        "dead-code,architecture,duplication,health",
     ]);
     assert_eq!(output.code, 2, "bare: {}", output.stdout);
     assert!(
@@ -383,7 +387,7 @@ fn an_audit_without_changes_still_marks_skipped_sub_analyses() {
         "--quiet",
         "--no-cache",
         "--skip",
-        "dupes",
+        "duplication",
     ]);
     let json = report(&output);
     assert_eq!(json["changed_files_count"], 0, "{json:#}");
@@ -398,11 +402,11 @@ fn an_audit_without_changes_still_marks_skipped_sub_analyses() {
 /// `audit` section.
 fn config_without_duplicates(audit: Option<&str>) -> String {
     let config = audit.map_or_else(|| BASE_CONFIG.to_string(), config_with_audit);
-    config.replacen('{', r#"{"duplicates": {"enabled": false},"#, 1)
+    config.replacen('{', r#"{"duplication": {"enabled": false},"#, 1)
 }
 
 #[test]
-fn duplicates_enabled_false_skips_the_duplication_sub_analysis() {
+fn duplication_enabled_false_skips_the_duplication_sub_analysis() {
     let tmp = fixture(&config_without_duplicates(None));
     let json = report(&audit(tmp.path(), &[]));
 
@@ -412,74 +416,81 @@ fn duplicates_enabled_false_skips_the_duplication_sub_analysis() {
 }
 
 #[test]
-fn an_explicit_selection_runs_duplication_with_duplicates_enabled_false() {
-    let tmp = fixture(&config_without_duplicates(Some(r#"{"dupes": true}"#)));
+fn an_explicit_selection_runs_duplication_with_duplication_enabled_false() {
+    let tmp = fixture(&config_without_duplicates(Some(r#"{"duplication": true}"#)));
     let json = report(&audit(tmp.path(), &[]));
     assert_eq!(sections(&json), [true, true, true], "{json:#}");
     assert!(count(&json, "duplication", "clone_groups") >= 1, "{json:#}");
 
     let tmp = fixture(&config_without_duplicates(None));
-    let json = report(&audit(tmp.path(), &["--only", "dupes"]));
+    let json = report(&audit(tmp.path(), &["--only", "duplication"]));
     assert_eq!(sections(&json), [false, false, true], "{json:#}");
     assert!(count(&json, "duplication", "clone_groups") >= 1, "{json:#}");
 }
 
 #[test]
-fn a_dupes_baseline_flag_is_dropped_with_duplicates_enabled_false() {
+fn a_duplication_baseline_flag_is_dropped_with_duplication_enabled_false() {
     let tmp = fixture(&config_without_duplicates(None));
-    let baseline = tmp.path().join("dupes-baseline.json");
+    let baseline = tmp.path().join("duplication-baseline.json");
     let output = audit(
         tmp.path(),
-        &["--dupes-baseline", baseline.to_str().unwrap()],
+        &["--duplication-baseline", baseline.to_str().unwrap()],
     );
     let json = report(&output);
 
     assert_eq!(sections(&json), [true, true, false], "{json:#}");
-    assert!(has_inert_dupes_baseline(&json), "{json:#}");
+    assert!(has_inert_duplication_baseline(&json), "{json:#}");
     assert!(
-        !output.stderr.contains("--dupes-baseline has no effect"),
+        !output
+            .stderr
+            .contains("--duplication-baseline has no effect"),
         "a JSON run prints no note: {}",
         output.stderr
     );
 }
 
 /// Whether the root `workspace_diagnostics` of the audit names the inert
-/// `--dupes-baseline` flag.
-fn has_inert_dupes_baseline(json: &serde_json::Value) -> bool {
+/// `--duplication-baseline` flag.
+fn has_inert_duplication_baseline(json: &serde_json::Value) -> bool {
     json["workspace_diagnostics"]
         .as_array()
         .is_some_and(|entries| {
             entries.iter().any(|entry| {
                 entry["kind"] == "inert-flag"
-                    && entry["flag"] == "--dupes-baseline"
-                    && entry["key"] == "duplicates.enabled"
+                    && entry["flag"] == "--duplication-baseline"
+                    && entry["key"] == "duplication.enabled"
             })
         })
 }
 
 /// The review brief keeps every sub-analysis, also when
-/// `duplicates.enabled: false` turns duplication off in a plain audit.
+/// `duplication.enabled: false` turns duplication off in a plain audit.
 #[test]
-fn review_brief_runs_duplication_with_duplicates_enabled_false() {
+fn review_brief_runs_duplication_with_duplication_enabled_false() {
     let tmp = fixture(&config_without_duplicates(None));
     let json = report(&audit(tmp.path(), &["--brief"]));
 
     assert!(json.get("duplication").is_some(), "{json:#}");
 }
 
-/// `audit.dupes: false` is a skip of this command, so an explicit
-/// `--dupes-baseline` is an error. `duplicates.enabled: false` turns the
+/// `audit.duplication: false` is a skip of this command, so an explicit
+/// `--duplication-baseline` is an error. `duplication.enabled: false` turns the
 /// analysis off for the project, so the same flag gets a note and the run
 /// goes on.
 #[test]
-fn a_dupes_baseline_flag_fails_under_audit_dupes_false_only() {
-    let args = ["--skip", "dead-code", "--dupes-baseline", "baseline.json"];
+fn a_duplication_baseline_flag_fails_under_audit_duplication_false_only() {
+    let args = [
+        "--skip",
+        "dead-code",
+        "--duplication-baseline",
+        "baseline.json",
+    ];
 
-    let tmp = fixture(&config_with_audit(r#"{"dupes": false}"#));
+    let tmp = fixture(&config_with_audit(r#"{"duplication": false}"#));
     let output = audit(tmp.path(), &args);
     assert_eq!(output.code, 2, "{}", output.stdout);
     assert!(
-        output.stdout.contains("--dupes-baseline"),
+        output.stdout.contains("--duplication-baseline"),
         "{}",
         output.stdout
     );
@@ -488,7 +499,7 @@ fn a_dupes_baseline_flag_fails_under_audit_dupes_false_only() {
     let output = audit(tmp.path(), &args);
     assert_eq!(output.code, 0, "stdout: {}", output.stdout);
     assert!(
-        has_inert_dupes_baseline(&report(&output)),
+        has_inert_duplication_baseline(&report(&output)),
         "{}",
         output.stdout
     );

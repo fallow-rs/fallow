@@ -1112,7 +1112,7 @@ impl AnalysisResults {
     /// Total number of issues found.
     ///
     /// Sums across all issue categories (unused files, exports, types,
-    /// dependencies, members, unresolved imports, unlisted deps, duplicates,
+    /// dependencies, members, unresolved imports, unlisted deps, duplication,
     /// type-only deps, circular deps, and boundary violations).
     ///
     /// # Examples
