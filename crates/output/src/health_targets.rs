@@ -28,7 +28,8 @@ pub enum RecommendationCategory {
     BreakCircularDependency,
     /// High fan-in + high complexity: changes here ripple widely.
     SplitHighImpact,
-    /// Majority of exports are unused: reduce surface area.
+    /// Majority of exports are unused: reduce surface area. When no entry
+    /// point reaches the file, delete the file.
     RemoveDeadCode,
     /// Contains functions with very high cognitive complexity.
     ExtractComplexFunctions,
