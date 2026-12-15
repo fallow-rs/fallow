@@ -207,21 +207,21 @@ fn react_router_contributes_discovery_hidden_dirs_when_active() {
 
 #[test]
 fn opencode_detected_from_config_or_directory() {
+    let _scope = crate::discover::project_read::ListingScope::open();
     let registry = PluginRegistry::default();
     let pkg = PackageJson::default();
-    let tmp = tempfile::tempdir().expect("temp dir");
-
-    std::fs::write(tmp.path().join("opencode.json"), "{}\n").expect("opencode config");
-    let config_result = registry.run(&pkg, tmp.path(), &[]);
+    let config_dir = tempfile::tempdir().expect("config dir");
+    std::fs::write(config_dir.path().join("opencode.json"), "{}\n").expect("opencode config");
+    let config_result = registry.run(&pkg, config_dir.path(), &[]);
     assert!(
         config_result
             .active_plugins
             .contains(&"opencode".to_string())
     );
 
-    std::fs::remove_file(tmp.path().join("opencode.json")).expect("remove opencode config");
-    std::fs::create_dir(tmp.path().join(".opencode")).expect("opencode dir");
-    let dir_result = registry.run(&pkg, tmp.path(), &[]);
+    let opencode_dir = tempfile::tempdir().expect("opencode dir");
+    std::fs::create_dir(opencode_dir.path().join(".opencode")).expect("opencode dir");
+    let dir_result = registry.run(&pkg, opencode_dir.path(), &[]);
     assert!(dir_result.active_plugins.contains(&"opencode".to_string()));
 }
 

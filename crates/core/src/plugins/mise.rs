@@ -825,10 +825,13 @@ run = "node release.ts"
 
     #[test]
     fn activates_from_root_config_file() {
+        let _scope = crate::discover::project_read::ListingScope::open();
         let tmp = tempfile::tempdir().expect("temp dir");
         assert!(!MisePlugin.is_enabled_with_deps(&[], tmp.path()));
-        std::fs::write(tmp.path().join(".mise.toml"), "").expect("write config");
-        assert!(MisePlugin.is_enabled_with_deps(&[], tmp.path()));
+
+        let config_dir = tempfile::tempdir().expect("config dir");
+        std::fs::write(config_dir.path().join(".mise.toml"), "").expect("write config");
+        assert!(MisePlugin.is_enabled_with_deps(&[], config_dir.path()));
     }
 
     #[test]
