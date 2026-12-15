@@ -46,6 +46,7 @@ mod types;
 pub(crate) use types::multiline_statement_spans;
 mod upgrades;
 mod url_suffix;
+mod wildcard_aliases;
 mod work;
 mod worker_script_urls;
 mod workspace_alias;
@@ -64,7 +65,7 @@ pub use react_native::{PlatformFamilyKey, has_react_native_plugin, platform_fami
 pub use types::{
     MISSING_ONLY_OUTPUT_DIRS, MissingExportTarget, OUTPUT_DIRS, ResolveResult, ResolvedImport,
     ResolvedModule, ResolvedProject, ResolvedReExport, ResolvedReplacedModuleTarget,
-    ResolvedSourceEdge, ScopedPathAlias,
+    ResolvedSourceEdge, ScopedPathAlias, WildcardAlias,
 };
 pub use work::ResolveWork;
 
@@ -95,6 +96,7 @@ use specifier::{build_resolve_options, create_resolver};
 use static_imports::{drop_runtime_stylesheet_urls, resolve_static_imports};
 use types::{DenoImportMapEntry, PackageManifestInfo, ResolveContext};
 use upgrades::{ResolvedVitestMockOperation, apply_specifier_upgrades};
+use wildcard_aliases::synthesize_wildcard_alias_edges;
 use worker_script_urls::synthesize_worker_script_url_edges;
 
 /// Inputs used to resolve imports for a complete extracted project.
@@ -111,6 +113,8 @@ pub struct ResolveAllImportsInput<'a> {
     pub path_aliases: &'a [(String, String)],
     /// Plugin path aliases that apply only to the files of one workspace.
     pub scoped_path_aliases: &'a [ScopedPathAlias],
+    /// Wildcard alias rules (such as Next.js `turbopack.resolveAlias`).
+    pub wildcard_aliases: &'a [WildcardAlias],
     /// Auto-import rules that synthesize implicit graph edges.
     pub auto_imports: &'a [AutoImportRule],
     /// JSX import sources from bundler and test configs. Each adds a runtime
@@ -410,6 +414,7 @@ fn synthesize_project_edges(
 ) {
     synthesize_platform_family_edges(resolved, input.files, input.active_plugins);
     synthesize_package_import_condition_edges(resolved, ctx);
+    synthesize_wildcard_alias_edges(resolved, input.wildcard_aliases, ctx);
     synthesize_worker_script_url_edges(resolved, ctx);
     synthesize_auto_import_edges(
         resolved,

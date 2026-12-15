@@ -354,8 +354,12 @@ fn push_path_aliases(
 ) {
     let config_path = ast.path;
     for (find, replacement) in ast.each_config_path_aliases(&["resolve", "alias"]) {
+        let replacement_str = config_parser::path_to_config_string(&replacement);
         if let Some(normalized) =
             config_parser::normalize_filesystem_config_path(&replacement, config_path, root)
+                .or_else(|| {
+                    config_parser::parent_relative_config_path(&replacement_str, config_path, root)
+                })
         {
             let key = find.strip_suffix('$').unwrap_or(&find);
             if super::alias_replacement::credit_unrouted_replacement(
@@ -365,7 +369,12 @@ fn push_path_aliases(
                 config_path,
                 root,
             ) {
-                result.push_entry_pattern(globset::escape(&normalized));
+                let pattern = globset::escape(&normalized);
+                if normalized.starts_with("../") {
+                    result.push_parent_relative_entry_pattern(pattern);
+                } else {
+                    result.push_entry_pattern(pattern);
+                }
             }
             result.path_aliases.push((find, normalized));
         }
@@ -1713,5 +1722,44 @@ mod tests {
             "module.exports = () => [{ src: \"a\" }];",
             std::path::Path::new("config/webpack.paths.js")
         ));
+    }
+
+    #[test]
+    fn resolve_config_keeps_parent_relative_alias_entry_and_export_credit() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path().join("apps/web");
+        let pkg = dir.path().join("node_modules/pkg");
+        std::fs::create_dir_all(&root).expect("create workspace dir");
+        std::fs::create_dir_all(&pkg).expect("create package dir");
+        std::fs::write(pkg.join("package.json"), r#"{ "name": "pkg" }"#).expect("write manifest");
+        let source = r#"
+            const path = require("path");
+            module.exports = {
+                resolve: {
+                    alias: {
+                        "@shared": path.resolve(__dirname, "../../shared"),
+                        pkg: path.resolve(__dirname, "../../shared/shim.js"),
+                    },
+                },
+            };
+        "#;
+        let result = WebpackPlugin.resolve_config(&root.join("webpack.config.js"), source, &root);
+
+        assert_eq!(
+            result.path_aliases,
+            vec![
+                ("@shared".to_string(), "../../shared".to_string()),
+                ("pkg".to_string(), "../../shared/shim.js".to_string()),
+            ]
+        );
+        assert_eq!(result.entry_patterns.len(), 1);
+        assert_eq!(result.entry_patterns[0].pattern, "../../shared/shim.js");
+        assert!(result.entry_patterns[0].parent_relative);
+        assert_eq!(result.entry_export_credits.len(), 1);
+        assert_eq!(
+            result.entry_export_credits[0].path.pattern,
+            "../../shared/shim.js"
+        );
+        assert!(result.entry_export_credits[0].path.parent_relative);
     }
 }

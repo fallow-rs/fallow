@@ -149,6 +149,8 @@ pub fn save_flags_regression_baseline(
 
 /// Parse a baseline with the version rule of the loader.
 fn parse_existing_baseline(content: &str) -> Result<RegressionBaseline, String> {
+    // A save in the v3 format must not replace a v4 file, so the v4 view is
+    // only for the comparison.
     let baseline: RegressionBaseline = serde_json::from_str(content).map_err(|e| e.to_string())?;
     if !is_supported_schema_version(baseline.schema_version) {
         return Err(format!(
@@ -425,6 +427,7 @@ pub(super) fn load_regression_baseline_for(
             )
         }
     })?;
+    let content = super::v3_view(&content);
     let baseline: RegressionBaseline = serde_json::from_str(&content).map_err(|e| {
         let message = if e.to_string().contains("missing field `schema_version`") {
             format_missing_schema_version_error(path, command)
@@ -1370,9 +1373,28 @@ mod tests {
     }
 
     #[test]
+    fn load_reads_the_v4_file_with_the_v3_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("regression.json");
+        std::fs::write(
+            &path,
+            r#"{"schema_version":3,"fallow_version":"3.59.0","timestamp":"t",
+               "dead_code":{"total_findings":5,"unused_files":2},
+               "duplication":{"clone_groups":1,"duplication_percentage":0.5}}"#,
+        )
+        .unwrap();
+        let loaded = load_regression_baseline(&path, OutputFormat::Human).unwrap();
+        let counts = loaded.check.unwrap();
+        assert_eq!(counts.total_issues, 5);
+        assert_eq!(counts.unused_files, 2);
+        assert_eq!(loaded.dupes.unwrap().clone_groups, 1);
+    }
+
+    #[test]
     fn load_rejects_schema_version_too_high() {
         let dir = tempfile::tempdir().unwrap();
-        let path = write_baseline_with_schema_version(dir.path(), REGRESSION_SCHEMA_VERSION + 1);
+        // Schema 3 is the v4 file, which this build reads.
+        let path = write_baseline_with_schema_version(dir.path(), REGRESSION_SCHEMA_VERSION + 2);
         let result = load_regression_baseline(&path, OutputFormat::Human);
         assert!(result.is_err());
     }

@@ -351,6 +351,22 @@ pub struct ScopedPathAlias {
     pub replacement: String,
 }
 
+/// A wildcard alias mapping from a plugin config, such as Next.js
+/// `turbopack.resolveAlias` (`"foo/*": "./stubs/*"`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct WildcardAlias {
+    /// Workspace root relative to the project root, or empty for root scope.
+    pub scope: String,
+    /// Literal prefix before `*` in the alias key (e.g. `foo/`).
+    pub find_prefix: String,
+    /// Literal suffix after `*` in the alias key (e.g. `""` or `.js`).
+    pub find_suffix: String,
+    /// Root-relative target prefix before `*` (e.g. `stubs/`).
+    pub target_prefix: String,
+    /// Target suffix after `*` (e.g. `""` or `.ts`).
+    pub target_suffix: String,
+}
+
 /// The missing paths that the `exports` map of a project package names for
 /// one unresolved bare specifier.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

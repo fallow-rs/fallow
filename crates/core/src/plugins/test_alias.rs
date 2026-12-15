@@ -38,6 +38,7 @@ pub(super) fn process_test_alias(
     }
 
     let Some(normalized) = config_parser::normalize_config_path(replacement, config_path, root)
+        .or_else(|| config_parser::parent_relative_config_path(replacement, config_path, root))
     else {
         return;
     };
@@ -47,7 +48,9 @@ pub(super) fn process_test_alias(
         .push((find.to_owned(), normalized.clone()));
     credit_unrouted_replacement(result, find, &normalized, config_path, root);
     if alias_target_is_source_file(&normalized) {
-        result.setup_files.push(root.join(&normalized));
+        result
+            .setup_files
+            .push(config_parser::lexical_normalize(&root.join(&normalized)));
     }
     if find_is_pkg {
         result

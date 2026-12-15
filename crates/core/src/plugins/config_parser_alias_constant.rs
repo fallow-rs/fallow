@@ -2,7 +2,7 @@
 
 use oxc_ast::ast::{Expression, ObjectPropertyKind};
 
-use super::alias_entry::object_alias_pair;
+use super::alias_entry::object_alias_pairs;
 use super::{
     MAX_ALIAS_RESOLVE_DEPTH, PathScope, alias_replacement_kinded, find_stable_binding_init,
     property_key_to_string,
@@ -16,30 +16,44 @@ pub(super) fn expression_to_alias_pairs_kinded(
     expr: &Expression,
     scope: PathScope<'_>,
 ) -> Vec<(String, String, bool)> {
-    match expr {
-        Expression::ObjectExpression(obj) => obj
-            .properties
-            .iter()
-            .filter_map(|prop| {
-                let ObjectPropertyKind::ObjectProperty(prop) = prop else {
-                    return None;
-                };
-                let find = property_key_to_string(&prop.key)?;
-                let (replacement, is_bare) = alias_replacement_kinded(&prop.value, scope)?;
-                Some((find, replacement, is_bare))
-            })
-            .collect(),
-        Expression::ArrayExpression(arr) => arr
-            .elements
-            .iter()
-            .filter_map(|element| {
-                let Expression::ObjectExpression(obj) = element.as_expression()? else {
-                    return None;
-                };
-                object_alias_pair(obj, scope)
-            })
-            .collect(),
-        _ => Vec::new(),
+    let mut pairs = Vec::new();
+    collect_alias_pairs_kinded(expr, scope, 0, &mut pairs);
+    pairs
+}
+
+fn collect_alias_pairs_kinded(
+    expr: &Expression,
+    scope: PathScope<'_>,
+    depth: usize,
+    out: &mut Vec<(String, String, bool)>,
+) {
+    if depth >= MAX_ALIAS_RESOLVE_DEPTH {
+        return;
+    }
+    match expr.get_inner_expression() {
+        Expression::ObjectExpression(obj) => {
+            for prop in &obj.properties {
+                if let ObjectPropertyKind::ObjectProperty(prop) = prop
+                    && let Some(find) = property_key_to_string(&prop.key)
+                    && let Some((replacement, is_bare)) =
+                        alias_replacement_kinded(&prop.value, scope)
+                {
+                    out.push((find, replacement, is_bare));
+                }
+            }
+        }
+        Expression::ArrayExpression(arr) => {
+            for element in &arr.elements {
+                if let Some(Expression::ObjectExpression(obj)) = element.as_expression() {
+                    out.extend(object_alias_pairs(obj, scope));
+                }
+            }
+        }
+        Expression::ConditionalExpression(cond) => {
+            collect_alias_pairs_kinded(&cond.consequent, scope, depth + 1, out);
+            collect_alias_pairs_kinded(&cond.alternate, scope, depth + 1, out);
+        }
+        _ => {}
     }
 }
 

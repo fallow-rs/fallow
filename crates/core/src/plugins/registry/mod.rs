@@ -535,6 +535,8 @@ pub struct AggregatedPluginResult {
     /// map the same prefix (SvelteKit `$lib`, Nuxt `~/`) to their own
     /// directories.
     pub scoped_path_aliases: Vec<fallow_graph::resolve::ScopedPathAlias>,
+    /// Wildcard alias rules (such as Next.js `turbopack.resolveAlias`).
+    pub wildcard_aliases: Vec<fallow_graph::resolve::WildcardAlias>,
     /// Alias prefixes that point at a directory that a config names. An
     /// unresolved import under one of them reports, also when a virtual module
     /// prefix matches it.
@@ -720,17 +722,46 @@ impl AggregatedPluginResult {
                 checked.scope = ws_prefix.to_string();
             }
             self.scoped_path_aliases
-                .extend(self.path_aliases.drain(..).map(|(prefix, replacement)| {
-                    fallow_graph::resolve::ScopedPathAlias {
-                        scope: ws_prefix.to_string(),
-                        prefix,
-                        replacement: if replacement.is_empty() {
-                            ws_prefix.to_string()
-                        } else {
-                            format!("{ws_prefix}/{replacement}")
-                        },
+                .extend(
+                    self.path_aliases
+                        .drain(..)
+                        .filter_map(|(prefix, replacement)| {
+                            let replacement = if replacement.starts_with("../") {
+                                let resolved =
+                                    super::resolve_parent_relative_pattern(&replacement, ws_prefix);
+                                (!resolved.starts_with("../")).then_some(resolved)?
+                            } else if replacement.is_empty() {
+                                ws_prefix.to_string()
+                            } else {
+                                format!("{ws_prefix}/{replacement}")
+                            };
+                            Some(fallow_graph::resolve::ScopedPathAlias {
+                                scope: ws_prefix.to_string(),
+                                prefix,
+                                replacement,
+                            })
+                        }),
+                );
+            self.wildcard_aliases.retain_mut(|rule| {
+                if rule.target_prefix.starts_with("../") {
+                    let resolved =
+                        super::resolve_parent_relative_pattern(&rule.target_prefix, ws_prefix);
+                    if resolved.starts_with("../") {
+                        return false;
                     }
-                }));
+                    rule.target_prefix = resolved;
+                } else if rule.target_prefix.is_empty() {
+                    rule.target_prefix = format!("{ws_prefix}/");
+                } else {
+                    rule.target_prefix = format!("{ws_prefix}/{}", rule.target_prefix);
+                }
+                rule.scope = if rule.scope.is_empty() {
+                    ws_prefix.to_string()
+                } else {
+                    format!("{ws_prefix}/{}", rule.scope)
+                };
+                true
+            });
         }
     }
 

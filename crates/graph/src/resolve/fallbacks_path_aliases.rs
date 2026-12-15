@@ -61,6 +61,7 @@ pub(in crate::resolve) fn applicable_path_aliases<'c>(
         None => ctx
             .path_aliases
             .iter()
+            .filter(|(_, replacement)| !replacement.starts_with("../"))
             .map(|(prefix, replacement)| (prefix.as_str(), replacement.as_str()))
             .collect(),
     };
@@ -79,10 +80,9 @@ pub(in crate::resolve) fn matches_plugin_path_alias(
     ctx.scoped_path_aliases.iter().any(|alias| {
         alias_match_remainder(specifier, &alias.prefix).is_some()
             && from_file.starts_with(ctx.root.join(&alias.scope))
-    }) || ctx
-        .path_aliases
-        .iter()
-        .any(|(prefix, _)| alias_match_remainder(specifier, prefix).is_some())
+    }) || ctx.path_aliases.iter().any(|(prefix, replacement)| {
+        !replacement.starts_with("../") && alias_match_remainder(specifier, prefix).is_some()
+    })
 }
 
 /// Try resolving a specifier using plugin-provided path aliases.

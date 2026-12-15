@@ -56,6 +56,7 @@ pub fn apply_duplication_baseline(
     root: &Path,
     scope_reasons: BaselineScopeReasons,
 ) -> Result<AppliedDuplicationBaseline, String> {
+    let content = &*super::v4_read::v3_view(content, BaselineKind::Dupes);
     let data = serde_json::from_str::<DuplicationBaselineData>(content)
         .map_err(|err| json_error_position(&err))?;
     let classified = classify_baseline_file(content, BaselineKind::Dupes);

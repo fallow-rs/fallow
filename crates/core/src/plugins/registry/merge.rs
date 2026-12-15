@@ -80,6 +80,7 @@ impl AggregatedPluginResult {
             virtual_module_providers,
             path_aliases,
             scoped_path_aliases,
+            wildcard_aliases,
             checked_alias_prefixes,
             auto_imports,
             active_plugins,
@@ -128,6 +129,7 @@ impl AggregatedPluginResult {
         push_missing(&mut self.virtual_module_providers, virtual_module_providers);
         self.path_aliases.extend(path_aliases);
         self.scoped_path_aliases.extend(scoped_path_aliases);
+        push_missing(&mut self.wildcard_aliases, wildcard_aliases);
         push_missing(&mut self.checked_alias_prefixes, checked_alias_prefixes);
         self.auto_imports.extend(auto_imports);
         extend_unique(&mut self.active_plugins, active_plugins);

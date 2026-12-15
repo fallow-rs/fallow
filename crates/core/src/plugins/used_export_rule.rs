@@ -23,6 +23,19 @@ impl PluginResult {
         self.entry_export_credits
             .push(UsedExportRule::new(pattern, exports));
     }
+
+    /// Credit `exports` of an entry file outside the plugin root whose leading
+    /// `../` segments resolve against the workspace prefix, under
+    /// `includeEntryExports` only.
+    pub(super) fn push_parent_relative_entry_export_credit(
+        &mut self,
+        pattern: impl Into<String>,
+        exports: impl IntoIterator<Item = impl Into<String>>,
+    ) {
+        let mut rule = UsedExportRule::new(pattern, exports);
+        rule.path.parent_relative = true;
+        self.entry_export_credits.push(rule);
+    }
 }
 
 /// A used-export rule bound to a file-pattern rule.
