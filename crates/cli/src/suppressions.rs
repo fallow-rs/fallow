@@ -104,7 +104,7 @@ pub fn run_suppressions(opts: &SuppressionsOptions<'_>) -> ExitCode {
         scope,
         request_outcomes: crate::requests::changed_since_request_outcomes(),
     };
-    let output = match programmatic::run_suppressions(request, |results| {
+    let output = match programmatic::suppressions::run_suppressions(request, |results| {
         refine_suppressed_staleness(&mut config, results, opts)
     }) {
         Ok(output) => output,

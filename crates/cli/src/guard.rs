@@ -31,7 +31,7 @@ pub fn run_guard(opts: &GuardOptions<'_>) -> ExitCode {
         Err(code) => return code,
     };
 
-    let report = match programmatic::run_guard(&programmatic::GuardOptions {
+    let report = match programmatic::guard::run_guard(&programmatic::GuardOptions {
         config,
         files: opts.files,
     }) {

@@ -4,7 +4,7 @@ use crate::report;
 use crate::report::sink::outln;
 use fallow_config::{OutputFormat, PlannedAnalysis};
 pub use fallow_engine::programmatic::InspectTarget;
-pub use fallow_engine::programmatic::runtime::inspect::{
+pub use fallow_engine::programmatic::inspect::{
     InspectBenchmarkCorpus, create_inspect_benchmark_corpus,
 };
 use fallow_engine::programmatic::{
@@ -95,7 +95,7 @@ pub fn run_inspect(opts: &InspectOptions<'_>) -> ExitCode {
         cloud: opts.cloud.is_some(),
         analysis_run_id: run_id.as_deref(),
     };
-    let result = match programmatic::run_inspect(&options, opts) {
+    let result = match programmatic::inspect::run_inspect(&options, opts) {
         Ok(result) => result,
         Err(error) => return opts.emit_analysis_error(&error),
     };
@@ -457,7 +457,7 @@ pub fn benchmark_inspect_file_evidence_bundle_json(
     threads: usize,
     corpus: &InspectBenchmarkCorpus,
 ) -> Result<(usize, usize), String> {
-    programmatic::runtime::inspect::benchmark_inspect_file_evidence_bundle_json(
+    programmatic::inspect::benchmark_inspect_file_evidence_bundle_json(
         root,
         threads,
         corpus,

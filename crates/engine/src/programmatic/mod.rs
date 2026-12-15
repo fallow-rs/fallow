@@ -64,14 +64,13 @@ pub use runtime::{
     run_trace_export, run_trace_file, run_trace_import_path,
 };
 pub use runtime::{
-    guard::{GuardOptions, GuardReport, run_guard, serialize_guard_programmatic_json},
+    guard::{self, GuardOptions, GuardReport, serialize_guard_programmatic_json},
     inspect::{
-        InspectHost, InspectOptions, InspectOutput, InspectRun, InspectSemanticEvidence,
-        InspectSymbol, InspectTarget, inspect_symbol, run_inspect, semantic_error_sections,
+        self, InspectHost, InspectOptions, InspectOutput, InspectRun, InspectSemanticEvidence,
+        InspectSymbol, InspectTarget, inspect_symbol, semantic_error_sections,
     },
     suppressions::{
-        SuppressionInventoryOutput, SuppressionScope, SuppressionsError, SuppressionsOptions,
-        run_suppressions,
+        self, SuppressionInventoryOutput, SuppressionScope, SuppressionsError, SuppressionsOptions,
     },
 };
 pub use runtime_json::{
