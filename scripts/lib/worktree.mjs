@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { closeSync, mkdtempSync, openSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 /** Run `git args` in `cwd` and return the trimmed stdout. Throws on a non-zero exit. */
 export const git = (cwd, args) => {
@@ -36,7 +36,7 @@ export const runLogged = ([command, args], { cwd, env, logPath }) => {
  * Returns the worktree path.
  */
 export const addWorktree = (source, commit, prefix) => {
-  const tree = mkdtempSync(join(tmpdir(), prefix));
+  const tree = mkdtempSync(join(resolve(tmpdir()), prefix));
   rmSync(tree, { recursive: true, force: true });
   git(source, ["worktree", "add", "--quiet", "--detach", tree, commit]);
   return tree;

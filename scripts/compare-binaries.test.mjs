@@ -4,11 +4,10 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
+  readdirSync,
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -19,10 +18,11 @@ import { commandArgs, normalize, parseArgs, parseUserCpu, verdict } from "./comp
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const SCRIPT_PATH = resolve(SCRIPT_DIR, "compare-binaries.mjs");
 
-const runScript = (args) =>
+const runScript = (args, options = {}) =>
   spawnSync(process.execPath, [SCRIPT_PATH, ...args], {
     encoding: "utf8",
     timeout: 30_000,
+    ...options,
   });
 
 // A fake fallow binary that prints JSON with a volatile timing field. Like
@@ -50,7 +50,7 @@ process.exitCode = security ? ${exitCode} : 0;
 };
 
 const fixture = () => {
-  const dir = mkdtempSync(join(tmpdir(), "compare-binaries-"));
+  const dir = makeTempDir("compare-binaries-");
   const project = join(dir, "proj");
   mkdirSync(project);
   return { dir, project, outDir: join(dir, "out") };
@@ -316,6 +316,7 @@ test("parseArgs reads inline values and repeated options", () => {
 
 // A fake fallow binary with a parse cache. With the cache on, it reads
 // `cache.bin` from FALLOW_CACHE_DIR, or from `<root>/.fallow` without it. A
+// relative FALLOW_CACHE_DIR resolves inside the root, as in fallow. A
 // cache of the same `version` replays the cached `fact`; the binary then
 // writes its own `fact`. `--performance` prints the cache counts on stderr.
 const cacheBin = (dir, name, { version, fact, writeCache = true, counts = true }) => {
@@ -327,7 +328,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const args = process.argv.slice(2);
 const root = args[args.indexOf("--root") + 1];
-const dir = args.includes("--no-cache") ? null : (process.env.FALLOW_CACHE_DIR ?? path.join(root, ".fallow"));
+const dir = args.includes("--no-cache") ? null : path.resolve(root, process.env.FALLOW_CACHE_DIR ?? ".fallow");
 const file = dir && path.join(dir, "cache.bin");
 const cached = file && fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : null;
 const reused = cached !== null && cached.version === ${version};
@@ -348,22 +349,25 @@ process.stdout.write(JSON.stringify({ kind: "dead-code", facts: [reused ? cached
   return path;
 };
 
-const replay = (base, head) => {
+const replay = (base, head, options = {}) => {
   const { dir, project, outDir } = fixture();
-  const result = runScript([
-    "--cache-replay",
-    "--base",
-    cacheBin(dir, "base", base),
-    "--head",
-    cacheBin(dir, "head", head),
-    "--project",
-    project,
-    "--command",
-    "bare",
-    "--out-dir",
-    outDir,
-  ]);
-  return { ...result, project, artifacts: join(outDir, "proj") };
+  const result = runScript(
+    [
+      "--cache-replay",
+      "--base",
+      cacheBin(dir, "base", base),
+      "--head",
+      cacheBin(dir, "head", head),
+      "--project",
+      project,
+      "--command",
+      "bare",
+      "--out-dir",
+      outDir,
+    ],
+    options,
+  );
+  return { ...result, dir, project, artifacts: join(outDir, "proj") };
 };
 
 test("cache replay reports STALE when the candidate replays facts of the baseline", () => {
@@ -375,8 +379,14 @@ test("cache replay reports STALE when the candidate replays facts of the baselin
   assert.match(diff, /^\+\s+"old"/m);
   const summaryPath = join(result.artifacts, "bare.replay-summary.json");
   const summary = JSON.parse(readFileSync(summaryPath, "utf8"));
-  assert.deepEqual(summary.exits, { seed: 0, replay: 0, reference: 0, probe: 0 });
-  for (const run of ["seed", "replay", "reference", "probe"]) {
+  assert.deepEqual(summary.exits, {
+    seed: 0,
+    replay: 0,
+    reference: 0,
+    probe: 0,
+    probeReference: 0,
+  });
+  for (const run of ["seed", "replay", "reference", "probe", "probeReference"]) {
     assert.ok(existsSync(join(result.artifacts, `bare.${run}.stderr.txt`)), run);
   }
 });
@@ -409,7 +419,7 @@ test("cache replay reports ERROR when the replay can show no cache reuse", () =>
 
 test("replayVerdict needs proof of reuse before it trusts a match", () => {
   const ok = { normalized: "{}\n", error: null };
-  const runs = { seed: ok, replay: ok, reference: ok };
+  const runs = { seed: ok, probe: ok, probeReference: ok, replay: ok, reference: ok };
   const reuse = (hits, rejection = null) => ({ hits, misses: 0, rejection });
   assert.equal(compare.replayVerdict({ ...runs, reuse: reuse(2) }), "IDENTICAL");
   assert.equal(compare.replayVerdict({ ...runs, reuse: reuse(0) }), "ERROR");
@@ -426,6 +436,51 @@ test("replayVerdict needs proof of reuse before it trusts a match", () => {
   assert.equal(compare.replayVerdict({ ...changed, reuse: reuse(0, "version-mismatch") }), "STALE");
   const failed = { ...runs, seed: { normalized: null, error: "invalid report" } };
   assert.equal(compare.replayVerdict({ ...failed, reuse: reuse(2) }), "ERROR");
+});
+
+test("replayVerdict reads the probe report as well as the replay report", () => {
+  const ok = { normalized: "{}\n", error: null };
+  const runs = { seed: ok, probe: ok, probeReference: ok, replay: ok, reference: ok };
+  const reuse = (hits, rejection = null) => ({ hits, misses: 0, rejection });
+  const staleProbe = { ...runs, probe: { normalized: "[]\n", error: null } };
+  assert.equal(compare.replayVerdict({ ...staleProbe, reuse: reuse(2) }), "STALE");
+  assert.equal(
+    compare.replayVerdict({ ...staleProbe, reuse: reuse(0, "version-mismatch") }),
+    "STALE",
+  );
+  const failedProbe = { ...runs, probe: { normalized: null, error: "invalid report" } };
+  assert.equal(compare.replayVerdict({ ...failedProbe, reuse: reuse(2) }), "ERROR");
+});
+
+test("probeArgs keeps the config option of the command", () => {
+  assert.deepEqual(compare.probeArgs(["health", "--config", "a.json", "--score"]), [
+    "dead-code",
+    "--performance",
+    "--config",
+    "a.json",
+  ]);
+  assert.deepEqual(compare.probeArgs(["-c", "b.json"]).slice(2), ["-c", "b.json"]);
+  assert.deepEqual(compare.probeArgs(["--config=c.json"]).slice(2), ["--config=c.json"]);
+  assert.deepEqual(compare.probeArgs([]), ["dead-code", "--performance"]);
+});
+
+test("cache replay keeps its caches out of the project with a relative TMPDIR", () => {
+  const cwd = makeTempDir("compare-binaries-cwd-");
+  mkdirSync(join(cwd, "temp"));
+  const same = { version: 1, fact: "same" };
+  const result = replay(same, same, { cwd, env: { ...process.env, TMPDIR: "temp" } });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /^IDENTICAL\s+proj\s+bare/m);
+  assert.deepEqual(readdirSync(result.project), []);
+});
+
+test("parseArgs refuses the dupes command in a cache replay", () => {
+  const replayArgs = ["--base", "a", "--head", "b", "--cache-replay"];
+  assert.throws(
+    () => parseArgs([...replayArgs, "--command", "dupes --mode semantic"]),
+    /cannot check the dupes command/,
+  );
+  assert.deepEqual(parseArgs([...replayArgs, "--command", "health"]).commands, ["health"]);
 });
 
 test("parseCacheUse reads one-line and multi-line performance JSON", () => {
