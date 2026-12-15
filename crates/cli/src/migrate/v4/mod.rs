@@ -3,6 +3,7 @@ mod files;
 mod invocation_files;
 pub mod invocations;
 mod yaml_commands;
+mod rule_codes;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -144,14 +145,19 @@ fn plan(
         ConfigFormat::Json
     };
     let before = parse(&file.before, format)?;
-    let effective = if before.get("extends").is_some() {
-        FallowConfig::migration_input(&root, &path).map_err(|e| e.to_string())?
+    let mut effective = if before.get("extends").is_some() {
+        FallowConfig::migration_input(&root, &path, &rule_codes::needs_upgrade)
+            .map_err(|e| e.to_string())?
     } else {
         before.clone()
     };
+    // A repeat run reads the v4 rule keys with their v3 names.
+    rule_codes::to_v3(&mut effective)?;
     let mut settings = settings(effective.clone())?;
     let mut after = before.clone();
+    let extras = rule_codes::to_v3(&mut after)?;
     config::upgrade(&mut after, &effective, &settings, preserve, &mut plan.notes)?;
+    rule_codes::to_v4(&mut after, extras)?;
     if let Some(baseline) = settings
         .regression
         .as_ref()
@@ -214,6 +220,13 @@ const REGRESSION_FILE: &str = "fallow-regression.json";
 
 /// Upgrade a regression file of schema 1 or 2 to the schema that v4 reads.
 fn add_regression(plan: &mut Plan, path: &Path) -> Result<(), String> {
+    // The file of embedded counts is new, so a read would fail.
+    if path
+        .strip_prefix(&plan.root)
+        .is_ok_and(|relative| plan.has(relative))
+    {
+        return Ok(());
+    }
     let mut edit = Edit::read(&plan.root, path)?;
     if plan.has(&edit.path) {
         return Ok(());

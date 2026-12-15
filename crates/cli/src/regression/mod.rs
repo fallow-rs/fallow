@@ -69,30 +69,36 @@ pub fn external_baseline(
 ///
 /// Refuse a file that is not a regression baseline of a known schema.
 pub fn upgrade_external_baseline(source: &str) -> Result<Option<String>, String> {
+    let invalid = |detail: String| {
+        format!(
+            "Expected a regression baseline with schema_version 1 or 2 ({detail}). Save the counts again with fallow v3 on the original revision."
+        )
+    };
     let mut file: serde_json::Value = serde_json::from_str(source).map_err(|e| e.to_string())?;
     let fields = file
         .as_object_mut()
-        .ok_or("Expected a regression baseline object")?;
+        .ok_or_else(|| invalid("not an object".into()))?;
     match fields
         .get("schema_version")
         .and_then(serde_json::Value::as_u64)
     {
         Some(3) if !fields.contains_key("check") => return Ok(None),
         Some(1 | 2) => {}
-        _ => {
-            return Err(
-                "Expected a regression baseline with schema_version 1 or 2. Save the counts again with fallow v3 on the original revision."
-                    .into(),
-            );
-        }
+        _ => return Err(invalid("unknown schema_version".into())),
     }
-    if let Some(check) = fields.remove("check") {
-        if !check.is_object() || fields.contains_key("dead_code") {
-            return Err(
-                "Invalid or conflicting dead-code counts in the regression baseline".into(),
-            );
+    // The v3 reader checks the metadata and the shape of the counts.
+    serde_json::from_str::<counts::RegressionBaseline>(source)
+        .map_err(|error| invalid(error.to_string()))?;
+    match fields.remove("check") {
+        None | Some(serde_json::Value::Null) => {}
+        Some(check) if !check.is_object() => {
+            return Err(invalid("check is not an object".into()));
         }
-        fields.insert("dead_code".into(), check);
+        Some(check) => {
+            if fields.insert("dead_code".into(), check).is_some() {
+                return Err(invalid("conflicting dead_code counts".into()));
+            }
+        }
     }
     fields.insert("schema_version".into(), V4_SCHEMA_VERSION.into());
     serde_json::to_string_pretty(&file)
@@ -103,6 +109,18 @@ pub fn upgrade_external_baseline(source: &str) -> Result<Option<String>, String>
 #[cfg(test)]
 mod v4_tests {
     use super::*;
+
+    #[test]
+    fn a_file_without_dead_code_counts_keeps_its_other_counts() {
+        let old = r#"{"schema_version":2,"fallow_version":"3.58.0","timestamp":"t","check":null,"entry_weight":{"entries":[]}}"#;
+        let file: serde_json::Value =
+            serde_json::from_str(&upgrade_external_baseline(old).unwrap().unwrap()).unwrap();
+        assert_eq!(
+            file,
+            serde_json::json!({"schema_version":3,"fallow_version":"3.58.0","timestamp":"t",
+                "entry_weight":{"entries":[]}})
+        );
+    }
 
     #[test]
     fn schema_1_and_2_files_get_the_v4_names() {
@@ -123,6 +141,8 @@ mod v4_tests {
         }
         for invalid in [
             r#"{"check":{}}"#,
+            r#"{"schema_version":2,"check":{}}"#,
+            r#"{"schema_version":2,"fallow_version":"3.0.0","timestamp":"t","check":[]}"#,
             r#"{"schema_version":4,"dead_code":{}}"#,
             r#"{"schema_version":2,"check":{},"dead_code":{}}"#,
             r#"{"schema_version":3,"check":{}}"#,

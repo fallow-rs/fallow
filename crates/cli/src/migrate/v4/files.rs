@@ -88,7 +88,11 @@ impl Plan {
     }
 
     pub(super) fn add(&mut self, edit: Edit) -> Result<(), String> {
-        if self.edits.iter().any(|e| e.path == edit.path) {
+        if let Some(existing) = self.edits.iter().find(|e| e.path == edit.path) {
+            // Several analyses can use one baseline file.
+            if existing.before == edit.before && existing.after == edit.after {
+                return Ok(());
+            }
             return Err(format!("Multiple outputs use {}", edit.path.display()));
         }
         self.edits.push(edit);

@@ -1308,7 +1308,13 @@ impl FallowConfig {
     ///
     /// Refuse remote and outside sources. A migration can write settings from
     /// the merged document to disk, so each source must be in the project.
-    pub fn migration_input(root: &Path, path: &Path) -> Result<serde_json::Value, miette::Report> {
+    /// Also refuse an extended config for which `needs_upgrade` is true: the
+    /// migration of the child does not edit that file.
+    pub fn migration_input(
+        root: &Path,
+        path: &Path,
+        needs_upgrade: &dyn Fn(&serde_json::Value) -> bool,
+    ) -> Result<serde_json::Value, miette::Report> {
         let mut resolver = ExtendsResolver::new(ConfigLoadOptions::new(false));
         let merged = resolver.resolve_local(path, 0)?;
         for source in resolver.local_values.iter().skip(1) {
@@ -1329,18 +1335,7 @@ impl FallowConfig {
             let old_paths = ["deadCodeBaseline", "healthBaseline", "dupesBaseline"]
                 .iter()
                 .any(|key| value["audit"].get(key).is_some());
-            let unknown = |item: &serde_json::Value| {
-                item.get("rules").is_some_and(|rules| {
-                    !super::rules::find_unknown_rule_keys(rules, "rules").is_empty()
-                })
-            };
-            if old_paths
-                || value.get("regression").is_some()
-                || unknown(value)
-                || value["overrides"]
-                    .as_array()
-                    .is_some_and(|items| items.iter().any(unknown))
-            {
+            if old_paths || value.get("regression").is_some() || needs_upgrade(value) {
                 return Err(miette::miette!(
                     "Migrate the extended config {} first with fallow migrate v4 --config <path>",
                     source.path.display()

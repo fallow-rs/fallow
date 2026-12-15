@@ -99,6 +99,23 @@ fn upgrade_container(mut value: Value, name: &str) -> Result<Option<String>, Str
             }
         }
     }
+    for (section, data) in root.iter() {
+        let mut data = data.clone();
+        if let Some(fields) = data.as_object_mut() {
+            fields.remove("settings");
+        }
+        let checked = match section.as_str() {
+            "dead_code" => decode::<BaselineData>(data).and_then(|data| {
+                (data.identity.as_deref() == Some(BASELINE_KEY_SCHEME))
+                    .then_some(())
+                    .ok_or_else(|| "Unknown dead-code identity scheme".to_owned())
+            }),
+            "health" => decode::<HealthBaselineData>(data).map(drop),
+            "dupes" => decode::<DuplicationBaselineData>(data).map(drop),
+            _ => Ok(()),
+        };
+        checked.map_err(|error| format!("Invalid {section} section: {error}"))?;
+    }
     if changed {
         render(&value).map(Some)
     } else {
@@ -430,7 +447,14 @@ mod tests {
     fn camel_case_v4_files_get_the_v4_member_names() {
         let old = json!({"version":4,"deadCode":{"settings":{"mode":"dead-code","production":false,
             "typeAware":false,"thresholds":{"includeEntryExports":false}},"identity":"dc1",
-            "unused_exports":["unused-export:src/A.ts:x"]}});
+            "unused_files":[],"unused_exports":["unused-export:src/A.ts:x"],"unused_types":[],
+            "unused_dependencies":[],"unused_dev_dependencies":[]}});
+        let mut incomplete = old.clone();
+        incomplete["deadCode"]
+            .as_object_mut()
+            .unwrap()
+            .remove("unused_types");
+        assert!(convert(&incomplete, BaselineKind::DeadCode).is_err());
         let file: Value =
             serde_json::from_str(&convert(&old, BaselineKind::DeadCode).unwrap().unwrap()).unwrap();
         let expected: Value =
