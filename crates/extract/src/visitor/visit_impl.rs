@@ -740,7 +740,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             return;
         }
 
-        self.record_export_declaration(&decl.declaration, decl.export_kind().is_type());
+        self.record_export_declaration(&decl.declaration);
 
         if is_namespace {
             self.namespace_depth += 1;

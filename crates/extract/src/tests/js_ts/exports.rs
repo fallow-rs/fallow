@@ -81,6 +81,44 @@ fn default_export_of_an_interface_is_type_only() {
     assert!(!is_type_only_export(&class, &ExportName::Default));
 }
 
+#[test]
+fn ambient_value_declarations_stay_in_value_space() {
+    let info = parse_source(
+        "export declare function fn(): void;\n\
+         export declare const constant: number;\n\
+         export declare let mutable: string;\n\
+         export declare var legacy: boolean;\n\
+         export declare class Service {}\n\
+         export declare abstract class BaseService {}\n\
+         export declare enum Mode { A }\n\
+         export declare const enum Flags { Read = 1 }\n\
+         export declare type Alias = string;\n\
+         export declare interface Shape { id: string }\n\
+         export declare namespace Ns { export type Inner = number }",
+    );
+    for value_name in [
+        "fn",
+        "constant",
+        "mutable",
+        "legacy",
+        "Service",
+        "BaseService",
+        "Mode",
+        "Flags",
+    ] {
+        assert!(
+            !is_type_only_export(&info, &ExportName::Named(value_name.to_string())),
+            "ambient value declaration `{value_name}` must not be type-only"
+        );
+    }
+    for type_name in ["Alias", "Shape", "Ns"] {
+        assert!(
+            is_type_only_export(&info, &ExportName::Named(type_name.to_string())),
+            "ambient type declaration `{type_name}` must stay type-only"
+        );
+    }
+}
+
 /// The decorator metadata names of `source`, sorted, with `?` after a name
 /// that TypeScript emits only without `strictNullChecks`.
 fn metadata_names(source: &str) -> Vec<String> {
