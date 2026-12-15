@@ -188,7 +188,7 @@ impl<'a> ComplexityVisitor<'a> {
         self.stack.push(FunctionFrame {
             identity,
             span,
-            cyclomatic: 1,
+            cyclomatic: 2,
             cognitive: 0,
             nesting_level: 0,
             last_logical_operator: None,
