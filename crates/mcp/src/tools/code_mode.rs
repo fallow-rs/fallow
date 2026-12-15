@@ -3066,22 +3066,31 @@ mod tests {
         assert_eq!(json["calls"][8]["ok"], true);
     }
 
+    /// Give each dispatch a valid rule code so distinct requests miss the cache.
+    fn run_rule_snippet(code: &str, max_output_bytes: usize) -> (bool, serde_json::Value, usize) {
+        use fallow_output::explain::{all_rules, bare_rule_id};
+
+        let rules: Vec<_> = all_rules().map(bare_rule_id).collect();
+        let code = format!("const rules = {};\n{code}", serde_json::json!(rules));
+        run_snippet(&code, max_output_bytes)
+    }
+
     /// Distinct host calls each spend a slot. The params vary so the memo
     /// cannot serve them: the budget is about analyses that actually run.
     #[test]
     fn dispatched_host_calls_still_consume_the_call_budget() {
-        let (ok, json, _) = run_snippet(
-            r#"
+        let (ok, json, _) = run_rule_snippet(
+            r"
             const errors = [];
-            for (let index = 0; index < 9; index += 1) {
+            for (const rule of rules.slice(0, 9)) {
                 try {
-                    fallow.explain({ rule: "unused-export" + " ".repeat(index) });
+                    fallow.explain({ rule });
                 } catch (error) {
                     errors.push(String(error));
                 }
             }
             return errors[0];
-            "#,
+            ",
             2_000_000,
         );
 
@@ -3182,18 +3191,18 @@ mod tests {
     /// budget instead, or a loop of them would grow `calls[]` without bound.
     #[test]
     fn output_budget_refusals_are_bounded_by_the_rejection_budget() {
-        let (ok, json, _) = run_snippet(
-            r#"
+        let (ok, json, _) = run_rule_snippet(
+            r"
             let refused = 0;
-            for (let index = 0; index < 40; index += 1) {
+            for (const rule of rules.slice(0, 40)) {
                 try {
-                    fallow.explain({ rule: "unused-export" + " ".repeat(index) });
+                    fallow.explain({ rule });
                 } catch (error) {
                     refused += 1;
                 }
             }
             return refused;
-            "#,
+            ",
             600,
         );
 
@@ -3235,12 +3244,12 @@ mod tests {
     /// the batch counts its dispatches, so the other elements still run.
     #[test]
     fn a_batch_write_element_is_refused_without_a_dispatch_slot() {
-        let (ok, json, _) = run_snippet(
+        let (ok, json, _) = run_rule_snippet(
             r#"
-            fallow.explain({ rule: "unused-export" });
+            fallow.explain({ rule: rules[7] });
             const requests = [{ tool: "analyze", params: { save_snapshot: "snap.json" } }];
-            for (let index = 0; index < 7; index += 1) {
-                requests.push({ tool: "explain", params: { rule: "unused-export" + " ".repeat(index) } });
+            for (const rule of rules.slice(0, 7)) {
+                requests.push({ tool: "explain", params: { rule } });
             }
             return fallow.all(requests).map((element) => element.ok);
             "#,
@@ -3278,7 +3287,7 @@ mod tests {
             for (let index = 0; index < 8; index += 1) {
                 fallow.explain({ rule: "unused-export" });
             }
-            return fallow.explain({ rule: "unused-export " }).kind;
+            return fallow.explain({ rule: "unused-file" }).kind;
             "#,
             2_000_000,
         );
@@ -3421,12 +3430,9 @@ mod tests {
 
     #[test]
     fn batches_larger_than_the_call_budget_are_refused() {
-        let (ok, json, _) = run_snippet(
+        let (ok, json, _) = run_rule_snippet(
             r#"
-            const requests = [];
-            for (let index = 0; index < 9; index += 1) {
-                requests.push({ tool: "explain", params: { rule: "unused-export" + " ".repeat(index) } });
-            }
+            const requests = rules.slice(0, 9).map(rule => ({ tool: "explain", params: { rule } }));
             try {
                 fallow.all(requests);
                 return "no error";
@@ -3456,17 +3462,13 @@ mod tests {
     /// its last slots on a fan-out it could never finish.
     #[test]
     fn batches_over_the_remaining_budget_are_refused_up_front() {
-        let (ok, json, _) = run_snippet(
+        let (ok, json, _) = run_rule_snippet(
             r#"
-            for (let index = 0; index < 6; index += 1) {
-                fallow.explain({ rule: "unused-export" + " ".repeat(index) });
+            for (const rule of rules.slice(0, 6)) {
+                fallow.explain({ rule });
             }
             try {
-                fallow.all([
-                    { tool: "explain", params: { rule: "unused-export                                                                                                    " } },
-                    { tool: "explain", params: { rule: "unused-export                                                                                                     " } },
-                    { tool: "explain", params: { rule: "unused-export                                                                                                      " } }
-                ]);
+                fallow.all(rules.slice(6, 9).map(rule => ({ tool: "explain", params: { rule } })));
                 return "no error";
             } catch (error) {
                 return String(error);
@@ -3496,15 +3498,12 @@ mod tests {
     /// budget even when nothing is left to dispatch.
     #[test]
     fn batches_of_memo_hits_do_not_need_budget() {
-        let (ok, json, _) = run_snippet(
+        let (ok, json, _) = run_rule_snippet(
             r#"
-            for (let index = 0; index < 8; index += 1) {
-                fallow.explain({ rule: "unused-export" + " ".repeat(index) });
+            for (const rule of rules.slice(0, 8)) {
+                fallow.explain({ rule });
             }
-            const batch = fallow.all([
-                { tool: "explain", params: { rule: "unused-export" } },
-                { tool: "explain", params: { rule: "unused-export " } }
-            ]);
+            const batch = fallow.all(rules.slice(0, 2).map(rule => ({ tool: "explain", params: { rule } })));
             return { first: batch[0].ok, second: batch[1].ok };
             "#,
             2_000_000,
