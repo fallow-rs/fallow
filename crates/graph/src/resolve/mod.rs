@@ -919,11 +919,13 @@ fn resolved_module_without_export_hints(input: ResolvedModuleBuildInput<'_>) -> 
 /// Resolve the specifier of each module augmentation that the proof facts of
 /// `module` record, with the resolver that resolves its imports.
 ///
-/// Each augmentation gives one type-only named import for each top-level
-/// name that its body declares. TypeScript merges such a declaration into
-/// the export of the same name in the augmented module, so the augmentation
-/// uses that export (issue #6547). An augmentation that declares no
-/// top-level name gives one side-effect import.
+/// Each augmentation gives one type-only named import for each name that its
+/// body declares, with the qualified name (`Plugins.Options`) for a
+/// namespace member. TypeScript merges such a declaration into the export or
+/// namespace member of the same name in the augmented module, so the
+/// augmentation uses it (issue #6547). The span of each import starts at the
+/// `declare module` keyword, so a finding on the import points at the
+/// augmentation.
 fn resolve_augmentations(
     ctx: &ResolveContext<'_>,
     file_path: &Path,
@@ -945,34 +947,23 @@ fn resolve_augmentations(
             continue;
         };
         let target = specifier::resolve_import_specifier(ctx, file_path, specifier, false);
-        let mut names: Vec<&str> = declared
-            .iter()
-            .map(|name| &**name)
-            .filter(|name| !name.contains('.'))
-            .collect();
+        let mut names: Vec<&str> = declared.iter().map(|name| &**name).collect();
         names.sort_unstable();
         names.dedup();
-        let imported_names: Vec<fallow_types::extract::ImportedName> = if names.is_empty() {
-            vec![fallow_types::extract::ImportedName::SideEffect]
-        } else {
-            names
-                .into_iter()
-                .map(|name| fallow_types::extract::ImportedName::Named(name.to_string()))
-                .collect()
-        };
-        for imported_name in imported_names {
+        let span = oxc_span::Span::new(site.span_start, site.span_start + 1);
+        for name in names {
             resolved.push(types::ResolvedImport {
                 target: target.clone(),
                 info: fallow_types::extract::ImportInfo {
                     source: specifier.to_string(),
-                    imported_name,
+                    imported_name: fallow_types::extract::ImportedName::Named(name.to_string()),
                     local_name: String::new(),
                     is_type_only: true,
                     is_type_only_star: false,
                     from_style: false,
-                    span: oxc_span::Span::default(),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
+                    span,
+                    source_span: span,
+                    statement_span: span,
                 },
             });
         }

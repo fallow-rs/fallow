@@ -1,8 +1,10 @@
 //! Issue #6547: a `declare module '<package name>'` block in a module file
-//! augments an interface that a workspace package exports. The augmentation
-//! is a use of that interface, also when the package entry exports it and
-//! `includeEntryExports` is on. An export that no file uses or augments keeps
-//! its `unused-type` finding.
+//! augments declarations that a workspace package exports. The augmentation
+//! is a use of each interface and namespace member that it merges into, also
+//! when the package entry exports it and `includeEntryExports` is on. A value
+//! export of the same name does not merge with an interface, so it keeps its
+//! `unused-export` finding. An export that no file uses or augments keeps its
+//! finding.
 
 use super::common::{create_config, fixture_path};
 
@@ -13,28 +15,67 @@ fn package_augmentation_credits_the_augmented_interface() {
     config.include_entry_exports = true;
     let results = crate::run(&config).expect("analysis should succeed");
 
-    let unused_types: Vec<(String, &str)> = results
-        .unused_types
-        .iter()
-        .map(|t| {
-            (
-                t.export.path.to_string_lossy().replace('\\', "/"),
-                t.export.export_name.as_str(),
-            )
-        })
-        .collect();
-
-    assert!(
-        !unused_types
+    let lib_names = |findings: Vec<(String, String)>| -> Vec<String> {
+        let mut names: Vec<String> = findings
+            .into_iter()
+            .filter(|(path, _)| path.ends_with("packages/lib/src/index.ts"))
+            .map(|(_, name)| name)
+            .collect();
+        names.sort();
+        names
+    };
+    let unused_types = lib_names(
+        results
+            .unused_types
             .iter()
-            .any(|(path, name)| path.ends_with("packages/lib/src/index.ts") && *name == "Register"),
-        "the augmentation in apps/web credits `Register`: {unused_types:?}"
+            .map(|t| {
+                (
+                    t.export.path.to_string_lossy().replace('\\', "/"),
+                    t.export.export_name.clone(),
+                )
+            })
+            .collect(),
     );
-    assert!(
-        unused_types
+    let unused_exports = lib_names(
+        results
+            .unused_exports
             .iter()
-            .any(|(path, name)| path.ends_with("packages/lib/src/index.ts")
-                && *name == "UnusedOptions"),
-        "an interface that no file uses or augments keeps its finding: {unused_types:?}"
+            .map(|e| {
+                (
+                    e.export.path.to_string_lossy().replace('\\', "/"),
+                    e.export.export_name.clone(),
+                )
+            })
+            .collect(),
+    );
+    let unused_members = lib_names(
+        results
+            .unused_namespace_members
+            .iter()
+            .map(|finding| {
+                let member = &finding.member;
+                (
+                    member.path.to_string_lossy().replace('\\', "/"),
+                    format!("{}.{}", member.parent_name, member.member_name),
+                )
+            })
+            .collect(),
+    );
+
+    assert_eq!(
+        unused_types,
+        ["UnusedOptions"],
+        "the augmentation credits `Register` and `Plugins`; only the type that \
+         no file uses or augments is reported"
+    );
+    assert_eq!(
+        unused_exports,
+        ["Store"],
+        "an interface in the augmentation does not merge with the value `Store`"
+    );
+    assert_eq!(
+        unused_members,
+        ["Plugins.Unused"],
+        "the augmentation credits the namespace member `Plugins.Options`"
     );
 }

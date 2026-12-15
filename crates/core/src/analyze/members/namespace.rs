@@ -101,6 +101,36 @@ pub(super) fn credit_namespace_member_uses(
             }
         }
     }
+    credit_augmented_namespace_members(graph, indexes, accessed_members);
+}
+
+/// Credit each namespace member that a module augmentation merges into:
+/// `declare module './x' { namespace Plugins { interface Options {} } }`
+/// uses the member `Options` of the namespace `Plugins` of `./x`
+/// (issue #6547). The resolve stage records the member as the qualified
+/// name `Plugins.Options`.
+fn credit_augmented_namespace_members(
+    graph: &ModuleGraph,
+    indexes: &MemberPassIndexes<'_>,
+    accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
+) {
+    for module in indexes.module_by_id.values() {
+        for augmentation in &module.resolved_augmentations {
+            let Some(target) = augmentation.target.internal_file_id() else {
+                continue;
+            };
+            let crate::extract::ImportedName::Named(name) = &augmentation.info.imported_name else {
+                continue;
+            };
+            let Some((export_name, path)) = name.split_once('.') else {
+                continue;
+            };
+            let key = ExportKey::new(target, export_name.to_string());
+            for origin in export_key_with_origins(graph, &key) {
+                credit_namespace_path(accessed_members.entry(origin).or_default(), path, false);
+            }
+        }
+    }
 }
 
 /// The marker that `accessed_members` holds when a whole enum or class
