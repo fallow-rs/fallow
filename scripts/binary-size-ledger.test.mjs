@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
+  combine,
   compare,
   groupReport,
   machSections,
@@ -212,4 +213,40 @@ test("incomplete or malformed tool output fails before budget comparison", () =>
   }
   assert.throws(() => parseSymbols("malformed"), /No sized symbols/u);
   assert.throws(() => parseCrates("{"), SyntaxError);
+});
+
+test("two parts must describe the same build and include every section", () => {
+  const parts = {};
+  for (const [build, row] of Object.entries(baseline)) {
+    parts[build] = {
+      build,
+      source: {
+        commit: "abc",
+        target:
+          process.platform === "darwin" ? "aarch64-apple-darwin" : "x86_64-unknown-linux-musl",
+        profile: "release-debug",
+        pgo: false,
+        image: "v1",
+        debug: "full",
+      },
+      measurement: {
+        ...row,
+        unstripped: 20000,
+        sections: {
+          ".text": 1,
+          ".rodata": 2,
+          ".data.rel.ro": 3,
+          ".eh_frame": 4,
+          ".gcc_except_table": 5,
+        },
+      },
+    };
+  }
+  assert.equal(combine(parts, "abc").measurement.default.stripped, 13000);
+  assert.throws(() => combine(parts, "def"), /Inconsistent/u);
+  parts.default.source.debug = "none";
+  assert.throws(() => combine(parts, "abc"), /Inconsistent/u);
+  parts.default.source.debug = "full";
+  delete parts.default.measurement.sections[".text"];
+  assert.throws(() => combine(parts, "abc"), /Invalid default/u);
 });

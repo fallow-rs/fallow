@@ -41,11 +41,13 @@ env:
   GIT_CONFIG_VALUE_1: '0'
 
 jobs:
-  binary-size:
-    name: CLI size (Linux x86_64 musl) ${{ matrix.branch }}
+  binary-size-build:
+    name: CLI size ${{ matrix.build }} ${{ matrix.debug }} ${{ matrix.branch }}
     strategy:
       fail-fast: false
       matrix:
+        build: [minimal, default]
+        debug: ${{ fromJSON(inputs.ledger && '["full","none"]' || '["full"]') }}
         branch: ${{ fromJSON(github.event_name == 'schedule' && '["main","v4"]' || '[""]') }}
     defaults:
       run:
@@ -65,7 +67,7 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           targets: x86_64-unknown-linux-musl
-          cache-key: binary-size
+          cache-key: binary-size-${{ matrix.build }}
           save-if: ${{ github.event_name != 'schedule' && github.ref == 'refs/heads/main' }}
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -75,7 +77,7 @@ jobs:
       - name: Install size tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y musl-tools binutils
+          sudo apt-get install -y musl-tools binutils time
           cargo install cargo-bloat --version 0.12.1 --locked
 
       # Fat LTO with full debug information can exceed runner memory.
@@ -86,36 +88,86 @@ jobs:
           sudo mkswap /swap-ledger
           sudo swapon /swap-ledger
 
-      # Rust panic strings include the registry path. Use the same Cargo
-      # home for every measurement and budget check.
-      - name: Record CLI sizes
-        if: inputs.ledger
+      - name: Measure one CLI build
         env:
           CARGO_HOME: /tmp/ledger-cargo
+          BUILD: ${{ matrix.build }}
+          LEDGER_DEBUG: ${{ matrix.debug }}
         run: |
-          echo "$ImageOS $ImageVersion" > runner.txt
-          rustc -Vv >> runner.txt
-          node scripts/binary-size-ledger.mjs --write --update-budgets
+          df -h .
+          free -h
+          sample() {
+            df -B1 --output=used,avail . | tail -1 >> "$RUNNER_TEMP/usage"
+            tail -1 "$RUNNER_TEMP/usage"
+            free -m
+          }
+          finish() {
+            kill "$monitor"
+            sample
+            awk 'NR == 1 {start=$1} $1 > peak {peak=$1} END {print "Peak disk growth (bytes):", peak-start}' "$RUNNER_TEMP/usage"
+            df -h .
+          }
+          sample
+          while sleep 30; do sample; done &
+          monitor=$!
+          trap finish EXIT
+          /usr/bin/time -v node scripts/binary-size-ledger.mjs --measure "$BUILD"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: cli-${{ matrix.branch || 'head' }}-${{ matrix.debug }}-${{ matrix.build }}
+          path: ${{ matrix.build }}.json
+          if-no-files-found: error
+          retention-days: 3
+
+  binary-size:
+    name: CLI size (Linux x86_64 musl) ${{ matrix.branch }}
+    needs: binary-size-build
+    strategy:
+      fail-fast: false
+      matrix:
+        branch: ${{ fromJSON(github.event_name == 'schedule' && '["main","v4"]' || '[""]') }}
+    defaults:
+      run:
+        shell: bash
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.branch || github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '26'
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: cli-${{ matrix.branch || 'head' }}-full-*
+          merge-multiple: true
+          path: parts
+
+      - name: Combine minimal and default CLI measurements
+        env:
+          LEDGER: ${{ inputs.ledger }}
+        run: |
+          if [[ "$LEDGER" == true ]]; then
+            node scripts/binary-size-ledger.mjs --from parts --write --update-budgets
+          elif [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            node scripts/binary-size-ledger.mjs --from parts --report-only
+          else
+            node scripts/binary-size-ledger.mjs --from parts --check
+          fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: inputs.ledger
         with:
           name: binary-size
-          path: |
-            benchmarks/ledger/binary-size.json
-            runner.txt
+          path: benchmarks/ledger/binary-size.json
           if-no-files-found: error
-
-      - name: Check minimal and default CLI budgets
-        if: ${{ !inputs.ledger }}
-        env:
-          CARGO_HOME: /tmp/ledger-cargo
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
-            node scripts/binary-size-ledger.mjs --report-only
-          else
-            node scripts/binary-size-ledger.mjs --check
-          fi
 
   windows-verify:
     if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}

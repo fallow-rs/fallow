@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
   appendFileSync,
@@ -208,6 +209,9 @@ function bloat(...args) {
       `#!/bin/sh
 unset CARGO_PROFILE_RELEASE_DEBUG_STRIP
 PATH=\${PATH#*:}
+if [ "$LEDGER_DEBUG" = none ]; then
+  exec cargo --config profile.release-debug.debug=0 "$@"
+fi
 exec cargo "$@"
 `,
       { mode: 0o700 },
@@ -346,9 +350,15 @@ function measure(minimal) {
       ]
     : sectionNames;
   const sections = sectionSizes(all, names);
-  const symbols = mac
-    ? machSymbols(run("llvm-nm", "-n", "-C", "--defined-only", binary), all)
-    : parseSymbols(run("nm", "-C", "--size-sort", "--print-size", binary));
+  const nm = mac
+    ? run("llvm-nm", "-n", "-C", "--defined-only", binary)
+    : run("nm", "-C", "--size-sort", "--print-size", binary);
+  if (process.env.LEDGER_DEBUG) {
+    for (const [tool, data] of Object.entries({ nm, bloat: output })) {
+      console.log(tool, createHash("sha256").update(data).digest("hex"));
+    }
+  }
+  const symbols = mac ? machSymbols(nm, all) : parseSymbols(nm);
   const { address, size } = all[names[1]];
   const rodata = symbols.filter((row) => row.address >= address && row.address < address + size);
   const temp = mkdtempSync(join(tmpdir(), "fallow-size-"));
@@ -397,8 +407,50 @@ function environment() {
   };
 }
 
-if (import.meta.main) {
-  const mode = process.argv.slice(2).join(" ");
+const builds = ["minimal", "default"];
+
+export function combine(parts, commit) {
+  const source = parts.minimal.source;
+  const measurement = {};
+  for (const build of builds) {
+    const part = parts[build];
+    if (
+      part.build !== build ||
+      part.source.commit !== commit ||
+      part.source.target !== target ||
+      part.source.run !== source.run ||
+      part.source.profile !== "release-debug" ||
+      part.source.pgo !== false ||
+      part.source.rustc !== source.rustc ||
+      part.source.binutils !== source.binutils ||
+      part.source.cargoBloat !== source.cargoBloat ||
+      part.source.debug !== source.debug
+    )
+      throw new Error("Inconsistent measurement for " + build);
+    const row = part.measurement;
+    for (const key of ["stripped", "unstripped", ...sectionNames]) {
+      const size = sectionNames.includes(key) ? row.sections[key] : row[key];
+      if (!Number.isSafeInteger(size) || size <= 0) throw new Error("Invalid " + build + " " + key);
+    }
+    measurement[build] = row;
+  }
+  compare(measurement, measurement);
+  return {
+    source: { ...source, images: builds.map((build) => parts[build].source.image) },
+    measurement,
+  };
+}
+
+function main(args) {
+  if (args[0] === "--measure" && args.length === 2 && builds.includes(args[1])) {
+    const build = args[1];
+    const source = { ...environment(), debug: process.env.LEDGER_DEBUG ?? "full" };
+    const measurement = measure(build === "minimal");
+    writeFileSync(build + ".json", JSON.stringify({ build, source, measurement }) + "\n");
+    return;
+  }
+  const directory = args[0] === "--from" ? args.splice(0, 2)[1] : null;
+  const mode = args.join(" ");
   const reportOnly = mode === "--report-only";
   const check = reportOnly || mode === "--check";
   if (!check && !["--write", "--write --update-budgets"].includes(mode))
@@ -406,13 +458,25 @@ if (import.meta.main) {
   const ledger = JSON.parse(readFileSync(path, "utf8"));
   const previous = ledger[platform];
   if (check && !previous) throw new Error("No budget for " + platform);
-  const source = environment();
-  if (check && previous.source?.image !== source.image) {
+  const { source, measurement } = directory
+    ? combine(
+        Object.fromEntries(
+          builds.map((build) => [
+            build,
+            JSON.parse(readFileSync(join(directory, build + ".json"), "utf8")),
+          ]),
+        ),
+        run("git", "rev-parse", "HEAD").trim(),
+      )
+    : { source: environment(), measurement: { minimal: measure(true), default: measure(false) } };
+  if (
+    check &&
+    (source.images ?? [source.image]).some((image) => previous.source?.image !== image)
+  ) {
     console.warn(
-      `Warning: runner image ${source.image} differs from baseline ${previous.source?.image}`,
+      `Warning: runner image ${source.images ?? source.image} differs from baseline ${previous.source?.image}`,
     );
   }
-  const measurement = { minimal: measure(true), default: measure(false) };
   if (check) {
     const { failures, warnings, exitCode, report } = compare(
       measurement,
@@ -438,3 +502,5 @@ if (import.meta.main) {
     writeFileSync(path, JSON.stringify(updated, null, 2) + "\n");
   }
 }
+
+if (import.meta.main) main(process.argv.slice(2));
