@@ -28,16 +28,16 @@ const RENAMED_SUPPRESSION_KINDS: [(&str, &str); 2] = [
 
 /// Return the v3 file of `kind` for a version 4 file, or `content` for any
 /// other input. A version 4 file without a section for `kind` gives an
-/// object with only the `kind` member, which the readers report as a file of
-/// another analysis.
+/// object with only the `kind` member of the analysis that the file holds,
+/// which the readers report as a file of another analysis.
 #[must_use]
 pub fn v3_view(content: &str, kind: BaselineKind) -> Cow<'_, str> {
+    if !is_container(content) {
+        return Cow::Borrowed(content);
+    }
     let Ok(Value::Object(mut root)) = serde_json::from_str::<Value>(content) else {
         return Cow::Borrowed(content);
     };
-    if root.get("version").and_then(Value::as_u64) != Some(4) {
-        return Cow::Borrowed(content);
-    }
     let section = section_names(kind)
         .iter()
         .find_map(|name| root.remove(*name))
@@ -58,12 +58,7 @@ pub fn v3_view(content: &str, kind: BaselineKind) -> Cow<'_, str> {
                 .any(|name| root.contains_key(*name))
         })
         .unwrap_or(kind);
-        let marker = if other == kind {
-            "unknown"
-        } else {
-            other.as_str()
-        };
-        return Cow::Owned(json!({ "kind": marker }).to_string());
+        return Cow::Owned(json!({ "kind": other.as_str() }).to_string());
     };
     let settings = section.remove("settings").unwrap_or(Value::Null);
     if !section.contains_key("scope_reasons") {
@@ -91,11 +86,25 @@ pub fn v3_view(content: &str, kind: BaselineKind) -> Cow<'_, str> {
     Cow::Owned(Value::Object(section).to_string())
 }
 
-/// Whether `content` is a version 4 baseline file.
+/// Whether `content` is a version 4 baseline file: version 4 and at least one
+/// section of an analysis with its settings.
 #[must_use]
 pub fn is_container(content: &str) -> bool {
-    serde_json::from_str::<Value>(content)
-        .is_ok_and(|value| value.get("version").and_then(Value::as_u64) == Some(4))
+    let Ok(Value::Object(root)) = serde_json::from_str::<Value>(content) else {
+        return false;
+    };
+    root.get("version").and_then(Value::as_u64) == Some(4)
+        && [
+            BaselineKind::DeadCode,
+            BaselineKind::Health,
+            BaselineKind::Dupes,
+        ]
+        .into_iter()
+        .flat_map(section_names)
+        .any(|name| {
+            root.get(name)
+                .is_some_and(|section| section["settings"].is_object())
+        })
 }
 
 /// The analysis of another section in a version 4 file, which a save of
@@ -255,8 +264,26 @@ mod tests {
     }
 
     #[test]
+    fn only_a_file_with_an_analysis_section_is_a_container() {
+        assert!(is_container(r#"{"version":4,"health":{"settings":{}}}"#));
+        for other in [
+            r#"{"version":4,"name":"x"}"#,
+            r#"{"version":4,"health":{}}"#,
+            r#"{"version":4,"health":{"settings":[]}}"#,
+            r#"{"version":3,"health":{"settings":{}}}"#,
+        ] {
+            assert!(!is_container(other), "{other}");
+        }
+    }
+
+    #[test]
     fn a_missing_section_names_the_analysis_of_the_file() {
         let file = json!({"version":4,"health":{"settings":{},"identity_finding_counts":{}}});
+        let text = r#"{"version":4,"name":"x"}"#;
+        assert!(matches!(
+            v3_view(text, BaselineKind::Dupes),
+            Cow::Borrowed(_)
+        ));
         assert_eq!(view(&file, BaselineKind::Dupes), json!({"kind":"health"}));
     }
 }

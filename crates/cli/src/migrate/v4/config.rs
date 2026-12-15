@@ -133,7 +133,11 @@ fn pin_severities(config: &mut Value, effective: &Value) -> Result<(), String> {
 }
 
 fn move_paths(config: &mut Value, notes: &mut Vec<String>) -> Result<(), String> {
-    for name in ["deadCode", "health", "dupes"] {
+    for (name, v4_name, command) in [
+        ("deadCode", "dead_code", "fallow dead-code"),
+        ("health", "health", "fallow health"),
+        ("dupes", "duplication", "fallow dupes"),
+    ] {
         let old = format!("{name}Baseline");
         let Some(path) = config
             .get_mut("audit")
@@ -152,8 +156,9 @@ fn move_paths(config: &mut Value, notes: &mut Vec<String>) -> Result<(), String>
         {
             return Err(format!("Conflicting paths for baselines.{name}"));
         }
+        let file = path.as_str().unwrap_or("the baseline file");
         notes.push(format!(
-            "baselines.{name} applies to all commands that use this baseline, including audit."
+            "audit.{old} moves to baselines.{v4_name}. This changes reports: `{command}` and the bare `fallow` run now also compare against {file} and hide its findings, as `fallow audit` does."
         ));
     }
     if config["audit"].as_object().is_some_and(Object::is_empty)

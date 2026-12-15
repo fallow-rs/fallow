@@ -129,10 +129,12 @@ fn plan(
     preserve: bool,
 ) -> Result<Plan, String> {
     let root = dunce::canonicalize(root).map_err(|e| e.to_string())?;
-    let path = explicit
+    let Some(path) = explicit
         .map(|path| root.join(path))
         .or_else(|| fallow_engine::project_config::find_config_file(&root))
-        .ok_or("No Fallow config found. Use --config to select a project config.")?;
+    else {
+        return regression_plan(&root, regression);
+    };
     let mut plan = Plan::new(&root);
     let mut file = Edit::read(&root, &path)?;
     let format = if path.extension().is_some_and(|ext| ext == "toml") {
@@ -142,8 +144,17 @@ fn plan(
     };
     let before = parse(&file.before, format)?;
     let mut effective = if before.get("extends").is_some() {
-        FallowConfig::migration_input(&root, &path, &rule_codes::needs_upgrade)
-            .map_err(|e| e.to_string())?
+        let (merged, packages) =
+            FallowConfig::migration_input(&root, &path, &rule_codes::needs_upgrade)
+                .map_err(|e| e.to_string())?;
+        for package in packages {
+            let shown = package.strip_prefix(&root).unwrap_or(&package);
+            plan.notes.push(format!(
+                "The extended package config {} uses v3 names. V4 refuses it until the package publishes a v4 config.",
+                shown.display()
+            ));
+        }
+        merged
     } else {
         before.clone()
     };
@@ -216,6 +227,21 @@ fn plan(
             return Err("Cannot represent the migration in this config. No files written.".into());
         }
         plan.add(file)?;
+    }
+    Ok(plan)
+}
+
+/// A project without a Fallow config can still have regression files.
+fn regression_plan(root: &Path, regression: Option<&Path>) -> Result<Plan, String> {
+    let mut plan = Plan::new(root);
+    plan.notes
+        .push("No Fallow config found. Only the regression files are upgraded.".into());
+    let default = root.join(REGRESSION_FILE);
+    if default.try_exists().map_err(|e| e.to_string())? {
+        add_regression(&mut plan, &default)?;
+    }
+    if let Some(path) = regression {
+        add_regression(&mut plan, &root.join(path))?;
     }
     Ok(plan)
 }

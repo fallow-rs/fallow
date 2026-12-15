@@ -1691,7 +1691,21 @@ The command writes each file in the format that v4 reads:
   upgrades `fallow-regression.json` and the file of
   `--regression-baseline <path>`.
 
+`audit.deadCodeBaseline`, `audit.healthBaseline` and `audit.dupesBaseline`
+move to `baselines`. In v3 these keys applied only to `fallow audit`. After
+the move, `fallow dead-code`, `fallow health`, `fallow dupes` and the bare
+run also compare against the file, so their reports change. The preview
+names each moved key in its notes.
+
+A v3.59 run reads the baseline and regression files that the command
+writes and gives the same report as before the migration. A v3 save to a
+migrated file writes the v3 format, and a save refuses a file that also
+holds the baseline of another analysis.
+
 An extended config that needs one of these changes stops the command.
-Migrate that config first with `--config <path>`.
+Migrate that config first with `--config <path>`. An extended config from
+a package in `node_modules` gives a note instead, because the project
+cannot edit it. Without a Fallow config, the command upgrades only the
+regression files.
 
 The existing `fallow migrate` import commands keep their v3 formats.

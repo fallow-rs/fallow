@@ -847,6 +847,13 @@ fn migrate_v4_previews_then_applies_config_and_all_baselines() {
     assert_eq!(output["dry_run"], true);
     assert_eq!(output["changes"].as_array().unwrap().len(), 5);
     assert!(preview.stdout.contains("overrides[0].rules.unused_files"));
+    assert!(
+        preview
+            .stdout
+            .contains("audit.dupesBaseline moves to baselines.duplication. This changes reports: `fallow dupes`"),
+        "{}",
+        preview.stdout
+    );
     for (name, content) in files {
         assert_eq!(fs::read_to_string(root.join(name)).unwrap(), content);
     }
@@ -1229,6 +1236,20 @@ fn migrate_v4_handles_shared_and_inherited_inputs() {
     assert_eq!(output.code, 0, "{}", output.stdout);
     assert!(root.join("fallow-regression.json").exists());
 
+    // A project without a Fallow config.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("ci")).unwrap();
+    let old = serde_json::json!({"schema_version":2,"fallow_version":"3.58.0",
+        "timestamp":"t","check":{"total_issues":1}});
+    fs::write(root.join("ci/counts.json"), old.to_string()).unwrap();
+    let output = run(root, &["--regression-baseline", "ci/counts.json"]);
+    assert_eq!(output.code, 0, "{}", output.stdout);
+    let file: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(root.join("ci/counts.json")).unwrap()).unwrap();
+    assert_eq!(file["dead_code"]["total_findings"], 1);
+    assert!(!root.join(".fallowrc.json").exists());
+
     // Two analyses use one container with the names of an earlier v3 build.
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -1253,6 +1274,34 @@ fn migrate_v4_handles_shared_and_inherited_inputs() {
     assert_eq!(
         file["health"]["settings"]["thresholds"]["max_cyclomatic"],
         20
+    );
+
+    // A base config from a package gets a note, because the user cannot edit it.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let package = root.join("node_modules/@acme/fallow-config");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(
+        package.join("package.json"),
+        r#"{"name":"@acme/fallow-config","version":"1.0.0","main":"fallow.json"}"#,
+    )
+    .unwrap();
+    fs::write(
+        package.join("fallow.json"),
+        r#"{"duplicates":{"minLines":5}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"extends":"npm:@acme/fallow-config"}"#,
+    )
+    .unwrap();
+    let output = run(root, &[]);
+    assert_eq!(output.code, 0, "{}", output.stdout);
+    assert!(
+        output.stdout.contains("node_modules/@acme/fallow-config"),
+        "{}",
+        output.stdout
     );
 
     // The migration of a child does not edit its base config.
