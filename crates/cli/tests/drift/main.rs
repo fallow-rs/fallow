@@ -1139,7 +1139,9 @@ fn fixture_files(name: &str) -> BTreeMap<String, String> {
         for entry in std::fs::read_dir(&dir).expect("read fixture dir").flatten() {
             let path = entry.path();
             if path.is_dir() {
-                stack.push(path);
+                if entry.file_name() != ".fallow" {
+                    stack.push(path);
+                }
                 continue;
             }
             let relative = path
