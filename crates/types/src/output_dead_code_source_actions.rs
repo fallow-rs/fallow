@@ -189,7 +189,7 @@ pub(super) fn boundary_coverage_violation(
             auto_fixable: false,
             description: "Suppress with a file-level comment at the top of the file"
                 .to_string(),
-            comment: "// fallow-ignore-file boundary-violation".to_string(),
+            comment: "// fallow-ignore-file boundary-coverage".to_string(),
         }),
     ]
 }
@@ -210,12 +210,12 @@ pub(super) fn boundary_call_violation(violation: &BoundaryCallViolation) -> Vec<
             available_in_catalogs: None,
             suggested_target: None,
         }),
-        suppress_line("// fallow-ignore-next-line boundary-violation"),
+        suppress_line("// fallow-ignore-next-line boundary-call-violation"),
         FindingAction::SuppressFile(SuppressFileAction {
             kind: SuppressFileKind::SuppressFile,
             auto_fixable: false,
             description: "Suppress with a file-level comment at the top of the file".to_string(),
-            comment: "// fallow-ignore-file boundary-violation".to_string(),
+            comment: "// fallow-ignore-file boundary-call-violation".to_string(),
         }),
     ]
 }

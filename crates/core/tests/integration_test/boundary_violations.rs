@@ -316,15 +316,14 @@ fn reports_forbidden_calls_from_zoned_files() {
     assert!(
         entries
             .iter()
-            .all(|(path, _, _, _)| !path.ends_with("src/domain/suppressed.ts")),
-        "file-level boundary-violation suppression must be consumed: {entries:?}"
+            .any(|(path, _, _, _)| path.ends_with("src/domain/suppressed.ts")),
+        "a file-level import suppression must leave forbidden calls visible: {entries:?}"
     );
     assert!(
         entries
             .iter()
             .all(|(path, _, _, _)| !path.ends_with("src/domain/alias-suppressed.ts")),
-        "the rule-id-shaped `boundary-call-violation` token must suppress as a \
-         boundary-family alias, not silently no-op: {entries:?}"
+        "the boundary-call-violation token must suppress the call: {entries:?}"
     );
     assert!(
         results.stale_suppressions.iter().all(|s| !s
@@ -332,8 +331,7 @@ fn reports_forbidden_calls_from_zoned_files() {
             .to_string_lossy()
             .replace('\\', "/")
             .ends_with("src/domain/alias-suppressed.ts")),
-        "the alias token is a recognized, consumed suppression, so it must not \
-         surface as stale or unknown: {:?}",
+        "the forbidden call consumes its suppression: {:?}",
         results.stale_suppressions
     );
 }

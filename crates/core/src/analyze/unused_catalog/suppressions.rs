@@ -4,21 +4,27 @@ use std::fmt::Write;
 
 use fallow_config::PnpmCatalogData;
 use fallow_config::yaml::{self, YamlNode};
-use fallow_types::suppress::Rule;
-use rustc_hash::FxHashSet;
+use fallow_types::suppress::{Rule, UnknownSuppressionKind};
+use rustc_hash::{FxHashMap, FxHashSet};
+
+#[derive(Default)]
+pub(super) struct CatalogSuppressions {
+    pub(super) entries: FxHashSet<u32>,
+    pub(super) unknown: Vec<UnknownSuppressionKind>,
+}
 
 const MARKER_PREFIX: &str = "fallow_yaml_comment_";
 
 pub(super) fn suppressed_yaml_catalog_entries(
     source: &str,
     data: &PnpmCatalogData,
-) -> FxHashSet<u32> {
+) -> CatalogSuppressions {
     let candidates = suppression_candidates(source, data);
     if candidates.is_empty() {
-        return candidates;
+        return CatalogSuppressions::default();
     }
     let Ok(original) = yaml::parse(source) else {
-        return FxHashSet::default();
+        return CatalogSuppressions::default();
     };
     let mut used_nonces = value_marker_ids(original.root(), MARKER_PREFIX);
     used_nonces.extend(marker_ids(source, MARKER_PREFIX));
@@ -32,16 +38,33 @@ pub(super) fn suppressed_yaml_catalog_entries(
     // per-directive reparsing or a separate YAML grammar.
     let marked = mark_candidates(source, &candidates, &prefix);
     let Ok(parsed) = yaml::parse(&marked) else {
-        return FxHashSet::default();
+        return CatalogSuppressions::default();
     };
     let scalar_lines = value_marker_ids(parsed.root(), &prefix);
-    candidates
-        .into_iter()
-        .filter(|line| !scalar_lines.contains(&(*line as usize)))
-        .collect()
+    let mut result = CatalogSuppressions::default();
+    for (line, parsed) in candidates {
+        if scalar_lines.contains(&(line as usize)) {
+            continue;
+        }
+        if parsed.suppressions.iter().any(|suppression| {
+            suppression.line != 0
+                && suppression.matches_finding_kind(suppression.line, Rule::UnusedCatalogEntry)
+        }) {
+            result.entries.insert(line);
+        }
+        for mut unknown in parsed.unknown_kinds {
+            unknown.comment_line = line - 1;
+            result.unknown.push(unknown);
+        }
+    }
+    result.unknown.sort_by_key(|target| target.comment_line);
+    result
 }
 
-fn suppression_candidates(source: &str, data: &PnpmCatalogData) -> FxHashSet<u32> {
+// Multiple entries on a YAML flow line share one comment.
+type Candidates = FxHashMap<u32, fallow_extract::suppress::ParsedSuppressions>;
+
+fn suppression_candidates(source: &str, data: &PnpmCatalogData) -> Candidates {
     let lines: Vec<&str> = source.lines().collect();
     data.catalogs
         .iter()
@@ -51,27 +74,20 @@ fn suppression_candidates(source: &str, data: &PnpmCatalogData) -> FxHashSet<u32
             let comment = lines.get(comment_index)?.trim_start().strip_prefix('#')?;
             let parsed =
                 fallow_extract::suppress::parse_suppressions_from_source(&format!("//{comment}"));
-            parsed
-                .suppressions
-                .iter()
-                .any(|suppression| {
-                    suppression.line != 0
-                        && suppression
-                            .matches_finding_kind(suppression.line, Rule::UnusedCatalogEntry)
-                })
-                .then_some(entry.line)
+            (!parsed.suppressions.is_empty() || !parsed.unknown_kinds.is_empty())
+                .then_some((entry.line, parsed))
         })
         .collect()
 }
 
-fn mark_candidates(source: &str, candidates: &FxHashSet<u32>, prefix: &str) -> String {
+fn mark_candidates(source: &str, candidates: &Candidates, prefix: &str) -> String {
     let mut marked = String::with_capacity(source.len());
     for (index, line) in source.split_inclusive('\n').enumerate() {
         let entry_line = u32::try_from(index)
             .ok()
             .and_then(|line| line.checked_add(2));
         if let Some(entry_line) = entry_line
-            && candidates.contains(&entry_line)
+            && candidates.contains_key(&entry_line)
             && let Some(hash) = line.find('#')
         {
             marked.push_str(&line[..=hash]);
@@ -117,9 +133,21 @@ mod tests {
         let source = "catalogs:\n  # fallow-ignore-next-line unused-catalog-entry\n  ui: { react: \"18\", vue: \"3\" }\n";
         let data = fallow_config::parse_pnpm_catalog_data(source).expect("valid YAML");
         assert_eq!(
-            suppressed_yaml_catalog_entries(source, &data),
+            suppressed_yaml_catalog_entries(source, &data).entries,
             FxHashSet::from_iter([3])
         );
+    }
+
+    #[test]
+    fn a_flow_line_reports_each_invalid_token_once_and_keeps_valid_targets() {
+        let source = "catalogs:\n  # fallow-ignore-next-line catalog, unused-catalog-entry, typo\n  ui: { react: \"18\", vue: \"3\" }\n";
+        let data = fallow_config::parse_pnpm_catalog_data(source).unwrap();
+        let parsed = suppressed_yaml_catalog_entries(source, &data);
+        assert!(parsed.entries.contains(&3));
+        assert_eq!(parsed.unknown.len(), 2);
+        assert_eq!(parsed.unknown[0].comment_line, 2);
+        assert_eq!(parsed.unknown[0].token, "catalog");
+        assert_eq!(parsed.unknown[1].token, "typo");
     }
 
     #[test]
@@ -128,7 +156,7 @@ mod tests {
             "catalog:\n    # fallow-ignore-next-line unused-catalog-entry\n  target: ^1.0.0\n";
         let data = fallow_config::parse_pnpm_catalog_data(source).expect("valid YAML");
         assert_eq!(
-            suppressed_yaml_catalog_entries(source, &data),
+            suppressed_yaml_catalog_entries(source, &data).entries,
             FxHashSet::from_iter([3])
         );
     }
@@ -140,7 +168,11 @@ mod tests {
                 "catalog:\n  scalar: {quote}hello\n    # fallow-ignore-next-line unused-catalog-entry -- reason{quote}\n  victim: ^1.0.0\n"
             );
             let data = fallow_config::parse_pnpm_catalog_data(&source).expect("valid YAML");
-            assert!(suppressed_yaml_catalog_entries(&source, &data).is_empty());
+            assert!(
+                suppressed_yaml_catalog_entries(&source, &data)
+                    .entries
+                    .is_empty()
+            );
         }
     }
 
@@ -154,7 +186,7 @@ mod tests {
         );
         let data = fallow_config::parse_pnpm_catalog_data(source).expect("valid YAML");
         assert_eq!(
-            suppressed_yaml_catalog_entries(source, &data),
+            suppressed_yaml_catalog_entries(source, &data).entries,
             FxHashSet::from_iter([4])
         );
     }

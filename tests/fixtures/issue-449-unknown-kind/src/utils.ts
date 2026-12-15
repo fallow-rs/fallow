@@ -1,7 +1,7 @@
 // Partial-accept case: `unused-export` is a recognized kind so it suppresses
 // `secret`; `complexity-typo` is unknown and surfaces as a stale-suppression
 // finding with kind_known: false.
-// fallow-ignore-next-line unused-export, complexity-typo
+// fallow-ignore-next-line unused-export, complexity-typo, circular-dependencies
 export const secret = 1;
 
 export const used = 'hello';

@@ -1,7 +1,7 @@
 //! The human text of a [`StaleSuppression`]: the marker, the explanation of
 //! why it is stale, and the per-format display message.
 
-use crate::suppress::closest_known_kind_name;
+use crate::suppress::unknown_suppression_message;
 
 use super::{StaleSuppression, StaleSuppressionEvidence, SuppressionOrigin};
 
@@ -47,10 +47,8 @@ impl StaleSuppression {
 
     /// Produce an explanation of why this suppression is stale.
     ///
-    /// For comment suppressions where `kind_known == false`, surfaces the
-    /// unknown token plus a Levenshtein "did you mean?" hint when one is
-    /// within edit distance 2. Other tokens on the same comment line still
-    /// apply normally (see issue #449).
+    /// Each unknown target gets its own suggested rule code. Other targets
+    /// on the same line still apply (see issue #449).
     #[must_use]
     pub fn explanation(&self) -> String {
         match &self.origin {
@@ -72,14 +70,7 @@ impl StaleSuppression {
                     "on the next line"
                 };
                 match finding_kind {
-                    Some(kind) if !*kind_known => match closest_known_kind_name(kind) {
-                        Some(suggestion) => format!(
-                            "'{kind}' is not a recognized fallow rule. Did you mean '{suggestion}'? Other tokens on this line still apply."
-                        ),
-                        None => format!(
-                            "'{kind}' is not a recognized fallow rule. Other tokens on this line still apply."
-                        ),
-                    },
+                    Some(kind) if !*kind_known => unknown_suppression_message(kind),
                     Some(kind) => format!(
                         "no {kind} finding found {scope}{}{}",
                         self.next_line_hint(),

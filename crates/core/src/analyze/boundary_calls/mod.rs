@@ -120,7 +120,7 @@ fn boundary_call_violations_for_module(
     suppressions: &SuppressionContext<'_>,
     line_offsets_by_file: &LineOffsetsMap<'_>,
 ) -> Vec<BoundaryCallViolation> {
-    if suppressions.is_file_suppressed(node.file_id, Rule::BoundaryViolation) {
+    if suppressions.is_file_suppressed(node.file_id, Rule::BoundaryCallViolation) {
         return Vec::new();
     }
 
@@ -137,7 +137,7 @@ fn boundary_call_violations_for_module(
         for &span_start in &callee_use.span_starts {
             let (line, col) =
                 byte_offset_to_line_col(line_offsets_by_file, node.file_id, span_start);
-            if suppressions.is_suppressed(node.file_id, line, Rule::BoundaryViolation) {
+            if suppressions.is_suppressed(node.file_id, line, Rule::BoundaryCallViolation) {
                 continue;
             }
             violations.push(BoundaryCallViolation {

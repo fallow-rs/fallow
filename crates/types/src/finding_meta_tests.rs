@@ -22,10 +22,7 @@ fn known_names_round_trip_through_metadata() {
     for name in KNOWN_FINDING_KIND_NAMES.iter() {
         let meta = finding_meta_for_token(name)
             .unwrap_or_else(|| panic!("known finding name {name} missing metadata row"));
-        assert!(
-            meta.rule.suppression_rule().is_some(),
-            "known finding name {name} has no suppression target"
-        );
+        assert_eq!(Rule::parse(name), Some(meta.rule));
     }
 }
 

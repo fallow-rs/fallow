@@ -781,6 +781,18 @@ When a stable interface needs to change:
 2. The new behavior is available alongside the old one
 3. The old behavior is removed in the next major version
 
+## Suppression comments in v4
+
+Use the report code in a file or next-line comment. For example,
+`// fallow-ignore-next-line unused-export` suppresses that finding on the
+next line. Use `boundary-violation` for imports, `boundary-call-violation`
+for calls, and `boundary-coverage` for files outside all zones. A scoped policy
+target has the form `policy-violation:<pack>/<rule>`.
+
+Each unknown token produces a `stale-suppression` finding. The fix action
+includes a suggested code. Valid tokens in the same comment still apply.
+A comment with only unknown tokens suppresses nothing.
+
 ## Migration to v4
 
 Rust integrations that construct analysis options must use the

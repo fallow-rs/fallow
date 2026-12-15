@@ -1077,7 +1077,7 @@ fn architecture_rule_guide(id: &str) -> Option<RuleGuide> {
         },
         "fallow/boundary-call-violation" => RuleGuide {
             example: "`src/domain/policy.ts` calls `execSync` from `node:child_process`, which `boundaries.calls.forbidden` bans in the `domain` zone.",
-            how_to_fix: "Move the call into a zone allowed to perform that effect, route it through an allowed abstraction, or narrow the forbidden pattern. To suppress, add `// fallow-ignore-next-line boundary-violation` (or its alias `boundary-call-violation`).",
+            how_to_fix: "Move the call into a zone allowed to perform that effect, route it through an allowed abstraction, or narrow the forbidden pattern. To suppress, add `// fallow-ignore-next-line boundary-call-violation`.",
         },
         "fallow/policy-violation" => RuleGuide {
             example: "`package.json` or `src/app.ts` uses `moment` while `bannedDependencies` or a rule pack bans `moment` with `'Use date-fns.'`",

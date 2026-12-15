@@ -530,10 +530,9 @@ fn trim_decorative_trailing_stars(text: &str) -> &str {
 /// such as `policy-violation:banned-dependencies/@legacy/*` stays intact.
 ///
 /// A block comment holds prose, and a wrapped prose line can start with the
-/// marker word. Such a line is a marker only when each target token before
-/// an optional `-- reason` is a known rule or has the finding-kind shape.
-/// A typo such as `unused-exprt` then still gives the unknown-kind warning,
-/// and ` * fallow-ignore-next-line well-known pattern.` is not a marker.
+/// marker word. Accept a single token, a comma list or a list of rule
+/// codes. A sentence such as `fallow-ignore-next-line well-known pattern.`
+/// must stay prose.
 fn match_block_marker(line: &str) -> Option<Marker<'_>> {
     let text = trim_decorative_trailing_stars(line.trim().trim_start_matches('*'));
     let marker = split_marker(text)?;
@@ -543,10 +542,15 @@ fn match_block_marker(line: &str) -> Option<Marker<'_>> {
         // starts with the marker word has none, so it is not a marker.
         return targets.contains('=').then_some(marker);
     }
-    let is_marker = targets
-        .split(|c: char| c == ',' || c.is_whitespace())
-        .filter(|token| !token.is_empty())
-        .all(|token| has_finding_kind_shape(token) || parse_suppression_target(token).is_some());
+    let is_marker = !targets.trim().contains(char::is_whitespace)
+        || (targets.contains(',')
+            && targets
+                .split(',')
+                .all(|part| part.split_whitespace().count() == 1))
+        || targets
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .any(|token| parse_suppression_target(token).is_some())
+        || targets.split_whitespace().all(has_finding_kind_shape);
     is_marker.then_some(marker)
 }
 
@@ -1149,10 +1153,8 @@ mod tests {
             ("unlisted-dependency", Rule::UnlistedDependency),
             ("duplicate-export", Rule::DuplicateExport),
             ("duplicate-export-alias", Rule::DuplicateExportAlias),
-            ("duplicate-export-aliases", Rule::DuplicateExportAlias),
             ("code-duplication", Rule::CodeDuplication),
             ("circular-dependency", Rule::CircularDependency),
-            ("circular-dependencies", Rule::CircularDependency),
         ];
         for (token, expected_kind) in &kinds {
             let source = format!("// fallow-ignore-file {token}\nexport const foo = 1;\n");
@@ -1160,6 +1162,34 @@ mod tests {
             assert_eq!(suppressions.len(), 1, "Expected 1 suppression for {token}");
             assert_eq!(suppressions[0].finding_kind_target(), Some(*expected_kind));
         }
+    }
+
+    #[test]
+    fn unknown_single_word_in_a_block_comment_has_a_finding() {
+        let source = "/* fallow-ignore-next-line typo */\nexport const x = 1;";
+        for parsed in [parse_oxc(source), parse_suppressions_from_source(source)] {
+            assert!(parsed.suppressions.is_empty());
+            assert_eq!(parsed.unknown_kinds.len(), 1);
+            assert_eq!(parsed.unknown_kinds[0].token, "typo");
+        }
+    }
+
+    #[test]
+    fn retired_tokens_do_not_hide_the_valid_target() {
+        let parsed = parse_suppressions_from_source(
+            "/* fallow-ignore-next-line circular-dependencies, unused-export, policy-violations:team/no-log */\nexport const x = 1;",
+        );
+        assert_eq!(parsed.suppressions.len(), 1);
+        assert_eq!(
+            parsed.suppressions[0].finding_kind_target(),
+            Some(Rule::UnusedExport)
+        );
+        assert_eq!(parsed.unknown_kinds.len(), 2);
+        assert_eq!(parsed.unknown_kinds[0].token, "circular-dependencies");
+        assert_eq!(
+            parsed.unknown_kinds[1].token,
+            "policy-violations:team/no-log"
+        );
     }
 
     #[test]
@@ -1383,6 +1413,25 @@ mod tests {
                 "{:?}",
                 parsed.unknown_kinds
             );
+        }
+    }
+
+    #[test]
+    fn jsdoc_distinguishes_comma_lists_from_prose() {
+        let source = "/**\n * fallow-ignore-next-line comments, when present, need a reason.\n */\nexport const foo = 1;\n";
+        for parsed in [parse_oxc(source), parse_suppressions_from_source(source)] {
+            assert!(parsed.suppressions.is_empty());
+            assert!(parsed.unknown_kinds.is_empty());
+        }
+        let source =
+            "/**\n * fallow-ignore-next-line unused-exports, unknown\n */\nexport const foo = 1;\n";
+        for parsed in [parse_oxc(source), parse_suppressions_from_source(source)] {
+            let names: Vec<_> = parsed
+                .unknown_kinds
+                .iter()
+                .map(|kind| kind.token.as_str())
+                .collect();
+            assert_eq!(names, ["unused-exports", "unknown"]);
         }
     }
 
