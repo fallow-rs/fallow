@@ -1,29 +1,420 @@
-//! Assemble file and symbol evidence and check semantic completeness.
+//! Collect file and symbol evidence in process.
 
-use fallow_output::{
-    InspectEvidence, InspectEvidenceScope, InspectEvidenceSection, InspectFileIdentity,
-    InspectIdentity, InspectOutput, InspectSectionStatus, InspectSymbolIdentity,
-    InspectTargetDescriptor,
+use super::ProgrammaticResult;
+use crate::programmatic::{
+    AnalysisOptions, AnalysisSession, DeadCodeRetention, SessionDeadCode, run_dead_code,
 };
+use fallow_output::{
+    InspectCloudEvidence, InspectEvidence, InspectEvidenceScope, InspectEvidenceSection,
+    InspectFileIdentity, InspectIdentity, InspectSectionStatus, InspectSymbolIdentity,
+    ProgrammaticError,
+};
+pub use fallow_output::{InspectOutput, InspectTargetDescriptor as InspectTarget};
+use fallow_types::envelope::Meta;
 use serde_json::{Value, json};
-use std::path::{Component, Path};
-#[derive(Clone)]
-#[doc(hidden)]
-pub enum InspectTarget {
-    File { file: String },
-    Symbol { file: String, export_name: String },
+use std::path::{Component, Path, PathBuf};
+#[path = "inspect_benchmark.rs"]
+mod benchmark;
+#[path = "inspect_evidence.rs"]
+mod evidence;
+pub use benchmark::{
+    InspectBenchmarkCorpus, benchmark_inspect_file_evidence_bundle_json,
+    create_inspect_benchmark_corpus,
+};
+
+/// Host services for evidence that needs a companion or a network client.
+pub trait InspectHost: Sync {
+    /// Collect security candidates for one file without production overrides.
+    fn security(&self, _analysis: &AnalysisOptions, _file: &str) -> Result<Value, String> {
+        Err("security evidence is unavailable".to_owned())
+    }
+
+    /// Trace one symbol when the project enables semantic traces.
+    fn trace(
+        &self,
+        _config: &fallow_config::ResolvedConfig,
+        _symbol: fallow_types::semantic::SemanticSymbol,
+    ) -> ProgrammaticResult<fallow_types::semantic::SemanticSymbolTrace> {
+        Err(
+            ProgrammaticError::new("Type-aware analysis requires a semantic companion", 2)
+                .with_code(crate::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED)
+                .with_context("inspect.trace_export"),
+        )
+    }
+
+    /// Collect the optional cloud section for a file.
+    fn cloud(&self, _root: &Path, _file: &str) -> Option<InspectCloudEvidence> {
+        None
+    }
+
+    /// Ask the companion for symbol evidence when the project enables it.
+    fn semantic(&self, _file: &str, _export_name: &str) -> InspectSemanticEvidence {
+        InspectSemanticEvidence::default()
+    }
+}
+
+/// A file or symbol inspection. Optional sections are off by default.
+pub struct InspectOptions<'a> {
+    /// Shared project settings.
+    pub analysis: AnalysisOptions,
+    /// File or exported symbol to inspect.
+    pub target: InspectTarget,
+    /// File size limit in MiB for each analysis.
+    pub max_file_size: Option<u32>,
+    /// Cache location for target churn. None skips Git history.
+    pub churn_cache_dir: Option<&'a Path>,
+    /// Include callers and callees for a symbol.
+    pub symbol_chain: bool,
+    /// Request cloud evidence for a file.
+    pub cloud: bool,
+    /// Host telemetry for the trace and dead-code reports.
+    pub analysis_run_id: Option<&'a str>,
+}
+
+/// The inspection report and its completeness verdict before host exit policy.
+#[derive(Debug)]
+pub struct InspectRun {
+    /// Evidence and warnings for the selected target.
+    pub output: InspectOutput,
+    /// Required type-aware evidence is incomplete.
+    pub completeness_failed: bool,
+}
+
+/// Inspect one target. Required traces must succeed. Optional failures stay
+/// in their own evidence sections.
+///
+/// # Errors
+///
+/// Returns an input or analysis error if the required target cannot be traced.
+pub fn run_inspect(
+    opts: &InspectOptions<'_>,
+    host: &dyn InspectHost,
+) -> ProgrammaticResult<InspectRun> {
+    let root = crate::programmatic::context::resolve_analysis_root(opts.analysis.root.as_deref())?;
+    let target = NormalizedTarget::new(&root, &opts.target).map_err(|message| {
+        ProgrammaticError::new(message, 2)
+            .with_code("FALLOW_INVALID_INSPECT_TARGET")
+            .with_context("inspect.target")
+    })?;
+    let (traces, threads) = evidence::trace_target(opts, &target, host)?;
+    let source = evidence::Analyses {
+        opts,
+        host,
+        target: &target,
+        threads,
+        traces,
+    };
+    let output = build_inspect_bundle(&source, &target, opts, &root, host);
+    Ok(InspectRun {
+        completeness_failed: inspect_type_aware_completeness_failed(&output),
+        output,
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Section {
+    DeadCode,
+    Duplication,
+    Complexity,
+    Security,
+    SymbolChain,
+}
+
+struct Traces {
+    file: Value,
+    export: Option<Value>,
+    impact: Result<Value, String>,
+}
+
+trait EvidenceSource: Sync {
+    fn traces(&self) -> &Traces;
+    fn section(&self, section: Section) -> Result<Value, String>;
+}
+fn build_inspect_bundle(
+    source: &dyn EvidenceSource,
+    target: &NormalizedTarget,
+    opts: &InspectOptions<'_>,
+    root: &Path,
+    host: &dyn InspectHost,
+) -> InspectOutput {
+    let traces = source.traces();
+    let identity = build_inspect_identity(target, &traces.file, traces.export.as_ref());
+    let mut warnings = Vec::new();
+    if target.export_name.is_some() {
+        warnings.push(
+            "dead_code, duplication, complexity, and security evidence is file-scoped in v1; file:line symbol narrowing is a follow-up"
+                .to_string(),
+        );
+    }
+
+    let (evidence, type_aware, semantic_warnings) = std::thread::scope(|scope| {
+        let cloud = (opts.cloud && target.export_name.is_none())
+            .then(|| scope.spawn(|| host.cloud(root, &target.file)));
+        let (mut evidence, type_aware, warnings) =
+            build_inspect_evidence(source, target, opts, root, host);
+        evidence.cloud = cloud.and_then(|handle| {
+            handle.join().unwrap_or_else(|_| {
+                Some(fallow_output::InspectCloudEvidence::status_only(
+                    fallow_output::InspectCloudStatus::Unavailable,
+                    "cloud evidence worker panicked".to_owned(),
+                    None,
+                ))
+            })
+        });
+        (evidence, type_aware, warnings)
+    });
+    warnings.extend(semantic_warnings);
+    push_inspect_warnings(&mut warnings, &evidence);
+
+    InspectOutput {
+        target: target.target_descriptor(),
+        identity,
+        evidence,
+        warnings,
+        meta: type_aware.map(|type_aware| Meta {
+            type_aware: Some(type_aware),
+            ..Meta::default()
+        }),
+    }
+}
+
+fn build_inspect_evidence(
+    source: &dyn EvidenceSource,
+    target: &NormalizedTarget,
+    opts: &InspectOptions<'_>,
+    root: &Path,
+    host: &dyn InspectHost,
+) -> (
+    InspectEvidence,
+    Option<fallow_types::envelope::TypeAwareMeta>,
+    Vec<String>,
+) {
+    let sections = collect_sections(source, target, opts, root);
+    let semantic = target
+        .export_name
+        .as_deref()
+        .map(|name| host.semantic(&target.file, name))
+        .unwrap_or_default();
+    let trace_file = &source.traces().file;
+    let trace_export = source.traces().export.clone();
+    let evidence = InspectEvidence {
+        trace_file: InspectEvidenceSection::ok(InspectEvidenceScope::File, trace_file.clone()),
+        trace_export: trace_export
+            .map(|value| InspectEvidenceSection::ok(InspectEvidenceScope::Symbol, value)),
+        dead_code: sections.dead_code,
+        duplication: sections.duplication,
+        complexity: sections.complexity,
+        security: sections.security,
+        impact_closure: sections.impact_closure,
+        churn: sections.churn,
+        symbol_chain: (opts.symbol_chain && target.export_name.is_some()).then(|| {
+            optional_section(
+                source,
+                Section::SymbolChain,
+                InspectEvidenceScope::Symbol,
+                &target.file,
+            )
+        }),
+        semantic_trace: semantic.semantic_trace,
+        api_surface: semantic.api_surface,
+        symbol_impact: semantic.symbol_impact,
+        targeted_tests: semantic.targeted_tests,
+        cloud: None,
+    };
+    (evidence, semantic.type_aware, semantic.warnings)
+}
+
+fn collect_sections(
+    source: &dyn EvidenceSource,
+    target: &NormalizedTarget,
+    opts: &InspectOptions<'_>,
+    root: &Path,
+) -> FileEvidence {
+    let file = &target.file;
+    std::thread::scope(|scope| {
+        let run = |kind, level| scope.spawn(move || optional_section(source, kind, level, file));
+        // Discovery replaces the diagnostics for a root. Finish the dead-code
+        // report before another session can clear its analysis diagnostics.
+        let dead_code = join_inspect_section(
+            run(Section::DeadCode, InspectEvidenceScope::File),
+            InspectEvidenceScope::File,
+        );
+        let duplication = run(
+            Section::Duplication,
+            InspectEvidenceScope::ProjectFilteredToFile,
+        );
+        let complexity = run(
+            Section::Complexity,
+            InspectEvidenceScope::ProjectFilteredToFile,
+        );
+        let security = run(Section::Security, InspectEvidenceScope::File);
+        let churn = opts.churn_cache_dir.map(|dir| {
+            scope.spawn(move || {
+                collect_target_churn_section(root, file, dir, opts.analysis.no_cache)
+            })
+        });
+        join_file_evidence(
+            dead_code,
+            duplication,
+            complexity,
+            security,
+            &source.traces().impact,
+            churn,
+        )
+    })
+}
+
+fn optional_section(
+    source: &dyn EvidenceSource,
+    section: Section,
+    scope: InspectEvidenceScope,
+    file: &str,
+) -> InspectEvidenceSection {
+    match source.section(section) {
+        Ok(value) => InspectEvidenceSection::ok(
+            scope,
+            match section {
+                Section::Duplication => filter_path_array(&value, file, "clone_groups"),
+                Section::Complexity => filter_path_array(&value, file, "findings"),
+                _ => value,
+            },
+        ),
+        Err(message) => InspectEvidenceSection::error(scope, message),
+    }
+}
+fn collect_target_churn_section(
+    root: &Path,
+    target_file: &str,
+    cache_dir: &Path,
+    no_cache: bool,
+) -> InspectEvidenceSection {
+    let options = crate::health::TargetChurnOptions {
+        root,
+        target: Path::new(target_file),
+        cache_dir: cache_dir.to_path_buf(),
+        no_cache,
+        since: None,
+        min_commits: None,
+    };
+    churn_section_from_result(target_file, crate::health::analyze_target_churn(&options))
+}
+
+/// Results of one symbol query to the semantic companion.
+pub struct InspectSymbol {
+    /// References to this symbol.
+    pub trace: fallow_types::semantic::SemanticSymbolTrace,
+    /// Public API and private leaks.
+    pub api_surface: fallow_types::semantic::ApiSurfaceResult,
+    /// Affected files and tests.
+    pub impact: fallow_types::semantic::SemanticSymbolImpact,
+    /// Query completeness and identity.
+    pub meta: fallow_types::envelope::TypeAwareMeta,
+    /// Warnings from the companion.
+    pub warnings: Vec<String>,
+}
+
+/// Resolve an exact symbol and collect its semantic sections in one request.
+#[must_use]
+pub fn inspect_symbol(
+    session: &AnalysisSession,
+    file: &str,
+    export_name: &str,
+    inspect: impl FnOnce(
+        fallow_types::semantic::SemanticSymbol,
+        &[PathBuf],
+    ) -> Result<InspectSymbol, String>,
+) -> InspectSemanticEvidence {
+    let config = session.config();
+    let analysis = match run_dead_code(SessionDeadCode {
+        session,
+        retention: DeadCodeRetention::Trace,
+    }) {
+        Ok(analysis) => analysis,
+        Err(error) => {
+            return semantic_error_sections(
+                &format!("analysis failed: {error}"),
+                Some(config.type_aware.require.into()),
+            );
+        }
+    };
+    let Some(graph) = analysis.graph.as_ref() else {
+        return semantic_error_sections(
+            "semantic inspect graph was unavailable",
+            Some(config.type_aware.require.into()),
+        );
+    };
+    let Some(symbol) =
+        crate::trace::semantic_symbol_for_export(graph, &config.root, file, export_name)
+    else {
+        return semantic_error_sections(
+            "could not resolve the exact exported symbol",
+            Some(config.type_aware.require.into()),
+        );
+    };
+    let entry_points =
+        crate::programmatic::public_api_entry_paths_for_graph(graph, config, session.workspaces());
+
+    let outcome = match inspect(symbol, &entry_points) {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            return semantic_error_sections(&error, Some(config.type_aware.require.into()));
+        }
+    };
+    semantic_sections(outcome, config.type_aware.require)
+}
+
+fn semantic_sections(
+    outcome: InspectSymbol,
+    require: fallow_config::TypeAwareRequire,
+) -> InspectSemanticEvidence {
+    let trace = InspectEvidenceSection::semantic(
+        InspectEvidenceScope::Symbol,
+        outcome.trace.status,
+        serde_json::to_value(&outcome.trace).unwrap_or(Value::Null),
+    );
+    let api_surface = InspectEvidenceSection::semantic(
+        InspectEvidenceScope::Symbol,
+        outcome.api_surface.status,
+        serde_json::to_value(&outcome.api_surface).unwrap_or(Value::Null),
+    );
+    let impact_value = serde_json::to_value(&outcome.impact).unwrap_or(Value::Null);
+    let impact = InspectEvidenceSection::semantic(
+        InspectEvidenceScope::Symbol,
+        outcome.impact.status,
+        impact_value.clone(),
+    );
+    let targeted_tests = InspectEvidenceSection::semantic(
+        InspectEvidenceScope::Symbol,
+        outcome.impact.status,
+        json!({
+            "tests": impact_value.get("targeted_tests").cloned().unwrap_or_else(|| Value::Array(Vec::new())),
+            "total_test_count": impact_value.get("total_targeted_test_count").cloned().unwrap_or_else(|| Value::from(0)),
+            "confidence": impact_value.get("confidence").cloned(),
+            "status": impact_value.get("status").cloned(),
+            "identity": impact_value.get("identity").cloned(),
+        }),
+    );
+
+    let mut type_aware_meta = outcome.meta;
+    type_aware_meta.required_completeness = Some(require.into());
+    InspectSemanticEvidence {
+        semantic_trace: Some(trace),
+        api_surface: Some(api_surface),
+        symbol_impact: Some(impact),
+        targeted_tests: Some(targeted_tests),
+        type_aware: Some(type_aware_meta),
+        warnings: outcome.warnings,
+    }
 }
 
 #[derive(Debug)]
-#[doc(hidden)]
-pub struct NormalizedTarget {
-    pub file: String,
-    pub export_name: Option<String>,
+struct NormalizedTarget {
+    file: String,
+    export_name: Option<String>,
 }
 
 impl NormalizedTarget {
-    #[doc(hidden)]
-    pub fn new(root: &Path, target: &InspectTarget) -> Result<Self, String> {
+    fn new(root: &Path, target: &InspectTarget) -> Result<Self, String> {
         match target {
             InspectTarget::File { file } => {
                 require_non_empty("file", file)?;
@@ -45,22 +436,20 @@ impl NormalizedTarget {
         }
     }
 
-    #[doc(hidden)]
-    pub fn target_descriptor(&self) -> InspectTargetDescriptor {
+    fn target_descriptor(&self) -> InspectTarget {
         match self.export_name.as_deref() {
-            Some(export_name) => InspectTargetDescriptor::Symbol {
+            Some(export_name) => InspectTarget::Symbol {
                 file: self.file.clone(),
                 export_name: export_name.to_string(),
             },
-            None => InspectTargetDescriptor::File {
+            None => InspectTarget::File {
                 file: self.file.clone(),
             },
         }
     }
 }
 
-#[doc(hidden)]
-pub fn inspect_type_aware_completeness_failed(bundle: &InspectOutput) -> bool {
+fn inspect_type_aware_completeness_failed(bundle: &InspectOutput) -> bool {
     let type_aware = bundle
         .meta
         .as_ref()
@@ -103,17 +492,19 @@ fn inspect_semantic_incomplete(evidence: &InspectEvidence) -> bool {
     })
 }
 
-#[doc(hidden)]
+/// Optional semantic sections with their completeness metadata.
+#[derive(Default)]
 pub struct InspectSemanticEvidence {
-    pub semantic_trace: Option<InspectEvidenceSection>,
-    pub api_surface: Option<InspectEvidenceSection>,
-    pub symbol_impact: Option<InspectEvidenceSection>,
-    pub targeted_tests: Option<InspectEvidenceSection>,
-    pub type_aware: Option<fallow_types::envelope::TypeAwareMeta>,
-    pub warnings: Vec<String>,
+    semantic_trace: Option<InspectEvidenceSection>,
+    api_surface: Option<InspectEvidenceSection>,
+    symbol_impact: Option<InspectEvidenceSection>,
+    targeted_tests: Option<InspectEvidenceSection>,
+    type_aware: Option<fallow_types::envelope::TypeAwareMeta>,
+    warnings: Vec<String>,
 }
 
-#[doc(hidden)]
+/// Keep the completeness requirement when a symbol query fails.
+#[must_use]
 pub fn semantic_error_sections(
     message: &str,
     required_completeness: Option<fallow_types::semantic::SemanticCompletenessRequirement>,
@@ -133,40 +524,43 @@ pub fn semantic_error_sections(
     }
 }
 
-#[doc(hidden)]
-pub struct InspectChildEvidence {
-    pub dead_code: InspectEvidenceSection,
-    pub duplication: InspectEvidenceSection,
-    pub complexity: InspectEvidenceSection,
-    pub security: InspectEvidenceSection,
-    pub impact_closure: InspectEvidenceSection,
-    pub churn: Option<InspectEvidenceSection>,
+struct FileEvidence {
+    dead_code: InspectEvidenceSection,
+    duplication: InspectEvidenceSection,
+    complexity: InspectEvidenceSection,
+    security: InspectEvidenceSection,
+    impact_closure: InspectEvidenceSection,
+    churn: Option<InspectEvidenceSection>,
 }
 
-#[doc(hidden)]
-pub const fn parallel_child_threads(parent_threads: usize) -> usize {
+const fn section_threads(parent_threads: usize) -> usize {
     let threads = parent_threads / 4;
     if threads == 0 { 1 } else { threads }
 }
 
-#[doc(hidden)]
-pub fn join_inspect_child_evidence(
-    dead_code: std::thread::ScopedJoinHandle<'_, InspectEvidenceSection>,
+fn join_file_evidence(
+    dead_code: InspectEvidenceSection,
     duplication: std::thread::ScopedJoinHandle<'_, InspectEvidenceSection>,
     complexity: std::thread::ScopedJoinHandle<'_, InspectEvidenceSection>,
     security: std::thread::ScopedJoinHandle<'_, InspectEvidenceSection>,
-    impact_closure: std::thread::ScopedJoinHandle<'_, InspectEvidenceSection>,
+    impact_closure: &Result<Value, String>,
     churn: Option<std::thread::ScopedJoinHandle<'_, InspectEvidenceSection>>,
-) -> InspectChildEvidence {
-    InspectChildEvidence {
-        dead_code: join_inspect_section(dead_code, InspectEvidenceScope::File),
+) -> FileEvidence {
+    FileEvidence {
+        dead_code,
         duplication: join_inspect_section(duplication, InspectEvidenceScope::ProjectFilteredToFile),
         complexity: join_inspect_section(complexity, InspectEvidenceScope::ProjectFilteredToFile),
         security: join_inspect_section(security, InspectEvidenceScope::File),
-        impact_closure: join_inspect_section(
-            impact_closure,
-            InspectEvidenceScope::ProjectFilteredToFile,
-        ),
+        impact_closure: match impact_closure {
+            Ok(value) => InspectEvidenceSection::ok(
+                InspectEvidenceScope::ProjectFilteredToFile,
+                value.clone(),
+            ),
+            Err(message) => InspectEvidenceSection::error(
+                InspectEvidenceScope::ProjectFilteredToFile,
+                message.clone(),
+            ),
+        },
         churn: join_optional_inspect_section(churn, InspectEvidenceScope::ProjectFilteredToFile),
     }
 }
@@ -190,8 +584,7 @@ fn join_inspect_section(
     }
 }
 
-#[doc(hidden)]
-pub fn churn_section_from_result(
+fn churn_section_from_result(
     target_file: &str,
     result: Result<crate::health::TargetChurnOutcome, String>,
 ) -> InspectEvidenceSection {
@@ -237,8 +630,7 @@ pub fn churn_section_from_result(
 
 /// Derive the identity summary from the trace evidence (symbol when an export
 /// trace is present, file otherwise).
-#[doc(hidden)]
-pub fn build_inspect_identity(
+fn build_inspect_identity(
     target: &NormalizedTarget,
     trace_file: &Value,
     trace_export: Option<&Value>,
@@ -272,8 +664,7 @@ pub fn build_inspect_identity(
     }
 }
 
-#[doc(hidden)]
-pub fn filter_path_array(value: &Value, file: &str, key: &str) -> Value {
+fn filter_path_array(value: &Value, file: &str, key: &str) -> Value {
     let matched = value
         .get(key)
         .and_then(Value::as_array)
@@ -344,8 +735,7 @@ fn normalize_target_file(root: &Path, file: &str) -> Result<String, String> {
     Ok(parts.join("/"))
 }
 
-#[doc(hidden)]
-pub fn push_inspect_warnings(warnings: &mut Vec<String>, evidence: &InspectEvidence) {
+fn push_inspect_warnings(warnings: &mut Vec<String>, evidence: &InspectEvidence) {
     push_warning(warnings, "dead_code", &evidence.dead_code);
     push_warning(warnings, "duplication", &evidence.duplication);
     push_warning(warnings, "complexity", &evidence.complexity);
@@ -442,10 +832,10 @@ mod tests {
     }
 
     #[test]
-    fn parallel_child_threads_caps_optional_evidence_workers() {
-        assert_eq!(parallel_child_threads(1), 1);
-        assert_eq!(parallel_child_threads(4), 1);
-        assert_eq!(parallel_child_threads(8), 2);
+    fn section_threads_caps_optional_evidence_workers() {
+        assert_eq!(section_threads(1), 1);
+        assert_eq!(section_threads(4), 1);
+        assert_eq!(section_threads(8), 2);
     }
 
     #[test]
@@ -492,5 +882,77 @@ mod tests {
                 Some("inspect evidence worker panicked")
             );
         });
+    }
+    struct Host {
+        calls: std::sync::atomic::AtomicUsize,
+    }
+
+    impl InspectHost for Host {
+        fn security(&self, analysis: &AnalysisOptions, file: &str) -> Result<Value, String> {
+            self.calls
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if file != "index.js"
+                || analysis.production_override.is_some()
+                || analysis.production
+                || analysis.threads != Some(1)
+            {
+                return Err("wrong security scope".to_owned());
+            }
+            Err("security unavailable".to_owned())
+        }
+    }
+
+    #[test]
+    fn required_traces_precede_optional_file_evidence() {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"name":"inspect","main":"index.js"}"#,
+        )
+        .unwrap();
+        std::fs::write(root.join("index.js"), "export const value = 42;").unwrap();
+        let host = Host {
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        };
+        let mut options = InspectOptions {
+            analysis: AnalysisOptions {
+                root: Some(root.to_owned()),
+                threads: Some(2),
+                no_cache: true,
+                production_override: Some(true),
+                ..Default::default()
+            },
+            target: InspectTarget::Symbol {
+                file: "index.js".to_owned(),
+                export_name: "missing".to_owned(),
+            },
+            max_file_size: None,
+            churn_cache_dir: None,
+            cloud: false,
+            symbol_chain: true,
+            analysis_run_id: None,
+        };
+        let error = run_inspect(&options, &host).unwrap_err();
+        assert_eq!(error.code.as_deref(), Some("FALLOW_TRACE_TARGET_NOT_FOUND"));
+        assert_eq!(host.calls.load(std::sync::atomic::Ordering::Relaxed), 0);
+        options.target = InspectTarget::Symbol {
+            file: "index.js".to_owned(),
+            export_name: "value".to_owned(),
+        };
+        let result = run_inspect(&options, &host).unwrap();
+        let evidence = &result.output.evidence;
+        assert_eq!(host.calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert_eq!(evidence.security.status, InspectSectionStatus::Error);
+        assert_eq!(
+            evidence.security.message.as_deref(),
+            Some("security unavailable")
+        );
+        assert_eq!(
+            evidence.trace_export.as_ref().unwrap().status,
+            InspectSectionStatus::Ok
+        );
+        assert!(evidence.symbol_chain.is_some());
+        assert!(!result.completeness_failed);
     }
 }
