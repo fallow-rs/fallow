@@ -1,6 +1,52 @@
 use super::*;
 
 #[test]
+fn script_installs_production_only_reads_pm_install_flags() {
+    for script in [
+        "npm ci --omit=dev",
+        "npm install --omit dev",
+        "npm i --omit=optional,dev",
+        "npm install --production",
+        "npm install --only=prod",
+        "npm prune --omit=dev",
+        "pnpm install --prod --frozen-lockfile",
+        "pnpm i -P",
+        "pnpm deploy --prod ./dist",
+        "yarn --production",
+        "yarn install --production",
+        "yarn workspaces focus --production",
+        "bun install --frozen-lockfile --production",
+        "NODE_ENV=production npm ci --omit=dev",
+        "echo building && pnpm --filter web install --prod",
+    ] {
+        assert!(
+            command_args::script_installs_production_only(script),
+            "{script}"
+        );
+    }
+}
+
+#[test]
+fn script_installs_production_only_ignores_other_commands() {
+    for script in [
+        "vercel --prod",
+        "fallow dead-code --production",
+        "vite build --mode production",
+        "npm run deploy -- --prod",
+        "pnpm run build --production",
+        "npm install -P",
+        "pnpm install --frozen-lockfile",
+        "bun install --frozen-lockfile",
+        "yarn install --frozen-lockfile",
+    ] {
+        assert!(
+            !command_args::script_installs_production_only(script),
+            "{script}"
+        );
+    }
+}
+
+#[test]
 fn script_externalizes_packages_reads_bun_build_and_esbuild() {
     for script in [
         "bun build ./src/index.ts --outdir dist --packages=external",

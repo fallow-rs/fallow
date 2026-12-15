@@ -260,6 +260,7 @@ pub(crate) struct RootPluginContext<'a> {
 }
 
 impl<'a> RootPluginContext<'a> {
+    /// Build the root plugin context from the root manifest and active plugin names.
     pub(crate) fn new(root_pkg: Option<&PackageJson>, active_plugins: &'a [String]) -> Self {
         Self {
             active_plugins: active_plugins.iter().map(String::as_str).collect(),
@@ -598,13 +599,12 @@ pub struct AggregatedPluginResult {
     pub tsconfig_references: Vec<PathBuf>,
     /// In-root tsconfig files targeted by `tsc`/`tsgo`/`tsrs` scripts.
     pub tsconfig_script_targets: Vec<PathBuf>,
-    /// The directories of the apps that an end-to-end runner starts as its
-    /// web server. Entry discovery moves the runtime entry points below such
-    /// a directory to the support role when the directory is not a workspace
-    /// package (issue #5270).
+    /// Directories of apps that an end-to-end runner starts as its web server (#5270).
     pub web_server_app_dirs: Vec<PathBuf>,
     /// Absolute paths of configuration files that plugins parsed during this run.
     pub resolved_config_files: FxHashSet<PathBuf>,
+    /// Per-package production bundling facts: `(scope, plugin_name, state)`.
+    pub production_output_bundling: Vec<(String, String, super::ProductionOutputBundling)>,
 }
 
 /// A default JSX runtime package credit rule and the config file that sets it.
@@ -680,23 +680,12 @@ impl AggregatedPluginResult {
             .filter(move |entry| seen.insert(entry))
     }
 
-    /// Apply a workspace prefix to every path-bearing field in place.
+    /// Apply `ws_prefix` to every package-relative field in place.
     ///
-    /// Workspace-package results are collected with patterns relative to the
-    /// package root; to be matchable from the monorepo root they need the
-    /// package's prefix applied. This transform is call-site-specific (it
-    /// depends on `ws_prefix`), so it stays separate from [`Self::merge_into`],
-    /// which is a prefix-agnostic union. The root project's own result is
-    /// never prefixed.
-    ///
-    /// Fields that carry package names, absolute paths, or import-specifier
-    /// boundaries (referenced/tooling deps, setup files, static dir mappings,
-    /// auto-imports, virtual prefixes/suffixes, generated patterns) are left
-    /// untouched, matching the pre-#444 merge loop. `config_diagnostics` is one
-    /// of those: it holds the ABSOLUTE path of the config file a plugin read,
-    /// which needs no prefix to name the right file from the monorepo root.
-    /// `project_root_always_used` is one too: its patterns are relative to
-    /// the project root by definition.
+    /// Workspace results start relative to the package root; prefixing maps
+    /// them to the monorepo root before [`Self::merge_into`]. Package names,
+    /// absolute paths (`config_diagnostics`), import-specifier boundaries, and
+    /// `project_root_always_used` stay unchanged.
     fn apply_workspace_prefix(&mut self, ws_prefix: &str) {
         for (rule, _) in &mut self.entry_patterns {
             *rule = rule.prefixed(ws_prefix);
@@ -716,6 +705,10 @@ impl AggregatedPluginResult {
         for (_, scope) in &mut self.active_plugin_scopes {
             *scope = ws_prefix.to_string();
         }
+        super::production_output::prefix_production_output_bundling(
+            &mut self.production_output_bundling,
+            ws_prefix,
+        );
         for rule in &mut self.virtual_module_providers {
             rule.scope = ws_prefix.to_string();
         }

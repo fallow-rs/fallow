@@ -132,12 +132,26 @@ needs its runtime packages in `dependencies`.
 A plugin can still give a rule a narrow fact. For example,
 `dev-dependencies-in-production` reads the tooling dependencies that each
 active plugin declares, so a framework package that the plugin owns does not
-report. The rule does not stand down for the whole project.
+report. Tooling credits suppress only those named packages, not the whole
+project.
 
-A future exception for bundled applications must be a per-plugin declaration.
-Each plugin answers it from the adapter or build config that it already
-parses. The default answer keeps the strict behavior, so a plugin that does
-not answer changes nothing.
+The per-plugin declaration for self-contained production output is
+`ProductionOutputBundling` in `crates/core/src/plugins/production_output.rs`.
+Each plugin records its verdict scoped to the package root (`""` for the root
+project, or the workspace prefix for a workspace package) from the manifest and
+config it already parses. Within one `(scope, plugin)`, `ExternalRuntime`
+overrides `SelfContained`, and any non-`vite` `ExternalRuntime` vetoes the
+exemption across plugins in that scope. The default answer (`Unknown`) keeps
+the strict check active, so plugins that do not answer change nothing.
+`find_dev_dependencies_in_production` skips a private root package only when it
+declares no `main`, `module`, `exports`, or `bin` entry, has no independent
+Node/Bun/Deno start script, has
+`AggregatedPluginResult::has_self_contained_production_output("") == true`, and
+has no package script or Dockerfile (under `root`, `config`, `docker`,
+`deploy`, or `.docker`) that runs a production-only install (`--prod`,
+`--production`, or `--omit=dev`). When a higher-level framework plugin is
+active in the same scope as `vite`, `vite` stands down so that framework owns
+the verdict.
 
 ## Runtime-provided specifiers
 

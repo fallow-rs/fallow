@@ -17,7 +17,7 @@ mod bin_paths;
 mod borp;
 pub mod ci;
 mod ci_action_inputs;
-mod command_args;
+pub mod command_args;
 #[cfg(test)]
 mod command_forms_tests;
 mod command_wrappers;

@@ -192,7 +192,9 @@ fn add_root_entry_patterns(
 /// config `vite.config.<target>.ts` and runs it with `vite build -c`.
 const CONFIG_PATTERNS: &[&str] = &[
     "vite.config.{ts,js,mts,mjs}",
+    "vite.config.{cts,cjs}",
     "vite.config.*.{ts,js,mts,mjs}",
+    "vite.config.*.{cts,cjs}",
 ];
 
 /// Vite config files in any directory. A workspace package can keep its own
@@ -202,7 +204,9 @@ const CONFIG_PATTERNS: &[&str] = &[
 /// reachable.
 const ALWAYS_USED: &[&str] = &[
     "**/vite.config.{ts,js,mts,mjs}",
+    "**/vite.config.{cts,cjs}",
     "**/vite.config.*.{ts,js,mts,mjs}",
+    "**/vite.config.*.{cts,cjs}",
 ];
 
 /// The dependency lists of a Vite config, as key paths below the config root.
@@ -251,22 +255,76 @@ fn credit_lists(
 /// `vite-plus`, which runs Vite and reads the same `vite.config.*`.
 const ENABLERS: &[&str] = &["vite", "rolldown-vite", "vite-plus"];
 
-define_plugin!(
-    struct VitePlugin => "vite",
-    enablers: ENABLERS,
-    entry_patterns: ROOT_ENTRY_PATTERNS,
-    config_patterns: CONFIG_PATTERNS,
-    always_used: ALWAYS_USED,
-    tooling_dependencies: &["vite", "@vitejs/plugin-react", "@vitejs/plugin-vue"],
-    virtual_module_prefixes: &["virtual:"],
-    used_exports: [
-        ("vite.config.{ts,js,mts,mjs}", CONFIG_EXPORTS),
-        ("vite.config.*.{ts,js,mts,mjs}", CONFIG_EXPORTS)
-    ],
-    resolve_config(config_path, source, root) {
-        config_parser::with_config_ast(source, config_path, |ast| resolve_vite(ast, root)).unwrap_or_default()
-    },
-);
+pub struct VitePlugin;
+
+impl Plugin for VitePlugin {
+    fn name(&self) -> &'static str {
+        "vite"
+    }
+
+    fn enablers(&self) -> &'static [&'static str] {
+        ENABLERS
+    }
+
+    fn entry_patterns(&self) -> &'static [&'static str] {
+        ROOT_ENTRY_PATTERNS
+    }
+
+    fn config_patterns(&self) -> &'static [&'static str] {
+        CONFIG_PATTERNS
+    }
+
+    fn always_used(&self) -> &'static [&'static str] {
+        ALWAYS_USED
+    }
+
+    fn tooling_dependencies(&self) -> &'static [&'static str] {
+        &["vite", "@vitejs/plugin-react", "@vitejs/plugin-vue"]
+    }
+
+    fn virtual_module_prefixes(&self) -> &'static [&'static str] {
+        &["virtual:"]
+    }
+
+    fn used_exports(&self) -> Vec<(&'static str, &'static [&'static str])> {
+        vec![
+            ("vite.config.{ts,js,mts,mjs}", CONFIG_EXPORTS),
+            ("vite.config.{cts,cjs}", CONFIG_EXPORTS),
+            ("vite.config.*.{ts,js,mts,mjs}", CONFIG_EXPORTS),
+            ("vite.config.*.{cts,cjs}", CONFIG_EXPORTS),
+        ]
+    }
+
+    fn resolve_package_json(
+        &self,
+        pkg: &fallow_config::PackageJson,
+        root: &std::path::Path,
+    ) -> PluginResult {
+        let mut result = PluginResult::default();
+        result.set_production_output_bundling(super::production_output::vite_package_bundling(
+            pkg, root,
+        ));
+        result
+    }
+
+    fn resolve_config(
+        &self,
+        config_path: &std::path::Path,
+        source: &str,
+        root: &std::path::Path,
+    ) -> PluginResult {
+        config_parser::with_config_ast(source, config_path, |ast| resolve_vite(ast, root))
+            .unwrap_or_else(|| {
+                let mut result = PluginResult::default();
+                result.set_config_production_output_bundling(
+                    config_path,
+                    root,
+                    super::ProductionOutputBundling::ExternalRuntime,
+                );
+                result
+            })
+    }
+}
 
 fn resolve_vite(
     ast: &config_parser::ParsedConfigAst<'_, '_>,
@@ -338,6 +396,12 @@ fn resolve_vite(
             }
         }
     }
+
+    result.set_config_production_output_bundling(
+        config_path,
+        root,
+        super::production_output::vite_config_bundling(ast, root),
+    );
 
     result
 }

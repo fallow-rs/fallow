@@ -152,6 +152,365 @@ fn bun_build_subcommand(tokens: &[&str], idx: usize) -> Option<usize> {
     (tokens.get(next) == Some(&"build")).then_some(next)
 }
 
+/// Maximum nesting depth when unwrapping literal `sh -c '...'` wrappers.
+const MAX_SHELL_UNWRAP_DEPTH: u8 = 2;
+
+/// Return `true` when a script installs or prunes production-only dependencies
+/// (`--prod`, `--production`, `--omit=dev`, `--omit dev`, `--only=prod`,
+/// `--only=production`, or `pnpm install -P`).
+///
+/// Only package-manager install/ci/prune/deploy invocations count, so unrelated
+/// commands such as `vercel --prod` or `fallow --production` do not match.
+#[must_use]
+pub fn script_installs_production_only(script: &str) -> bool {
+    script_installs_production_only_depth(script, 0)
+}
+
+fn script_installs_production_only_depth(script: &str, depth: u8) -> bool {
+    if depth > MAX_SHELL_UNWRAP_DEPTH {
+        return false;
+    }
+    shell::split_shell_operators(script)
+        .into_iter()
+        .any(|segment| {
+            let words = shell::split_words(segment);
+            let tokens: Vec<&str> = words.iter().map(|word| word.value.as_ref()).collect();
+            command_installs_production_only(&tokens, depth)
+        })
+}
+
+fn command_installs_production_only(tokens: &[&str], depth: u8) -> bool {
+    let Some(mut idx) = shell::skip_initial_wrappers(tokens, 0) else {
+        return false;
+    };
+    if let Some(inner) = shell_dash_c_command(tokens, idx) {
+        return script_installs_production_only_depth(inner, depth + 1);
+    }
+    if tool_name(tokens[idx]) == "corepack" {
+        idx += 1;
+        if idx >= tokens.len() {
+            return false;
+        }
+    }
+    let pm = tool_name(tokens[idx]);
+    if !matches!(pm, "npm" | "pnpm" | "yarn" | "bun" | "vp") {
+        return false;
+    }
+    let Some(args) = package_manager_install_args(pm, &tokens[idx + 1..]) else {
+        return false;
+    };
+    args_omit_dev_dependencies(pm, args)
+}
+
+/// Extract the command string passed to `sh -c '<cmd>'` / `bash -lc '<cmd>'`.
+fn shell_dash_c_command<'a>(tokens: &[&'a str], idx: usize) -> Option<&'a str> {
+    let shell_bin = tool_name(tokens[idx]);
+    if !matches!(shell_bin, "sh" | "bash" | "dash" | "ash" | "zsh") {
+        return None;
+    }
+    let mut i = idx + 1;
+    while let Some(&token) = tokens.get(i) {
+        if token == "--" {
+            return None;
+        }
+        if token.starts_with("--") {
+            i += 1;
+            continue;
+        }
+        if let Some(short_flags) = token.strip_prefix('-') {
+            if short_flags.contains('c') {
+                return tokens.get(i + 1).copied();
+            }
+            i += 1;
+            continue;
+        }
+        return None;
+    }
+    None
+}
+
+/// Whether `flag` consumes the following token as its value for package
+/// manager `pm` before its subcommand.
+fn pm_leading_flag_takes_value(pm: &str, flag: &str) -> bool {
+    match pm {
+        "npm" => matches!(flag, "--prefix" | "-C" | "--workspace" | "-w"),
+        // In pnpm, `-w` is `--workspace-root` (boolean) and takes no value.
+        "pnpm" | "vp" => matches!(flag, "-C" | "--dir" | "--filter" | "-F"),
+        "yarn" | "bun" => matches!(flag, "--cwd"),
+        _ => false,
+    }
+}
+
+/// The argument slice of a package-manager install/ci/prune/deploy invocation,
+/// or `None` when the command runs a script or another subcommand.
+fn package_manager_install_args<'a>(pm: &str, rest: &'a [&'a str]) -> Option<&'a [&'a str]> {
+    let mut i = 0;
+    while let Some(&token) = rest.get(i) {
+        if token == "--" {
+            break;
+        }
+        if token.starts_with('-') {
+            if pm_leading_flag_takes_value(pm, token) {
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if matches!(token, "install" | "i" | "ci" | "prune" | "deploy") {
+            return Some(rest);
+        }
+        if pm == "yarn" && token == "workspaces" && rest.get(i + 1) == Some(&"focus") {
+            return Some(rest);
+        }
+        return None;
+    }
+    // Bare `yarn --production` installs dependencies without naming `install`.
+    (pm == "yarn").then_some(rest)
+}
+
+fn args_omit_dev_dependencies(pm: &str, args: &[&str]) -> bool {
+    let before_sep = args
+        .iter()
+        .position(|arg| *arg == "--")
+        .map_or(args, |pos| &args[..pos]);
+    before_sep.iter().enumerate().any(|(i, arg)| {
+        let next = before_sep.get(i + 1).copied();
+        matches!(
+            *arg,
+            "--prod" | "--production" | "--only=prod" | "--only=production"
+        ) || (pm == "pnpm" && *arg == "-P")
+            || arg
+                .strip_prefix("--omit=")
+                .is_some_and(|val| val.split(',').any(|part| part == "dev"))
+            || (*arg == "--omit"
+                && next.is_some_and(|val| val.split(',').any(|part| part == "dev")))
+            || (*arg == "--only" && matches!(next, Some("prod" | "production")))
+    })
+}
+
+/// Advance past `corepack` and package-manager binary runners, including direct
+/// `pnpm [flags] <bin>` and `yarn [flags] <bin>` invocations.
+fn invoked_binary_index(tokens: &[&str], start: usize) -> Option<usize> {
+    let mut idx = shell::skip_initial_wrappers(tokens, start)?;
+    if tool_name(tokens[idx]) == "corepack" {
+        idx += 1;
+        if idx >= tokens.len() {
+            return None;
+        }
+    }
+    if let Some(bin_idx) = shell::advance_past_package_manager(tokens, idx) {
+        return Some(bin_idx);
+    }
+    let pm = tool_name(tokens[idx]);
+    if matches!(pm, "pnpm" | "yarn") {
+        let mut i = idx + 1;
+        while let Some(&token) = tokens.get(i) {
+            if token == "--" {
+                return None;
+            }
+            if token.starts_with('-') {
+                i += if pm_leading_flag_takes_value(pm, token) {
+                    2
+                } else {
+                    1
+                };
+                continue;
+            }
+            return Some(i);
+        }
+    }
+    None
+}
+
+/// Return `true` when any script in `pkg` runs a Vite SSR build
+/// (`vite build --ssr`, `pnpm vite build --ssr`, `rolldown-vite build --ssr`,
+/// or `vp build --ssr`).
+#[must_use]
+pub fn package_scripts_run_vite_ssr(pkg: &fallow_config::PackageJson) -> bool {
+    pkg.scripts.as_ref().is_some_and(|scripts| {
+        scripts.values().any(|script| {
+            shell::split_shell_operators(script)
+                .into_iter()
+                .any(|segment| {
+                    let words = shell::split_words(segment);
+                    let tokens: Vec<&str> = words.iter().map(|word| word.value.as_ref()).collect();
+                    command_runs_vite_ssr(&tokens)
+                })
+        })
+    })
+}
+
+fn command_runs_vite_ssr(tokens: &[&str]) -> bool {
+    let Some(binary_idx) = invoked_binary_index(tokens, 0) else {
+        return false;
+    };
+    let binary = tool_name(tokens[binary_idx]);
+    if !matches!(binary, "vite" | "rolldown-vite" | "vp") {
+        return false;
+    }
+    let args = tokens.get(binary_idx + 1..).unwrap_or_default();
+    let has_build = args.contains(&"build");
+    let has_ssr = args
+        .iter()
+        .any(|arg| *arg == "--ssr" || arg.starts_with("--ssr="));
+    has_build && has_ssr
+}
+
+/// Return `true` when any script in `pkg` passes an explicit `--config` or `-c`
+/// file to one of `binaries`.
+#[must_use]
+pub fn package_scripts_pass_explicit_config(
+    pkg: &fallow_config::PackageJson,
+    binaries: &[&str],
+) -> bool {
+    pkg.scripts.as_ref().is_some_and(|scripts| {
+        scripts.values().any(|script| {
+            shell::split_shell_operators(script)
+                .into_iter()
+                .any(|segment| {
+                    let words = shell::split_words(segment);
+                    let tokens: Vec<&str> = words.iter().map(|word| word.value.as_ref()).collect();
+                    let Some(binary_idx) = invoked_binary_index(&tokens, 0) else {
+                        return false;
+                    };
+                    if !binaries.contains(&tool_name(tokens[binary_idx])) {
+                        return false;
+                    }
+                    let args = tokens.get(binary_idx + 1..).unwrap_or_default();
+                    args.iter()
+                        .enumerate()
+                        .any(|(i, arg)| extract_config_arg(arg, args.get(i + 1).copied()).is_some())
+                })
+        })
+    })
+}
+
+/// Return `true` when a `start` or `serve` script (or a script it chains to)
+/// invokes a server runtime (`node`, `tsx`, `ts-node`, `babel-node`, `bun`,
+/// `deno`, `pm2`, `nodemon`).
+///
+/// Static preview commands such as `vite preview` or `http-server` return
+/// `false`. When `allow_framework_output_entry` is `true`, running compiled
+/// self-contained framework output (`build`, `build/index.js`, `.output/...`)
+/// is allowed while independent source files (such as `src/server.ts`) still
+/// return `true`.
+#[must_use]
+pub fn package_has_server_start_script(
+    pkg: &fallow_config::PackageJson,
+    allow_framework_output_entry: bool,
+) -> bool {
+    let Some(scripts) = &pkg.scripts else {
+        return false;
+    };
+    let catalog = ScriptCatalog::from_scripts(scripts);
+    let mut queue: Vec<String> = scripts
+        .keys()
+        .filter(|name| {
+            matches!(
+                name.as_str(),
+                "start" | "prestart" | "poststart" | "serve" | "start:prod" | "serve:prod"
+            )
+        })
+        .cloned()
+        .collect();
+    let mut visited = rustc_hash::FxHashSet::default();
+    while let Some(name) = queue.pop() {
+        if !visited.insert(name.clone()) {
+            continue;
+        }
+        let Some(script) = scripts.get(&name) else {
+            continue;
+        };
+        if script_invokes_server_runtime(script, allow_framework_output_entry) {
+            return true;
+        }
+        queue.extend(super::referenced_package_scripts(script, &catalog));
+    }
+    false
+}
+
+fn script_invokes_server_runtime(script: &str, allow_framework_output_entry: bool) -> bool {
+    shell::split_shell_operators(script)
+        .into_iter()
+        .any(|segment| {
+            let words = shell::split_words(segment);
+            let tokens: Vec<&str> = words.iter().map(|word| word.value.as_ref()).collect();
+            command_invokes_server_runtime(&tokens, allow_framework_output_entry)
+        })
+}
+
+fn command_invokes_server_runtime(tokens: &[&str], allow_framework_output_entry: bool) -> bool {
+    let Some(idx) = shell::skip_initial_wrappers(tokens, 0) else {
+        return false;
+    };
+    let Some(runner_idx) = server_runtime_index(tokens, idx) else {
+        return false;
+    };
+    if !allow_framework_output_entry {
+        return true;
+    }
+    // For SvelteKit (`node build`, `node build/index.js`) and Nuxt/Nitro
+    // (`node .output/server/index.mjs`, `bun run .output/server/index.mjs`),
+    // starting the framework's compiled output does not indicate an independent
+    // Node server.
+    let runner = tool_name(tokens[runner_idx]);
+    if matches!(runner, "tsx" | "ts-node" | "babel-node" | "nodemon") {
+        return true;
+    }
+    let target = first_runner_target(runner, &tokens[runner_idx + 1..]);
+    !target.is_some_and(is_self_contained_framework_output_entry)
+}
+
+fn server_runtime_index(tokens: &[&str], idx: usize) -> Option<usize> {
+    let runner = tool_name(tokens[idx]);
+    if matches!(
+        runner,
+        "node" | "tsx" | "ts-node" | "babel-node" | "deno" | "pm2" | "pm2-runtime" | "nodemon"
+    ) {
+        return Some(idx);
+    }
+    if runner == "bun" {
+        let sub = tokens.get(idx + 1).copied();
+        let runs_file = match sub {
+            Some("run") => tokens
+                .get(idx + 2)
+                .is_some_and(|arg| looks_like_file_path(arg)),
+            Some(arg) => looks_like_file_path(arg),
+            None => false,
+        };
+        return runs_file.then_some(idx);
+    }
+    let bin_idx = invoked_binary_index(tokens, idx)?;
+    let bin = tool_name(tokens[bin_idx]);
+    matches!(
+        bin,
+        "node" | "tsx" | "ts-node" | "babel-node" | "deno" | "pm2" | "pm2-runtime" | "nodemon"
+    )
+    .then_some(bin_idx)
+}
+
+fn first_runner_target<'a>(runner: &str, args: &'a [&'a str]) -> Option<&'a str> {
+    let mut i = 0;
+    while let Some(&token) = args.get(i) {
+        if NODE_RUNNER_VALUE_FLAGS.contains(&token) {
+            i += 2;
+            continue;
+        }
+        if token.starts_with('-') || (runner == "bun" && matches!(token, "run" | "run-script")) {
+            i += 1;
+            continue;
+        }
+        return Some(token);
+    }
+    None
+}
+
+fn is_self_contained_framework_output_entry(target: &str) -> bool {
+    let normalized = target.trim_start_matches("./");
+    normalized == "build" || normalized.starts_with("build/") || normalized.starts_with(".output/")
+}
+
 /// Command names from the `ignoreCommandEntries` config key: the file
 /// arguments of these commands never become entry points. `*` matches every
 /// command. A name matches the command that receives the arguments, after
@@ -378,4 +737,79 @@ pub(super) fn extract_config_arg(token: &str, next: Option<&str>) -> Option<Stri
         return Some(next_token.to_string());
     }
     None
+}
+
+#[cfg(test)]
+mod production_output_guard_tests {
+    use super::*;
+    use fallow_config::PackageJson;
+
+    fn pkg_with_scripts(scripts: &[(&str, &str)]) -> PackageJson {
+        let map = scripts
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect();
+        PackageJson {
+            scripts: Some(map),
+            ..PackageJson::default()
+        }
+    }
+
+    #[test]
+    fn detects_production_only_install_across_wrappers_and_pm_flags() {
+        for cmd in [
+            "npm ci --omit=dev",
+            "pnpm -w install --prod",
+            "pnpm -w install -P",
+            "corepack pnpm install --prod",
+            "sh -c 'npm ci --omit=dev'",
+            "bash -lc \"corepack pnpm -w install --frozen-lockfile --prod\"",
+            "bun install --production",
+            "yarn --production",
+        ] {
+            assert!(
+                script_installs_production_only(cmd),
+                "expected production-only install detection for `{cmd}`"
+            );
+        }
+
+        for cmd in [
+            "vercel --prod",
+            "fallow --production",
+            "pnpm install",
+            "npm run build -- --prod",
+        ] {
+            assert!(
+                !script_installs_production_only(cmd),
+                "unexpected production-only install detection for `{cmd}`"
+            );
+        }
+    }
+
+    #[test]
+    fn detects_vite_ssr_and_explicit_config_through_package_managers() {
+        let ssr_pkg = pkg_with_scripts(&[("build:ssr", "pnpm vite build --ssr src/main.ts")]);
+        assert!(package_scripts_run_vite_ssr(&ssr_pkg));
+
+        let cfg_pkg = pkg_with_scripts(&[("build", "pnpm vite build -c config/server.ts")]);
+        assert!(package_scripts_pass_explicit_config(&cfg_pkg, &["vite"]));
+
+        let plain_pkg = pkg_with_scripts(&[("build", "pnpm vite build")]);
+        assert!(!package_scripts_run_vite_ssr(&plain_pkg));
+        assert!(!package_scripts_pass_explicit_config(&plain_pkg, &["vite"]));
+    }
+
+    #[test]
+    fn resolves_indirect_server_start_scripts_with_cycle_protection() {
+        let chained = pkg_with_scripts(&[("start", "npm run api"), ("api", "node src/server.js")]);
+        assert!(package_has_server_start_script(&chained, false));
+        assert!(package_has_server_start_script(&chained, true));
+
+        let cyclic = pkg_with_scripts(&[("start", "npm run a"), ("a", "npm run start")]);
+        assert!(!package_has_server_start_script(&cyclic, false));
+
+        let framework_out = pkg_with_scripts(&[("start", "node build/index.js")]);
+        assert!(package_has_server_start_script(&framework_out, false));
+        assert!(!package_has_server_start_script(&framework_out, true));
+    }
 }
