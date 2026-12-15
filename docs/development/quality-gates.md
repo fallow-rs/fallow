@@ -1011,6 +1011,14 @@ probe reads the parse cache counts only. Bare `fallow` runs duplication too.
 For the same reason, the mode shows a stale graph cache or duplication token
 cache only through a `STALE` difference, not through the reuse counts.
 
+The `Cache replay` CI job runs this replay on `fastify` and `vue-core` for a
+pull request that changes a source of cached facts.
+[CI placement](ci-placement.md#pull-request-only-ci-jobs) lists the paths.
+The job uses the merge base with the base branch of the pull request as the
+base ref. It runs on pull requests only. A change to cached facts in a path
+outside that list does not start the job. Run the replay by hand for such a
+change.
+
 For documentation and agent discovery, validate a clean Git-visible tree,
 classified root and maintainer documents, local links, repository source paths,
 portable references, adapter drift, cross-repository contracts, the docs index,

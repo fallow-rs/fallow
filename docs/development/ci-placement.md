@@ -252,6 +252,47 @@ Coverage falls back to computation on detector failure and publishes only after
 successful fresh computation. Supersession and release concurrency remain as
 specified above.
 
+## Pull-request-only CI jobs
+
+The `Cache replay` job (`cache-replay`) in `ci.yml` runs on pull requests
+only. It runs when a pull request changes one of these paths:
+
+- `crates/extract/src/**`
+- `crates/graph/src/**`
+- `crates/types/src/**`
+- `crates/core/src/package_credits.rs`
+- `crates/core/src/plugins/**`
+- `crates/config/src/config/resolution.rs`
+- `scripts/compare-binaries.mjs`
+- `scripts/lib/worktree.mjs`
+
+The job builds a debug binary of the merge base and of the pull request head.
+Then it runs `scripts/compare-binaries.mjs --cache-replay` on `fastify` and
+`vue-core`. A `STALE` or `ERROR` line fails the job. When the replay wrote
+output before the failure, the job uploads it as the `cache-replay`
+artifact. The step summary gives the cache version advice only for a `STALE`
+line. The duplication sources are not in the list: the replay cannot count
+the duplication token cache on a small project. It restores the
+Rust cache of the Check jobs and never saves a cache.
+
+Rule 2 of "Rule for new workflows" allows this job. It compares the pull
+request with its base branch. A push to `main` has no base to compare, so the
+job skips every push, also the push of the release commit.
+
+`PULL_REQUEST_ONLY_JOBS` in `scripts/workflow-policy.test.mjs` lists each
+such job. The policy test requires every other `ci.yml` job with an `if:` to
+run on the release push. For a job in the list, the test checks these rules:
+
+- Its `if:` is false for every push, also the release push.
+- Its `if:` is true for a pull request when its filter output is `true`.
+- Its `if:` is false for a pull request with any other filter output.
+- Its `if:` does not use `always()`.
+- The aggregate `CI` job needs it, passes a skipped result and fails on a
+  failed result.
+
+Add a job to the list only when it compares the pull request with its base
+branch. The test does not read the `if:` text to find these jobs.
+
 ## Rust cache retention
 
 `.github/actions/setup-rust` saves a Rust cache only on `main`, and pull

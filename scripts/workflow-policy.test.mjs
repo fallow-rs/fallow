@@ -2533,6 +2533,68 @@ test("CI runs the cloud login credential store tests with a real Secret Service"
   assert.match(indentedBlock(workflow, "ci-ok", 2), /needs: \[[^\n]*\blinux-keychain\b/u);
 });
 
+test("CI replays the caches of the merge base when a pull request changes cached facts", () => {
+  const workflow = readWorkflow(".github/workflows/ci.yml");
+  const job = indentedBlock(workflow, "cache-replay", 2);
+  const paths = listedPaths(indentedBlock(workflow, "cache-replay", 12));
+
+  // A comparison with the base catches what main cannot catch one commit
+  // later, so the job runs on pull requests only.
+  assert.match(
+    job,
+    /^ {4}if: github\.event_name == 'pull_request' && needs\.changes\.outputs\.cache-replay == 'true'$/mu,
+  );
+  assert.match(job, /^ {4}runs-on: ubuntu-26\.04$/mu);
+  assert.match(job, /persist-credentials: false/u);
+  // The merge base needs the full history of the head and the base.
+  assert.match(job, /ref: \$\{\{ github\.event\.pull_request\.head\.sha \}\}\n\s+fetch-depth: 0/u);
+  assert.match(job, /BASE_SHA: \$\{\{ github\.event\.pull_request\.base\.sha \}\}/u);
+  assert.match(job, /uses: \.\/\.github\/actions\/setup-rust\n\s+with:\n\s+shared-key: check\n/u);
+  assert.doesNotMatch(job, /save-if: 'true'/u);
+  assert.match(job, /node benchmarks\/download-fixtures\.mjs --only fastify,vue-core$/mu);
+  assert.match(
+    job,
+    /node scripts\/compare-binaries\.mjs --cache-replay --base-ref "\$MERGE_BASE"[\s\S]*--project benchmarks\/fixtures\/real-world\/fastify[\s\S]*--project benchmarks\/fixtures\/real-world\/vue-core/u,
+  );
+  // The replay output goes through tee, so the step needs pipefail to fail.
+  assert.match(
+    job,
+    /run: \|\n\s+set -euo pipefail\n\s+mkdir -p target\n\s+node scripts\/compare-binaries\.mjs --cache-replay/u,
+  );
+  assert.match(job, /- name: Upload the replay output\n\s+if: failure\(\)/u);
+  assert.match(job, /- name: Explain the failure\n\s+if: failure\(\)/u);
+  // The filter is exact: a wider filter runs two builds for a change that
+  // the replay cannot judge.
+  assert.deepEqual(paths, [
+    "crates/extract/src/**",
+    "crates/graph/src/**",
+    "crates/types/src/**",
+    "crates/core/src/package_credits.rs",
+    "crates/core/src/plugins/**",
+    "crates/config/src/config/resolution.rs",
+    "scripts/compare-binaries.mjs",
+    "scripts/lib/worktree.mjs",
+  ]);
+  assert.match(job, /^ {4}needs: changes$/mu);
+  assert.doesNotMatch(job, /continue-on-error/u);
+  // A failed merge-base command fails its own step.
+  assert.match(
+    job,
+    /sha=\$\(git merge-base HEAD "\$BASE_SHA"\)\n\s+echo "sha=\$sha" >> "\$GITHUB_OUTPUT"/u,
+  );
+  // Only a STALE line gets the cache version advice.
+  assert.match(job, /if grep -q -E '\^STALE ' target\/cache-replay\.log/u);
+  // Each cache version constant lives under a filtered path.
+  for (const file of ["crates/extract/src/cache/types.rs", "crates/graph/src/cache/mod.rs"]) {
+    assert.ok(matchesListedPath(paths, file), `the cache-replay filter must match ${file}`);
+  }
+  assert.match(
+    indentedBlock(workflow, "outputs", 4),
+    /cache-replay: \$\{\{ steps\.filter\.outputs\.cache-replay \}\}/u,
+  );
+  assert.match(indentedBlock(workflow, "ci-ok", 2), /needs: \[[^\n]*\bcache-replay\b/u);
+});
+
 test("the Linux keychain script fails when a test name matches no test", (t) => {
   const bin = mkdtempSync(join(tmpdir(), "fallow-linux-keychain-"));
   t.after(() => rmSync(bin, { recursive: true, force: true }));
@@ -3476,6 +3538,11 @@ test("coverage skips prose computation and publishes only successful fresh artif
   assert.match(indentedBlock(workflow, "publish", 2), /needs\.coverage\.result == 'success'/u);
 });
 
+// A job in this list compares the pull request with its base branch, so a push
+// has nothing to compare. The release push skips it. Only this list exempts a
+// job from the release check below.
+const PULL_REQUEST_ONLY_JOBS = ["cache-replay"];
+
 test("main scheduling conditions execute release checks and fail closed", async () => {
   const { runInNewContext } = await import("node:vm");
   const workflow = readWorkflow(".github/workflows/ci.yml");
@@ -3492,6 +3559,7 @@ test("main scheduling conditions execute release checks and fail closed", async 
     if (["changes", "ci-ok"].includes(name)) continue;
     const job = indentedBlock(workflow, name, 2);
     assert.ok(aggregate.includes(name), `${name} failures must reach CI`);
+    if (PULL_REQUEST_ONLY_JOBS.includes(name)) continue;
     const condition = job
       .match(/^    if: (.+)$/mu)?.[1]
       ?.replace(/^"|"$/gu, "")
@@ -3513,6 +3581,52 @@ test("main scheduling conditions execute release checks and fail closed", async 
     true,
     "failed coverage detection runs full even with stale false output",
   );
+});
+
+test("pull-request-only CI jobs run on a filtered pull request and never on a push", async () => {
+  const { runInNewContext } = await import("node:vm");
+  const workflow = readWorkflow(".github/workflows/ci.yml");
+  const aggregate = indentedBlock(workflow, "ci-ok", 2);
+  const releasePush = {
+    event_name: "push",
+    event: { head_commit: { message: "chore: release v1.2.3" } },
+  };
+  const pullRequest = { event_name: "pull_request", event: {} };
+  for (const name of PULL_REQUEST_ONLY_JOBS) {
+    const raw = indentedBlock(workflow, name, 2).match(/^ {4}if: (.+)$/mu)?.[1];
+    assert.ok(raw, `${name} needs a job-level if:`);
+    assert.doesNotMatch(raw, /always\(\)/u, `${name} must not run with always()`);
+    assert.match(aggregate, new RegExp(`needs: \\[[^\\n]*\\b${name}\\b`, "u"));
+    const condition = raw.replace(/^"|"$/gu, "").replace(/\.([\w]+-[\w-]+)/gu, '["$1"]');
+    const evaluate = (github, filter) =>
+      runInNewContext(condition, {
+        github,
+        needs: { changes: { outputs: { [name]: filter, "main-full": "true" } } },
+        startsWith: (value, prefix) => value.startsWith(prefix),
+        always: () => true,
+        cancelled: () => false,
+      });
+    for (const filter of ["true", "false", undefined]) {
+      assert.equal(evaluate(releasePush, filter), false, `${name} must skip the release push`);
+      assert.equal(
+        evaluate({ event_name: "push", event: {} }, filter),
+        false,
+        `${name} must skip a push`,
+      );
+    }
+    assert.equal(
+      evaluate(pullRequest, "true"),
+      true,
+      `${name} must run on a filtered pull request`,
+    );
+    for (const filter of ["false", "", undefined]) {
+      assert.equal(
+        evaluate(pullRequest, filter),
+        false,
+        `${name} must skip an unfiltered pull request`,
+      );
+    }
+  }
 });
 
 test("Miri caches restore on PRs but save only on main", async () => {
@@ -3958,19 +4072,23 @@ test("CI aggregate ignores optional selector failure while real Check failure pr
     .split("\n")
     .map((line) => line.slice(10))
     .join("\n");
-  for (const [result, success] of [
-    ["success", true],
-    ["skipped", true],
-    ["failure", false],
-    ["cancelled", false],
-  ]) {
-    const outcomes = names.map((name) => (name === "check" ? result : "success"));
-    const run = spawnSync(
-      "bash",
-      ["-c", script.replace(/\$\{\{ toJSON\(needs\.\*\.result\) \}\}/, JSON.stringify(outcomes))],
-      { encoding: "utf8" },
-    );
-    assert.equal(run.status === 0, success, run.stderr);
+  // A pull-request-only job is skipped on every push, so a skip must pass.
+  for (const job of ["check", ...PULL_REQUEST_ONLY_JOBS]) {
+    assert.ok(names.includes(job), `${job} must reach CI`);
+    for (const [result, success] of [
+      ["success", true],
+      ["skipped", true],
+      ["failure", false],
+      ["cancelled", false],
+    ]) {
+      const outcomes = names.map((name) => (name === job ? result : "success"));
+      const run = spawnSync(
+        "bash",
+        ["-c", script.replace(/\$\{\{ toJSON\(needs\.\*\.result\) \}\}/, JSON.stringify(outcomes))],
+        { encoding: "utf8" },
+      );
+      assert.equal(run.status === 0, success, `${job} ${result}: ${run.stderr}`);
+    }
   }
   const rustPaths = listedPaths(indentedBlock(indentedBlock(workflow, "changes", 2), "rust", 12));
   for (const path of ["scripts/select-heavy-runner.mjs", "scripts/select-heavy-runner.test.mjs"])
