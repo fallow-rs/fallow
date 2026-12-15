@@ -27,6 +27,22 @@ fn v4_keys(key: &str) -> Vec<&str> {
     if codes.is_empty() { vec![key] } else { codes }
 }
 
+/// The v4 report code of a v3 report code.
+pub(super) fn v4_code(code: &'static str) -> &'static str {
+    RENAMED_CODES
+        .iter()
+        .find(|(old, _)| *old == code)
+        .map_or(code, |(_, new)| new)
+}
+
+/// The report codes of the boundary rules, which share one v3 key.
+pub(super) fn boundary_codes() -> Vec<&'static str> {
+    v4_keys(BOUNDARY_KEY)
+}
+
+/// The v3 key that sets the severity of all three boundary rules.
+const BOUNDARY_KEY: &str = "boundary-violation";
+
 /// The main v4 key of a v3 rule key that v4 renames.
 pub(super) fn v4_name(key: &str) -> Option<&'static str> {
     if let Some((_, new)) = RENAMED_CODES.iter().find(|(old, _)| *old == key) {

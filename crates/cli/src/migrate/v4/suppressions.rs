@@ -10,10 +10,14 @@ use std::path::Path;
 use fallow_config::{FallowConfig, OutputFormat};
 
 use super::files::{Edit, Plan};
-use super::suppression_tokens::{BOUNDARY_CODES, TokenRewrite, suppression_token};
+use super::rule_codes::boundary_codes;
+use super::suppression_tokens::{TokenRewrite, suppression_token};
 
 /// The text that each line suppression comment starts with.
 const MARKER: &str = "fallow-ignore-";
+
+/// The boundary rule for files outside every zone.
+const COVERAGE_CODE: &str = "boundary-coverage";
 
 /// A token replacement: byte offset, old length, new text.
 type Replacement = (usize, usize, String);
@@ -221,14 +225,10 @@ impl Rewrite {
         let Some(last) = boundary.len().checked_sub(1) else {
             return;
         };
-        let wanted: &[&str] = if file_level {
-            &BOUNDARY_CODES
-        } else {
-            &[BOUNDARY_CODES[0], BOUNDARY_CODES[2]]
-        };
-        let missing: Vec<&str> = wanted
-            .iter()
-            .copied()
+        // Coverage findings are file level, so only a file comment reaches them.
+        let missing: Vec<&str> = boundary_codes()
+            .into_iter()
+            .filter(|code| file_level || *code != COVERAGE_CODE)
             .filter(|code| boundary.iter().all(|(_, _, have)| have != code))
             .collect();
         for (index, (start, token, code)) in boundary.iter().enumerate() {

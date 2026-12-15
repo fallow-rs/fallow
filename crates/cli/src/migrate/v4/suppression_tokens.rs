@@ -1,34 +1,15 @@
 //! The v4 form of a v3 suppression token.
 //!
 //! In v4, the report code (the `rule` value of a JSON finding) is the only
-//! name of a rule. v4 renames two report codes.
+//! name of a rule. `rule_codes` holds the codes that v4 renames.
 
 use fallow_types::issue_meta::issue_meta_for_token;
 
-/// Report codes that v4 renames.
-const V4_RENAMES: [(&str, &str); 2] = [
-    ("coverage-gaps", "coverage-gap"),
-    ("weakened-tests", "weakened-test"),
-];
-
-/// The three boundary rules. v3 gives them one suppression kind. v4 gives
-/// each rule its own token.
-pub(super) const BOUNDARY_CODES: [&str; 3] = [
-    "boundary-violation",
-    "boundary-coverage",
-    "boundary-call-violation",
-];
+use super::rule_codes::{boundary_codes, v4_code};
 
 /// The scoped form of a policy suppression token.
 const POLICY_SCOPE: &str = "policy-violation:";
 const POLICY_SCOPE_ALIAS: &str = "policy-violations:";
-
-fn v4_code(code: &'static str) -> &'static str {
-    V4_RENAMES
-        .iter()
-        .find(|(old, _)| *old == code)
-        .map_or(code, |(_, new)| new)
-}
 
 /// What the migration does with one suppression token.
 #[derive(Debug, PartialEq, Eq)]
@@ -59,7 +40,7 @@ pub(super) fn suppression_token(token: &str) -> TokenRewrite {
         return TokenRewrite::Unknown;
     };
     let code = v4_code(meta.code);
-    if BOUNDARY_CODES.contains(&code) {
+    if boundary_codes().contains(&code) {
         TokenRewrite::Boundary(code.to_owned())
     } else if code == token {
         TokenRewrite::Keep
