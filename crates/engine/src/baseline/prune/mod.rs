@@ -179,13 +179,16 @@ impl BaselinePruneRefusal {
 /// with no entries has nothing to lose.
 fn check_saved_mode(
     content: &str,
+    kind: BaselineKind,
     entries: usize,
     run: BaselineMode,
 ) -> Result<(), BaselinePruneRefusal> {
     if entries == 0 {
         return Ok(());
     }
-    let saved = BaselineMode::from_saved_names(&super::saved_scope_reasons(content));
+    // A version 4 file records the mode in its settings.
+    let content = super::v4_read::v3_view(content, kind);
+    let saved = BaselineMode::from_saved_names(&super::saved_scope_reasons(&content));
     if saved == run {
         return Ok(());
     }
@@ -195,11 +198,14 @@ fn check_saved_mode(
     })
 }
 
+/// Parse the file as the v3 file of `kind`. A version 4 file from
+/// `fallow migrate v4` gives the v3 view of its section.
 fn parse_own_kind(
     content: &str,
     kind: BaselineKind,
 ) -> Result<serde_json::Value, BaselinePruneRefusal> {
-    let parsed = serde_json::from_str::<serde_json::Value>(content)
+    let content = super::v4_read::v3_view(content, kind);
+    let parsed = serde_json::from_str::<serde_json::Value>(&content)
         .map_err(|error| BaselinePruneRefusal::Parse(json_error_position(&error)))?;
     match classify_baseline_value(&parsed, kind) {
         BaselineFileKind::Own | BaselineFileKind::NotAnObject => Ok(parsed),
@@ -247,12 +253,20 @@ fn is_empty_json(value: &serde_json::Value) -> bool {
     }
 }
 
+/// Serialize the pruned baseline. A version 4 `original` keeps its format.
 fn serialize<T: serde::Serialize>(
     baseline: &T,
+    original: &str,
+    kind: BaselineKind,
     trailing_newline: bool,
 ) -> Result<String, BaselinePruneRefusal> {
     let mut json = serde_json::to_string_pretty(baseline)
         .map_err(|error| BaselinePruneRefusal::Parse(error.to_string()))?;
+    if let Some(container) = super::v4_read::into_container(original, kind, &json)
+        .map_err(BaselinePruneRefusal::Parse)?
+    {
+        return Ok(container);
+    }
     if trailing_newline {
         json.push('\n');
     }
@@ -324,7 +338,7 @@ pub fn prune_dead_code_baseline(
     }
 
     let entries_before = baseline.total_entries();
-    check_saved_mode(content, entries_before, mode)?;
+    check_saved_mode(content, BaselineKind::DeadCode, entries_before, mode)?;
     let paths = IdentityPaths::new(root);
     // A finding that the cascade filter hid still exists, so its entry stays.
     let hidden = results.cascade.hidden.to_results();
@@ -349,7 +363,7 @@ pub fn prune_dead_code_baseline(
         None
     } else {
         baseline.kind = Some(BaselineKind::DeadCode);
-        Some(serialize(&baseline, true)?)
+        Some(serialize(&baseline, content, BaselineKind::DeadCode, true)?)
     };
     Ok(BaselinePrune {
         entries_before,
@@ -396,6 +410,7 @@ pub fn prune_dupes_baseline(
     }
     check_saved_mode(
         content,
+        BaselineKind::Dupes,
         entries_before,
         BaselineMode {
             production,
@@ -455,7 +470,7 @@ pub fn prune_dupes_baseline(
         entries_after: baseline.entry_count(),
         removed,
         tightened: Vec::new(),
-        content: Some(serialize(&baseline, false)?),
+        content: Some(serialize(&baseline, content, BaselineKind::Dupes, false)?),
     })
 }
 
@@ -496,6 +511,7 @@ pub fn prune_health_baseline(
     let entries_before = baseline.prunable_slot_count();
     check_saved_mode(
         content,
+        BaselineKind::Health,
         entries_before,
         BaselineMode {
             production,
@@ -552,7 +568,7 @@ pub fn prune_health_baseline(
         None
     } else {
         baseline.kind = Some(BaselineKind::Health);
-        Some(serialize(&baseline, false)?)
+        Some(serialize(&baseline, content, BaselineKind::Health, false)?)
     };
     Ok(BaselinePrune {
         entries_before,

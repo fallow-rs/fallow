@@ -10,6 +10,10 @@ use serde_json::{Map, Value, json};
 
 use super::BaselineKind;
 
+#[path = "v4_write.rs"]
+mod write;
+pub(super) use write::into_container;
+
 /// The section names of an analysis: the v4 name first, then the name that an
 /// earlier v3 build wrote.
 fn section_names(kind: BaselineKind) -> [&'static str; 2] {
