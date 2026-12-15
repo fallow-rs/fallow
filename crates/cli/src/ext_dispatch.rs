@@ -401,15 +401,13 @@ pub fn host_context(cli: &Cli, fmt: &crate::FormatConfig) -> HostContext {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
-    use super::*;
-    #[cfg(unix)]
     #[test]
     fn signal_exit_reports_the_child_status_without_an_install_hint() {
         use std::os::unix::process::ExitStatusExt as _;
         let status = std::process::ExitStatus::from_raw(15);
-        let err = exit_status("fallow-connect", status).expect_err("signal");
+        let err = super::exit_status("fallow-connect", status).expect_err("signal");
         assert!(err.message.contains(&status.to_string()));
         assert!(err.help.is_none());
     }
