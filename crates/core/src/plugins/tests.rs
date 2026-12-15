@@ -98,7 +98,7 @@ fn plugin_result_is_empty_only_when_every_field_is_empty() {
 
     assert!(PluginResult::default().is_empty());
 
-    let rows: [(&str, Fill); 19] = [
+    let rows: [(&str, Fill); 20] = [
         ("entry_patterns", |r| {
             r.entry_patterns.push(PathRule::new("src/*.ts"));
         }),
@@ -191,6 +191,10 @@ fn plugin_result_is_empty_only_when_every_field_is_empty() {
                 config_path: PathBuf::from("/project/tsconfig.json"),
                 automatic_react: false,
             });
+        }),
+        ("tsconfig_references", |r| {
+            r.tsconfig_references
+                .push(PathBuf::from("/project/tsconfig.app.json"));
         }),
         ("web_server_app_dirs", |r| {
             r.web_server_app_dirs.push(PathBuf::from("/project/app"));

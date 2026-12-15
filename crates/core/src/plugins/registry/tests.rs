@@ -629,6 +629,7 @@ fn process_config_result_merges_all_fields() {
         jsx_import_sources: vec![],
         jsx_package_credits: vec![],
         tsconfig_jsx_dirs: Vec::new(),
+        tsconfig_references: Vec::new(),
         web_server_app_dirs: Vec::new(),
     };
     process_config_result("test-plugin", config_result, &mut aggregated, None).unwrap();

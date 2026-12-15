@@ -101,9 +101,9 @@ impl Plugin for TypeScriptPlugin {
         config_path: &Path,
         source: &str,
         root: &Path,
-        _project_root: &Path,
+        project_root: &Path,
     ) -> PluginResult {
-        let mut result = self.resolve_config(config_path, source, root);
+        let mut result = self.resolve_config_in_project(config_path, source, root, project_root);
         if let Some(merged) = fallow_config::MergedTsconfig::read_with_source(config_path, source) {
             super::tsc_project_entries::add_project_entries(&merged, root, &mut result);
         }
@@ -111,6 +111,16 @@ impl Plugin for TypeScriptPlugin {
     }
 
     fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
+        self.resolve_config_in_project(config_path, source, root, root)
+    }
+
+    fn resolve_config_in_project(
+        &self,
+        config_path: &Path,
+        source: &str,
+        root: &Path,
+        project_root: &Path,
+    ) -> PluginResult {
         let mut result = PluginResult::default();
 
         let is_json = config_path.extension().is_some_and(|ext| ext == "json");
@@ -150,12 +160,15 @@ impl Plugin for TypeScriptPlugin {
             }
         }
 
-        // TypeScript reads `types`, `jsx`, `jsxImportSource` and `paths`
-        // through the `extends` chain, so the plugin reads the merged config.
-        if let Some(merged) = fallow_config::MergedTsconfig::read_with_source(config_path, source) {
-            parse_tsconfig_types(&merged, &mut result);
-            parse_tsconfig_jsx(&merged, config_path, &mut result);
-            parse_tsconfig_paths(&merged, root, &mut result);
+        let merged = read_merged_tsconfig_guarded(config_path, source, project_root);
+        // TypeScript reads `types`, `jsx`, `jsxImportSource`, `importHelpers`,
+        // and `paths` through the `extends` chain, so the plugin reads the
+        // merged config.
+        if let Some(merged) = &merged {
+            parse_tsconfig_types(merged, &mut result);
+            parse_tsconfig_jsx(merged, config_path, &mut result);
+            parse_tsconfig_import_helpers(merged, &mut result);
+            parse_tsconfig_paths(merged, root, &mut result);
         }
 
         let plugin_site = TsconfigSite {
@@ -167,10 +180,45 @@ impl Plugin for TypeScriptPlugin {
 
         parse_tsconfig_content_mappers(&parse_source, parse_path, &mut result);
 
-        parse_tsconfig_references(&parse_source, parse_path, root, &mut result);
+        let reference_paths =
+            parse_tsconfig_references(&parse_source, parse_path, root, &mut result);
+        record_tsconfig_references(
+            config_path,
+            &reference_paths,
+            root,
+            project_root,
+            &mut result,
+        );
 
         result
     }
+}
+
+/// Read `config_path` and its `extends` chain with every parent guarded to
+/// `project_root`'s read scope.
+fn read_merged_tsconfig_guarded(
+    config_path: &Path,
+    source: &str,
+    project_root: &Path,
+) -> Option<fallow_config::MergedTsconfig> {
+    let parsed_leaf = fallow_config::jsonc::parse_to_value::<serde_json::Value>(
+        source.trim_start_matches('\u{FEFF}'),
+    )
+    .ok()
+    .map(std::sync::Arc::new)?;
+    let normalized_leaf = config_parser::lexical_normalize(config_path);
+    let load = |path: &Path| {
+        if config_parser::lexical_normalize(path) == normalized_leaf {
+            return Some(std::sync::Arc::clone(&parsed_leaf));
+        }
+        let content = crate::discover::project_read::read_project_file(project_root, path)?;
+        fallow_config::jsonc::parse_to_value::<serde_json::Value>(
+            content.trim_start_matches('\u{FEFF}'),
+        )
+        .ok()
+        .map(std::sync::Arc::new)
+    };
+    fallow_config::MergedTsconfig::read_with_loader(config_path, &load)
 }
 
 /// Credit the packages of the merged `compilerOptions.types`, with the
@@ -550,12 +598,80 @@ fn parse_tsconfig_content_mappers(source: &str, path: &Path, result: &mut Plugin
     });
 }
 
-/// Extract `references[].path` from a tsconfig and add them as setup files.
-fn parse_tsconfig_references(source: &str, path: &Path, root: &Path, result: &mut PluginResult) {
+/// Credit `tslib` when the merged `compilerOptions.importHelpers` is `true`.
+/// TypeScript emits helper imports from `tslib` without any source import.
+fn parse_tsconfig_import_helpers(
+    merged: &fallow_config::MergedTsconfig,
+    result: &mut PluginResult,
+) {
+    if merged.compiler_option_bool("importHelpers") == Some(true) {
+        result.referenced_dependencies.push("tslib".to_owned());
+    }
+}
+
+/// Resolve a `references[].path` entry against `base_dir`, normalizing
+/// separators and appending `tsconfig.json` when the target is a directory path.
+pub(super) fn resolve_reference_tsconfig(base_dir: &Path, ref_path: &str) -> PathBuf {
+    let normalized_ref = config_parser::path_from_config_string(ref_path);
+    let target = config_parser::lexical_normalize(&base_dir.join(normalized_ref));
+    if target.extension().is_some_and(|ext| ext == "json") {
+        target
+    } else {
+        target.join("tsconfig.json")
+    }
+}
+
+/// Extract raw `references[].path` entries from a parsed tsconfig JSON value.
+pub(super) fn extract_reference_paths_from_value(value: &serde_json::Value) -> Vec<String> {
+    value
+        .get("references")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.get("path")?.as_str().map(ToOwned::to_owned))
+        .collect()
+}
+
+/// Record in-root `references[].path` tsconfig files on `result` so the
+/// post-plugin tsconfig pass can inspect custom-named leaves and preserve
+/// explicitly referenced configs from base-config pruning.
+fn record_tsconfig_references(
+    config_path: &Path,
+    reference_paths: &[String],
+    root: &Path,
+    project_root: &Path,
+    result: &mut PluginResult,
+) {
+    if reference_paths.is_empty() {
+        return;
+    }
+    let base_dir = config_path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(root);
+    for ref_path in reference_paths {
+        let target = resolve_reference_tsconfig(base_dir, ref_path);
+        if config_parser::is_inside_root(&target, project_root)
+            && !result.tsconfig_references.contains(&target)
+        {
+            result.tsconfig_references.push(target);
+        }
+    }
+}
+
+/// Extract `references[].path` from a tsconfig, add them as setup files, and
+/// return the raw path strings.
+fn parse_tsconfig_references(
+    source: &str,
+    path: &Path,
+    root: &Path,
+    result: &mut PluginResult,
+) -> Vec<String> {
     use oxc_ast::ast::{Expression, ObjectPropertyKind, PropertyKey};
 
     use oxc_span::SourceType;
 
+    let mut reference_paths = Vec::new();
     let source_type = SourceType::from_path(path).unwrap_or_default();
     fallow_extract::parse_bounded_or_default(source, source_type, |parsed| {
         let Some(obj) = config_parser::find_config_object(&parsed.program) else {
@@ -595,6 +711,7 @@ fn parse_tsconfig_references(source: &str, path: &Path, root: &Path, result: &mu
                                             ref_target.join("tsconfig.json")
                                         };
                                         result.setup_files.push(tsconfig_path);
+                                        reference_paths.push(ref_path);
                                     }
                                 }
                             }
@@ -604,6 +721,7 @@ fn parse_tsconfig_references(source: &str, path: &Path, root: &Path, result: &mu
             }
         }
     });
+    reference_paths
 }
 
 #[cfg(test)]
@@ -1068,6 +1186,134 @@ mod tests {
             result
                 .referenced_dependencies
                 .contains(&"@types/node".to_string())
+        );
+    }
+
+    #[test]
+    fn resolve_config_import_helpers_credits_tslib_only_when_true() {
+        let plugin = TypeScriptPlugin;
+        let enabled = plugin.resolve_config(
+            Path::new("tsconfig.json"),
+            r#"{"compilerOptions": {"importHelpers": true}}"#,
+            Path::new("/project"),
+        );
+        assert!(
+            enabled
+                .referenced_dependencies
+                .contains(&"tslib".to_string()),
+            "importHelpers: true must credit tslib (issue #6630)"
+        );
+
+        for source in [
+            r#"{"compilerOptions": {"importHelpers": false}}"#,
+            r#"{"compilerOptions": {"strict": true}}"#,
+            r#"{"compilerOptions": {"importHelpers": "true"}}"#,
+        ] {
+            let result =
+                plugin.resolve_config(Path::new("tsconfig.json"), source, Path::new("/project"));
+            assert!(
+                !result
+                    .referenced_dependencies
+                    .contains(&"tslib".to_string()),
+                "must not credit tslib for {source}: {:?}",
+                result.referenced_dependencies
+            );
+        }
+    }
+
+    #[test]
+    fn import_helpers_inherited_through_extends_and_respects_false_override() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path();
+        std::fs::write(
+            root.join("base.json"),
+            r#"{"compilerOptions": {"importHelpers": true}}"#,
+        )
+        .expect("write base");
+        std::fs::write(root.join("tsconfig.json"), r#"{"extends": "./base.json"}"#)
+            .expect("write tsconfig");
+
+        let inherited = resolve_project_tsconfig(root);
+        assert!(
+            inherited
+                .referenced_dependencies
+                .contains(&"tslib".to_string()),
+            "inherited importHelpers: true must credit tslib"
+        );
+
+        std::fs::write(
+            root.join("tsconfig.json"),
+            r#"{"extends": "./base.json", "compilerOptions": {"importHelpers": false}}"#,
+        )
+        .expect("write overridden tsconfig");
+
+        let overridden = resolve_project_tsconfig(root);
+        assert!(
+            !overridden
+                .referenced_dependencies
+                .contains(&"tslib".to_string()),
+            "child importHelpers: false must override parent importHelpers: true"
+        );
+    }
+
+    #[test]
+    fn solution_tsconfig_records_in_root_references_only_and_normalizes_separators() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let project = dir.path().join("project");
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(project.join("configs")).expect("create configs dir");
+        std::fs::create_dir_all(&outside).expect("create outside dir");
+        std::fs::write(
+            project.join("configs/app.json"),
+            r#"{"compilerOptions": {"importHelpers": true}}"#,
+        )
+        .expect("write referenced config");
+        std::fs::write(
+            outside.join("escape.json"),
+            r#"{"compilerOptions": {"importHelpers": true}}"#,
+        )
+        .expect("write outside config");
+        std::fs::write(
+            project.join("tsconfig.json"),
+            r#"{"files": [], "references": [{"path": ".\\configs\\app.json"}, {"path": "../outside/escape.json"}]}"#,
+        )
+        .expect("write solution tsconfig");
+
+        let result = resolve_project_tsconfig(&project);
+        assert_eq!(
+            result.tsconfig_references,
+            vec![project.join("configs/app.json")]
+        );
+        assert!(
+            !result
+                .referenced_dependencies
+                .contains(&"tslib".to_string()),
+            "solution tsconfig itself must not take ownership of a referenced config's tslib credit"
+        );
+    }
+
+    #[test]
+    fn import_helpers_does_not_read_extends_parent_outside_project_root() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let project = dir.path().join("project");
+        std::fs::create_dir_all(&project).expect("create project dir");
+        std::fs::write(
+            dir.path().join("outside.json"),
+            r#"{"compilerOptions": {"importHelpers": true}}"#,
+        )
+        .expect("write outside parent");
+        std::fs::write(
+            project.join("tsconfig.json"),
+            r#"{"extends": "../outside.json"}"#,
+        )
+        .expect("write tsconfig");
+
+        let result = resolve_project_tsconfig(&project);
+        assert!(
+            !result
+                .referenced_dependencies
+                .contains(&"tslib".to_string()),
+            "parent outside project root must not be read"
         );
     }
 }

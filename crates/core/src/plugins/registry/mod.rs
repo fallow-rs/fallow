@@ -22,7 +22,7 @@ mod plugin_diagnostics;
 mod tooling_evidence;
 mod virtual_module;
 
-pub(crate) use config_scope::credit_config_package;
+pub(crate) use config_scope::{credit_config_package, scope_tsconfig_import_helpers};
 #[cfg(test)]
 use plugin_diagnostics::PluginDiagnostic;
 use plugin_diagnostics::{
@@ -587,6 +587,10 @@ pub struct AggregatedPluginResult {
     /// The directories of the tsconfig files that set the JSX runtime of
     /// TypeScript files, each with the runtime that the tsconfig selects.
     pub tsconfig_jsx_dirs: Vec<TsconfigJsxDir>,
+    /// In-root tsconfig files named by `references[].path`.
+    pub tsconfig_references: Vec<PathBuf>,
+    /// In-root tsconfig files targeted by `tsc`/`tsgo`/`tsrs` scripts.
+    pub tsconfig_script_targets: Vec<PathBuf>,
     /// The directories of the apps that an end-to-end runner starts as its
     /// web server. Entry discovery moves the runtime entry points below such
     /// a directory to the support role when the directory is not a workspace
@@ -1184,6 +1188,16 @@ impl PluginRegistry {
                 .unwrap_or(&config_file.binary);
             for plugin in &self.plugins {
                 let plugin = plugin.as_ref();
+                if !plugin.script_config_binaries().contains(&binary) {
+                    continue;
+                }
+                config_scope::record_tsconfig_script_target(
+                    plugin,
+                    package_root,
+                    &config_file.path,
+                    project_root,
+                    &mut aggregated,
+                );
                 let handled_by_normal_run = in_package_root
                     && plugin
                         .enablers()
@@ -1192,7 +1206,7 @@ impl PluginRegistry {
                     && cached_plugin_config_matchers(plugin)
                         .iter()
                         .any(|m| m.is_match(rel_path.as_str()));
-                if !plugin.script_config_binaries().contains(&binary) || handled_by_normal_run {
+                if handled_by_normal_run {
                     continue;
                 }
                 if !super::config_parser::is_inside_root(&abs_path, project_root) {

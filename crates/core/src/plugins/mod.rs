@@ -218,6 +218,8 @@ pub struct PluginResult {
     /// Vite then does not use its own default runtime for the TypeScript
     /// files below these directories.
     tsconfig_jsx_dirs: Vec<registry::TsconfigJsxDir>,
+    /// In-root tsconfig files named by `references[].path` of a tsconfig.
+    tsconfig_references: Vec<PathBuf>,
     /// The directories of the apps that an end-to-end runner starts as its
     /// web server. See [`web_server_app`].
     web_server_app_dirs: Vec<PathBuf>,
@@ -782,6 +784,7 @@ impl PluginResult {
             && self.framework_static_dir_mappings.is_empty()
             && self.federation_sources.is_empty()
             && self.tsconfig_jsx_dirs.is_empty()
+            && self.tsconfig_references.is_empty()
             && self.web_server_app_dirs.is_empty()
     }
 }
