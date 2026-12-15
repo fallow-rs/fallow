@@ -11,7 +11,6 @@
 //! Findings are CANDIDATES for downstream agent verification, NOT verified
 //! vulnerabilities.
 
-use fallow_config::Severity;
 use fallow_core::results::{AnalysisResults, SecurityFinding, SecurityFindingKind};
 use fallow_types::extract::SecurityUrlShape;
 
@@ -20,7 +19,7 @@ use super::common::{create_config_with_rules, fixture_path};
 fn analyze_with_security_sink(fixture: &str) -> AnalysisResults {
     let root = fixture_path(fixture);
     let config = create_config_with_rules(root, |rules| {
-        rules.security_sink = Severity::Warn;
+        super::common::enable_security_group(rules, "security-sinks");
     });
     crate::run(&config).expect("analysis should succeed")
 }
@@ -1001,7 +1000,7 @@ export function parseAll(input: string, opts: Record<string, unknown>): unknown[
     .expect("write index.ts");
 
     let config = create_config_with_rules(root.to_path_buf(), |rules| {
-        rules.security_sink = Severity::Warn;
+        super::common::enable_security_group(rules, "security-sinks");
     });
     let results = crate::run(&config).expect("analysis should succeed");
     assert_eq!(
@@ -1045,7 +1044,7 @@ export function parseUnsafe(input: string, cb: (doc: unknown) => void): unknown[
     .expect("write index.ts");
 
     let config = create_config_with_rules(root.to_path_buf(), |rules| {
-        rules.security_sink = Severity::Warn;
+        super::common::enable_security_group(rules, "security-sinks");
     });
     let results = crate::run(&config).expect("analysis should succeed");
     assert_eq!(
@@ -1082,7 +1081,7 @@ export function parseV3(input: string): unknown[] {
     .expect("write index.ts");
 
     let config = create_config_with_rules(root.to_path_buf(), |rules| {
-        rules.security_sink = Severity::Warn;
+        super::common::enable_security_group(rules, "security-sinks");
     });
     let results = crate::run(&config).expect("analysis should succeed");
     let lines: Vec<u32> = results
@@ -1130,7 +1129,7 @@ export function parseCatalog(input: string): unknown {
     .expect("write index.ts");
 
     let config = create_config_with_rules(root.to_path_buf(), |rules| {
-        rules.security_sink = Severity::Warn;
+        super::common::enable_security_group(rules, "security-sinks");
     });
     let results = crate::run(&config).expect("analysis should succeed");
     assert_eq!(
@@ -1169,7 +1168,7 @@ export function parseResolved(input: string): unknown {
     .expect("write index.ts");
 
     let config = create_config_with_rules(root.to_path_buf(), |rules| {
-        rules.security_sink = Severity::Warn;
+        super::common::enable_security_group(rules, "security-sinks");
     });
     let results = crate::run(&config).expect("analysis should succeed");
     assert_eq!(
@@ -1213,7 +1212,7 @@ export function parseLegacy(input: string): unknown {
     .expect("write legacy index.ts");
 
     let config = create_config_with_rules(root.to_path_buf(), |rules| {
-        rules.security_sink = Severity::Warn;
+        super::common::enable_security_group(rules, "security-sinks");
     });
     let results = crate::run(&config).expect("analysis should succeed");
     assert_eq!(

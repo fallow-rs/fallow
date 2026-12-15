@@ -355,8 +355,56 @@
             "unresolved-catalog-reference": true,
             "unused-dependency-override": true,
             "misconfigured-dependency-override": true,
-            "security-sink": true,
-            "security-client-server-leak": true,
+            "client-server-leak": true,
+            "server-only-import": true,
+            "angular-trusted-html": true,
+            "cleartext-transport": true,
+            "code-injection": true,
+            "command-injection": true,
+            "dangerous-html": true,
+            "deprecated-cipher": true,
+            "dom-document-write": true,
+            "dynamic-module-load": true,
+            "dynamic-regex": true,
+            "electron-unsafe-webpreferences": true,
+            "hardcoded-secret": true,
+            "header-injection": true,
+            "insecure-cookie": true,
+            "insecure-randomness": true,
+            "insecure-temp-file": true,
+            "jquery-html": true,
+            "jwt-alg-none": true,
+            "jwt-verify-missing-algorithms": true,
+            "llm-call-injection": true,
+            "mass-assignment": true,
+            "mysql-multiple-statements": true,
+            "nextjs-open-redirect": true,
+            "nosql-injection": true,
+            "open-redirect": true,
+            "path-traversal": true,
+            "permissive-cors": true,
+            "postmessage-wildcard-origin": true,
+            "prototype-pollution": true,
+            "react-router-open-redirect": true,
+            "redos-regex": true,
+            "remix-open-redirect": true,
+            "resource-amplification": true,
+            "route-send-file": true,
+            "secret-pii-log": true,
+            "secret-to-network": true,
+            "sql-injection": true,
+            "ssrf": true,
+            "ssti": true,
+            "template-escape-bypass": true,
+            "tls-validation-disabled": true,
+            "unsafe-buffer-alloc": true,
+            "unsafe-deserialization": true,
+            "weak-crypto": true,
+            "webview-injection": true,
+            "world-writable-permission": true,
+            "xpath-injection": true,
+            "xxe": true,
+            "zip-slip": true,
             "prop-drilling": true,
             "thin-wrapper": true,
             "duplicate-prop-shape": true
@@ -528,10 +576,154 @@
             "misconfigured-dependency-override": {
               "type": "boolean"
             },
-            "security-sink": {
+            "client-server-leak": {
               "type": "boolean"
             },
-            "security-client-server-leak": {
+            "server-only-import": {
+              "type": "boolean"
+            },
+            "angular-trusted-html": {
+              "type": "boolean"
+            },
+            "cleartext-transport": {
+              "type": "boolean"
+            },
+            "code-injection": {
+              "type": "boolean"
+            },
+            "command-injection": {
+              "type": "boolean"
+            },
+            "dangerous-html": {
+              "type": "boolean"
+            },
+            "deprecated-cipher": {
+              "type": "boolean"
+            },
+            "dom-document-write": {
+              "type": "boolean"
+            },
+            "dynamic-module-load": {
+              "type": "boolean"
+            },
+            "dynamic-regex": {
+              "type": "boolean"
+            },
+            "electron-unsafe-webpreferences": {
+              "type": "boolean"
+            },
+            "hardcoded-secret": {
+              "type": "boolean"
+            },
+            "header-injection": {
+              "type": "boolean"
+            },
+            "insecure-cookie": {
+              "type": "boolean"
+            },
+            "insecure-randomness": {
+              "type": "boolean"
+            },
+            "insecure-temp-file": {
+              "type": "boolean"
+            },
+            "jquery-html": {
+              "type": "boolean"
+            },
+            "jwt-alg-none": {
+              "type": "boolean"
+            },
+            "jwt-verify-missing-algorithms": {
+              "type": "boolean"
+            },
+            "llm-call-injection": {
+              "type": "boolean"
+            },
+            "mass-assignment": {
+              "type": "boolean"
+            },
+            "mysql-multiple-statements": {
+              "type": "boolean"
+            },
+            "nextjs-open-redirect": {
+              "type": "boolean"
+            },
+            "nosql-injection": {
+              "type": "boolean"
+            },
+            "open-redirect": {
+              "type": "boolean"
+            },
+            "path-traversal": {
+              "type": "boolean"
+            },
+            "permissive-cors": {
+              "type": "boolean"
+            },
+            "postmessage-wildcard-origin": {
+              "type": "boolean"
+            },
+            "prototype-pollution": {
+              "type": "boolean"
+            },
+            "react-router-open-redirect": {
+              "type": "boolean"
+            },
+            "redos-regex": {
+              "type": "boolean"
+            },
+            "remix-open-redirect": {
+              "type": "boolean"
+            },
+            "resource-amplification": {
+              "type": "boolean"
+            },
+            "route-send-file": {
+              "type": "boolean"
+            },
+            "secret-pii-log": {
+              "type": "boolean"
+            },
+            "secret-to-network": {
+              "type": "boolean"
+            },
+            "sql-injection": {
+              "type": "boolean"
+            },
+            "ssrf": {
+              "type": "boolean"
+            },
+            "ssti": {
+              "type": "boolean"
+            },
+            "template-escape-bypass": {
+              "type": "boolean"
+            },
+            "tls-validation-disabled": {
+              "type": "boolean"
+            },
+            "unsafe-buffer-alloc": {
+              "type": "boolean"
+            },
+            "unsafe-deserialization": {
+              "type": "boolean"
+            },
+            "weak-crypto": {
+              "type": "boolean"
+            },
+            "webview-injection": {
+              "type": "boolean"
+            },
+            "world-writable-permission": {
+              "type": "boolean"
+            },
+            "xpath-injection": {
+              "type": "boolean"
+            },
+            "xxe": {
+              "type": "boolean"
+            },
+            "zip-slip": {
               "type": "boolean"
             },
             "prop-drilling": {

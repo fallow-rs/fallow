@@ -1,5 +1,6 @@
 ---
 source: crates/cli/tests/integration/github_format_tests.rs
+assertion_line: 958
 expression: rendered
 ---
 ## Fallow codebase report
@@ -125,7 +126,7 @@ Suppression comments or JSDoc tags that no longer match any active finding.
 |------|-----:|-------------|
 | `src/kept.ts` | 11 | `@expected-unused` on `keptExport` |
 | `src/old.ts` | 1 | `unused-export` |
-| `src/typo.ts` | 5 | unknown kind `not-a-kind`. Did you mean `unused-file`? |
+| `src/typo.ts` | 5 | unknown kind `not-a-kind`. Did you mean `jwt-alg-none`? |
 
 </details>
 

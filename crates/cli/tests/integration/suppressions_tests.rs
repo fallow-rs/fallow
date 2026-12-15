@@ -390,3 +390,44 @@ fn code_duplication_range_marker_populates_stale_unchecked_kinds_and_human_note(
         human_out.stderr
     );
 }
+
+#[test]
+fn a_group_has_one_marker_and_only_checked_members_can_make_it_stale() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"markers","main":"index.ts"}"#,
+    )
+    .unwrap();
+    for (level, source, stale) in [
+        ("warn", "export const x = 1;", 1),
+        ("off", "export const x = 1;", 0),
+        (
+            "warn",
+            "export function show(el, text){el.innerHTML=text;}",
+            0,
+        ),
+    ] {
+        fs::write(
+            root.join(".fallowrc.json"),
+            serde_json::json!({"rules":{"security-sinks":level}}).to_string(),
+        )
+        .unwrap();
+        fs::write(
+            root.join("index.ts"),
+            format!("// fallow-ignore-next-line security-sinks -- reviewed\n{source}"),
+        )
+        .unwrap();
+        let out = run_fallow_in_root("suppressions", root, &["--format", "json", "--quiet"]);
+        let report = parse_json(&out);
+        let summary = &report["summary"];
+        assert_eq!(summary["total"], 1, "{report}");
+        assert_eq!(summary["without_reason"], 0, "{report}");
+        assert_eq!(summary["stale"], stale, "{report}");
+        assert_eq!(
+            summary["by_kind"],
+            serde_json::json!([{"kind":"security-sinks","count":1}])
+        );
+    }
+}

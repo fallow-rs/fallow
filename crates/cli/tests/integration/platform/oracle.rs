@@ -300,7 +300,7 @@ fn has_findings(command: &str, code: Option<i32>, json: &str) -> bool {
     match command {
         "dead-code" => has_rule("unused-file"),
         "duplication" => has_rule("code-duplication"),
-        "health" => has_rule("complexity"),
+        "health" => has_rule("high-cyclomatic-complexity") || has_rule("high-cognitive-complexity"),
         "audit" => code == Some(1),
         _ => true,
     }

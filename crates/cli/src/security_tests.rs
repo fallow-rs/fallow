@@ -105,18 +105,16 @@ fn sample_unresolved_callee_diagnostics(root: &Path) -> SecurityUnresolvedCallee
 
 fn test_output_config() -> SecurityOutputConfig {
     SecurityOutputConfig {
-        rules: SecurityOutputRulesConfig {
-            security_client_server_leak: SecurityRuleSeverityConfig {
-                configured: Severity::Off,
-                effective: Severity::Warn,
+        rules: [(
+            "client-server-leak".to_owned(),
+            engine::SecurityRuleSeverityConfig {
+                configured: None,
+                effective: fallow_config::Severity::Warn,
+                opt_in: false,
             },
-            security_sink: SecurityRuleSeverityConfig {
-                configured: Severity::Off,
-                effective: Severity::Warn,
-            },
-        },
-        categories_include: None,
-        categories_exclude: None,
+        )]
+        .into(),
+        candidates: Vec::new(),
     }
 }
 
@@ -725,15 +723,14 @@ fn json_render_carries_schema_version_and_findings() {
     assert_eq!(value["version"], "test");
     assert_eq!(value["elapsed_ms"], 0);
     assert_eq!(
-        value["config"]["rules"]["security_client_server_leak"]["configured"],
-        "off"
+        value["config"]["rules"]["client-server-leak"]["configured"],
+        serde_json::Value::Null
     );
     assert_eq!(
-        value["config"]["rules"]["security_client_server_leak"]["effective"],
+        value["config"]["rules"]["client-server-leak"]["effective"],
         "warn"
     );
-    assert!(value["config"]["categories_include"].is_null());
-    assert!(value["config"]["categories_exclude"].is_null());
+    assert_eq!(value["config"]["candidates"], serde_json::json!([]));
     assert_eq!(value["unresolved_edge_files"], 1);
     let findings = value["findings"].as_array().expect("array");
     assert_eq!(findings.len(), 1);
@@ -879,7 +876,7 @@ fn json_render_carries_security_meta_when_explain_requested() {
         value["_meta"]["field_definitions"]["security_findings[]"],
         "Unverified security candidates for downstream human or agent verification."
     );
-    assert!(value["_meta"]["rules"]["security/tainted-sink"].is_object());
+    assert!(value["_meta"]["rules"]["fallow/sql-injection"].is_object());
 }
 
 #[test]
@@ -946,7 +943,7 @@ fn sarif_render_emits_warning_level_with_fingerprint_and_related_locations() {
     let result = &run["results"][0];
     // Candidate framing: a high-priority finding is warning, never error.
     assert_eq!(result["level"], "warning");
-    assert_eq!(result["ruleId"], "security/client-server-leak");
+    assert_eq!(result["ruleId"], "fallow/client-server-leak");
     assert_eq!(result["message"]["text"], "reaches process.env.SECRET_KEY");
     // Trace hops surface as relatedLocations and codeFlows.
     assert_eq!(result["relatedLocations"].as_array().unwrap().len(), 3);
@@ -1072,11 +1069,11 @@ fn sarif_tainted_sink_uses_per_category_rule_id_and_cwe_metadata() {
     // into client-server-leak, and stays candidate-framed.
     let result = &run["results"][0];
     assert_eq!(result["level"], "warning");
-    assert_eq!(result["ruleId"], "security/dangerous-html");
+    assert_eq!(result["ruleId"], "fallow/dangerous-html");
     // Exactly one rule definition, carrying compatible tags plus SARIF-native CWE taxonomy.
     let rules = run["tool"]["driver"]["rules"].as_array().unwrap();
     assert_eq!(rules.len(), 1);
-    assert_eq!(rules[0]["id"], "security/dangerous-html");
+    assert_eq!(rules[0]["id"], "fallow/dangerous-html");
     assert_eq!(rules[0]["name"], "Dangerous HTML sink");
     assert!(
         rules[0]["help"]["text"]
@@ -1143,6 +1140,7 @@ fn source_reachability_fixture_root() -> PathBuf {
 
 fn run_opts(root: &Path, output: OutputFormat, fail_on_findings: bool) -> SecurityOptions<'_> {
     SecurityOptions {
+        selection: fallow_types::finding_filter_set::Selection::default(),
         root,
         run: test_run(root),
         output,

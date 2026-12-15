@@ -1,9 +1,10 @@
 {
+  "rules": {
+    "hardcoded-secret": "warn"
+  },
   "security": {
-    "categories": {
-      "include": [
-        "hardcoded-secret"
-      ]
-    }
+    "candidates": [
+      "hardcoded-secret"
+    ]
   }
 }

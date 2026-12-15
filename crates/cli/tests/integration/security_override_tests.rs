@@ -1,8 +1,8 @@
 //! Per-path `overrides[].rules` for the security rules (issue #2985): an `off`
 //! override drops the security candidates in matching files, an `error`
 //! override makes `fallow security` exit 1, and files outside the override
-//! glob keep the top-level severity. The tests cover `security-sink` and
-//! `security-client-server-leak`. A leak override matches the `"use client"`
+//! glob keep the top-level severity. The tests cover `security-sinks` and
+//! `server-leaks`. A leak override matches the `"use client"`
 //! file, not the server module on the trace.
 
 #![allow(
@@ -78,7 +78,7 @@ fn security_override_off_drops_findings_in_matching_files() {
     let dir = tempfile::tempdir().expect("tempdir");
     write_project(
         dir.path(),
-        r#"[{ "files": ["src/generated/**"], "rules": { "security-sink": "off" } }]"#,
+        r#"[{ "files": ["src/generated/**"], "rules": { "security-sinks": "off" } }]"#,
     );
 
     let (code, paths) = run_security(dir.path());
@@ -92,7 +92,7 @@ fn security_override_error_fails_the_run_while_top_level_is_warn() {
     let dir = tempfile::tempdir().expect("tempdir");
     write_project(
         dir.path(),
-        r#"[{ "files": ["src/generated/**"], "rules": { "security-sink": "error" } }]"#,
+        r#"[{ "files": ["src/generated/**"], "rules": { "security-sinks": "error" } }]"#,
     );
 
     let (code, paths) = run_security(dir.path());
@@ -112,8 +112,8 @@ fn security_override_does_not_change_files_outside_its_glob() {
     let dir = tempfile::tempdir().expect("tempdir");
     write_project(
         dir.path(),
-        r#"[{ "files": ["src/vendor/**"], "rules": { "security-sink": "error" } },
-            { "files": ["src/legacy/**"], "rules": { "security-sink": "off" } }]"#,
+        r#"[{ "files": ["src/vendor/**"], "rules": { "security-sinks": "error" } },
+            { "files": ["src/legacy/**"], "rules": { "security-sinks": "off" } }]"#,
     );
 
     let (code, paths) = run_security(dir.path());
@@ -189,7 +189,7 @@ fn security_client_server_leak_override_off_drops_the_use_client_file() {
     let dir = tempfile::tempdir().expect("tempdir");
     write_leak_project(
         dir.path(),
-        r#"[{ "files": ["src/generated/**"], "rules": { "security-client-server-leak": "off" } }]"#,
+        r#"[{ "files": ["src/generated/**"], "rules": { "server-leaks": "off" } }]"#,
     );
 
     let (code, paths) = run_security_leaks(dir.path());
@@ -203,7 +203,7 @@ fn security_client_server_leak_override_error_fails_the_run() {
     let dir = tempfile::tempdir().expect("tempdir");
     write_leak_project(
         dir.path(),
-        r#"[{ "files": ["src/generated/**"], "rules": { "security-client-server-leak": "error" } }]"#,
+        r#"[{ "files": ["src/generated/**"], "rules": { "server-leaks": "error" } }]"#,
     );
 
     let (code, paths) = run_security_leaks(dir.path());
@@ -224,7 +224,7 @@ fn security_client_server_leak_override_on_the_server_module_does_not_apply() {
     let dir = tempfile::tempdir().expect("tempdir");
     write_leak_project(
         dir.path(),
-        r#"[{ "files": ["src/server.ts"], "rules": { "security-client-server-leak": "off" } }]"#,
+        r#"[{ "files": ["src/server.ts"], "rules": { "server-leaks": "off" } }]"#,
     );
 
     let (code, paths) = run_security_leaks(dir.path());
@@ -359,11 +359,8 @@ fn diagnostic_kinds(subcommand: &str, root: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// `fallow security` raises a top-level `off` leak rule to `warn`, so the user
-/// cannot silence `client-server-leak-no-client-roots` there. Other commands
-/// keep the `off` rule and report no entry.
 #[test]
-fn security_reports_no_client_roots_also_when_the_config_sets_the_leak_rule_off() {
+fn explicit_off_disables_the_leak_diagnostic_on_every_command() {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path();
     std::fs::create_dir_all(root.join("src")).expect("src dir");
@@ -384,14 +381,14 @@ fn security_reports_no_client_roots_also_when_the_config_sets_the_leak_rule_off(
     .expect("entry");
     std::fs::write(
         root.join(".fallowrc.json"),
-        r#"{ "rules": { "security-client-server-leak": "off" } }"#,
+        r#"{ "rules": { "server-leaks": "off" } }"#,
     )
     .expect("fallow config");
 
     let kind = "client-server-leak-no-client-roots".to_owned();
     assert!(
-        diagnostic_kinds("security", root).contains(&kind),
-        "fallow security always runs the leak rule"
+        !diagnostic_kinds("security", root).contains(&kind),
+        "security must honor explicit off"
     );
     assert!(
         !diagnostic_kinds("dead-code", root).contains(&kind),

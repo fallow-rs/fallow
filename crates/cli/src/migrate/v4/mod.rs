@@ -1,11 +1,13 @@
 mod action_outputs;
 mod config;
 mod config_names;
+mod coverage;
 mod files;
 mod gitlab_includes;
 mod invocation_files;
 mod invocations;
 mod rule_codes;
+mod security;
 mod suppression_tokens;
 mod suppressions;
 mod yaml_commands;
@@ -38,23 +40,23 @@ pub enum Upgrade {
         #[arg(long)]
         dry_run: bool,
 
-        /// Set implicit rule severities to their v3 values.
+        /// Keep v3 rule severities and security detection scope.
         #[arg(long)]
-        preserve_v3_severities: bool,
+        preserve_v3_defaults: bool,
     },
 }
 
 pub fn run(dispatch: &DispatchContext<'_>, command: Upgrade) -> ExitCode {
     let Upgrade::V4 {
         write,
-        preserve_v3_severities,
+        preserve_v3_defaults,
         ..
     } = command;
     let result = plan(
         dispatch.root,
         dispatch.cli.config.as_deref(),
         dispatch.cli.regression_baseline.as_deref(),
-        preserve_v3_severities,
+        preserve_v3_defaults,
     )
     .and_then(|plan| {
         if write {
@@ -130,6 +132,24 @@ fn effective_config(plan: &mut Plan, path: &Path, before: &Value) -> Result<Valu
     Ok(merged)
 }
 
+fn plan_without_config(
+    mut plan: Plan,
+    regression: Option<&Path>,
+    preserve: bool,
+) -> Result<Plan, String> {
+    let mut defaults = json!({});
+    security::upgrade_security(&mut defaults, &Value::Null, preserve, &mut plan.notes)?;
+    if preserve {
+        rule_codes::pin_severities(&mut defaults, &Value::Null)?;
+        let content = serde_json::to_string_pretty(&defaults).map_err(|e| e.to_string())?;
+        plan.create(PathBuf::from(".fallowrc.json"), format!("{content}\n"))?;
+    }
+    add_regressions(&mut plan, regression)?;
+    invocation_files::add(&mut plan, &[])?;
+    suppressions::add_edits(&mut plan, &FallowConfig::default())?;
+    Ok(plan)
+}
+
 fn plan(
     root: &Path,
     explicit: Option<&Path>,
@@ -142,10 +162,7 @@ fn plan(
         .map(|path| root.join(path))
         .or_else(|| fallow_engine::project_config::find_config_file(&root))
     else {
-        add_regressions(&mut plan, regression)?;
-        invocation_files::add(&mut plan, &[])?;
-        suppressions::add_edits(&mut plan, &FallowConfig::default())?;
-        return Ok(plan);
+        return plan_without_config(plan, regression, preserve);
     };
     let mut file = Edit::read(&root, &path)?;
     let format = if path.extension().is_some_and(|ext| ext == "toml") {
@@ -182,7 +199,8 @@ fn plan(
         if ignored.is_some() {
             take_ignored_clones(&mut merged)?;
         }
-        config::upgrade(&mut merged, &before, preserve, &mut Vec::new())?;
+        let original = merged.clone();
+        config::upgrade(&mut merged, &original, preserve, &mut Vec::new())?;
     }
     // The resolver has already applied the parent configs.
     merged

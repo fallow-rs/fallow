@@ -3,7 +3,18 @@ use std::sync::LazyLock;
 use fallow_config::RulesConfig;
 
 static DEFAULT_RULE_SEVERITIES: LazyLock<serde_json::Value> = LazyLock::new(|| {
-    serde_json::to_value(RulesConfig::default())
+    let mut defaults = RulesConfig::default();
+    for rule in fallow_types::rules::RuleSurface::Security.rules().iter() {
+        defaults.security.set(
+            rule,
+            if rule.requires_explicit_enable() {
+                fallow_config::Severity::Off
+            } else {
+                fallow_config::Severity::Warn
+            },
+        );
+    }
+    serde_json::to_value(defaults)
         .unwrap_or_else(|_| serde_json::Value::Object(serde_json::Map::new()))
 });
 

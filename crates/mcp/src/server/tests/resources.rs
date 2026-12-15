@@ -158,17 +158,15 @@ fn rules_resource_carries_severity_fixable_and_explain_uri() {
     let json = read_json("fallow://rules");
     let rows = json["rules"].as_array().expect("rules array");
     let codes: Vec<_> = rows.iter().map(|row| row["id"].as_str().unwrap()).collect();
-    assert_eq!(codes, all_rules().map(bare_rule_id).collect::<Vec<_>>());
-    let untested = rows
-        .iter()
-        .find(|row| row["id"] == "untested-file")
-        .unwrap();
-    assert!(
-        untested["note"]
-            .as_str()
-            .unwrap()
-            .contains("rules.coverage-gap")
+    assert_eq!(
+        codes,
+        all_rules()
+            .map(bare_rule_id)
+            .filter(|id| fallow_types::rules::Rule::from_code(id)
+                .is_some_and(|rule| !rule.descriptor().inventory))
+            .collect::<Vec<_>>()
     );
+    assert!(codes.contains(&"untested-file"));
     for row in rows {
         for key in [
             "id",
@@ -214,8 +212,8 @@ fn rules_resource_carries_severity_fixable_and_explain_uri() {
         .find(|r| r["id"] == "sql-injection")
         .expect("sql-injection row");
     assert_eq!(sql_injection["command"], "security");
-    assert_eq!(sql_injection["default_severity"], "off");
-    assert_eq!(sql_injection["opt_in"], true);
+    assert_eq!(sql_injection["default_severity"], "warn");
+    assert_eq!(sql_injection["opt_in"], false);
     assert_eq!(sql_injection["fixable"], false);
     let complexity = rows
         .iter()
@@ -223,12 +221,7 @@ fn rules_resource_carries_severity_fixable_and_explain_uri() {
         .expect("complexity row");
     assert_eq!(complexity["default_severity"], "warn");
     assert_eq!(complexity["opt_in"], false);
-    let combined = rows
-        .iter()
-        .find(|r| r["id"] == "high-complexity")
-        .expect("combined complexity row");
-    assert!(combined["default_severity"].is_null());
-    assert!(combined["opt_in"].is_null());
+    assert!(!codes.contains(&"high-complexity"));
 }
 
 #[test]
@@ -532,10 +525,10 @@ fn explain_template_matches_the_fallow_explain_tool_payload() {
 
 #[test]
 fn explain_template_accepts_percent_encoded_namespaced_ids() {
-    let json = read_json("fallow://explain/security%2Fsql-injection");
-    assert_eq!(json["id"], "security/sql-injection");
-    let plain = read_json("fallow://explain/security/sql-injection");
-    assert_eq!(plain["id"], "security/sql-injection");
+    let json = read_json("fallow://explain/fallow%2Fsql-injection");
+    assert_eq!(json["id"], "fallow/sql-injection");
+    let plain = read_json("fallow://explain/fallow/sql-injection");
+    assert_eq!(plain["id"], "fallow/sql-injection");
 }
 
 #[test]
@@ -604,13 +597,13 @@ fn unknown_rule_lists_nearest_matches() {
 /// The shared scorer answers an unknown rule, and the only shaping this
 /// resource still does for it is the namespace a caller may have copied off a
 /// printed rule id or a CLI flag. `/` is not a word separator the scorer
-/// splits on, so `security/sql-injction` would otherwise align its first word
+/// splits on, so `fallow/sql-injction` would otherwise align its first word
 /// against `security/sql` and match nothing; `_` and `-` it splits on itself,
 /// which is why no case folding is left here.
 #[test]
 fn an_rule_typo_resolves_through_any_spelling_of_the_id() {
     for (token, expected) in [
-        ("security/sql-injction", "fallow://explain/sql-injection"),
+        ("fallow/sql-injction", "fallow://explain/sql-injection"),
         ("--unused-exprt", "fallow://explain/unused-export"),
         ("unused_exprt", "fallow://explain/unused-export"),
     ] {

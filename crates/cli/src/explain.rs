@@ -16,8 +16,8 @@ pub use fallow_output::explain::examples::{ExampleFile, RuleExample, rule_exampl
 pub use fallow_output::explain::{
     AUDIT_RULES, CHECK_RULES, DUPLICATION_RULES, FLAGS_RULES, HEALTH_RULES, MUTATION_RULES,
     RuleDef, RuleGuide, SECURITY_RULES, coverage_analyze_meta, coverage_setup_meta, rule_by_id,
-    rule_by_token, rule_docs_url, rule_guide, rule_has_guide, rule_rationale, rule_severity_key,
-    security_meta, serialize_explain_programmatic_json,
+    rule_by_token, rule_docs_url, rule_guide, rule_has_guide, rule_rationale, security_meta,
+    serialize_explain_programmatic_json,
 };
 
 /// Run the standalone explain subcommand.

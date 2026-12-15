@@ -1716,7 +1716,12 @@ fn populate_security_findings(
     ctx: &SecurityDetectionContext<'_, '_>,
     results: &mut AnalysisResults,
 ) {
-    if ctx.config.rules.security_client_server_leak != Severity::Off {
+    let enabled = fallow_security::enabled_security_rules(ctx.config);
+    let active = |group| {
+        fallow_types::rules::rule_group(group)
+            .is_some_and(|rules| rules.iter().any(|rule| enabled.contains(rule)))
+    };
+    if active("server-leaks") {
         let (security_findings, stats) = security::find_security_findings(ctx);
         results.security_findings = security_findings;
         results.security_unresolved_edge_files = stats.client_files_with_unresolved_edges;
@@ -1728,7 +1733,7 @@ fn populate_security_findings(
         }
     }
 
-    if ctx.config.rules.security_sink != Severity::Off {
+    if active("security-sinks") {
         security::populate_tainted_sink_findings(ctx, results);
     }
 

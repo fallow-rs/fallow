@@ -1,4 +1,4 @@
-//! `overrides[].rules` for `coverage-gap` (issue #5664).
+//! `overrides[].rules` for `coverage-gaps` (issue #5664).
 //!
 //! An override resolves for the path of each gap. `off` removes the gaps of
 //! the file. `warn` keeps them in the report and out of the gate. `error`
@@ -57,7 +57,7 @@ fn health(root: &Path, extra: &[&str]) -> (CommandOutput, Value) {
     let mut args = vec!["--format", "json", "--quiet"];
     args.extend_from_slice(extra);
     let output = run_fallow_in_root("health", root, &args);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     (output, json)
 }
 
@@ -90,7 +90,7 @@ fn gate(json: &Value) -> &Value {
 }
 
 fn override_for(glob: &str, severity: &str) -> Value {
-    json!({ "files": [glob], "rules": { "coverage-gap": severity } })
+    json!({ "files": [glob], "rules": { "coverage-gaps": severity } })
 }
 
 #[test]
@@ -98,7 +98,7 @@ fn an_off_override_removes_the_gaps_of_the_file() {
     let dir = issue_project();
     let root = dir.path();
 
-    set_config(root, &json!({ "rules": { "coverage-gap": "error" } }));
+    set_config(root, &json!({ "rules": { "coverage-gaps": "error" } }));
     let (control, control_json) = health(root, &["--coverage-gaps"]);
     assert_eq!(control.code, 1, "control: {control_json}");
     assert_eq!(
@@ -110,7 +110,7 @@ fn an_off_override_removes_the_gaps_of_the_file() {
     set_config(
         root,
         &json!({
-            "rules": { "coverage-gap": "error" },
+            "rules": { "coverage-gaps": "error" },
             "overrides": [override_for("src/greet.js", "off")],
         }),
     );
@@ -136,7 +136,7 @@ fn an_off_override_for_every_untested_file_passes_the_gate() {
     set_config(
         root,
         &json!({
-            "rules": { "coverage-gap": "error" },
+            "rules": { "coverage-gaps": "error" },
             "overrides": [override_for("src/{greet,index}.js", "off")],
         }),
     );
@@ -154,7 +154,7 @@ fn a_warn_override_keeps_the_gaps_and_leaves_them_out_of_the_gate() {
     set_config(
         root,
         &json!({
-            "rules": { "coverage-gap": "error" },
+            "rules": { "coverage-gaps": "error" },
             "overrides": [override_for("src/**", "warn")],
         }),
     );
@@ -169,14 +169,14 @@ fn an_error_override_puts_the_gaps_of_the_file_in_the_gate() {
     let dir = issue_project();
     let root = dir.path();
 
-    set_config(root, &json!({ "rules": { "coverage-gap": "warn" } }));
+    set_config(root, &json!({ "rules": { "coverage-gaps": "warn" } }));
     let (control, control_json) = health(root, &[]);
     assert_eq!(control.code, 0, "control: {control_json}");
 
     set_config(
         root,
         &json!({
-            "rules": { "coverage-gap": "warn" },
+            "rules": { "coverage-gaps": "warn" },
             "overrides": [override_for("src/greet.js", "error")],
         }),
     );
@@ -188,7 +188,7 @@ fn an_error_override_puts_the_gaps_of_the_file_in_the_gate() {
     set_config(
         root,
         &json!({
-            "rules": { "coverage-gap": "warn" },
+            "rules": { "coverage-gaps": "warn" },
             "overrides": [
                 override_for("src/greet.js", "error"),
                 override_for("src/greet.js", "off"),
@@ -247,7 +247,14 @@ fn a_raised_override_of_a_top_level_off_rule_is_reported() {
             )
         })
         .collect();
-    assert_eq!(entries, [("coverage-gap", "base-rule-off")], "{dead_code}");
+    assert_eq!(
+        entries,
+        [
+            ("untested-file", "base-rule-off"),
+            ("untested-export", "base-rule-off")
+        ],
+        "{dead_code}"
+    );
 }
 
 #[test]
@@ -257,7 +264,7 @@ fn the_combined_run_applies_the_override_to_its_gate() {
     set_config(
         root,
         &json!({
-            "rules": { "coverage-gap": "error" },
+            "rules": { "coverage-gaps": "error" },
             "overrides": [override_for("src/{greet,index}.js", "off")],
         }),
     );
@@ -270,8 +277,44 @@ fn the_combined_run_applies_the_override_to_its_gate() {
         "--quiet",
         "--fail-on-findings",
     ]);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert_eq!(gate(&json)["status"], "pass", "{json}");
     assert_eq!(gate(&json)["enforced"], true, "{json}");
     assert_eq!(output.code, 0, "{json}");
+}
+
+#[test]
+fn config_activates_only_the_named_coverage_rule() {
+    let dir = issue_project();
+    let root = dir.path();
+    for (code, files) in [("untested-file", true), ("untested-export", false)] {
+        set_config(root, &json!({"rules":{code:"error"}}));
+        let (output, report) = health(root, &[]);
+        assert_eq!(output.code, 1, "{report}");
+        assert_eq!(gap_files(&report).is_empty(), !files, "{report}");
+        assert_eq!(gap_exports(&report).is_empty(), files, "{report}");
+    }
+}
+
+#[test]
+fn migrating_v3_coverage_off_preserves_the_flag() {
+    for old in ["coverage-gap", "coverage-gaps"] {
+        for preserve in [false, true] {
+            let dir = issue_project();
+            let root = dir.path();
+            let (_, reference) = health(root, &["--coverage-gaps"]);
+            assert!(!gap_files(&reference).is_empty() && !gap_exports(&reference).is_empty());
+            set_config(root, &json!({"rules":{old:"off"}}));
+            let mut args = vec!["migrate", "v4", "--write"];
+            if preserve {
+                args.push("--preserve-v3-defaults");
+            }
+            let migration = crate::common::run_fallow_raw_in_dir(root, &args);
+            assert_eq!(migration.code, 0, "{:?}", migration.stderr);
+            let (output, report) = health(root, &["--coverage-gaps"]);
+            assert_eq!(output.code, 0, "{report}");
+            assert_eq!(gap_files(&report), gap_files(&reference));
+            assert_eq!(gap_exports(&report), gap_exports(&reference));
+        }
+    }
 }

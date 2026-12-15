@@ -11,7 +11,7 @@ use super::common::{create_config_with_rules, fixture_path};
 fn analyze_with_security_and_dead_code() -> AnalysisResults {
     let root = fixture_path("security-dead-code-cross-link");
     let config = create_config_with_rules(root, |rules| {
-        rules.security_sink = Severity::Warn;
+        super::common::enable_security_group(rules, "security-sinks");
         rules.unused_files = Severity::Warn;
         rules.unused_exports = Severity::Warn;
     });

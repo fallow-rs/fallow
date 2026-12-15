@@ -23,6 +23,11 @@ pub(super) fn upgrade(
     notes: &mut Vec<String>,
 ) -> Result<(), String> {
     if let Some(rules) = config.get_mut("rules") {
+        super::security::remove_top_level_security_off(rules, notes);
+        super::coverage::remove_top_level_coverage_off(rules, notes);
+    }
+    super::security::upgrade_security(config, effective, preserve, notes)?;
+    if let Some(rules) = config.get_mut("rules") {
         correct_rules(rules, &effective["rules"], "rules", notes)?;
     }
     if let Some(overrides) = config.get_mut("overrides").and_then(Value::as_array_mut) {
@@ -41,7 +46,7 @@ pub(super) fn upgrade(
         pin_severities(config, effective)?;
     } else {
         notes.push(
-            "Rule defaults can change in v4. Use --preserve-v3-severities to keep v3 defaults."
+            "Rule defaults can change in v4. Use --preserve-v3-defaults to keep v3 defaults."
                 .into(),
         );
     }
@@ -283,7 +288,12 @@ mod tests {
         assert_eq!(rules["unused-file"], "warn");
         assert_eq!(rules["unused-type"], "error");
         assert_eq!(rules["unused-dev-dependency"], "warn");
-        assert_eq!(rules["security-sink"], "off");
+        assert!(rules.get("security-sinks").is_none());
+        assert!(rules.get("coverage-gaps").is_none());
+        assert_eq!(
+            upgraded["security"]["candidates"],
+            json!(["security-sinks", "server-leaks"])
+        );
         assert!(rules.get("private-type-leak").is_none());
         assert_eq!(
             migrate(value, false).unwrap(),

@@ -360,11 +360,6 @@ fn health_complexity_sarif_rules(rule_builder: &SarifRuleBuilder<'_>) -> Vec<ser
             "note",
         ),
         rule_builder(
-            "fallow/high-complexity",
-            "Function exceeds both complexity thresholds",
-            "note",
-        ),
-        rule_builder(
             "fallow/high-crap-score",
             "Function has a high CRAP score (high complexity combined with low coverage)",
             "warning",
@@ -545,7 +540,7 @@ fn health_complexity_sarif_message(
 ) -> (&'static str, String) {
     let thresholds = finding.resolved_thresholds(&report.summary);
     match finding.exceeded {
-        ExceededThreshold::Cyclomatic => (
+        ExceededThreshold::Cyclomatic | ExceededThreshold::Both => (
             "fallow/high-cyclomatic-complexity",
             format!(
                 "'{}' has cyclomatic complexity {} (threshold: {})",
@@ -557,17 +552,6 @@ fn health_complexity_sarif_message(
             format!(
                 "'{}' has cognitive complexity {} (threshold: {})",
                 finding.name, finding.cognitive, thresholds.max_cognitive,
-            ),
-        ),
-        ExceededThreshold::Both => (
-            "fallow/high-complexity",
-            format!(
-                "'{}' has cyclomatic complexity {} (threshold: {}) and cognitive complexity {} (threshold: {})",
-                finding.name,
-                finding.cyclomatic,
-                thresholds.max_cyclomatic,
-                finding.cognitive,
-                thresholds.max_cognitive,
             ),
         ),
         ExceededThreshold::Crap

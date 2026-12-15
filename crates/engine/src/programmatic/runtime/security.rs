@@ -106,6 +106,8 @@ pub struct SecurityRuntime<'a> {
 /// Options for an in-process security scan.
 #[derive(Default)]
 pub struct SecurityOptions<'a> {
+    /// Rule codes selected before baselines and gates.
+    pub selection: fallow_types::finding_filter_set::Selection<fallow_types::rules::RuleSet>,
     /// Project, configuration and change scope.
     pub analysis: AnalysisOptions,
     /// Optional file size limit in MB when resolving a new run.
@@ -349,9 +351,9 @@ fn analyze(opts: &PreparedSecurity<'_>, started: Instant) -> ProgrammaticResult<
         .config()
         .clone();
 
-    let configured_severities = security_rule_severities(&config);
-    enable_security_rules(&mut config);
-    let effective_severities = security_rule_severities(&config);
+    let configured_severities = config.rules.security.clone();
+    select_security_rules(&mut config, opts.options);
+    let effective_severities = config.rules.security.clone();
 
     let path = resolve_scope(opts.root(), opts.options.scope.as_deref())?;
     let gate_new_diff = gate_new::resolve(opts)?;
@@ -446,18 +448,12 @@ fn security_advisory_rules(
     }
 }
 
-#[derive(Clone, Copy)]
-struct SecurityRuleSeverities {
-    leak: Severity,
-    sink: Severity,
-}
-
 struct SecurityOutputInput<'a, 'b> {
     opts: &'a PreparedSecurity<'b>,
     started: Instant,
     config: &'a fallow_config::ResolvedConfig,
-    configured_severities: SecurityRuleSeverities,
-    effective_severities: SecurityRuleSeverities,
+    configured_severities: fallow_config::SecurityLevels,
+    effective_severities: fallow_config::SecurityLevels,
     gate_mode: Option<SecurityGateMode>,
     findings: Vec<SecurityFinding>,
     attack_surface: Option<Vec<SecurityAttackSurfaceEntry>>,
@@ -465,13 +461,6 @@ struct SecurityOutputInput<'a, 'b> {
     unresolved_callee_sites: usize,
     unresolved_callee_diagnostics: Option<SecurityUnresolvedCalleeDiagnostics>,
     workspace_diagnostics: Vec<fallow_config::WorkspaceDiagnostic>,
-}
-
-fn security_rule_severities(config: &fallow_config::ResolvedConfig) -> SecurityRuleSeverities {
-    SecurityRuleSeverities {
-        leak: config.rules.security_client_server_leak,
-        sink: config.rules.security_sink,
-    }
 }
 
 fn build_security_output(input: SecurityOutputInput<'_, '_>) -> SecurityOutput {
@@ -483,10 +472,8 @@ fn build_security_output(input: SecurityOutputInput<'_, '_>) -> SecurityOutput {
         elapsed_ms: ElapsedMs(input.started.elapsed().as_millis() as u64),
         config: security_output_config(
             input.config,
-            input.configured_severities.leak,
-            input.effective_severities.leak,
-            input.configured_severities.sink,
-            input.effective_severities.sink,
+            &input.configured_severities,
+            &input.effective_severities,
         ),
         meta: input
             .opts
@@ -593,27 +580,45 @@ fn prepare_security_findings(
     }
 }
 
+fn select_security_rules(
+    config: &mut fallow_config::ResolvedConfig,
+    options: &SecurityOptions<'_>,
+) {
+    enable_security_rules(config);
+    let selected = options.selection.selected();
+    for rule in fallow_types::rules::RuleSurface::Security
+        .rules()
+        .difference(selected)
+        .iter()
+    {
+        config.rules.security.set(rule, Severity::Off);
+        for entry in &mut config.overrides {
+            entry.rules.security.set(rule, Severity::Off);
+        }
+    }
+}
+
 fn security_output_config(
     config: &fallow_config::ResolvedConfig,
-    configured_severity: Severity,
-    effective_severity: Severity,
-    configured_sink_severity: Severity,
-    effective_sink_severity: Severity,
+    configured: &fallow_config::SecurityLevels,
+    effective: &fallow_config::SecurityLevels,
 ) -> SecurityOutputConfig {
-    let categories = config.security.categories.as_ref();
     SecurityOutputConfig {
-        rules: SecurityOutputRulesConfig {
-            security_client_server_leak: SecurityRuleSeverityConfig {
-                configured: configured_severity,
-                effective: effective_severity,
-            },
-            security_sink: SecurityRuleSeverityConfig {
-                configured: configured_sink_severity,
-                effective: effective_sink_severity,
-            },
-        },
-        categories_include: categories.and_then(|categories| categories.include.clone()),
-        categories_exclude: categories.and_then(|categories| categories.exclude.clone()),
+        rules: fallow_types::rules::RuleSurface::Security
+            .rules()
+            .iter()
+            .map(|rule| {
+                (
+                    rule.descriptor().code.to_owned(),
+                    SecurityRuleSeverityConfig {
+                        configured: configured.get(rule),
+                        effective: effective.get(rule).unwrap_or(Severity::Off),
+                        opt_in: rule.requires_explicit_enable(),
+                    },
+                )
+            })
+            .collect(),
+        candidates: config.security.candidates.clone(),
     }
 }
 
@@ -785,7 +790,7 @@ fn compute_base_security_snapshot(
     let mut base_config = run::runnable(&base_run, PlannedAnalysis::DeadCode)?
         .config()
         .clone();
-    enable_security_rules(&mut base_config);
+    select_security_rules(&mut base_config, opts.options);
     let mut base_analysis =
         analyze_security_candidates(&base_run, &base_config, opts.options, false)?;
     if let Some(roots) = opts.host.workspace_scope(&base_root, &base_config, true)? {
@@ -850,8 +855,7 @@ fn security_base_snapshot_cache_key(
         "cli_version": env!("CARGO_PKG_VERSION"),
         "base_sha": base_sha,
         "config_hash": format!("{:016x}", config.cache_config_hash),
-        "security_client_server_leak": format!("{:?}", config.rules.security_client_server_leak),
-        "security_sink": format!("{:?}", config.rules.security_sink),
+        "security_rules": config.rules.security,
         "workspace": opts.options.analysis.workspace,
         "changed_workspaces": opts.options.analysis.changed_workspaces,
     });

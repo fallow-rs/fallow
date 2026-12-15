@@ -106,7 +106,7 @@ pub enum GateName {
     /// `--min-score` is set alone, which is what "complexity findings become
     /// informational" means.
     HealthFindings,
-    /// The coverage-gap gate, configured through `rules.coverage-gap`.
+    /// The coverage-gap gate, configured through `rules.coverage-gaps`.
     HealthCoverageGaps,
     /// A runtime-coverage finding whose verdict is `safe_to_delete`,
     /// `review_required` or `low_traffic`.

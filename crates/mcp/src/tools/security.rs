@@ -36,6 +36,12 @@ pub(super) fn run_security_candidates_report(
         .changed_workspaces
         .clone_from(&params.changed_workspaces);
     let opts = api::SecurityOptions {
+        selection: super::analyze::selection(
+            params.only_rules.as_deref(),
+            params.skip_rules.as_deref(),
+            fallow_types::rules::RuleSurface::Security,
+        )
+        .map_err(invalid)?,
         analysis,
         flags: fallow_types::flag_set!(SecurityFlags {
             CANDIDATES: params.candidates.unwrap_or(false),
@@ -98,6 +104,12 @@ pub fn build_security_candidates_args(
         "--quiet".to_string(),
     ];
 
+    super::analyze::push_rules(
+        &mut args,
+        params.only_rules.as_deref(),
+        params.skip_rules.as_deref(),
+        fallow_types::rules::RuleSurface::Security,
+    )?;
     if params.candidates == Some(true) {
         args.insert(1, "--candidates".into());
     }

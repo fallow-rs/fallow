@@ -402,11 +402,8 @@ function ruleRegistryFromCapabilitySchema(schema) {
 function renderRulesTs(schema) {
   const { ruleDefaults, diagnosticCategories } = ruleRegistryFromCapabilitySchema(schema);
 
-  const resultKeys = Object.fromEntries(
-    schema.rules.filter((issue) => issue.result_key).map((issue) => [issue.id, issue.result_key]),
-  );
   return `${RULES_BANNER}
-export const RESULT_KEYS = ${JSON.stringify(resultKeys, null, 2)} as const;
+export const SECURITY_CODES = ${JSON.stringify(schema.rules.filter((rule) => rule.command === "security").map((rule) => rule.id), null, 2)} as const;
 
 export const RULE_DEFAULTS = ${JSON.stringify(ruleDefaults, null, 2)} as const;
 

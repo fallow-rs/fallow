@@ -700,6 +700,7 @@ fn production_modes(opts: &CombinedOptions<'_>) -> crate::cli_production::Produc
 
 fn build_health_opts<'a>(opts: &'a CombinedOptions<'a>) -> HealthOptions<'a> {
     HealthOptions {
+        selection: fallow_types::finding_filter_set::Selection::default(),
         root: opts.root,
         config_path: opts.config_path,
         output: opts.output,

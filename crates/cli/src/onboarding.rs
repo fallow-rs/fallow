@@ -221,7 +221,7 @@ pub const TASTE_CHOICES: &[TasteChoice] = &[
         tier: Tier::Default,
         first_run: false,
         framework_gated: false,
-        config_paths: &["rules.coverage-gap"],
+        config_paths: &["rules.coverage-gaps"],
         default_summary: "Off by default and most useful once runtime coverage data is \
                           available. Not surfaced on a first run because a cold project rarely \
                           has the inputs it needs.",
@@ -235,7 +235,7 @@ pub const TASTE_CHOICES: &[TasteChoice] = &[
         tier: Tier::Default,
         first_run: false,
         framework_gated: false,
-        config_paths: &["rules.security-client-server-leak", "rules.security-sink"],
+        config_paths: &["rules.server-leaks", "rules.security-sinks"],
         default_summary: "Off by default: candidates are unverified and high-noise, so \
                           enabling security is a deliberate decision, not a first-run default. \
                           Run fallow security to explore candidates without changing config.",

@@ -36,29 +36,28 @@ fn check_name(surface: &str, name: &str) {
     }
 }
 
-fn check_rule_names(manifest: &Value, results: &Value) {
+fn check_rule_names(manifest: &Value) {
     let rows = manifest["rules"].as_array().expect("manifest rules");
     assert!(!rows.is_empty());
     let mut codes = FxHashSet::default();
     for row in rows {
         let code = row["id"].as_str().expect("report code");
         let rule_id = row["rule_id"].as_str().expect("namespaced rule ID");
-        for field in ["aliases", "config_key", "filter_flag", "select"] {
+        for field in [
+            "aliases",
+            "config_key",
+            "filter_flag",
+            "select",
+            "result_key",
+        ] {
             assert!(row.get(field).is_none(), "rule {code} exposes {field}");
-        }
-        if !row["result_key"].is_null() {
-            let key = row["result_key"].as_str().expect("result member name");
-            assert!(
-                results.get(key).is_some(),
-                "rule {code} has no result member {key}"
-            );
         }
         assert!(
             !code.is_empty() && codes.insert(code),
             "invalid or repeated rule code {code:?}"
         );
         assert_eq!(
-            rule_id.rsplit('/').next(),
+            rule_id.strip_prefix("fallow/"),
             Some(code),
             "rule {code} also has the name {rule_id}"
         );
@@ -103,11 +102,9 @@ fn public_names_use_the_current_vocabulary() {
         |path: &str| serde_json::from_slice(&std::fs::read(root.join(path)).unwrap()).unwrap();
     let manifest = read("npm/fallow/capabilities.json");
     let output_schema: Value = read("docs/output-schema.json");
-    let results = &output_schema["definitions"]["AnalysisResults"]["properties"];
-    assert!(results.is_object());
-    check_rule_names(&cli, results);
-    check_rule_names(&manifest, results);
-    check_rule_names(&read("npm/fallow/rule-registry.json"), results);
+    check_rule_names(&cli);
+    check_rule_names(&manifest);
+    check_rule_names(&read("npm/fallow/rule-registry.json"));
     check_json("capabilities", &manifest);
     for (path, mut schema) in [
         ("docs/output-schema.json", output_schema),
@@ -177,5 +174,83 @@ fn check_node_types(root: &std::path::Path) {
                 check_name(path, line);
             }
         }
+    }
+}
+
+/// Follow a finding variant down to its discriminator, including diff-risk enums.
+fn rule_values<'a>(schema: &'a Value, node: &'a Value, ids: &mut FxHashSet<&'a str>) {
+    if let Some(reference) = node["$ref"].as_str() {
+        let target = schema
+            .pointer(reference.strip_prefix('#').unwrap())
+            .expect("local reference");
+        rule_values(schema, target, ids);
+    }
+    for key in ["oneOf", "anyOf", "allOf"] {
+        if let Some(variants) = node[key].as_array() {
+            for variant in variants {
+                rule_values(schema, variant, ids);
+            }
+        }
+    }
+    if let Some(rule) = node.pointer("/properties/rule") {
+        rule_values(schema, rule, ids);
+    }
+    if let Some(code) = node["const"].as_str() {
+        ids.insert(code);
+    }
+    if let Some(codes) = node["enum"].as_array() {
+        ids.extend(codes.iter().map(|code| code.as_str().unwrap()));
+    }
+}
+
+#[test]
+fn report_codes_equal_both_manifests_and_the_non_inventory_registry() {
+    use fallow_types::rules::{RULE_GROUPS, RULES};
+    let root = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../..");
+    let read = |path: &str| {
+        serde_json::from_slice::<Value>(&std::fs::read(root.join(path)).unwrap()).unwrap()
+    };
+    let schema = read("docs/output-schema.json");
+    let mut codes = FxHashSet::default();
+    for definition in schema["definitions"].as_object().unwrap().values() {
+        if let Some(item) = definition.pointer("/properties/findings/items") {
+            rule_values(&schema, item, &mut codes);
+        }
+    }
+    let mut inventory = FxHashSet::default();
+    let mut registry = FxHashSet::default();
+    for row in RULES {
+        assert!(registry.insert(row.code), "duplicate {}", row.code);
+        if row.inventory {
+            inventory.insert(row.code);
+        }
+    }
+    assert_eq!(
+        inventory,
+        FxHashSet::from_iter(["shared-state", "feature-flag"])
+    );
+    assert!(inventory.is_disjoint(&codes));
+    assert_eq!(codes, registry.difference(&inventory).copied().collect());
+    let mut groups = FxHashSet::default();
+    for &(name, members) in RULE_GROUPS {
+        assert!(
+            groups.insert(name) && !registry.contains(name) && !members.is_empty(),
+            "{name}"
+        );
+    }
+    for path in [
+        "npm/fallow/capabilities.json",
+        "npm/fallow/rule-registry.json",
+        "docs/cli-reference.json",
+    ] {
+        let manifest = read(path);
+        check_rule_names(&manifest);
+        let ids = manifest["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["id"].as_str().unwrap())
+            .collect::<FxHashSet<_>>();
+        assert_eq!(codes, ids, "{path}");
     }
 }

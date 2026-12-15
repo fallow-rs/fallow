@@ -367,7 +367,7 @@ pub struct HealthConfig {
     ///
     /// Set to `0` to disable CRAP enforcement entirely: fallow emits no CRAP
     /// findings, counts nothing above threshold, and marks baseline breaches in
-    /// file-score rows as exempt. By contrast, the `complexity-crap` rule
+    /// file-score rows as exempt. By contrast, the `high-crap-score` rule
     /// controls whether findings fail the run; setting that rule to `off` hides
     /// findings while keeping file-score signals.
     #[serde(default = "default_max_crap")]
@@ -399,7 +399,7 @@ pub struct HealthConfig {
     /// Counts every line, including blank lines and comments; a trailing
     /// newline does not add a line. Set a positive limit (such as `500`) to
     /// enable the check, and override it per file with
-    /// `thresholdOverrides[].maxFileLines`. The `complexity-file-lines` rule
+    /// `thresholdOverrides[].maxFileLines`. The `long-file` rule
     /// controls whether findings fail the run. In `fallow audit`, an already
     /// long file that did not grow stays inherited. Older fallow versions
     /// reject this key as unknown, so pair it with `minimumVersion`.

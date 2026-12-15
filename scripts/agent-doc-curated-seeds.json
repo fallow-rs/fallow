@@ -246,7 +246,7 @@
       "section": "commands",
       "row": "health",
       "column": "Key Flags",
-      "seed": "`--max-cyclomatic`, `--max-cognitive`, `--max-crap`, `--max-file-lines`, `--complexity`, `--complexity-breakdown`, `--top`, `--sort`"
+      "seed": "`--only-rules`, `--skip-rules`, `--max-cyclomatic`, `--max-cognitive`, `--max-crap`, `--max-file-lines`, `--complexity`, `--complexity-breakdown`"
     },
     {
       "section": "commands",
@@ -414,7 +414,7 @@
       "section": "commands",
       "row": "security",
       "column": "Key Flags",
-      "seed": "`--runtime-coverage`, `--min-invocations-hot`, `--file`, `--gate`, `--candidates`, `--surface`, `path`"
+      "seed": "`--only-rules`, `--skip-rules`, `--runtime-coverage`, `--min-invocations-hot`, `--file`, `--gate`, `--candidates`, `--surface`"
     },
     {
       "section": "commands",
@@ -1006,6 +1006,12 @@
     },
     {
       "section": "rules",
+      "row": "angular-trusted-html",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-79"
+    },
+    {
+      "section": "rules",
       "row": "boundary-call-violation",
       "column": "Description",
       "seed": "Zoned file calls a callee its zone forbids; Requires boundaries.calls.forbidden patterns."
@@ -1030,9 +1036,15 @@
     },
     {
       "section": "rules",
+      "row": "cleartext-transport",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-319"
+    },
+    {
+      "section": "rules",
       "row": "client-server-leak",
       "column": "Description",
-      "seed": "Client-bound code reaches a non-public env read; Set rules.security-client-server-leak to configure the severity of this finding."
+      "seed": "Client-bound code reaches a non-public env read"
     },
     {
       "section": "rules",
@@ -1042,21 +1054,21 @@
     },
     {
       "section": "rules",
-      "row": "complexity",
+      "row": "code-injection",
       "column": "Description",
-      "seed": "A function exceeds a configured complexity limit"
+      "seed": "Catalogue security candidate for CWE-94"
+    },
+    {
+      "section": "rules",
+      "row": "command-injection",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-78"
     },
     {
       "section": "rules",
       "row": "constant-parameter",
       "column": "Description",
       "seed": "Each visible call passes a function parameter in the same way; Opt-in manual review candidate; defaults to off. Inspect the calls and the intent of the parameter before changing the function. No automatic fix."
-    },
-    {
-      "section": "rules",
-      "row": "coverage-gap",
-      "column": "Description",
-      "seed": "Tests do not reach a file or export that production code uses"
     },
     {
       "section": "rules",
@@ -1090,6 +1102,18 @@
     },
     {
       "section": "rules",
+      "row": "dangerous-html",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-79"
+    },
+    {
+      "section": "rules",
+      "row": "deprecated-cipher",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-327"
+    },
+    {
+      "section": "rules",
       "row": "deprecated-export-in-use",
       "column": "Description",
       "seed": "Export marked @deprecated is still referenced"
@@ -1105,6 +1129,12 @@
       "row": "diverged-clone-sibling",
       "column": "Description",
       "seed": "The change edits one copy of duplicated code but not its siblings"
+    },
+    {
+      "section": "rules",
+      "row": "dom-document-write",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-79"
     },
     {
       "section": "rules",
@@ -1126,9 +1156,27 @@
     },
     {
       "section": "rules",
+      "row": "dynamic-module-load",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-95"
+    },
+    {
+      "section": "rules",
+      "row": "dynamic-regex",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-1333"
+    },
+    {
+      "section": "rules",
       "row": "dynamic-segment-name-conflict",
       "column": "Description",
       "seed": "Sibling Next.js dynamic route segments use different slug names at the same position"
+    },
+    {
+      "section": "rules",
+      "row": "electron-unsafe-webpreferences",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-1188"
     },
     {
       "section": "rules",
@@ -1138,45 +1186,51 @@
     },
     {
       "section": "rules",
-      "row": "feature-flag",
-      "column": "Description",
-      "seed": "Detected feature flag pattern; Reported by fallow flags"
-    },
-    {
-      "section": "rules",
-      "row": "flag-retirement-candidate",
-      "column": "Description",
-      "seed": "Feature flag is a retirement candidate"
-    },
-    {
-      "section": "rules",
       "row": "hardcoded-secret",
       "column": "Description",
-      "seed": "Provider-prefixed or contextual secret literals require verification; Include-required category: enable via security.categories.include. Set rules.security-sink to configure the severity of this finding."
+      "seed": "Provider-prefixed or contextual secret literals require verification; Enable this code explicitly in rules. A group or security.candidates alone does not enable it."
+    },
+    {
+      "section": "rules",
+      "row": "header-injection",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-113"
     },
     {
       "section": "rules",
       "row": "high-cognitive-complexity",
       "column": "Description",
-      "seed": "Function has high cognitive complexity; Set rules.complexity-cognitive to configure the severity of this finding."
-    },
-    {
-      "section": "rules",
-      "row": "high-complexity",
-      "column": "Description",
-      "seed": "Function exceeds both complexity thresholds"
+      "seed": "Function has high cognitive complexity"
     },
     {
       "section": "rules",
       "row": "high-crap-score",
       "column": "Description",
-      "seed": "Function has a high CRAP score (complexity combined with low coverage); Set rules.complexity-crap to configure the severity of this finding."
+      "seed": "Function has a high CRAP score (complexity combined with low coverage)"
     },
     {
       "section": "rules",
       "row": "high-cyclomatic-complexity",
       "column": "Description",
-      "seed": "Function has high cyclomatic complexity; Set rules.complexity-cyclomatic to configure the severity of this finding."
+      "seed": "Function has high cyclomatic complexity"
+    },
+    {
+      "section": "rules",
+      "row": "insecure-cookie",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-614"
+    },
+    {
+      "section": "rules",
+      "row": "insecure-randomness",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-338"
+    },
+    {
+      "section": "rules",
+      "row": "insecure-temp-file",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-377"
     },
     {
       "section": "rules",
@@ -1186,15 +1240,45 @@
     },
     {
       "section": "rules",
+      "row": "jquery-html",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-79"
+    },
+    {
+      "section": "rules",
+      "row": "jwt-alg-none",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-347"
+    },
+    {
+      "section": "rules",
+      "row": "jwt-verify-missing-algorithms",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-347"
+    },
+    {
+      "section": "rules",
+      "row": "llm-call-injection",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-1427"
+    },
+    {
+      "section": "rules",
       "row": "long-file",
       "column": "Description",
-      "seed": "File has more lines than the file-length threshold; Set rules.complexity-file-lines to configure the severity of this finding."
+      "seed": "File has more lines than the file-length threshold"
     },
     {
       "section": "rules",
       "row": "low-signal-test",
       "column": "Description",
       "seed": "Test provides weak or noisy verification signal; Opt-in check for test files; the rule defaults to off. Production mode skips test files."
+    },
+    {
+      "section": "rules",
+      "row": "mass-assignment",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-915"
     },
     {
       "section": "rules",
@@ -1222,9 +1306,9 @@
     },
     {
       "section": "rules",
-      "row": "mutation-survived",
+      "row": "mysql-multiple-statements",
       "column": "Description",
-      "seed": "A small code change made no test fail"
+      "seed": "Catalogue security candidate for CWE-89"
     },
     {
       "section": "rules",
@@ -1234,15 +1318,51 @@
     },
     {
       "section": "rules",
+      "row": "nextjs-open-redirect",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-601"
+    },
+    {
+      "section": "rules",
+      "row": "nosql-injection",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-943"
+    },
+    {
+      "section": "rules",
+      "row": "open-redirect",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-601"
+    },
+    {
+      "section": "rules",
       "row": "package-cycle",
       "column": "Description",
       "seed": "Two or more workspace packages import each other in a loop; Requires a workspace with two or more packages."
     },
     {
       "section": "rules",
+      "row": "path-traversal",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-22"
+    },
+    {
+      "section": "rules",
+      "row": "permissive-cors",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-942"
+    },
+    {
+      "section": "rules",
       "row": "policy-violation",
       "column": "Description",
       "seed": "Usage violates a configured rule-pack or bannedDependencies policy; Requires a configured rule pack (rulePacks config)."
+    },
+    {
+      "section": "rules",
+      "row": "postmessage-wildcard-origin",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-346"
     },
     {
       "section": "rules",
@@ -1258,15 +1378,39 @@
     },
     {
       "section": "rules",
+      "row": "prototype-pollution",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-1321"
+    },
+    {
+      "section": "rules",
       "row": "re-export-cycle",
       "column": "Description",
       "seed": "Two or more barrel files re-export from each other in a loop"
     },
     {
       "section": "rules",
-      "row": "refactoring-target",
+      "row": "react-router-open-redirect",
       "column": "Description",
-      "seed": "File identified as a high-priority refactoring candidate"
+      "seed": "Catalogue security candidate for CWE-601"
+    },
+    {
+      "section": "rules",
+      "row": "redos-regex",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-1333"
+    },
+    {
+      "section": "rules",
+      "row": "remix-open-redirect",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-601"
+    },
+    {
+      "section": "rules",
+      "row": "resource-amplification",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-400"
     },
     {
       "section": "rules",
@@ -1276,21 +1420,45 @@
     },
     {
       "section": "rules",
-      "row": "security-client-server-leak",
+      "row": "route-send-file",
       "column": "Description",
-      "seed": "Client code can reach a server-only value"
+      "seed": "Catalogue security candidate for CWE-22"
     },
     {
       "section": "rules",
-      "row": "security-sink",
+      "row": "secret-pii-log",
       "column": "Description",
-      "seed": "A value reaches a sensitive operation"
+      "seed": "Catalogue security candidate for CWE-532"
     },
     {
       "section": "rules",
-      "row": "shallow-directory",
+      "row": "secret-to-network",
       "column": "Description",
-      "seed": "Directory shows as many interface items as it hides"
+      "seed": "Catalogue security candidate for CWE-201; Enable this code explicitly in rules. A group or security.candidates alone does not enable it."
+    },
+    {
+      "section": "rules",
+      "row": "server-only-import",
+      "column": "Description",
+      "seed": "Client code imports a server-only module"
+    },
+    {
+      "section": "rules",
+      "row": "sql-injection",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-89"
+    },
+    {
+      "section": "rules",
+      "row": "ssrf",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-918"
+    },
+    {
+      "section": "rules",
+      "row": "ssti",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-1336"
     },
     {
       "section": "rules",
@@ -1300,9 +1468,9 @@
     },
     {
       "section": "rules",
-      "row": "tainted-sink",
+      "row": "template-escape-bypass",
       "column": "Description",
-      "seed": "Syntactic security sink candidates require verification; Set rules.security-sink to configure the severity of this finding."
+      "seed": "Catalogue security candidate for CWE-79"
     },
     {
       "section": "rules",
@@ -1327,6 +1495,12 @@
       "row": "thin-wrapper",
       "column": "Description",
       "seed": "A React/Preact component whose whole body is a single spread-forwarded child render (a candidate for inlining); Opt-in: set rules.thin-wrapper to warn or error to enable. Defaults to off."
+    },
+    {
+      "section": "rules",
+      "row": "tls-validation-disabled",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-295"
     },
     {
       "section": "rules",
@@ -1378,15 +1552,27 @@
     },
     {
       "section": "rules",
+      "row": "unsafe-buffer-alloc",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-1188"
+    },
+    {
+      "section": "rules",
+      "row": "unsafe-deserialization",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-502"
+    },
+    {
+      "section": "rules",
       "row": "untested-export",
       "column": "Description",
-      "seed": "Runtime-reachable export has no test dependency path; Set rules.coverage-gap to configure the severity of this finding."
+      "seed": "Runtime-reachable export has no test dependency path"
     },
     {
       "section": "rules",
       "row": "untested-file",
       "column": "Description",
-      "seed": "Runtime-reachable file has no test dependency path; Set rules.coverage-gap to configure the severity of this finding."
+      "seed": "Runtime-reachable file has no test dependency path"
     },
     {
       "section": "rules",
@@ -1522,9 +1708,45 @@
     },
     {
       "section": "rules",
+      "row": "weak-crypto",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-327"
+    },
+    {
+      "section": "rules",
       "row": "weakened-test",
       "column": "Description",
       "seed": "The change weakens tests or a coverage threshold"
+    },
+    {
+      "section": "rules",
+      "row": "webview-injection",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-94"
+    },
+    {
+      "section": "rules",
+      "row": "world-writable-permission",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-732"
+    },
+    {
+      "section": "rules",
+      "row": "xpath-injection",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-643"
+    },
+    {
+      "section": "rules",
+      "row": "xxe",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-611"
+    },
+    {
+      "section": "rules",
+      "row": "zip-slip",
+      "column": "Description",
+      "seed": "Catalogue security candidate for CWE-22"
     }
   ]
 }

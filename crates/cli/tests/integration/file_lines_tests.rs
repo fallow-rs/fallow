@@ -141,7 +141,7 @@ fn config_limit_and_override_apply() {
 fn rule_warn_reports_without_failure() {
     let config = r#"{
         "entry": ["src/*.js"],
-        "rules": {"complexity-file-lines": "warn"},
+        "rules": {"long-file": "warn"},
         "health": {"maxFileLines": 10}
     }"#;
     let tmp = project(config, &[("src/big.js", module_of(20))]);
@@ -173,7 +173,7 @@ fn override_with_functions_rejects_max_file_lines() {
 
 /// A repository with `base` on `main` and `head` committed on a `head` branch.
 fn audit_fixture(base: &[(&str, String)], head: &[(&str, String)]) -> TempDir {
-    let config = r#"{"entry": ["src/*.js"], "rules": {"complexity-file-lines": "error"}, "health": {"maxFileLines": 20}}"#;
+    let config = r#"{"entry": ["src/*.js"], "rules": {"long-file": "error"}, "health": {"maxFileLines": 20}}"#;
     let tmp = project(config, base);
     let dir = tmp.path();
     git(dir, &["init", "-b", "main"]);

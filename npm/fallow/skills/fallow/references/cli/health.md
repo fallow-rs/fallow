@@ -9,6 +9,8 @@ Angular templates contribute synthetic `<template>` complexity findings whenever
 <!-- generated:flags:health:start -->
 | Flag | Type | Default | Description |
 |---|---|---|---|
+| `--only-rules` | `string` | - | Report only these rules or groups (comma-separated, repeatable). An empty list reports nothing. Use a report rule code or a group. Valid names: complexity, coverage-gaps, high-cyclomatic-complexity, high-cognitive-complexity, high-crap-score, long-file, untested-file, untested-export, css-token-drift, css-duplicate-block, css-selector-complexity, css-dead-surface, css-broken-reference. |
+| `--skip-rules` | `string` | - | Exclude these rules or groups (comma-separated, repeatable). Use a report rule code or a group. Valid names: complexity, coverage-gaps, high-cyclomatic-complexity, high-cognitive-complexity, high-crap-score, long-file, untested-file, untested-export, css-token-drift, css-duplicate-block, css-selector-complexity, css-dead-surface, css-broken-reference. |
 | `--max-cyclomatic` | `string` | - | Maximum cyclomatic complexity threshold (overrides the config file) |
 | `--max-cognitive` | `string` | - | Maximum cognitive complexity threshold (overrides the config file) |
 | `--max-crap` | `string` | - | Maximum CRAP score threshold (overrides the config file; default: 30.0). Functions at or above this score are reported with complexity findings; pair with `--coverage` for measured scores. Without coverage data, fallow estimates the coverage of each function from the test reachability in the module graph. |

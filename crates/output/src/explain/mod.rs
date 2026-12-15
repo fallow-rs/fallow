@@ -18,7 +18,7 @@ pub use defaults::{default_rule_severities, is_rule_severity_key};
 /// Rule definition for SARIF `fullDescription` and JSON `_meta`.
 pub struct RuleDef {
     /// Canonical rule id, such as `fallow/unused-export` or
-    /// `security/sql-injection`; used as the SARIF rule id.
+    /// `fallow/sql-injection`; used as the SARIF rule id.
     pub id: &'static str,
     /// Coarse category label used by the sticky PR/MR comment renderer to
     /// group findings into collapsible sections (Dead code, Dependencies,
@@ -522,42 +522,6 @@ pub const CHECK_RULES: &[RuleDef] = &[
     },
 ];
 
-/// Report codes for detectors with more specific finding descriptions.
-const FAMILY_RULES: &[RuleDef] = &[
-    RuleDef {
-        id: "fallow/coverage-gap",
-        category: "Health",
-        name: "Coverage gap",
-        short: "Tests do not reach a file or export that production code uses",
-        full: "A file or export is reachable from a production entry point. Fallow found no path to it from a test. Review the untested files and exports before you change the code.",
-        docs_path: "rules/coverage-gap",
-    },
-    RuleDef {
-        id: "fallow/complexity",
-        category: "Health",
-        name: "Complexity",
-        short: "A function exceeds a configured complexity limit",
-        full: "Review the measured complexity and the applicable threshold. Extract a branch or simplify a condition to reduce the number of paths through the function.",
-        docs_path: "rules/complexity",
-    },
-    RuleDef {
-        id: "security/security-sink",
-        category: "Security",
-        name: "Security sink",
-        short: "A value reaches a sensitive operation",
-        full: "The finding identifies a candidate for review. Its category describes the operation. Check where the value comes from and how the application validates it.",
-        docs_path: "rules/security-sink",
-    },
-    RuleDef {
-        id: "security/security-client-server-leak",
-        category: "Security",
-        name: "Client-server leak",
-        short: "Client code can reach a server-only value",
-        full: "Check the reported import path and keep server-only values outside modules that run in the browser.",
-        docs_path: "rules/security-client-server-leak",
-    },
-];
-
 /// Look up a rule definition by its SARIF rule ID across all rule sets.
 #[must_use]
 pub fn rule_by_id(id: &str) -> Option<&'static RuleDef> {
@@ -576,7 +540,6 @@ pub fn all_rules() -> impl Iterator<Item = &'static RuleDef> {
         .chain(SECURITY_RULES.iter())
         .chain(AUDIT_RULES.iter())
         .chain(MUTATION_RULES.iter())
-        .chain(FAMILY_RULES.iter())
 }
 
 /// The command that reports the rule. Architecture rules share the
@@ -584,13 +547,7 @@ pub fn all_rules() -> impl Iterator<Item = &'static RuleDef> {
 #[must_use]
 pub fn rule_command(rule: &RuleDef) -> &'static str {
     let owns = |rules: &[RuleDef]| rules.iter().any(|candidate| candidate.id == rule.id);
-    if owns(FAMILY_RULES) {
-        if rule.id.starts_with("security/") {
-            "security"
-        } else {
-            "health"
-        }
-    } else if owns(HEALTH_RULES) {
+    if owns(HEALTH_RULES) {
         "health"
     } else if owns(DUPLICATION_RULES) {
         "duplication"
@@ -611,37 +568,11 @@ pub fn rule_command(rule: &RuleDef) -> &'static str {
     }
 }
 
-/// The rule id without its `fallow/` or `security/` namespace prefix, which
+/// The rule id without its `fallow/` or `fallow/` namespace prefix, which
 /// is the canonical finding code (`unused-export`, `sql-injection`).
 #[must_use]
 pub fn bare_rule_id(rule: &RuleDef) -> &'static str {
     rule.id.split_once('/').map_or(rule.id, |(_, bare)| bare)
-}
-
-/// The severity that gates this finding. Some detectors report more than
-/// one kind of finding under the same severity.
-#[must_use]
-pub fn rule_severity_key(rule: &RuleDef) -> Option<&'static str> {
-    let code = bare_rule_id(rule);
-    let key = match code {
-        "high-cyclomatic-complexity" => "complexity-cyclomatic",
-        "high-cognitive-complexity" => "complexity-cognitive",
-        "high-crap-score" => "complexity-crap",
-        "long-file" => "complexity-file-lines",
-        "untested-file" | "untested-export" => "coverage-gap",
-        "client-server-leak" | "security-client-server-leak" => "security-client-server-leak",
-        _ if rule_command(rule) == "security" => "security-sink",
-        _ => code,
-    };
-    is_rule_severity_key(key).then_some(key)
-}
-
-/// Explain a shared setting only when the finding has a more specific name.
-#[must_use]
-pub fn shared_severity_note(rule: &RuleDef) -> Option<String> {
-    rule_severity_key(rule)
-        .filter(|key| *key != bare_rule_id(rule))
-        .map(|code| format!("Set rules.{code} to configure the severity of this finding."))
 }
 
 /// Build the docs URL for a rule.
@@ -1009,7 +940,7 @@ fn catalog_rule_guide(id: &str) -> Option<RuleGuide> {
 const UNTESTED_FIX: &str = "Add a test that imports the runtime path, or update entry-point and test discovery in your fallow config file if an existing test is not detected.";
 
 /// The fix text of the three function complexity rules.
-const COMPLEXITY_FIX: &str = "For function findings, confirm you have tests covering current behavior, then simplify control flow with guard clauses, named predicates, lookup tables, or merged branches for repeating cases. Avoid extracting a single-use helper solely to clear the threshold if it takes many caller locals or mutates caller state; if the domain logic itself is genuinely complex, leave it intact. For `<template>` findings, flatten nested control flow and move branching out of markup: move Angular `@if`/`@for`/`@switch`/`@defer` and `*ngIf`/`*ngFor` into computed signals, Vue `v-if`/`v-else-if`/`v-for` into computed properties, Svelte `{#if}`/`{:else if}`/`{#each}`/`{#await}`/`{#key}` into derived state, and Astro branches into frontmatter props. In Svelte, moving repeated or deeply nested markup into a top-level `{#snippet}` creates a separate `<snippet:NAME>` unit with nesting reset to zero; splitting a large template into child components lowers the score in every framework. For `<component>` rollups, simplify the heavier half first using the breakdown in `component_rollup`. To report findings without failing the run, set `complexity-cyclomatic` or `complexity-cognitive` to `warn`.";
+const COMPLEXITY_FIX: &str = "For function findings, confirm you have tests covering current behavior, then simplify control flow with guard clauses, named predicates, lookup tables, or merged branches for repeating cases. Avoid extracting a single-use helper solely to clear the threshold if it takes many caller locals or mutates caller state; if the domain logic itself is genuinely complex, leave it intact. For `<template>` findings, flatten nested control flow and move branching out of markup: move Angular `@if`/`@for`/`@switch`/`@defer` and `*ngIf`/`*ngFor` into computed signals, Vue `v-if`/`v-else-if`/`v-for` into computed properties, Svelte `{#if}`/`{:else if}`/`{#each}`/`{#await}`/`{#key}` into derived state, and Astro branches into frontmatter props. In Svelte, moving repeated or deeply nested markup into a top-level `{#snippet}` creates a separate `<snippet:NAME>` unit with nesting reset to zero; splitting a large template into child components lowers the score in every framework. For `<component>` rollups, simplify the heavier half first using the breakdown in `component_rollup`. To report findings without failing the run, set `high-cyclomatic-complexity` or `high-cognitive-complexity` to `warn`.";
 
 fn health_runtime_rule_guide(id: &str) -> Option<RuleGuide> {
     Some(match id {
@@ -1021,17 +952,13 @@ fn health_runtime_rule_guide(id: &str) -> Option<RuleGuide> {
             example: "`applyDiscount` puts an `if` inside a `for` inside another `if`, with a `continue` and a `&&` chain in the inner block. Each nesting level adds to the score, which reaches 21 while `health.maxCognitive` is 15.",
             how_to_fix: COMPLEXITY_FIX,
         },
-        "fallow/complexity" | "fallow/high-complexity" => RuleGuide {
-            example: "`parseRow` has a cyclomatic complexity of 24 and a cognitive complexity of 31, exceeding both thresholds with many deeply nested paths.",
-            how_to_fix: COMPLEXITY_FIX,
-        },
         "fallow/high-crap-score" => RuleGuide {
             example: "A complex function has little or no Istanbul coverage, pushing its CRAP score above the configured threshold. Template units (`<template>` in Angular, Vue, Svelte, and Astro, plus Svelte `<snippet:NAME>`) are not scored for CRAP because they have no direct coverage and gate on cyclomatic and cognitive complexity instead.",
-            how_to_fix: "Add focused tests for untested branches first: `fallow health --coverage-gaps` lists untested files and exports, and `fallow mutation` highlights mutations no test catches. Simplify the function if even full coverage cannot bring the score below the threshold. Template units are never scored for CRAP, so any template-scoped `maxCrap` override can be removed. To report findings without failing the run, set `complexity-crap` to `warn`.",
+            how_to_fix: "Add focused tests for untested branches first: `fallow health --coverage-gaps` lists untested files and exports, and `fallow mutation` highlights mutations no test catches. Simplify the function if even full coverage cannot bring the score below the threshold. Template units are never scored for CRAP, so any template-scoped `maxCrap` override can be removed. To report findings without failing the run, set `high-crap-score` to `warn`.",
         },
         "fallow/long-file" => RuleGuide {
             example: "A file reaches 900 physical lines while `health.maxFileLines` is 500 (blank lines and comments count; a trailing newline does not).",
-            how_to_fix: "Split cohesive groups of exports into dedicated modules and remove unused code. In `fallow audit`, existing long files stay inherited unless they grow, so you can enable the limit immediately to stop further growth. Set `complexity-file-lines` to `warn` to report without failing, or raise the limit for generated files via `thresholdOverrides[].maxFileLines`.",
+            how_to_fix: "Split cohesive groups of exports into dedicated modules and remove unused code. In `fallow audit`, existing long files stay inherited unless they grow, so you can enable the limit immediately to stop further growth. Set `long-file` to `warn` to report without failing, or raise the limit for generated files via `thresholdOverrides[].maxFileLines`.",
         },
         "fallow/refactoring-target" => RuleGuide {
             example: "A file combines high complexity density, churn, fan-in, and dead-code signals.",
@@ -1041,7 +968,7 @@ fn health_runtime_rule_guide(id: &str) -> Option<RuleGuide> {
             example: "`src/utils` contains 10 functions across 2 files: `src/main.ts` and `src/report.ts` import 8 of them through its barrel file, leaving only 2 internal helpers.",
             how_to_fix: "Group functions by caller domain into smaller modules with focused APIs, or colocate single-caller helpers next to their caller. If a wide helper directory is intentional, add it to `health.shallowDirectories.ignore`.",
         },
-        "fallow/coverage-gap" | "fallow/untested-file" => RuleGuide {
+        "fallow/untested-file" => RuleGuide {
             example: "`src/routes/checkout.ts` imports `src/billing/invoice.ts`, and no test file imports either module directly or transitively.",
             how_to_fix: UNTESTED_FIX,
         },
@@ -1071,21 +998,17 @@ fn duplication_rule_guide(id: &str) -> Option<RuleGuide> {
 
 fn security_rule_guide(id: &str) -> Option<RuleGuide> {
     Some(match id {
-        "security/security-sink" | "security/tainted-sink" => RuleGuide {
-            example: "A non-literal request field reaches a sink such as `security/sql-injection` or `security/dangerous-html`. The finding is an unverified candidate that needs trace review.",
-            how_to_fix: "Trace the source, sink, sanitization, and runtime context. Fix confirmed vulnerabilities with parameterization, escaping, validation, or safer APIs, and suppress reviewed false positives with a reason.",
-        },
-        "security/security-client-server-leak" | "security/client-server-leak" => RuleGuide {
+        "fallow/server-only-import" | "fallow/client-server-leak" => RuleGuide {
             example: "A `\"use client\"` module imports code that statically reads a non-public `process.env` or `import.meta.env` variable.",
             how_to_fix: "Keep non-public environment reads on the server, expose needed values through an API boundary, or rename intentionally public variables with your framework's public prefix. For `server-only-import` findings in a React Router `.server` module, move the call into `loader`, `action`, `middleware`, or `headers`, or move client-needed code out of the `.server` module. In Next.js, keep server-only imports out of the `\"use client\"` import graph (`next/dynamic(..., { ssr: false })`-only loads are excluded automatically, though wrappers fallow does not model may still need suppression).",
         },
-        "security/hardcoded-secret" => RuleGuide {
-            example: "A provider-prefixed token literal is assigned to a secret-named variable while `hardcoded-secret` is enabled in `security.categories.include`.",
+        "fallow/hardcoded-secret" => RuleGuide {
+            example: "A provider-prefixed token literal is assigned to a secret-named variable while `hardcoded-secret` is enabled in `rules`.",
             how_to_fix: "Rotate any real credentials, move them to a secret manager or environment variable, and make test placeholders clearly fake so they do not resemble real provider tokens.",
         },
-        id if id.starts_with("security/") => RuleGuide {
+        id if SECURITY_RULES.iter().any(|rule|rule.id==id) => RuleGuide {
             example: rationale::security_category_example(id).unwrap_or(
-                "A `fallow security` candidate using this category as its SARIF rule ID, such as `security/sql-injection` for a matched SQL sink.",
+                "A `fallow security` candidate using this category as its SARIF rule ID, such as `fallow/sql-injection` for a matched SQL sink.",
             ),
             how_to_fix: "Inspect the trace before acting. Verify attacker control, missing sanitization, and runtime reachability, then switch to a safer API or add a reviewed suppression with a reason.",
         },
@@ -1137,6 +1060,32 @@ fn explain_with_labels(
     rule: &str,
     labels: impl FnOnce(&RuleDef) -> (&'static str, &'static str),
 ) -> Result<crate::ExplainOutput, crate::ProgrammaticError> {
+    let token = rule.strip_prefix("fallow/").unwrap_or(rule);
+    if let Some(members) = fallow_types::rules::rule_group(token) {
+        let codes = members
+            .iter()
+            .map(|member| {
+                let code = member.descriptor().code;
+                if member.requires_explicit_enable() {
+                    format!("{code} (opt-in)")
+                } else {
+                    code.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let security = members.iter().any(|member| {
+            member.descriptor().surface() == Some(fallow_types::rules::RuleSurface::Security)
+        });
+        return Ok(crate::ExplainOutput {
+            id:format!("fallow/{token}"), name:format!("{token} rule group"), summary:format!("Members: {codes}."),
+            rationale:"Use one name to select, suppress or configure related rules. An individual rule takes precedence within the same rules object.".to_owned(),
+            example:format!(r#"{{"rules":{{"{token}":"warn"}}}}"#),
+            example_files:Vec::default(),example_base_files:Vec::default(),
+            how_to_fix:if security {"Enable opt-in rules by naming each code with warn or error. List enabled rules or groups in security.candidates to include matches without source evidence.".to_owned()}else{"Name a member to change only that rule.".to_owned()},
+            docs:"https://fallow.tools/docs/rules/".to_owned()
+        });
+    }
     if matches!(rule, "shared-state" | "fallow/shared-state") {
         return Ok(shared_state::explain());
     }
@@ -1215,11 +1164,11 @@ pub fn unknown_explain_error(rule: &str) -> crate::ProgrammaticError {
     }
     let message = if looks_security_explain_token(rule) {
         format!(
-            "unknown rule '{rule}'. Try values like tainted-sink, client-server-leak, hardcoded-secret, sql-injection, or security/sql-injection"
+            "unknown rule '{rule}'. Try values like server-only-import, client-server-leak, hardcoded-secret, sql-injection, or fallow/sql-injection"
         )
     } else {
         format!(
-            "unknown rule '{rule}'. Try values like unused-file, unused-export, high-complexity, or code-duplication"
+            "unknown rule '{rule}'. Try values like unused-file, unused-export, high-cyclomatic-complexity, or code-duplication"
         )
     };
     crate::ProgrammaticError::new(message, 2).with_code("unknown_rule")
@@ -1236,11 +1185,19 @@ fn nearest_explain_token(rule: &str) -> Option<&'static str> {
         .unwrap_or_else(|| rule.trim())
         .trim_start_matches("--")
         .replace('_', "-");
+    if let Some(code) = fallow_config::replacement_rule_code(&normalized) {
+        return Some(code);
+    }
     if normalized.eq_ignore_ascii_case("dupes") {
         return Some("duplication");
     }
     let candidates: Vec<&'static str> = all_rules()
         .flat_map(|rule| [bare_rule_id(rule), rule.id])
+        .chain(
+            fallow_types::rules::RULE_GROUPS
+                .iter()
+                .map(|(name, _)| *name),
+        )
         .chain(["shared-state", "mirrored-directory"])
         .collect();
     fallow_config::levenshtein::closest_match(&normalized, candidates)
@@ -1275,14 +1232,6 @@ pub const HEALTH_RULES: &[RuleDef] = &[
         docs_path: "rules/high-cognitive-complexity",
     },
     RuleDef {
-        id: "fallow/high-complexity",
-        category: "Health",
-        name: "High Complexity (Both)",
-        short: "Function exceeds both complexity thresholds",
-        full: "A function exceeds both the cyclomatic and cognitive complexity thresholds, meaning it has many execution paths and is hard to read. Also reported on `<template>` blocks in Angular (`.html` and inline `@Component({ template: ... })`), Vue SFCs, Svelte, and Astro when both metrics exceed their thresholds, and on synthetic `<component>` rollups combining the highest class-method score with the template score. Ranking and `--targets` use the rollup totals, while JSON includes both halves under `component_rollup`.",
-        docs_path: "rules/high-complexity",
-    },
-    RuleDef {
         id: "fallow/high-crap-score",
         category: "Health",
         name: "High CRAP Score",
@@ -1295,7 +1244,7 @@ pub const HEALTH_RULES: &[RuleDef] = &[
         category: "Health",
         name: "Long File",
         short: "File has more lines than the file-length threshold",
-        full: "The file exceeds the physical line limit set by `health.maxFileLines`, `--max-file-lines`, or a matching `thresholdOverrides[].maxFileLines` entry. Blank lines and comments count; a trailing newline does not. Disabled (`0`) by default. Emitted as a complexity finding with `exceeded: \"file_lines\"`, name `<file>`, `line_count`, and `max_file_lines`, gated by the `complexity-file-lines` rule. In `fallow audit`, an already-long file stays inherited unless the change adds at least 5 lines, in which case it is reported as worsened.",
+        full: "The file exceeds the physical line limit set by `health.maxFileLines`, `--max-file-lines`, or a matching `thresholdOverrides[].maxFileLines` entry. Blank lines and comments count; a trailing newline does not. Disabled (`0`) by default. Emitted as a complexity finding with `exceeded: \"file_lines\"`, name `<file>`, `line_count`, and `max_file_lines`, gated by the `long-file` rule. In `fallow audit`, an already-long file stays inherited unless the change adds at least 5 lines, in which case it is reported as worsened.",
         docs_path: "rules/long-file",
     },
     RuleDef {
@@ -1531,13 +1480,13 @@ pub const MUTATION_RULES: &[RuleDef] = &[RuleDef {
 macro_rules! security_catalogue_rule {
     ($id:literal, $name:literal, $cwe:literal) => {
         RuleDef {
-            id: concat!("security/", $id),
+            id: concat!("fallow/", $id),
             category: "Security",
             name: $name,
             short: concat!("Catalogue security candidate for CWE-", $cwe),
             full: concat!(
                 $name,
-                " (`security/",
+                " (`fallow/",
                 $id,
                 "`, CWE-",
                 $cwe,
@@ -1552,15 +1501,15 @@ macro_rules! security_catalogue_rule {
 /// data-driven tainted-sink catalogue categories.
 pub const SECURITY_RULES: &[RuleDef] = &[
     RuleDef {
-        id: "security/tainted-sink",
+        id: "fallow/server-only-import",
         category: "Security",
-        name: "Tainted Sink Candidates",
-        short: "Syntactic security sink candidates require verification",
-        full: "Covers all `fallow security` tainted-sink categories. Findings are unverified candidates that link known input sources to matched sinks with CWE metadata; they do not prove attacker control, missing sanitization, or exploitability.",
-        docs_path: "rules/tainted-sink",
+        name: "Server-only Import",
+        short: "Client code imports a server-only module",
+        full: "A client import chain reaches a module that requires server APIs. Review the trace and move server access behind a server boundary.",
+        docs_path: "rules/server-only-import",
     },
     RuleDef {
-        id: "security/client-server-leak",
+        id: "fallow/client-server-leak",
         category: "Security",
         name: "Client-server Secret Leak Candidates",
         short: "Client-bound code reaches a non-public env read",
@@ -1568,11 +1517,11 @@ pub const SECURITY_RULES: &[RuleDef] = &[
         docs_path: "rules/client-server-leak",
     },
     RuleDef {
-        id: "security/hardcoded-secret",
+        id: "fallow/hardcoded-secret",
         category: "Security",
         name: "Hardcoded Secret Candidates",
         short: "Provider-prefixed or contextual secret literals require verification",
-        full: "Opt-in detection for provider-prefixed or contextually named secret literals. Runs only when explicitly listed in `security.categories.include`. Matching does not rely on raw entropy alone, but every finding still needs manual review before rotating credentials.",
+        full: "Opt-in detection for provider-prefixed or contextually named secret literals. Runs only when enabled with `rules.hardcoded-secret`. Matching does not rely on raw entropy alone, but every finding still needs manual review before rotating credentials.",
         docs_path: "rules/hardcoded-secret",
     },
     security_catalogue_rule!("dangerous-html", "Dangerous HTML sink", "79"),

@@ -2185,8 +2185,8 @@ details: DuplicatePropShapeFindingDetails
  * `fallow audit` `new-only` gate fails only for new findings. All output
  * formats use the same exit policy. Read `exit_code` for the final result.
  *
- * Complexity findings carry the same type. The `complexity-cyclomatic`,
- * `complexity-cognitive` and `complexity-crap` rules set it, and the
+ * Complexity findings carry the same type. The `high-cyclomatic-complexity`,
+ * `high-cognitive-complexity` and `high-crap-score` rules set it, and the
  * `fallow health` findings gate and the audit verdict read it.
  */
 export type EffectiveSeverity = ("error" | "warn")
@@ -2608,16 +2608,6 @@ export type InlineThresholdProblemKind = ("missing_reason" | "missing_threshold"
  */
 export type CrapUnmatchedReason = ("file_not_in_map" | "function_not_in_map" | "template_inherited")
 /**
- * Discriminant for [`UntestedFileAction::kind`]. Mirrors the action types
- * emitted by `build_untested_file_actions`.
- */
-export type UntestedFileActionType = ("add-tests" | "suppress-file")
-/**
- * Discriminant for [`UntestedExportAction::kind`]. Mirrors the action
- * types emitted by `build_untested_export_actions`.
- */
-export type UntestedExportActionType = ("add-test-import" | "suppress-file")
-/**
  * Discriminant for [`MockedSeamAction::kind`].
  */
 export type MockedSeamActionType = ("add-integration-test" | "suppress-file")
@@ -2831,7 +2821,7 @@ export type ConsumerKind = ("theme-var" | "css-var" | "utility" | "apply" | "js-
  */
 export type StylingHealthConfidence = ("high" | "low")
 export type HealthReportFinding = ({
-rule: ("complexity" | "file-lines")
+rule: ("high-cyclomatic-complexity" | "high-cognitive-complexity" | "high-crap-score" | "long-file")
 finding_id: string
 location: FindingLocation
 severity: string
@@ -2870,6 +2860,34 @@ attribution?: {
 
 }
 details: PropDrillingChainFindingDetails
+} | {
+rule: "untested-file"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps: an `add-tests` primary and a `suppress-file`
+ * secondary. Always emitted for the current wire contract.
+ */
+actions: UntestedFileAction[]
+attribution?: {
+
+}
+details: UntestedFileFindingDetails
+} | {
+rule: "untested-export"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * Suggested next steps: an `add-test-import` primary and a
+ * `suppress-file` secondary.
+ */
+actions: UntestedExportAction[]
+attribution?: {
+
+}
+details: UntestedExportFindingDetails
 })
 /**
  * Discriminant for [`HealthFindingAction::kind`]. Mirrors the action types
@@ -2943,6 +2961,16 @@ export type StylingFindingConfidence = ("high" | "low")
  * Agent handling hint for a [`StylingFinding`].
  */
 export type StylingAgentDisposition = ("fix-confidently" | "verify-first")
+/**
+ * Discriminant for [`UntestedFileAction::kind`]. Mirrors the action types
+ * emitted by `build_untested_file_actions`.
+ */
+export type UntestedFileActionType = ("add-tests" | "suppress-file")
+/**
+ * Discriminant for [`UntestedExportAction::kind`]. Mirrors the action
+ * types emitted by `build_untested_export_actions`.
+ */
+export type UntestedExportActionType = ("add-test-import" | "suppress-file")
 /**
  * `target` block of [`InspectOutput`], tagged by `type`.
  */
@@ -3193,7 +3221,7 @@ export type SkippedSecurityCalleeReason = ("computed-member" | "dynamic-dispatch
  */
 export type SkippedSecurityCalleeExpressionKind = ("static-member-expression" | "computed-member-expression" | "identifier" | "other")
 export type SecurityReportFinding = {
-rule: ("security-sink" | "security-client-server-leak")
+rule: ("client-server-leak" | "server-only-import" | "angular-trusted-html" | "cleartext-transport" | "code-injection" | "command-injection" | "dangerous-html" | "deprecated-cipher" | "dom-document-write" | "dynamic-module-load" | "dynamic-regex" | "electron-unsafe-webpreferences" | "hardcoded-secret" | "header-injection" | "insecure-cookie" | "insecure-randomness" | "insecure-temp-file" | "jquery-html" | "jwt-alg-none" | "jwt-verify-missing-algorithms" | "llm-call-injection" | "mass-assignment" | "mysql-multiple-statements" | "nextjs-open-redirect" | "nosql-injection" | "open-redirect" | "path-traversal" | "permissive-cors" | "postmessage-wildcard-origin" | "prototype-pollution" | "react-router-open-redirect" | "redos-regex" | "remix-open-redirect" | "resource-amplification" | "route-send-file" | "secret-pii-log" | "secret-to-network" | "sql-injection" | "ssrf" | "ssti" | "template-escape-bypass" | "tls-validation-disabled" | "unsafe-buffer-alloc" | "unsafe-deserialization" | "weak-crypto" | "webview-injection" | "world-writable-permission" | "xpath-injection" | "xxe" | "zip-slip")
 finding_id: string
 location: FindingLocation
 severity: string
@@ -10142,8 +10170,7 @@ kinds: string[]
  */
 reason?: (string | null)
 /**
- * `true` when the comment names `security-sink` or
- * `security-client-server-leak` and has no reason. An advisory signal
+ * `true` when the comment names a security rule or group and has no reason. An advisory signal
  * only: it does not change the severity of the finding.
  */
 security_without_reason: boolean
@@ -11351,16 +11378,6 @@ crap_effective_threshold?: (number | null)
 export interface CoverageGaps {
 summary: CoverageGapSummary
 /**
- * Runtime files with no test dependency path. Each entry carries its
- * own `actions` array via [`UntestedFileFinding`].
- */
-files?: UntestedFileFinding[]
-/**
- * Runtime exports with no test-reachable reference chain. Each entry
- * carries its own `actions` array via [`UntestedExportFinding`].
- */
-exports?: UntestedExportFinding[]
-/**
  * Imports that every test which reaches the importer replaces with a
  * mock. Advisory: these entries do not change the exit code or the
  * gate. Each entry carries its own `actions` array via
@@ -11397,128 +11414,6 @@ untested_exports: number
  * Absent when the run finds none.
  */
 mocked_seams?: number
-}
-/**
- * Wire-shape envelope for an [`UntestedFile`] finding. Carries the bare
- * [`UntestedFile`] flattened in plus a typed `actions` array. The action
- * vec is computed at construction time using a project-root-relative path
- * so descriptions match `strip_root_prefix`'s post-pass output on the inner
- * `path` field. Schemars derives the merged shape natively; this retires
- * the `augment_finding_definition` graft for `UntestedFile`.
- */
-export interface UntestedFileFinding {
-/**
- * Absolute file path.
- */
-path: string
-/**
- * Number of value exports declared by the file.
- */
-value_export_count: number
-/**
- * Suggested next steps: an `add-tests` primary and a `suppress-file`
- * secondary. Always emitted for the current wire contract.
- */
-actions: UntestedFileAction[]
-}
-/**
- * Suggested action attached to an [`UntestedFile`] coverage-gap finding.
- *
- * `build_untested_file_actions` emits a two-entry array on every
- * untested-file item: an `add-tests` primary action (scaffold tests for
- * the runtime file) and a `suppress-file` action
- * (`// fallow-ignore-file coverage-gap`). Both variants share the same
- * struct shape; the field that is populated (`note` for `add-tests`,
- * `comment` for `suppress-file`) depends on the `kind`.
- *
- * [`UntestedFile`]: ../../fallow-output/src/health_coverage_gaps.rs
- */
-export interface UntestedFileAction {
-type: UntestedFileActionType
-/**
- * Whether `fallow fix` can auto-apply this action. Today both
- * variants are manual.
- */
-auto_fixable: boolean
-/**
- * Human-readable description of the action.
- */
-description: string
-/**
- * Additional context for the `add-tests` variant (explains why no
- * test path reaches this file). Absent on `suppress-file`.
- */
-note?: (string | null)
-/**
- * The file-level comment to insert. Present on `suppress-file`
- * (`// fallow-ignore-file coverage-gap`). Absent on `add-tests`.
- */
-comment?: (string | null)
-}
-/**
- * Wire-shape envelope for an [`UntestedExport`] finding. Same pattern as
- * [`UntestedFileFinding`]: flattens the bare finding and carries a typed
- * `actions` array computed at construction time.
- */
-export interface UntestedExportFinding {
-/**
- * Absolute file path.
- */
-path: string
-/**
- * Export name.
- */
-export_name: string
-/**
- * 1-based source line.
- */
-line: number
-/**
- * 0-based source column.
- */
-col: number
-/**
- * Suggested next steps: an `add-test-import` primary and a
- * `suppress-file` secondary.
- */
-actions: UntestedExportAction[]
-}
-/**
- * Suggested action attached to an [`UntestedExport`] coverage-gap
- * finding.
- *
- * `build_untested_export_actions` emits a two-entry array on every
- * untested-export item: an `add-test-import` primary action (import the
- * export from a test-reachable module) and a `suppress-file` action
- * (`// fallow-ignore-file coverage-gap`). The export-specific variant
- * `add-test-import` reflects that a test-reachable reference chain, not
- * just any test coverage, is what closes the gap.
- *
- * [`UntestedExport`]: ../../fallow-output/src/health_coverage_gaps.rs
- */
-export interface UntestedExportAction {
-type: UntestedExportActionType
-/**
- * Whether `fallow fix` can auto-apply this action. Today both
- * variants are manual.
- */
-auto_fixable: boolean
-/**
- * Human-readable description of the action.
- */
-description: string
-/**
- * Additional context for the `add-test-import` variant (explains the
- * runtime-reachable / test-unreachable asymmetry). Absent on
- * `suppress-file`.
- */
-note?: (string | null)
-/**
- * The file-level comment to insert. Present on `suppress-file`
- * (`// fallow-ignore-file coverage-gap`). Absent on
- * `add-test-import`.
- */
-comment?: (string | null)
 }
 /**
  * Wire-shape envelope for a [`MockedSeam`] entry with a typed `actions`
@@ -15042,6 +14937,126 @@ fix_hint?: (string | null)
  * Audit-mode flag indicating whether the finding is new versus the base snapshot.
  */
 introduced?: (boolean | null)
+}
+/**
+ * Suggested action attached to an [`UntestedFile`] coverage-gap finding.
+ *
+ * `build_untested_file_actions` emits a two-entry array on every
+ * untested-file item: an `add-tests` primary action (scaffold tests for
+ * the runtime file) and a `suppress-file` action
+ * (`// fallow-ignore-file coverage-gap`). Both variants share the same
+ * struct shape; the field that is populated (`note` for `add-tests`,
+ * `comment` for `suppress-file`) depends on the `kind`.
+ *
+ * [`UntestedFile`]: ../../fallow-output/src/health_coverage_gaps.rs
+ */
+export interface UntestedFileAction {
+type: UntestedFileActionType
+/**
+ * Whether `fallow fix` can auto-apply this action. Today both
+ * variants are manual.
+ */
+auto_fixable: boolean
+/**
+ * Human-readable description of the action.
+ */
+description: string
+/**
+ * Additional context for the `add-tests` variant (explains why no
+ * test path reaches this file). Absent on `suppress-file`.
+ */
+note?: (string | null)
+/**
+ * The file-level comment to insert. Present on `suppress-file`
+ * (`// fallow-ignore-file coverage-gap`). Absent on `add-tests`.
+ */
+comment?: (string | null)
+}
+/**
+ * Wire-shape envelope for an [`UntestedFile`] finding. Carries the bare
+ * [`UntestedFile`] flattened in plus a typed `actions` array. The action
+ * vec is computed at construction time using a project-root-relative path
+ * so descriptions match `strip_root_prefix`'s post-pass output on the inner
+ * `path` field. Schemars derives the merged shape natively; this retires
+ * the `augment_finding_definition` graft for `UntestedFile`.
+ */
+export interface UntestedFileFindingDetails {
+/**
+ * Level resolved for this path.
+ */
+effective_severity?: (EffectiveSeverity | null)
+/**
+ * Absolute file path.
+ */
+path: string
+/**
+ * Number of value exports declared by the file.
+ */
+value_export_count: number
+}
+/**
+ * Suggested action attached to an [`UntestedExport`] coverage-gap
+ * finding.
+ *
+ * `build_untested_export_actions` emits a two-entry array on every
+ * untested-export item: an `add-test-import` primary action (import the
+ * export from a test-reachable module) and a `suppress-file` action
+ * (`// fallow-ignore-file coverage-gap`). The export-specific variant
+ * `add-test-import` reflects that a test-reachable reference chain, not
+ * just any test coverage, is what closes the gap.
+ *
+ * [`UntestedExport`]: ../../fallow-output/src/health_coverage_gaps.rs
+ */
+export interface UntestedExportAction {
+type: UntestedExportActionType
+/**
+ * Whether `fallow fix` can auto-apply this action. Today both
+ * variants are manual.
+ */
+auto_fixable: boolean
+/**
+ * Human-readable description of the action.
+ */
+description: string
+/**
+ * Additional context for the `add-test-import` variant (explains the
+ * runtime-reachable / test-unreachable asymmetry). Absent on
+ * `suppress-file`.
+ */
+note?: (string | null)
+/**
+ * The file-level comment to insert. Present on `suppress-file`
+ * (`// fallow-ignore-file coverage-gap`). Absent on
+ * `add-test-import`.
+ */
+comment?: (string | null)
+}
+/**
+ * Wire-shape envelope for an [`UntestedExport`] finding. Same pattern as
+ * [`UntestedFileFinding`]: flattens the bare finding and carries a typed
+ * `actions` array computed at construction time.
+ */
+export interface UntestedExportFindingDetails {
+/**
+ * Level resolved for this path.
+ */
+effective_severity?: (EffectiveSeverity | null)
+/**
+ * Absolute file path.
+ */
+path: string
+/**
+ * Export name.
+ */
+export_name: string
+/**
+ * 1-based source line.
+ */
+line: number
+/**
+ * 0-based source column.
+ */
+col: number
 }
 /**
  * Envelope emitted by `fallow explain <rule> --format json`.
@@ -19001,30 +19016,35 @@ exit_code: number
  * Allowlisted config context for `fallow security --format json`.
  */
 export interface SecurityOutputConfig {
-rules: SecurityOutputRulesConfig
 /**
- * `security.categories.include` from config. `null` means unset, `[]`
- * means explicitly empty.
+ * Relevant rule severities before and after this command applies its
+ * default-on behavior for security-only rules. These values come from the
+ * top-level `rules` only. A matching `overrides` entry can set another
+ * severity for a path: `off` drops the candidates in that path, and
+ * `error` makes the run fail, also when the value here is `warn`.
  */
-categories_include: (string[] | null)
-/**
- * `security.categories.exclude` from config. `null` means unset, `[]`
- * means explicitly empty.
- */
-categories_exclude: (string[] | null)
+rules: {
+[k: string]: SecurityRuleSeverityConfig
 }
 /**
- * Per-rule severity context inside [`SecurityOutputConfig::rules`].
+ * Security rules or groups that report matches without source evidence.
  */
-export interface SecurityOutputRulesConfig {
-security_client_server_leak: SecurityRuleSeverityConfig
-security_sink: SecurityRuleSeverityConfig
+candidates: string[]
 }
 /**
  * Configured-versus-effective severity for one security rule.
  */
 export interface SecurityRuleSeverityConfig {
-configured: Severity
+/**
+ * Top-level severity read from resolved config before the security
+ * command applies its default-on behavior. Per-path `overrides` are not
+ * part of this value.
+ */
+configured?: (Severity | null)
+/**
+ * A positive group severity alone cannot enable this rule.
+ */
+opt_in: boolean
 effective: Severity
 }
 /**
@@ -20675,7 +20695,7 @@ elapsed_ms: ElapsedMs
 /**
  * The verdict of every gate this run evaluated, keyed by name. The CLI
  * always emits it, with the default exit rule of each section that ran
- * (`error-severity-findings`, `health-findings`). A `coverage-gap` rule
+ * (`error-severity-findings`, `health-findings`). A coverage rule
  * at `error` adds `health-coverage-gaps`. Every format exits 1 if any
  * enforced gate fails. `--fail-on-findings` and `--ci` promote warnings
  * and add `duplication-findings` for clone groups. `--report-only`
@@ -27775,6 +27795,65 @@ actions: FindingAction[]
  * part of the finding identity, baseline keys or fingerprints.
  */
 effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UntestedExport`] finding. Same pattern as
+ * [`UntestedFileFinding`]: flattens the bare finding and carries a typed
+ * `actions` array computed at construction time.
+ */
+export interface UntestedExportFinding {
+/**
+ * Level resolved for this path.
+ */
+effective_severity?: (EffectiveSeverity | null)
+/**
+ * Absolute file path.
+ */
+path: string
+/**
+ * Export name.
+ */
+export_name: string
+/**
+ * 1-based source line.
+ */
+line: number
+/**
+ * 0-based source column.
+ */
+col: number
+/**
+ * Suggested next steps: an `add-test-import` primary and a
+ * `suppress-file` secondary.
+ */
+actions: UntestedExportAction[]
+}
+/**
+ * Wire-shape envelope for an [`UntestedFile`] finding. Carries the bare
+ * [`UntestedFile`] flattened in plus a typed `actions` array. The action
+ * vec is computed at construction time using a project-root-relative path
+ * so descriptions match `strip_root_prefix`'s post-pass output on the inner
+ * `path` field. Schemars derives the merged shape natively; this retires
+ * the `augment_finding_definition` graft for `UntestedFile`.
+ */
+export interface UntestedFileFinding {
+/**
+ * Level resolved for this path.
+ */
+effective_severity?: (EffectiveSeverity | null)
+/**
+ * Absolute file path.
+ */
+path: string
+/**
+ * Number of value exports declared by the file.
+ */
+value_export_count: number
+/**
+ * Suggested next steps: an `add-tests` primary and a `suppress-file`
+ * secondary. Always emitted for the current wire contract.
+ */
+actions: UntestedFileAction[]
 }
 /**
  * Wire-shape envelope for an [`UnusedFile`] finding. The bare finding

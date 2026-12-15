@@ -1078,8 +1078,8 @@ impl_caveated_finding!(
 /// `fallow audit` `new-only` gate fails only for new findings. All output
 /// formats use the same exit policy. Read `exit_code` for the final result.
 ///
-/// Complexity findings carry the same type. The `complexity-cyclomatic`,
-/// `complexity-cognitive` and `complexity-crap` rules set it, and the
+/// Complexity findings carry the same type. The `high-cyclomatic-complexity`,
+/// `high-cognitive-complexity` and `high-crap-score` rules set it, and the
 /// `fallow health` findings gate and the audit verdict read it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

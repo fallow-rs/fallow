@@ -395,7 +395,7 @@ pub static TOOL_GUIDES: std::sync::LazyLock<Vec<ToolGuide>> = std::sync::LazyLoc
     Vec::from([
         guide(
             "analyze",
-            "Choose kind to run one analysis. The default runs combined checks. Use only_analyses or skip_analyses for analyses. Use only_rules or skip_rules for rules on dead-code and architecture. Values for kind are combined, dead-code, architecture, duplication, health, flags.",
+            "Choose kind to run one analysis. The default runs combined checks. Use only_analyses or skip_analyses for analyses. Use only_rules or skip_rules for codes and groups on dead-code, architecture and health. The complexity and coverage-gaps groups select health findings. Each exceeded threshold has a separate row. Values for kind are combined, dead-code, architecture, duplication, health, flags.",
             &[ANALYZE_SECTIONS, CHECK_HEALTH_SECTIONS],
         ),
         guide(
@@ -435,7 +435,7 @@ pub static TOOL_GUIDES: std::sync::LazyLock<Vec<ToolGuide>> = std::sync::LazyLoc
         ),
         guide(
             "security",
-            "Set candidates to true for all unverified matches. Check the evidence before you report a vulnerability.",
+            "Use only_rules or skip_rules with codes or groups such as security-sinks and server-leaks. Set candidates to true to include unverified matches for enabled rules. Enable hardcoded-secret and secret-to-network individually in rules. Check the evidence before you report a vulnerability.",
             &[],
         ),
         guide(

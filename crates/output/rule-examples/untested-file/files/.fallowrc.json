@@ -1,5 +1,5 @@
 {
   "rules": {
-    "coverage-gap": "warn"
+    "untested-file": "warn"
   }
 }

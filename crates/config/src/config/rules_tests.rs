@@ -25,7 +25,10 @@ fn severity_for_kind_maps_configured_fields_and_default() {
         rules.severity_for_kind(Rule::PrivateTypeLeak),
         Severity::Off
     );
-    assert_eq!(rules.severity_for_kind(Rule::Complexity), Severity::Error);
+    assert_eq!(
+        rules.severity_for_kind(Rule::HighCyclomaticComplexity),
+        Severity::Warn
+    );
     assert_eq!(
         rules.severity_for_kind(Rule::CodeDuplication),
         Severity::Error
@@ -57,7 +60,7 @@ fn rules_default_severities() {
     assert_eq!(rules.test_only_dependencies, Severity::Warn);
     assert_eq!(rules.circular_dependencies, Severity::Error);
     assert_eq!(rules.boundary_violation, Severity::Warn);
-    assert_eq!(rules.coverage_gaps, Severity::Off);
+    assert_eq!(rules.untested_file, Severity::Off);
     assert_eq!(rules.feature_flags, Severity::Off);
     assert_eq!(rules.stale_suppressions, Severity::Warn);
     assert_eq!(rules.unused_catalog_entries, Severity::Warn);
@@ -86,7 +89,7 @@ fn empty_rules_object_matches_default_impl() {
     // absent `rules` key (which fills from `RulesConfig::default()`).
     // A bare `#[serde(default)]` resolves to `Severity::default()` (Error),
     // so any field whose Default-impl value is Warn/Off silently promoted
-    // to Error, flipping exit codes (coverage-gap gated `fallow health`,
+    // to Error, flipping exit codes (coverage-gaps gated `fallow health`,
     // the component/store/inject rules gated CI on Vue/Svelte/Angular).
     let from_empty: RulesConfig = serde_json::from_str("{}").unwrap();
     assert_eq!(
@@ -102,7 +105,7 @@ fn empty_rules_object_preserves_non_error_defaults() {
     // Spot-check the nine fields fixed by #1745 so the intent is explicit
     // even if the wholesale equality assertion above is later relaxed.
     let rules: RulesConfig = serde_json::from_str("{}").unwrap();
-    assert_eq!(rules.coverage_gaps, Severity::Off);
+    assert_eq!(rules.untested_file, Severity::Off);
     assert_eq!(rules.unused_namespace_members, Severity::Warn);
     assert_eq!(rules.unused_protected_class_members, Severity::Off);
     assert_eq!(rules.namespace_escapes, Severity::Off);
@@ -122,9 +125,9 @@ fn explicit_rule_severity_still_overrides_default() {
     // Control: the fix must not break explicit opt-in. Setting a value
     // still wins over the (now correct) default.
     let rules: RulesConfig =
-        serde_json::from_str(r#"{ "coverage-gap": "error", "unused-component-prop": "off" }"#)
+        serde_json::from_str(r#"{ "untested-file": "error", "unused-component-prop": "off" }"#)
             .unwrap();
-    assert_eq!(rules.coverage_gaps, Severity::Error);
+    assert_eq!(rules.untested_file, Severity::Error);
     assert_eq!(rules.unused_component_props, Severity::Off);
 }
 
@@ -156,7 +159,7 @@ fn rules_deserialize_report_codes() {
             "duplicate-export": "off",
             "type-only-dependency": "off",
             "test-only-dependency": "off",
-            "coverage-gap": "warn",
+            "untested-file": "warn",
             "feature-flag": "warn",
             "stale-suppression": "off",
             "missing-suppression-reason": "warn",
@@ -180,7 +183,7 @@ fn rules_deserialize_report_codes() {
     assert_eq!(rules.duplicate_exports, Severity::Off);
     assert_eq!(rules.type_only_dependencies, Severity::Off);
     assert_eq!(rules.test_only_dependencies, Severity::Off);
-    assert_eq!(rules.coverage_gaps, Severity::Warn);
+    assert_eq!(rules.untested_file, Severity::Warn);
     assert_eq!(rules.feature_flags, Severity::Warn);
     assert_eq!(rules.stale_suppressions, Severity::Off);
     assert_eq!(rules.require_suppression_reason, Severity::Warn);
@@ -203,7 +206,7 @@ fn rules_deserialize_report_codes() {
     assert_eq!(partial.duplicate_exports, Some(Severity::Off));
     assert_eq!(partial.type_only_dependencies, Some(Severity::Off));
     assert_eq!(partial.test_only_dependencies, Some(Severity::Off));
-    assert_eq!(partial.coverage_gaps, Some(Severity::Warn));
+    assert_eq!(partial.untested_file, Some(Severity::Warn));
     assert_eq!(partial.feature_flags, Some(Severity::Warn));
     assert_eq!(partial.stale_suppressions, Some(Severity::Off));
     assert_eq!(partial.require_suppression_reason, Some(Severity::Warn));
@@ -265,9 +268,10 @@ fn complexity_rules_default_to_warn_and_deserialize() {
     assert_eq!(rules.complexity_crap, Severity::Warn);
     assert_eq!(rules.complexity_file_lines, Severity::Warn);
 
-    let partial: PartialRulesConfig =
-        serde_json::from_str(r#"{ "complexity-crap": "warn", "complexity-cognitive": "off" }"#)
-            .unwrap();
+    let partial: PartialRulesConfig = serde_json::from_str(
+        r#"{ "high-crap-score": "warn", "high-cognitive-complexity": "off" }"#,
+    )
+    .unwrap();
     assert_eq!(partial.complexity_crap, Some(Severity::Warn));
     assert_eq!(partial.complexity_cognitive, Some(Severity::Off));
     assert_eq!(partial.complexity_cyclomatic, None);
@@ -336,6 +340,7 @@ fn apply_partial_all_fields_set() {
     let mut rules = rules_all_at("error");
     assert!(rules_not_at(&rules, "error").is_empty());
     let partial = PartialRulesConfig {
+        sink_group: None,
         unused_files: Some(Severity::Off),
         unused_exports: Some(Severity::Off),
         unused_types: Some(Severity::Off),
@@ -391,7 +396,7 @@ fn apply_partial_all_fields_set() {
         boundary_violation: Some(Severity::Off),
         boundary_coverage: Some(Severity::Off),
         boundary_call_violation: Some(Severity::Off),
-        coverage_gaps: Some(Severity::Off),
+        untested_file: Some(Severity::Off),
         feature_flags: Some(Severity::Off),
         stale_suppressions: Some(Severity::Off),
         require_suppression_reason: Some(Severity::Off),
@@ -400,8 +405,8 @@ fn apply_partial_all_fields_set() {
         unresolved_catalog_references: Some(Severity::Off),
         unused_dependency_overrides: Some(Severity::Off),
         misconfigured_dependency_overrides: Some(Severity::Off),
-        security_client_server_leak: Some(Severity::Off),
-        security_sink: Some(Severity::Off),
+        security: crate::config::SecurityLevels::default(),
+        untested_export: Some(Severity::Off),
         policy_violation: Some(Severity::Off),
         invalid_client_export: Some(Severity::Off),
         mixed_client_server_barrel: Some(Severity::Off),
@@ -460,7 +465,7 @@ fn severity_from_str_invalid_returns_error() {
 }
 
 #[test]
-fn rule_schemas_accept_only_rule_codes() {
+fn rule_schemas_accept_codes_and_groups() {
     let schema = crate::FallowConfig::json_schema();
     for section in ["RulesConfig", "PartialRulesConfig"] {
         let rules = &schema["$defs"][section];
@@ -510,6 +515,18 @@ fn retired_rule_keys_are_errors_with_valid_replacements() {
 fn every_known_rule_name_round_trips_through_partial() {
     for &name in KNOWN_RULE_NAMES {
         let json = format!(r#"{{"{name}": "warn"}}"#);
+        if let Some(members) = fallow_types::rules::rule_group(name) {
+            let mut value = serde_json::from_str(&json).unwrap();
+            expand_groups(&mut value);
+            let _: PartialRulesConfig = serde_json::from_value(value.clone()).unwrap();
+            for rule in members.iter() {
+                assert_eq!(
+                    value.get(rule.descriptor().code).is_some(),
+                    !rule.requires_explicit_enable()
+                );
+            }
+            continue;
+        }
         let partial: PartialRulesConfig = serde_json::from_str(&json)
             .unwrap_or_else(|e| panic!("'{name}' should deserialize: {e}"));
 
@@ -543,11 +560,7 @@ fn closest_known_rule_name_suggests_for_obvious_typo() {
         closest_known_rule_name("circular-dependnecy"),
         Some("circular-dependency")
     );
-    assert_eq!(
-        closest_known_rule_name("unused-dep"),
-        None,
-        "too short for a confident suggestion"
-    );
+    assert_eq!(closest_known_rule_name("unused-dep"), Some("unused-deps"));
 }
 
 #[test]
@@ -610,7 +623,7 @@ fn partial_rules_all_fields_json() {
             "test-only-dependency": "error",
             "circular-dependency": "warn",
             "boundary-violation": "off",
-            "coverage-gap": "warn",
+            "untested-file": "warn",
             "feature-flag": "error",
             "stale-suppression": "off"
         }"#;
@@ -630,7 +643,7 @@ fn partial_rules_all_fields_json() {
     assert_eq!(partial.test_only_dependencies, Some(Severity::Error));
     assert_eq!(partial.circular_dependencies, Some(Severity::Warn));
     assert_eq!(partial.boundary_violation, Some(Severity::Off));
-    assert_eq!(partial.coverage_gaps, Some(Severity::Warn));
+    assert_eq!(partial.untested_file, Some(Severity::Warn));
     assert_eq!(partial.feature_flags, Some(Severity::Error));
     assert_eq!(partial.stale_suppressions, Some(Severity::Off));
 }

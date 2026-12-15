@@ -520,14 +520,12 @@ fn outside_values_are_kept_for_the_reads_after_the_load() {
 
 #[test]
 fn rule_key_errors_name_every_replacement_in_the_override() {
-    for name in [
-        "unused-deps",
-        "misplaced-deps",
-        "cycles",
-        "boundaries",
-        "suppressions",
-        "boundary-violations",
-    ] {
+    for &(name, _) in fallow_types::rules::RULE_GROUPS {
+        let merged = serde_json::json!({"overrides":[{"rules":{name:"warn"}}]});
+        validate_rule_names(Path::new("config.json"), &merged, &[]).unwrap();
+    }
+    {
+        let name = "boundary-violations";
         let merged = serde_json::json!({"overrides":[{"rules":{name:"warn"}}]});
         let message = validate_rule_names(Path::new("config.json"), &merged, &[])
             .unwrap_err()

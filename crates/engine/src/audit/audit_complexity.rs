@@ -255,6 +255,19 @@ fn line_count_grew(base: u32, head: u32) -> bool {
 /// each list sorted by line.
 pub type ComplexityBaseline = FxHashMap<String, Vec<ComplexityMetrics>>;
 
+/// Thresholds from one function are consecutive report rows. Match the
+/// function once so a changed threshold cannot consume another overload.
+fn same_function(a: &fallow_output::HealthFinding, b: &fallow_output::HealthFinding) -> bool {
+    a.exceeded != b.exceeded
+        && !a.exceeded.is_file_lines()
+        && !b.exceeded.is_file_lines()
+        && a.line == b.line
+        && a.col == b.col
+        && a.path == b.path
+        && a.name == b.name
+        && ComplexityMetrics::of(a).same_values_and_lines(&ComplexityMetrics::of(b))
+}
+
 /// The base complexity findings of a health report, by identity key.
 #[must_use]
 pub fn complexity_baseline(
@@ -262,11 +275,20 @@ pub fn complexity_baseline(
     root: &Path,
 ) -> ComplexityBaseline {
     let mut baseline = ComplexityBaseline::default();
-    for finding in &report.findings {
+    for rows in report.findings.chunk_by(same_function) {
+        let finding = &rows[0];
+        let mut metrics = ComplexityMetrics::of(finding);
+        if rows.len() > 1 {
+            metrics.exceeded = ExceededThreshold::from_bools(
+                rows.iter().any(|row| row.exceeded.includes_cyclomatic()),
+                rows.iter().any(|row| row.exceeded.includes_cognitive()),
+                rows.iter().any(|row| row.exceeded.includes_crap()),
+            );
+        }
         baseline
             .entry(health_finding_key(finding, root))
             .or_default()
-            .push(ComplexityMetrics::of(finding));
+            .push(metrics);
     }
     sort_by_line(&mut baseline);
     baseline
@@ -546,7 +568,11 @@ fn classify_with_moves(
     changed_paths: Option<&ChangedPaths>,
 ) -> Vec<ComplexityClass> {
     let mut groups: FxHashMap<String, Vec<usize>> = FxHashMap::default();
-    for (index, finding) in findings.iter().enumerate() {
+    let mut representatives = Vec::with_capacity(findings.len());
+    for rows in findings.chunk_by(same_function) {
+        let index = representatives.len();
+        representatives.extend(std::iter::repeat_n(index, rows.len()));
+        let finding = &rows[0];
         groups
             .entry(health_finding_key(finding, root))
             .or_default()
@@ -576,12 +602,19 @@ fn classify_with_moves(
         unused_bases.insert(base_key.as_str(), remaining_bases.collect());
     }
     if let Some(changed_paths) = changed_paths {
-        match_moved_functions(findings, base, changed_paths, &unused_bases, &mut matches);
+        match_moved_functions(
+            findings,
+            &representatives,
+            base,
+            changed_paths,
+            &unused_bases,
+            &mut matches,
+        );
     }
     findings
         .iter()
-        .zip(matches)
-        .map(|(finding, base)| ComplexityClass::of_match(finding, base))
+        .zip(representatives)
+        .map(|(finding, index)| ComplexityClass::of_match(finding, matches[index]))
         .collect()
 }
 
@@ -621,6 +654,7 @@ fn match_by_rules<'a>(
 /// does not have keeps all its findings.
 fn match_moved_functions<'a>(
     findings: &[fallow_output::HealthFinding],
+    representatives: &[usize],
     base: &'a ComplexityBaseline,
     changed_paths: &ChangedPaths,
     unused_bases: &FxHashMap<&str, Vec<&'a ComplexityMetrics>>,
@@ -628,7 +662,7 @@ fn match_moved_functions<'a>(
 ) {
     let mut heads_by_name: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
     for (index, finding) in findings.iter().enumerate() {
-        if matches[index].is_none() {
+        if representatives[index] == index && matches[index].is_none() {
             heads_by_name
                 .entry(finding.name.as_str())
                 .or_default()
@@ -902,6 +936,26 @@ mod tests {
         );
         // New threshold crossing.
         assert_eq!(classify(vec![], &[finding("f", 1, 17, 16)]), [true]);
+    }
+
+    #[test]
+    fn each_threshold_matches_the_same_base_function() {
+        let mut first = finding("same", 7, 18, 19);
+        first.violation.exceeded = ExceededThreshold::Cyclomatic;
+        let mut second = first.clone();
+        second.violation.exceeded = ExceededThreshold::Cognitive;
+        // A lower threshold adds a row without any increase in the scores.
+        assert_eq!(
+            classify(vec![first.clone()], &[first.clone(), second.clone()]),
+            vec![false, false]
+        );
+        second.violation.cognitive += 1;
+        assert_eq!(classify(vec![first.clone()], &[second.clone()]), vec![true]);
+        second.violation.cognitive -= 1;
+        assert_eq!(
+            baseline(vec![first, second]).values().next().unwrap()[0].exceeded,
+            ExceededThreshold::Both
+        );
     }
 
     #[test]

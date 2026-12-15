@@ -114,20 +114,13 @@ fn collect_module_secret_candidates(
         return;
     }
     let file_id = node.file_id;
-    if ctx
-        .suppressions
-        .is_file_suppressed(file_id, Rule::SecuritySink)
-    {
-        return;
-    }
-
     for sink in module.security_sinks() {
         let Some(finding) = build_hardcoded_secret_finding(node, file_id, sink, ctx) else {
             continue;
         };
         if ctx
             .suppressions
-            .is_suppressed(file_id, finding.line, Rule::SecuritySink)
+            .is_suppressed(file_id, finding.line, Rule::HardcodedSecret)
         {
             candidates.suppressed.push(finding);
         } else {
@@ -204,7 +197,7 @@ fn create_hardcoded_secret_finding(
             role: TraceHopRole::Sink,
             secret_reads: Vec::new(),
         }],
-        actions: build_actions(),
+        actions: build_actions("hardcoded-secret"),
         reachability: None,
         dead_code: None,
         candidate,

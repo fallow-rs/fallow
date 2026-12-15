@@ -56,47 +56,10 @@ fallow_dead_code_schema_rows() {
     return
   fi
 
-  local repo_root bin rows target_dir
-  repo_root="$(cd "$GUARD_DIR/../.." && pwd)"
-  bin="${FALLOW_BIN:-}"
-  if [ -z "$bin" ]; then
-    # Cargo builds into $CARGO_TARGET_DIR when it is set, and into target/
-    # of the repository when it is not. A relative value is relative to the
-    # repository root, as in scripts/cargo-target.mjs.
-    target_dir="${CARGO_TARGET_DIR:-}"
-    case "$target_dir" in
-      "" | /*) ;;
-      *) target_dir="$repo_root/$target_dir" ;;
-    esac
-    for cand in ${target_dir:+"$target_dir/debug/fallow" "$target_dir/release/fallow"} \
-      "$repo_root/target/debug/fallow" "$repo_root/target/release/fallow"; do
-      if [ -x "$cand" ]; then bin="$cand"; break; fi
-    done
-  fi
-
-  rows=""
-  if [ -n "$bin" ] && [ -x "$bin" ] && command -v jq > /dev/null 2>&1; then
-    rows="$("$bin" schema 2>/dev/null \
-      | jq -r '
-        [.rules[] | select(.command == "dead-code")] as $rows
-        | if (($rows | length) > 0 and all($rows[]; has("result_key") and has("counts_in_total") and has("summary_label") and has("summary_docs_anchor"))) then
-            $rows[] | [
-              .id,
-              (.result_key // ""),
-              (.counts_in_total | tostring),
-              (.summary_label // ""),
-              (.summary_docs_anchor // "")
-            ] | @tsv
-          else
-            empty
-          end
-      ' 2>/dev/null)"
-  fi
-
-  if [ -z "$rows" ]; then
-    rows="$(fallow_dead_code_source_rows 2>/dev/null)"
-  fi
-
+  # This guard checks the extension's legacy collection adapter. Only the
+  # internal result metadata names those fields.
+  local rows
+  rows="$(fallow_dead_code_source_rows)" || return 1
   FALLOW_DEAD_CODE_SCHEMA_ROWS_CACHE="$rows"
   printf '%s\n' "$rows"
   [ -n "$rows" ]
@@ -155,13 +118,11 @@ issuekind_diagnostic_code() {
   esac
 }
 
-# Resolve the canonical dead-code id list. Prefer `fallow schema` so the set is
-# command-tagged; fall back to the checked-in result metadata table so shell-only
-# guard runs still gate every counted serialized result key.
+# Resolve the canonical dead-code id list from the typed result metadata.
 fallow_dead_code_ids() {
   local rows row_id _row_key _row_counts _row_label _row_anchor
   if rows="$(fallow_dead_code_schema_rows)" && [ -n "$rows" ]; then
-    echo "__SOURCE__ fallow schema or finding_meta.rs result metadata" >&2
+    echo "__SOURCE__ finding_meta_results.rs result metadata" >&2
     while IFS=$'\t' read -r row_id _row_key _row_counts _row_label _row_anchor; do
       [ -n "$row_id" ] && printf '%s\n' "$row_id"
     done <<< "$rows"

@@ -52,7 +52,7 @@ fn create_crap_gate_fixture() -> TempDir {
     let tmp = create_audit_fixture("crap");
     fs::write(
         tmp.path().join(".fallowrc.json"),
-        r#"{"rules":{"complexity-crap":"error"}}"#,
+        r#"{"rules":{"high-crap-score":"error"}}"#,
     )
     .unwrap();
     commit_all(tmp.path(), "gate CRAP");

@@ -1032,7 +1032,7 @@ fn health_explain_for_header(line: &str) -> Option<String> {
         return rule_full("fallow/high-cyclomatic-complexity");
     }
     if line.contains("High complexity functions (") {
-        return rule_full("fallow/high-complexity");
+        return rule_full("fallow/high-cyclomatic-complexity");
     }
     if line.contains("Coverage gaps (") {
         return Some(

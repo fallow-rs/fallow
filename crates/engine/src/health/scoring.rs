@@ -339,7 +339,7 @@ impl<'a> CrapCeilingLookup<'a> {
         if crate::suppress::is_suppressed(
             self.suppressions,
             function.line,
-            crate::suppress::Rule::Complexity,
+            crate::suppress::Rule::HighCrapScore,
         ) {
             signals.suppressed += 1;
             return;
@@ -2870,7 +2870,7 @@ fn compute_file_score_crap(
 
     let is_coverage_suppressed = crate::suppress::is_file_suppressed(
         &module.suppressions,
-        fallow_types::suppress::Rule::CoverageGap,
+        fallow_types::suppress::Rule::UntestedFile,
     );
     let is_test_reachable = ctx.test_coverage.covers_file(node.file_id) || is_coverage_suppressed;
     let resolution = resolve_crap_coverage(

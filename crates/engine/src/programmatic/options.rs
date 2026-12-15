@@ -460,7 +460,7 @@ fallow_types::flag_set! {
         FILE_SCORES,
         /// Request the coverage-gap section.
         COVERAGE_GAPS,
-        /// Let an enabled `coverage-gap` rule of the config report coverage
+        /// Let an enabled coverage rule of the config report coverage
         /// gaps, also when the options request other sections. Without a
         /// requested section the rule always does so. The combined run sets it,
         /// as bare `fallow` does.
@@ -488,6 +488,8 @@ fallow_types::flag_set! {
 /// Options for complexity / health analysis.
 #[derive(Debug, Clone, Default)]
 pub struct ComplexityOptions {
+    /// Rule codes selected before baselines and gates.
+    pub selection: fallow_types::finding_filter_set::Selection<fallow_types::rules::RuleSet>,
     /// Runtime observations and thresholds for the signed coverage provider.
     pub runtime_coverage: Option<crate::health::RuntimeCoverageOptions>,
     /// Shared analysis options.

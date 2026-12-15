@@ -32,7 +32,11 @@ fn targets(parsed: &ParsedSuppressions) -> Vec<(u32, u32, Option<Rule>)> {
 fn single_line_preserved_next_line_marker() {
     let source = "/*! fallow-ignore-next-line complexity */\nexport function f() {}\n";
     for parsed in both(source) {
-        assert_eq!(targets(&parsed), vec![(1, 2, Some(Rule::Complexity))]);
+        assert_eq!(targets(&parsed), vec![(1, 2, None)]);
+        assert_eq!(
+            parsed.suppressions[0].target_token().as_deref(),
+            Some("complexity")
+        );
         assert!(parsed.unknown_kinds.is_empty());
     }
 }

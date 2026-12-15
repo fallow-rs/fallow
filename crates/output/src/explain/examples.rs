@@ -70,14 +70,7 @@ pub fn rule_examples() -> &'static [RuleExample] {
 /// small project does not have, such as production runtime data.
 #[must_use]
 pub fn rule_example(rule: &RuleDef) -> Option<&'static RuleExample> {
-    // A detector can use a project for one of its specific findings.
-    let bare = match bare_rule_id(rule) {
-        "coverage-gap" => "untested-file",
-        "complexity" => "high-complexity",
-        "security-sink" => "sql-injection",
-        "security-client-server-leak" => "client-server-leak",
-        code => code,
-    };
+    let bare = bare_rule_id(rule);
     rule_examples().iter().find(|example| example.rule == bare)
 }
 

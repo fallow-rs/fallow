@@ -837,6 +837,19 @@ pub enum ExceededThreshold {
 }
 
 impl ExceededThreshold {
+    /// A report row has one threshold. Combined thresholds describe a function
+    /// before the report splits it into individual findings.
+    #[must_use]
+    pub const fn rule_code(self) -> Option<&'static str> {
+        match self {
+            Self::Cyclomatic => Some("high-cyclomatic-complexity"),
+            Self::Cognitive => Some("high-cognitive-complexity"),
+            Self::Crap => Some("high-crap-score"),
+            Self::FileLines => Some("long-file"),
+            _ => None,
+        }
+    }
+
     /// Classify a finding from which individual thresholds were exceeded.
     ///
     /// Panics if all three bools are false; callers are expected to only

@@ -1,5 +1,5 @@
 import type { FallowCheckResult } from "../src/types.js";
-import { RESULT_KEYS } from "../src/generated/rules.js";
+import { LEGACY_COLLECTIONS } from "../src/report.js";
 
 const summaryKeys = [
   "total_findings",
@@ -28,10 +28,10 @@ const summaryKeys = [
 const emptySummary = (): FallowCheckResult["summary"] =>
   Object.fromEntries(summaryKeys.map((key) => [key, 0])) as unknown as FallowCheckResult["summary"];
 
-type FindingCollections = Pick<FallowCheckResult, (typeof RESULT_KEYS)[keyof typeof RESULT_KEYS]>;
+type FindingCollections = Pick<FallowCheckResult, (typeof LEGACY_COLLECTIONS)[keyof typeof LEGACY_COLLECTIONS]>;
 
 const emptyFindingCollections = (): FindingCollections =>
-  Object.fromEntries(Object.values(RESULT_KEYS).map((key) => [key, []])) as unknown as FindingCollections;
+  Object.fromEntries(Object.values(LEGACY_COLLECTIONS).map((key) => [key, []])) as unknown as FindingCollections;
 
 export const emptyCheck = (): FallowCheckResult => ({
   schema_version: 1,

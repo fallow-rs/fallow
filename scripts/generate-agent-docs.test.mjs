@@ -203,17 +203,17 @@ const SCHEMA = {
       description: "Catalogue security candidate for CWE-89",
       fixable: false,
       suppressible: true,
-      suppress_comment: "// fallow-ignore-next-line security-sink",
+      suppress_comment: "// fallow-ignore-next-line sql-injection",
       note: null,
       license: "free",
     },
     {
-      id: "tainted-sink",
+      id: "hardcoded-secret",
       command: "security",
       description: "Syntactic security sink candidates require verification",
       fixable: false,
       suppressible: true,
-      suppress_comment: "// fallow-ignore-next-line security-sink",
+      suppress_comment: "// fallow-ignore-next-line hardcoded-secret",
       note: null,
       license: "free",
     },
@@ -473,11 +473,11 @@ test("removed rows drop; nested-subcommand rows survive while their parent exist
   assert.ok(coverageIdx !== -1 && uploadIdx > coverageIdx);
 });
 
-test("security catalogue and freemium rows stay out of the rules table", () => {
+test("rules table includes catalogue codes and omits freemium rows", () => {
   const out = regenerateRuleReferenceMd(DOC_RULE_REFERENCE, SCHEMA);
-  assert.ok(!out.includes("sql-injection"));
+  assert.ok(out.includes("sql-injection"));
   assert.ok(!out.includes("runtime-safe-to-delete"));
-  assert.ok(out.includes("`tainted-sink`"));
+  assert.ok(out.includes("`hardcoded-secret`"));
 });
 
 test("missing, duplicated, and inverted markers fail loudly", () => {

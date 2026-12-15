@@ -294,7 +294,7 @@ pub struct CombinedOutput<Check, Duplication, Health> {
     pub elapsed_ms: ElapsedMs,
     /// The verdict of every gate this run evaluated, keyed by name. The CLI
     /// always emits it, with the default exit rule of each section that ran
-    /// (`error-severity-findings`, `health-findings`). A `coverage-gap` rule
+    /// (`error-severity-findings`, `health-findings`). A coverage rule
     /// at `error` adds `health-coverage-gaps`. Every format exits 1 if any
     /// enforced gate fails. `--fail-on-findings` and `--ci` promote warnings
     /// and add `duplication-findings` for clone groups. `--report-only`

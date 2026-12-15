@@ -215,7 +215,7 @@ fn explain_suggests_report_codes_for_retired_names() {
     for (old, code) in [
         ("unused-files", "unused-file"),
         ("weakened-tests", "weakened-test"),
-        ("coverage-gaps", "coverage-gap"),
+        ("security-sink", "security-sinks"),
     ] {
         let output = run_fallow_raw(&["explain", old, "--format", "json", "--quiet"]);
         assert_eq!(output.code, 2, "{old}");
@@ -261,7 +261,11 @@ fn explain_markdown_is_markdown() {
 /// The metric fires on Vue, Svelte and Astro markup too (issue #2163).
 #[test]
 fn explain_complexity_guidance_names_every_template_dialect() {
-    for rule in ["high-complexity", "high-crap-score"] {
+    for rule in [
+        "high-cyclomatic-complexity",
+        "high-cognitive-complexity",
+        "high-crap-score",
+    ] {
         let output = run_fallow_raw(&["explain", rule, "--format", "json", "--quiet"]);
         assert_eq!(output.code, 0, "explain should exit 0: {}", output.stderr);
         let json = parse_json(&output);
@@ -289,20 +293,22 @@ fn explain_rejects_unknown_rule() {
 }
 
 #[test]
-fn explain_outputs_tainted_sink_guidance_as_json() {
-    let output = run_fallow_raw(&["explain", "tainted-sink", "--format", "json", "--quiet"]);
-    assert_eq!(output.code, 0, "explain should exit 0: {}", output.stderr);
+fn explain_security_group_names_opt_ins_and_evidence_setting() {
+    let output = run_fallow_raw(&["explain", "security-sinks", "--format", "json", "--quiet"]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
     let json = parse_json(&output);
-    assert_eq!(json["id"].as_str(), Some("security/tainted-sink"));
+    assert_eq!(json["id"], "fallow/security-sinks");
     assert!(
-        json["rationale"]
+        json["summary"]
             .as_str()
-            .is_some_and(|s| s.contains("unverified candidates"))
+            .unwrap()
+            .contains("hardcoded-secret (opt-in)")
     );
     assert!(
-        json["example"]
+        json["how_to_fix"]
             .as_str()
-            .is_some_and(|s| s.contains("security/sql-injection"))
+            .unwrap()
+            .contains("security.candidates")
     );
 }
 
@@ -317,7 +323,7 @@ fn explain_outputs_client_server_leak_guidance_as_json() {
     ]);
     assert_eq!(output.code, 0, "explain should exit 0: {}", output.stderr);
     let json = parse_json(&output);
-    assert_eq!(json["id"].as_str(), Some("security/client-server-leak"));
+    assert_eq!(json["id"].as_str(), Some("fallow/client-server-leak"));
     assert!(
         json["rationale"]
             .as_str()
@@ -335,11 +341,11 @@ fn explain_outputs_hardcoded_secret_guidance_as_json() {
     let output = run_fallow_raw(&["explain", "hardcoded-secret", "--format", "json", "--quiet"]);
     assert_eq!(output.code, 0, "explain should exit 0: {}", output.stderr);
     let json = parse_json(&output);
-    assert_eq!(json["id"].as_str(), Some("security/hardcoded-secret"));
+    assert_eq!(json["id"].as_str(), Some("fallow/hardcoded-secret"));
     assert!(
         json["rationale"]
             .as_str()
-            .is_some_and(|s| s.contains("security.categories.include"))
+            .is_some_and(|s| s.contains("rules.hardcoded-secret"))
     );
     assert!(
         json["how_to_fix"]
@@ -353,7 +359,7 @@ fn explain_accepts_security_catalogue_ids() {
     let output = run_fallow_raw(&["explain", "sql-injection", "--format", "json", "--quiet"]);
     assert_eq!(output.code, 0, "explain should exit 0: {}", output.stderr);
     let json = parse_json(&output);
-    assert_eq!(json["id"].as_str(), Some("security/sql-injection"));
+    assert_eq!(json["id"].as_str(), Some("fallow/sql-injection"));
     assert_eq!(json["name"].as_str(), Some("SQL injection sink"));
     assert!(
         json["summary"]
@@ -371,10 +377,10 @@ fn explain_accepts_security_catalogue_ids() {
             .is_some_and(|s| s.contains("db.query("))
     );
 
-    let output = run_fallow_raw(&["explain", "security/ssrf", "--format", "json", "--quiet"]);
+    let output = run_fallow_raw(&["explain", "fallow/ssrf", "--format", "json", "--quiet"]);
     assert_eq!(output.code, 0, "explain should exit 0: {}", output.stderr);
     let json = parse_json(&output);
-    assert_eq!(json["id"].as_str(), Some("security/ssrf"));
+    assert_eq!(json["id"].as_str(), Some("fallow/ssrf"));
     assert_eq!(
         json["name"].as_str(),
         Some("Server-side request forgery sink")
@@ -396,7 +402,7 @@ fn explain_security_unknown_suggests_security_examples() {
         .as_str()
         .or_else(|| json["error_message"].as_str())
         .unwrap_or("");
-    assert!(message.contains("tainted-sink"), "message was: {message}");
+    assert!(message.contains("sql-injection"), "message was: {message}");
     assert!(
         message.contains("client-server-leak"),
         "message was: {message}"

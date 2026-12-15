@@ -749,7 +749,13 @@ mod tests {
         attribution: fallow_output::AuditFindingAttribution,
         gate_exemption: Option<fallow_output::AuditGateExemption>,
     ) -> CiFinding {
-        let mut finding = finding("fallow/high-complexity", "major", "src/a.ts", 1, "abc");
+        let mut finding = finding(
+            "fallow/high-cyclomatic-complexity",
+            "major",
+            "src/a.ts",
+            1,
+            "abc",
+        );
         finding.audit = Some(fallow_output::AuditReviewContext {
             attribution,
             gate_exemption,
@@ -902,7 +908,7 @@ mod tests {
     #[test]
     fn guidance_disabled_omits_details_block() {
         let finding = finding(
-            "fallow/high-complexity",
+            "fallow/high-cyclomatic-complexity",
             "major",
             "src/a.ts",
             10,
@@ -923,7 +929,7 @@ mod tests {
     #[test]
     fn guidance_enabled_appends_rule_guide_details() {
         let finding = finding(
-            "fallow/high-complexity",
+            "fallow/high-cyclomatic-complexity",
             "major",
             "src/a.ts",
             10,
@@ -948,7 +954,13 @@ mod tests {
 
     #[test]
     fn guidance_attaches_to_each_merged_finding() {
-        let complexity = finding("fallow/high-complexity", "major", "src/foo.ts", 42, "fp_a");
+        let complexity = finding(
+            "fallow/high-cyclomatic-complexity",
+            "major",
+            "src/foo.ts",
+            42,
+            "fp_a",
+        );
         let duplication = finding("fallow/code-duplication", "minor", "src/foo.ts", 42, "fp_b");
         let comment = comment_to_value(&render_merged_comment(
             Provider::Github,

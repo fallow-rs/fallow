@@ -1,4 +1,4 @@
-//! Rule lists on the two standalone analysis commands.
+//! Rule lists on standalone analysis commands.
 
 use clap::{Arg, ArgAction, ArgMatches, Args, Command, Error, FromArgMatches};
 use fallow_types::finding_filter_set::Selection;
@@ -7,17 +7,18 @@ use fallow_types::rules::{RuleSet, RuleSurface, resolve_rule_names};
 const HEADING: &str = "Rules";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct RuleSelectionArgs<const ARCHITECTURE: bool = false>(pub Selection<RuleSet>);
+pub struct RuleSelectionArgs<const SURFACE: u8 = 0>(pub Selection<RuleSet>);
 
-impl<const ARCH: bool> RuleSelectionArgs<ARCH> {
-    const SURFACE: RuleSurface = if ARCH {
-        RuleSurface::Architecture
-    } else {
-        RuleSurface::DeadCode
+impl<const ARCH: u8> RuleSelectionArgs<ARCH> {
+    const SURFACE: RuleSurface = match ARCH {
+        1 => RuleSurface::Architecture,
+        2 => RuleSurface::Health,
+        3 => RuleSurface::Security,
+        _ => RuleSurface::DeadCode,
     };
 }
 
-impl<const ARCH: bool> Args for RuleSelectionArgs<ARCH> {
+impl<const ARCH: u8> Args for RuleSelectionArgs<ARCH> {
     fn augment_args(mut command: Command) -> Command {
         for (flag, help) in [
             (
@@ -43,12 +44,13 @@ impl<const ARCH: bool> Args for RuleSelectionArgs<ARCH> {
                     .conflicts_with(other)
                     .help(help)
                     .long_help(format!(
-                        "{help} Use a report rule code or a group. Valid names: {}.",
+                        "{help} Use a report rule code or a group. Valid names: {}.{}",
                         Self::SURFACE
                             .names()
                             .map(|(name, _)| name)
                             .collect::<Vec<_>>()
-                            .join(", ")
+                            .join(", "),
+                        if Self::SURFACE==RuleSurface::Security {" Set rules.hardcoded-secret or rules.secret-to-network to warn or error to enable those opt-in rules. security.candidates controls evidence only."}else{""}
                     ))
                     .help_heading(HEADING),
             );
@@ -61,7 +63,7 @@ impl<const ARCH: bool> Args for RuleSelectionArgs<ARCH> {
     }
 }
 
-impl<const ARCH: bool> FromArgMatches for RuleSelectionArgs<ARCH> {
+impl<const ARCH: u8> FromArgMatches for RuleSelectionArgs<ARCH> {
     fn from_arg_matches(matches: &ArgMatches) -> Result<Self, Error> {
         let mut args = Self::default();
         args.update_from_arg_matches(matches)?;
@@ -108,6 +110,8 @@ pub fn analysis_error(flag: &str, value: &str, allowed: &[String]) -> Error {
     let message = if let Some(command) = [
         ("dead-code", RuleSurface::DeadCode),
         ("architecture", RuleSurface::Architecture),
+        ("health", RuleSurface::Health),
+        ("security", RuleSurface::Security),
     ]
     .into_iter()
     .find_map(|(command, surface)| {
@@ -138,6 +142,8 @@ fn rule_options_only_accept_lists() {
     for (command, surface) in [
         ("dead-code", RuleSurface::DeadCode),
         ("architecture", RuleSurface::Architecture),
+        ("health", RuleSurface::Health),
+        ("security", RuleSurface::Security),
     ] {
         let options = cli
             .find_subcommand(command)

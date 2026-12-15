@@ -302,10 +302,10 @@
         "css-selector-complexity": "warn",
         "css-dead-surface": "warn",
         "css-broken-reference": "warn",
-        "complexity-cyclomatic": "warn",
-        "complexity-cognitive": "warn",
-        "complexity-crap": "warn",
-        "complexity-file-lines": "warn",
+        "high-cyclomatic-complexity": "warn",
+        "high-cognitive-complexity": "warn",
+        "high-crap-score": "warn",
+        "long-file": "warn",
         "unresolved-import": "warn",
         "unlisted-dependency": "error",
         "unlisted-binary": "warn",
@@ -320,7 +320,8 @@
         "boundary-violation": "warn",
         "boundary-coverage": "warn",
         "boundary-call-violation": "warn",
-        "coverage-gap": "off",
+        "untested-file": "off",
+        "untested-export": "off",
         "feature-flag": "off",
         "stale-suppression": "warn",
         "missing-suppression-reason": "off",
@@ -329,8 +330,6 @@
         "unresolved-catalog-reference": "warn",
         "unused-dependency-override": "warn",
         "misconfigured-dependency-override": "warn",
-        "security-client-server-leak": "off",
-        "security-sink": "off",
         "policy-violation": "warn",
         "invalid-client-export": "warn",
         "mixed-client-server-barrel": "warn",
@@ -1686,7 +1685,7 @@
           "default": 15
         },
         "maxCrap": {
-          "description": "Maximum CRAP (Change Risk Anti-Patterns) score per function before it is\nreported (default: `30.0`). CRAP combines cyclomatic complexity with\ntest coverage; functions at or above this threshold are reported. Use\n`--coverage` with Istanbul or V8 data for exact per-function coverage;\notherwise fallow estimates coverage from the module graph.\n\nControls findings and threshold-relative file signals\n(`crap_above_threshold`, the `risk` triage tag, and `add_test_coverage`\nrefactoring targets). Measured values like `crap_max` and the overall\nhealth score do not change with this threshold.\n\nSet to `0` to disable CRAP enforcement entirely: fallow emits no CRAP\nfindings, counts nothing above threshold, and marks baseline breaches in\nfile-score rows as exempt. By contrast, the `complexity-crap` rule\ncontrols whether findings fail the run; setting that rule to `off` hides\nfindings while keeping file-score signals.",
+          "description": "Maximum CRAP (Change Risk Anti-Patterns) score per function before it is\nreported (default: `30.0`). CRAP combines cyclomatic complexity with\ntest coverage; functions at or above this threshold are reported. Use\n`--coverage` with Istanbul or V8 data for exact per-function coverage;\notherwise fallow estimates coverage from the module graph.\n\nControls findings and threshold-relative file signals\n(`crap_above_threshold`, the `risk` triage tag, and `add_test_coverage`\nrefactoring targets). Measured values like `crap_max` and the overall\nhealth score do not change with this threshold.\n\nSet to `0` to disable CRAP enforcement entirely: fallow emits no CRAP\nfindings, counts nothing above threshold, and marks baseline breaches in\nfile-score rows as exempt. By contrast, the `high-crap-score` rule\ncontrols whether findings fail the run; setting that rule to `off` hides\nfindings while keeping file-score signals.",
           "type": "number",
           "format": "double",
           "default": 30.0
@@ -1707,7 +1706,7 @@
           "default": 60
         },
         "maxFileLines": {
-          "description": "Maximum physical line count per file before reporting a complexity\nfinding with `exceeded: \"file_lines\"` (default: `0`, disabled).\n\nCounts every line, including blank lines and comments; a trailing\nnewline does not add a line. Set a positive limit (such as `500`) to\nenable the check, and override it per file with\n`thresholdOverrides[].maxFileLines`. The `complexity-file-lines` rule\ncontrols whether findings fail the run. In `fallow audit`, an already\nlong file that did not grow stays inherited. Older fallow versions\nreject this key as unknown, so pair it with `minimumVersion`.",
+          "description": "Maximum physical line count per file before reporting a complexity\nfinding with `exceeded: \"file_lines\"` (default: `0`, disabled).\n\nCounts every line, including blank lines and comments; a trailing\nnewline does not add a line. Set a positive limit (such as `500`) to\nenable the check, and override it per file with\n`thresholdOverrides[].maxFileLines`. The `long-file` rule\ncontrols whether findings fail the run. In `fallow audit`, an already\nlong file that did not grow stays inherited. Older fallow versions\nreject this key as unknown, so pair it with `minimumVersion`.",
           "type": "integer",
           "format": "uint32",
           "minimum": 0
@@ -2300,22 +2299,22 @@
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "complexity-cyclomatic": {
+        "high-cyclomatic-complexity": {
           "description": "Functions that exceed the cyclomatic complexity threshold\n(`health.maxCyclomatic` or a `thresholdOverrides` entry).\n\nThe threshold controls whether a finding is produced; this rule controls\nits severity (`error` fails the run, `warn` reports without failing, and\n`off` hides it). If a function exceeds multiple ceilings, the highest\nseverity among those rules applies. Evaluated before the\n`health --min-severity` filter.\n\nAfter setting a complexity rule to `off`, re-save your health baseline\nso entries for hidden findings are removed. Defaults to `warn`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "complexity-cognitive": {
+        "high-cognitive-complexity": {
           "description": "Functions that exceed the cognitive complexity threshold\n(`health.maxCognitive` or a `thresholdOverrides` entry). The threshold\ncontrols whether a finding is produced; this rule controls its severity.\nDefaults to `warn`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "complexity-crap": {
+        "high-crap-score": {
           "description": "Functions that exceed the CRAP score threshold (`health.maxCrap` or a\n`thresholdOverrides` entry). The threshold controls whether a finding is\nproduced; this rule controls its severity.\n\nSetting this rule to `off` hides findings only; set `health.maxCrap` to\n`0` to also disable threshold-relative file-score signals. Defaults to\n`warn`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "complexity-file-lines": {
+        "long-file": {
           "description": "Files that exceed the line-count threshold (`health.maxFileLines` or a\n`thresholdOverrides` entry). The threshold is unset by default; once\nconfigured, this rule controls its severity. Defaults to `warn`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
@@ -2390,8 +2389,13 @@
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "coverage-gap": {
+        "untested-file": {
           "description": "Runtime files or exports not imported (directly or transitively) by any\ntest file. Opt-in; defaults to `off`.",
+          "$ref": "#/$defs/Severity",
+          "default": "off"
+        },
+        "untested-export": {
+          "description": "Exports without test coverage.",
           "$ref": "#/$defs/Severity",
           "default": "off"
         },
@@ -2435,15 +2439,555 @@
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
-        "security-client-server-leak": {
-          "description": "`\"use client\"` files that transitively import a module reading a\nnon-public `process.env` or `import.meta.env` variable.\n\nOpt-in; defaults to `off`. Reported only by `fallow security`, never by\nbare `fallow` or `fallow audit`.",
-          "$ref": "#/$defs/Severity",
-          "default": "off"
+        "angular-trusted-html": {
+          "description": "Explicit security level for AngularTrustedHtml.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
-        "security-sink": {
-          "description": "Potential tainted-sink candidates matched against the built-in security\nmatcher catalogue. Controls all catalogue categories with one setting.\n\nOpt-in; defaults to `off`. Reported only by `fallow security`, never by\nbare `fallow` or `fallow audit`.",
-          "$ref": "#/$defs/Severity",
-          "default": "off"
+        "cleartext-transport": {
+          "description": "Explicit security level for CleartextTransport.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "client-server-leak": {
+          "description": "Explicit security level for ClientServerLeak.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "code-injection": {
+          "description": "Explicit security level for CodeInjection.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "command-injection": {
+          "description": "Explicit security level for CommandInjection.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dangerous-html": {
+          "description": "Explicit security level for DangerousHtml.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "deprecated-cipher": {
+          "description": "Explicit security level for DeprecatedCipher.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dom-document-write": {
+          "description": "Explicit security level for DomDocumentWrite.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dynamic-module-load": {
+          "description": "Explicit security level for DynamicModuleLoad.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dynamic-regex": {
+          "description": "Explicit security level for DynamicRegex.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "electron-unsafe-webpreferences": {
+          "description": "Explicit security level for ElectronUnsafeWebpreferences.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hardcoded-secret": {
+          "description": "Explicit security level for HardcodedSecret.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "header-injection": {
+          "description": "Explicit security level for HeaderInjection.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "insecure-cookie": {
+          "description": "Explicit security level for InsecureCookie.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "insecure-randomness": {
+          "description": "Explicit security level for InsecureRandomness.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "insecure-temp-file": {
+          "description": "Explicit security level for InsecureTempFile.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "jquery-html": {
+          "description": "Explicit security level for JqueryHtml.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "jwt-alg-none": {
+          "description": "Explicit security level for JwtAlgNone.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "jwt-verify-missing-algorithms": {
+          "description": "Explicit security level for JwtVerifyMissingAlgorithms.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "llm-call-injection": {
+          "description": "Explicit security level for LlmCallInjection.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mass-assignment": {
+          "description": "Explicit security level for MassAssignment.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mysql-multiple-statements": {
+          "description": "Explicit security level for MysqlMultipleStatements.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nextjs-open-redirect": {
+          "description": "Explicit security level for NextjsOpenRedirect.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nosql-injection": {
+          "description": "Explicit security level for NosqlInjection.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "open-redirect": {
+          "description": "Explicit security level for OpenRedirect.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path-traversal": {
+          "description": "Explicit security level for PathTraversal.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "permissive-cors": {
+          "description": "Explicit security level for PermissiveCors.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "postmessage-wildcard-origin": {
+          "description": "Explicit security level for PostmessageWildcardOrigin.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "prototype-pollution": {
+          "description": "Explicit security level for PrototypePollution.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "react-router-open-redirect": {
+          "description": "Explicit security level for ReactRouterOpenRedirect.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "redos-regex": {
+          "description": "Explicit security level for RedosRegex.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "remix-open-redirect": {
+          "description": "Explicit security level for RemixOpenRedirect.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resource-amplification": {
+          "description": "Explicit security level for ResourceAmplification.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "route-send-file": {
+          "description": "Explicit security level for RouteSendFile.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "secret-pii-log": {
+          "description": "Explicit security level for SecretPiiLog.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "secret-to-network": {
+          "description": "Explicit security level for SecretToNetwork.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "server-only-import": {
+          "description": "Explicit security level for ServerOnlyImport.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sql-injection": {
+          "description": "Explicit security level for SqlInjection.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ssrf": {
+          "description": "Explicit security level for Ssrf.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ssti": {
+          "description": "Explicit security level for Ssti.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "template-escape-bypass": {
+          "description": "Explicit security level for TemplateEscapeBypass.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tls-validation-disabled": {
+          "description": "Explicit security level for TlsValidationDisabled.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unsafe-buffer-alloc": {
+          "description": "Explicit security level for UnsafeBufferAlloc.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unsafe-deserialization": {
+          "description": "Explicit security level for UnsafeDeserialization.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "weak-crypto": {
+          "description": "Explicit security level for WeakCrypto.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "webview-injection": {
+          "description": "Explicit security level for WebviewInjection.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "world-writable-permission": {
+          "description": "Explicit security level for WorldWritablePermission.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "xpath-injection": {
+          "description": "Explicit security level for XpathInjection.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "xxe": {
+          "description": "Explicit security level for Xxe.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "zip-slip": {
+          "description": "Explicit security level for ZipSlip.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "policy-violation": {
           "description": "Default severity for findings from configured `rulePacks`.\n\nDefaults to `warn` so enabling a rule pack does not immediately fail CI;\nindividual pack rules can set `\"severity\": \"error\"` to enforce. Setting\nthis rule to `off` disables all rule-pack evaluation regardless of\nper-rule severities.",
@@ -2504,6 +3048,78 @@
           "description": "Clone groups attributed to the change by `fallow audit`.\n\n`error` fails the audit verdict, `warn` produces a `warn` verdict, and\n`off` excludes clone groups from the verdict. Under `--gate all`, every\nclone group in the changed files uses this rule. Per-file overrides\nresolve per instance file, and the highest severity applies. Applies to\n`fallow audit` only. Defaults to `warn`.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
+        },
+        "complexity": {
+          "description": "Group of high-cyclomatic-complexity, high-cognitive-complexity, high-crap-score, long-file. Individual codes in the same object take precedence. A group never enables an opt-in security rule.",
+          "enum": [
+            "off",
+            "warn",
+            "error"
+          ]
+        },
+        "coverage-gaps": {
+          "description": "Group of untested-file, untested-export. Individual codes in the same object take precedence. A group never enables an opt-in security rule.",
+          "enum": [
+            "off",
+            "warn",
+            "error"
+          ]
+        },
+        "security-sinks": {
+          "description": "Group of angular-trusted-html, cleartext-transport, code-injection, command-injection, dangerous-html, deprecated-cipher, dom-document-write, dynamic-module-load, dynamic-regex, electron-unsafe-webpreferences, hardcoded-secret, header-injection, insecure-cookie, insecure-randomness, insecure-temp-file, jquery-html, jwt-alg-none, jwt-verify-missing-algorithms, llm-call-injection, mass-assignment, mysql-multiple-statements, nextjs-open-redirect, nosql-injection, open-redirect, path-traversal, permissive-cors, postmessage-wildcard-origin, prototype-pollution, react-router-open-redirect, redos-regex, remix-open-redirect, resource-amplification, route-send-file, secret-pii-log, secret-to-network, sql-injection, ssrf, ssti, template-escape-bypass, tls-validation-disabled, unsafe-buffer-alloc, unsafe-deserialization, weak-crypto, webview-injection, world-writable-permission, xpath-injection, xxe, zip-slip. Individual codes in the same object take precedence. A group never enables an opt-in security rule.",
+          "enum": [
+            "off",
+            "warn",
+            "error"
+          ]
+        },
+        "server-leaks": {
+          "description": "Group of client-server-leak, server-only-import. Individual codes in the same object take precedence. A group never enables an opt-in security rule.",
+          "enum": [
+            "off",
+            "warn",
+            "error"
+          ]
+        },
+        "unused-deps": {
+          "description": "Group of unused-dependency, unused-dev-dependency, unused-optional-dependency. Individual codes in the same object take precedence. A group never enables an opt-in security rule.",
+          "enum": [
+            "off",
+            "warn",
+            "error"
+          ]
+        },
+        "misplaced-deps": {
+          "description": "Group of type-only-dependency, test-only-dependency, dev-dependency-in-production. Individual codes in the same object take precedence. A group never enables an opt-in security rule.",
+          "enum": [
+            "off",
+            "warn",
+            "error"
+          ]
+        },
+        "cycles": {
+          "description": "Group of circular-dependency, re-export-cycle, package-cycle. Individual codes in the same object take precedence. A group never enables an opt-in security rule.",
+          "enum": [
+            "off",
+            "warn",
+            "error"
+          ]
+        },
+        "boundaries": {
+          "description": "Group of boundary-violation, boundary-coverage, boundary-call-violation. Individual codes in the same object take precedence. A group never enables an opt-in security rule.",
+          "enum": [
+            "off",
+            "warn",
+            "error"
+          ]
+        },
+        "suppressions": {
+          "description": "Group of stale-suppression, missing-suppression-reason. Individual codes in the same object take precedence. A group never enables an opt-in security rule.",
+          "enum": [
+            "off",
+            "warn",
+            "error"
+          ]
         }
       },
       "additionalProperties": false
@@ -2918,50 +3534,19 @@
       ]
     },
     "SecurityConfig": {
-      "description": "Configuration for the opt-in `fallow security` candidate catalogue.\n\nUse `--candidates` to report all standard matches. `hardcoded-secret` and `secret-to-network` run only if explicitly listed in `security.categories.include`.",
+      "description": "Evidence and request sources for the security analysis.",
       "type": "object",
       "properties": {
-        "categories": {
-          "description": "Include and exclude filters over security category IDs (for example, `dangerous-html`).",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/SecurityCategories"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "requestReceivers": {
-          "description": "Extra project-local names for HTTP request objects, added to the built-in allowlist for `*.query`, `*.params`, and `*.body` sources. Extends rather than replaces the built-ins and does not affect `*.searchParams`, which stays ungated.",
+        "candidates": {
+          "description": "Report matches without source evidence for these security codes or groups.\nThis does not enable disabled checks.",
           "type": "array",
           "items": {
             "type": "string"
           }
-        }
-      },
-      "additionalProperties": false
-    },
-    "SecurityCategories": {
-      "description": "Include and exclude lists for active security categories.\n\nAn `include` list selects all matches in the listed categories. The `exclude` list takes precedence. By default, `fallow security` reports high-precision categories and findings with source evidence. `hardcoded-secret` and `secret-to-network` always require explicit inclusion.",
-      "type": "object",
-      "properties": {
-        "include": {
-          "description": "Select the listed sink categories. A list that names `client-server-leak` or `server-only-import` also limits the client boundary checks to the listed categories.",
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "string"
-          }
         },
-        "exclude": {
-          "description": "Category IDs to remove from the active set.",
-          "type": [
-            "array",
-            "null"
-          ],
+        "requestReceivers": {
+          "description": "Extra project-local names for HTTP request objects, added to the built-in allowlist for `*.query`, `*.params`, and `*.body` sources. Extends rather than replaces the built-ins and does not affect `*.searchParams`, which stays ungated.",
+          "type": "array",
           "items": {
             "type": "string"
           }
@@ -3649,8 +4234,8 @@
             }
           ]
         },
-        "complexity-cyclomatic": {
-          "description": "Override severity for `complexity-cyclomatic` on matching files. Omit to inherit from top-level `rules`.",
+        "high-cyclomatic-complexity": {
+          "description": "Override severity for `high-cyclomatic-complexity` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3660,8 +4245,8 @@
             }
           ]
         },
-        "complexity-cognitive": {
-          "description": "Override severity for `complexity-cognitive` on matching files. Omit to inherit from top-level `rules`.",
+        "high-cognitive-complexity": {
+          "description": "Override severity for `high-cognitive-complexity` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3671,8 +4256,8 @@
             }
           ]
         },
-        "complexity-crap": {
-          "description": "Override severity for `complexity-crap` on matching files. Omit to inherit from top-level `rules`.",
+        "high-crap-score": {
+          "description": "Override severity for `high-crap-score` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3682,8 +4267,8 @@
             }
           ]
         },
-        "complexity-file-lines": {
-          "description": "Override severity for `complexity-file-lines` on matching files. Omit to inherit from top-level `rules`.",
+        "long-file": {
+          "description": "Override severity for `long-file` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3847,8 +4432,19 @@
             }
           ]
         },
-        "coverage-gap": {
-          "description": "Override severity for `coverage-gap` on matching files. Omit to inherit from top-level `rules`.",
+        "untested-file": {
+          "description": "Override severity for `untested-file` on matching files. Omit to inherit from top-level `rules`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "untested-export": {
+          "description": "Override severity for exports without test coverage.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3946,8 +4542,8 @@
             }
           ]
         },
-        "security-client-server-leak": {
-          "description": "Override severity for `security-client-server-leak` on matching files. Omit to inherit from top-level `rules`.",
+        "angular-trusted-html": {
+          "description": "Explicit security level for AngularTrustedHtml.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -3957,8 +4553,536 @@
             }
           ]
         },
-        "security-sink": {
-          "description": "Override severity for `security-sink` on matching files. Omit to inherit from top-level `rules`.",
+        "cleartext-transport": {
+          "description": "Explicit security level for CleartextTransport.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "client-server-leak": {
+          "description": "Explicit security level for ClientServerLeak.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "code-injection": {
+          "description": "Explicit security level for CodeInjection.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "command-injection": {
+          "description": "Explicit security level for CommandInjection.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dangerous-html": {
+          "description": "Explicit security level for DangerousHtml.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "deprecated-cipher": {
+          "description": "Explicit security level for DeprecatedCipher.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dom-document-write": {
+          "description": "Explicit security level for DomDocumentWrite.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dynamic-module-load": {
+          "description": "Explicit security level for DynamicModuleLoad.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dynamic-regex": {
+          "description": "Explicit security level for DynamicRegex.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "electron-unsafe-webpreferences": {
+          "description": "Explicit security level for ElectronUnsafeWebpreferences.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hardcoded-secret": {
+          "description": "Explicit security level for HardcodedSecret.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "header-injection": {
+          "description": "Explicit security level for HeaderInjection.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "insecure-cookie": {
+          "description": "Explicit security level for InsecureCookie.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "insecure-randomness": {
+          "description": "Explicit security level for InsecureRandomness.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "insecure-temp-file": {
+          "description": "Explicit security level for InsecureTempFile.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "jquery-html": {
+          "description": "Explicit security level for JqueryHtml.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "jwt-alg-none": {
+          "description": "Explicit security level for JwtAlgNone.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "jwt-verify-missing-algorithms": {
+          "description": "Explicit security level for JwtVerifyMissingAlgorithms.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "llm-call-injection": {
+          "description": "Explicit security level for LlmCallInjection.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mass-assignment": {
+          "description": "Explicit security level for MassAssignment.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mysql-multiple-statements": {
+          "description": "Explicit security level for MysqlMultipleStatements.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nextjs-open-redirect": {
+          "description": "Explicit security level for NextjsOpenRedirect.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nosql-injection": {
+          "description": "Explicit security level for NosqlInjection.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "open-redirect": {
+          "description": "Explicit security level for OpenRedirect.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path-traversal": {
+          "description": "Explicit security level for PathTraversal.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "permissive-cors": {
+          "description": "Explicit security level for PermissiveCors.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "postmessage-wildcard-origin": {
+          "description": "Explicit security level for PostmessageWildcardOrigin.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "prototype-pollution": {
+          "description": "Explicit security level for PrototypePollution.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "react-router-open-redirect": {
+          "description": "Explicit security level for ReactRouterOpenRedirect.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "redos-regex": {
+          "description": "Explicit security level for RedosRegex.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "remix-open-redirect": {
+          "description": "Explicit security level for RemixOpenRedirect.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resource-amplification": {
+          "description": "Explicit security level for ResourceAmplification.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "route-send-file": {
+          "description": "Explicit security level for RouteSendFile.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "secret-pii-log": {
+          "description": "Explicit security level for SecretPiiLog.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "secret-to-network": {
+          "description": "Explicit security level for SecretToNetwork.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "server-only-import": {
+          "description": "Explicit security level for ServerOnlyImport.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sql-injection": {
+          "description": "Explicit security level for SqlInjection.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ssrf": {
+          "description": "Explicit security level for Ssrf.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ssti": {
+          "description": "Explicit security level for Ssti.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "template-escape-bypass": {
+          "description": "Explicit security level for TemplateEscapeBypass.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tls-validation-disabled": {
+          "description": "Explicit security level for TlsValidationDisabled.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unsafe-buffer-alloc": {
+          "description": "Explicit security level for UnsafeBufferAlloc.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unsafe-deserialization": {
+          "description": "Explicit security level for UnsafeDeserialization.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "weak-crypto": {
+          "description": "Explicit security level for WeakCrypto.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "webview-injection": {
+          "description": "Explicit security level for WebviewInjection.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "world-writable-permission": {
+          "description": "Explicit security level for WorldWritablePermission.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "xpath-injection": {
+          "description": "Explicit security level for XpathInjection.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "xxe": {
+          "description": "Explicit security level for Xxe.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "zip-slip": {
+          "description": "Explicit security level for ZipSlip.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -4098,6 +5222,78 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "complexity": {
+          "description": "Group of high-cyclomatic-complexity, high-cognitive-complexity, high-crap-score, long-file. Individual codes in the same object take precedence. A group never enables an opt-in security rule.",
+          "enum": [
+            "off",
+            "warn",
+            "error"
+          ]
+        },
+        "coverage-gaps": {
+          "description": "Group of untested-file, untested-export. Individual codes in the same object take precedence. A group never enables an opt-in security rule.",
+          "enum": [
+            "off",
+            "warn",
+            "error"
+          ]
+        },
+        "security-sinks": {
+          "description": "Group of angular-trusted-html, cleartext-transport, code-injection, command-injection, dangerous-html, deprecated-cipher, dom-document-write, dynamic-module-load, dynamic-regex, electron-unsafe-webpreferences, hardcoded-secret, header-injection, insecure-cookie, insecure-randomness, insecure-temp-file, jquery-html, jwt-alg-none, jwt-verify-missing-algorithms, llm-call-injection, mass-assignment, mysql-multiple-statements, nextjs-open-redirect, nosql-injection, open-redirect, path-traversal, permissive-cors, postmessage-wildcard-origin, prototype-pollution, react-router-open-redirect, redos-regex, remix-open-redirect, resource-amplification, route-send-file, secret-pii-log, secret-to-network, sql-injection, ssrf, ssti, template-escape-bypass, tls-validation-disabled, unsafe-buffer-alloc, unsafe-deserialization, weak-crypto, webview-injection, world-writable-permission, xpath-injection, xxe, zip-slip. Individual codes in the same object take precedence. A group never enables an opt-in security rule.",
+          "enum": [
+            "off",
+            "warn",
+            "error"
+          ]
+        },
+        "server-leaks": {
+          "description": "Group of client-server-leak, server-only-import. Individual codes in the same object take precedence. A group never enables an opt-in security rule.",
+          "enum": [
+            "off",
+            "warn",
+            "error"
+          ]
+        },
+        "unused-deps": {
+          "description": "Group of unused-dependency, unused-dev-dependency, unused-optional-dependency. Individual codes in the same object take precedence. A group never enables an opt-in security rule.",
+          "enum": [
+            "off",
+            "warn",
+            "error"
+          ]
+        },
+        "misplaced-deps": {
+          "description": "Group of type-only-dependency, test-only-dependency, dev-dependency-in-production. Individual codes in the same object take precedence. A group never enables an opt-in security rule.",
+          "enum": [
+            "off",
+            "warn",
+            "error"
+          ]
+        },
+        "cycles": {
+          "description": "Group of circular-dependency, re-export-cycle, package-cycle. Individual codes in the same object take precedence. A group never enables an opt-in security rule.",
+          "enum": [
+            "off",
+            "warn",
+            "error"
+          ]
+        },
+        "boundaries": {
+          "description": "Group of boundary-violation, boundary-coverage, boundary-call-violation. Individual codes in the same object take precedence. A group never enables an opt-in security rule.",
+          "enum": [
+            "off",
+            "warn",
+            "error"
+          ]
+        },
+        "suppressions": {
+          "description": "Group of stale-suppression, missing-suppression-reason. Individual codes in the same object take precedence. A group never enables an opt-in security rule.",
+          "enum": [
+            "off",
+            "warn",
+            "error"
           ]
         }
       },

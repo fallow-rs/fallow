@@ -2209,13 +2209,9 @@ fn collect_component_template_units_attributes_owners_and_respects_suppression()
     assert_eq!(units[0].cyclomatic, 6);
 
     let mut suppressed_module = make_module(html_id, vec![make_fc("<template>", 6, 10, 30)]);
-    suppressed_module
-        .suppressions
-        .push(crate::suppress::Suppression::finding(
-            1,
-            0,
-            crate::suppress::Rule::Complexity,
-        ));
+    let mut marker = crate::suppress::Suppression::all(1, 0);
+    marker.target = fallow_types::suppress::parse_suppression_target("complexity");
+    suppressed_module.suppressions.push(marker);
     let suppressed_modules = vec![suppressed_module];
     let suppressed =
         collect_component_template_units(&suppressed_modules, &file_paths, Some(&lookup), &scope);

@@ -21,7 +21,7 @@ use crate::common::{CommandOutput, commit_all, git, parse_analysis, run_fallow_r
 const BASE_CONFIG: &str = r#"{
   "entry": ["src/index.js"],
   "health": {"maxCyclomatic": 15, "maxCognitive": 15, "maxCrap": 999999999, "maxUnitSize": 999999},
-  "rules": {"complexity-cyclomatic": "warn", "complexity-cognitive": "warn", "complexity-crap": "warn"}
+  "rules": {"high-cyclomatic-complexity": "warn", "high-cognitive-complexity": "warn", "high-crap-score": "warn"}
 }"#;
 
 /// `BASE_CONFIG` with an `audit` section.
@@ -177,7 +177,7 @@ fn skip_dead_code_leaves_complexity_and_duplication_to_decide() {
     assert_eq!(json["verdict"], "warn", "{json:#}");
     assert_eq!(sections(&json), [false, true, true], "{json:#}");
     assert_eq!(json["summary"]["dead_code_findings"], 0, "{json:#}");
-    assert_eq!(json["attribution"]["complexity_introduced"], 1, "{json:#}");
+    assert_eq!(json["attribution"]["complexity_introduced"], 2, "{json:#}");
 }
 
 #[test]

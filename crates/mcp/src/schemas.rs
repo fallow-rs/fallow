@@ -66,19 +66,19 @@ mod tests {
     fn default_severities_are_keyed_by_config_key() {
         let defaults = default_rule_severities();
         assert_eq!(defaults["unused-export"], "error");
-        assert_eq!(defaults["security-sink"], "off");
+        assert_eq!(defaults["sql-injection"], "warn");
         assert!(
             defaults.get("unused_exports").is_none(),
             "keys are kebab-case"
         );
-        assert!(is_rule_severity_key("coverage-gap"));
+        assert!(is_rule_severity_key("untested-file"));
         assert!(!is_rule_severity_key("code-duplication"));
     }
 }
 
 #[cfg(test)]
 mod precision {
-    use fallow_output::explain::{all_rules, bare_rule_id, rule_command, rule_severity_key};
+    use fallow_output::explain::{all_rules, bare_rule_id, rule_command};
     use serde::Deserialize;
 
     #[derive(Deserialize)]
@@ -147,7 +147,7 @@ mod precision {
                 continue;
             }
             let mut rules = all_rules()
-                .filter(|rule| rule_severity_key(rule) == Some(key))
+                .filter(|rule| bare_rule_id(rule) == key)
                 .peekable();
             assert!(rules.peek().is_some(), "No rule for rules.{key}");
             for rule in rules {

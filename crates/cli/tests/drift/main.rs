@@ -804,7 +804,7 @@ fn security_files() -> Materialized {
         ),
         (
             ".fallowrc.json",
-            r#"{"rules":{"security-sink":"warn","security-client-server-leak":"warn"}}"#,
+            r#"{"rules":{"security-sinks":"warn","server-leaks":"warn"}}"#,
         ),
         (
             "src/index.ts",
@@ -2692,7 +2692,7 @@ fn i7_controls_see_complexity_rules_decide_the_health_gate() {
     for (rule, status, code) in [("error", "fail", 1), ("warn", "pass", 0)] {
         let mut files = fixed_model(false).materialize(true);
         let config = format!(
-            r#"{{ "rules": {{ "complexity-cyclomatic": "{rule}", "complexity-cognitive": "{rule}", "complexity-crap": "{rule}" }} }}"#
+            r#"{{ "rules": {{ "high-cyclomatic-complexity": "{rule}", "high-cognitive-complexity": "{rule}", "high-crap-score": "{rule}" }} }}"#
         );
         files
             .base

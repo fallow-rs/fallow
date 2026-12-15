@@ -172,16 +172,33 @@ fn finding(kind: &str, rule: &str, row: Value) -> Value {
     })
 }
 
-fn rule_for<'a>(default: &'a str, row: &'a Value) -> &'a str {
-    match default {
-        "security" if row["kind"] == "client-server-leak" => "security-client-server-leak",
-        "security" => "security-sink",
-        "styling" => row["code"].as_str().unwrap_or(default),
-        "stale-suppression" if row["missing_reason"] == true => "missing-suppression-reason",
-        "complexity" if row["name"] == "<file>" => "file-lines",
-        _ => default,
+/// The discriminator of a typed finding in the render model.
+fn report_code<'a>(key: &str, code: &'a str, row: &'a Value) -> Option<&'a str> {
+    match key {
+        "security_findings" if row["category"].is_null() && row["kind"] == "client-server-leak" => {
+            Some("client-server-leak")
+        }
+        "security_findings" => row["category"].as_str().filter(|id| {
+            Rule::from_code(id).is_some_and(|rule| {
+                rule.descriptor().surface() == Some(fallow_types::rules::RuleSurface::Security)
+            })
+        }),
+        "styling_findings" => row["code"]
+            .as_str()
+            .filter(|id| id.starts_with("css-") && Rule::from_code(id).is_some()),
+        "stale_suppressions" if row["missing_reason"] == true => Some("missing-suppression-reason"),
+        "findings" => match row["exceeded"].as_str()? {
+            "cyclomatic" => Some("high-cyclomatic-complexity"),
+            "cognitive" => Some("high-cognitive-complexity"),
+            "crap" => Some("high-crap-score"),
+            "file_lines" => Some("long-file"),
+            _ => None,
+        },
+        _ => Some(code),
     }
 }
+
+const COVERAGE: &[(&str, &str)] = &[("files", "untested-file"), ("exports", "untested-export")];
 
 const HEALTH: &[(&str, &str)] = &[
     ("findings", "complexity"),
@@ -233,9 +250,23 @@ fn project_rows(body: &mut Object, kind: &str, counts: &mut Counts) {
     for (key, default) in families(kind) {
         if let Some(Value::Array(rows)) = body.shift_remove(key) {
             for row in rows {
-                let rule = rule_for(default, &row).to_owned();
+                let rule = report_code(key, default, &row)
+                    .unwrap_or(default)
+                    .to_owned();
                 *counts.entry(rule.clone()).or_default() += 1;
                 findings.push(finding(kind, &rule, row));
+            }
+        }
+    }
+    if kind == "health"
+        && let Some(gaps) = body.get_mut("coverage_gaps").and_then(Value::as_object_mut)
+    {
+        for &(key, rule) in COVERAGE {
+            if let Some(Value::Array(rows)) = gaps.shift_remove(key) {
+                for row in rows {
+                    *counts.entry(rule.to_owned()).or_default() += 1;
+                    findings.push(finding(kind, rule, row));
+                }
             }
         }
     }
@@ -465,17 +496,31 @@ pub fn render_version(kind: &str) -> u32 {
     }
 }
 
-fn restore_rows(body: &mut Object, kind: &str) -> Result<Counts, String> {
-    let Some(Value::Array(rows)) = body.shift_remove("findings") else {
-        return Err(format!("saved {kind} report requires a findings array"));
-    };
-    let mut counts = Counts::new();
+fn prepare_render_arrays(body: &mut Object, kind: &str) -> Result<(), String> {
     for (key, _) in families(kind) {
         if body.contains_key(key) {
             return Err(format!("unexpected legacy array {key}"));
         }
         body.insert(key.into(), json!([]));
     }
+    if kind == "health"
+        && let Some(gaps) = body.get_mut("coverage_gaps").and_then(Value::as_object_mut)
+    {
+        for &(key, _) in COVERAGE {
+            if gaps.insert(key.to_owned(), json!([])).is_some() {
+                return Err(format!("unexpected legacy coverage array {key}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn restore_rows(body: &mut Object, kind: &str) -> Result<Counts, String> {
+    let Some(Value::Array(rows)) = body.shift_remove("findings") else {
+        return Err(format!("saved {kind} report requires a findings array"));
+    };
+    let mut counts = Counts::new();
+    prepare_render_arrays(body, kind)?;
     for value in rows {
         let ReportRow {
             rule,
@@ -489,8 +534,26 @@ fn restore_rows(body: &mut Object, kind: &str) -> Result<Counts, String> {
         if finding_id.is_empty() || severity.is_empty() || location.path.is_empty() {
             return Err(format!("incomplete finding for {rule}"));
         }
+        if kind == "health"
+            && let Some(&(key, _)) = COVERAGE.iter().find(|(_, code)| *code == rule)
+        {
+            let gaps = body
+                .get_mut("coverage_gaps")
+                .and_then(Value::as_object_mut)
+                .ok_or("coverage finding requires coverage_gaps summary")?;
+            details.insert("actions".into(), Value::Array(actions));
+            gaps.entry(key)
+                .or_insert_with(|| json!([]))
+                .as_array_mut()
+                .ok_or("invalid coverage rows")?
+                .push(Value::Object(details));
+            *counts.entry(rule).or_default() += 1;
+            continue;
+        }
         let row = Value::Object(details);
-        let Some((key, _)) = families(kind).find(|(_, code)| rule_for(code, &row) == rule) else {
+        let Some((key, _)) =
+            families(kind).find(|(key, code)| report_code(key, code, &row) == Some(rule.as_str()))
+        else {
             return Err(format!(
                 "unsupported {kind} rule {rule}. Use the Fallow version that wrote the report."
             ));

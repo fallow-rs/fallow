@@ -70,7 +70,7 @@ fn write_project(root: &Path) {
     write(
         root,
         "app/components/supp.tsx",
-        "// fallow-ignore-file security-client-server-leak\nexport function Supp() {\n\treturn <p />\n}\n\nexport { getConfig } from '../utils/config.server'\n",
+        "// fallow-ignore-file server-leaks\nexport function Supp() {\n\treturn <p />\n}\n\nexport { getConfig } from '../utils/config.server'\n",
     );
     for name in ["a", "b", "c"] {
         write(
@@ -245,7 +245,7 @@ fn survivors_applies_a_group_verdict_to_each_member() {
     assert!(retained.contains_key(id("s2", "finding_id").as_str().expect("finding id")));
 }
 
-const MARKER: &str = "// fallow-ignore-file security-client-server-leak\n";
+const MARKER: &str = "// fallow-ignore-file server-leaks\n";
 
 fn write_client_project(root: &Path, files: &[(&str, &str)]) {
     write(
@@ -318,7 +318,7 @@ fn shared_module_suppression_without_a_runnable_secret_is_stale() {
             ),
             (
                 ".fallowrc.json",
-                r#"{ "rules": { "security-client-server-leak": "warn", "stale-suppression": "warn" } }"#,
+                r#"{ "rules": { "server-leaks": "warn", "stale-suppression": "warn" } }"#,
             ),
         ],
     );

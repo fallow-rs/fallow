@@ -100,6 +100,7 @@ pub(super) fn prepare_health_findings(
         unmatched_crap_collector(input),
     )
     .map(|functions| unmatched_in_diff(functions, input));
+    filter_suppressed_dimensions(&mut collected.findings, input);
     let HealthFindingFinalizeResult {
         total_above_threshold,
         sev_critical,
@@ -493,7 +494,50 @@ fn finalize_health_findings(
     })
 }
 
-/// Apply the `complexity-*` rules to the findings.
+fn filter_suppressed_dimensions(
+    findings: &mut Vec<ComplexityViolation>,
+    input: HealthFindingsInput<'_>,
+) {
+    let by_path: rustc_hash::FxHashMap<_, _> = input
+        .modules
+        .iter()
+        .filter(|m| !m.suppressions.is_empty())
+        .filter_map(|m| Some((input.file_paths.get(&m.file_id)?.as_path(), &m.suppressions)))
+        .collect();
+    if by_path.is_empty() {
+        return;
+    }
+    findings.retain_mut(|finding| {
+        let Some(markers) = by_path.get(finding.path.as_path()) else {
+            return true;
+        };
+        let line = finding.line;
+        retain_dimensions(finding, |rule| {
+            !crate::suppress::is_suppressed(markers, line, rule)
+        })
+    });
+}
+
+fn retain_dimensions(
+    finding: &mut ComplexityViolation,
+    keep: impl Fn(fallow_types::rules::Rule) -> bool,
+) -> bool {
+    use fallow_types::rules::Rule;
+    let exceeded = finding.exceeded;
+    if exceeded.is_file_lines() {
+        return keep(Rule::LongFile);
+    }
+    let cyc = exceeded.includes_cyclomatic() && keep(Rule::HighCyclomaticComplexity);
+    let cog = exceeded.includes_cognitive() && keep(Rule::HighCognitiveComplexity);
+    let crap = exceeded.includes_crap() && keep(Rule::HighCrapScore);
+    if !cyc && !cog && !crap {
+        return false;
+    }
+    finding.exceeded = fallow_output::ExceededThreshold::from_bools(cyc, cog, crap);
+    true
+}
+
+/// Resolve enabled dimensions before ranking each function once.
 ///
 /// The thresholds decide if a finding exists. The rules decide if it blocks.
 /// The most severe rule of the kinds in `exceeded` gives the gate severity,
@@ -507,21 +551,21 @@ fn apply_complexity_rules(
     fail_on_findings: bool,
 ) {
     findings.retain_mut(|finding| {
+        let rules = config.resolve_rules_for_path(&finding.path);
+        if !retain_dimensions(finding, |rule| {
+            rules.severity_for_kind(rule) != Severity::Off
+        }) {
+            return false;
+        }
         let exceeded = finding.exceeded;
-        let severity_of = |rules: &fallow_config::RulesConfig| {
-            if exceeded.is_file_lines() {
-                return rules.complexity_file_lines;
-            }
+        let severity = if exceeded.is_file_lines() {
+            rules.complexity_file_lines
+        } else {
             rules.complexity_severity(
                 exceeded.includes_cyclomatic(),
                 exceeded.includes_cognitive(),
                 exceeded.includes_crap(),
             )
-        };
-        let severity = if config.overrides.is_empty() {
-            severity_of(&config.rules)
-        } else {
-            severity_of(&config.resolve_rules_for_path(&finding.path))
         };
         finding.effective_severity = match severity {
             Severity::Error => Some(EffectiveSeverity::Error),

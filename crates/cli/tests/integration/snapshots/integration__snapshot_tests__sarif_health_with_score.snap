@@ -1,5 +1,6 @@
 ---
 source: crates/cli/tests/integration/snapshot_tests.rs
+assertion_line: 3290
 expression: redact_health_sarif_version(&json_str)
 ---
 {
@@ -35,19 +36,6 @@ expression: redact_health_sarif_version(&json_str)
                 "text": "SonarSource cognitive complexity exceeds the configured threshold. Cognitive complexity penalizes nesting depth and non-linear control flow (`break`, `continue`, early returns), reflecting how hard a function is to read from top to bottom. fallow also scores `<template>` blocks in Angular (`.html` and inline `@Component({ template: ... })`), Vue SFCs, Svelte, and Astro, adding nesting penalties for stacked control-flow blocks (Angular `@if`/`@for`/`@switch`, Vue `v-if`/`v-for`, Svelte `{#if}`/`{#each}`/`{#await}`). Top-level Svelte `{#snippet name(...)}` blocks are scored as separate `<snippet:NAME>` units with nesting reset to zero, so extracting nested markup into a snippet lowers the parent template's score. Synthetic `<component>` rollups combine the highest class-method score with the template score; ranking and `--targets` use the rollup total, while JSON includes both halves under `component_rollup`."
               },
               "helpUri": "https://fallow.tools/docs/rules/high-cognitive-complexity/",
-              "defaultConfiguration": {
-                "level": "note"
-              }
-            },
-            {
-              "id": "fallow/high-complexity",
-              "shortDescription": {
-                "text": "Function exceeds both complexity thresholds"
-              },
-              "fullDescription": {
-                "text": "A function exceeds both the cyclomatic and cognitive complexity thresholds, meaning it has many execution paths and is hard to read. Also reported on `<template>` blocks in Angular (`.html` and inline `@Component({ template: ... })`), Vue SFCs, Svelte, and Astro when both metrics exceed their thresholds, and on synthetic `<component>` rollups combining the highest class-method score with the template score. Ranking and `--targets` use the rollup totals, while JSON includes both halves under `component_rollup`."
-              },
-              "helpUri": "https://fallow.tools/docs/rules/high-complexity/",
               "defaultConfiguration": {
                 "level": "note"
               }
@@ -317,10 +305,10 @@ expression: redact_health_sarif_version(&json_str)
       },
       "results": [
         {
-          "ruleId": "fallow/high-complexity",
+          "ruleId": "fallow/high-cyclomatic-complexity",
           "level": "warning",
           "message": {
-            "text": "'processData' has cyclomatic complexity 25 (threshold: 20) and cognitive complexity 30 (threshold: 15)"
+            "text": "'processData' has cyclomatic complexity 25 (threshold: 20)"
           },
           "locations": [
             {
@@ -336,8 +324,32 @@ expression: redact_health_sarif_version(&json_str)
             }
           ],
           "partialFingerprints": {
-            "tools.fallow.fingerprint/v1": "c3976b43718b2197",
-            "primaryLocationLineHash/v1": "c3976b43718b2197"
+            "tools.fallow.fingerprint/v1": "54e888ce58a4a0a8",
+            "primaryLocationLineHash/v1": "54e888ce58a4a0a8"
+          }
+        },
+        {
+          "ruleId": "fallow/high-cognitive-complexity",
+          "level": "warning",
+          "message": {
+            "text": "'processData' has cognitive complexity 30 (threshold: 15)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/complex.ts"
+                },
+                "region": {
+                  "startLine": 42,
+                  "startColumn": 1
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "tools.fallow.fingerprint/v1": "9ae3e78b02e6a2a2",
+            "primaryLocationLineHash/v1": "9ae3e78b02e6a2a2"
           }
         }
       ]

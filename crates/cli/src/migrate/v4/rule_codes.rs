@@ -66,19 +66,23 @@ fn explicit_rules(
     // The merged input still contains the original spellings of corrected local rules.
     all.retain(|key, _| KNOWN_RULE_NAMES.contains(&key.as_str()));
     all.extend(rules.clone());
-    serde_json::from_value(Value::Object(all))
+    serde_json::from_value::<fallow_config::ConfigOverride>(json!({"files":["**"],"rules":all}))
+        .map(|item| item.rules)
 }
 
 pub(super) fn pin_severities(config: &mut Value, effective: &Value) -> Result<(), String> {
     let rules = super::config::section(config, "rules")?;
     let explicit = json!(explicit_rules(rules, &effective["rules"]).map_err(|e| e.to_string())?);
     // The target binary can have different rule defaults.
-    let defaults: Object = serde_json::from_str(include_str!("v3-severities.json"))
+    let defaults: Object = serde_json::from_str(include_str!("v3-defaults.json"))
         .map_err(|error| error.to_string())?;
     for (name, severity) in defaults {
         let code = replacement_rule_code(&name).unwrap_or(&name);
         // An implicit private-type-leak setting changes with --type-aware.
-        if code == "private-type-leak" {
+        if matches!(
+            code,
+            "private-type-leak" | "coverage-gaps" | "security-sinks" | "server-leaks"
+        ) {
             continue;
         }
         let targets: &[&str] = if code == "boundary-violation" {
@@ -87,7 +91,13 @@ pub(super) fn pin_severities(config: &mut Value, effective: &Value) -> Result<()
             &[code]
         };
         for &target in targets {
-            if explicit.get(target).is_none() {
+            if explicit.get(target).is_none()
+                && !fallow_types::rules::rule_group(target).is_some_and(|members| {
+                    members
+                        .iter()
+                        .any(|rule| explicit.get(rule.descriptor().code).is_some())
+                })
+            {
                 rules.entry(target).or_insert_with(|| severity.clone());
             }
         }

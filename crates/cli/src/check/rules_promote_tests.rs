@@ -62,7 +62,9 @@ fn all_warning_rules() -> RulesConfig {
         circular_dependencies: Severity::Warn,
         re_export_cycle: Severity::Warn,
         package_cycle: Severity::Warn,
-        coverage_gaps: Severity::Warn,
+        disabled_coverage: fallow_types::rules::RuleSet::empty(),
+        untested_file: Severity::Warn,
+        untested_export: Severity::Warn,
         feature_flags: Severity::Warn,
         stale_suppressions: Severity::Warn,
         require_suppression_reason: Severity::Warn,
@@ -71,8 +73,7 @@ fn all_warning_rules() -> RulesConfig {
         unresolved_catalog_references: Severity::Error,
         unused_dependency_overrides: Severity::Warn,
         misconfigured_dependency_overrides: Severity::Error,
-        security_client_server_leak: Severity::Off,
-        security_sink: Severity::Off,
+        security: fallow_config::SecurityLevels::default(),
         policy_violation: Severity::Warn,
         invalid_client_export: Severity::Warn,
         mixed_client_server_barrel: Severity::Warn,
@@ -110,7 +111,7 @@ fn promote_warns_to_errors_promotes_all_warns() {
     assert_eq!(rules.type_only_dependencies, Severity::Error);
     assert_eq!(rules.test_only_dependencies, Severity::Error);
     assert_eq!(rules.circular_dependencies, Severity::Error);
-    assert_eq!(rules.coverage_gaps, Severity::Error);
+    assert_eq!(rules.untested_file, Severity::Error);
     assert_eq!(rules.unused_catalog_entries, Severity::Error);
 }
 
@@ -175,7 +176,9 @@ fn promote_warns_to_errors_preserves_off() {
         circular_dependencies: Severity::Off,
         re_export_cycle: Severity::Warn,
         package_cycle: Severity::Warn,
-        coverage_gaps: Severity::Off,
+        disabled_coverage: fallow_types::rules::RuleSet::empty(),
+        untested_file: Severity::Off,
+        untested_export: Severity::Off,
         feature_flags: Severity::Off,
         stale_suppressions: Severity::Off,
         require_suppression_reason: Severity::Off,
@@ -184,8 +187,7 @@ fn promote_warns_to_errors_preserves_off() {
         unresolved_catalog_references: Severity::Off,
         unused_dependency_overrides: Severity::Off,
         misconfigured_dependency_overrides: Severity::Off,
-        security_client_server_leak: Severity::Off,
-        security_sink: Severity::Off,
+        security: fallow_config::SecurityLevels::default(),
         policy_violation: Severity::Warn,
         invalid_client_export: Severity::Warn,
         mixed_client_server_barrel: Severity::Warn,
@@ -206,5 +208,5 @@ fn promote_warns_to_errors_preserves_off() {
     assert_eq!(rules.unused_types, Severity::Off);
     assert_eq!(rules.private_type_leaks, Severity::Off);
     assert_eq!(rules.circular_dependencies, Severity::Off);
-    assert_eq!(rules.coverage_gaps, Severity::Off);
+    assert_eq!(rules.untested_file, Severity::Off);
 }

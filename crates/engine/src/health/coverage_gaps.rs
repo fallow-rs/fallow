@@ -45,10 +45,11 @@ fn is_excluded_coverage_extension(path: &std::path::Path) -> bool {
 }
 
 /// Whether the module opted out of coverage-gap reporting via a file suppression.
-fn module_is_coverage_suppressed(module: Option<&ModuleInfo>) -> bool {
-    module.is_some_and(|m| {
-        suppress::is_file_suppressed(&m.suppressions, fallow_types::suppress::Rule::CoverageGap)
-    })
+fn module_is_coverage_suppressed(
+    module: Option<&ModuleInfo>,
+    rule: fallow_types::suppress::Rule,
+) -> bool {
+    module.is_some_and(|m| suppress::is_file_suppressed(&m.suppressions, rule))
 }
 
 /// Whether a module declares no runtime code, so no test can run it.
@@ -225,31 +226,39 @@ fn scan_runtime_files(
         }
 
         let module = module_by_id.get(&node.file_id).copied();
-        if module_is_coverage_suppressed(module) {
+        let skip_file =
+            module_is_coverage_suppressed(module, fallow_types::suppress::Rule::UntestedFile);
+        let skip_export =
+            module_is_coverage_suppressed(module, fallow_types::suppress::Rule::UntestedExport);
+        if skip_file && skip_export {
             continue;
         }
         if module.is_some_and(|module| declares_only_types(graph, node, module)) {
             continue;
         }
 
-        scan.runtime_paths.push((*path).clone());
-        scan.runtime_ids.push(node.file_id);
         let value_exports: Vec<&ExportSymbol> = node
             .exports
             .iter()
             .filter(|export| is_value_export(graph, node.file_id, module, export))
             .collect();
 
-        scan.runtime_files += 1;
-        if test_coverage.covers_file(node.file_id) {
-            scan.covered_files += 1;
-        } else {
-            scan.files.push(UntestedFile {
-                path: (*path).clone(),
-                value_export_count: value_exports.len(),
-            });
+        if !skip_file {
+            scan.runtime_paths.push((*path).clone());
+            scan.runtime_ids.push(node.file_id);
+            scan.runtime_files += 1;
+            if test_coverage.covers_file(node.file_id) {
+                scan.covered_files += 1;
+            } else {
+                scan.files.push(UntestedFile {
+                    path: (*path).clone(),
+                    value_export_count: value_exports.len(),
+                });
+            }
         }
-
+        if skip_export {
+            continue;
+        }
         let Some(module) = module else {
             continue;
         };

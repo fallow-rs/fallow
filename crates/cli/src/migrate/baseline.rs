@@ -328,7 +328,7 @@ mod tests {
             ]
         });
         let expected = json!([
-            "stale-suppression:C%3A/coverage-gaps:comment:coverage-gap:file",
+            "stale-suppression:C%3A/coverage-gaps:comment:coverage-gaps:file",
             "missing-suppression-reason:test.ts:comment:weakened-test:line",
             "missing-suppression-reason:test.ts:comment:weakened-test:line",
             "stale-suppression:a.ts:jsdoc_tag:*:weakened-tests",

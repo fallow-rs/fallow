@@ -359,9 +359,10 @@ pub enum Command {
     ///
     /// By default, report `weak-crypto`, `insecure-randomness`,
     /// `postmessage-wildcard-origin`, `client-server-leak`, and sinks whose
-    /// arguments trace to an untrusted source. Use `security.categories.include`
-    /// to select specific categories, including their unverified matches.
-    /// `hardcoded-secret` and `secret-to-network` always require this list.
+    /// arguments trace to an untrusted source. List codes or groups in
+    /// `security.candidates` to report matches without source evidence.
+    /// Enable `hardcoded-secret` and `secret-to-network` individually with
+    /// `warn` or `error` in rules. An explicit `off` disables the rule.
     ///
     /// All findings are candidates to verify, not confirmed vulnerabilities.
     /// Security findings appear only under `fallow security`, never under bare

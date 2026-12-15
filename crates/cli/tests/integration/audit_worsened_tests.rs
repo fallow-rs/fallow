@@ -22,7 +22,7 @@ use tempfile::TempDir;
 
 use crate::common::{commit_all, git, parse_json, run_fallow_raw, run_fallow_raw_with_env};
 
-const CONFIG: &str = r#"{"entry": ["src/*.js"], "rules": {"complexity-cyclomatic": "error", "complexity-cognitive": "error"}, "health": {"maxCyclomatic": 15, "maxCognitive": 15, "maxCrap": 999999999, "maxUnitSize": 999999}}"#;
+const CONFIG: &str = r#"{"entry": ["src/*.js"], "rules": {"high-cyclomatic-complexity": "error", "high-cognitive-complexity": "error"}, "health": {"maxCyclomatic": 15, "maxCognitive": 15, "maxCrap": 999999999, "maxUnitSize": 999999}}"#;
 
 /// A function with `branches` early returns and `padding` plain statements:
 /// cyclomatic `branches + 1`, cognitive `branches`.
@@ -131,8 +131,8 @@ fn grown_function_is_worsened_and_warns_by_default() {
     assert_eq!(metrics.len(), 1, "{:#}", run.json);
     assert_eq!(metrics[0]["metric"], "line_count");
     assert!(metrics[0]["head"].as_u64().unwrap() > metrics[0]["base"].as_u64().unwrap());
-    assert_eq!(run.worsened_count(), 1);
-    assert_eq!(run.json["attribution"]["complexity_inherited"], 1);
+    assert_eq!(run.worsened_count(), 2);
+    assert_eq!(run.json["attribution"]["complexity_inherited"], 2);
     assert_eq!(run.verdict(), "warn");
     assert_eq!(run.code, 0, "a worsened finding must not fail by default");
 }
@@ -161,7 +161,7 @@ fn worsened_off_keeps_the_grown_function_inherited_and_the_verdict_pass() {
 
 #[test]
 fn config_worsened_error_gates_and_the_flag_overrides_it() {
-    let config = r#"{"entry": ["src/*.js"], "rules": {"complexity-cyclomatic": "error", "complexity-cognitive": "error"}, "audit": {"worsened": "error"}, "health": {"maxCyclomatic": 15, "maxCognitive": 15, "maxCrap": 999999999, "maxUnitSize": 999999}}"#;
+    let config = r#"{"entry": ["src/*.js"], "rules": {"high-cyclomatic-complexity": "error", "high-cognitive-complexity": "error"}, "audit": {"worsened": "error"}, "health": {"maxCyclomatic": 15, "maxCognitive": 15, "maxCrap": 999999999, "maxUnitSize": 999999}}"#;
     let tmp = fixture(&hotspot("work", 20, 2), &hotspot("work", 20, 40), config);
     assert_eq!(audit(tmp.path(), &[]).code, 1);
     let overridden = audit(tmp.path(), &["--worsened", "warn"]);
@@ -184,7 +184,7 @@ fn growth_of_an_exceeded_metric_in_the_same_tier_is_worsened() {
         .expect("cyclomatic grew");
     assert_eq!(cyclomatic["base"], 21);
     assert_eq!(cyclomatic["head"], 23);
-    assert_eq!(run.worsened_count(), 1);
+    assert_eq!(run.worsened_count(), 2);
     assert_eq!(run.verdict(), "warn");
     assert_eq!(run.code, 0);
     let strict = audit(tmp.path(), &["--worsened", "error"]);
@@ -202,7 +202,7 @@ fn worsened_off_keeps_growth_of_an_exceeded_metric_visible() {
         "{:#}",
         run.json
     );
-    assert_eq!(run.worsened_count(), 1);
+    assert_eq!(run.worsened_count(), 2);
     assert_eq!(run.verdict(), "warn");
     assert_eq!(run.code, 0);
 }
@@ -251,7 +251,7 @@ fn human_compact_and_markdown_name_the_grown_values() {
     let all = format!("{}{}", human.stdout, human.stderr);
     assert!(all.contains("work  lines "), "{all}");
     assert!(
-        all.contains("1 inherited complexity finding got worse since main"),
+        all.contains("2 inherited complexity findings got worse since main"),
         "{all}"
     );
 }
@@ -358,7 +358,7 @@ fn report_from_a_saved_run_keeps_the_worsened_values() {
     .stdout;
     assert!(summary.contains("| `work` | worsened |"), "{summary}");
     assert!(
-        summary.contains("1 inherited complexity finding got worse than the base"),
+        summary.contains("2 inherited complexity findings got worse than the base"),
         "{summary}"
     );
 }
@@ -549,7 +549,8 @@ fn inherited_review_comment_names_the_base_values() {
     let review = live_review(tmp.path());
     let old = review_comment_body(&review, "old");
     assert!(
-        old.contains("(inherited from the base: cyclomatic 21 -> 21, cognitive 20 -> 20)"),
+        old.contains("(inherited from the base: cyclomatic 21 -> 21)")
+            && old.contains("(inherited from the base: cognitive 20 -> 20)"),
         "{old}"
     );
 }
@@ -570,7 +571,7 @@ fn fail_on_warnings_keeps_an_uncounted_worsened_finding_at_warn() {
 /// complexity rules at `warn`, `--fail-on-warnings` fails the verdict.
 #[test]
 fn fail_on_warnings_fails_a_counted_worsened_warn_finding() {
-    let config = r#"{"entry": ["src/*.js"], "health": {"maxCyclomatic": 15, "maxCognitive": 15, "maxCrap": 999999999, "maxUnitSize": 999999}, "rules": {"complexity-cyclomatic": "warn", "complexity-cognitive": "warn"}}"#;
+    let config = r#"{"entry": ["src/*.js"], "health": {"maxCyclomatic": 15, "maxCognitive": 15, "maxCrap": 999999999, "maxUnitSize": 999999}, "rules": {"high-cyclomatic-complexity": "warn", "high-cognitive-complexity": "warn"}}"#;
     let tmp = fixture(&hotspot("work", 20, 2), &hotspot("work", 20, 40), config);
     let run = audit(tmp.path(), &["--worsened", "error"]);
     assert_eq!(run.verdict(), "warn", "{:#}", run.json);

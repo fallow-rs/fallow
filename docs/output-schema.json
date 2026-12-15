@@ -37,7 +37,7 @@
               "type": "null"
             }
           ],
-          "description": "The verdict of every gate this run evaluated, keyed by name. The CLI\nalways emits it, with the default exit rule of each section that ran\n(`error-severity-findings`, `health-findings`). A `coverage-gap` rule\nat `error` adds `health-coverage-gaps`. Every format exits 1 if any\nenforced gate fails. `--fail-on-findings` and `--ci` promote warnings\nand add `duplication-findings` for clone groups. `--report-only`\nkeeps the verdicts and sets `enforced` to false for every gate.\nThe typed programmatic API leaves this field absent. See [`crate::GateOutcomes`]."
+          "description": "The verdict of every gate this run evaluated, keyed by name. The CLI\nalways emits it, with the default exit rule of each section that ran\n(`error-severity-findings`, `health-findings`). A coverage rule\nat `error` adds `health-coverage-gaps`. Every format exits 1 if any\nenforced gate fails. `--fail-on-findings` and `--ci` promote warnings\nand add `duplication-findings` for clone groups. `--report-only`\nkeeps the verdicts and sets `enforced` to false for every gate.\nThe typed programmatic API leaves this field absent. See [`crate::GateOutcomes`]."
         },
         "request_outcomes": {
           "anyOf": [
@@ -4250,20 +4250,6 @@
         "summary": {
           "description": "Summary metrics for the current analysis scope.",
           "$ref": "#/definitions/CoverageGapSummary"
-        },
-        "files": {
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/UntestedFileFinding"
-          },
-          "description": "Runtime files with no test dependency path. Each entry carries its\nown `actions` array via [`UntestedFileFinding`]."
-        },
-        "exports": {
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/UntestedExportFinding"
-          },
-          "description": "Runtime exports with no test-reachable reference chain. Each entry\ncarries its own `actions` array via [`UntestedExportFinding`]."
         },
         "mocked_seams": {
           "type": "array",
@@ -10837,6 +10823,17 @@
     "UntestedExportFinding": {
       "type": "object",
       "properties": {
+        "effective_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Level resolved for this path."
+        },
         "path": {
           "type": "string",
           "description": "Absolute file path."
@@ -10873,6 +10870,17 @@
     "UntestedFileFinding": {
       "type": "object",
       "properties": {
+        "effective_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Level resolved for this path."
+        },
         "path": {
           "type": "string",
           "description": "Absolute file path."
@@ -16845,61 +16853,43 @@
       "type": "object",
       "properties": {
         "rules": {
-          "description": "Relevant rule severities before and after this command applies its\ndefault-on behavior for security-only rules. These values come from the\ntop-level `rules` only. A matching `overrides` entry can set another\nseverity for a path: `off` drops the candidates in that path, and\n`error` makes the run fail, also when the value here is `warn`.",
-          "$ref": "#/definitions/SecurityOutputRulesConfig"
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/SecurityRuleSeverityConfig"
+          },
+          "description": "Relevant rule severities before and after this command applies its\ndefault-on behavior for security-only rules. These values come from the\ntop-level `rules` only. A matching `overrides` entry can set another\nseverity for a path: `off` drops the candidates in that path, and\n`error` makes the run fail, also when the value here is `warn`."
         },
-        "categories_include": {
-          "type": [
-            "array",
-            "null"
-          ],
+        "candidates": {
+          "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "`security.categories.include` from config. `null` means unset, `[]`\nmeans explicitly empty."
-        },
-        "categories_exclude": {
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "string"
-          },
-          "description": "`security.categories.exclude` from config. `null` means unset, `[]`\nmeans explicitly empty."
+          "description": "Security rules or groups that report matches without source evidence."
         }
       },
       "required": [
         "rules",
-        "categories_include",
-        "categories_exclude"
+        "candidates"
       ],
       "description": "Allowlisted config context for `fallow security --format json`."
-    },
-    "SecurityOutputRulesConfig": {
-      "type": "object",
-      "properties": {
-        "security_client_server_leak": {
-          "description": "Severity context for the client-server-leak rule.",
-          "$ref": "#/definitions/SecurityRuleSeverityConfig"
-        },
-        "security_sink": {
-          "description": "Severity context for the security-sink rule.",
-          "$ref": "#/definitions/SecurityRuleSeverityConfig"
-        }
-      },
-      "required": [
-        "security_client_server_leak",
-        "security_sink"
-      ],
-      "description": "Per-rule severity context inside [`SecurityOutputConfig::rules`]."
     },
     "SecurityRuleSeverityConfig": {
       "type": "object",
       "properties": {
         "configured": {
-          "description": "Top-level severity read from resolved config before the security\ncommand applies its default-on behavior. Per-path `overrides` are not\npart of this value.",
-          "$ref": "#/definitions/Severity"
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Top-level severity read from resolved config before the security\ncommand applies its default-on behavior. Per-path `overrides` are not\npart of this value."
+        },
+        "opt_in": {
+          "type": "boolean",
+          "description": "A positive group severity alone cannot enable this rule."
         },
         "effective": {
           "description": "Top-level severity used for this command run. A matching `overrides`\nentry can drop a candidate (`off`) or fail the run (`error`) for its\npath, also when this value is `warn`.",
@@ -16907,7 +16897,7 @@
         }
       },
       "required": [
-        "configured",
+        "opt_in",
         "effective"
       ],
       "description": "Configured-versus-effective severity for one security rule."
@@ -31162,7 +31152,7 @@
         {
           "type": "string",
           "const": "health-coverage-gaps",
-          "description": "The coverage-gap gate, configured through `rules.coverage-gap`."
+          "description": "The coverage-gap gate, configured through `rules.coverage-gaps`."
         },
         {
           "type": "string",
@@ -31500,7 +31490,7 @@
           "description": "The finding is reported and does not fail the run."
         }
       ],
-      "description": "Gate severity of one finding after rule resolution.\n\nIt is the severity that `rules` and the matching `overrides[].rules` give\nthe finding for its path. `--fail-on-findings` raises `warn` to `error`. A\nfinding whose rule is `off` is not reported, so there is no `off` value.\nThe type is separate from the health `severity` band, which ranks a\nfinding and does not gate it.\n\nThe `fallow dead-code` findings gate fails when a finding is `error`.\nRegression and stale baseline gates use their own inputs. The\n`fallow audit` `new-only` gate fails only for new findings. All output\nformats use the same exit policy. Read `exit_code` for the final result.\n\nComplexity findings carry the same type. The `complexity-cyclomatic`,\n`complexity-cognitive` and `complexity-crap` rules set it, and the\n`fallow health` findings gate and the audit verdict read it."
+      "description": "Gate severity of one finding after rule resolution.\n\nIt is the severity that `rules` and the matching `overrides[].rules` give\nthe finding for its path. `--fail-on-findings` raises `warn` to `error`. A\nfinding whose rule is `off` is not reported, so there is no `off` value.\nThe type is separate from the health `severity` band, which ranks a\nfinding and does not gate it.\n\nThe `fallow dead-code` findings gate fails when a finding is `error`.\nRegression and stale baseline gates use their own inputs. The\n`fallow audit` `new-only` gate fails only for new findings. All output\nformats use the same exit policy. Read `exit_code` for the final result.\n\nComplexity findings carry the same type. The `high-cyclomatic-complexity`,\n`high-cognitive-complexity` and `high-crap-score` rules set it, and the\n`fallow health` findings gate and the audit verdict read it."
     },
     "GateFile": {
       "type": "object",
@@ -38524,7 +38514,7 @@
         },
         "security_without_reason": {
           "type": "boolean",
-          "description": "`true` when the comment names `security-sink` or\n`security-client-server-leak` and has no reason. An advisory signal\nonly: it does not change the severity of the finding."
+          "description": "`true` when the comment names a security rule or group and has no reason. An advisory signal\nonly: it does not change the severity of the finding."
         }
       },
       "required": [
@@ -54320,6 +54310,74 @@
       ],
       "description": "One advisory styling finding: the graduation of a descriptive css candidate\ninto a first-class, severity-aware, suppressible finding surfaced in\n`fallow audit`. The styling domain's OWN finding type (not borrowed into the\ndead-code `AnalysisResults`, and not glued in the CLI). `code` is the kebab\nRule code (e.g. `css-token-drift`), so severity / inline suppression /\nSARIF / MCP all resolve via the shared `finding_meta` contract through\n`Rule::parse(code)`. One `Vec<StylingFinding>` carries every styling\nfamily; the `code` discriminates."
     },
+    "UntestedFileFindingDetails": {
+      "type": "object",
+      "properties": {
+        "effective_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Level resolved for this path."
+        },
+        "path": {
+          "type": "string",
+          "description": "Absolute file path."
+        },
+        "value_export_count": {
+          "type": "integer",
+          "description": "Number of value exports declared by the file."
+        }
+      },
+      "required": [
+        "path",
+        "value_export_count"
+      ],
+      "description": "Wire-shape envelope for an [`UntestedFile`] finding. Carries the bare\n[`UntestedFile`] flattened in plus a typed `actions` array. The action\nvec is computed at construction time using a project-root-relative path\nso descriptions match `strip_root_prefix`'s post-pass output on the inner\n`path` field. Schemars derives the merged shape natively; this retires\nthe `augment_finding_definition` graft for `UntestedFile`."
+    },
+    "UntestedExportFindingDetails": {
+      "type": "object",
+      "properties": {
+        "effective_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Level resolved for this path."
+        },
+        "path": {
+          "type": "string",
+          "description": "Absolute file path."
+        },
+        "export_name": {
+          "type": "string",
+          "description": "Export name."
+        },
+        "line": {
+          "type": "integer",
+          "description": "1-based source line."
+        },
+        "col": {
+          "type": "integer",
+          "description": "0-based source column."
+        }
+      },
+      "required": [
+        "path",
+        "export_name",
+        "line",
+        "col"
+      ],
+      "description": "Wire-shape envelope for an [`UntestedExport`] finding. Same pattern as\n[`UntestedFileFinding`]: flattens the bare finding and carries a typed\n`actions` array computed at construction time."
+    },
     "HealthReportFinding": {
       "oneOf": [
         {
@@ -54327,8 +54385,10 @@
           "properties": {
             "rule": {
               "enum": [
-                "complexity",
-                "file-lines"
+                "high-cyclomatic-complexity",
+                "high-cognitive-complexity",
+                "high-crap-score",
+                "long-file"
               ]
             },
             "finding_id": {
@@ -54440,6 +54500,86 @@
             },
             "details": {
               "$ref": "#/definitions/PropDrillingChainFindingDetails"
+            }
+          },
+          "required": [
+            "rule",
+            "finding_id",
+            "severity",
+            "location",
+            "actions",
+            "details"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "rule": {
+              "const": "untested-file"
+            },
+            "finding_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "location": {
+              "$ref": "#/definitions/FindingLocation"
+            },
+            "severity": {
+              "type": "string",
+              "minLength": 1
+            },
+            "actions": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/UntestedFileAction"
+              },
+              "description": "Suggested next steps: an `add-tests` primary and a `suppress-file`\nsecondary. Always emitted for the current wire contract."
+            },
+            "attribution": {
+              "type": "object"
+            },
+            "details": {
+              "$ref": "#/definitions/UntestedFileFindingDetails"
+            }
+          },
+          "required": [
+            "rule",
+            "finding_id",
+            "severity",
+            "location",
+            "actions",
+            "details"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "rule": {
+              "const": "untested-export"
+            },
+            "finding_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "location": {
+              "$ref": "#/definitions/FindingLocation"
+            },
+            "severity": {
+              "type": "string",
+              "minLength": 1
+            },
+            "actions": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/UntestedExportAction"
+              },
+              "description": "Suggested next steps: an `add-test-import` primary and a\n`suppress-file` secondary."
+            },
+            "attribution": {
+              "type": "object"
+            },
+            "details": {
+              "$ref": "#/definitions/UntestedExportFindingDetails"
             }
           },
           "required": [
@@ -54870,8 +55010,56 @@
           "properties": {
             "rule": {
               "enum": [
-                "security-sink",
-                "security-client-server-leak"
+                "client-server-leak",
+                "server-only-import",
+                "angular-trusted-html",
+                "cleartext-transport",
+                "code-injection",
+                "command-injection",
+                "dangerous-html",
+                "deprecated-cipher",
+                "dom-document-write",
+                "dynamic-module-load",
+                "dynamic-regex",
+                "electron-unsafe-webpreferences",
+                "hardcoded-secret",
+                "header-injection",
+                "insecure-cookie",
+                "insecure-randomness",
+                "insecure-temp-file",
+                "jquery-html",
+                "jwt-alg-none",
+                "jwt-verify-missing-algorithms",
+                "llm-call-injection",
+                "mass-assignment",
+                "mysql-multiple-statements",
+                "nextjs-open-redirect",
+                "nosql-injection",
+                "open-redirect",
+                "path-traversal",
+                "permissive-cors",
+                "postmessage-wildcard-origin",
+                "prototype-pollution",
+                "react-router-open-redirect",
+                "redos-regex",
+                "remix-open-redirect",
+                "resource-amplification",
+                "route-send-file",
+                "secret-pii-log",
+                "secret-to-network",
+                "sql-injection",
+                "ssrf",
+                "ssti",
+                "template-escape-bypass",
+                "tls-validation-disabled",
+                "unsafe-buffer-alloc",
+                "unsafe-deserialization",
+                "weak-crypto",
+                "webview-injection",
+                "world-writable-permission",
+                "xpath-injection",
+                "xxe",
+                "zip-slip"
               ]
             },
             "finding_id": {

@@ -39,15 +39,10 @@ use fallow_security::{
     AliasedCallee, CalleePattern, Matcher, ProvenanceBindings, WrittenCallee, catalogue,
 };
 
-/// The inline suppression kind token for the tainted-sink catalogue rule. ONE
-/// token covers every catalogue category.
-const SUPPRESS_KIND: &str = "security-sink";
-
 /// The catalogue category of a server-side request forgery sink.
 const SSRF_CATEGORY: &str = "ssrf";
 
-/// Include/exclude scope over catalogue category ids. Built from
-/// `config.security.categories`; both unset admits every category.
+/// Catalogue ids enabled in at least one path.
 #[derive(Debug, Default, Clone)]
 pub struct CategoryFilter {
     include: Option<Vec<String>>,
@@ -59,15 +54,6 @@ impl CategoryFilter {
     #[must_use]
     pub fn new(include: Option<Vec<String>>, exclude: Option<Vec<String>>) -> Self {
         Self { include, exclude }
-    }
-
-    /// Build a filter from the `security.categories` config section.
-    #[must_use]
-    pub fn from_categories(categories: Option<&fallow_config::SecurityCategories>) -> Self {
-        Self::new(
-            categories.and_then(|c| c.include.clone()),
-            categories.and_then(|c| c.exclude.clone()),
-        )
     }
 
     /// Whether the given category id is admitted. When `include` is set, only
@@ -122,12 +108,12 @@ pub struct TaintedSinkStats {
 
 /// Build the machine-actionable file-level suppress hint emitted on every
 /// finding (`auto_fixable: false`: verifying the candidate is the agent's job).
-pub(super) fn build_actions() -> Vec<FindingAction> {
+pub(super) fn build_actions(code: &str) -> Vec<FindingAction> {
     vec![FindingAction::SuppressFile(SuppressFileAction {
         kind: SuppressFileKind::SuppressFile,
         auto_fixable: false,
         description: "Suppress with a file-level comment at the top of the file".to_string(),
-        comment: format!("// fallow-ignore-file {SUPPRESS_KIND}"),
+        comment: format!("// fallow-ignore-file {code}"),
     })]
 }
 
@@ -615,7 +601,7 @@ fn build_tainted_sink_finding(input: &TaintedSinkFindingInput<'_>) -> SecurityFi
             role: TraceHopRole::Sink,
             secret_reads: Vec::new(),
         }],
-        actions: build_actions(),
+        actions: build_actions(&matcher.id),
         dead_code: None,
         reachability: None,
         candidate,
@@ -764,12 +750,7 @@ fn module_allows_tainted_sink_scan(
         .path
         .strip_prefix(run.context.root)
         .unwrap_or(&node.path);
-    if is_low_value_anchor(rel_path) {
-        return false;
-    }
-
-    !run.suppressions
-        .is_file_suppressed(node.file_id, Rule::SecuritySink)
+    !is_low_value_anchor(rel_path)
 }
 
 /// Whether a matcher may use a source of kind `id`. A deployment secret backs
@@ -1062,9 +1043,8 @@ fn collect_module_tainted_sinks(
             line_offsets_by_file: run.line_offsets_by_file,
             file_id,
         });
-        if run
-            .suppressions
-            .is_suppressed(file_id, line, Rule::SecuritySink)
+        if Rule::from_code(&matcher.id)
+            .is_some_and(|rule| run.suppressions.is_suppressed(file_id, line, rule))
         {
             if !matcher.reads_several_arguments()
                 || suppressed_multi_arg_calls.insert((sink.span_start, std::ptr::from_ref(matcher)))

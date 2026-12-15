@@ -71,36 +71,73 @@ The `generated:rules` table below is regenerated from `fallow schema` by scripts
 | `duplicate-prop-shape` | `--only-rules duplicate-prop-shape` | - | `// fallow-ignore-next-line duplicate-prop-shape` | Three or more React/Preact components across two or more files declare an identical prop-name set (a missing shared Props type); Opt-in: set rules.duplicate-prop-shape to warn or error to enable. Defaults to off. |
 | `route-collision` | `--only-rules route-collision` | - | `// fallow-ignore-file route-collision` | Two or more Next.js App Router route files resolve to the same URL |
 | `dynamic-segment-name-conflict` | `--only-rules dynamic-segment-name-conflict` | - | `// fallow-ignore-file dynamic-segment-name-conflict` | Sibling Next.js dynamic route segments use different slug names at the same position |
-| `high-cyclomatic-complexity` | - | - | `// fallow-ignore-next-line complexity` | Function has high cyclomatic complexity |
-| `high-cognitive-complexity` | - | - | `// fallow-ignore-next-line complexity` | Function has high cognitive complexity |
-| `high-complexity` | - | - | `// fallow-ignore-next-line complexity` | Function exceeds both complexity thresholds |
-| `high-crap-score` | - | - | `// fallow-ignore-next-line complexity` | Function has a high CRAP score (complexity combined with low coverage) |
-| `long-file` | - | - | `// fallow-ignore-file complexity` | File has more lines than the file-length threshold |
-| `refactoring-target` | - | - | - | File identified as a high-priority refactoring candidate |
-| `shallow-directory` | - | - | - | Directory shows as many interface items as it hides |
-| `css-token-drift` | - | - | `// fallow-ignore-next-line css-token-drift` | CSS or CSS-in-JS hardcoded styling value bypasses the design token system |
-| `css-duplicate-block` | - | - | `// fallow-ignore-next-line css-duplicate-block` | CSS or CSS-in-JS declaration block is duplicated across rules |
-| `css-selector-complexity` | - | - | `// fallow-ignore-next-line css-selector-complexity` | CSS selector, nesting, or important usage is structurally complex |
-| `css-dead-surface` | - | - | `// fallow-ignore-next-line css-dead-surface` | CSS or CSS-in-JS surface appears unused |
-| `css-broken-reference` | - | - | `// fallow-ignore-next-line css-broken-reference` | CSS or CSS-in-JS reference resolves to no stylesheet definition |
-| `untested-file` | - | - | `// fallow-ignore-file coverage-gap` | Runtime-reachable file has no test dependency path |
-| `untested-export` | - | - | `// fallow-ignore-file coverage-gap` | Runtime-reachable export has no test dependency path |
+| `high-cyclomatic-complexity` | `--only-rules high-cyclomatic-complexity` | - | `// fallow-ignore-next-line high-cyclomatic-complexity` | Function has high cyclomatic complexity |
+| `high-cognitive-complexity` | `--only-rules high-cognitive-complexity` | - | `// fallow-ignore-next-line high-cognitive-complexity` | Function has high cognitive complexity |
+| `high-crap-score` | `--only-rules high-crap-score` | - | `// fallow-ignore-next-line high-crap-score` | Function has a high CRAP score (complexity combined with low coverage) |
+| `long-file` | `--only-rules long-file` | - | `// fallow-ignore-file long-file` | File has more lines than the file-length threshold |
+| `css-token-drift` | `--only-rules css-token-drift` | - | `// fallow-ignore-next-line css-token-drift` | CSS or CSS-in-JS hardcoded styling value bypasses the design token system |
+| `css-duplicate-block` | `--only-rules css-duplicate-block` | - | `// fallow-ignore-next-line css-duplicate-block` | CSS or CSS-in-JS declaration block is duplicated across rules |
+| `css-selector-complexity` | `--only-rules css-selector-complexity` | - | `// fallow-ignore-next-line css-selector-complexity` | CSS selector, nesting, or important usage is structurally complex |
+| `css-dead-surface` | `--only-rules css-dead-surface` | - | `// fallow-ignore-next-line css-dead-surface` | CSS or CSS-in-JS surface appears unused |
+| `css-broken-reference` | `--only-rules css-broken-reference` | - | `// fallow-ignore-next-line css-broken-reference` | CSS or CSS-in-JS reference resolves to no stylesheet definition |
+| `untested-file` | `--only-rules untested-file` | - | `// fallow-ignore-file untested-file` | Runtime-reachable file has no test dependency path |
+| `untested-export` | `--only-rules untested-export` | - | `// fallow-ignore-file untested-export` | Runtime-reachable export has no test dependency path |
 | `code-duplication` | - | - | `// fallow-ignore-next-line code-duplication` | Duplicated code block; Reported by fallow duplication (and bare fallow / fallow audit) |
-| `feature-flag` | - | - | `// fallow-ignore-next-line feature-flag` | Detected feature flag pattern; Reported by fallow flags |
-| `flag-retirement-candidate` | - | - | - | Feature flag is a retirement candidate |
-| `tainted-sink` | - | - | `// fallow-ignore-next-line security-sink` | Syntactic security sink candidates require verification |
-| `client-server-leak` | - | - | `// fallow-ignore-file security-client-server-leak` | Client-bound code reaches a non-public env read |
-| `hardcoded-secret` | - | - | `// fallow-ignore-next-line security-sink` | Provider-prefixed or contextual secret literals require verification; Include-required category: enable via security.categories.include |
+| `server-only-import` | `--only-rules server-only-import` | - | `// fallow-ignore-file server-only-import` | Client code imports a server-only module |
+| `client-server-leak` | `--only-rules client-server-leak` | - | `// fallow-ignore-file client-server-leak` | Client-bound code reaches a non-public env read |
+| `hardcoded-secret` | `--only-rules hardcoded-secret` | - | `// fallow-ignore-next-line hardcoded-secret` | Provider-prefixed or contextual secret literals require verification; Include-required category: enable via security.categories.include |
+| `dangerous-html` | `--only-rules dangerous-html` | - | `// fallow-ignore-next-line dangerous-html` | Catalogue security candidate for CWE-79 |
+| `template-escape-bypass` | `--only-rules template-escape-bypass` | - | `// fallow-ignore-next-line template-escape-bypass` | Catalogue security candidate for CWE-79 |
+| `command-injection` | `--only-rules command-injection` | - | `// fallow-ignore-next-line command-injection` | Catalogue security candidate for CWE-78 |
+| `code-injection` | `--only-rules code-injection` | - | `// fallow-ignore-next-line code-injection` | Catalogue security candidate for CWE-94 |
+| `dynamic-regex` | `--only-rules dynamic-regex` | - | `// fallow-ignore-next-line dynamic-regex` | Catalogue security candidate for CWE-1333 |
+| `redos-regex` | `--only-rules redos-regex` | - | `// fallow-ignore-next-line redos-regex` | Catalogue security candidate for CWE-1333 |
+| `resource-amplification` | `--only-rules resource-amplification` | - | `// fallow-ignore-next-line resource-amplification` | Catalogue security candidate for CWE-400 |
+| `dynamic-module-load` | `--only-rules dynamic-module-load` | - | `// fallow-ignore-next-line dynamic-module-load` | Catalogue security candidate for CWE-95 |
+| `sql-injection` | `--only-rules sql-injection` | - | `// fallow-ignore-next-line sql-injection` | Catalogue security candidate for CWE-89 |
+| `ssrf` | `--only-rules ssrf` | - | `// fallow-ignore-next-line ssrf` | Catalogue security candidate for CWE-918 |
+| `secret-to-network` | `--only-rules secret-to-network` | - | `// fallow-ignore-next-line secret-to-network` | Catalogue security candidate for CWE-201; Enable this code explicitly in rules. A group or security.candidates alone does not enable it. |
+| `path-traversal` | `--only-rules path-traversal` | - | `// fallow-ignore-next-line path-traversal` | Catalogue security candidate for CWE-22 |
+| `header-injection` | `--only-rules header-injection` | - | `// fallow-ignore-next-line header-injection` | Catalogue security candidate for CWE-113 |
+| `open-redirect` | `--only-rules open-redirect` | - | `// fallow-ignore-next-line open-redirect` | Catalogue security candidate for CWE-601 |
+| `postmessage-wildcard-origin` | `--only-rules postmessage-wildcard-origin` | - | `// fallow-ignore-next-line postmessage-wildcard-origin` | Catalogue security candidate for CWE-346 |
+| `tls-validation-disabled` | `--only-rules tls-validation-disabled` | - | `// fallow-ignore-next-line tls-validation-disabled` | Catalogue security candidate for CWE-295 |
+| `cleartext-transport` | `--only-rules cleartext-transport` | - | `// fallow-ignore-next-line cleartext-transport` | Catalogue security candidate for CWE-319 |
+| `electron-unsafe-webpreferences` | `--only-rules electron-unsafe-webpreferences` | - | `// fallow-ignore-next-line electron-unsafe-webpreferences` | Catalogue security candidate for CWE-1188 |
+| `world-writable-permission` | `--only-rules world-writable-permission` | - | `// fallow-ignore-next-line world-writable-permission` | Catalogue security candidate for CWE-732 |
+| `insecure-temp-file` | `--only-rules insecure-temp-file` | - | `// fallow-ignore-next-line insecure-temp-file` | Catalogue security candidate for CWE-377 |
+| `mysql-multiple-statements` | `--only-rules mysql-multiple-statements` | - | `// fallow-ignore-next-line mysql-multiple-statements` | Catalogue security candidate for CWE-89 |
+| `permissive-cors` | `--only-rules permissive-cors` | - | `// fallow-ignore-next-line permissive-cors` | Catalogue security candidate for CWE-942 |
+| `insecure-cookie` | `--only-rules insecure-cookie` | - | `// fallow-ignore-next-line insecure-cookie` | Catalogue security candidate for CWE-614 |
+| `mass-assignment` | `--only-rules mass-assignment` | - | `// fallow-ignore-next-line mass-assignment` | Catalogue security candidate for CWE-915 |
+| `weak-crypto` | `--only-rules weak-crypto` | - | `// fallow-ignore-next-line weak-crypto` | Catalogue security candidate for CWE-327 |
+| `insecure-randomness` | `--only-rules insecure-randomness` | - | `// fallow-ignore-next-line insecure-randomness` | Catalogue security candidate for CWE-338 |
+| `jwt-alg-none` | `--only-rules jwt-alg-none` | - | `// fallow-ignore-next-line jwt-alg-none` | Catalogue security candidate for CWE-347 |
+| `jwt-verify-missing-algorithms` | `--only-rules jwt-verify-missing-algorithms` | - | `// fallow-ignore-next-line jwt-verify-missing-algorithms` | Catalogue security candidate for CWE-347 |
+| `deprecated-cipher` | `--only-rules deprecated-cipher` | - | `// fallow-ignore-next-line deprecated-cipher` | Catalogue security candidate for CWE-327 |
+| `unsafe-buffer-alloc` | `--only-rules unsafe-buffer-alloc` | - | `// fallow-ignore-next-line unsafe-buffer-alloc` | Catalogue security candidate for CWE-1188 |
+| `unsafe-deserialization` | `--only-rules unsafe-deserialization` | - | `// fallow-ignore-next-line unsafe-deserialization` | Catalogue security candidate for CWE-502 |
+| `angular-trusted-html` | `--only-rules angular-trusted-html` | - | `// fallow-ignore-next-line angular-trusted-html` | Catalogue security candidate for CWE-79 |
+| `nextjs-open-redirect` | `--only-rules nextjs-open-redirect` | - | `// fallow-ignore-next-line nextjs-open-redirect` | Catalogue security candidate for CWE-601 |
+| `react-router-open-redirect` | `--only-rules react-router-open-redirect` | - | `// fallow-ignore-next-line react-router-open-redirect` | Catalogue security candidate for CWE-601 |
+| `remix-open-redirect` | `--only-rules remix-open-redirect` | - | `// fallow-ignore-next-line remix-open-redirect` | Catalogue security candidate for CWE-601 |
+| `dom-document-write` | `--only-rules dom-document-write` | - | `// fallow-ignore-next-line dom-document-write` | Catalogue security candidate for CWE-79 |
+| `jquery-html` | `--only-rules jquery-html` | - | `// fallow-ignore-next-line jquery-html` | Catalogue security candidate for CWE-79 |
+| `route-send-file` | `--only-rules route-send-file` | - | `// fallow-ignore-next-line route-send-file` | Catalogue security candidate for CWE-22 |
+| `webview-injection` | `--only-rules webview-injection` | - | `// fallow-ignore-next-line webview-injection` | Catalogue security candidate for CWE-94 |
+| `prototype-pollution` | `--only-rules prototype-pollution` | - | `// fallow-ignore-next-line prototype-pollution` | Catalogue security candidate for CWE-1321 |
+| `zip-slip` | `--only-rules zip-slip` | - | `// fallow-ignore-next-line zip-slip` | Catalogue security candidate for CWE-22 |
+| `nosql-injection` | `--only-rules nosql-injection` | - | `// fallow-ignore-next-line nosql-injection` | Catalogue security candidate for CWE-943 |
+| `ssti` | `--only-rules ssti` | - | `// fallow-ignore-next-line ssti` | Catalogue security candidate for CWE-1336 |
+| `xxe` | `--only-rules xxe` | - | `// fallow-ignore-next-line xxe` | Catalogue security candidate for CWE-611 |
+| `secret-pii-log` | `--only-rules secret-pii-log` | - | `// fallow-ignore-next-line secret-pii-log` | Catalogue security candidate for CWE-532 |
+| `xpath-injection` | `--only-rules xpath-injection` | - | `// fallow-ignore-next-line xpath-injection` | Catalogue security candidate for CWE-643 |
+| `llm-call-injection` | `--only-rules llm-call-injection` | - | `// fallow-ignore-next-line llm-call-injection` | Catalogue security candidate for CWE-1427 |
 | `weakened-test` | - | - | `// fallow-ignore-next-line weakened-test` | The change weakens tests or a coverage threshold |
 | `added-suppression` | - | - | `// fallow-ignore-next-line added-suppression` | The change adds a suppression comment |
 | `test-only-branch` | - | - | `// fallow-ignore-next-line test-only-branch` | The change adds a test-environment branch to source code |
 | `diverged-clone-sibling` | - | - | `// fallow-ignore-next-line diverged-clone-sibling` | The change edits one copy of duplicated code but not its siblings |
 | `added-dependency` | - | - | - | The change adds a dependency. Config suppression only, because `package.json` cannot hold a comment: set `added-dependency` to `off` for the path in an `overrides` entry. |
-| `mutation-survived` | - | - | - | A small code change made no test fail |
-| `coverage-gap` | - | - | `// fallow-ignore-file coverage-gap` | Tests do not reach a file or export that production code uses |
-| `complexity` | - | - | `// fallow-ignore-next-line complexity` | A function exceeds a configured complexity limit |
-| `security-sink` | - | - | `// fallow-ignore-next-line security-sink` | A value reaches a sensitive operation |
-| `security-client-server-leak` | - | - | `// fallow-ignore-file security-client-server-leak` | Client code can reach a server-only value |
 
 Runtime-coverage verdicts and the full security sink catalogue are listed by `fallow schema` (`rules`).
 <!-- generated:rules:end -->

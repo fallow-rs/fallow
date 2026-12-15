@@ -3,6 +3,7 @@
 pub use crate::finding_meta::{DEAD_CODE_FILTER_FLAGS, KNOWN_FINDING_KIND_NAMES};
 
 pub use crate::rules::Rule;
+use crate::rules::{RULE_GROUPS, RuleSet};
 
 impl Rule {
     /// Whether dead-code stale-suppression detection skips this kind.
@@ -67,19 +68,63 @@ pub enum SuppressionTarget {
     /// A regular finding-kind token such as `unused-export` or bare
     /// `policy-violation`.
     Finding(Rule),
+    /// A single marker for the members of a registered group.
+    Group(RuleGroup),
     /// A scoped rule-pack policy token such as
     /// `policy-violation:team-policy/no-child-process`.
     PolicyRule(PolicyRuleSuppression),
 }
 
+/// Index in the group table, stored with the versioned suppression cache.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RuleGroup(u8);
+
+const _: () = assert!(Rule::COUNT + RULE_GROUPS.len() <= u8::MAX as usize);
+
+impl RuleGroup {
+    /// Resolve groups containing a suppressible rule.
+    pub fn parse(token: &str) -> Option<Self> {
+        let index = RULE_GROUPS.iter().position(|(name, rules)| {
+            *name == token
+                && rules
+                    .iter()
+                    .any(|rule| rule.descriptor().suppress.is_some())
+        })?;
+        Some(Self(index as u8))
+    }
+    /// Rules covered by this marker.
+    pub const fn members(self) -> RuleSet {
+        RULE_GROUPS[self.0 as usize].1
+    }
+    /// Canonical group token.
+    pub const fn name(self) -> &'static str {
+        RULE_GROUPS[self.0 as usize].0
+    }
+    /// Stable within one suppression cache version.
+    pub const fn cache_index(self) -> u8 {
+        Rule::COUNT as u8 + 1 + self.0
+    }
+}
+
 impl SuppressionTarget {
+    /// Decode an individual code or a group in a suppression cache.
+    pub fn from_cache_index(index: u8) -> Option<Self> {
+        if let Some(rule) = Rule::from_cache_index(index) {
+            return Some(Self::Finding(rule));
+        }
+        let group = index.checked_sub(Rule::COUNT as u8 + 1)?;
+        RULE_GROUPS
+            .get(group as usize)
+            .map(|_| Self::Group(RuleGroup(group)))
+    }
+
     /// Return the regular rule when this target is a bare finding-kind
     /// token.
     #[must_use]
     pub const fn finding_kind(&self) -> Option<Rule> {
         match self {
             Self::Finding(kind) => Some(*kind),
-            Self::PolicyRule(_) => None,
+            Self::PolicyRule(_) | Self::Group(_) => None,
         }
     }
 
@@ -89,6 +134,7 @@ impl SuppressionTarget {
         match self {
             Self::Finding(kind) => finding_kind_to_kebab(*kind).to_owned(),
             Self::PolicyRule(rule) => rule.token(),
+            Self::Group(group) => group.name().to_owned(),
         }
     }
 }
@@ -104,8 +150,12 @@ pub const NON_CORE_KINDS: &[Rule] = &[
     Rule::MissingSuppressionReason,
     Rule::UnusedOptionalDependency,
     Rule::SharedState,
-    Rule::Complexity,
-    Rule::CoverageGap,
+    Rule::HighCyclomaticComplexity,
+    Rule::HighCognitiveComplexity,
+    Rule::HighCrapScore,
+    Rule::LongFile,
+    Rule::UntestedFile,
+    Rule::UntestedExport,
     Rule::FeatureFlag,
     Rule::CodeDuplication,
     Rule::CssTokenDrift,
@@ -147,6 +197,7 @@ pub fn parse_suppression_target(token: &str) -> Option<SuppressionTarget> {
     parse_policy_rule_suppression_token(token)
         .map(SuppressionTarget::PolicyRule)
         .or_else(|| Rule::parse(token).map(SuppressionTarget::Finding))
+        .or_else(|| RuleGroup::parse(token).map(SuppressionTarget::Group))
 }
 
 /// Reserved policy pack name for top-level `bannedDependencies` config rules.
@@ -408,7 +459,7 @@ impl Suppression {
     pub const fn finding_kind_target(&self) -> Option<Rule> {
         match &self.target {
             Some(SuppressionTarget::Finding(kind)) => Some(*kind),
-            Some(SuppressionTarget::PolicyRule(_)) | None => None,
+            _ => None,
         }
     }
 
@@ -417,7 +468,7 @@ impl Suppression {
     pub const fn policy_rule_target(&self) -> Option<&PolicyRuleSuppression> {
         match &self.target {
             Some(SuppressionTarget::PolicyRule(rule)) => Some(rule),
-            Some(SuppressionTarget::Finding(_)) | None => None,
+            _ => None,
         }
     }
 
@@ -448,6 +499,12 @@ impl Suppression {
             && match &self.target {
                 None => true,
                 Some(SuppressionTarget::Finding(target_kind)) => *target_kind == kind,
+                Some(SuppressionTarget::Group(group)) => {
+                    group.members().contains(kind)
+                        && kind.descriptor().suppress.is_some()
+                        && (self.scope == SuppressionScope::File
+                            || !kind.descriptor().suppress_file_level())
+                }
                 Some(SuppressionTarget::PolicyRule(_)) => false,
             }
     }
@@ -455,13 +512,12 @@ impl Suppression {
     /// Whether this suppression hides a stale-suppression finding for the
     /// suppression comment on `comment_line`.
     ///
-    /// Only an explicit `stale-suppression` comment hides such a finding. A
+    /// An explicit rule or group covering `stale-suppression` hides the finding. A
     /// marker with no kind does not, so a chain of markers cannot hide each
     /// other. A `stale-suppression` comment is never stale itself.
     #[must_use]
     pub fn hides_stale_finding_on(&self, comment_line: u32) -> bool {
-        matches!(self.finding_kind_target(), Some(Rule::StaleSuppression))
-            && self.applies_to_line(comment_line)
+        self.target.is_some() && self.matches_finding_kind(comment_line, Rule::StaleSuppression)
     }
 
     /// Whether this suppression covers a policy finding on a line.
@@ -470,7 +526,7 @@ impl Suppression {
         self.applies_to_line(line)
             && match &self.target {
                 None | Some(SuppressionTarget::Finding(Rule::PolicyViolation)) => true,
-                Some(SuppressionTarget::Finding(_)) => false,
+                Some(SuppressionTarget::Finding(_) | SuppressionTarget::Group(_)) => false,
                 Some(SuppressionTarget::PolicyRule(target)) => {
                     target.pack == pack && target.rule_id == rule_id
                 }
@@ -611,10 +667,18 @@ pub struct UnknownSuppressionKind {
 /// can be closer to an unrelated rule, so give its exact replacement first.
 #[must_use]
 pub fn closest_known_kind_name(input: &str) -> Option<&'static str> {
-    if input.is_empty() || Rule::from_code(input).is_some() {
+    if input.is_empty() || Rule::from_code(input).is_some() || RuleGroup::parse(input).is_some() {
         return None;
     }
     let retired = match input {
+        "complexity-cyclomatic" => return Some("high-cyclomatic-complexity"),
+        "complexity-cognitive" => return Some("high-cognitive-complexity"),
+        "complexity-crap" => return Some("high-crap-score"),
+        "complexity-file-lines" | "file-lines" => return Some("long-file"),
+        "coverage-gap" => return Some("coverage-gaps"),
+        "security-sink" => return Some("security-sinks"),
+        "security-client-server-leak" => return Some("server-leaks"),
+
         "unused-dev-deps" => Rule::UnusedDevDependency,
         "unused-optional-deps" => Rule::UnusedOptionalDependency,
         "boundary-calls" => Rule::BoundaryCallViolation,
@@ -631,6 +695,11 @@ pub fn closest_known_kind_name(input: &str) -> Option<&'static str> {
             return KNOWN_FINDING_KIND_NAMES
                 .iter()
                 .copied()
+                .chain(
+                    RULE_GROUPS
+                        .iter()
+                        .filter_map(|(name, _)| RuleGroup::parse(name).map(|g| g.name())),
+                )
                 .min_by_key(|code| crate::levenshtein::levenshtein(&lower, code));
         }
     };

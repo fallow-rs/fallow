@@ -85,7 +85,11 @@ impl std::str::FromStr for Severity {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
+#[cfg_attr(feature="schema",schemars(transform=add_group_properties))]
 pub struct RulesConfig {
+    /// Coverage rules explicitly disabled, including through a group or selector.
+    #[serde(skip)]
+    pub disabled_coverage: fallow_types::rules::RuleSet,
     /// Files not reachable from any entry point. Defaults to `error`.
     #[serde(default, rename = "unused-file")]
     pub unused_files: Severity,
@@ -402,13 +406,19 @@ pub struct RulesConfig {
     ///
     /// After setting a complexity rule to `off`, re-save your health baseline
     /// so entries for hidden findings are removed. Defaults to `warn`.
-    #[serde(default = "Severity::default_warn")]
+    #[serde(
+        default = "Severity::default_warn",
+        rename = "high-cyclomatic-complexity"
+    )]
     pub complexity_cyclomatic: Severity,
     /// Functions that exceed the cognitive complexity threshold
     /// (`health.maxCognitive` or a `thresholdOverrides` entry). The threshold
     /// controls whether a finding is produced; this rule controls its severity.
     /// Defaults to `warn`.
-    #[serde(default = "Severity::default_warn")]
+    #[serde(
+        default = "Severity::default_warn",
+        rename = "high-cognitive-complexity"
+    )]
     pub complexity_cognitive: Severity,
     /// Functions that exceed the CRAP score threshold (`health.maxCrap` or a
     /// `thresholdOverrides` entry). The threshold controls whether a finding is
@@ -417,12 +427,12 @@ pub struct RulesConfig {
     /// Setting this rule to `off` hides findings only; set `health.maxCrap` to
     /// `0` to also disable threshold-relative file-score signals. Defaults to
     /// `warn`.
-    #[serde(default = "Severity::default_warn")]
+    #[serde(default = "Severity::default_warn", rename = "high-crap-score")]
     pub complexity_crap: Severity,
     /// Files that exceed the line-count threshold (`health.maxFileLines` or a
     /// `thresholdOverrides` entry). The threshold is unset by default; once
     /// configured, this rule controls its severity. Defaults to `warn`.
-    #[serde(default = "Severity::default_warn")]
+    #[serde(default = "Severity::default_warn", rename = "long-file")]
     pub complexity_file_lines: Severity,
     /// Import specifiers that do not resolve to any file or package. Defaults
     /// to `warn`.
@@ -486,8 +496,11 @@ pub struct RulesConfig {
     pub boundary_call_violation: Severity,
     /// Runtime files or exports not imported (directly or transitively) by any
     /// test file. Opt-in; defaults to `off`.
-    #[serde(default = "Severity::default_off", rename = "coverage-gap")]
-    pub coverage_gaps: Severity,
+    #[serde(default = "Severity::default_off", rename = "untested-file")]
+    pub untested_file: Severity,
+    /// Exports without test coverage.
+    #[serde(default = "Severity::default_off")]
+    pub untested_export: Severity,
     /// Feature-flag patterns detected in source files (configured under
     /// `flags`). Opt-in; defaults to `off`.
     #[serde(default = "Severity::default_off", rename = "feature-flag")]
@@ -537,20 +550,9 @@ pub struct RulesConfig {
         rename = "misconfigured-dependency-override"
     )]
     pub misconfigured_dependency_overrides: Severity,
-    /// `"use client"` files that transitively import a module reading a
-    /// non-public `process.env` or `import.meta.env` variable.
-    ///
-    /// Opt-in; defaults to `off`. Reported only by `fallow security`, never by
-    /// bare `fallow` or `fallow audit`.
-    #[serde(default = "Severity::default_off")]
-    pub security_client_server_leak: Severity,
-    /// Potential tainted-sink candidates matched against the built-in security
-    /// matcher catalogue. Controls all catalogue categories with one setting.
-    ///
-    /// Opt-in; defaults to `off`. Reported only by `fallow security`, never by
-    /// bare `fallow` or `fallow audit`.
-    #[serde(default = "Severity::default_off")]
-    pub security_sink: Severity,
+    /// Security levels set explicitly by code or group.
+    #[serde(flatten)]
+    pub security: super::SecurityLevels,
     /// Default severity for findings from configured `rulePacks`.
     ///
     /// Defaults to `warn` so enabling a rule pack does not immediately fail CI;
@@ -625,13 +627,76 @@ pub struct RulesConfig {
     pub introduced_clone_group: Severity,
 }
 
+#[cfg(feature = "schema")]
+fn add_group_properties(schema: &mut schemars::Schema) {
+    let Some(properties) = schema
+        .get_mut("properties")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return;
+    };
+    for &(name, members) in fallow_types::rules::RULE_GROUPS {
+        let codes = members
+            .iter()
+            .map(|rule| rule.descriptor().code)
+            .collect::<Vec<_>>()
+            .join(", ");
+        properties.insert(name.to_owned(),serde_json::json!({"enum":["off","warn","error"],"description":format!("Group of {codes}. Individual codes in the same object take precedence. A group never enables an opt-in security rule.")}));
+    }
+}
+
+/// Expand each object before inheritance. An explicit member wins in either order.
+pub(super) fn expand_groups(value: &mut serde_json::Value) {
+    let Some(map) = value.as_object_mut() else {
+        return;
+    };
+    for &(name, members) in fallow_types::rules::RULE_GROUPS {
+        let Some(level) = map.remove(name) else {
+            continue;
+        };
+        for rule in members.iter() {
+            if rule.requires_explicit_enable() && level != "off" {
+                continue;
+            }
+            map.entry(rule.descriptor().code)
+                .or_insert_with(|| level.clone());
+        }
+    }
+}
+
+pub(super) fn deserialize_override_rules<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<PartialRulesConfig, D::Error> {
+    let mut value = serde_json::Value::deserialize(deserializer)?;
+    let sinks = value
+        .get("security-sinks")
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(serde::de::Error::custom)?;
+    expand_groups(&mut value);
+    let mut partial = PartialRulesConfig::deserialize(value).map_err(serde::de::Error::custom)?;
+    partial.sink_group = sinks;
+    Ok(partial)
+}
+
 /// Record explicit class member settings before serde supplies the default.
 pub(super) fn deserialize_project_rules<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<RulesConfig, D::Error> {
-    let value = serde_json::Value::deserialize(deserializer)?;
+    let mut value = serde_json::Value::deserialize(deserializer)?;
+    expand_groups(&mut value);
+    let disabled_coverage = fallow_types::rules::rule_group("coverage-gaps")
+        .unwrap_or_default()
+        .iter()
+        .filter(|rule| value[rule.descriptor().code] == "off")
+        .fold(
+            fallow_types::rules::RuleSet::empty(),
+            fallow_types::rules::RuleSet::with,
+        );
     let configured = value.get("unused-class-member").is_some();
     let mut rules = RulesConfig::deserialize(value).map_err(serde::de::Error::custom)?;
+    rules.disabled_coverage = disabled_coverage;
     rules.unused_class_members_configured = configured;
     Ok(rules)
 }
@@ -697,7 +762,9 @@ impl Default for RulesConfig {
             boundary_violation: Severity::Warn,
             boundary_coverage: Severity::Warn,
             boundary_call_violation: Severity::Warn,
-            coverage_gaps: Severity::Off,
+            disabled_coverage: fallow_types::rules::RuleSet::empty(),
+            untested_file: Severity::Off,
+            untested_export: Severity::Off,
             feature_flags: Severity::Off,
             stale_suppressions: Severity::Warn,
             require_suppression_reason: Severity::Off,
@@ -706,8 +773,7 @@ impl Default for RulesConfig {
             unresolved_catalog_references: Severity::Warn,
             unused_dependency_overrides: Severity::Warn,
             misconfigured_dependency_overrides: Severity::Warn,
-            security_client_server_leak: Severity::Off,
-            security_sink: Severity::Off,
+            security: super::SecurityLevels::default(),
             policy_violation: Severity::Warn,
             invalid_client_export: Severity::Warn,
             mixed_client_server_barrel: Severity::Warn,
@@ -743,15 +809,17 @@ macro_rules! rule_severities {
             pub const fn severity_for_kind(&self, rule: Rule) -> Severity {
                 match rule {
                     Rule::SharedState => Severity::Off,
-                    Rule::Complexity | Rule::CodeDuplication => Severity::Error,
+                    Rule::CodeDuplication => Severity::Error,
                     $($rule => self.$field,)*
+                    _ => match self.security.get(rule) { Some(level) => level, None => Severity::Off },
                 }
             }
 
             fn severity_mut(&mut self, rule: Rule) -> Option<&mut Severity> {
                 match rule {
-                    Rule::SharedState | Rule::Complexity | Rule::CodeDuplication => None,
+                    Rule::SharedState | Rule::CodeDuplication => None,
                     $($rule => Some(&mut self.$field),)*
+                    _ => None,
                 }
             }
         }
@@ -791,7 +859,12 @@ rule_severities! {
     Rule::BoundaryViolation => boundary_violation,
     Rule::BoundaryCallViolation => boundary_call_violation,
     Rule::BoundaryCoverage => boundary_coverage,
-    Rule::CoverageGap => coverage_gaps,
+    Rule::UntestedFile => untested_file,
+    Rule::UntestedExport => untested_export,
+    Rule::HighCyclomaticComplexity => complexity_cyclomatic,
+    Rule::HighCognitiveComplexity => complexity_cognitive,
+    Rule::HighCrapScore => complexity_crap,
+    Rule::LongFile => complexity_file_lines,
     Rule::FeatureFlag => feature_flags,
     Rule::StaleSuppression => stale_suppressions,
     Rule::UnusedCatalogEntry => unused_catalog_entries,
@@ -799,8 +872,6 @@ rule_severities! {
     Rule::UnresolvedCatalogReference => unresolved_catalog_references,
     Rule::UnusedDependencyOverride => unused_dependency_overrides,
     Rule::MisconfiguredDependencyOverride => misconfigured_dependency_overrides,
-    Rule::SecurityClientServerLeak => security_client_server_leak,
-    Rule::SecuritySink => security_sink,
     Rule::PolicyViolation => policy_violation,
     Rule::InvalidClientExport => invalid_client_export,
     Rule::MixedClientServerBarrel => mixed_client_server_barrel,
@@ -970,7 +1041,8 @@ impl RulesConfig {
                 boundary_violation,
                 boundary_coverage,
                 boundary_call_violation,
-                coverage_gaps,
+                untested_file,
+                untested_export,
                 feature_flags,
                 stale_suppressions,
                 require_suppression_reason,
@@ -981,16 +1053,33 @@ impl RulesConfig {
                 misconfigured_dependency_overrides,
             ]
         );
-        self.apply_partial_security_and_audit(partial);
+        self.apply_partial_security(partial);
+        self.apply_partial_audit(partial);
     }
 
-    const fn apply_partial_security_and_audit(&mut self, partial: &PartialRulesConfig) {
+    const fn apply_partial_security(&mut self, partial: &PartialRulesConfig) {
+        if let Some(level) = partial.sink_group {
+            if matches!(
+                self.security.secret_to_network,
+                Some(Severity::Warn | Severity::Error)
+            ) {
+                self.security.secret_to_network = Some(level);
+            }
+            if matches!(
+                self.security.hardcoded_secret,
+                Some(Severity::Warn | Severity::Error)
+            ) {
+                self.security.hardcoded_secret = Some(level);
+            }
+        }
+        self.security.apply(&partial.security);
+    }
+
+    const fn apply_partial_audit(&mut self, partial: &PartialRulesConfig) {
         apply_partial_rules!(
             self,
             partial,
             [
-                security_client_server_leak,
-                security_sink,
                 policy_violation,
                 invalid_client_export,
                 mixed_client_server_barrel,
@@ -1112,7 +1201,11 @@ impl PartialRulesConfig {
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
+#[cfg_attr(feature="schema",schemars(transform=add_group_properties))]
 pub struct PartialRulesConfig {
+    /// A path group can change the level of an opt-in enabled by a previous layer.
+    #[serde(skip)]
+    pub sink_group: Option<Severity>,
     /// Override severity for `unused-file` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
@@ -1347,17 +1440,29 @@ pub struct PartialRulesConfig {
     /// Override severity for `css-broken-reference` on matching files. Omit to inherit from top-level `rules`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub css_broken_reference: Option<Severity>,
-    /// Override severity for `complexity-cyclomatic` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Override severity for `high-cyclomatic-complexity` on matching files. Omit to inherit from top-level `rules`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "high-cyclomatic-complexity"
+    )]
     pub complexity_cyclomatic: Option<Severity>,
-    /// Override severity for `complexity-cognitive` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Override severity for `high-cognitive-complexity` on matching files. Omit to inherit from top-level `rules`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "high-cognitive-complexity"
+    )]
     pub complexity_cognitive: Option<Severity>,
-    /// Override severity for `complexity-crap` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Override severity for `high-crap-score` on matching files. Omit to inherit from top-level `rules`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "high-crap-score"
+    )]
     pub complexity_crap: Option<Severity>,
-    /// Override severity for `complexity-file-lines` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Override severity for `long-file` on matching files. Omit to inherit from top-level `rules`.
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "long-file")]
     pub complexity_file_lines: Option<Severity>,
     /// Override severity for `unresolved-import` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
@@ -1437,13 +1542,16 @@ pub struct PartialRulesConfig {
     /// Override `boundary-call-violation` for matching files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boundary_call_violation: Option<Severity>,
-    /// Override severity for `coverage-gap` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `untested-file` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        rename = "coverage-gap"
+        rename = "untested-file"
     )]
-    pub coverage_gaps: Option<Severity>,
+    pub untested_file: Option<Severity>,
+    /// Override severity for exports without test coverage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub untested_export: Option<Severity>,
     /// Override severity for `feature-flag` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
@@ -1500,12 +1608,9 @@ pub struct PartialRulesConfig {
         rename = "misconfigured-dependency-override"
     )]
     pub misconfigured_dependency_overrides: Option<Severity>,
-    /// Override severity for `security-client-server-leak` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub security_client_server_leak: Option<Severity>,
-    /// Override severity for `security-sink` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub security_sink: Option<Severity>,
+    /// Security levels set explicitly by code or group.
+    #[serde(flatten)]
+    pub security: super::SecurityLevels,
     /// Override severity for `policy-violation` on matching files. Omit to inherit from top-level `rules`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy_violation: Option<Severity>,
@@ -1553,51 +1658,98 @@ pub const KNOWN_RULE_NAMES: &[&str] = &[
     "absent-component-prop",
     "added-dependency",
     "added-suppression",
+    "angular-trusted-html",
+    "boundaries",
     "boundary-call-violation",
     "boundary-coverage",
     "boundary-violation",
     "circular-dependency",
-    "complexity-cognitive",
-    "complexity-crap",
-    "complexity-cyclomatic",
-    "complexity-file-lines",
+    "cleartext-transport",
+    "client-server-leak",
+    "code-injection",
+    "command-injection",
+    "complexity",
     "constant-parameter",
-    "coverage-gap",
+    "coverage-gaps",
     "css-broken-reference",
     "css-dead-surface",
     "css-duplicate-block",
     "css-selector-complexity",
     "css-token-drift",
+    "cycles",
+    "dangerous-html",
+    "deprecated-cipher",
     "deprecated-export-in-use",
     "dev-dependency-in-production",
     "diverged-clone-sibling",
+    "dom-document-write",
     "duplicate-export",
     "duplicate-export-alias",
     "duplicate-prop-shape",
+    "dynamic-module-load",
+    "dynamic-regex",
     "dynamic-segment-name-conflict",
+    "electron-unsafe-webpreferences",
     "empty-catalog-group",
     "feature-flag",
+    "hardcoded-secret",
+    "header-injection",
+    "high-cognitive-complexity",
+    "high-crap-score",
+    "high-cyclomatic-complexity",
+    "insecure-cookie",
+    "insecure-randomness",
+    "insecure-temp-file",
     "introduced-clone-group",
     "invalid-client-export",
+    "jquery-html",
+    "jwt-alg-none",
+    "jwt-verify-missing-algorithms",
+    "llm-call-injection",
+    "long-file",
     "low-signal-test",
+    "mass-assignment",
     "misconfigured-dependency-override",
+    "misplaced-deps",
     "misplaced-directive",
     "missing-suppression-reason",
     "mixed-client-server-barrel",
+    "mysql-multiple-statements",
     "namespace-escape",
+    "nextjs-open-redirect",
+    "nosql-injection",
+    "open-redirect",
     "package-cycle",
+    "path-traversal",
+    "permissive-cors",
     "policy-violation",
+    "postmessage-wildcard-origin",
     "private-type-leak",
     "prop-drilling",
+    "prototype-pollution",
     "re-export-cycle",
+    "react-router-open-redirect",
+    "redos-regex",
+    "remix-open-redirect",
+    "resource-amplification",
     "route-collision",
-    "security-client-server-leak",
-    "security-sink",
+    "route-send-file",
+    "secret-pii-log",
+    "secret-to-network",
+    "security-sinks",
+    "server-leaks",
+    "server-only-import",
+    "sql-injection",
+    "ssrf",
+    "ssti",
     "stale-suppression",
+    "suppressions",
+    "template-escape-bypass",
     "test-only-branch",
     "test-only-dependency",
     "test-only-export",
     "thin-wrapper",
+    "tls-validation-disabled",
     "type-only-dependency",
     "unlisted-binary",
     "unlisted-dependency",
@@ -1606,6 +1758,10 @@ pub const KNOWN_RULE_NAMES: &[&str] = &[
     "unrendered-component",
     "unresolved-catalog-reference",
     "unresolved-import",
+    "unsafe-buffer-alloc",
+    "unsafe-deserialization",
+    "untested-export",
+    "untested-file",
     "unused-catalog-entry",
     "unused-class-member",
     "unused-component-emit",
@@ -1614,6 +1770,7 @@ pub const KNOWN_RULE_NAMES: &[&str] = &[
     "unused-component-prop",
     "unused-dependency",
     "unused-dependency-override",
+    "unused-deps",
     "unused-dev-dependency",
     "unused-effect-layer",
     "unused-enum-member",
@@ -1628,12 +1785,24 @@ pub const KNOWN_RULE_NAMES: &[&str] = &[
     "unused-svelte-event",
     "unused-tagged-error",
     "unused-type",
+    "weak-crypto",
     "weakened-test",
+    "webview-injection",
+    "world-writable-permission",
+    "xpath-injection",
+    "xxe",
+    "zip-slip",
 ];
 
 /// Retired config spellings. Only diagnostics and migration use this table.
 pub const RETIRED_RULE_KEYS: &[(&str, &str)] = &[
-    ("coverage-gaps", "coverage-gap"),
+    ("complexity-cyclomatic", "high-cyclomatic-complexity"),
+    ("complexity-cognitive", "high-cognitive-complexity"),
+    ("complexity-crap", "high-crap-score"),
+    ("complexity-file-lines", "long-file"),
+    ("coverage-gap", "coverage-gaps"),
+    ("security-sink", "security-sinks"),
+    ("security-client-server-leak", "server-leaks"),
     ("weakened-tests", "weakened-test"),
     ("absent-component-props", "absent-component-prop"),
     ("added-dependencies", "added-dependency"),
@@ -1725,7 +1894,7 @@ pub fn replacement_rule_code(input: &str) -> Option<&'static str> {
         .find_map(|&(old, code)| (input == old).then_some(code))
 }
 
-/// Selection groups cannot set a severity. Each member needs its own key.
+/// Suggest the member keys for a retired group spelling.
 pub(super) fn group_rule_codes(input: &str) -> Option<Vec<&'static str>> {
     let group = match input {
         "boundary-violations" => "boundaries",

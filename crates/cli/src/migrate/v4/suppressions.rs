@@ -334,7 +334,7 @@ const view = <pre>
         assert_eq!(
             out,
             "\
-// fallow-ignore-file coverage-gap -- tested in e2e
+// fallow-ignore-file coverage-gaps -- tested in e2e
 /* fallow-ignore-next-line unused-export, unused-dev-dependency */
 export const a = 1;
 /** fallow-ignore-next-line weakened-test **/
@@ -356,7 +356,7 @@ const view = <pre>
         let (out, _) = run("src/a.ts", source);
         assert_eq!(
             out,
-            "// fallow-ignore-next-line coverage-gap -- coverage-gaps are fine\nx;\n\
+            "// fallow-ignore-next-line coverage-gaps -- coverage-gaps are fine\nx;\n\
              // fallow-ignore-file unused-file\rconsole.log( coverage-gaps );\n"
         );
     }
@@ -385,13 +385,13 @@ const view = <pre>
 
     #[test]
     fn markup_comments_change_and_attribute_text_stays() {
-        let source = "<!-- fallow-ignore-file coverage-gaps -->\n\
-            <div title=\"\n// fallow-ignore-file coverage-gaps\n\"></div>\n";
+        let source = "<!-- fallow-ignore-file security-sink -->\n\
+            <div title=\"\n// fallow-ignore-file security-sink\n\"></div>\n";
         let (out, notes) = run("page.vue", source);
         assert_eq!(
             out,
-            "<!-- fallow-ignore-file coverage-gap -->\n\
-             <div title=\"\n// fallow-ignore-file coverage-gaps\n\"></div>\n"
+            "<!-- fallow-ignore-file security-sinks -->\n\
+             <div title=\"\n// fallow-ignore-file security-sink\n\"></div>\n"
         );
         assert_eq!(notes.len(), 1, "{notes:?}");
         assert!(

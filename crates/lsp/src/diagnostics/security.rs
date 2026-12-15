@@ -6,10 +6,8 @@
 //! The candidate review-priority tier is carried in `Diagnostic.data.security`,
 //! not mapped onto LSP severity.
 //!
-//! Opt-in is automatic: both `security-sink` and `security-client-server-leak`
-//! rules default to `off`, the LSP reuses the project config, so
-//! `security_findings` is empty (and this block produces zero diagnostics)
-//! unless the user raises a rule to `warn`/`error` in their fallow config.
+//! Editors use the project severity. Only the dedicated command and
+//! visualization default unset security rules to warn.
 
 use rustc_hash::FxHashMap;
 
@@ -22,14 +20,9 @@ use crate::editor::editor_results::{SecurityFinding, SecurityFindingKind};
 
 use crate::position::PositionMapper;
 
-/// The `// fallow-ignore-file` / `// fallow-ignore-next-line` suppression token
-/// for a security finding's kind. One token per kind covers all catalogue
-/// categories (mirrors `Rule::SecuritySink` / `SecurityClientServerLeak`).
-pub fn security_token(kind: SecurityFindingKind) -> &'static str {
-    match kind {
-        SecurityFindingKind::TaintedSink => "security-sink",
-        SecurityFindingKind::ClientServerLeak => "security-client-server-leak",
-    }
+/// The same rule code identifies a diagnostic and its dismissal.
+pub fn security_token(finding: &SecurityFinding) -> &str {
+    finding.category.as_deref().unwrap_or("client-server-leak")
 }
 
 /// Human-facing label for a security candidate. Mirrors
@@ -37,7 +30,7 @@ pub fn security_token(kind: SecurityFindingKind) -> &'static str {
 /// for the leak rule, `<catalogue title> (CWE-N)` for a catalogue sink.
 pub fn security_label(finding: &SecurityFinding) -> String {
     match finding.kind {
-        SecurityFindingKind::ClientServerLeak => "client-server-leak".to_string(),
+        SecurityFindingKind::ClientServerLeak => security_token(finding).to_string(),
         SecurityFindingKind::TaintedSink => {
             let title = finding
                 .category
@@ -53,18 +46,9 @@ pub fn security_label(finding: &SecurityFinding) -> String {
     }
 }
 
-/// Build a `CodeDescription` with the rule page of a security candidate:
-/// the page of its catalogue category, else the page of its rule family.
+/// Link to the explanation of the reported code.
 fn security_doc_link(finding: &SecurityFinding) -> Option<CodeDescription> {
-    let family = match finding.kind {
-        SecurityFindingKind::TaintedSink => "security/tainted-sink",
-        SecurityFindingKind::ClientServerLeak => "security/client-server-leak",
-    };
-    finding
-        .category
-        .as_deref()
-        .and_then(|category| super::doc_link_for_rule(&format!("security/{category}")))
-        .or_else(|| super::doc_link_for_rule(family))
+    super::doc_link_for_rule(&format!("fallow/{}", security_token(finding)))
 }
 
 /// Structured `Diagnostic.data` payload so agents reading `getDiagnostics()` can
@@ -117,9 +101,7 @@ pub fn security_diagnostic(finding: &SecurityFinding, mapper: &mut PositionMappe
         },
         severity: Some(DiagnosticSeverity::INFORMATION),
         source: Some("fallow".to_string()),
-        code: Some(NumberOrString::String(
-            security_token(finding.kind).to_string(),
-        )),
+        code: Some(NumberOrString::String(security_token(finding).to_string())),
         code_description: security_doc_link(finding),
         message: format!("Security candidate ({label}): {}", finding.evidence),
         data: super::with_finding_id(
@@ -246,7 +228,7 @@ mod tests {
         assert_eq!(d.source, Some("fallow".to_string()));
         assert_eq!(
             d.code,
-            Some(NumberOrString::String("security-sink".to_string()))
+            Some(NumberOrString::String("dangerous-html".to_string()))
         );
         assert_eq!(d.range.start.line, 11); // 1-based 12 -> 0-based 11
         assert_eq!(d.range.start.character, 4);
@@ -272,9 +254,7 @@ mod tests {
         let d = &map.get(&uri).expect("diagnostic present")[0];
         assert_eq!(
             d.code,
-            Some(NumberOrString::String(
-                "security-client-server-leak".to_string()
-            ))
+            Some(NumberOrString::String("client-server-leak".to_string()))
         );
     }
 
@@ -323,12 +303,12 @@ mod tests {
     #[test]
     fn token_matches_suppression_kinds() {
         assert_eq!(
-            security_token(SecurityFindingKind::TaintedSink),
-            "security-sink"
+            security_token(&tainted_sink("a.ts".into())),
+            "dangerous-html"
         );
         assert_eq!(
-            security_token(SecurityFindingKind::ClientServerLeak),
-            "security-client-server-leak"
+            security_token(&client_server_leak("b.ts".into())),
+            "client-server-leak"
         );
     }
 }

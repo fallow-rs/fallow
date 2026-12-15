@@ -285,6 +285,12 @@ fn print_suppressions_human(
             .partition(|kind| {
                 fallow_types::suppress::Rule::parse(kind)
                     .is_some_and(fallow_types::suppress::Rule::is_non_core_stale_kind)
+                    || fallow_types::suppress::RuleGroup::parse(kind).is_some_and(|group| {
+                        group
+                            .members()
+                            .iter()
+                            .all(fallow_types::suppress::Rule::is_non_core_stale_kind)
+                    })
             });
         if let Some(note) = format_non_core_unchecked_note(&non_core_unchecked) {
             eprintln!("  {}", note.dimmed());

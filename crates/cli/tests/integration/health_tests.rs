@@ -995,7 +995,7 @@ fn health_svelte_await_then_shorthand_counts_both_states() {
         .expect("standalone Svelte template suppress action");
     assert_eq!(
         suppress["comment"],
-        "<!-- fallow-ignore-next-line complexity -->"
+        "<!-- fallow-ignore-next-line high-cyclomatic-complexity -->"
     );
     assert_eq!(suppress["placement"], "above-template-anchor-line");
 
@@ -1075,7 +1075,7 @@ fn health_reports_angular_template_complexity() {
         .unwrap_or_else(|| panic!("expected HTML suppress action, got: {actions:#?}"));
     assert_eq!(
         suppress["comment"],
-        "<!-- fallow-ignore-file complexity -->"
+        "<!-- fallow-ignore-file high-cyclomatic-complexity -->"
     );
 }
 
@@ -2393,7 +2393,7 @@ fn health_score_flag_with_config_error_fails_without_rendering_coverage_gaps() {
         &config_path,
         r#"{
   "rules": {
-    "coverage-gap": "error"
+    "coverage-gaps": "error"
   }
 }
 "#,
@@ -2414,7 +2414,7 @@ fn health_score_flag_with_config_error_fails_without_rendering_coverage_gaps() {
     );
     assert_eq!(
         output.code, 1,
-        "coverage-gap=error should still fail score-only health runs"
+        "coverage-gaps=error should still fail score-only health runs"
     );
 
     let json = parse_json(&output);
@@ -2493,7 +2493,7 @@ fn health_coverage_gaps_flag_reports_runtime_gaps() {
         "health --coverage-gaps defaults to warn severity (exit 0)"
     );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let coverage = json
         .get("coverage_gaps")
         .expect("health --coverage-gaps should include coverage_gaps");
@@ -2561,7 +2561,7 @@ fn health_coverage_gaps_exclude_vitest_replacement_targets() {
         output.stderr
     );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let coverage = json["coverage_gaps"]
         .as_object()
         .expect("coverage_gaps should be an object");
@@ -2667,7 +2667,7 @@ fn health_coverage_gaps_keep_top_level_runtime_statements_on_cold_and_warm_runs(
     ] {
         let output = run_fallow_in_root("health", dir.path(), &args);
         assert_eq!(output.code, 0, "{}", output.stderr);
-        let json = parse_json(&output);
+        let json = crate::common::parse_analysis(&output);
         let coverage = &json["coverage_gaps"];
         let mut files: Vec<_> = coverage["files"]
             .as_array()
@@ -2750,7 +2750,7 @@ fn health_coverage_gaps_type_only_re_exports_are_stable_on_a_warm_cache() {
             "coverage gaps default to warn: {}",
             output.stderr
         );
-        assert_type_only_re_export_gaps(&parse_json(output)["coverage_gaps"]);
+        assert_type_only_re_export_gaps(&crate::common::parse_analysis(output)["coverage_gaps"]);
     }
 }
 
@@ -2845,7 +2845,7 @@ fn health_coverage_gaps_type_only_test_reach_is_stable_on_a_warm_cache() {
             "coverage gaps default to warn: {}",
             output.stderr
         );
-        assert_type_only_test_reach_gaps(&parse_json(output)["coverage_gaps"]);
+        assert_type_only_test_reach_gaps(&crate::common::parse_analysis(output)["coverage_gaps"]);
     }
 }
 
@@ -2929,7 +2929,7 @@ fn health_coverage_gaps_keep_do_mock_targets_covered() {
         output.stderr
     );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let coverage = json["coverage_gaps"]
         .as_object()
         .expect("coverage_gaps should be an object");
@@ -3066,7 +3066,7 @@ fn health_coverage_gaps_keep_targets_reached_by_an_unmasked_test_root() {
         output.stderr
     );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let coverage = json["coverage_gaps"]
         .as_object()
         .expect("coverage_gaps should be an object");
@@ -3114,7 +3114,7 @@ fn health_coverage_gaps_config_error_enforces_without_flag() {
         &config_path,
         r#"{
   "rules": {
-    "coverage-gap": "error"
+    "coverage-gaps": "error"
   }
 }
 "#,
@@ -3134,7 +3134,7 @@ fn health_coverage_gaps_config_error_enforces_without_flag() {
     );
     assert_eq!(
         output.code, 1,
-        "coverage-gap=error should fail health even without --coverage-gaps"
+        "coverage-gaps=error should fail health even without --coverage-gaps"
     );
 
     let json = parse_json(&output);
@@ -3162,7 +3162,7 @@ fn health_coverage_gaps_production_excludes_dead_test_helpers() {
         "runtime coverage gaps default to warn severity (exit 0)"
     );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let coverage = json["coverage_gaps"]
         .as_object()
         .expect("runtime coverage_gaps should be an object");
@@ -3200,7 +3200,7 @@ fn health_coverage_gaps_suppressed_file_excluded() {
 
     write_file(
         &root.join("src/setup-only.ts"),
-        r#"// fallow-ignore-file coverage-gap
+        r#"// fallow-ignore-file coverage-gaps
 export function viaSetup(): string {
   return "setup";
 }
@@ -3213,7 +3213,7 @@ export function viaSetup(): string {
         &["--coverage-gaps", "--format", "json", "--quiet"],
     );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let coverage = json
         .get("coverage_gaps")
         .expect("coverage_gaps should be present");
@@ -3342,7 +3342,7 @@ export const shared = sharedGap();
         "workspace-scoped health --coverage-gaps defaults to warn severity (exit 0)"
     );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let coverage = json["coverage_gaps"]
         .as_object()
         .expect("workspace-scoped coverage_gaps should be an object");
@@ -3881,7 +3881,7 @@ fn health_coverage_gaps_changed_since_scopes_results() {
         "changed-since coverage gaps defaults to warn severity (exit 0)"
     );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let coverage = json["coverage_gaps"]
         .as_object()
         .expect("changed-since coverage_gaps should be an object");
@@ -6590,7 +6590,7 @@ fn health_sfc_template_findings_recommend_a_markup_suppression_comment() {
             .unwrap_or_else(|| panic!("suppress-line action for {file}: {actions:#?}"));
         assert_eq!(
             suppress["comment"].as_str(),
-            Some("<!-- fallow-ignore-next-line complexity -->"),
+            Some("<!-- fallow-ignore-next-line high-cyclomatic-complexity -->"),
             "{file} must get a markup comment, not the `//` form: {actions:#?}"
         );
         assert_eq!(
@@ -6949,8 +6949,8 @@ fn health_compact_output_names_the_breaching_dimension() {
     let row = output
         .stdout
         .lines()
-        .find(|line| line.starts_with("high-complexity:"))
-        .unwrap_or_else(|| panic!("a high-complexity compact row: {}", output.stdout));
+        .find(|line| line.starts_with("high-cognitive-complexity:"))
+        .unwrap_or_else(|| panic!("a high-cognitive-complexity compact row: {}", output.stdout));
     assert!(
         row.contains(",exceeded=cognitive"),
         "compact must carry the dimension: {row}"
@@ -7192,7 +7192,7 @@ fn health_svelte_snippet_suppression_hits_only_the_snippet() {
         .unwrap_or_else(|| panic!("a suppress-line action: {snippet:#?}"));
     assert_eq!(
         suppress["comment"].as_str(),
-        Some("<!-- fallow-ignore-next-line complexity -->"),
+        Some("<!-- fallow-ignore-next-line high-cyclomatic-complexity -->"),
         "a // comment is rendered text in Svelte markup: {suppress:#?}"
     );
     assert_eq!(
@@ -7288,7 +7288,7 @@ fn health_owned_sections_survive_file_score_selection_and_top() {
     let config_path = config_dir.path().join("fallow.json");
     write_file(
         &config_path,
-        r#"{"rules":{"prop-drilling":"warn","coverage-gap":"warn"}}"#,
+        r#"{"rules":{"prop-drilling":"warn","coverage-gaps":"warn"}}"#,
     );
     let root = fixture_path("prop-drilling");
     let run = |sections: &[&str]| {
@@ -7811,7 +7811,7 @@ fn health_coverage_gaps_skip_type_only_namespace_exports() {
             "--no-cache",
         ],
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let export_names: Vec<&str> = json["coverage_gaps"]["exports"]
         .as_array()
         .expect("coverage_gaps.exports should be an array")

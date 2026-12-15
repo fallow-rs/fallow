@@ -462,18 +462,6 @@ pub(super) const RULE_EXAMPLES: &[RuleExample] = &[
         ],
     },
     RuleExample {
-        rule: "high-complexity",
-        args: &[],
-        anchor: ExampleAnchor::Line,
-        base: &[],
-        files: &[
-            file!("high-complexity", "files", ".fallowrc.json", false),
-            file!("high-complexity", "files", "package.json", true),
-            file!("high-complexity", "files", "src/import.ts", false),
-            file!("high-complexity", "files", "test/import.test.ts", false),
-        ],
-    },
-    RuleExample {
         rule: "high-crap-score",
         args: &[],
         anchor: ExampleAnchor::Line,

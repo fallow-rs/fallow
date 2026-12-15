@@ -38,7 +38,7 @@ pub fn sample_finding(root: &Path) -> SecurityFinding {
             ),
         ],
         actions: vec![],
-        category: None,
+        category: Some("client-server-leak".to_owned()),
         cwe: None,
         dead_code: None,
         reachability: None,

@@ -27,7 +27,7 @@ fn write_project(root: &Path, file: &str, source: &str) {
 
 /// The config that turns on the include-required `hardcoded-secret` category.
 const SECRET_CONFIG: &str =
-    r#"{ "security": { "categories": { "include": ["hardcoded-secret"] } } }"#;
+    r#"{ "rules": {"hardcoded-secret":"warn"}, "security": {"candidates":["hardcoded-secret"]} }"#;
 
 fn findings_for(file: &str, source: &str) -> Vec<serde_json::Value> {
     findings_with_config(file, source, None)
@@ -269,7 +269,7 @@ fn stable_id_ordinal_counts_a_suppressed_sink() {
 
     let suppressed = source.replacen(
         "  el.innerHTML",
-        "  // fallow-ignore-next-line security-sink\n  el.innerHTML",
+        "  // fallow-ignore-next-line security-sinks\n  el.innerHTML",
         1,
     );
     assert_eq!(

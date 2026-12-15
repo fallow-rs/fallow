@@ -1,9 +1,10 @@
 {
+  "rules": {
+    "secret-to-network": "warn"
+  },
   "security": {
-    "categories": {
-      "include": [
-        "secret-to-network"
-      ]
-    }
+    "candidates": [
+      "secret-to-network"
+    ]
   }
 }

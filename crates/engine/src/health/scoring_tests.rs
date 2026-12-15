@@ -613,7 +613,7 @@ fn inherited_crap_suppression_keeps_raw_function_measurements() {
             vec![crate::suppress::Suppression::finding(
                 1,
                 1,
-                crate::suppress::Rule::Complexity,
+                crate::suppress::Rule::HighCrapScore,
             )]
         } else {
             Vec::new()

@@ -668,6 +668,7 @@ impl ToApiOptions for ComplexityOptions {
     fn to_api(self, env: EnvSnapshot) -> napi::Result<api::ComplexityOptions> {
         let value = self;
         Ok(api::ComplexityOptions {
+            selection: fallow_types::finding_filter_set::Selection::default(),
             runtime_coverage: value.runtime_coverage.map(Into::into).map(|path| {
                 fallow_engine::health::RuntimeCoverageOptions {
                     path,

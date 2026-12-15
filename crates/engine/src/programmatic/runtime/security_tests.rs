@@ -279,7 +279,7 @@ fn reachability_key_includes_path_kind_and_category() {
 
     assert_eq!(
         security_reachability_key(&leak, root).as_deref(),
-        Some("security-reach:src/app.tsx:client-server-leak:none")
+        Some("security-reach:src/app.tsx:client-server-leak:client-server-leak")
     );
     assert_eq!(
         security_reachability_key(&sink, root).as_deref(),

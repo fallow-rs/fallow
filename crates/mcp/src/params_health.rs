@@ -4,6 +4,10 @@ use super::*;
 
 #[derive(Default, Deserialize, Serialize, JsonSchema)]
 pub struct HealthParams {
+    /// Report only these rule codes or groups.
+    pub only_rules: Option<Vec<String>>,
+    /// Exclude these rule codes or groups.
+    pub skip_rules: Option<Vec<String>>,
     /// Project root; defaults to the working directory.
     pub root: Option<String>,
 
@@ -81,7 +85,7 @@ pub struct HealthParams {
 
     /// Explicitly request static test coverage gaps: runtime files and exports with
     /// no test dependency path. A provided config file may also enable coverage
-    /// gaps via `rules.coverage-gap` when no health sections are explicitly
+    /// gaps via `rules.coverage-gaps` when no health sections are explicitly
     /// selected.
     pub coverage_gaps: Option<bool>,
 

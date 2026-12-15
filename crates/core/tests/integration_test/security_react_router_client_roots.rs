@@ -5,7 +5,7 @@
 //! `"use client"` file. The route modules, the `.client` modules and the
 //! `.server` modules give the rule its roots and sinks.
 
-use fallow_config::{Severity, WorkspaceDiagnostic};
+use fallow_config::WorkspaceDiagnostic;
 use fallow_core::results::{AnalysisResults, SecurityFinding, TraceHopRole};
 
 use super::common::{create_config_with_rules, fixture_path};
@@ -16,7 +16,7 @@ const SERVER_ONLY: &str = "server-only-import";
 fn analyze_fixture() -> (AnalysisResults, Vec<String>) {
     let root = fixture_path("security-react-router-client-roots");
     let config = create_config_with_rules(root, |rules| {
-        rules.security_client_server_leak = Severity::Warn;
+        super::common::enable_security_group(rules, "server-leaks");
     });
     let results = crate::run(&config).expect("analysis should succeed");
     let ids = fallow_config::workspace_diagnostics_for(&config.root)
@@ -292,7 +292,7 @@ fn a_nested_route_file_with_a_route_export_is_a_root() {
 fn analyze_workspace_fixture() -> AnalysisResults {
     let root = fixture_path("security-react-router-workspace-markers");
     let config = create_config_with_rules(root, |rules| {
-        rules.security_client_server_leak = Severity::Warn;
+        super::common::enable_security_group(rules, "server-leaks");
     });
     crate::run(&config).expect("analysis should succeed")
 }
@@ -341,7 +341,7 @@ fn a_loader_only_server_import_does_not_name_the_module() {
 fn a_request_in_a_client_module_is_not_an_ssrf_candidate() {
     let root = fixture_path("security-react-router-client-roots");
     let config = create_config_with_rules(root, |rules| {
-        rules.security_sink = Severity::Warn;
+        super::common::enable_security_group(rules, "security-sinks");
     });
     let results = crate::run(&config).expect("analysis should succeed");
     assert!(

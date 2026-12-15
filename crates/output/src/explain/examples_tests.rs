@@ -39,8 +39,8 @@ const RULES_WITHOUT_EXAMPLE: &[(&str, &str)] = &[
     ),
     ("mutation-survived", "needs a run of the project's tests"),
     (
-        "tainted-sink",
-        "each finding of the family reports under the id of its category",
+        "server-only-import",
+        "needs a framework-specific client and server module boundary",
     ),
 ];
 

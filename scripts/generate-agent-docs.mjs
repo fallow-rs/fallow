@@ -131,16 +131,6 @@ const SECTION_IDS = [
   ...CLI_REFERENCE_SECTION_IDS,
 ];
 
-/** Security family rows kept in the SKILL.md rules table; the ~47
- * per-CWE catalogue categories collapse under tainted-sink there. */
-const SECURITY_FAMILY_IDS = new Set([
-  "security-sink",
-  "security-client-server-leak",
-  "tainted-sink",
-  "client-server-leak",
-  "hardcoded-secret",
-]);
-
 const MAX_SEEDED_KEY_FLAGS = 8;
 
 const COMBINED_MODE_FLAGS = [
@@ -398,15 +388,7 @@ const renderCommandsSection = (schema, existing) => {
   ].join("\n");
 };
 
-const ruleInTable = (issue) => {
-  if (issue.license === "freemium") {
-    return false;
-  }
-  if (issue.command === "security" && !SECURITY_FAMILY_IDS.has(issue.id)) {
-    return false;
-  }
-  return true;
-};
+const ruleInTable = (issue) => issue.license !== "freemium";
 
 const renderRulesSection = (schema, existing) => {
   const headers = ["Type", "Filter flag", "Fixable", "Suppress comment", "Description"];

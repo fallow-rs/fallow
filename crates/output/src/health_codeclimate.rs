@@ -346,8 +346,9 @@ const fn coverage_intelligence_check_name(
 
 const fn complexity_check_name(finding: &ComplexityViolation) -> &'static str {
     match finding.exceeded {
-        ExceededThreshold::Both => "fallow/high-complexity",
-        ExceededThreshold::Cyclomatic => "fallow/high-cyclomatic-complexity",
+        ExceededThreshold::Both | ExceededThreshold::Cyclomatic => {
+            "fallow/high-cyclomatic-complexity"
+        }
         ExceededThreshold::Cognitive => "fallow/high-cognitive-complexity",
         ExceededThreshold::Crap
         | ExceededThreshold::CyclomaticCrap
@@ -506,7 +507,7 @@ mod tests {
 
         assert_eq!(cc_rows.len(), 1);
         let cc_row = &cc_rows[0];
-        assert_eq!(cc_row.check_name, "fallow/high-complexity");
+        assert_eq!(cc_row.check_name, "fallow/high-cyclomatic-complexity");
         assert_eq!(cc_row.location.path, "app/%5Bid%5D/page.tsx");
         assert_eq!(cc_row.location.lines.begin, 7);
         assert_eq!(cc_row.severity, CodeClimateSeverity::Major);

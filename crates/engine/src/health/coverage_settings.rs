@@ -12,20 +12,45 @@ use fallow_config::{ResolvedConfig, Severity};
 
 use super::{HealthError, HealthExecutionOptions, scoring};
 
-/// The `coverage-gap` severity of a gap in `path`, with `overrides[].rules`
+/// The coverage severity of a gap in `path`, with `overrides[].rules`
 /// resolved for that path.
 ///
-/// When the top-level rule is `off`, only the `--coverage-gaps` flag starts
-/// the detector. An override cannot raise such a gap into the gate, so the
+/// The flag or an explicit selection enables an unset rule at warn.
+/// An explicit off takes precedence. An override cannot raise such a gap into the gate, so the
 /// gap is `warn` unless an override sets `off` for its path. Fallow reports
 /// the raised override as `override-rule-ineffective`.
-pub(super) fn coverage_gap_severity(config: &ResolvedConfig, path: &Path) -> Severity {
+pub(super) fn coverage_gap_severity(
+    config: &ResolvedConfig,
+    path: &Path,
+    export: bool,
+) -> Severity {
+    use fallow_types::rules::Rule;
+    let rule = if export {
+        Rule::UntestedExport
+    } else {
+        Rule::UntestedFile
+    };
+    if config.rules.disabled_coverage.contains(rule) {
+        return Severity::Off;
+    }
     let overridden = if config.overrides.is_empty() {
         None
     } else {
-        config.override_severity_for_path(path, |rules| rules.coverage_gaps)
+        config.override_severity_for_path(
+            path,
+            if export {
+                |rules| rules.untested_export
+            } else {
+                |rules| rules.untested_file
+            },
+        )
     };
-    match (config.rules.coverage_gaps, overridden) {
+    let base = if export {
+        config.rules.untested_export
+    } else {
+        config.rules.untested_file
+    };
+    match (base, overridden) {
         (_, Some(Severity::Off)) => Severity::Off,
         (Severity::Off, _) => Severity::Warn,
         (_, Some(severity)) => severity,
@@ -36,14 +61,22 @@ pub(super) fn coverage_gap_severity(config: &ResolvedConfig, path: &Path) -> Sev
 /// Whether a coverage gap can fail the gate: the top-level rule is `error`,
 /// or it is `warn` and an override raises a path to `error`.
 fn can_gate_coverage_gaps(config: &ResolvedConfig) -> bool {
-    match config.rules.coverage_gaps {
-        Severity::Error => true,
-        Severity::Off => false,
-        Severity::Warn => config
-            .overrides
-            .iter()
-            .any(|entry| entry.rules.coverage_gaps == Some(Severity::Error)),
-    }
+    [false, true].into_iter().any(|export| {
+        let level = if export {
+            config.rules.untested_export
+        } else {
+            config.rules.untested_file
+        };
+        level == Severity::Error
+            || (level == Severity::Warn
+                && config.overrides.iter().any(|entry| {
+                    (if export {
+                        entry.rules.untested_export
+                    } else {
+                        entry.rules.untested_file
+                    }) == Some(Severity::Error)
+                }))
+    })
 }
 
 pub(super) struct HealthCoverageSettings {
@@ -57,12 +90,21 @@ pub(super) fn prepare_health_coverage_settings(
     config: &ResolvedConfig,
     file_paths: &rustc_hash::FxHashMap<crate::discover::FileId, &std::path::PathBuf>,
 ) -> Result<HealthCoverageSettings, HealthError> {
-    let config_coverage_enabled = config.rules.coverage_gaps != Severity::Off;
-    let report_coverage_gaps = opts.flags.contains(HealthExecutionFlags::COVERAGE_GAPS)
-        || (opts
-            .flags
-            .contains(HealthExecutionFlags::CONFIG_ACTIVATES_COVERAGE_GAPS)
-            && config_coverage_enabled);
+    let coverage = fallow_types::rules::rule_group("coverage-gaps").unwrap_or_default();
+    let selected = opts
+        .selection
+        .selected()
+        .intersection(coverage)
+        .difference(config.rules.disabled_coverage);
+    let config_coverage_enabled = config.rules.untested_file != Severity::Off
+        || config.rules.untested_export != Severity::Off;
+    let report_coverage_gaps = !selected.is_empty()
+        && (opts.flags.contains(HealthExecutionFlags::COVERAGE_GAPS)
+            || !opts.selection.explicit().intersection(coverage).is_empty()
+            || (opts
+                .flags
+                .contains(HealthExecutionFlags::CONFIG_ACTIVATES_COVERAGE_GAPS)
+                && config_coverage_enabled));
     let enforce_coverage_gaps = opts
         .flags
         .contains(HealthExecutionFlags::ENFORCE_COVERAGE_GAP_GATE)
@@ -185,14 +227,14 @@ mod tests {
     fn config(base: Severity, overridden: Option<Severity>) -> fallow_config::ResolvedConfig {
         FallowConfig {
             rules: RulesConfig {
-                coverage_gaps: base,
+                untested_file: base,
                 ..RulesConfig::default()
             },
             overrides: overridden
                 .map(|severity| ConfigOverride {
                     files: vec!["src/**".to_owned()],
                     rules: PartialRulesConfig {
-                        coverage_gaps: Some(severity),
+                        untested_file: Some(severity),
                         ..PartialRulesConfig::default()
                     },
                 })
@@ -229,13 +271,21 @@ mod tests {
                     (base, None) => base,
                 };
                 let label = format!("base {base:?}, override {overridden:?}");
-                assert_eq!(coverage_gap_severity(&config, matched), expected, "{label}");
+                assert_eq!(
+                    coverage_gap_severity(&config, matched, false),
+                    expected,
+                    "{label}"
+                );
                 let unmatched = if base == Severity::Off {
                     Severity::Warn
                 } else {
                     base
                 };
-                assert_eq!(coverage_gap_severity(&config, other), unmatched, "{label}");
+                assert_eq!(
+                    coverage_gap_severity(&config, other, false),
+                    unmatched,
+                    "{label}"
+                );
 
                 let gates = base == Severity::Error
                     || (base == Severity::Warn && overridden == Some(Severity::Error));

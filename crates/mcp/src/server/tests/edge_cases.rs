@@ -74,6 +74,8 @@ fn health_args_css_flag() {
 #[test]
 fn health_args_with_all_options_including_targets() {
     let params = HealthParams {
+        only_rules: None,
+        skip_rules: None,
         root: Some("/project".to_string()),
         config: Some("fallow.toml".to_string()),
         allow_remote_extends: None,

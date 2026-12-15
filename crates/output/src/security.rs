@@ -48,7 +48,7 @@ pub struct SecurityGate<Mode> {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(
     feature = "schema",
-    schemars(extend("required" = ["rules", "categories_include", "categories_exclude"]))
+    schemars(extend("required" = ["rules", "candidates"]))
 )]
 pub struct SecurityOutputConfig<Severity> {
     /// Relevant rule severities before and after this command applies its
@@ -57,23 +57,13 @@ pub struct SecurityOutputConfig<Severity> {
     /// severity for a path: `off` drops the candidates in that path, and
     /// `error` makes the run fail, also when the value here is `warn`.
     pub rules: SecurityOutputRulesConfig<Severity>,
-    /// `security.categories.include` from config. `null` means unset, `[]`
-    /// means explicitly empty.
-    pub categories_include: Option<Vec<String>>,
-    /// `security.categories.exclude` from config. `null` means unset, `[]`
-    /// means explicitly empty.
-    pub categories_exclude: Option<Vec<String>>,
+    /// Security rules or groups that report matches without source evidence.
+    pub candidates: Vec<String>,
 }
 
-/// Per-rule severity context inside [`SecurityOutputConfig::rules`].
-#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct SecurityOutputRulesConfig<Severity> {
-    /// Severity context for the client-server-leak rule.
-    pub security_client_server_leak: SecurityRuleSeverityConfig<Severity>,
-    /// Severity context for the security-sink rule.
-    pub security_sink: SecurityRuleSeverityConfig<Severity>,
-}
+/// Severity and opt-in metadata keyed by security rule code.
+pub type SecurityOutputRulesConfig<Severity> =
+    std::collections::BTreeMap<String, SecurityRuleSeverityConfig<Severity>>;
 
 /// Configured-versus-effective severity for one security rule.
 #[derive(Debug, Clone, Copy, Deserialize, Serialize)]
@@ -82,7 +72,9 @@ pub struct SecurityRuleSeverityConfig<Severity> {
     /// Top-level severity read from resolved config before the security
     /// command applies its default-on behavior. Per-path `overrides` are not
     /// part of this value.
-    pub configured: Severity,
+    pub configured: Option<Severity>,
+    /// A positive group severity alone cannot enable this rule.
+    pub opt_in: bool,
     /// Top-level severity used for this command run. A matching `overrides`
     /// entry can drop a candidate (`off`) or fail the run (`error`) for its
     /// path, also when this value is `warn`.
@@ -786,17 +778,18 @@ mod tests {
             "elapsed_ms": 1,
             "config": {
                 "rules": {
-                    "security_client_server_leak": {
+                    "client-server-leak": {
+                        "opt_in": false,
                         "configured": "warn",
                         "effective": "warn"
                     },
-                    "security_sink": {
+                    "sql-injection": {
+                        "opt_in": false,
                         "configured": "warn",
                         "effective": "warn"
                     }
                 },
-                "categories_include": null,
-                "categories_exclude": null
+                "candidates": []
             },
             "security_findings": [],
             "unresolved_edge_files": 0,

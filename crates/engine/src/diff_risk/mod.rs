@@ -1196,11 +1196,8 @@ fn added_fallow_ignore(list: &[Suppression], finding: &RawFinding) -> Option<Dif
     let mut names_security = false;
     for suppression in on_line {
         reason = reason.or_else(|| suppression.reason.clone());
-        names_security |= matches!(
-            suppression.finding_kind_target(),
-            Some(Rule::SecuritySink | Rule::SecurityClientServerLeak)
-        );
         if let Some(token) = suppression.target_token() {
+            names_security |= fallow_types::security_rules::is_v4_security_rule_name(&token);
             kinds.push(token);
         }
     }
@@ -1886,10 +1883,10 @@ mod tests {
     #[test]
     fn added_fallow_ignore_reads_kinds_and_reason() {
         let list = suppressions(
-            "// fallow-ignore-next-line unused-export, security-sink\nexport const a = 1;\n// fallow-ignore-file\n// fallow-ignore-next-line security-client-server-leak -- reviewed\nconst b = 1;\n",
+            "// fallow-ignore-next-line unused-export, security-sinks\nexport const a = 1;\n// fallow-ignore-file\n// fallow-ignore-file server-leaks -- reviewed\nconst b = 1;\n",
         );
         let mixed = added_fallow_ignore(&list, &added("fallow-ignore", 1)).expect("parsed");
-        assert_eq!(mixed.kinds, vec!["unused-export", "security-sink"]);
+        assert_eq!(mixed.kinds, vec!["unused-export", "security-sinks"]);
         assert!(mixed.security_without_reason);
 
         let blanket = added_fallow_ignore(&list, &added("fallow-ignore", 3)).expect("parsed");

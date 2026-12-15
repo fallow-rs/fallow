@@ -447,7 +447,7 @@ impl CachedTokenFile {
                         suppression.policy_rule_id.clone(),
                     )))
                 } else {
-                    Rule::from_cache_index(suppression.kind).map(SuppressionTarget::Finding)
+                    SuppressionTarget::from_cache_index(suppression.kind)
                 };
                 Suppression {
                     line: suppression.line,
@@ -497,6 +497,9 @@ const fn cached_span(span: Span) -> CachedSpan {
 fn cached_suppression(suppression: &Suppression) -> CachedSuppression {
     let (kind, policy_pack, policy_rule_id) = match &suppression.target {
         None => (0, String::new(), String::new()),
+        Some(SuppressionTarget::Group(group)) => {
+            (group.cache_index(), String::new(), String::new())
+        }
         Some(SuppressionTarget::Finding(kind)) => {
             (kind.cache_index(), String::new(), String::new())
         }

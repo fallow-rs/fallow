@@ -31,6 +31,7 @@ mod plugin_entry_filter;
 mod production_excluded_zones;
 mod resolution;
 mod resolve;
+mod rule_groups;
 mod rules;
 mod run_plan;
 mod similar_code;
@@ -113,6 +114,7 @@ pub use resolution::{
     resolve_max_file_size_bytes,
 };
 pub use resolve::ResolveConfig;
+mod security_levels;
 pub use rules::{
     KNOWN_RULE_NAMES, PartialRulesConfig, RulesConfig, SEMANTIC_REFINABLE_KINDS,
     SYMBOL_USE_REFINABLE_KINDS, Severity, any_symbol_use_rule_active, closest_known_rule_name,
@@ -122,6 +124,7 @@ pub use run_plan::{
     AnalysisRequest, AnalysisSelection, ConfigKey, PlanSections, PlannedAnalysis, RunCommand,
     RunPlan, RunRequest, SkipReason, plan_run,
 };
+pub use security_levels::SecurityLevels;
 pub use similar_code::SimilarCodeConfig;
 pub use type_aware::{TypeAwareConfig, TypeAwareRequire};
 pub use used_class_members::{ScopedUsedClassMemberRule, UsedClassMemberRule};
@@ -882,16 +885,19 @@ pub struct FallowConfig {
     pub outside_keys: OutsideKeys,
 }
 
-/// Configuration for the opt-in `fallow security` candidate catalogue.
-///
-/// Use `--candidates` to report all standard matches. `hardcoded-secret` and `secret-to-network` run only if explicitly listed in `security.categories.include`.
+/// Evidence and request sources for the security analysis.
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct SecurityConfig {
-    /// Include and exclude filters over security category IDs (for example, `dangerous-html`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub categories: Option<SecurityCategories>,
+    /// Report matches without source evidence for these security codes or groups.
+    /// This does not enable disabled checks.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "deserialize_candidates"
+    )]
+    pub candidates: Vec<String>,
     /// Extra project-local names for HTTP request objects, added to the built-in allowlist for `*.query`, `*.params`, and `*.body` sources. Extends rather than replaces the built-ins and does not affect `*.searchParams`, which stays ungated.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub request_receivers: Vec<String>,
@@ -920,19 +926,16 @@ impl SecurityConfig {
     }
 }
 
-/// Include and exclude lists for active security categories.
-///
-/// An `include` list selects all matches in the listed categories. The `exclude` list takes precedence. By default, `fallow security` reports high-precision categories and findings with source evidence. `hardcoded-secret` and `secret-to-network` always require explicit inclusion.
-#[derive(Debug, Default, Clone, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct SecurityCategories {
-    /// Select the listed sink categories. A list that names `client-server-leak` or `server-only-import` also limits the client boundary checks to the listed categories.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub include: Option<Vec<String>>,
-    /// Category IDs to remove from the active set.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub exclude: Option<Vec<String>>,
+fn deserialize_candidates<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<String>, D::Error> {
+    let names = Vec::<String>::deserialize(deserializer)?;
+    fallow_types::rules::resolve_rule_names(
+        names.iter().map(String::as_str),
+        fallow_types::rules::RuleSurface::Security,
+    )
+    .map_err(serde::de::Error::custom)?;
+    Ok(names)
 }
 
 /// Location and size limit for fallow's persistent analysis caches (default directory: `<root>/.fallow`).

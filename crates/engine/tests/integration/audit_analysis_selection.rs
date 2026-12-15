@@ -64,7 +64,7 @@ fn repository(audit: &str) -> tempfile::TempDir {
         &format!(
             r#"{{"audit": {audit}, "entry": ["src/index.js"],
   "health": {{"maxCyclomatic": 15, "maxCognitive": 15, "maxCrap": 999999999}},
-  "rules": {{"complexity-cyclomatic": "warn", "complexity-cognitive": "warn", "complexity-crap": "warn"}}}}"#
+  "rules": {{"high-cyclomatic-complexity": "warn", "high-cognitive-complexity": "warn", "high-crap-score": "warn"}}}}"#
         ),
     );
     write(&root, "src/index.js", "export const ready = true;\n");
@@ -86,7 +86,7 @@ fn assert_skipped(report: &Value) {
     assert_eq!(report["summary"]["dead_code_findings"], 0, "{report:#}");
     assert_eq!(report["summary"]["dead_code_skipped"], true, "{report:#}");
     assert_eq!(
-        report["attribution"]["complexity_introduced"], 1,
+        report["attribution"]["complexity_introduced"], 2,
         "{report:#}"
     );
 }

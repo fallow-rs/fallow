@@ -217,8 +217,7 @@ pub struct DiffRiskSuppression {
     pub kinds: Vec<String>,
     /// The human-authored reason after `--`, or `null` when absent.
     pub reason: Option<String>,
-    /// `true` when the comment names `security-sink` or
-    /// `security-client-server-leak` and has no reason. An advisory signal
+    /// `true` when the comment names a security rule or group and has no reason. An advisory signal
     /// only: it does not change the severity of the finding.
     pub security_without_reason: bool,
 }
