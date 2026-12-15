@@ -6583,6 +6583,18 @@ run_architecture_analyze "$ARCH_FIXTURE" INPUT_ISSUE_TYPES="policy"
 assert_contains "$ARCH_ARGV" "--policy" \
   "architecture: issue-types accepts policy"
 
+# `duplication` is the version 4 name of the dupes command. action.yml maps
+# it to `dupes` in every step that reads the command input, so every v3
+# binary and every later step sees one name.
+ACTION_YML="$DIR/../../action.yml"
+COMMAND_BINDINGS=$(grep -c 'INPUT_COMMAND: \${{ inputs.command' "$ACTION_YML" || true)
+MAPPED_BINDINGS=$(grep -c "INPUT_COMMAND: \${{ inputs.command == 'duplication' && 'dupes' || inputs.command }}" "$ACTION_YML" || true)
+if [ "$COMMAND_BINDINGS" -gt 0 ] && [ "$COMMAND_BINDINGS" = "$MAPPED_BINDINGS" ]; then
+  pass "action.yml: each command binding maps duplication to dupes"
+else
+  fail "action.yml: each command binding maps duplication to dupes" "$MAPPED_BINDINGS of $COMMAND_BINDINGS"
+fi
+
 run_architecture_analyze "$ARCH_FIXTURE" INPUT_ONLY_RULES="cycles, policy-violation"
 assert_contains "$ARCH_ARGV" "--only-rules=cycles,policy-violation" \
   "architecture: only-rules forwards one --only-rules argument"

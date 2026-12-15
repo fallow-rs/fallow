@@ -8,7 +8,7 @@ branding:
 
 inputs:
   command:
-    description: 'Selects the command that the action runs. The analysis commands are dead-code (unused code), architecture (import cycles, boundaries and policy rules), dupes (code duplication) and health (complexity). The other commands are audit (changed-code check), security (security candidates) and fix (preview or apply fixes for unused code). An empty value runs dead-code, dupes and health in one combined run. The combined run does not run audit, security or fix. The legacy alias check is the same as dead-code.'
+    description: 'Selects the command that the action runs. The analysis commands are dead-code (unused code), architecture (import cycles, boundaries and policy rules), dupes (code duplication, also named duplication, the version 4 name) and health (complexity). The other commands are audit (changed-code check), security (security candidates) and fix (preview or apply fixes for unused code). An empty value runs dead-code, dupes and health in one combined run. The combined run does not run audit, security or fix. The legacy alias check is the same as dead-code.'
     required: false
     default: ''
   root:
@@ -381,6 +381,9 @@ outputs:
   issues:
     description: 'Number of findings (dead-code and architecture), clone groups (dupes), security candidates (security), findings that the audit gate counts (audit), or fixes proposed/applied (fix). Audit count is gate-aware: with `gate: new-only` (default) it sums attribution.*_introduced, plus attribution.complexity_worsened when `worsened: error`; with `gate: all` it sums summary.* totals. Security count is gate-aware when `security-gate` is set. For audit, prefer `outputs.verdict` for severity-aware gating.'
     value: ${{ steps.analyze.outputs.issues }}
+  findings:
+    description: 'Version 4 name of the issues output. It has the same value.'
+    value: ${{ steps.analyze.outputs.issues }}
   verdict:
     description: 'Audit verdict (pass/warn/fail). Empty when command is not audit. The threshold step gates on this for audit so warn-tier findings do not fail CI.'
     value: ${{ steps.analyze.outputs.verdict }}
@@ -537,7 +540,7 @@ runs:
       env:
         INPUT_ROOT: ${{ inputs.root }}
         INPUT_CONFIG: ${{ inputs.config }}
-        INPUT_COMMAND: ${{ inputs.command }}
+        INPUT_COMMAND: ${{ inputs.command == 'duplication' && 'dupes' || inputs.command }}
         INPUT_BASELINE: ${{ inputs.baseline }}
         INPUT_SAVE_BASELINE: ${{ inputs.save-baseline }}
         INPUT_ARGS: ${{ inputs.args }}
@@ -624,7 +627,7 @@ runs:
       id: analyze
       shell: bash
       env:
-        INPUT_COMMAND: ${{ inputs.command }}
+        INPUT_COMMAND: ${{ inputs.command == 'duplication' && 'dupes' || inputs.command }}
         INPUT_ROOT: ${{ inputs.root }}
         INPUT_CONFIG: ${{ inputs.config }}
         INPUT_FORMAT: ${{ inputs.format }}
