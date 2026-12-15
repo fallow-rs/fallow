@@ -124,28 +124,21 @@ const POSIX_ONLY = {
 };
 
 /**
- * Write the child PID to stdout and block without reaping children.
+ * Spawn a short-lived child, write its PID synchronously, and block the main
+ * thread so the event loop never runs to reap the exited child.
  */
-const ZOMBIE_PARENT_SCRIPT =
-  'import { writeSync } from "node:fs"; writeSync(1, `${process.argv[1]}\\n`); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30_000);';
+const ZOMBIE_PARENT_SCRIPT = `
+import { spawn } from "node:child_process";
+import { writeSync } from "node:fs";
+const child = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
+writeSync(1, \`\${child.pid}\\n\`);
+Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30_000);
+`;
 
 test("a zombie process does not count as alive", POSIX_ONLY, async () => {
-  // Keep the background child blocked on fd 3 until `exec` replaces `sh` with
-  // Node. Receiving the PID proves `sh` can no longer reap the child, so
-  // closing stdin makes the child exit directly into a zombie state.
-  const parent = spawn(
-    "sh",
-    [
-      "-c",
-      'exec 3<&0; (read _ <&3) >/dev/null 2>&1 & pid=$!; exec 3<&- 0</dev/null; exec "$1" --input-type=module -e "$2" -- "$pid"',
-      "sh",
-      process.execPath,
-      ZOMBIE_PARENT_SCRIPT,
-    ],
-    {
-      stdio: ["pipe", "pipe", "ignore"],
-    },
-  );
+  const parent = spawn(process.execPath, ["--input-type=module", "-e", ZOMBIE_PARENT_SCRIPT], {
+    stdio: ["ignore", "pipe", "ignore"],
+  });
   try {
     let output = "";
     parent.stdout.on("data", (chunk) => (output += chunk));
@@ -155,7 +148,6 @@ test("a zombie process does not count as alive", POSIX_ONLY, async () => {
       () => `no child pid: ${output}`,
     );
     const zombie = Number(output.trim());
-    parent.stdin.end();
     await waitFor(
       () => isZombie(zombie),
       5_000,
@@ -164,7 +156,6 @@ test("a zombie process does not count as alive", POSIX_ONLY, async () => {
     process.kill(zombie, 0);
     assert.equal(isAlive(zombie), false);
   } finally {
-    parent.stdin.destroy();
     parent.stdout.destroy();
     parent.kill("SIGKILL");
     if (parent.pid !== undefined && parent.exitCode === null && parent.signalCode === null) {
