@@ -14,6 +14,7 @@
 //! becomes `flaky` instead of a cached `killed` verdict. Assertion kills stay
 //! on the fast path and pay no extra cost.
 
+use crate::mutation::scheduler::AttemptFlags;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -145,7 +146,9 @@ impl Worker<'_> {
                 self.confirm_load_kill(job, tests, caps, attempt)?,
             ));
         }
-        if attempt.status == MutantStatus::Killed && attempt.isolated_after_pass {
+        if attempt.status == MutantStatus::Killed
+            && attempt.flags.contains(AttemptFlags::ISOLATED_AFTER_PASS)
+        {
             return Ok(ErrorKillCheck::Kept(
                 self.confirm_isolated_kill(job, tests, caps, attempt)?,
             ));
@@ -171,7 +174,9 @@ impl Worker<'_> {
     fn should_confirm_error_kill(&self, job: &Job, attempt: &Attempt, has_error: bool) -> bool {
         attempt.status == MutantStatus::Killed
             && has_error
-            && !job.error_kill_retry
+            && !job
+                .flags
+                .contains(crate::mutation::scheduler::JobFlags::ERROR_KILL_RETRY)
             && (self.memo.load.is_recent(self.config.clock.now())
                 || attempt.duration_ms.is_some_and(|ms| is_slow_run(job, ms)))
     }
@@ -204,7 +209,7 @@ impl Worker<'_> {
         // `prove_taken` already ran a fresh passing control run when every
         // test in `control_tests` was an unproven taken test of this attempt.
         if control_tests.iter().all(|test| taken.contains_key(test)) {
-            attempt.error_kill_unconfirmed = true;
+            attempt.flags = attempt.flags.with(AttemptFlags::ERROR_KILL_UNCONFIRMED);
             return Ok(ErrorKillCheck::Kept(attempt));
         }
         if reserve::expired(self.config) {
@@ -224,13 +229,13 @@ impl Worker<'_> {
                 None,
             );
             fault.dropped_tests.clone_from(&dropped_tests);
-            fault.settled = settled;
+            fault.flags = fault.flags.with_value(AttemptFlags::SETTLED, settled);
             fault
         };
         let (outcome, _) = self.control_run(&control_tests, job, caps)?;
         Ok(match outcome {
             ControlOutcome::Passed => {
-                attempt.error_kill_unconfirmed = true;
+                attempt.flags = attempt.flags.with(AttemptFlags::ERROR_KILL_UNCONFIRMED);
                 ErrorKillCheck::Kept(attempt)
             }
             ControlOutcome::Failed(fault) if !fault.failed_tests.is_empty() => {

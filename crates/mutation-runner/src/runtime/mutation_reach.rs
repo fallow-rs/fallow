@@ -327,7 +327,10 @@ fn violations(dropped: &[String], outcome: &ScheduleOutcome) -> Vec<MutationReac
             // A static mutant runs in each test file that loads its module.
             // A dropped file covers it then, but only a kill shows that the
             // file can observe it.
-            let tests: Vec<&String> = if result.static_mutant {
+            let tests: Vec<&String> = if result
+                .flags
+                .contains(crate::mutation::scheduler::MutantOutcomeFlags::STATIC_MUTANT)
+            {
                 result
                     .killed_by
                     .iter()

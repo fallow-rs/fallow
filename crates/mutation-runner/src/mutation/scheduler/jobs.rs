@@ -1,5 +1,7 @@
 //! Building and prioritizing mutant execution jobs from dry-run facts.
 
+use crate::mutation::scheduler::JobFlags;
+use crate::mutation::scheduler::MutantOutcomeFlags;
 use std::collections::BTreeSet;
 
 use fallow_output::MutantStatus;
@@ -33,20 +35,30 @@ pub(super) fn record_unrun(
     outcome: &mut ScheduleOutcome,
 ) -> bool {
     let result = if tests.is_empty() {
-        MutantOutcome {
-            static_mutant: flags.static_mutant,
-            ..MutantOutcome::no_coverage()
+        {
+            let base = MutantOutcome::no_coverage();
+            MutantOutcome {
+                flags: base
+                    .flags
+                    .with_value(MutantOutcomeFlags::STATIC_MUTANT, flags.static_mutant),
+                ..base
+            }
         }
     } else if context
         .targets
         .is_some_and(|targets| !tests.iter().any(|test| targets.contains(test)))
     {
-        MutantOutcome {
-            status: MutantStatus::Pruned,
-            prune_reason: Some(crate::mutation::report::NO_TARGET_COVERAGE),
-            covering_tests: tests.iter().cloned().collect(),
-            static_mutant: flags.static_mutant,
-            ..MutantOutcome::no_coverage()
+        {
+            let base = MutantOutcome::no_coverage();
+            MutantOutcome {
+                status: MutantStatus::Pruned,
+                prune_reason: Some(crate::mutation::report::NO_TARGET_COVERAGE),
+                covering_tests: tests.iter().cloned().collect(),
+                flags: base
+                    .flags
+                    .with_value(MutantOutcomeFlags::STATIC_MUTANT, flags.static_mutant),
+                ..base
+            }
         }
     } else if context.ignore_static
         && flags.static_mutant
@@ -55,12 +67,17 @@ pub(super) fn record_unrun(
         if flags.map_miss {
             outcome.issues.push(static_map_miss_issue(mutant));
         }
-        MutantOutcome {
-            status: MutantStatus::Pruned,
-            prune_reason: Some(fallow_output::IGNORED_STATIC_REASON),
-            covering_tests: tests.iter().cloned().collect(),
-            static_mutant: flags.static_mutant,
-            ..MutantOutcome::no_coverage()
+        {
+            let base = MutantOutcome::no_coverage();
+            MutantOutcome {
+                status: MutantStatus::Pruned,
+                prune_reason: Some(fallow_output::IGNORED_STATIC_REASON),
+                covering_tests: tests.iter().cloned().collect(),
+                flags: base
+                    .flags
+                    .with_value(MutantOutcomeFlags::STATIC_MUTANT, flags.static_mutant),
+                ..base
+            }
         }
     } else {
         return false;
@@ -237,13 +254,14 @@ fn build_job(
     let timeout = timeout_ms(total);
     Job {
         id,
-        loop_settles: facts.measured(&tests),
+        flags: JobFlags::empty()
+            .with_value(JobFlags::LOOP_SETTLES, facts.measured(&tests))
+            .with_value(JobFlags::STATIC_MUTANT, static_mutant),
         tests,
         targets,
         timeout_ms: timeout,
         loop_budget_ms: loop_budget_ms(timeout),
         setup_ms: scaled_ms(setup),
-        static_mutant,
         test_files,
         cache_key,
         confirmation,
@@ -251,10 +269,6 @@ fn build_job(
         retry_extra_ms,
         estimate_ms: scaled_ms(total + setup),
         part: None,
-        watchdog_retry: false,
         load_widened_from: None,
-        error_kill_retry: false,
-        partial_stages: false,
-        isolate_passing_batches: false,
     }
 }

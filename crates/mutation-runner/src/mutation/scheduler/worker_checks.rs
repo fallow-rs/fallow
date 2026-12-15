@@ -497,6 +497,7 @@ impl Worker<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mutation::scheduler::JobFlags;
 
     fn ids(tests: &[&str]) -> Vec<String> {
         tests.iter().map(|test| (*test).to_owned()).collect()
@@ -623,7 +624,7 @@ mod tests {
             timeout_ms: 1,
             loop_budget_ms: 1,
             setup_ms: 0,
-            static_mutant: false,
+            flags: JobFlags::LOOP_SETTLES,
             test_files: files.to_vec(),
             cache_key: None,
             confirmation: None,
@@ -631,12 +632,7 @@ mod tests {
             retry_extra_ms: 0,
             estimate_ms: 0,
             part: None,
-            loop_settles: true,
-            watchdog_retry: false,
             load_widened_from: None,
-            error_kill_retry: false,
-            partial_stages: false,
-            isolate_passing_batches: false,
         }
     }
 

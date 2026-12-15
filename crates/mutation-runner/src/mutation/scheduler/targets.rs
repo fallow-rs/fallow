@@ -1,6 +1,9 @@
 //! The two-phase runs of `--kill-matrix-for` target tests.
 
 use super::*;
+use crate::mutation::scheduler::AttemptFlags;
+use crate::mutation::scheduler::JobFlags;
+use crate::mutation::scheduler::ScheduleConfigFlags;
 
 /// One `--kill-matrix-for` target and the dry-run tests that it selects.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,18 +152,24 @@ impl Worker<'_> {
         // file alone (issue #6280).
         let targets = Job {
             tests: job.targets.clone(),
-            isolate_passing_batches: job.isolate_passing_batches || !self.config.target_full,
+            flags: job.flags.with_value(
+                JobFlags::ISOLATE_PASSING_BATCHES,
+                job.flags.contains(JobFlags::ISOLATE_PASSING_BATCHES)
+                    || !self.config.flags.contains(ScheduleConfigFlags::TARGET_FULL),
+            ),
             ..job.clone()
         };
         let first = self.attempt_tests(&targets, caps, false)?;
-        if first.status == MutantStatus::Survived && !self.config.target_full {
+        if first.status == MutantStatus::Survived
+            && !self.config.flags.contains(ScheduleConfigFlags::TARGET_FULL)
+        {
             return Ok(Attempt {
                 status: MutantStatus::NotKilledByTarget,
                 ..first
             });
         }
         let terminal = match first.status {
-            MutantStatus::Killed => first.kill_matrix_complete,
+            MutantStatus::Killed => first.flags.contains(AttemptFlags::KILL_MATRIX_COMPLETE),
             MutantStatus::Survived => true,
             _ => false,
         };
@@ -184,9 +193,12 @@ impl Worker<'_> {
             .killing_tests
             .iter()
             .any(|test| !job.targets.contains(test));
-        if target_kill && merged.kill_matrix_complete {
-            merged.kill_matrix_complete = self.passes_without_mutant(&targets, caps)?
-                && (!other_killer || self.passes_without_mutant(&others, caps)?);
+        if target_kill && merged.flags.contains(AttemptFlags::KILL_MATRIX_COMPLETE) {
+            merged.flags = merged.flags.with_value(
+                AttemptFlags::KILL_MATRIX_COMPLETE,
+                self.passes_without_mutant(&targets, caps)?
+                    && (!other_killer || self.passes_without_mutant(&others, caps)?),
+            );
         }
         Ok(merged)
     }
@@ -239,7 +251,11 @@ fn merge_target_phases(targets: Attempt, others: Attempt) -> Attempt {
     // Each other test failed with no active mutant: the target run decides.
     if others.status == MutantStatus::NoCoverage {
         return Attempt {
-            kill_matrix_complete: targets.kill_matrix_complete && dropped_tests.is_empty(),
+            flags: targets.flags.with_value(
+                AttemptFlags::KILL_MATRIX_COMPLETE,
+                targets.flags.contains(AttemptFlags::KILL_MATRIX_COMPLETE)
+                    && dropped_tests.is_empty(),
+            ),
             dropped_tests,
             ..targets
         };
@@ -247,10 +263,20 @@ fn merge_target_phases(targets: Attempt, others: Attempt) -> Attempt {
     if targets.status != MutantStatus::Killed {
         return Attempt {
             killing_tests: other_killer.into_iter().collect(),
-            kill_matrix_complete: targets.kill_matrix_complete && dropped_tests.is_empty(),
+            flags: others
+                .flags
+                .with_value(
+                    AttemptFlags::KILL_MATRIX_COMPLETE,
+                    targets.flags.contains(AttemptFlags::KILL_MATRIX_COMPLETE)
+                        && dropped_tests.is_empty(),
+                )
+                .with_value(
+                    AttemptFlags::UNCHECKED_TESTS,
+                    targets.flags.contains(AttemptFlags::UNCHECKED_TESTS)
+                        || others.flags.contains(AttemptFlags::UNCHECKED_TESTS),
+                ),
             duration_ms,
             dropped_tests,
-            unchecked_tests: targets.unchecked_tests || others.unchecked_tests,
             ..others
         };
     }
@@ -265,13 +291,22 @@ fn merge_target_phases(targets: Attempt, others: Attempt) -> Attempt {
     killing_tests.dedup();
     Attempt {
         killing_tests,
-        kill_matrix_complete: targets.kill_matrix_complete
-            && others_terminal
-            && dropped_tests.is_empty(),
+        flags: targets
+            .flags
+            .with_value(
+                AttemptFlags::KILL_MATRIX_COMPLETE,
+                targets.flags.contains(AttemptFlags::KILL_MATRIX_COMPLETE)
+                    && others_terminal
+                    && dropped_tests.is_empty(),
+            )
+            .with_value(
+                AttemptFlags::ERROR_KILL_UNCONFIRMED,
+                targets.flags.contains(AttemptFlags::ERROR_KILL_UNCONFIRMED)
+                    || others.flags.contains(AttemptFlags::ERROR_KILL_UNCONFIRMED),
+            ),
         duration_ms,
         dropped_tests,
         issue: targets.issue.or(others.issue),
-        error_kill_unconfirmed: targets.error_kill_unconfirmed || others.error_kill_unconfirmed,
         ..targets
     }
 }
@@ -284,7 +319,7 @@ fn merge_target_phases(targets: Attempt, others: Attempt) -> Attempt {
 pub(super) fn retries_unique_kill(target_full: bool, job: &Job, attempt: &Attempt) -> bool {
     !target_full
         && attempt.status == MutantStatus::Killed
-        && attempt.kill_matrix_complete
+        && attempt.flags.contains(AttemptFlags::KILL_MATRIX_COMPLETE)
         && matches!(attempt.killing_tests.as_slice(), [test] if job.targets.contains(test))
 }
 
@@ -410,7 +445,9 @@ pub(super) fn confirmed_kill(
     confirm_kill_evidence(
         first.killed_by.as_deref(),
         &first.killing_tests,
-        first.kill_matrix_complete,
+        first
+            .flags
+            .contains(crate::mutation::scheduler::MutantOutcomeFlags::KILL_MATRIX_COMPLETE),
         status,
         retry,
     )
@@ -454,7 +491,7 @@ pub(super) fn confirm_kill_evidence(
         return (
             status,
             Attempt {
-                kill_matrix_complete: false,
+                flags: retry.flags.without(AttemptFlags::KILL_MATRIX_COMPLETE),
                 ..retry
             },
         );
@@ -462,7 +499,11 @@ pub(super) fn confirm_kill_evidence(
     (
         status,
         Attempt {
-            kill_matrix_complete: first_kill_matrix_complete && retry.kill_matrix_complete,
+            flags: retry.flags.with_value(
+                AttemptFlags::KILL_MATRIX_COMPLETE,
+                first_kill_matrix_complete
+                    && retry.flags.contains(AttemptFlags::KILL_MATRIX_COMPLETE),
+            ),
             ..retry
         },
     )

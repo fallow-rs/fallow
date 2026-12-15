@@ -2,6 +2,7 @@
 
 use super::retry_set::retry_order;
 use super::*;
+use crate::mutation::scheduler::MutantOutcomeFlags;
 
 /// t1 hits m1 and m2. t2 and t3 hit neither: the retry of a survivor adds
 /// them.
@@ -86,7 +87,11 @@ fn a_retry_with_only_the_first_run_tests_adds_no_wide_time() {
         |_, run| Ok(run_result(run, RunStatus::Survived, None)),
     ));
     let outcome = run_schedule(&spawner, &plan(&["m2"]), &config(1)).expect("run");
-    assert!(outcome.results["m2"].retried);
+    assert!(
+        outcome.results["m2"]
+            .flags
+            .contains(MutantOutcomeFlags::RETRIED)
+    );
     assert_eq!(outcome.timings.retry_wide_worker, Duration::ZERO);
 }
 
@@ -174,7 +179,11 @@ fn the_covering_scope_retries_a_survivor_with_its_first_run_tests_only() {
     let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &covering_config()).expect("run");
     assert_eq!(retry_tests(&spawner, "m1"), vec![vec![tid("t1")]]);
     assert_eq!(retry_tests(&spawner, "m2"), vec![vec![tid("t1")]]);
-    assert!(outcome.results["m1"].retried);
+    assert!(
+        outcome.results["m1"]
+            .flags
+            .contains(MutantOutcomeFlags::RETRIED)
+    );
     assert_eq!(status(&outcome, "m1"), MutantStatus::Survived);
     assert_eq!(
         status(&outcome, "m2"),
@@ -226,7 +235,11 @@ fn a_cached_wide_survivor_answers_neither_scope_wrongly() {
     let mut config = covering_config();
     config.cache = Some(Arc::new(FakeCache::default()) as Arc<dyn ResultLookup>);
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &config).expect("run");
-    assert!(!outcome.results["m1"].cached);
+    assert!(
+        !outcome.results["m1"]
+            .flags
+            .contains(MutantOutcomeFlags::CACHED)
+    );
     assert_eq!(status(&outcome, "m1"), MutantStatus::Survived);
 }
 

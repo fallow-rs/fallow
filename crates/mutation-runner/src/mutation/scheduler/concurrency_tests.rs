@@ -1,4 +1,5 @@
 use super::*;
+use crate::mutation::scheduler::MutantOutcomeFlags;
 
 #[test]
 fn restarted_setup_faults_suggest_serial_runs_only_for_parallel_phases() {
@@ -55,7 +56,7 @@ fn restarted_setup_faults_suggest_serial_runs_only_for_parallel_phases() {
             for id in &ids {
                 let result = &outcome.results[*id];
                 assert_eq!(result.status, MutantStatus::RuntimeError);
-                assert!(!result.retried);
+                assert!(!result.flags.contains(MutantOutcomeFlags::RETRIED));
                 assert!(result.attempts.is_empty());
                 let issue = outcome
                     .issues
@@ -255,7 +256,11 @@ fn retry_diagnostics_use_the_retry_phase_worker_count() {
             let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &config(8)).expect("run");
             assert_eq!(outcome.workers, 2);
             assert_eq!(status(&outcome, "m1"), MutantStatus::RuntimeError);
-            assert!(outcome.results["m1"].retried);
+            assert!(
+                outcome.results["m1"]
+                    .flags
+                    .contains(MutantOutcomeFlags::RETRIED)
+            );
             assert_eq!(
                 status(&outcome, "m2"),
                 if all_survive {

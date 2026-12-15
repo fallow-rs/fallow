@@ -2,6 +2,7 @@
 //! tests with no active mutant makes a timeout final with no retry.
 
 use super::*;
+use crate::mutation::scheduler::MutantOutcomeFlags;
 
 /// A passing control run that takes `duration_ms`.
 fn control_of(run: &RunRequest, duration_ms: f64) -> Response {
@@ -60,7 +61,11 @@ fn a_timeout_with_a_fast_control_run_is_final_with_no_retry() {
     let spawner = with_load_check(timeout_then_survived(), |run| Ok(passing_control(run)));
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
     assert_eq!(status(&outcome, "m1"), MutantStatus::Timeout);
-    assert!(!outcome.results["m1"].retried);
+    assert!(
+        !outcome.results["m1"]
+            .flags
+            .contains(MutantOutcomeFlags::RETRIED)
+    );
     assert_eq!(spawner.runs().len(), 1, "no doubled retry");
     let controls = load_checks(&spawner);
     assert_eq!(controls.len(), 1);
@@ -140,7 +145,11 @@ fn a_watchdog_timeout_gets_no_load_check_in_the_first_pass() {
     ));
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
     assert_eq!(status(&outcome, "m1"), MutantStatus::Timeout);
-    assert!(outcome.results["m1"].retried);
+    assert!(
+        outcome.results["m1"]
+            .flags
+            .contains(MutantOutcomeFlags::RETRIED)
+    );
     assert!(
         load_checks(&spawner).iter().all(|(index, _)| *index > 0),
         "the watchdog ended the companion, so the first pass runs no load check"
@@ -170,7 +179,7 @@ fn a_test_timeout_of_the_runner_is_no_watchdog_timeout() {
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
     let result = &outcome.results["m1"];
     assert_eq!(result.status, MutantStatus::Timeout);
-    assert!(result.retried);
+    assert!(result.flags.contains(MutantOutcomeFlags::RETRIED));
     assert!(result.attempts.iter().all(|attempt| !attempt.watchdog));
 }
 

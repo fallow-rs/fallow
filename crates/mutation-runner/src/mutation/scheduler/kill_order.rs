@@ -46,7 +46,10 @@ impl KillOrder {
         config: &ScheduleConfig,
         outcome: &ScheduleOutcome,
     ) -> Option<Self> {
-        if config.kill_matrix {
+        if config
+            .flags
+            .contains(crate::mutation::scheduler::ScheduleConfigFlags::KILL_MATRIX)
+        {
             return None;
         }
         let order = Self {

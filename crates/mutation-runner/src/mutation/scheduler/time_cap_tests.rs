@@ -2,6 +2,7 @@
 //! #5501).
 
 use super::*;
+use crate::mutation::scheduler::MutantOutcomeFlags;
 
 /// The id of t3, the test of the second file of `wide_dry`.
 fn t3() -> String {
@@ -79,7 +80,11 @@ fn a_mutant_whose_first_stage_reaches_the_cap_is_pending_and_gets_no_retry() {
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &capped_config()).expect("run");
     assert_eq!(runs_of(&spawner, "m1"), [vec![tid("t1"), tid("t2")]]);
     assert_eq!(status(&outcome, "m1"), MutantStatus::Pending);
-    assert!(!outcome.results["m1"].retried);
+    assert!(
+        !outcome.results["m1"]
+            .flags
+            .contains(MutantOutcomeFlags::RETRIED)
+    );
     assert_eq!(
         outcome.capped.get("m1"),
         Some(&CappedMutant {
@@ -338,10 +343,18 @@ fn a_capped_static_mutant_stays_out_of_the_journal_and_resumes_as_pending() {
     let resumed = run_schedule(&resume_spawner, &static_plan(), &resume_config).expect("resume");
 
     assert_eq!(status(&resumed, "m2"), MutantStatus::Killed);
-    assert!(resumed.results["m2"].resumed);
+    assert!(
+        resumed.results["m2"]
+            .flags
+            .contains(MutantOutcomeFlags::RESUMED)
+    );
     assert!(runs_of(&resume_spawner, "m2").is_empty());
     assert_eq!(status(&resumed, "m1"), MutantStatus::Pending);
-    assert!(!resumed.results["m1"].resumed);
+    assert!(
+        !resumed.results["m1"]
+            .flags
+            .contains(MutantOutcomeFlags::RESUMED)
+    );
     assert!(resumed.capped.contains_key("m1"));
     assert_eq!(runs_of(&resume_spawner, "m1"), [vec![tid("t1"), tid("t2")]]);
     assert!(
@@ -405,7 +418,9 @@ fn a_staged_timeout_retry_kill_under_kill_matrix_is_incomplete_and_uncached() {
         },
     ));
     let mut run_config = capped_config();
-    run_config.kill_matrix = true;
+    run_config.flags = run_config
+        .flags
+        .with(crate::mutation::scheduler::ScheduleConfigFlags::KILL_MATRIX);
     run_config.cache = Some(Arc::clone(&cache) as Arc<dyn ResultLookup>);
     run_config.journal = Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>);
     let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &run_config).expect("run");
@@ -413,7 +428,7 @@ fn a_staged_timeout_retry_kill_under_kill_matrix_is_incomplete_and_uncached() {
     // Positive control: m2 fits inside the cap, so its retry ran every covering test.
     let m2 = &outcome.results["m2"];
     assert_eq!(m2.status, MutantStatus::Killed);
-    assert!(m2.kill_matrix_complete);
+    assert!(m2.flags.contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE));
     assert_eq!(
         m2.attempts
             .iter()
@@ -435,7 +450,7 @@ fn a_staged_timeout_retry_kill_under_kill_matrix_is_incomplete_and_uncached() {
     assert_eq!(m1.killing_tests, [tid("t1")]);
     assert_eq!(m1.covering_tests, [tid("t1"), tid("t2"), t3()]);
     assert!(
-        !m1.kill_matrix_complete,
+        !m1.flags.contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE),
         "a retry over partial stages must not mark kill_matrix_complete true"
     );
     assert_eq!(

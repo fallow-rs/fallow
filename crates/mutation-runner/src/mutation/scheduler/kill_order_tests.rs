@@ -149,7 +149,9 @@ fn a_survivor_still_runs_each_covering_test() {
 fn the_kill_matrix_keeps_the_fastest_first_order() {
     let spawner = FakeSpawner::new(script(|_| wide_dry(), kills_with("t3", &["m1", "m2"])));
     let mut matrix = config(1);
-    matrix.kill_matrix = true;
+    matrix.flags = matrix
+        .flags
+        .with(crate::mutation::scheduler::ScheduleConfigFlags::KILL_MATRIX);
     run_schedule(
         &spawner,
         &plan_in_functions(&[("m1", Some(1)), ("m2", Some(1))]),

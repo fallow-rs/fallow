@@ -3,6 +3,8 @@
 //! one retry.
 
 use super::*;
+use crate::mutation::scheduler::MutantOutcomeFlags;
+use crate::mutation::scheduler::ScheduleConfigFlags;
 
 const TARGET: &str = "target";
 
@@ -115,7 +117,9 @@ fn run_mode(full: bool, flaky: Option<&'static str>) -> (ScheduleOutcome, FakeSp
     ));
     let mut config = config(1);
     config.targets = vec![tid(TARGET)];
-    config.target_full = full;
+    config.flags = config
+        .flags
+        .with_value(ScheduleConfigFlags::TARGET_FULL, full);
     let ids: Vec<&str> = MUTANTS.iter().map(|(id, _, _)| *id).collect();
     let outcome = run_schedule(&spawner, &plan(&ids), &config).expect("schedule");
     (outcome, spawner)
@@ -156,9 +160,17 @@ fn a_mutant_that_no_target_kills_runs_only_the_target_tests() {
     for mutant in ["m_others", "m_survivor"] {
         let result = &outcome.results[mutant];
         assert_eq!(result.status, MutantStatus::NotKilledByTarget, "{mutant}");
-        assert!(result.kill_matrix_complete, "{mutant}");
+        assert!(
+            result
+                .flags
+                .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE),
+            "{mutant}"
+        );
         assert!(result.killing_tests.is_empty(), "{mutant}");
-        assert!(!result.retried, "{mutant} gets no survivor retry");
+        assert!(
+            !result.flags.contains(MutantOutcomeFlags::RETRIED),
+            "{mutant} gets no survivor retry"
+        );
         assert_eq!(
             runs_of(&runs, mutant),
             [(names(&[TARGET]).as_slice(), false)],
@@ -174,8 +186,12 @@ fn a_shared_target_kill_stops_at_the_cheapest_other_killer_and_gets_no_retry() {
     let shared = &outcome.results["m_shared"];
     assert_eq!(shared.status, MutantStatus::Killed);
     assert_eq!(shared.killing_tests, [tid("o2"), tid(TARGET)]);
-    assert!(shared.kill_matrix_complete);
-    assert!(!shared.retried);
+    assert!(
+        shared
+            .flags
+            .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE)
+    );
+    assert!(!shared.flags.contains(MutantOutcomeFlags::RETRIED));
     assert_eq!(
         runs_of(&runs, "m_shared"),
         [
@@ -193,8 +209,12 @@ fn a_unique_target_kill_gets_one_retry() {
     let unique = &outcome.results["m_unique"];
     assert_eq!(unique.status, MutantStatus::Killed);
     assert_eq!(unique.killing_tests, [tid(TARGET)]);
-    assert!(unique.kill_matrix_complete);
-    assert!(unique.retried);
+    assert!(
+        unique
+            .flags
+            .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE)
+    );
+    assert!(unique.flags.contains(MutantOutcomeFlags::RETRIED));
     assert_eq!(unique.attempts.len(), 2);
     assert_eq!(
         runs_of(&runs, "m_unique"),
@@ -214,7 +234,9 @@ fn a_unique_target_kill_that_the_retry_does_not_repeat_is_flaky() {
     let unique = &outcome.results["m_unique"];
     assert_eq!(unique.status, MutantStatus::Flaky);
     assert!(
-        !unique.kill_matrix_complete,
+        !unique
+            .flags
+            .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE),
         "a flaky kill must not give a unique kill"
     );
 }
@@ -227,7 +249,7 @@ fn the_full_mode_runs_each_covering_test_and_retries_each_survivor() {
     assert_eq!(full.results["m_others"].killing_tests, [tid("o2")]);
     let survivor = &full.results["m_survivor"];
     assert_eq!(survivor.status, MutantStatus::Survived);
-    assert!(survivor.retried);
+    assert!(survivor.flags.contains(MutantOutcomeFlags::RETRIED));
     // `o2` is in the same test file but does not cover the survivor. Target
     // mode never widens the retry to whole files, so the retry runs the
     // tests of the first run, and both modes see the same target tests.
@@ -240,7 +262,11 @@ fn the_full_mode_runs_each_covering_test_and_retries_each_survivor() {
             (names(&["o1", "o3"]).as_slice(), true),
         ]
     );
-    assert!(!full.results["m_unique"].retried);
+    assert!(
+        !full.results["m_unique"]
+            .flags
+            .contains(MutantOutcomeFlags::RETRIED)
+    );
     assert_eq!(runs.len(), 10, "full-mode runs: {runs:?}");
     let (first, _) = run_mode(false, None);
     for mutant in ["m_unique", "m_shared"] {
@@ -268,7 +294,9 @@ fn the_two_target_modes_never_share_a_cache_key() {
         ));
         let mut config = config(1);
         config.targets = vec![tid(TARGET)];
-        config.target_full = full;
+        config.flags = config
+            .flags
+            .with_value(ScheduleConfigFlags::TARGET_FULL, full);
         config.cache = Some(Arc::new(FakeCache::default()) as Arc<dyn ResultLookup>);
         let ids: Vec<&str> = MUTANTS.iter().map(|(id, _, _)| *id).collect();
         let outcome = run_schedule(&spawner, &plan(&ids), &config).expect("schedule");
@@ -314,10 +342,12 @@ fn a_retry_that_adds_an_other_killer_makes_a_unique_kill_flaky() {
         "a flaky result runs again on resume"
     );
     assert!(
-        !unique.kill_matrix_complete,
+        !unique
+            .flags
+            .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE),
         "the two runs disagree about the other killers"
     );
-    assert!(unique.retried);
+    assert!(unique.flags.contains(MutantOutcomeFlags::RETRIED));
 }
 
 #[test]
@@ -336,7 +366,11 @@ fn the_journal_records_a_confirmed_unique_kill() {
     config.journal = Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>);
     let ids: Vec<&str> = MUTANTS.iter().map(|(id, _, _)| *id).collect();
     let outcome = run_schedule(&spawner, &plan(&ids), &config).expect("schedule");
-    assert!(outcome.results["m_unique"].retried);
+    assert!(
+        outcome.results["m_unique"]
+            .flags
+            .contains(MutantOutcomeFlags::RETRIED)
+    );
     let mut journaled = journal.ids();
     journaled.sort();
     assert_eq!(

@@ -4,6 +4,8 @@
 //! [`run_mutation`] plans through the engine, then runs the tests of the
 //! project against each planned mutant through the embedded companion.
 
+use crate::mutation::report::CompletionFactsFlags;
+use crate::mutation::scheduler::ScheduleConfigFlags;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -1046,7 +1048,11 @@ fn settle_journal(
         reused: outcome
             .results
             .values()
-            .filter(|result| result.resumed)
+            .filter(|result| {
+                result
+                    .flags
+                    .contains(crate::mutation::scheduler::MutantOutcomeFlags::RESUMED)
+            })
             .count()
             + outcome
                 .overlay_results
@@ -1201,9 +1207,12 @@ fn execute(
     let config = ScheduleConfig {
         init,
         runner: range.clone(),
-        kill_matrix: options.kill_matrix,
+        flags: ScheduleConfigFlags::empty()
+            .with_value(ScheduleConfigFlags::KILL_MATRIX, options.kill_matrix)
+            .with_value(ScheduleConfigFlags::TARGET_FULL, options.kill_matrix_full)
+            .with_value(ScheduleConfigFlags::REPEAT_DRY_RUN, options.repeat_dry_run)
+            .with_value(ScheduleConfigFlags::IGNORE_STATIC, planned.ignore_static),
         targets: options.kill_matrix_targets.clone(),
-        target_full: options.kill_matrix_full,
         concurrency: options
             .concurrency
             .unwrap_or_else(super::mutation_workers::default_concurrency),
@@ -1217,8 +1226,6 @@ fn execute(
         retry_scope: options.retry_scope,
         mutant_time_cap: options.mutant_time_cap.resolve(options.kill_matrix),
         dry_run_scope: options.dry_run_scope,
-        repeat_dry_run: options.repeat_dry_run,
-        ignore_static: planned.ignore_static,
     };
     let spawner = ProcessSpawner {
         runtime: runtime.path.clone(),
@@ -1447,14 +1454,30 @@ pub fn run_with_typechecker(
         plan,
         results: &results,
         baseline_failures: &baseline,
-        worktree_changed: !changed_paths.is_empty(),
-        worktree_unchecked: check_error.is_some(),
-        unretried: outcome.is_some_and(|outcome| has_unretried(plan, outcome)),
-        interrupted: outcome.is_some_and(|outcome| outcome.interrupted),
+        flags: CompletionFactsFlags::empty()
+            .with_value(
+                CompletionFactsFlags::WORKTREE_CHANGED,
+                !changed_paths.is_empty(),
+            )
+            .with_value(
+                CompletionFactsFlags::WORKTREE_UNCHECKED,
+                check_error.is_some(),
+            )
+            .with_value(
+                CompletionFactsFlags::UNRETRIED,
+                outcome.is_some_and(|outcome| has_unretried(plan, outcome)),
+            )
+            .with_value(
+                CompletionFactsFlags::INTERRUPTED,
+                outcome.is_some_and(|outcome| outcome.interrupted),
+            )
+            .with_value(
+                CompletionFactsFlags::TYPECHECK_FAILED,
+                after.typecheck.issue.is_some(),
+            ),
         unloaded_paths: outcome.map_or(&[], |outcome| outcome.unloaded_paths.as_slice()),
         undiscovered_test_files: outcome
             .map_or(&[], |outcome| outcome.undiscovered_test_files.as_slice()),
-        typecheck_failed: after.typecheck.issue.is_some(),
         promoted: outcome.map_or(&[], |outcome| outcome.promoted.as_slice()),
     });
     let mut errors = run_issues(plan, outcome, &changed_paths, check_error);

@@ -1,9 +1,15 @@
 use super::*;
+use crate::mutation::scheduler::MutantOutcomeFlags;
 
 fn ignore_static_config(concurrency: usize) -> ScheduleConfig {
-    ScheduleConfig {
-        ignore_static: true,
-        ..config(concurrency)
+    {
+        let base = config(concurrency);
+        ScheduleConfig {
+            flags: base
+                .flags
+                .with(crate::mutation::scheduler::ScheduleConfigFlags::IGNORE_STATIC),
+            ..base
+        }
     }
 }
 
@@ -34,7 +40,7 @@ fn ignore_static_skips_covered_static_mutants_without_running_tests() {
     let m0 = &outcome.results["m0"];
     assert_eq!(m0.status, MutantStatus::Pruned);
     assert_eq!(m0.prune_reason, Some(fallow_output::IGNORED_STATIC_REASON));
-    assert!(m0.static_mutant);
+    assert!(m0.flags.contains(MutantOutcomeFlags::STATIC_MUTANT));
     assert_eq!(m0.covering_tests, vec![tid("t1"), tid("t2")]);
     assert_eq!(status(&outcome, "m1"), MutantStatus::Killed);
 }
@@ -59,8 +65,11 @@ fn ignore_static_reports_pruned_instead_of_reusing_a_cached_static_result() {
     let m1 = &outcome.results["m1"];
     assert_eq!(m1.status, MutantStatus::Pruned);
     assert_eq!(m1.prune_reason, Some(fallow_output::IGNORED_STATIC_REASON));
-    assert!(!m1.cached, "an ignored static mutant is never a cache hit");
-    assert!(m1.static_mutant);
+    assert!(
+        !m1.flags.contains(MutantOutcomeFlags::CACHED),
+        "an ignored static mutant is never a cache hit"
+    );
+    assert!(m1.flags.contains(MutantOutcomeFlags::STATIC_MUTANT));
     assert!(
         cache
             .queries
@@ -101,7 +110,10 @@ fn ignore_static_frees_max_mutants_slots_and_prunes_pending_static_mutants() {
             Some(fallow_output::IGNORED_STATIC_REASON),
             "{id}"
         );
-        assert!(result.static_mutant, "{id}");
+        assert!(
+            result.flags.contains(MutantOutcomeFlags::STATIC_MUTANT),
+            "{id}"
+        );
     }
 }
 
@@ -156,7 +168,11 @@ fn ignore_static_keeps_no_coverage_for_uncovered_static_mutant() {
         run_schedule(&spawner, &plan(&["m0"]), &ignore_static_config(1)).expect("schedule runs");
     assert_eq!(outcome.results["m0"].status, MutantStatus::NoCoverage);
     assert_eq!(outcome.results["m0"].prune_reason, None);
-    assert!(outcome.results["m0"].static_mutant);
+    assert!(
+        outcome.results["m0"]
+            .flags
+            .contains(MutantOutcomeFlags::STATIC_MUTANT)
+    );
 }
 
 #[test]
@@ -173,7 +189,11 @@ fn ignore_static_skips_reverted_changes_but_runs_authored_edits() {
     with_authored.mutants[1].policy = Operator::RevertedChange.policy();
     let outcome = run_schedule(&spawner, &with_authored, &ignore_static_config(1)).expect("run");
     assert_eq!(status(&outcome, "m0"), MutantStatus::Killed);
-    assert!(outcome.results["m0"].static_mutant);
+    assert!(
+        outcome.results["m0"]
+            .flags
+            .contains(MutantOutcomeFlags::STATIC_MUTANT)
+    );
     assert_eq!(
         outcome.results["m3"].prune_reason,
         Some(fallow_output::IGNORED_STATIC_REASON)

@@ -20,6 +20,8 @@
 //!
 //! The report and the cache key read the whole job, never a part.
 
+use crate::mutation::scheduler::AttemptFlags;
+use crate::mutation::scheduler::JobFlags;
 use std::sync::atomic::AtomicUsize;
 
 use super::*;
@@ -172,33 +174,56 @@ impl Split {
         dropped_tests.sort();
         dropped_tests.dedup();
         let error_kill_unconfirmed = decisive.status == MutantStatus::Killed
-            && (decisive.error_kill_unconfirmed
+            && (decisive
+                .flags
+                .contains(AttemptFlags::ERROR_KILL_UNCONFIRMED)
                 || (!killing_tests.is_empty()
                     && attempts.iter().any(|(_, attempt)| {
-                        attempt.status == MutantStatus::Killed && attempt.error_kill_unconfirmed
+                        attempt.status == MutantStatus::Killed
+                            && attempt.flags.contains(AttemptFlags::ERROR_KILL_UNCONFIRMED)
                     })));
         let synthetic_survivor = decisive.status == MutantStatus::Survived
             && attempts.iter().any(|(_, attempt)| {
-                attempt.status == MutantStatus::Survived && attempt.synthetic_survivor
+                attempt.status == MutantStatus::Survived
+                    && attempt.flags.contains(AttemptFlags::SYNTHETIC_SURVIVOR)
             });
         Attempt {
             killing_tests,
-            kill_matrix_complete: every_part_ran
-                && !self.job.partial_stages
-                && attempts
-                    .iter()
-                    .all(|(_, attempt)| attempt.kill_matrix_complete),
+            flags: decisive
+                .flags
+                .with_value(
+                    AttemptFlags::KILL_MATRIX_COMPLETE,
+                    every_part_ran
+                        && !self.job.flags.contains(JobFlags::PARTIAL_STAGES)
+                        && attempts.iter().all(|(_, attempt)| {
+                            attempt.flags.contains(AttemptFlags::KILL_MATRIX_COMPLETE)
+                        }),
+                )
+                .with_value(
+                    AttemptFlags::SETTLED,
+                    attempts.iter().any(|(_, attempt)| {
+                        same_status(attempt) && attempt.flags.contains(AttemptFlags::SETTLED)
+                    }),
+                )
+                .with_value(
+                    AttemptFlags::NO_RESULT,
+                    decisive.status == MutantStatus::Timeout
+                        && attempts.iter().any(|(_, attempt)| {
+                            same_status(attempt) && attempt.flags.contains(AttemptFlags::NO_RESULT)
+                        }),
+                )
+                .with_value(AttemptFlags::ERROR_KILL_UNCONFIRMED, error_kill_unconfirmed)
+                .with_value(AttemptFlags::SYNTHETIC_SURVIVOR, synthetic_survivor)
+                .with_value(
+                    AttemptFlags::UNCHECKED_TESTS,
+                    attempts
+                        .iter()
+                        .any(|(_, attempt)| attempt.flags.contains(AttemptFlags::UNCHECKED_TESTS)),
+                ),
             duration_ms: Some(u64::try_from(wall.as_millis()).unwrap_or(u64::MAX)),
             dropped_tests,
-            settled: attempts
-                .iter()
-                .any(|(_, attempt)| same_status(attempt) && attempt.settled),
             // A part that the watchdog stopped gave no result, so a timeout
             // of the whole job keeps the doubled retry and the marker.
-            no_result: decisive.status == MutantStatus::Timeout
-                && attempts
-                    .iter()
-                    .any(|(_, attempt)| same_status(attempt) && attempt.no_result),
             // A loop check of one part detects the mutant on the CPU clock,
             // whatever stopped the other parts.
             timeout_cause: if attempts.iter().any(|(_, attempt)| {
@@ -208,9 +233,6 @@ impl Split {
             } else {
                 decisive.timeout_cause
             },
-            error_kill_unconfirmed,
-            synthetic_survivor,
-            unchecked_tests: attempts.iter().any(|(_, attempt)| attempt.unchecked_tests),
             ..decisive
         }
     }
@@ -321,19 +343,20 @@ fn part_job(facts: &DryRunFacts, job: &Job, tests: Vec<String>, part: Part) -> J
         timeout_ms: job.timeout_ms,
         loop_budget_ms: job.loop_budget_ms,
         setup_ms: job.setup_ms,
-        static_mutant: job.static_mutant,
+        flags: fallow_types::flag_set!(JobFlags {
+            STATIC_MUTANT: job.flags.contains(JobFlags::STATIC_MUTANT),
+            LOOP_SETTLES: job.flags.contains(JobFlags::LOOP_SETTLES),
+            ERROR_KILL_RETRY: job.flags.contains(JobFlags::ERROR_KILL_RETRY),
+            PARTIAL_STAGES: job.flags.contains(JobFlags::PARTIAL_STAGES),
+            ISOLATE_PASSING_BATCHES: job.flags.contains(JobFlags::ISOLATE_PASSING_BATCHES),
+        }),
         cache_key: None,
         confirmation: None,
         first_tests: job.first_tests.clone(),
         retry_extra_ms: 0,
         estimate_ms: scaled_ms(estimate),
         part: Some(part),
-        loop_settles: job.loop_settles,
-        watchdog_retry: false,
         load_widened_from: None,
-        error_kill_retry: job.error_kill_retry,
-        partial_stages: job.partial_stages,
-        isolate_passing_batches: job.isolate_passing_batches,
     }
 }
 
@@ -344,8 +367,8 @@ fn part_job(facts: &DryRunFacts, job: &Job, tests: Vec<String>, part: Part) -> J
 /// control run measures the host for the window of the whole job.
 fn splittable(job: &Job, caps: Capabilities) -> bool {
     job.part.is_none()
-        && !job.watchdog_retry
-        && (!job.static_mutant || caps.fresh_modules_per_run)
+        && !job.flags.contains(JobFlags::WATCHDOG_RETRY)
+        && (!job.flags.contains(JobFlags::STATIC_MUTANT) || caps.fresh_modules_per_run)
         && job.targets.is_empty()
         && job.test_files.len() > 1
 }
@@ -489,7 +512,12 @@ impl Phase<'_> {
         part: &Part,
     ) -> Result<(), ScheduleError> {
         let group = &part.group;
-        let attempt = if group.skips(&part.first, self.config.kill_matrix) {
+        let attempt = if group.skips(
+            &part.first,
+            self.config
+                .flags
+                .contains(crate::mutation::scheduler::ScheduleConfigFlags::KILL_MATRIX),
+        ) {
             None
         } else if self.halted() {
             Some(Attempt::decided(MutantStatus::Pending, None, None))
@@ -532,6 +560,8 @@ impl Phase<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mutation::scheduler::AttemptFlags;
+    use crate::mutation::scheduler::JobFlags;
 
     const TESTS: [&str; 4] = ["a::t", "b::t", "c::t", "d::t"];
 
@@ -543,7 +573,7 @@ mod tests {
             timeout_ms: 20_000,
             loop_budget_ms: 15_500,
             setup_ms: 0,
-            static_mutant: false,
+            flags: JobFlags::LOOP_SETTLES,
             test_files: vec!["a".to_owned(), "b".to_owned()],
             cache_key: Some("key".to_owned()),
             confirmation: None,
@@ -551,12 +581,7 @@ mod tests {
             retry_extra_ms: 0,
             estimate_ms: 10_000,
             part: None,
-            loop_settles: true,
-            watchdog_retry: false,
             load_widened_from: None,
-            error_kill_retry: false,
-            partial_stages: false,
-            isolate_passing_batches: false,
         }
     }
 
@@ -574,10 +599,13 @@ mod tests {
     }
 
     fn killed(test: &str) -> Attempt {
-        Attempt {
-            killing_tests: vec![test.to_owned()],
-            kill_matrix_complete: true,
-            ..Attempt::decided(MutantStatus::Killed, Some(test.to_owned()), Some(5))
+        {
+            let base = Attempt::decided(MutantStatus::Killed, Some(test.to_owned()), Some(5));
+            Attempt {
+                killing_tests: vec![test.to_owned()],
+                flags: base.flags.with(AttemptFlags::KILL_MATRIX_COMPLETE),
+                ..base
+            }
         }
     }
 
@@ -608,9 +636,12 @@ mod tests {
     fn the_first_killer_in_the_test_order_decides_whatever_part_ends_first() {
         let (split, started) = split_of(3);
         assert!(split.end("d::t", Some(killed("d::t")), started).is_none());
-        let passed = Attempt {
-            kill_matrix_complete: true,
-            ..of(MutantStatus::Survived)
+        let passed = {
+            let base = of(MutantStatus::Survived);
+            Attempt {
+                flags: base.flags.with(AttemptFlags::KILL_MATRIX_COMPLETE),
+                ..base
+            }
         };
         assert!(split.end("a::t", Some(passed), started).is_none());
         let (_, merged, _) = split
@@ -622,7 +653,7 @@ mod tests {
             merged.killing_tests,
             vec!["b::t".to_owned(), "d::t".to_owned()]
         );
-        assert!(merged.kill_matrix_complete);
+        assert!(merged.flags.contains(AttemptFlags::KILL_MATRIX_COMPLETE));
     }
 
     #[test]
@@ -641,7 +672,7 @@ mod tests {
         let (_, merged, _) = split.end("d::t", None, started).expect("ended");
         assert_eq!(merged.killed_by.as_deref(), Some("c::t"));
         assert!(
-            !merged.kill_matrix_complete,
+            !merged.flags.contains(AttemptFlags::KILL_MATRIX_COMPLETE),
             "a skipped part leaves the evidence incomplete"
         );
     }
@@ -678,9 +709,12 @@ mod tests {
 
     #[test]
     fn a_timeout_keeps_the_watchdog_stop_of_any_part() {
-        let watchdog = Attempt {
-            no_result: true,
-            ..of(MutantStatus::Timeout)
+        let watchdog = {
+            let base = of(MutantStatus::Timeout);
+            Attempt {
+                flags: base.flags.with(AttemptFlags::NO_RESULT),
+                ..base
+            }
         };
         let (split, started) = split_of(2);
         assert!(split.end("c::t", Some(watchdog), started).is_none());
@@ -689,7 +723,7 @@ mod tests {
             .expect("ended");
         assert_eq!(merged.status, MutantStatus::Timeout);
         assert!(
-            merged.no_result,
+            merged.flags.contains(AttemptFlags::NO_RESULT),
             "the part that the watchdog stopped gave no result"
         );
     }
@@ -697,17 +731,20 @@ mod tests {
     #[test]
     fn a_timeout_has_the_loop_check_cause_when_any_part_has_it() {
         for (loop_part, clock_part) in [("c::t", "a::t"), ("a::t", "c::t")] {
-            let loop_check = Attempt {
-                settled: true,
-                timeout_cause: Some(MutantTimeoutCause::LoopCheck),
-                ..of(MutantStatus::Timeout)
+            let loop_check = {
+                let base = of(MutantStatus::Timeout);
+                Attempt {
+                    flags: base.flags.with(AttemptFlags::SETTLED),
+                    timeout_cause: Some(MutantTimeoutCause::LoopCheck),
+                    ..base
+                }
             };
             let (split, started) = split_of(2);
             assert!(split.end(loop_part, Some(loop_check), started).is_none());
             let (_, merged, _) = split
                 .end(clock_part, Some(of(MutantStatus::Timeout)), started)
                 .expect("ended");
-            assert!(merged.settled);
+            assert!(merged.flags.contains(AttemptFlags::SETTLED));
             assert_eq!(
                 merged.timeout_cause,
                 Some(MutantTimeoutCause::LoopCheck),
@@ -718,10 +755,13 @@ mod tests {
 
     #[test]
     fn a_settled_timeout_with_a_pending_sibling_clears_the_cache_key() {
-        let settled_timeout = Attempt {
-            settled: true,
-            timeout_cause: Some(MutantTimeoutCause::LoopCheck),
-            ..of(MutantStatus::Timeout)
+        let settled_timeout = {
+            let base = of(MutantStatus::Timeout);
+            Attempt {
+                flags: base.flags.with(AttemptFlags::SETTLED),
+                timeout_cause: Some(MutantTimeoutCause::LoopCheck),
+                ..base
+            }
         };
         let (split, started) = split_of(2);
         assert!(split.end("a::t", Some(settled_timeout), started).is_none());
@@ -729,7 +769,7 @@ mod tests {
             .end("c::t", Some(of(MutantStatus::Pending)), started)
             .expect("ended");
         assert_eq!(merged.status, MutantStatus::Timeout);
-        assert!(merged.settled);
+        assert!(merged.flags.contains(AttemptFlags::SETTLED));
         assert_eq!(
             whole.cache_key, None,
             "a split timeout with a halted pending sibling must not cache under the full key"
@@ -756,13 +796,13 @@ mod tests {
         let (split, started) = split_of(2);
         let assertion = killed("a::t");
         let mut error_part = killed("c::t");
-        error_part.error_kill_unconfirmed = true;
+        error_part.flags = error_part.flags.with(AttemptFlags::ERROR_KILL_UNCONFIRMED);
         assert!(split.end("a::t", Some(assertion), started).is_none());
         let (_, merged, _) = split.end("c::t", Some(error_part), started).expect("ended");
         assert_eq!(merged.status, MutantStatus::Killed);
         assert_eq!(merged.killed_by.as_deref(), Some("a::t"));
         assert!(
-            merged.error_kill_unconfirmed,
+            merged.flags.contains(AttemptFlags::ERROR_KILL_UNCONFIRMED),
             "matrix merge must retain confirmation obligation from every killing part"
         );
     }
@@ -770,7 +810,7 @@ mod tests {
     #[test]
     fn partial_stages_stays_on_split_parts_and_keeps_matrix_incomplete() {
         let mut job = whole_job();
-        job.partial_stages = true;
+        job.flags = job.flags.with(JobFlags::PARTIAL_STAGES);
         let started = Instant::now();
         let group = Arc::new(Split {
             job: job.clone(),
@@ -799,7 +839,7 @@ mod tests {
             },
         );
         assert!(
-            part.partial_stages,
+            part.flags.contains(JobFlags::PARTIAL_STAGES),
             "a split part of a narrowed staged job must keep partial_stages"
         );
         assert!(group.end("a::t", Some(killed("a::t")), started).is_none());
@@ -807,7 +847,7 @@ mod tests {
             .end("c::t", Some(killed("c::t")), started)
             .expect("ended");
         assert!(
-            !merged.kill_matrix_complete,
+            !merged.flags.contains(AttemptFlags::KILL_MATRIX_COMPLETE),
             "merging parts of a partial-stages job must not mark kill_matrix_complete true"
         );
     }

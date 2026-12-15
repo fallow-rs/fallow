@@ -3,6 +3,8 @@
 use super::super::protocol::{RunWorkerMode, SwitchVisit};
 use super::classification::AttemptEvidence;
 use super::*;
+use crate::mutation::scheduler::AttemptFlags;
+use crate::mutation::scheduler::JobFlags;
 
 pub(super) struct Dispatch {
     pub(super) attempt: Attempt,
@@ -32,7 +34,7 @@ impl Worker<'_> {
             loop_budget_ms: Some(job.loop_budget_ms),
             bail,
             worker_mode: mode,
-            isolate_passing_batches: job.isolate_passing_batches,
+            isolate_passing_batches: job.flags.contains(JobFlags::ISOLATE_PASSING_BATCHES),
         });
         let watchdog = Duration::from_millis(job.watchdog_ms());
         let reply = self
@@ -91,7 +93,9 @@ impl Worker<'_> {
         bail: bool,
         caps: Capabilities,
     ) -> Result<Observation, ScheduleError> {
-        if !caps.hot_switch || (job.static_mutant && !caps.fresh_modules_per_run) {
+        if !caps.hot_switch
+            || (job.flags.contains(JobFlags::STATIC_MUTANT) && !caps.fresh_modules_per_run)
+        {
             self.reload();
             match self.ensure_for(job, caps).map(|_| ()) {
                 Err(EnsureError::Fatal(error)) => return Err(error),
@@ -142,14 +146,17 @@ impl Worker<'_> {
                 switch: SwitchVisit::Visited | SwitchVisit::Absent | SwitchVisit::Unknown,
             } => Attempt::decided(MutantStatus::Survived, None, None),
             AttemptEvidence::LoopTimeout => Attempt::decided(MutantStatus::Timeout, None, None),
-            AttemptEvidence::ClockTimeout { answered } => Attempt {
-                no_result: !answered,
-                ..Attempt::decided(
+            AttemptEvidence::ClockTimeout { answered } => {
+                let base = Attempt::decided(
                     MutantStatus::Timeout,
                     None,
                     (!answered).then(|| job.watchdog_ms()),
-                )
-            },
+                );
+                Attempt {
+                    flags: base.flags.with_value(AttemptFlags::NO_RESULT, !answered),
+                    ..base
+                }
+            }
         };
         attempt.host_retry = host_retry;
         let mut rest = Vec::new();
@@ -187,6 +194,6 @@ fn host_failure(job: &Job) -> Attempt {
     if let Some(issue) = &mut attempt.issue {
         issue.code = "runner-host-failure";
     }
-    attempt.settled = true;
+    attempt.flags = attempt.flags.with(AttemptFlags::SETTLED);
     attempt
 }

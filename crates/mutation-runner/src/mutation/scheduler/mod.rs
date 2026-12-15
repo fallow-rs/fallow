@@ -171,6 +171,25 @@ impl SchedulePlan {
     }
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`ScheduleConfig`].
+    pub struct ScheduleConfigFlags {
+        /// Collect exact test-to-mutant kill evidence without bail.
+        KILL_MATRIX,
+        /// In target mode, run the other covering tests also after a target
+        /// survivor, and retry each survivor. Without it, a mutant that no
+        /// target kills is `not_killed_by_target`, and only a unique target kill
+        /// gets a retry.
+        TARGET_FULL,
+        /// Dry-run the test files a second time and make each test that does
+        /// not repeat its result or its hits a baseline failure (issue #5994).
+        REPEAT_DRY_RUN,
+        /// Skip covered static mutants without running tests, marking them
+        /// `pruned` with `prune_reason` `ignored-static`.
+        IGNORE_STATIC,
+    }
+}
+
 /// How the scheduler runs.
 #[derive(Debug, Clone)]
 pub struct ScheduleConfig {
@@ -180,17 +199,11 @@ pub struct ScheduleConfig {
     pub runner: RunnerRange,
     /// The number of companions that run mutants.
     pub concurrency: usize,
-    /// Collect exact test-to-mutant kill evidence without bail.
-    pub kill_matrix: bool,
+    pub flags: ScheduleConfigFlags,
     /// The `--kill-matrix-for` targets: test files or runner test ids. Empty
     /// outside target mode. In target mode, a mutant runs its covering target
     /// tests without bail, then its other covering tests with bail.
     pub targets: Vec<String>,
-    /// In target mode, run the other covering tests also after a target
-    /// survivor, and retry each survivor. Without it, a mutant that no
-    /// target kills is `not_killed_by_target`, and only a unique target kill
-    /// gets a retry.
-    pub target_full: bool,
     /// The timeout of `init` and the first `dry_run`. It is also the minimum
     /// dry-run timeout of a respawned companion.
     pub runner_timeout: Duration,
@@ -213,19 +226,31 @@ pub struct ScheduleConfig {
     pub retry_scope: RetryScope,
     /// The cap of the estimated test time of one mutant (issue #5501).
     pub mutant_time_cap: Option<Duration>,
-    /// Dry-run the test files a second time and make each test that does
-    /// not repeat its result or its hits a baseline failure (issue #5994).
-    pub repeat_dry_run: bool,
-    /// Skip covered static mutants without running tests, marking them
-    /// `pruned` with `prune_reason` `ignored-static`.
-    pub ignore_static: bool,
+}
+
+fallow_types::flag_set! {
+    /// Flags for [`MutantOutcome`].
+    pub struct MutantOutcomeFlags {
+        /// Both watchdogs stopped the mutant and the control did not pass.
+        CLOCK_UNCONFIRMED,
+        /// True only for exact requested membership with terminal pass or fail results.
+        KILL_MATRIX_COMPLETE,
+        STATIC_MUTANT,
+        /// True when the status comes from a first run and a retry.
+        RETRIED,
+        /// True when the result comes from the result cache. The mutant did not
+        /// run.
+        CACHED,
+        /// True when the result comes from the journal of an interrupted run.
+        /// The mutant did not run.
+        RESUMED,
+    }
 }
 
 /// The result of one mutant.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MutantOutcome {
-    /// Both watchdogs stopped the mutant and the control did not pass.
-    pub clock_unconfirmed: bool,
+    pub flags: MutantOutcomeFlags,
     pub status: MutantStatus,
     /// The `prune_reason` when `status` is `Pruned` (`no-target-coverage` or
     /// `ignored-static`). `None` for other statuses.
@@ -233,21 +258,10 @@ pub struct MutantOutcome {
     pub killed_by: Option<String>,
     /// All observed failing tests, sorted. Timeouts do not count.
     pub killing_tests: Vec<String>,
-    /// True only for exact requested membership with terminal pass or fail results.
-    pub kill_matrix_complete: bool,
     pub covering_tests: Vec<String>,
-    pub static_mutant: bool,
     pub duration_ms: Option<u64>,
-    /// True when the status comes from a first run and a retry.
-    pub retried: bool,
     /// The first run and the retry of a `retried` mutant. Empty otherwise.
     pub attempts: Vec<MutantAttempt>,
-    /// True when the result comes from the result cache. The mutant did not
-    /// run.
-    pub cached: bool,
-    /// True when the result comes from the journal of an interrupted run.
-    /// The mutant did not run.
-    pub resumed: bool,
     /// What stopped the run that gave a `timeout` status. Confirmed timeouts
     /// keep their cause in the result cache; the journal stores no timeout.
     pub timeout_cause: Option<MutantTimeoutCause>,
@@ -260,19 +274,14 @@ pub struct MutantOutcome {
 impl MutantOutcome {
     fn no_coverage() -> Self {
         Self {
-            clock_unconfirmed: false,
+            flags: MutantOutcomeFlags::empty(),
             status: MutantStatus::NoCoverage,
             prune_reason: None,
             killed_by: None,
             killing_tests: Vec::new(),
-            kill_matrix_complete: false,
             covering_tests: Vec::new(),
-            static_mutant: false,
             duration_ms: None,
-            retried: false,
             attempts: Vec::new(),
-            cached: false,
-            resumed: false,
             timeout_cause: None,
             failure_kind: None,
         }
@@ -457,6 +466,34 @@ impl std::fmt::Display for ScheduleError {
     }
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`Job`].
+    struct JobFlags {
+        STATIC_MUTANT,
+        /// False when a covering-test duration comes from a test run of the
+        /// project. That run can be much faster than a companion (file
+        /// parallelism, its own pool), so a loop budget from its durations can
+        /// be too short, and a loop timeout gets the doubled retry.
+        LOOP_SETTLES,
+        /// The job is the retry of a timeout that the watchdog ended before the
+        /// runner gave a result. A control run then measures the host before
+        /// the retry, see [`Worker::widen_for_load`] (issue #5561).
+        WATCHDOG_RETRY,
+        /// The job is the confirmation retry of a load-era non-assertion error
+        /// kill (issue #6127).
+        ERROR_KILL_RETRY,
+        /// True when `--mutant-time-cap` stopped this job before all covering
+        /// tests ran, so its `tests` are a strict subset of its covering tests.
+        PARTIAL_STAGES,
+        /// The run asks the companion to run each test file alone when a
+        /// process of more than one file passes (issue #6280). Set for the retry
+        /// of a survivor and for the target run of the target-first mode. A
+        /// static survivor gets no retry, so it keeps the result of its batches:
+        /// the runs of each file alone cost as much as its first run again.
+        ISOLATE_PASSING_BATCHES,
+    }
+}
+
 /// One mutant to run.
 #[derive(Debug, Clone)]
 struct Job {
@@ -474,7 +511,7 @@ struct Job {
     /// `1.5 *` the setup time of the covering test files, rounded up. Only
     /// the watchdog waits for it (section 8).
     setup_ms: u64,
-    static_mutant: bool,
+    flags: JobFlags,
     /// The sorted test files of `tests`.
     test_files: Vec<String>,
     /// The result cache key. `None` without a cache and without a journal.
@@ -498,31 +535,10 @@ struct Job {
     estimate_ms: u64,
     /// The split job that this job is a part of. `None` for a whole job.
     part: Option<split::Part>,
-    /// False when a covering-test duration comes from a test run of the
-    /// project. That run can be much faster than a companion (file
-    /// parallelism, its own pool), so a loop budget from its durations can
-    /// be too short, and a loop timeout gets the doubled retry.
-    loop_settles: bool,
-    /// The job is the retry of a timeout that the watchdog ended before the
-    /// runner gave a result. A control run then measures the host before
-    /// the retry, see [`Worker::widen_for_load`] (issue #5561).
-    watchdog_retry: bool,
     /// `(timeout_ms, setup_ms)` before [`Worker::widen_for_load`] expanded the
     /// window, so a follow-up confirmation pass can re-clamp to the remaining
     /// time budget at dispatch.
     load_widened_from: Option<(u64, u64)>,
-    /// The job is the confirmation retry of a load-era non-assertion error
-    /// kill (issue #6127).
-    error_kill_retry: bool,
-    /// True when `--mutant-time-cap` stopped this job before all covering
-    /// tests ran, so its `tests` are a strict subset of its covering tests.
-    partial_stages: bool,
-    /// The run asks the companion to run each test file alone when a
-    /// process of more than one file passes (issue #6280). Set for the retry
-    /// of a survivor and for the target run of the target-first mode. A
-    /// static survivor gets no retry, so it keeps the result of its batches:
-    /// the runs of each file alone cost as much as its first run again.
-    isolate_passing_batches: bool,
 }
 
 impl Job {
@@ -533,7 +549,9 @@ impl Job {
     /// discarded after the job when its reload restarts it, so a dry run of
     /// the other test files has no use (issue #3650).
     fn dry_scope(&self, caps: Capabilities, restarts_on_reload: bool) -> Option<&[String]> {
-        let discarded = self.static_mutant && !caps.fresh_modules_per_run && restarts_on_reload;
+        let discarded = self.flags.contains(JobFlags::STATIC_MUTANT)
+            && !caps.fresh_modules_per_run
+            && restarts_on_reload;
         (discarded && !self.test_files.is_empty()).then_some(self.test_files.as_slice())
     }
 
@@ -547,7 +565,11 @@ impl Job {
 
     /// How many times one run can run the tests of the job.
     const fn run_passes(&self) -> u64 {
-        if self.isolate_passing_batches { 2 } else { 1 }
+        if self.flags.contains(JobFlags::ISOLATE_PASSING_BATCHES) {
+            2
+        } else {
+            1
+        }
     }
 
     /// The job for the retry of a timeout, with twice the test and setup
@@ -564,7 +586,7 @@ impl Job {
     /// set, when the job has one. The test files and the cache key stay the
     /// same, because the set has only tests of the same files.
     fn for_confirmation(mut self) -> Self {
-        self.isolate_passing_batches = true;
+        self.flags = self.flags.with(JobFlags::ISOLATE_PASSING_BATCHES);
         if let Some((tests, timeout_ms)) = self.confirmation.take() {
             self.first_tests = std::mem::replace(&mut self.tests, tests);
             let extra = self.retry_extra_ms.saturating_mul(3).div_ceil(2);
@@ -583,6 +605,34 @@ impl Job {
     }
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`Attempt`].
+    struct AttemptFlags {
+        /// True only for exact requested membership with terminal pass or fail results.
+        KILL_MATRIX_COMPLETE,
+        /// A failed control run or a loop timeout of a short job decided the
+        /// status, so a retry in a new companion cannot change it.
+        SETTLED,
+        /// The watchdog ended the run before it gave a result. Only the doubled
+        /// retry can then tell host load from a hang, so no load check settles
+        /// the timeout (issue #5528).
+        NO_RESULT,
+        /// True when a load-era non-assertion error kill passed its control check
+        /// and must repeat under the mutant before being accepted (issue #6127).
+        ERROR_KILL_UNCONFIRMED,
+        /// True when `confirm_new_killer` converted a new-killer failure whose
+        /// control check failed or timed out into a fallback `survived` attempt.
+        SYNTHETIC_SURVIVOR,
+        /// True when the runs of each test file alone decided the status after a
+        /// process of more than one file passed (issue #6280).
+        ISOLATED_AFTER_PASS,
+        /// True when the attempt ended in a timeout without running each covering
+        /// test of the job (for example when the time budget skipped the post-loop
+        /// follow-up). Such a timeout is not cached under the full key.
+        UNCHECKED_TESTS,
+    }
+}
+
 /// The decision of one attempt.
 #[derive(Debug, Clone)]
 struct Attempt {
@@ -590,8 +640,7 @@ struct Attempt {
     killed_by: Option<String>,
     /// All observed failing tests, sorted. Timeouts do not count.
     killing_tests: Vec<String>,
-    /// True only for exact requested membership with terminal pass or fail results.
-    kill_matrix_complete: bool,
+    flags: AttemptFlags,
     duration_ms: Option<u64>,
     /// How the run detected the mutant, when the runner states it.
     failure_kind: Option<MutantFailureKind>,
@@ -599,32 +648,12 @@ struct Attempt {
     /// The covering tests that the companion left out, because they did not
     /// pass in its dry run or in a control run.
     dropped_tests: Vec<String>,
-    /// A failed control run or a loop timeout of a short job decided the
-    /// status, so a retry in a new companion cannot change it.
-    settled: bool,
-    /// The watchdog ended the run before it gave a result. Only the doubled
-    /// retry can then tell host load from a hang, so no load check settles
-    /// the timeout (issue #5528).
-    no_result: bool,
     /// The failed worker run before an isolated retry.
     host_retry: Option<Box<MutantAttempt>>,
     /// What stopped a `timeout` run. `None` for each other status.
     timeout_cause: Option<MutantTimeoutCause>,
-    /// True when a load-era non-assertion error kill passed its control check
-    /// and must repeat under the mutant before being accepted (issue #6127).
-    error_kill_unconfirmed: bool,
-    /// True when `confirm_new_killer` converted a new-killer failure whose
-    /// control check failed or timed out into a fallback `survived` attempt.
-    synthetic_survivor: bool,
     /// The cap facts when `--mutant-time-cap` left the mutant `pending`.
     capped: Option<Box<CappedMutant>>,
-    /// True when the runs of each test file alone decided the status after a
-    /// process of more than one file passed (issue #6280).
-    isolated_after_pass: bool,
-    /// True when the attempt ended in a timeout without running each covering
-    /// test of the job (for example when the time budget skipped the post-loop
-    /// follow-up). Such a timeout is not cached under the full key.
-    unchecked_tests: bool,
 }
 
 /// A companion that has sent `ready`, with a dry run or a taken test index.
@@ -709,7 +738,11 @@ impl<'a> Worker<'a> {
     /// runs in two phases, see [`Self::attempt_targets`].
     fn attempt(&mut self, job: &Job, caps: Capabilities) -> Result<Attempt, ScheduleError> {
         if job.targets.is_empty() {
-            return self.attempt_tests(job, caps, !self.config.kill_matrix);
+            return self.attempt_tests(
+                job,
+                caps,
+                !self.config.flags.contains(ScheduleConfigFlags::KILL_MATRIX),
+            );
         }
         self.attempt_targets(job, caps)
     }
@@ -723,8 +756,8 @@ impl<'a> Worker<'a> {
         bail: bool,
     ) -> Result<Attempt, ScheduleError> {
         loop {
-            let needs_reload =
-                !caps.hot_switch || (job.static_mutant && !caps.fresh_modules_per_run);
+            let needs_reload = !caps.hot_switch
+                || (job.flags.contains(JobFlags::STATIC_MUTANT) && !caps.fresh_modules_per_run);
             if needs_reload && self.link.is_some() {
                 self.reload();
             }
@@ -754,12 +787,14 @@ impl<'a> Worker<'a> {
                 mut has_error_killer,
                 loop_rest,
             } = self.dispatch_run(job, &tests, bail, worker_mode, caps)?;
-            attempt.kill_matrix_complete &= dropped_tests.is_empty();
-            attempt.dropped_tests = dropped_tests;
+            attempt.record_dropped_tests(dropped_tests);
             let attempt =
                 self.check_unrun_after_loop((job, caps), &loop_rest, worker_mode, attempt);
             has_error_killer |= attempt.failure_kind == Some(MutantFailureKind::Error);
-            if job.static_mutant && !caps.fresh_modules_per_run && self.link.is_some() {
+            if job.flags.contains(JobFlags::STATIC_MUTANT)
+                && !caps.fresh_modules_per_run
+                && self.link.is_some()
+            {
                 self.reload();
             }
             if attempt.needs_exact_control(job) {
@@ -852,7 +887,7 @@ impl<'a> Worker<'a> {
                 None,
             );
             failed.dropped_tests.clone_from(&dropped_tests);
-            failed.settled = settled;
+            failed.flags = failed.flags.with_value(AttemptFlags::SETTLED, settled);
             failed
         };
         Ok(match self.check_control(&tests, job, caps)? {
@@ -886,8 +921,8 @@ impl<'a> Worker<'a> {
             );
             survived.dropped_tests.sort();
             survived.dropped_tests.dedup();
-            survived.settled = true;
-            survived.synthetic_survivor = true;
+            survived.flags = survived.flags.with(AttemptFlags::SETTLED);
+            survived.flags = survived.flags.with(AttemptFlags::SYNTHETIC_SURVIVOR);
             survived
         };
         // Another worker can mark the killer as failed after this mutant
@@ -1117,7 +1152,8 @@ impl<'a> Worker<'a> {
     /// (section 10).
     fn run_with_retry(&mut self, job: &Job, caps: Capabilities) -> Result<Attempt, ScheduleError> {
         let first = self.attempt(job, caps)?;
-        if first.status != MutantStatus::RuntimeError || first.settled {
+        if first.status != MutantStatus::RuntimeError || first.flags.contains(AttemptFlags::SETTLED)
+        {
             return Ok(first);
         }
         self.reset();
@@ -1158,14 +1194,14 @@ impl<'a> JobContext<'a> {
     ) -> Self {
         Self {
             dry_files,
-            kill_matrix: config.kill_matrix,
-            target_full: config.target_full,
+            kill_matrix: config.flags.contains(ScheduleConfigFlags::KILL_MATRIX),
+            target_full: config.flags.contains(ScheduleConfigFlags::TARGET_FULL),
             targets,
             ready,
             cache: config.cache.as_deref(),
             journal: config.journal.as_deref(),
             retry_scope: config.retry_scope,
-            ignore_static: config.ignore_static,
+            ignore_static: config.flags.contains(ScheduleConfigFlags::IGNORE_STATIC),
         }
     }
 
@@ -1446,7 +1482,10 @@ fn record(
     // test set, so it is not stored.
     let partial_result = match attempt.status {
         MutantStatus::Survived => !attempt.dropped_tests.is_empty(),
-        MutantStatus::Timeout => !attempt.dropped_tests.is_empty() || attempt.unchecked_tests,
+        MutantStatus::Timeout => {
+            !attempt.dropped_tests.is_empty()
+                || attempt.flags.contains(AttemptFlags::UNCHECKED_TESTS)
+        }
         _ => false,
     };
     for test in attempt.dropped_tests {
@@ -1475,22 +1514,23 @@ fn record(
     outcome.results.insert(
         job.id,
         MutantOutcome {
-            clock_unconfirmed: attempt.status == MutantStatus::Pending && attempt.no_result,
+            flags: fallow_types::flag_set!(MutantOutcomeFlags {
+                CLOCK_UNCONFIRMED: attempt.status == MutantStatus::Pending
+                    && attempt.flags.contains(AttemptFlags::NO_RESULT),
+                KILL_MATRIX_COMPLETE: attempt.flags.contains(AttemptFlags::KILL_MATRIX_COMPLETE),
+                STATIC_MUTANT: job.flags.contains(JobFlags::STATIC_MUTANT),
+                RETRIED: !attempts.is_empty(),
+            }),
             failure_kind: attempt
                 .failure_kind
                 .filter(|_| attempt.status == MutantStatus::Killed),
             status: attempt.status,
             prune_reason: None,
             killing_tests: attempt.killing_tests,
-            kill_matrix_complete: attempt.kill_matrix_complete,
             killed_by: attempt.killed_by,
             covering_tests,
-            static_mutant: job.static_mutant,
             duration_ms: attempt.duration_ms,
-            retried: !attempts.is_empty(),
             attempts,
-            cached: false,
-            resumed: false,
             timeout_cause: attempt
                 .timeout_cause
                 .filter(|_| attempt.status == MutantStatus::Timeout),
@@ -1589,13 +1629,15 @@ fn mark_unreached_pending(
     for mutant in &plan.sampled_out {
         let static_mutant = facts.static_ids.contains(&mutant.id);
         if covering_tests(plan, facts, context.dry_files, mutant, static_mutant, false).is_empty() {
-            outcome.results.insert(
-                mutant.id.clone(),
+            outcome.results.insert(mutant.id.clone(), {
+                let base = MutantOutcome::no_coverage();
                 MutantOutcome {
-                    static_mutant,
-                    ..MutantOutcome::no_coverage()
-                },
-            );
+                    flags: base
+                        .flags
+                        .with_value(MutantOutcomeFlags::STATIC_MUTANT, static_mutant),
+                    ..base
+                }
+            });
         }
     }
 }
@@ -1612,21 +1654,35 @@ fn record_first_runs(
     let mut suspects = Vec::new();
     let mut first_runs = FxHashMap::default();
     for (job, attempt) in attempts {
-        let mut suspect = match retry_of(config.target_full, &job, &attempt) {
+        let mut suspect = match retry_of(
+            config.flags.contains(ScheduleConfigFlags::TARGET_FULL),
+            &job,
+            &attempt,
+        ) {
             Retry::Confirmation => Some(job.clone().for_confirmation()),
-            Retry::DoubledTimeout => Some(Job {
-                watchdog_retry: attempt.no_result,
-                ..job.clone().with_doubled_timeout()
+            Retry::DoubledTimeout => Some({
+                let base = job.clone().with_doubled_timeout();
+                Job {
+                    flags: base.flags.with_value(
+                        JobFlags::WATCHDOG_RETRY,
+                        attempt.flags.contains(AttemptFlags::NO_RESULT),
+                    ),
+                    ..base
+                }
             }),
             Retry::Same => Some(Job {
-                error_kill_retry: attempt.error_kill_unconfirmed,
+                flags: job.flags.with_value(
+                    JobFlags::ERROR_KILL_RETRY,
+                    attempt.flags.contains(AttemptFlags::ERROR_KILL_UNCONFIRMED),
+                ),
                 ..job.clone()
             }),
             Retry::None => None,
         };
         if let Some(suspect) = &mut suspect
             && attempt.status == MutantStatus::Timeout
-            && (!attempt.dropped_tests.is_empty() || attempt.unchecked_tests)
+            && (!attempt.dropped_tests.is_empty()
+                || attempt.flags.contains(AttemptFlags::UNCHECKED_TESTS))
         {
             // The first pass ran without every covering test, so a timed-out
             // retry does not confirm the full test set for the cache.
@@ -1651,18 +1707,25 @@ fn record_first_runs(
 /// changed the status, and on a large project each one cost as much as the
 /// first run. A dropped test keeps the retry: a new companion can run it.
 fn retry_of(target_full: bool, job: &Job, attempt: &Attempt) -> Retry {
-    if attempt.host_retry.is_some() && !attempt.no_result && attempt.status != MutantStatus::Killed
+    if attempt.host_retry.is_some()
+        && !attempt.flags.contains(AttemptFlags::NO_RESULT)
+        && attempt.status != MutantStatus::Killed
     {
         return Retry::None;
     }
     match attempt.status {
-        MutantStatus::Survived if job.static_mutant && attempt.dropped_tests.is_empty() => {
+        MutantStatus::Survived
+            if job.flags.contains(JobFlags::STATIC_MUTANT) && attempt.dropped_tests.is_empty() =>
+        {
             Retry::None
         }
         MutantStatus::Survived => Retry::Confirmation,
-        MutantStatus::Timeout if !attempt.settled => Retry::DoubledTimeout,
+        MutantStatus::Timeout if !attempt.flags.contains(AttemptFlags::SETTLED) => {
+            Retry::DoubledTimeout
+        }
         MutantStatus::Killed
-            if retries_unique_kill(target_full, job, attempt) || attempt.error_kill_unconfirmed =>
+            if retries_unique_kill(target_full, job, attempt)
+                || attempt.flags.contains(AttemptFlags::ERROR_KILL_UNCONFIRMED) =>
         {
             Retry::Same
         }
