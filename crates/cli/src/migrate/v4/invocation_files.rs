@@ -270,6 +270,10 @@ fn command_lines(lines: &mut [String], keys: &[&str], notes: &mut Vec<Note>) {
                 "A quoted command with an escape sequence. Check its flags by hand".into(),
             )),
             Found::Escaped { .. } => {}
+            Found::Shared { line } => notes.push((
+                line + 1,
+                "A YAML anchor or alias holds these commands, and other jobs share it. Check its flags by hand".into(),
+            )),
         }
     }
 }

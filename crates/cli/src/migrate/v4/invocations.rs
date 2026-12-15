@@ -348,11 +348,27 @@ fn selects(tokens: &[Token<'_>]) -> bool {
     tokens
         .iter()
         .find(|token| SUBCOMMANDS.contains(&token.text))
-        .is_none_or(|token| Command::parse(token.text).is_some())
+        .is_none_or(|token| {
+            Command::parse(token.text).is_some() || ANALYSIS_COMMANDS.contains(&token.text)
+        })
+}
+
+/// Subcommands whose `--only` and `--skip` select analyses or baseline kinds.
+/// `baselines` stands for `baselines prune`, which has no `--skip`.
+const ANALYSIS_COMMANDS: &[&str] = &["audit", "config", "baselines"];
+
+/// The words before a bare `--`. The words after it are paths.
+fn options_part<'a, 'b>(tokens: &'a [Token<'b>]) -> &'a [Token<'b>] {
+    let end = tokens
+        .iter()
+        .position(|token| token.text == "--")
+        .unwrap_or(tokens.len());
+    &tokens[..end]
 }
 
 /// The changes for one Fallow invocation in `tokens` after the launcher.
 fn invocation_changes(line: &str, tokens: &[Token<'_>]) -> Result<Vec<Change>, String> {
+    let tokens = options_part(tokens);
     // A subcommand name right after `--only` or `--skip` is an analysis.
     let subcommand = tokens.iter().enumerate().position(|(index, token)| {
         SUBCOMMANDS.contains(&token.text)
@@ -362,6 +378,9 @@ fn invocation_changes(line: &str, tokens: &[Token<'_>]) -> Result<Vec<Change>, S
         return Ok(analysis_option_changes(tokens));
     };
     let name = tokens[index];
+    if ANALYSIS_COMMANDS.contains(&name.text) {
+        return Ok(analysis_option_changes(&tokens[index + 1..]));
+    }
     let Some(command) = Command::parse(name.text) else {
         return Ok(Vec::new());
     };
@@ -447,6 +466,18 @@ fn analysis_option_changes(tokens: &[Token<'_>]) -> Vec<Change> {
     changes
 }
 
+/// Whether the command starts from a variable, as in `$FALLOW dead-code`,
+/// and the words after it are v3 selection flags that the rewrite would
+/// change for `fallow`.
+fn variable_launcher_with_old_flags(line: &str, tokens: &[Token<'_>]) -> bool {
+    let Some(launcher) = tokens.iter().position(|token| token.text.starts_with('$')) else {
+        return false;
+    };
+    command_position(&tokens[..launcher])
+        && invocation_changes(line, &tokens[launcher + 1..])
+            .is_ok_and(|changes| !changes.is_empty())
+}
+
 /// Whether a package-manager call passes old Fallow flags after `--`, as in
 /// `npm run lint -- --unused-exports`.
 fn forwards_old_flags(tokens: &[Token<'_>]) -> bool {
@@ -485,6 +516,11 @@ pub fn rewrite_command(line: &str) -> Rewrite {
             continue;
         }
         let Some(launcher) = tokens.iter().position(|token| is_fallow(token.text)) else {
+            if variable_launcher_with_old_flags(line, &tokens) {
+                skipped.push(format!(
+                    "`{invocation}` starts the command from a variable and uses v3 selection flags. Rewrite it by hand"
+                ));
+            }
             continue;
         };
         let args = &tokens[launcher + 1..];
@@ -494,7 +530,7 @@ pub fn rewrite_command(line: &str) -> Rewrite {
             ));
             continue;
         }
-        if selects(args) && args.iter().any(|token| token.text.contains('$')) {
+        if selects(args) && tokens.iter().any(|token| token.text.contains('$')) {
             skipped.push(format!(
                 "`{invocation}` uses a shell or workflow variable. Check its flags by hand"
             ));
@@ -527,6 +563,10 @@ pub fn rewrite_command(line: &str) -> Rewrite {
 }
 
 #[cfg(test)]
+#[path = "invocation_registry_tests.rs"]
+mod registry_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -534,47 +574,6 @@ mod tests {
         rewrite_command(line)
             .text
             .unwrap_or_else(|| line.to_owned())
-    }
-
-    #[test]
-    fn each_dead_code_flag_maps_to_the_codes_of_its_filter() {
-        use crate::rule_selection::RuleCommand;
-        for flag in fallow_types::issue_meta::DEAD_CODE_FILTER_FLAGS.iter() {
-            let name = flag.trim_start_matches("--");
-            let rule = DEAD_CODE_FLAGS
-                .iter()
-                .find(|rule| rule.flag == name)
-                .unwrap_or_else(|| panic!("{flag} has no v4 names"));
-            let mut expected: Vec<&str> = fallow_types::issue_meta::ISSUE_KIND_META
-                .iter()
-                .filter(|meta| meta.filter_flag == Some(*flag))
-                .map(|meta| meta.code)
-                .collect();
-            let command = if rule.architecture {
-                RuleCommand::Architecture
-            } else {
-                RuleCommand::DeadCode
-            };
-            let only = rule
-                .names
-                .iter()
-                .map(|name| (*name).to_owned())
-                .collect::<Vec<_>>();
-            let filters = crate::rule_selection::rule_filters(command, Some(&only), None, &[])
-                .expect(name)
-                .expect(name);
-            let crate::rule_selection::RuleSelection::Only(list) = filters.rule_selection else {
-                panic!("{name}");
-            };
-            let mut kept = list.kept;
-            expected.sort_unstable();
-            kept.sort_unstable();
-            assert_eq!(kept, expected, "{flag}");
-        }
-        assert_eq!(
-            DEAD_CODE_FLAGS.len(),
-            fallow_types::issue_meta::DEAD_CODE_FILTER_FLAGS.len()
-        );
     }
 
     #[test]
@@ -639,6 +638,38 @@ mod tests {
             assert_eq!(rewrite.skipped.len(), 1, "{line}");
         }
         assert_eq!(rewrite_command("fallow health $ARGS"), Rewrite::default());
+    }
+
+    #[test]
+    fn paths_variables_and_other_analysis_commands() {
+        assert_eq!(
+            rewrite("fallow dead-code -- --unused-files"),
+            "fallow dead-code -- --unused-files"
+        );
+        assert_eq!(
+            rewrite("fallow dead-code --unused-files -- --unused-exports"),
+            "fallow dead-code --only-rules unused-file -- --unused-exports"
+        );
+        assert_eq!(
+            rewrite("npx fallow audit --only dupes,health --base main"),
+            "npx fallow audit --only-analyses duplication,health --base main"
+        );
+        assert_eq!(
+            rewrite("fallow config --resolved --skip=dupes"),
+            "fallow config --resolved --skip-analyses=duplication"
+        );
+        assert_eq!(
+            rewrite("fallow baselines prune --only dupes"),
+            "fallow baselines prune --only-analyses duplication"
+        );
+        for line in [
+            "$FALLOW dead-code --unused-files",
+            "BIN=$X fallow dead-code --unused-files",
+        ] {
+            let rewrite = rewrite_command(line);
+            assert_eq!(rewrite.text, None, "{line}");
+            assert_eq!(rewrite.skipped.len(), 1, "{line}");
+        }
     }
 
     #[test]

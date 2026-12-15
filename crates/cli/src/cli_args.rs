@@ -1378,6 +1378,7 @@ pub enum Command {
         /// `fallow review`) always run every analysis.
         #[arg(
             long,
+            visible_alias = "only-analyses",
             value_delimiter = ',',
             conflicts_with = "skip",
             help_heading = "Scope"
@@ -1386,7 +1387,12 @@ pub enum Command {
 
         /// Skip these analyses (comma-separated: `dead-code`, `architecture`,
         /// `dupes`, `health`) in addition to the `audit.*` config settings.
-        #[arg(long, value_delimiter = ',', help_heading = "Scope")]
+        #[arg(
+            long,
+            visible_alias = "skip-analyses",
+            value_delimiter = ',',
+            help_heading = "Scope"
+        )]
         skip: Vec<AnalysisKind>,
 
         /// Disable styling analytics in `audit`.
@@ -1870,6 +1876,7 @@ pub enum BaselineKindArg {
     /// Health baseline (`baselines.health`).
     Health,
     /// Duplication baseline (`baselines.dupes`).
+    #[value(alias = "duplication")]
     Dupes,
 }
 
@@ -1908,8 +1915,14 @@ pub enum BaselinesCli {
         check: bool,
 
         /// Prune only these baseline kinds (`dead-code`, `health`, `dupes`).
-        /// Repeatable or comma-separated.
-        #[arg(long, value_enum, value_delimiter = ',', help_heading = "Scope")]
+        /// Repeatable or comma-separated. `--only-analyses` is the version 4 name.
+        #[arg(
+            long,
+            visible_alias = "only-analyses",
+            value_enum,
+            value_delimiter = ',',
+            help_heading = "Scope"
+        )]
         only: Vec<BaselineKindArg>,
 
         /// Dead-code baseline file to prune. Overrides `baselines.deadCode`.
