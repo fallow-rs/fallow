@@ -65,7 +65,7 @@ fn a_production_import_of_a_file_in_a_test_directory_names_the_pattern() {
 
     let mut config = create_config(root);
     config.production = true;
-    let _ = fallow_core::analyze(&config).expect("analysis succeeds");
+    let _ = crate::run(&config).expect("analysis succeeds");
 
     let entries = reported(&config);
     assert_eq!(entries.len(), 1, "one entry per pattern: {entries:?}");
@@ -91,7 +91,7 @@ fn a_run_without_production_mode_reports_nothing() {
     write_runner_project(&root);
 
     let config = create_config(root);
-    let _ = fallow_core::analyze(&config).expect("analysis succeeds");
+    let _ = crate::run(&config).expect("analysis succeeds");
 
     assert!(reported(&config).is_empty());
 }
@@ -114,7 +114,7 @@ fn a_dropped_file_that_no_production_file_imports_is_not_reported() {
 
     let mut config = create_config(root);
     config.production = true;
-    let _ = fallow_core::analyze(&config).expect("analysis succeeds");
+    let _ = crate::run(&config).expect("analysis succeeds");
 
     assert!(reported(&config).is_empty());
 }
@@ -122,7 +122,7 @@ fn a_dropped_file_that_no_production_file_imports_is_not_reported() {
 /// Analyze `root` in production mode and return the entries of this kind.
 fn production_entries(mut config: ResolvedConfig) -> Vec<serde_json::Value> {
     config.production = true;
-    let _ = fallow_core::analyze(&config).expect("analysis succeeds");
+    let _ = crate::run(&config).expect("analysis succeeds");
     reported(&config)
 }
 

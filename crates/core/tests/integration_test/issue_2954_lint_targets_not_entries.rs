@@ -30,7 +30,7 @@ fn is_reported(paths: &[String], suffix: &str) -> bool {
 fn package_json_formatter_and_linter_targets_do_not_seed_entries() {
     let root = fixture_path("issue-2954-script-lint-targets");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let paths = unused_file_paths(&results);
     for dead in [
@@ -89,7 +89,7 @@ fn package_json_formatter_and_linter_targets_do_not_seed_entries() {
 fn ci_formatter_and_linter_targets_do_not_seed_entries() {
     let root = fixture_path("issue-2954-ci-lint-targets");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let paths = unused_file_paths(&results);
     for dead in [
@@ -131,7 +131,7 @@ fn ignore_command_entries_config(ignored: &[&str]) -> fallow_config::ResolvedCon
 #[test]
 fn command_file_arguments_are_entries_without_the_option() {
     let config = ignore_command_entries_config(&[]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let paths = unused_file_paths(&results);
     for entry in [
@@ -153,7 +153,7 @@ fn command_file_arguments_are_entries_without_the_option() {
 #[test]
 fn ignore_command_entries_drops_the_listed_command_everywhere() {
     let config = ignore_command_entries_config(&["tsup"]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let paths = unused_file_paths(&results);
     for dead in [
@@ -188,7 +188,7 @@ fn ignore_command_entries_drops_the_listed_command_everywhere() {
 #[test]
 fn ignore_command_entries_wildcard_drops_every_command_entry() {
     let config = ignore_command_entries_config(&["*"]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let paths = unused_file_paths(&results);
     for dead in ["scripts/seed.ts", "src/docker-flag-input.ts"] {
@@ -208,7 +208,7 @@ fn ignore_command_entries_wildcard_drops_every_command_entry() {
 fn workspace_and_task_runner_forms_resolve_where_the_command_runs() {
     let root = fixture_path("issue-2954-workspace-command-forms");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let paths = unused_file_paths(&results);
     for dead in [

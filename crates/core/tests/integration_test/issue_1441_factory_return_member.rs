@@ -9,7 +9,7 @@ fn factory_return_value_credits_class_member() {
     let root = fixture_path("issue-1441-factory-return-member");
     let mut config = create_config(root);
     config.rules.unused_class_members = fallow_config::Severity::Error;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused: Vec<String> = results
         .unused_class_members
@@ -43,7 +43,7 @@ fn return_type_annotated_factory_credits_class_member() {
     let root = fixture_path("issue-1744-return-type-factory-member");
     let mut config = create_config(root);
     config.rules.unused_class_members = fallow_config::Severity::Error;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused: Vec<String> = results
         .unused_class_members
@@ -83,7 +83,7 @@ fn cross_module_factory_return_credits_class_member() {
     let root = fixture_path("issue-1441-cross-module-factory-member");
     let mut config = create_config(root);
     config.rules.unused_class_members = fallow_config::Severity::Error;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused: Vec<String> = results
         .unused_class_members
@@ -120,7 +120,7 @@ fn inferred_return_factory_credits_class_member() {
     let root = fixture_path("issue-1441-inferred-return-member");
     let mut config = create_config(root);
     config.rules.unused_class_members = fallow_config::Severity::Error;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused: Vec<String> = results
         .unused_class_members

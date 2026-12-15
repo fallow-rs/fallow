@@ -66,7 +66,7 @@ type Finding = (
 fn findings(boundaries: BoundaryConfig) -> BTreeSet<Finding> {
     let root = fixture_path(FIXTURE);
     let config = create_boundary_config_with_entry(root.clone(), boundaries, "src/index.ts");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     results
         .boundary_violations
         .iter()

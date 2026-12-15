@@ -111,7 +111,7 @@ fn findings(schema_exports_as_types: bool, unused_types: Severity) -> Findings {
     let mut config = create_config(fixture_path(FIXTURE));
     config.effect.schema_exports_as_types = schema_exports_as_types;
     config.rules.unused_types = unused_types;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let names = |findings: Vec<String>| {
         let mut findings = findings;
         findings.sort_unstable();
@@ -319,4 +319,23 @@ fn option_on_reports_a_schema_from_a_helper_call_as_an_unused_type() {
             findings.exports
         );
     }
+}
+
+#[test]
+fn ignore_exports_used_in_file_keeps_schemas_reported_as_unused_types() {
+    let mut config = create_config(fixture_path(FIXTURE));
+    config.effect.schema_exports_as_types = true;
+    config.ignore_exports_used_in_file = fallow_config::IgnoreExportsUsedInFileByKind {
+        unused_exports: true,
+        ..Default::default()
+    }
+    .into();
+
+    let results = crate::run(&config).unwrap();
+    assert!(
+        results
+            .unused_types
+            .iter()
+            .any(|finding| finding.export.export_name == "UnusedUser")
+    );
 }

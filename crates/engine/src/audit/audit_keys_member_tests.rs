@@ -53,6 +53,7 @@ pub(super) fn test_only_export_results(root: &Path) -> AnalysisResults {
         fallow_types::output_dead_code::TestOnlyExportFinding::with_actions(
             fallow_types::results::TestOnlyExport {
                 path: root.join("src/price.ts"),
+                is_type_only: false,
                 export_name: "legacyFormat".to_string(),
                 line: 5,
                 col: 0,

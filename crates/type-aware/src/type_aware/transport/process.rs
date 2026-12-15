@@ -119,6 +119,7 @@ pub(super) fn sidecar_command_with_script(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    fallow_process::close_inherited_descriptors(&mut command);
     restrict_sidecar_environment(&mut command, root);
     #[cfg(windows)]
     if launch_via_script {

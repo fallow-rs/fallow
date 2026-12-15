@@ -12,7 +12,7 @@ use super::common::{create_config, fixture_path};
 fn vitest_literal_mocks_import_flagged_as_unlisted_dep() {
     let root = fixture_path("vitest-mocks-virtual");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unlisted_names: Vec<&str> = results
         .unlisted_dependencies
@@ -32,7 +32,7 @@ fn vitest_literal_mocks_import_flagged_as_unlisted_dep() {
 fn jest_literal_mocks_import_flagged_as_unlisted_dep() {
     let root = fixture_path("issue-2226-jest-mocks-literal");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unlisted_names: Vec<&str> = results
         .unlisted_dependencies
@@ -52,7 +52,7 @@ fn jest_literal_mocks_import_flagged_as_unlisted_dep() {
 fn vitest_literal_mocks_imports_flagged_in_workspace_monorepo() {
     let root = fixture_path("vitest-mocks-workspace");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unlisted_names: Vec<&str> = results
         .unlisted_dependencies
@@ -76,7 +76,7 @@ fn vitest_literal_mocks_imports_flagged_in_workspace_monorepo() {
 fn unlisted_dependencies_detected() {
     let root = fixture_path("unlisted-deps");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unlisted_names: Vec<&str> = results
         .unlisted_dependencies
@@ -110,7 +110,7 @@ fn unlisted_re_export_dependency_reports_re_export_line() {
     .expect("write source");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let finding = results
         .unlisted_dependencies
         .iter()
@@ -125,7 +125,7 @@ fn unlisted_re_export_dependency_reports_re_export_line() {
 fn unresolved_imports_detected() {
     let root = fixture_path("unresolved-imports");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unresolved_specifiers: Vec<&str> = results
         .unresolved_imports
@@ -203,7 +203,7 @@ export const main = () => [Icon, metadata, generated, local];
         .expect("config discovery should succeed")
         .expect("fixture config should be discovered");
     let config = loaded.resolve(root.to_path_buf(), OutputFormat::Human, 4, true, true, None);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unresolved_specifiers: Vec<&str> = results
         .unresolved_imports
         .iter()
@@ -221,7 +221,7 @@ export const main = () => [Icon, metadata, generated, local];
 fn unused_dev_dependency_detected() {
     let root = fixture_path("unused-dev-deps");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_dev_dep_names: Vec<&str> = results
         .unused_dev_dependencies
@@ -239,7 +239,7 @@ fn unused_dev_dependency_detected() {
 fn unused_optional_dependency_detected() {
     let root = fixture_path("optional-deps");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_optional_dep_names: Vec<&str> = results
         .unused_optional_dependencies
@@ -281,7 +281,7 @@ fn napi_rs_optional_prebuild_dependencies_are_not_reported() {
     fs::write(root.join("src/index.ts"), "export const value = 1;\n").expect("write source");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused_optional_dep_names: Vec<&str> = results
         .unused_optional_dependencies
         .iter()
@@ -346,7 +346,7 @@ fn napi_rs_optional_prebuild_dependencies_are_not_reported_in_workspaces() {
     .expect("write source");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused_optional_dep_names: Vec<&str> = results
         .unused_optional_dependencies
         .iter()
@@ -421,7 +421,7 @@ fn napi_rs_optional_prebuild_credits_are_workspace_scoped() {
         .expect("write other source");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unused_optional_dependencies.iter().any(|dep| {
@@ -445,7 +445,7 @@ fn napi_rs_optional_prebuild_credits_are_workspace_scoped() {
 fn unused_workspace_dependency_reports_other_workspace_usage() {
     let root = fixture_path("cross-workspace-dependency-context");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let dep = results
         .unused_dependencies
@@ -487,7 +487,7 @@ fn unused_workspace_dependency_reports_other_workspace_usage() {
 fn nested_workspace_dependency_usage_belongs_to_deepest_workspace() {
     let root = fixture_path("nested-workspace-dependency-ownership");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let parent_path = root.join("packages/parent/package.json");
     let child_path = root.join("packages/parent/packages/child/package.json");
@@ -537,7 +537,7 @@ fn unlisted_sites_for(
 fn ancestor_manifest_satisfies_private_and_non_production_imports() {
     let root = fixture_path("workspace-ancestor-manifest-dependencies");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert_eq!(
         unlisted_sites_for(&results, "root-runtime-lib"),
@@ -561,7 +561,7 @@ fn ancestor_manifest_satisfies_private_and_non_production_imports() {
 fn ancestor_declaration_is_credited_when_it_satisfies_a_descendant_import() {
     let root = fixture_path("workspace-ancestor-manifest-dependencies");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let reported = unused_dependency_names_for(&results, "packages/tool/package.json");
     assert!(
@@ -586,7 +586,7 @@ fn ancestor_declaration_is_credited_when_it_satisfies_a_descendant_import() {
 fn ancestor_credit_passes_peer_only_declarations() {
     let root = fixture_path("workspace-ancestor-peer-only-chain");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let manifest = root.join("packages/kit/package.json");
     let reported: Vec<&str> = results
@@ -610,7 +610,7 @@ fn ancestor_credit_passes_peer_only_declarations() {
 fn root_declaration_is_credited_only_through_the_nearest_manifest() {
     let root = fixture_path("root-dependency-nearest-manifest-credit");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let names_at = |deps: Vec<&fallow_types::results::UnusedDependency>, manifest: &str| {
         let path = root.join(manifest);
@@ -656,7 +656,7 @@ fn root_declaration_is_credited_only_through_the_nearest_manifest() {
 fn root_finding_names_the_workspaces_that_declare_and_import_the_package() {
     let root = fixture_path("root-dependency-nearest-manifest-credit");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let finding_at = |name: &str, manifest: &str| {
         let path = root.join(manifest);
@@ -743,7 +743,7 @@ fn package_less_tsconfig_reference_credits_nearest_package_workspace() {
     .expect("write referenced source");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results
@@ -787,7 +787,7 @@ fn peer_dependency_of_used_installed_package_is_not_unused() {
     .expect("write react-dom package");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused_dep_names: Vec<&str> = results
         .unused_dependencies
         .iter()
@@ -853,7 +853,7 @@ fn peer_dependency_of_parent_installed_package_is_not_unused() {
     .expect("write workspace root package");
 
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused_dep_names: Vec<&str> = results
         .unused_dependencies
         .iter()
@@ -874,7 +874,7 @@ fn peer_dependency_of_parent_installed_package_is_not_unused() {
 fn optional_peer_of_used_dependency_is_not_unused() {
     let root = fixture_path("optional-peer-of-used-dependency");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let mut unused_dep_names: Vec<&str> = results
         .unused_dependencies
         .iter()
@@ -896,7 +896,7 @@ fn optional_peer_of_used_dependency_is_not_unused() {
 fn dev_dependency_listed_as_own_peer_is_not_unused() {
     let root = fixture_path("dev-dependency-listed-as-own-peer");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let mut unused_dev: Vec<(String, &str)> = results
         .unused_dev_dependencies
         .iter()
@@ -930,7 +930,7 @@ fn dev_dependency_listed_as_own_peer_is_not_unused() {
 fn subpath_imports_resolve_correctly() {
     let root = fixture_path("subpath-imports");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unresolved_imports.is_empty(),
@@ -967,7 +967,7 @@ fn subpath_imports_resolve_correctly() {
 fn package_imports_missing_dist_resolve_to_source() {
     let root = fixture_path("package-imports-missing-dist");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unresolved_specifiers: Vec<&str> = results
         .unresolved_imports
@@ -1058,7 +1058,7 @@ fn package_imports_external_targets_credit_dependency_usage() {
     .expect("write source");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unresolved_specifiers: Vec<&str> = results
         .unresolved_imports
         .iter()
@@ -1149,7 +1149,7 @@ fn issue_1008_pnpm_workspace_dependency_imported_from_subpackage_root() {
         .expect("symlink workspace package");
 
     let config = create_config(consumer);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused_dep_names: Vec<&str> = results
         .unused_dependencies
         .iter()
@@ -1203,7 +1203,7 @@ fn package_imports_array_fallback_resolves_reachable_target() {
     .expect("write feature");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unresolved_specifiers: Vec<&str> = results
         .unresolved_imports
         .iter()
@@ -1250,7 +1250,7 @@ fn package_exports_array_fallback_resolves_self_package_source() {
     .expect("write feature");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unresolved_specifiers: Vec<&str> = results
         .unresolved_imports
         .iter()
@@ -1278,7 +1278,7 @@ fn ignore_patterns_applied_to_workspace_package_json_for_unused_deps() {
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None);
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let dist_findings: Vec<String> = results
         .unused_dependencies
@@ -1348,7 +1348,7 @@ fn unused_dependency_names_for(
 fn private_sibling_bundled_dependency_is_credited_to_the_consumer() {
     let root = fixture_path("private-workspace-bundled-dependencies");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let reported = unused_dependency_names_for(&results, "packages/workspace-a/package.json");
 
@@ -1380,7 +1380,7 @@ fn externalizing_consumer_gets_no_bundled_credit() {
         "private-workspace-externalized-bun-build",
     ] {
         let config = create_config(fixture_path(fixture));
-        let results = fallow_core::analyze(&config).expect("analysis should succeed");
+        let results = crate::run(&config).expect("analysis should succeed");
 
         let reported = unused_dependency_names_for(&results, "packages/consumer/package.json");
         assert_eq!(
@@ -1409,7 +1409,7 @@ fn esbuild_external_in_test_file_keeps_bundled_credit() {
         "private-workspace-esbuild-external-in-tsx-test",
     ] {
         let config = create_config(fixture_path(fixture));
-        let results = fallow_core::analyze(&config).expect("analysis should succeed");
+        let results = crate::run(&config).expect("analysis should succeed");
 
         let reported = unused_dependency_names_for(&results, "packages/consumer/package.json");
         assert!(
@@ -1456,7 +1456,7 @@ fn published_sibling_does_not_credit_bundled_dependency() {
     );
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let reported = unused_dependency_names_for(&results, "packages/consumer/package.json");
     assert!(
@@ -1517,7 +1517,7 @@ fn transitive_private_chain_credits_the_deepest_sibling_imports() {
     );
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let reported = unused_dependency_names_for(&results, "packages/app/package.json");
     assert!(
@@ -1569,7 +1569,7 @@ fn cyclic_private_workspace_graph_terminates() {
     );
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let reported = unused_dependency_names_for(&results, "packages/alpha/package.json");
     assert!(
@@ -1615,7 +1615,7 @@ fn dev_dependency_of_a_private_sibling_is_not_credited() {
     );
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let reported = unused_dependency_names_for(&results, "packages/consumer/package.json");
     assert!(
@@ -1632,7 +1632,7 @@ fn dev_dependency_of_a_private_sibling_is_not_credited() {
 fn empty_specifier_list_import_credits_package_and_file() {
     let root = fixture_path("empty-specifier-import-credit");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_dep_names: Vec<&str> = results
         .unused_dependencies
@@ -1670,7 +1670,7 @@ fn empty_specifier_list_import_credits_package_and_file() {
 fn module_augmentation_credits_package() {
     let root = fixture_path("module-augmentation-package-credit");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_dev_dep_names: Vec<&str> = results
         .unused_dev_dependencies
@@ -1706,7 +1706,7 @@ fn module_augmentation_credits_package() {
 fn plugin_tooling_dev_dependency_needs_config_or_reference() {
     let root = fixture_path("plugin-tooling-credit");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused_dev_dep_names: Vec<&str> = results
         .unused_dev_dependencies
@@ -1734,7 +1734,7 @@ fn plugin_tooling_dev_dependency_needs_config_or_reference() {
 fn types_dev_dependency_needs_target_or_ambient_globals() {
     let root = fixture_path("types-package-credit");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused_dev_dep_names: Vec<&str> = results
         .unused_dev_dependencies
@@ -1762,7 +1762,7 @@ fn types_dev_dependency_needs_target_or_ambient_globals() {
 fn catalogue_cli_dev_dependency_needs_reference_or_config() {
     let root = fixture_path("catalogue-cli-credit");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused_dev_dep_names: Vec<&str> = results
         .unused_dev_dependencies
@@ -1789,7 +1789,7 @@ fn catalogue_cli_dev_dependency_needs_reference_or_config() {
 fn postcss_config_credits_plugins_without_postcss_dependency() {
     let root = fixture_path("postcss-config-without-postcss-dependency");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_dev_dep_names: Vec<&str> = results
         .unused_dev_dependencies
@@ -1821,7 +1821,7 @@ fn postcss_config_credits_plugins_without_postcss_dependency() {
 fn script_binary_credits_installing_package_without_node_modules() {
     let root = fixture_path("script-binary-package-credit");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused_dev_dep_names: Vec<&str> = results
         .unused_dev_dependencies
@@ -1844,7 +1844,7 @@ fn script_binary_credits_installing_package_without_node_modules() {
 fn plugin_tooling_root_dev_dependency_credited_by_workspace_config() {
     let root = fixture_path("plugin-tooling-workspace-config");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused_dev_dep_names: Vec<&str> = results
         .unused_dev_dependencies
@@ -1864,7 +1864,7 @@ fn plugin_tooling_root_dev_dependency_credited_by_workspace_config() {
 
 fn unused_dev_dependency_names(fixture: &str) -> Vec<String> {
     let config = create_config(fixture_path(fixture));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let mut names: Vec<String> = results
         .unused_dev_dependencies
         .iter()
@@ -1924,8 +1924,7 @@ fn root_dependency_used_only_through_a_workspace_gets_one_finding() {
         names
     };
 
-    let default =
-        fallow_core::analyze(&create_config(root.clone())).expect("analysis should succeed");
+    let default = crate::run(&create_config(root.clone())).expect("analysis should succeed");
     assert_eq!(
         root_names(default.unused_dependencies.iter().map(|d| &d.dep).collect()),
         vec!["assert-lib".to_string(), "schema-lib".to_string()],
@@ -1941,7 +1940,7 @@ fn root_dependency_used_only_through_a_workspace_gets_one_finding() {
         "an unused root entry must not also get a test-only finding, got: {test_only:?}"
     );
 
-    let production = fallow_core::analyze(&super::common::create_production_config(root))
+    let production = crate::run(&super::common::create_production_config(root))
         .expect("production analysis should succeed");
     assert!(
         root_names(
@@ -2077,7 +2076,7 @@ fn napi_rs_source_package_without_optional_dependencies_credits_generated_code()
     write_napi_source_package(root);
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     assert_napi_source_package_credited(&results);
 }
 
@@ -2096,7 +2095,7 @@ fn napi_rs_source_package_credits_generated_code_in_workspaces() {
     write_napi_source_package(&root.join("packages/native"));
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     assert_napi_source_package_credited(&results);
 }
 
@@ -2135,7 +2134,7 @@ fn napi_rs_loader_in_a_subdirectory_credits_platform_packages() {
     fs::write(root.join("binding/wasi-worker.mjs"), NAPI_WASI_WORKER).expect("write wasi worker");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unlisted: Vec<&str> = results
         .unlisted_dependencies
         .iter()
@@ -2241,7 +2240,7 @@ fn napi_rs_generated_loader_is_not_a_duplicate_export_source() {
     write_napi_wrapper_package(root);
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     assert_napi_wrapper_package_clean(&results);
 }
 
@@ -2260,6 +2259,6 @@ fn napi_rs_generated_loader_is_not_a_duplicate_export_source_in_workspaces() {
     write_napi_wrapper_package(&root.join("packages/native"));
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     assert_napi_wrapper_package_clean(&results);
 }

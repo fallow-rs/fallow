@@ -437,6 +437,7 @@ fn materialize_blob_chunk(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    fallow_process::close_inherited_descriptors(&mut command);
     let child = command
         .spawn()
         .map_err(|error| EngineError::new(format!("could not start Git object reader: {error}")))?;
@@ -642,6 +643,7 @@ impl BatchBlobReader {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
+        fallow_process::close_inherited_descriptors(&mut command);
         let mut child = command.spawn().map_err(|error| {
             EngineError::new(format!("could not start Git object reader: {error}"))
         })?;

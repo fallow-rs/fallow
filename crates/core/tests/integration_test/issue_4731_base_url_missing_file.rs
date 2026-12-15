@@ -21,7 +21,7 @@ struct Findings {
 fn analyze(root: &Path) -> Findings {
     let mut config = create_config(root.to_path_buf());
     config.entry_patterns = vec!["src/main.ts".to_string()];
-    let results = fallow_core::analyze(&config).expect("analysis");
+    let results = crate::run(&config).expect("analysis");
     Findings {
         unresolved: results
             .unresolved_imports

@@ -83,8 +83,8 @@ fn unused_types_of(results: &fallow_core::results::AnalysisResults, file: &str) 
 
 #[test]
 fn import_equals_require_makes_the_target_reachable() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let unused_files = unused_files(&results);
 
     // Every one of these is reached through an `import X = require(...)`
@@ -119,8 +119,8 @@ fn import_equals_require_makes_the_target_reachable() {
 /// way: the sibling reports, the accessed export does not.
 #[test]
 fn import_equals_narrows_members_like_a_namespace_import() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
 
     assert_eq!(
         unused_exports_of(&results, "src/narrowed.ts"),
@@ -140,8 +140,8 @@ fn import_equals_narrows_members_like_a_namespace_import() {
 /// this binding as it does to a namespace import.
 #[test]
 fn import_equals_used_as_a_whole_object_credits_the_star_chain() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let pairs = unused_export_pairs(&results);
     let unused_files = unused_files(&results);
 
@@ -172,8 +172,8 @@ fn import_equals_used_as_a_whole_object_credits_the_star_chain() {
 /// `unused-type` row the namespace import never produces.
 #[test]
 fn import_equals_narrows_type_members_like_a_namespace_import() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
 
     assert_eq!(
         unused_types_of(&results, "src/typed.ts"),
@@ -200,8 +200,8 @@ fn import_equals_narrows_type_members_like_a_namespace_import() {
 /// Without that binding name the whole target would report.
 #[test]
 fn import_equals_destructuring_off_the_binding_narrows_like_a_namespace_import() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
 
     assert_eq!(
         unused_exports_of(&results, "src/destructured.ts"),
@@ -225,8 +225,8 @@ fn import_equals_destructuring_off_the_binding_narrows_like_a_namespace_import()
 /// body.
 #[test]
 fn export_import_equals_on_an_entry_point_credits_the_whole_module() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let unused_files = unused_files(&results);
 
     for file in ["src/entry-reexport.ts", "src/entry-reexport-esm.ts"] {
@@ -252,8 +252,8 @@ fn export_import_equals_on_an_entry_point_credits_the_whole_module() {
 /// `import * as X` twin, which reports exactly the same way.
 #[test]
 fn an_unreferenced_import_equals_binding_credits_nothing() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let unused_files = unused_files(&results);
 
     for (file, export, type_name) in [
@@ -292,8 +292,8 @@ fn an_unreferenced_import_equals_binding_credits_nothing() {
 /// does. That direction loses a finding, it does not invent one.
 #[test]
 fn a_shadowed_export_import_equals_keeps_the_targets_credit() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let unused_files = unused_files(&results);
 
     for file in [
@@ -336,8 +336,8 @@ fn a_shadowed_export_import_equals_keeps_the_targets_credit() {
 /// same shadowing parameter, and must report the same way.
 #[test]
 fn a_shadowed_export_import_equals_keeps_a_genuine_whole_object_use() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let unused_files = unused_files(&results);
 
     for file in ["src/shadowed-target.ts", "src/shadowed-esm-target.ts"] {
@@ -359,8 +359,8 @@ fn a_shadowed_export_import_equals_keeps_a_genuine_whole_object_use() {
 /// has to be recorded: without it the package is a false `unused-dependency`.
 #[test]
 fn export_import_equals_inside_an_ambient_module_credits_the_package() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
 
     let unused: Vec<String> = results
         .unused_dependencies
@@ -390,8 +390,8 @@ fn export_import_equals_inside_an_ambient_module_credits_the_package() {
 /// devDependency as production usage.
 #[test]
 fn type_only_import_equals_is_not_a_runtime_dependency() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
 
     let in_production: Vec<String> = results
         .dev_dependencies_in_production
@@ -432,8 +432,8 @@ fn type_only_import_equals_is_not_a_runtime_dependency() {
 /// unresolved import or an unlisted dependency.
 #[test]
 fn import_equals_entity_name_is_a_local_alias_not_an_import() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
 
     let unresolved: Vec<String> = results
         .unresolved_imports

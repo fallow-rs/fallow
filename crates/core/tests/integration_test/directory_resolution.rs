@@ -28,7 +28,7 @@ fn project(files: &[(&str, &str)]) -> tempfile::TempDir {
 fn unused_files(root: &Path) -> Vec<String> {
     let mut config = create_config(root.to_path_buf());
     config.entry_patterns = vec!["src/index.*".to_string()];
-    fallow_core::analyze(&config)
+    crate::run(&config)
         .expect("analysis")
         .unused_files
         .iter()
@@ -46,10 +46,11 @@ fn unused_files(root: &Path) -> Vec<String> {
 fn assert_edge(root: &Path, from: &str, target: &str, expected: bool) {
     let mut config = create_config(root.to_path_buf());
     config.entry_patterns = vec!["src/index.*".to_string()];
-    let graph = fallow_core::analyze_with_trace(&config)
+    let graph = crate::common::trace(&config)
         .expect("analysis with graph")
         .graph
         .expect("retained graph");
+    let graph = graph.graph_for_test();
     let source = graph
         .modules()
         .iter()
@@ -342,7 +343,7 @@ fn cache_from_before_script_extension_policy_is_rejected_on_unchanged_files() {
     ]);
     let cache = tempfile::tempdir().expect("cache");
     let config = create_config_with_cache(dir.path().to_path_buf(), cache.path().to_path_buf());
-    let cold = fallow_core::analyze(&config).expect("cold analysis");
+    let cold = crate::run(&config).expect("cold analysis");
     let mut store = fallow_core::graph_cache::GraphCacheStore::load(
         fallow_io::path_guard::CacheTarget::inside(cache.path()),
     )
@@ -360,7 +361,7 @@ fn cache_from_before_script_extension_policy_is_rejected_on_unchanged_files() {
         Some(CacheRejection::VersionMismatch),
         "the previous graph version must never replay after this resolution change"
     );
-    let warm = fallow_core::analyze(&config).expect("upgraded analysis");
+    let warm = crate::run(&config).expect("upgraded analysis");
     assert_eq!(
         serde_json::to_value(&cold).expect("cold JSON"),
         serde_json::to_value(&warm).expect("warm JSON"),

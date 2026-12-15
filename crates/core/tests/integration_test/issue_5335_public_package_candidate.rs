@@ -101,7 +101,7 @@ fn analyze(
 ) -> (ResolvedConfig, fallow_core::results::AnalysisResults) {
     let mut config = create_config(root.to_path_buf());
     config.public_packages = public_packages.iter().map(ToString::to_string).collect();
-    let results = fallow_core::analyze(&config).expect("analysis succeeds");
+    let results = crate::run(&config).expect("analysis succeeds");
     (config, results)
 }
 
@@ -240,7 +240,7 @@ fn a_finding_that_an_override_turns_off_does_not_count() {
             },
         )],
     );
-    let _ = fallow_core::analyze(&config).expect("analysis succeeds");
+    let _ = crate::run(&config).expect("analysis succeeds");
 
     assert!(reported(&config).is_empty());
 }

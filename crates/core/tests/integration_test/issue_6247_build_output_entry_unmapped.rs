@@ -90,7 +90,7 @@ fn unused_paths(
 }
 
 fn analyze(config: &ResolvedConfig) -> fallow_core::results::AnalysisResults {
-    fallow_core::analyze(config).expect("analysis succeeds")
+    crate::run(config).expect("analysis succeeds")
 }
 
 #[test]

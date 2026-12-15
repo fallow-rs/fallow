@@ -9,7 +9,7 @@ use super::common::{create_config, fixture_path};
 fn unused_type_only_namespace_reports_as_unused_type() {
     let root = fixture_path("type-only-namespace");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_export_names: Vec<&str> = results
         .unused_exports

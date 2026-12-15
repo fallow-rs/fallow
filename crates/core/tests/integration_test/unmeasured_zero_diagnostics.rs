@@ -41,7 +41,7 @@ fn a_project_without_node_modules_is_reported() {
     write_minimal_project(&root);
     let config = create_config_with_cache(root, temp.path().join("cache"));
 
-    let _ = fallow_core::analyze(&config).expect("analysis succeeds without node_modules");
+    let _ = crate::run(&config).expect("analysis succeeds without node_modules");
 
     assert!(
         diagnostic_ids(&config.root)
@@ -59,7 +59,7 @@ fn an_installed_project_reports_no_missing_node_modules() {
     std::fs::create_dir_all(root.join("node_modules")).expect("create node_modules");
     let config = create_config_with_cache(root, temp.path().join("cache"));
 
-    let _ = fallow_core::analyze(&config).expect("analysis succeeds");
+    let _ = crate::run(&config).expect("analysis succeeds");
 
     assert!(
         !diagnostic_ids(&config.root)
@@ -76,7 +76,7 @@ fn unconfigured_boundaries_and_rule_packs_are_reported() {
     write_minimal_project(&root);
     let config = create_config_with_cache(root, temp.path().join("cache"));
 
-    let _ = fallow_core::analyze(&config).expect("analysis succeeds");
+    let _ = crate::run(&config).expect("analysis succeeds");
 
     let ids = diagnostic_ids(&config.root);
     assert!(
@@ -98,7 +98,7 @@ fn a_disabled_check_is_the_users_own_zero_and_is_not_reported() {
     config.rules.boundary_violation = Severity::Off;
     config.rules.policy_violation = Severity::Off;
 
-    let _ = fallow_core::analyze(&config).expect("analysis succeeds");
+    let _ = crate::run(&config).expect("analysis succeeds");
 
     let ids = diagnostic_ids(&config.root);
     assert!(
@@ -145,7 +145,7 @@ fn an_active_client_server_leak_rule_without_client_roots_is_reported() {
     let mut config = create_config_with_cache(root, temp.path().join("cache"));
     config.rules.security_client_server_leak = Severity::Warn;
 
-    let results = fallow_core::analyze(&config).expect("analysis succeeds");
+    let results = crate::run(&config).expect("analysis succeeds");
 
     assert!(results.security_findings.is_empty());
     let ids = diagnostic_ids(&config.root);
@@ -169,7 +169,7 @@ fn a_client_root_suppresses_the_no_client_roots_diagnostic() {
     let mut config = create_config_with_cache(root, temp.path().join("cache"));
     config.rules.security_client_server_leak = Severity::Warn;
 
-    let results = fallow_core::analyze(&config).expect("analysis succeeds");
+    let results = crate::run(&config).expect("analysis succeeds");
 
     assert_eq!(results.security_findings.len(), 1);
     let ids = diagnostic_ids(&config.root);
@@ -188,7 +188,7 @@ fn a_disabled_client_server_leak_rule_is_not_reported() {
     let mut config = create_config_with_cache(root, temp.path().join("cache"));
     config.rules.security_client_server_leak = Severity::Off;
 
-    let _ = fallow_core::analyze(&config).expect("analysis succeeds");
+    let _ = crate::run(&config).expect("analysis succeeds");
 
     let ids = diagnostic_ids(&config.root);
     assert!(

@@ -6,7 +6,7 @@ use super::common::{create_config, fixture_path};
 fn page_directories_of_the_pages_plugin_call_are_entry_points() {
     let root = fixture_path("vite-plugin-pages-plugin");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_paths: Vec<String> = results
         .unused_files

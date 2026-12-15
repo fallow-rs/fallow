@@ -30,6 +30,7 @@ fn external_plugin_config(root: &std::path::Path) -> fallow_config::ResolvedConf
         unused_component_props: fallow_config::UnusedComponentPropsConfig::default(),
         circular_dependencies: fallow_config::CircularDependenciesConfig::default(),
         effect: fallow_config::EffectConfig::default(),
+        test_only_exports: fallow_config::TestOnlyExportsConfig::default(),
         low_signal_tests: fallow_config::LowSignalTestsConfig::default(),
         duplicates: fallow_config::DuplicatesConfig::default(),
         similar_code: fallow_config::SimilarCodeConfig::default(),
@@ -67,7 +68,7 @@ fn external_plugin_config(root: &std::path::Path) -> fallow_config::ResolvedConf
 fn external_plugin_entry_points_discovered() {
     let root = fixture_path("external-plugins");
     let config = external_plugin_config(&root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_file_names: Vec<String> = results
         .unused_files
@@ -148,7 +149,7 @@ fn plugin_entry_points_carry_correct_plugin_name() {
 fn external_plugin_used_exports_respected() {
     let root = fixture_path("external-plugins");
     let config = external_plugin_config(&root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_export_names: Vec<&str> = results
         .unused_exports
@@ -175,7 +176,7 @@ fn external_plugin_used_exports_respected() {
 fn external_plugin_tooling_dependencies_not_flagged() {
     let root = fixture_path("external-plugins");
     let config = external_plugin_config(&root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_dev_dep_names: Vec<&str> = results
         .unused_dev_dependencies
@@ -232,7 +233,7 @@ fn is_unused(unused: &[String], suffix: &str) -> bool {
 fn manifest_entries_seed_plugin_trees_from_manifests() {
     let root = fixture_path("manifest-entries-external");
     let config = manifest_config(&root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_rel_paths(&results);
 
     // browser + server + extraPublicDirs seeds are all reachable, plus transitive helper.
@@ -268,7 +269,7 @@ fn manifest_entries_are_load_bearing() {
     let root = fixture_path("manifest-entries-external");
     let mut config = manifest_config(&root);
     config.external_plugins = vec![];
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_rel_paths(&results);
 
     for should_be_unused in [
@@ -287,7 +288,7 @@ fn manifest_entries_are_load_bearing() {
 fn external_plugin_config_patterns_always_used() {
     let root = fixture_path("external-plugins");
     let config = external_plugin_config(&root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_file_names: Vec<String> = results
         .unused_files

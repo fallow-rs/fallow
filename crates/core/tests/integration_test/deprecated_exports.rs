@@ -3,7 +3,7 @@ use super::common::{create_config, fixture_path};
 fn analyze_with_rule(severity: fallow_config::Severity) -> fallow_core::results::AnalysisResults {
     let mut config = create_config(fixture_path("deprecated-export-in-use"));
     config.rules.deprecated_exports_in_use = severity;
-    fallow_core::analyze(&config).expect("analysis should succeed")
+    crate::run(&config).expect("analysis should succeed")
 }
 
 fn finding<'a>(
@@ -42,7 +42,7 @@ fn deprecated_export_with_importers_reports_count_and_capped_sorted_sample() {
         config.rules.deprecated_exports_in_use,
         fallow_config::Severity::Warn
     );
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let old = finding(&results, "oldHelper").expect("oldHelper is reported");
 
     assert_eq!(old.consumer_count, 12, "the count is exact");

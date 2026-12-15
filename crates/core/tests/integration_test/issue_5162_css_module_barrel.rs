@@ -6,7 +6,7 @@ use super::common::{create_config, fixture_path};
 #[test]
 fn barrel_re_export_of_css_module_default_credits_read_classes() {
     let root = fixture_path("issue-5162-css-module-barrel");
-    let results = fallow_core::analyze(&create_config(root)).expect("analysis should succeed");
+    let results = crate::run(&create_config(root)).expect("analysis should succeed");
     let unused: Vec<(String, String)> = results
         .unused_exports
         .iter()

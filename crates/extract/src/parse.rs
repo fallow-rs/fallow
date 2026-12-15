@@ -58,6 +58,9 @@ struct JsxRetryParse {
 
 fn source_type_for_path(path: &Path) -> SourceType {
     match path.extension().and_then(|ext| ext.to_str()) {
+        // Discovery admits a file without an extension only as a Node.js
+        // `bin` script. Its module kind comes from the content, as for `.js`.
+        None => SourceType::unambiguous(),
         Some("gts") => SourceType::ts(),
         Some("gjs") => SourceType::mjs(),
         _ => SourceType::from_path(path).unwrap_or_default(),

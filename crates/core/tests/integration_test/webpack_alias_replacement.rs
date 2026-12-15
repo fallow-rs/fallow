@@ -108,7 +108,7 @@ fn relative_key_replacement_exports_are_used_with_include_entry_exports() {
 
     let mut config = create_config(root.to_path_buf());
     config.include_entry_exports = true;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         unused_file_keys(&results, root).is_empty(),
@@ -143,7 +143,7 @@ fn installed_package_key_replacement_exports_are_used_with_include_entry_exports
 
     let mut config = create_config(root.to_path_buf());
     config.include_entry_exports = true;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         unused_file_keys(&results, root).is_empty(),
@@ -178,7 +178,7 @@ fn missing_package_key_keeps_precise_export_tracking() {
 
     let mut config = create_config(root.to_path_buf());
     config.include_entry_exports = true;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert_eq!(
         unused_export_keys(&results, root),
@@ -211,7 +211,7 @@ fn path_alias_key_keeps_precise_export_tracking() {
 
     let mut config = create_config(root.to_path_buf());
     config.include_entry_exports = true;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert_eq!(
         unused_export_keys(&results, root),
@@ -241,7 +241,7 @@ fn exact_match_installed_package_key_seeds_the_replacement() {
 
     let mut config = create_config(root.to_path_buf());
     config.include_entry_exports = true;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         unused_file_keys(&results, root).is_empty(),

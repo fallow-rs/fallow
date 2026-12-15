@@ -6,7 +6,7 @@ use super::common::{create_config, fixture_path};
 fn icon_imports_credit_their_icon_sets_and_are_not_unlisted() {
     let root = fixture_path("unplugin-icons-plugin");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unlisted: Vec<&str> = results
         .unlisted_dependencies

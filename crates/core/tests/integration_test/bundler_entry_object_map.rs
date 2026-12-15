@@ -3,7 +3,7 @@ use super::common::{create_config, fixture_path};
 fn unused_file_paths(fixture: &str) -> Vec<String> {
     let root = fixture_path(fixture);
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     results
         .unused_files

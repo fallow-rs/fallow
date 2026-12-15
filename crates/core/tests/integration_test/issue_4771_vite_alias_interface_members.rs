@@ -19,7 +19,7 @@ fn members_that_implement_an_aliased_interface_are_used() {
     let root = fixture_path("issue-4771-vite-alias-interface-members");
     let mut config = create_config(root);
     config.rules.unused_class_members = fallow_config::Severity::Error;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let files: Vec<String> = results
         .unused_files

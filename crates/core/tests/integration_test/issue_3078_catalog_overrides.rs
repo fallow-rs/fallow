@@ -21,7 +21,7 @@ use super::common::{create_config, fixture_path};
 fn catalog_references_in_overrides_count_as_consumers() {
     let root = fixture_path("issue-3078-catalog-overrides");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let actual: FxHashSet<(&str, &str)> = results
         .unused_catalog_entries
@@ -36,7 +36,7 @@ fn catalog_references_in_overrides_count_as_consumers() {
 fn named_catalog_reference_in_override_uses_target_package() {
     let root = fixture_path("issue-3078-catalog-overrides");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         !results.unused_catalog_entries.iter().any(|e| {
@@ -50,7 +50,7 @@ fn named_catalog_reference_in_override_uses_target_package() {
 fn unresolved_catalog_references_in_overrides_are_reported_with_locations() {
     let root = fixture_path("issue-3078-catalog-overrides");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let strip = |p: &std::path::Path| -> String {
         p.strip_prefix(&config.root)
@@ -99,7 +99,7 @@ type UnresolvedTuples = FxHashSet<(String, String, String, u32)>;
 /// and `(catalog, entry, file, line)` tuples for unresolved references.
 fn catalog_findings(fixture: &str) -> (UnusedPairs, UnresolvedTuples) {
     let config = create_config(fixture_path(fixture));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = results
         .unused_catalog_entries
         .iter()

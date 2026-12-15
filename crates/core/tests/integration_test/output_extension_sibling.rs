@@ -36,7 +36,7 @@ fn project() -> tempfile::TempDir {
 fn output_extension_import_maps_to_the_sibling_typescript_source() {
     let tmp = project();
     let root = tmp.path();
-    let results = fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis");
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis");
 
     let unresolved: Vec<&str> = results
         .unresolved_imports

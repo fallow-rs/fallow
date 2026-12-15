@@ -65,6 +65,7 @@ fn suppressed_test_results(root: &Path) -> AnalysisResults {
                 stale_entry: make_stale(23),
                 candidates: vec![SuppressedSemanticCandidate::TestOnlyExport {
                     path: root.join("src/api.ts"),
+                    is_type_only: false,
                     export_name: "testOnly".to_string(),
                     line: 24,
                     col: 0,
@@ -74,6 +75,7 @@ fn suppressed_test_results(root: &Path) -> AnalysisResults {
                 stale_entry: make_stale(27),
                 candidates: vec![SuppressedSemanticCandidate::TestOnlyExport {
                     path: root.join("src/api.ts"),
+                    is_type_only: false,
                     export_name: "prodUsed".to_string(),
                     line: 28,
                     col: 0,

@@ -94,8 +94,7 @@ fn gitignored_workspace_members_have_no_dependency_findings() {
     let root = directory.path();
     write_workspace(root);
 
-    let results =
-        fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis should succeed");
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis should succeed");
 
     let mut unused: Vec<&str> = results
         .unused_dependencies
@@ -123,8 +122,7 @@ fn workspace_alias_resolves_to_the_aliased_package() {
     let root = directory.path();
     write_workspace(root);
 
-    let results =
-        fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis should succeed");
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis should succeed");
 
     let unresolved: Vec<&str> = results
         .unresolved_imports
@@ -160,8 +158,7 @@ fn workspace_alias_subpath_without_export_is_unresolved() {
         "import { pack } from 'vite/pack';\nimport { client } from 'vite/client';\nexport const run = [pack, client];\n",
     );
 
-    let results =
-        fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis should succeed");
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis should succeed");
 
     let unresolved: Vec<&str> = results
         .unresolved_imports

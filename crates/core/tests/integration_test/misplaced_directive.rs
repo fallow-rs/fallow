@@ -19,7 +19,7 @@ fn fixture_config(name: &str) -> fallow_config::ResolvedConfig {
 #[test]
 fn post_import_directive_is_flagged_once() {
     let config = fixture_config("misplaced-directive");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let findings: Vec<(String, String)> = results
         .misplaced_directives
@@ -48,7 +48,7 @@ fn post_import_directive_is_flagged_once() {
 #[test]
 fn leading_directive_is_not_flagged() {
     let config = fixture_config("misplaced-directive");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     // app/widget.tsx carries a correctly-positioned leading "use client", which
     // oxc places in `program.directives`; it must never be flagged.
@@ -66,7 +66,7 @@ fn leading_directive_is_not_flagged() {
 #[test]
 fn no_findings_when_next_is_absent() {
     let config = fixture_config("misplaced-directive-no-next");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.misplaced_directives.is_empty(),
@@ -80,7 +80,7 @@ fn no_findings_when_next_is_absent() {
 #[test]
 fn waku_project_flags_misplaced_directive() {
     let config = fixture_config("misplaced-directive-waku");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.misplaced_directives.iter().any(|f| f
@@ -103,7 +103,7 @@ fn waku_project_flags_misplaced_directive() {
 #[test]
 fn waku_project_does_not_flag_next_specific_rules() {
     let config = fixture_config("misplaced-directive-waku");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.invalid_client_exports.is_empty(),

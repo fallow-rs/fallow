@@ -38,7 +38,7 @@ fn analyze(files: &[(&str, &str)]) -> Outcome {
         write(&root.join(path), contents);
     }
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unlisted = results
         .unlisted_dependencies
         .iter()
@@ -246,7 +246,7 @@ fn a_scratch_analysis_keeps_the_runtime_call_diagnostic_out_of_the_registry() {
         scope
             .spawn(|| {
                 fallow_types::diagnostic_scope::with_scratch_diagnostics(|| {
-                    fallow_core::analyze(&config).expect("analysis should succeed")
+                    crate::run(&config).expect("analysis should succeed")
                 })
             })
             .join()

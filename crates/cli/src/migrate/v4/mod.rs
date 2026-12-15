@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 use fallow_config::{ConfigFormat, FallowConfig, OutputFormat, render_config_edits};
 use fallow_engine::baseline::{
-    BaselineConfigKeys, BaselineFile, BaselineKind, configured_baseline,
+    BaselineConfigKeys, BaselineFile, BaselineKind, CloneKeys, configured_baseline,
 };
 use serde_json::{Value, json};
 
@@ -123,6 +123,9 @@ fn plan(root: &Path, explicit: Option<&Path>, preserve: bool) -> Result<Plan, St
         before.clone()
     };
     let mut after = before.clone();
+    // Strict v4 deserialization accepts only full keys. Keep the array in
+    // place so the migration pins the mode even when the key list is empty.
+    let ignored = take_ignored_clones(&mut after)?;
     config::upgrade(&mut after, &effective, preserve, &mut plan.notes)?;
     if let Some(value) = before
         .pointer("/regression/baseline")
@@ -151,6 +154,9 @@ fn plan(root: &Path, explicit: Option<&Path>, preserve: bool) -> Result<Plan, St
     if merged == before {
         merged = after.clone();
     } else {
+        if ignored.is_some() {
+            take_ignored_clones(&mut merged)?;
+        }
         config::upgrade(&mut merged, &before, preserve, &mut Vec::new())?;
     }
     // The resolver has already applied the parent configs.
@@ -158,9 +164,19 @@ fn plan(root: &Path, explicit: Option<&Path>, preserve: bool) -> Result<Plan, St
         .as_object_mut()
         .ok_or("Expected a config object")?
         .remove("extends");
-    let settings =
+    let mut settings: FallowConfig =
         serde_json::from_value(merged).map_err(|e| format!("Invalid Fallow config: {e}"))?;
-    let saved_symlinks = add_baselines(&mut plan, &settings)?;
+    let mut clones = CloneKeys::new(&root);
+    if let Some(keys) = ignored {
+        let full = clones.ignored(&keys, &settings)?;
+        if full != keys {
+            plan.notes
+                .push("Check the recovered clone keys against the original revision.".into());
+        }
+        after["duplicates"]["ignoredClones"] = json!(full);
+        settings.duplicates.ignored_clones = full;
+    }
+    let saved_symlinks = add_baselines(&mut plan, &settings, &mut clones)?;
     // A v4 container records the symlink policy. Keep it when the config
     // leaves the policy implicit and the upgrade would pin the v3 default.
     if let Some(ignore) = saved_symlinks
@@ -185,7 +201,20 @@ fn plan(root: &Path, explicit: Option<&Path>, preserve: bool) -> Result<Plan, St
     Ok(plan)
 }
 
-fn add_baselines(plan: &mut Plan, config: &FallowConfig) -> Result<Option<bool>, String> {
+fn take_ignored_clones(value: &mut Value) -> Result<Option<Vec<String>>, String> {
+    let Some(keys) = value.pointer_mut("/duplicates/ignoredClones") else {
+        return Ok(None);
+    };
+    serde_json::from_value(std::mem::replace(keys, json!([])))
+        .map(Some)
+        .map_err(|e| format!("Invalid duplicates.ignoredClones: {e}"))
+}
+
+fn add_baselines(
+    plan: &mut Plan,
+    config: &FallowConfig,
+    clones: &mut CloneKeys<'_>,
+) -> Result<Option<bool>, String> {
     let mut saved_symlinks = None;
     let keys = BaselineConfigKeys {
         baselines: &config.baselines,
@@ -199,7 +228,7 @@ fn add_baselines(plan: &mut Plan, config: &FallowConfig) -> Result<Option<bool>,
             continue;
         };
         let mut edit = Edit::read(&plan.root, &path)?;
-        let source: Value = serde_json::from_str(&edit.before).map_err(|e| e.to_string())?;
+        let mut source: Value = serde_json::from_str(&edit.before).map_err(|e| e.to_string())?;
         let upgrade = if source.get("version").is_some() {
             if matches!(kind, BaselineKind::Dupes) {
                 saved_symlinks = source
@@ -209,6 +238,12 @@ fn add_baselines(plan: &mut Plan, config: &FallowConfig) -> Result<Option<bool>,
             }
             BaselineFile::migrate_keys(source)?
         } else {
+            if matches!(kind, BaselineKind::Dupes) && source.is_object() {
+                let keys = clones.baseline(&source, config)?;
+                if !keys.is_empty() {
+                    source["normalized_clone_fingerprints"] = json!(keys);
+                }
+            }
             Some(super::baseline::convert(source, config)?)
         };
         let file = BaselineFile::parse(upgrade.as_deref().unwrap_or(&edit.before))?;

@@ -1285,12 +1285,22 @@ impl FallowConfig {
             let old_paths = ["deadCodeBaseline", "healthBaseline", "dupesBaseline"]
                 .iter()
                 .any(|key| value["audit"].get(key).is_some());
+            let inherited_clones = value.pointer("/duplicates/ignoredClones");
+            let needs_clone_keys = inherited_clones == merged.pointer("/duplicates/ignoredClones")
+                && inherited_clones
+                    .and_then(serde_json::Value::as_array)
+                    .is_some_and(|keys| {
+                        keys.iter()
+                            .filter_map(serde_json::Value::as_str)
+                            .any(|key| !super::is_valid_ignored_clone_key(key))
+                    });
             let unknown = |item: &serde_json::Value| {
                 item.get("rules").is_some_and(|rules| {
                     !super::rules::find_unknown_rule_keys(rules, "rules").is_empty()
                 })
             };
             if old_paths
+                || needs_clone_keys
                 || value.pointer("/baselines/deadCode").is_some()
                 || value.pointer("/workspaces/packages").is_some()
                 || value.get("regression").is_some()

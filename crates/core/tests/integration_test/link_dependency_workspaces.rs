@@ -85,8 +85,7 @@ fn deep_link_dependency_targets_resolve_as_workspace_sources() {
     let root = tmp.path();
     write_kibana_depth_project(root);
 
-    let results =
-        fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis should succeed");
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis should succeed");
 
     let unused_files: Vec<String> = results
         .unused_files
@@ -123,8 +122,7 @@ fn root_link_entries_for_linked_workspaces_are_not_unused_dependencies() {
     let root = tmp.path();
     write_kibana_depth_project(root);
 
-    let results =
-        fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis should succeed");
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis should succeed");
 
     let unused: Vec<String> = results
         .unused_dependencies
@@ -213,7 +211,7 @@ fn link_targets_that_source_discovery_skips_do_not_become_workspaces() {
     );
 
     let config = create_config_with_ignore_patterns(root.to_path_buf(), &["vendor/**"]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unresolved: Vec<&str> = results
         .unresolved_imports
@@ -261,8 +259,7 @@ fn root_link_entry_for_a_glob_declared_workspace_is_still_an_unused_dependency()
     );
     write_file(root, "tools/deep/tool/index.ts", "export const tool = 1;\n");
 
-    let results =
-        fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis should succeed");
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis should succeed");
 
     // `tool` has no other declaration, so its root entry stays exempt.
     assert_eq!(unused_dependency_keys(root, &results), ["a@package.json"]);

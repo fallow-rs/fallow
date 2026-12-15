@@ -27,7 +27,7 @@ fn unresolved_specifiers(results: &fallow_types::results::AnalysisResults) -> Ve
 #[test]
 fn issue_3819_additional_data_use_credits_partials_and_extensionless_files() {
     let config = create_config(fixture_path("issue-3819-vite-additional-data-partials"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused = unused_file_paths(&results);
     for credited in [
@@ -51,7 +51,7 @@ fn issue_3819_additional_data_use_credits_partials_and_extensionless_files() {
 #[test]
 fn issue_3820_sass_use_resolves_through_vite_alias() {
     let config = create_config(fixture_path("issue-3820-sass-vite-alias"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused = unused_file_paths(&results);
     assert!(
@@ -70,7 +70,7 @@ fn issue_3820_sass_use_resolves_through_vite_alias() {
 #[test]
 fn issue_3821_vuetify_styles_config_file_is_an_entry() {
     let config = create_config(fixture_path("issue-3821-vuetify-config-file"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused = unused_file_paths(&results);
     assert!(

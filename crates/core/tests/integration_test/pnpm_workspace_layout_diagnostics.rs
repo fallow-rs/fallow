@@ -18,7 +18,8 @@ fn relative(root: &Path, path: &Path) -> String {
 #[test]
 fn layout_diagnostics_replace_false_workspace_and_catalog_findings() {
     let root = fixture_path("pnpm-workspace-layout-diagnostics");
-    let results = fallow_core::analyze(&create_config(root.clone())).expect("analysis succeeds");
+    let (results, diagnostics) =
+        super::common::analyze_with_diagnostics(create_config(root.clone()));
 
     assert!(
         results.unused_catalog_entries.is_empty(),
@@ -47,25 +48,24 @@ fn layout_diagnostics_replace_false_workspace_and_catalog_findings() {
         "the docs manifest declares vue"
     );
 
-    let mut layout: Vec<(String, String, Option<String>)> =
-        fallow_config::workspace_diagnostics_for(&root)
-            .into_iter()
-            .filter_map(|diagnostic| {
-                let pattern = match &diagnostic.kind {
-                    WorkspaceDiagnosticKind::WorkspacePatternDirMissing { pattern } => {
-                        Some(pattern.clone())
-                    }
-                    WorkspaceDiagnosticKind::NestedProjectRoot
-                    | WorkspaceDiagnosticKind::UndeclaredWorkspace => None,
-                    _ => return None,
-                };
-                Some((
-                    diagnostic.kind.id().to_owned(),
-                    relative(&root, &diagnostic.path),
-                    pattern,
-                ))
-            })
-            .collect();
+    let mut layout: Vec<(String, String, Option<String>)> = diagnostics
+        .into_iter()
+        .filter_map(|diagnostic| {
+            let pattern = match &diagnostic.kind {
+                WorkspaceDiagnosticKind::WorkspacePatternDirMissing { pattern } => {
+                    Some(pattern.clone())
+                }
+                WorkspaceDiagnosticKind::NestedProjectRoot
+                | WorkspaceDiagnosticKind::UndeclaredWorkspace => None,
+                _ => return None,
+            };
+            Some((
+                diagnostic.kind.id().to_owned(),
+                relative(&root, &diagnostic.path),
+                pattern,
+            ))
+        })
+        .collect();
     layout.sort();
     assert_eq!(
         layout,
@@ -87,7 +87,7 @@ fn layout_diagnostics_replace_false_workspace_and_catalog_findings() {
 
 fn unresolved_catalog_names(fixture: &str) -> Vec<String> {
     let root = fixture_path(fixture);
-    let results = fallow_core::analyze(&create_config(root)).expect("analysis succeeds");
+    let results = crate::run(&create_config(root)).expect("analysis succeeds");
     let mut names: Vec<String> = results
         .unresolved_catalog_references
         .iter()
@@ -114,7 +114,7 @@ fn pnpm_workspace_overrides_take_precedence_over_catalog_references() {
 #[test]
 fn nested_pnpm_project_members_use_the_nested_catalog() {
     let root = fixture_path("pnpm-nested-workspace-members");
-    let results = fallow_core::analyze(&create_config(root.clone())).expect("analysis succeeds");
+    let results = crate::run(&create_config(root.clone())).expect("analysis succeeds");
 
     let mut unused: Vec<(String, String, String)> = results
         .unused_catalog_entries
@@ -221,14 +221,15 @@ fn nested_pnpm_pattern_dir_missing_skips_the_nested_unused_catalog_check() {
         ],
     );
 
-    let results = fallow_core::analyze(&create_config(root.clone())).expect("analysis succeeds");
+    let (results, diagnostics) =
+        super::common::analyze_with_diagnostics(create_config(root.clone()));
 
     assert!(
         results.unused_catalog_entries.is_empty(),
         "the missing `libs` directory can hold consumers of the nested catalog: {:?}",
         results.unused_catalog_entries
     );
-    let missing: Vec<(String, String)> = fallow_config::workspace_diagnostics_for(&root)
+    let missing: Vec<(String, String)> = diagnostics
         .into_iter()
         .filter_map(|diagnostic| match &diagnostic.kind {
             WorkspaceDiagnosticKind::WorkspacePatternDirMissing { pattern } => {
@@ -271,7 +272,7 @@ fn root_declared_member_below_a_nested_project_uses_the_root_catalog() {
         ],
     );
 
-    let results = fallow_core::analyze(&create_config(root.clone())).expect("analysis succeeds");
+    let results = crate::run(&create_config(root.clone())).expect("analysis succeeds");
 
     assert!(
         results.unresolved_catalog_references.is_empty(),

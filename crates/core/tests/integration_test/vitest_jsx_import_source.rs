@@ -11,7 +11,7 @@ use super::common::{create_config, fixture_path};
 fn config_jsx_import_source_makes_local_dev_runtime_reachable() {
     let root = fixture_path("vitest-jsx-import-source");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files: Vec<String> = results
         .unused_files
@@ -43,7 +43,7 @@ fn config_jsx_import_source_makes_local_dev_runtime_reachable() {
 fn unresolvable_config_jsx_import_source_adds_no_unresolved_import() {
     let root = fixture_path("vitest-jsx-import-source");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unresolved_imports.is_empty(),

@@ -3,7 +3,7 @@ use super::common::{create_config, fixture_path};
 fn assert_producer_projection(fixture: &str) {
     let mut config = create_config(fixture_path(fixture));
     config.rules.unused_class_members = fallow_config::Severity::Error;
-    let result = fallow_core::analyze(&config).expect("analysis should succeed");
+    let result = crate::run(&config).expect("analysis should succeed");
     assert!(
         result.unresolved_imports.is_empty(),
         "{fixture}: unresolved imports"
@@ -116,7 +116,7 @@ fn assert_source_projection_with_consumer(
     std::fs::write(root.join("index.ts"), index).expect("fixture entry");
     let mut config = create_config(root.to_path_buf());
     config.rules.unused_class_members = fallow_config::Severity::Error;
-    let result = fallow_core::analyze(&config).expect("analysis should succeed");
+    let result = crate::run(&config).expect("analysis should succeed");
     assert!(
         result.unresolved_imports.is_empty(),
         "{label}: unresolved import"
@@ -470,7 +470,7 @@ fn assert_typed_owner_slot(body: &str, used: bool, capture: bool) {
     }
     let mut config = create_config(root.to_path_buf());
     config.rules.unused_class_members = fallow_config::Severity::Error;
-    let result = fallow_core::analyze(&config).expect("typed owner analysis");
+    let result = crate::run(&config).expect("typed owner analysis");
     assert!(result.unresolved_imports.is_empty(), "{body}");
     let mut unused: Vec<_> = result
         .unused_class_members

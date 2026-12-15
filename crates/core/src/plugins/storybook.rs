@@ -638,8 +638,7 @@ mod tests {
             true,
             None,
         );
-        #[expect(deprecated, reason = "unit test exercises crate::analyze directly")]
-        let results = crate::analyze(&config).expect("analysis should succeed");
+        let results = crate::test_config::analyze(config);
 
         let unresolved: Vec<(String, String)> = results
             .unresolved_imports
@@ -748,8 +747,7 @@ mod tests {
             true,
             None,
         );
-        #[expect(deprecated, reason = "unit test exercises crate::analyze directly")]
-        let results = crate::analyze(&config).expect("analysis should succeed");
+        let results = crate::test_config::analyze(config);
 
         let unlisted_sites: Vec<String> = results
             .unlisted_dependencies
@@ -830,8 +828,7 @@ mod tests {
             true,
             None,
         );
-        #[expect(deprecated, reason = "unit test exercises crate::analyze directly")]
-        let results = crate::analyze(&config).expect("analysis should succeed");
+        let results = crate::test_config::analyze(config);
 
         let unused_files: Vec<String> = results
             .unused_files
@@ -926,8 +923,7 @@ mod tests {
             true,
             None,
         );
-        #[expect(deprecated, reason = "unit test exercises crate::analyze directly")]
-        let results = crate::analyze(&config).expect("analysis should succeed");
+        let results = crate::test_config::analyze(config);
 
         let mut unresolved_storybook: Vec<String> = results
             .unresolved_imports

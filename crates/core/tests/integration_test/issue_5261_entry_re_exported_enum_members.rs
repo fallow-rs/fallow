@@ -20,7 +20,7 @@ fn enum_members(results: &fallow_core::results::AnalysisResults) -> Vec<String> 
 #[test]
 fn members_of_an_enum_that_the_entry_re_exports_are_public() {
     let config = create_config(fixture_path(FIXTURE));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     // The entry publishes `JobName` (`export *`), `Priority` (named
     // re-export), `Level` (`export * as levels`), `Mode` (two barrels),
@@ -36,7 +36,7 @@ fn members_of_an_enum_that_the_entry_re_exports_are_public() {
 fn include_entry_exports_checks_the_members_of_a_re_exported_enum() {
     let mut config = create_config(fixture_path(FIXTURE));
     config.include_entry_exports = true;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert_eq!(
         enum_members(&results),
@@ -56,7 +56,7 @@ fn include_entry_exports_checks_the_members_of_a_re_exported_enum() {
 #[test]
 fn a_private_package_keeps_the_members_of_a_re_exported_enum_checked() {
     let config = create_config(fixture_path("issue-5261-private-package-enum-members"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert_eq!(enum_members(&results), ["JobName.Stop"]);
 }
@@ -64,7 +64,7 @@ fn a_private_package_keeps_the_members_of_a_re_exported_enum_checked() {
 #[test]
 fn a_source_index_without_exports_publishes_its_re_exported_enums() {
     let config = create_config(fixture_path("issue-5261-source-index-enum-members"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         enum_members(&results).is_empty(),

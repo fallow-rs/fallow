@@ -1,4 +1,4 @@
-//! Diagnostics for exported values that only test-side files use.
+//! Diagnostics for exports that only test-side files use.
 
 use crate::editor::EditorAnalysisResults as AnalysisResults;
 use fallow_types::output_dead_code::{EffectiveSeverity, TestOnlyExportFinding};

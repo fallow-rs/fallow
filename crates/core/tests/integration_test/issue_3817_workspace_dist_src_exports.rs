@@ -99,7 +99,7 @@ fn config(root: &Path, cache_dir: Option<PathBuf>) -> fallow_config::ResolvedCon
 }
 
 fn unused_export_names(config: &fallow_config::ResolvedConfig) -> Vec<String> {
-    let results = fallow_core::analyze(config).expect("analysis should succeed");
+    let results = crate::run(config).expect("analysis should succeed");
     let mut names: Vec<String> = results
         .unused_exports
         .iter()

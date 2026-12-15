@@ -102,7 +102,7 @@ const NODE_BUILTINS: &[&str] = &[
     "zlib",
 ];
 
-const NODE_PREFIX_ONLY_BUILTINS: &[&str] = &["sea", "sqlite", "test", "test/reporters"];
+const NODE_PREFIX_ONLY_BUILTINS: &[&str] = &["ffi", "sea", "sqlite", "test", "test/reporters"];
 
 /// Check if a package name is a platform built-in module (Node.js, Bun, Deno, Cloudflare Workers).
 pub fn is_builtin_module(name: &str) -> bool {
@@ -400,6 +400,7 @@ mod tests {
     /// See issue #627.
     #[test]
     fn builtin_module_node_prefix_only() {
+        assert!(is_builtin_module("node:ffi"));
         assert!(is_builtin_module("node:sqlite"));
         assert!(is_builtin_module("node:sea"));
         assert!(is_builtin_module("node:test"));
@@ -412,10 +413,12 @@ mod tests {
     /// See issue #627.
     #[test]
     fn not_builtin_module_bare_prefix_only_names() {
+        assert!(!is_builtin_module("ffi"));
         assert!(!is_builtin_module("sqlite"));
         assert!(!is_builtin_module("sea"));
         assert!(!is_builtin_module("test"));
         assert!(!is_builtin_module("test/reporters"));
+        assert!(!is_builtin_module("ffi-napi"));
         assert!(!is_builtin_module("sqlite3"));
         assert!(!is_builtin_module("better-sqlite3"));
         assert!(!is_builtin_module("node-sqlite3"));

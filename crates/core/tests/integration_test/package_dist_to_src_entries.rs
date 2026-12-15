@@ -13,7 +13,7 @@ fn relative(root: &std::path::Path, path: &std::path::Path) -> String {
 #[test]
 fn build_output_entries_map_to_their_source_files() {
     let root = fixture_path("package-dist-to-src-entries");
-    let results = fallow_core::analyze(&create_config(root.clone())).expect("analysis succeeds");
+    let results = crate::run(&create_config(root.clone())).expect("analysis succeeds");
 
     let unused_files: Vec<String> = results
         .unused_files

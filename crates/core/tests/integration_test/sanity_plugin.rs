@@ -20,7 +20,7 @@ fn analyze(fixture: &str, include_entry_exports: bool) -> (Vec<String>, Vec<(Str
     let root = fixture_path(fixture);
     let mut config = create_config(root.clone());
     config.include_entry_exports = include_entry_exports;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused_files: Vec<String> = results
         .unused_files

@@ -24,7 +24,7 @@ fn analyze_with_config_file(root: &Path) -> AnalysisResults {
         .expect("config discovery should succeed")
         .expect("the project has a config file");
     let config = loaded.resolve(root.to_path_buf(), OutputFormat::Human, 4, true, true, None);
-    fallow_core::analyze(&config).expect("analysis should succeed")
+    crate::run(&config).expect("analysis should succeed")
 }
 
 fn relative(root: &Path, path: &Path) -> String {

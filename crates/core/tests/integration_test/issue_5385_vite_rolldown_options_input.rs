@@ -10,7 +10,7 @@ use super::common::{create_config, fixture_path};
 fn vite_rolldown_options_input_seeds_entry_points() {
     let root = fixture_path("issue-5385-vite-rolldown-options-input");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let names: Vec<String> = results
         .unused_files

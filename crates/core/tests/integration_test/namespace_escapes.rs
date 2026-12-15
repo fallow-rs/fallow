@@ -12,7 +12,7 @@ fn analyze(root: &Path, rule_on: bool) -> AnalysisResults {
     if rule_on {
         config.rules.namespace_escapes = Severity::Warn;
     }
-    fallow_core::analyze(&config).expect("analysis should succeed")
+    crate::run(&config).expect("analysis should succeed")
 }
 
 fn relative(root: &Path, path: &Path) -> String {
@@ -158,7 +158,7 @@ fn hidden_count_skips_exports_whose_rule_is_off() {
     let mut config = create_config(root.clone());
     config.rules.namespace_escapes = Severity::Warn;
     config.rules.unused_types = Severity::Off;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let lib = escapes(&root, &results)
         .into_iter()
         .find(|(_, name, _, _)| name == "Lib")
@@ -205,7 +205,7 @@ fn entry_re_export_is_reported_only_when_entry_exports_are_checked() {
     let mut config = create_config(root.clone());
     config.rules.namespace_escapes = Severity::Warn;
     config.include_entry_exports = true;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     assert_eq!(
         escapes(&root, &results),
         vec![(

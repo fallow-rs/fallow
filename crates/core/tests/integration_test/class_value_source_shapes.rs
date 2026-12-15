@@ -20,7 +20,7 @@ fn indexed_source_shapes_preserve_complete_member_projection() {
         }
         let mut config = create_config(directory.path().to_path_buf());
         config.rules.unused_class_members = fallow_config::Severity::Error;
-        let results = fallow_core::analyze(&config).expect("source-shape analysis");
+        let results = crate::run(&config).expect("source-shape analysis");
         assert!(
             results.unresolved_imports.is_empty(),
             "{}: unresolved imports",
@@ -179,7 +179,7 @@ fn ordinary_subclass_refusal_preserves_shared_slots_and_saved_values() {
             }
             let mut config = create_config(directory.path().to_path_buf());
             config.rules.unused_class_members = fallow_config::Severity::Error;
-            let results = fallow_core::analyze(&config).expect("refusal analysis");
+            let results = crate::run(&config).expect("refusal analysis");
             assert!(results.unresolved_imports.is_empty());
             let info = fallow_extract::parse_from_content(
                 fallow_types::discover::FileId(0),
@@ -247,7 +247,7 @@ fn assert_requirement_alias_projection(source: &str, unused: &[&str]) {
         .expect("alias classes");
     let mut config = create_config(directory.path().to_path_buf());
     config.rules.unused_class_members = fallow_config::Severity::Error;
-    let results = fallow_core::analyze(&config).expect("alias analysis");
+    let results = crate::run(&config).expect("alias analysis");
     assert!(
         results.unresolved_imports.is_empty(),
         "unresolved alias imports"

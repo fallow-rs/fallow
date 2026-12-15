@@ -104,8 +104,13 @@ fn collect_test_only_exports(env: &Value, out: &mut Vec<Annotation>) {
         "Test-only export",
         Anchor::line_col,
         |it| {
+            let advice = if it["is_type_only"] == true {
+                "Derive the type from the public API or move it into test code."
+            } else {
+                "Remove the export and its tests, or test through the public interface of the module."
+            };
             format!(
-                "{}.\n\nRemove the export and its tests, or test through the public interface of the module. To keep it, suppress the line with // fallow-ignore-next-line test-only-export.",
+                "{}.\n\n{advice} To keep it, suppress the line with // fallow-ignore-next-line test-only-export.",
                 test_only_export_message(it)
             )
         },
@@ -136,8 +141,13 @@ fn test_only_export_message(it: &Value) -> String {
     let count = importers["files"].as_array().map_or(0, Vec::len)
         + usize::try_from(u(importers, "remaining")).unwrap_or(0);
     let noun = if count == 1 { "file" } else { "files" };
+    let kind = if it["is_type_only"] == true {
+        "type export"
+    } else {
+        "export"
+    };
     format!(
-        "export {} is used only by {count} test-side {noun}",
+        "{kind} {} is used only by {count} test-side {noun}",
         s(it, "export_name")
     )
 }

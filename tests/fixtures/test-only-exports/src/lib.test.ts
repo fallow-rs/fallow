@@ -4,13 +4,14 @@ import {
   internalTestOnly,
   testOnly,
   usedInProd,
+  type SharedShape,
   type TestOnlyShape,
 } from "./lib";
 import { publicApi } from "./index";
 
 describe("lib", () => {
   it("works", () => {
-    const shape: TestOnlyShape = { id: "a" };
+    const shape: TestOnlyShape & SharedShape = { id: "a" };
     expect([testOnly(), usedInProd(), internalTestOnly(), expectedUnusedTestOnly(), publicApi(), shape.id]).toBeTruthy();
   });
 });

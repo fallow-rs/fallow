@@ -36,7 +36,7 @@ fn rstest_projects_setup_files_and_dependencies_are_credited() {
     // default `include` no longer applies.
     let root = fixture_path("rstest-plugin");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_paths = unused_file_paths(&root, &results);
     for path in [

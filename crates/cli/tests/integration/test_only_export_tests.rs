@@ -11,6 +11,10 @@ use serde_json::Value;
 use crate::common::{copy_fixture, parse_analysis, run_fallow_in_root};
 
 const FIXTURE: &str = "test-only-exports";
+const INCLUDE_TYPES: &str = r#"{
+    "rules": { "test-only-exports": "error" },
+    "testOnlyExports": { "includeTypes": true }
+}"#;
 
 fn dead_code(root: &Path, extra: &[&str]) -> Value {
     let mut args = vec!["--format", "json", "--quiet", "--no-cache"];
@@ -66,6 +70,46 @@ fn reports_values_that_only_the_test_side_uses() {
     assert!(
         !names(&json, "unused_exports").contains(&"testOnly".to_owned()),
         "a default-scope run reports a test-only use only as test-only-export"
+    );
+}
+
+#[test]
+fn opt_in_separates_test_only_types_from_unused_and_production_types() {
+    let dir = copy_fixture(FIXTURE);
+    write_config(dir.path(), INCLUDE_TYPES);
+    let json = dead_code(dir.path(), &[]);
+    let types: Vec<_> = json["test_only_exports"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["is_type_only"] == true)
+        .map(|f| {
+            (
+                f["path"].as_str().unwrap(),
+                f["export_name"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        types,
+        [
+            ("src/barrel/impl.ts", "TestPayload"),
+            ("src/lib.ts", "TestOnlyShape"),
+        ]
+    );
+    assert_eq!(names(&json, "unused_types"), ["UnusedShape"]);
+    assert!(finding(&json, "testOnly").get("is_type_only").is_none());
+    let shape = finding(&json, "TestOnlyShape");
+    assert_eq!(
+        shape["test_importers"]["files"],
+        serde_json::json!(["src/lib.test.ts"])
+    );
+    assert!(
+        shape["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|a| a["type"] != "remove-export-and-tests")
     );
 }
 
@@ -254,26 +298,34 @@ fn rule_is_off_by_default() {
 }
 
 #[test]
-fn production_scope_reports_unused_export_only() {
+fn production_scope_reports_unused_exports_and_types_only() {
     let dir = copy_fixture(FIXTURE);
+    write_config(dir.path(), INCLUDE_TYPES);
     let json = dead_code(dir.path(), &["--production"]);
     assert!(
         names(&json, "test_only_exports").is_empty(),
         "a production run reports no test-only-export"
     );
     assert!(names(&json, "unused_exports").contains(&"testOnly".to_owned()));
+    assert!(names(&json, "unused_types").contains(&"TestOnlyShape".to_owned()));
 }
 
 #[test]
 fn line_suppression_hides_the_finding() {
     let dir = copy_fixture(FIXTURE);
+    write_config(dir.path(), INCLUDE_TYPES);
     let lib = dir.path().join("src/lib.ts");
     let source = std::fs::read_to_string(&lib).unwrap().replace(
         "export const testOnly =",
         "// fallow-ignore-next-line test-only-export\nexport const testOnly =",
     );
+    let source = source.replace(
+        "export type TestOnlyShape",
+        "// fallow-ignore-next-line test-only-export\nexport type TestOnlyShape",
+    );
     std::fs::write(&lib, source).unwrap();
     let json = dead_code(dir.path(), &[]);
+    assert!(!names(&json, "test_only_exports").contains(&"TestOnlyShape".to_owned()));
     assert!(!names(&json, "test_only_exports").contains(&"testOnly".to_owned()));
     let stale = json["stale_suppressions"].to_string();
     assert!(

@@ -1061,3 +1061,64 @@ fn migrate_v4_does_not_follow_external_baseline_links() {
         config
     );
 }
+
+#[test]
+fn migrate_v4_recovers_one_full_fingerprint_from_each_v3_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"example","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/index.ts"),
+        r#"export const start = () => import("./impl");"#,
+    )
+    .unwrap();
+    for file in ["src/impl.ts", "src/more.ts"] {
+        fs::write(
+            root.join(file),
+            r#"export const surplus = 1;
+export function process(input: string) {
+  let total = 0;
+  if (input.length > 10) {
+    total += input.length;
+  } else if (input === "one") {
+    total += 1;
+  }
+  return total;
+}
+"#,
+        )
+        .unwrap();
+    }
+    let path = root.join(".fallowrc.json");
+    let baseline = root.join("dup.json");
+    for (field, key) in [
+        ("clone_groups", "src/impl.ts:1-9|src/more.ts:1-9"),
+        ("clone_fingerprints", "dup:aedfe2d4:2"),
+        ("normalized_clone_fingerprints", "dup:6b4b42b6:2"),
+    ] {
+        fs::write(&path, r#"{"entry":["src/index.ts"],"duplicates":{"mode":"weak","minTokens":10,"minLines":3,"ignoredClones":["dup:6b4b42b6:2"]},"baselines":{"dupes":"dup.json"}}"#).unwrap();
+        fs::write(&baseline, serde_json::json!({(field):[key]}).to_string()).unwrap();
+        let result =
+            run_fallow_raw(&["migrate", "v4", "--write", "--root", root.to_str().unwrap()]);
+        assert_eq!(result.code, 0, "{field}: {}", result.stderr);
+        let read = |file| {
+            serde_json::from_str::<serde_json::Value>(&fs::read_to_string(file).unwrap()).unwrap()
+        };
+        let config = read(&path);
+        let full = &config["duplicates"]["ignoredClones"][0];
+        let fingerprint = full.as_str().unwrap();
+        assert_eq!(fingerprint.len(), "dup:0123456789abcdef:2".len());
+        assert!(fingerprint.ends_with("6b4b42b6:2"));
+        let file = read(&baseline);
+        assert_eq!(file["dupes"]["normalized_clone_fingerprints"][0], *full);
+        assert_eq!(
+            file["dupes"]["settings"]["thresholds"]["ignored_clones"][0],
+            *full
+        );
+    }
+}

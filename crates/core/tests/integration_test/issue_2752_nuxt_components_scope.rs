@@ -60,7 +60,7 @@ fn namespace_member_access_and_star_re_export_credit_components() {
     let mut config = create_config(root.clone());
     config.auto_imports = true;
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
 
     for reachable in [
@@ -94,7 +94,7 @@ fn unreadable_namespace_use_credits_every_component_and_records_a_diagnostic() {
     let mut config = create_config(root.clone());
     config.auto_imports = true;
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
 
     for kept in ["app/components/Alpha.vue", "app/components/Beta.vue"] {
@@ -115,7 +115,7 @@ fn a_component_name_does_not_credit_a_sibling_workspace() {
     let mut config = create_config(root.clone());
     config.auto_imports = true;
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
 
     assert!(
@@ -145,7 +145,7 @@ fn sibling_apps_of_one_layer_do_not_credit_each_other() {
     let mut config = create_config(root.clone());
     config.auto_imports = true;
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let mut unused = unused_file_paths(&results, &root);
     unused.sort();
 
@@ -171,7 +171,7 @@ fn flag_off_keeps_every_workspace_component_alive() {
         let config = create_config(root.clone());
         assert!(!config.auto_imports, "default is additive (flag off)");
 
-        let results = fallow_core::analyze(&config).expect("analysis should succeed");
+        let results = crate::run(&config).expect("analysis should succeed");
         let unused = unused_file_paths(&results, &root);
         assert!(
             unused.is_empty(),

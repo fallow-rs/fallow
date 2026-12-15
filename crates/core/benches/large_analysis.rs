@@ -7,10 +7,6 @@
     clippy::significant_drop_tightening,
     reason = "the external Criterion macro owns the benchmark lifecycle"
 )]
-#![expect(
-    deprecated,
-    reason = "Core-internal policy: benchmark exercises the workspace path-dep fallow_core::analyze surface"
-)]
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use tempfile::TempDir;
@@ -33,7 +29,7 @@ fn create_config_input(name: &str, file_count: usize, no_cache: bool) -> ConfigI
 
 fn create_warm_config_input(name: &str, file_count: usize) -> ConfigInput {
     let input = create_config_input(name, file_count, false);
-    let _ = fallow_core::analyze(&input.config);
+    let _ = helpers::analyze(&input.config);
     input
 }
 
@@ -43,7 +39,7 @@ fn bench_large_analysis(c: &mut Criterion) {
     group.bench_function("full_pipeline_5000_files", |bencher| {
         bencher.iter_batched_ref(
             || create_config_input("5000", 5000, true),
-            |input| fallow_core::analyze(&input.config),
+            |input| helpers::analyze(&input.config),
             BatchSize::LargeInput,
         );
     });
@@ -51,7 +47,7 @@ fn bench_large_analysis(c: &mut Criterion) {
     group.bench_function("full_pipeline_1000_files_warm_cache", |bencher| {
         bencher.iter_batched_ref(
             || create_warm_config_input("1000-warm", 1000),
-            |input| fallow_core::analyze(&input.config),
+            |input| helpers::analyze(&input.config),
             BatchSize::LargeInput,
         );
     });
@@ -59,7 +55,7 @@ fn bench_large_analysis(c: &mut Criterion) {
     group.bench_function("full_pipeline_5000_files_warm_cache", |bencher| {
         bencher.iter_batched_ref(
             || create_warm_config_input("5000-warm", 5000),
-            |input| fallow_core::analyze(&input.config),
+            |input| helpers::analyze(&input.config),
             BatchSize::LargeInput,
         );
     });

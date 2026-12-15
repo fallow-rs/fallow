@@ -27,7 +27,7 @@ fn unused_file_names(results: &fallow_types::results::AnalysisResults) -> Vec<St
 fn vite_rollup_input_path_helpers_seed_entry_points() {
     let root = fixture_path("issue-604-vite-rollup-path-helpers");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let names = unused_file_names(&results);
 

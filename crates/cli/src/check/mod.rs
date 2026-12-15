@@ -821,7 +821,7 @@ fn complete_check_execution(input: CheckCompletionInput<'_>) -> CheckResult {
 fn warn_test_side_filters_in_production(filters: &IssueFilters) {
     if filters.selected.contains(Selector::TestOnlyExports) {
         eprintln!(
-            "Warning: --test-only-exports finds nothing in production mode. A production run reports these exports as unused exports."
+            "Warning: --test-only-exports finds nothing in production mode. A production run can report unused exports and unused types."
         );
     }
     if filters.selected.contains(Selector::LowSignalTests) {

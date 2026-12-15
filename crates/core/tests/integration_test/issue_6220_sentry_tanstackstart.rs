@@ -3,7 +3,7 @@ use crate::common::{create_config, fixture_path};
 #[test]
 fn sentry_tanstackstart_server_instrumentation_file_is_an_entry_point() {
     let root = fixture_path("issue-6220-sentry-tanstackstart");
-    let results = fallow_core::analyze(&create_config(root)).expect("analysis should succeed");
+    let results = crate::run(&create_config(root)).expect("analysis should succeed");
     let unused_files: Vec<_> = results
         .unused_files
         .iter()

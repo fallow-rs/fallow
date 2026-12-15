@@ -36,6 +36,7 @@ fn make_config(
         unused_component_props: fallow_config::UnusedComponentPropsConfig::default(),
         circular_dependencies: fallow_config::CircularDependenciesConfig::default(),
         effect: fallow_config::EffectConfig::default(),
+        test_only_exports: fallow_config::TestOnlyExportsConfig::default(),
         low_signal_tests: fallow_config::LowSignalTestsConfig::default(),
         duplicates: fallow_config::DuplicatesConfig::default(),
         similar_code: fallow_config::SimilarCodeConfig::default(),
@@ -73,7 +74,7 @@ fn make_config(
 fn duplicate_exports_flagged_without_ignore_exports() {
     let root = fixture_path("issue-317-namespace-barrel-ignore-exports");
     let config = make_config(root, vec![]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let dupe_names: Vec<&str> = results
         .duplicate_exports
@@ -104,7 +105,7 @@ fn ignore_exports_wildcard_clears_duplicate_exports() {
             exports: vec!["*".to_owned()],
         }],
     );
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.duplicate_exports.is_empty(),
@@ -127,7 +128,7 @@ fn ignore_exports_named_clears_only_listed_names() {
             exports: vec!["Root".to_owned()],
         }],
     );
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let dupe_names: Vec<&str> = results
         .duplicate_exports

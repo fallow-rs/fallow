@@ -17,7 +17,7 @@ fn analyze_fixture() -> AnalysisResults {
     let config = create_config_with_rules(root, |rules| {
         rules.security_client_server_leak = Severity::Warn;
     });
-    fallow_core::analyze(&config).expect("analysis should succeed")
+    crate::run(&config).expect("analysis should succeed")
 }
 
 fn normalized(path: &std::path::Path) -> String {

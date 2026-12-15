@@ -82,7 +82,7 @@ fn catalog_dependency_is_not_shadowed_by_sibling_workspace_name() {
         ],
     );
 
-    let results = fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis");
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis");
 
     assert!(
         unresolved_specifiers(&results).is_empty(),
@@ -130,7 +130,7 @@ fn mismatched_semver_dependency_is_not_shadowed_by_sibling_workspace() {
         ],
     );
 
-    let results = fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis");
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis");
 
     assert!(
         unresolved_specifiers(&results).is_empty(),
@@ -169,7 +169,7 @@ fn self_shadowed_package_resolves_external_subpath_as_npm_package() {
         ],
     );
 
-    let results = fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis");
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis");
 
     assert!(
         unresolved_specifiers(&results).is_empty(),
@@ -212,7 +212,7 @@ fn self_shadowed_package_keeps_matching_exports_and_resolves_other_subpaths_as_n
         ],
     );
 
-    let results = fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis");
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis");
 
     assert!(
         unresolved_specifiers(&results).is_empty(),
@@ -258,7 +258,7 @@ fn matching_npm_or_yarn_workspace_dependency_keeps_missing_subpath_unresolved() 
             ],
         );
 
-        let results = fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis");
+        let results = crate::run(&create_config(root.to_path_buf())).expect("analysis");
 
         assert_eq!(
             unresolved_specifiers(&results),
@@ -295,7 +295,7 @@ fn pnpm_workspace_protocol_keeps_missing_subpath_unresolved() {
         ],
     );
 
-    let results = fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis");
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis");
 
     assert_eq!(
         unresolved_specifiers(&results),
@@ -333,7 +333,7 @@ fn undeclared_workspace_package_import_keeps_missing_subpath_unresolved() {
         ],
     );
 
-    let results = fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis");
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis");
 
     assert_eq!(
         unresolved_specifiers(&results),
@@ -389,7 +389,7 @@ fn root_registry_dependency_is_not_shadowed_by_sibling_workspace() {
         let refs: Vec<(&str, &str)> = files.iter().map(|(p, c)| (*p, c.as_str())).collect();
         write_files(root, &refs);
 
-        let results = fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis");
+        let results = crate::run(&create_config(root.to_path_buf())).expect("analysis");
 
         assert!(
             unresolved_specifiers(&results).is_empty(),
@@ -443,7 +443,7 @@ fn installed_node_modules_registry_package_is_not_shadowed_by_workspace() {
         ],
     );
 
-    let results = fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis");
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis");
 
     assert!(
         unresolved_specifiers(&results).is_empty(),

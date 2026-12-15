@@ -23,7 +23,7 @@ fn unused_file_paths(
 fn issue_625_k6_script_file_and_runtime_imports_are_reachable_without_dependency() {
     let root = fixture_path("issue-625-k6-plugin");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_paths = unused_file_paths(&root, &results);
     assert!(
@@ -66,7 +66,7 @@ fn issue_625_k6_script_file_and_runtime_imports_are_reachable_without_dependency
 fn issue_625_k6_package_script_credits_cli_dependency() {
     let root = fixture_path("issue-625-k6-script");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_paths = unused_file_paths(&root, &results);
     assert!(

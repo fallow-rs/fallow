@@ -108,7 +108,7 @@ fn extends_subpath_credits_the_files_of_an_unlinked_workspace_config_package() {
     );
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused = unused_file_paths(&results, root);
     assert!(
@@ -172,7 +172,7 @@ fn relative_jest_preset_is_read_as_jest_config() {
     );
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files = unused_file_paths(&results, root);
     assert!(
@@ -253,7 +253,7 @@ fn every_condition_target_of_a_package_imports_entry_is_used() {
     write(root, "src/unused.ts", "export const x = 1\n");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files = unused_file_paths(&results, root);
     for path in ["src/validate.browser.ts", "src/validate.worker.ts"] {
@@ -324,7 +324,7 @@ fn a_re_export_of_a_package_imports_entry_uses_every_condition_target() {
     );
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files = unused_file_paths(&results, root);
     assert!(

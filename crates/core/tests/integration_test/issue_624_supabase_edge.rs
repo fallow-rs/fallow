@@ -19,7 +19,7 @@ fn supabase_edge_functions_handle_deno_schemes_and_roots() {
     write_supabase_project(root);
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unresolved: Vec<&str> = results
         .unresolved_imports

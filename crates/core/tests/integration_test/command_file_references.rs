@@ -11,7 +11,7 @@ use super::common::{create_config, fixture_path};
 fn command_files_reference_scripts_and_binaries() {
     let root = fixture_path("command-file-references");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused_files: Vec<String> = results
         .unused_files

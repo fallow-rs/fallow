@@ -54,6 +54,7 @@ const SCRIPT_SCOPE_DENYLIST: &[&str] = &[
     ".velite",
     ".vercel",
     ".vinxi",
+    ".vite",
     ".vscode",
     ".wrangler",
     ".wxt",
@@ -279,9 +280,11 @@ pub(crate) fn prepare_analysis_discovery(config: &ResolvedConfig) -> AnalysisDis
 
     let root_pkg = fallow_config::load_dir_package_json(&config.root);
     let hidden_dir_scopes = collect_hidden_dir_scopes(config, root_pkg.as_ref(), &workspaces);
+    let bin_scripts = collect_bin_scripts(config, root_pkg.as_ref(), &workspaces);
 
     let discover_start = Instant::now();
-    let sources = discover_files_config_candidates_and_diagnostics(config, &hidden_dir_scopes);
+    let sources =
+        discover_files_config_candidates_and_diagnostics(config, &hidden_dir_scopes, &bin_scripts);
     let discover_ms = discover_start.elapsed().as_secs_f64() * 1000.0;
 
     AnalysisDiscovery::from_parts(sources, workspaces, root_pkg, discover_ms, workspaces_ms)
@@ -323,9 +326,11 @@ pub(crate) fn prepare_analysis_discovery_with_workspaces(
 
     let root_pkg = fallow_config::load_dir_package_json(&config.root);
     let hidden_dir_scopes = collect_hidden_dir_scopes(config, root_pkg.as_ref(), workspaces);
+    let bin_scripts = collect_bin_scripts(config, root_pkg.as_ref(), workspaces);
 
     let discover_start = Instant::now();
-    let sources = discover_files_config_candidates_and_diagnostics(config, &hidden_dir_scopes);
+    let sources =
+        discover_files_config_candidates_and_diagnostics(config, &hidden_dir_scopes, &bin_scripts);
     let discover_ms = discover_start.elapsed().as_secs_f64() * 1000.0;
 
     AnalysisDiscovery::from_parts(
@@ -449,7 +454,7 @@ fn push_plugin_hidden_dir_scope(
     }
 }
 
-/// Collect plugin and script-derived hidden directory scopes.
+/// Collect plugin, script and package entry hidden directory scopes.
 #[must_use]
 fn collect_hidden_dir_scopes(
     config: &ResolvedConfig,
@@ -462,7 +467,7 @@ fn collect_hidden_dir_scopes(
 
     if let Some(pkg) = root_pkg {
         push_plugin_hidden_dir_scope(&mut scopes, &registry, pkg, &config.root);
-        push_script_hidden_dir_scope(&mut scopes, pkg, &config.root);
+        push_script_hidden_dir_scope(&mut scopes, pkg, &config.root, config);
     }
 
     // Each workspace reads its own manifest and plugin configs, so the
@@ -475,7 +480,7 @@ fn collect_hidden_dir_scopes(
                 let mut ws_scopes = Vec::new();
                 if let Some(pkg) = fallow_config::load_dir_package_json(&ws.root) {
                     push_plugin_hidden_dir_scope(&mut ws_scopes, &registry, &pkg, &ws.root);
-                    push_script_hidden_dir_scope(&mut ws_scopes, &pkg, &ws.root);
+                    push_script_hidden_dir_scope(&mut ws_scopes, &pkg, &ws.root, config);
                 }
                 ws_scopes
             })
@@ -485,36 +490,78 @@ fn collect_hidden_dir_scopes(
     scopes
 }
 
-fn push_script_hidden_dir_scope(scopes: &mut Vec<HiddenDirScope>, pkg: &PackageJson, root: &Path) {
-    if let Some(scope) = build_script_scope(pkg, root) {
+fn push_script_hidden_dir_scope(
+    scopes: &mut Vec<HiddenDirScope>,
+    pkg: &PackageJson,
+    root: &Path,
+    config: &ResolvedConfig,
+) {
+    if let Some(scope) = build_package_path_scope(pkg, root, config) {
         scopes.push(scope);
     }
 }
 
-fn build_script_scope(pkg: &PackageJson, root: &Path) -> Option<HiddenDirScope> {
-    let scripts = pkg.scripts.as_ref()?;
+/// Build the exact-path scope for the hidden directories that a package
+/// names: the paths in `package.json#scripts` and the targets of its package
+/// entry fields (`main`, `bin`, `exports` and the other fields of
+/// `PackageJson::entry_points`).
+///
+/// A package entry is an entry point, so the walker must reach its file. The
+/// file is otherwise never parsed, and each module that it imports is
+/// reported as unused. `SCRIPT_SCOPE_DENYLIST` applies to both sources, so an
+/// entry under a build output directory such as `.output/` stays unwalked.
+fn build_package_path_scope(
+    pkg: &PackageJson,
+    root: &Path,
+    config: &ResolvedConfig,
+) -> Option<HiddenDirScope> {
     let mut seen = FxHashSet::default();
     let mut dirs: Vec<String> = Vec::new();
+    let mut admit = |path: &str, source: &str| {
+        for hidden in extract_hidden_dir_paths(path) {
+            if hidden_dir_path_is_denied(&hidden) {
+                continue;
+            }
+            if seen.insert(hidden.clone()) {
+                tracing::debug!(
+                    dir = %hidden,
+                    source = %source,
+                    package_root = %root.display(),
+                    "inferred hidden_dir_scope from package.json"
+                );
+                dirs.push(hidden);
+            }
+        }
+    };
 
-    for (script_name, script_value) in scripts {
-        for cmd in parse_script_value(script_value) {
-            for path in cmd.config_args.iter().chain(cmd.file_args.iter()) {
-                for hidden in extract_hidden_dir_paths(path) {
-                    if hidden_dir_path_is_denied(&hidden) {
-                        continue;
-                    }
-                    if seen.insert(hidden.clone()) {
-                        tracing::debug!(
-                            dir = %hidden,
-                            script = %script_name,
-                            package_root = %root.display(),
-                            "inferred hidden_dir_scope from package.json#scripts"
-                        );
-                        dirs.push(hidden);
-                    }
+    if let Some(scripts) = pkg.scripts.as_ref() {
+        for (script_name, script_value) in scripts {
+            for cmd in parse_script_value(script_value) {
+                for path in cmd.config_args.iter().chain(cmd.file_args.iter()) {
+                    admit(path, script_name);
                 }
             }
         }
+    }
+    // The ignore patterns take root-relative paths, and a workspace entry is
+    // relative to the workspace.
+    let package_prefix = root
+        .strip_prefix(&config.root)
+        .unwrap_or_else(|_| Path::new(""));
+    for entry in pkg.entry_points() {
+        let Some(dir_path) = entry_dir_path(&entry) else {
+            continue;
+        };
+        // The walk never reaches an ignored entry file, so its hidden
+        // parents stay closed. A `.vite/build/main.js` entry thus does not
+        // open the rest of `.vite/`.
+        if config
+            .ignore_patterns
+            .is_match(package_prefix.join(&dir_path))
+        {
+            continue;
+        }
+        admit(&format!("{dir_path}/_"), "package entry");
     }
 
     if dirs.is_empty() {
@@ -522,6 +569,34 @@ fn build_script_scope(pkg: &PackageJson, root: &Path) -> Option<HiddenDirScope> 
     } else {
         Some(HiddenDirScope::new_exact_paths(root.to_path_buf(), dirs))
     }
+}
+
+/// The part of a package entry path that names concrete directories.
+///
+/// The path stops before the first component with a `*` wildcard, because an
+/// exact-path scope cannot match a pattern: `./src/*/.tools/x.js` gives
+/// `src`. A final component stays in the path, because an entry such as
+/// `./.tools` can name a directory that resolves to `.tools/index.js`.
+/// Returns `None` for an absolute path, or when no concrete component
+/// remains.
+fn entry_dir_path(entry: &str) -> Option<String> {
+    if entry.starts_with(['/', '\\']) || Path::new(entry).is_absolute() {
+        return None;
+    }
+    let mut out = String::new();
+    for component in entry.split(['/', '\\']) {
+        if component.contains('*') {
+            break;
+        }
+        if component.is_empty() || component == "." {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push('/');
+        }
+        out.push_str(component);
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 /// Whether the last component of a root-relative hidden directory path is on
@@ -904,11 +979,47 @@ pub fn discover_files_and_config_candidates(
 fn discover_files_config_candidates_and_diagnostics(
     config: &ResolvedConfig,
     additional_hidden_dir_scopes: &[HiddenDirScope],
+    bin_scripts: &crate::core_backend::BinScripts,
 ) -> crate::core_backend::DiscoveredSources {
     crate::core_backend::discover_files_config_candidates_and_diagnostics(
         config,
         additional_hidden_dir_scopes,
+        bin_scripts,
     )
+}
+
+/// The extensionless `bin` scripts of the root package and of each workspace
+/// package, which the discovery walk admits as JavaScript.
+fn collect_bin_scripts(
+    config: &ResolvedConfig,
+    root_pkg: Option<&PackageJson>,
+    workspaces: &[WorkspaceInfo],
+) -> crate::core_backend::BinScripts {
+    let mut scripts = crate::core_backend::BinScripts::default();
+    if let Some(pkg) = root_pkg {
+        scripts.add_package(&config.root, &config.root, pkg);
+    }
+    for ws in workspaces {
+        if let Some(pkg) = fallow_config::load_dir_package_json(&ws.root) {
+            scripts.add_package(&config.root, &ws.root, &pkg);
+        }
+    }
+    scripts
+}
+
+/// The declared extensionless `bin` targets of the root package and of each
+/// workspace package, as absolute paths, whether the files exist or not. A
+/// change to one of these files can change the discovered source files.
+#[must_use]
+pub fn declared_bin_script_paths(config: &ResolvedConfig) -> Vec<PathBuf> {
+    let root_pkg = fallow_config::load_dir_package_json(&config.root);
+    let workspaces =
+        fallow_config::discover_workspaces_with_patterns(&config.root, &config.workspace_patterns);
+    collect_bin_scripts(config, root_pkg.as_ref(), &workspaces)
+        .declared_paths()
+        .iter()
+        .map(|relative| config.root.join(relative))
+        .collect()
 }
 
 /// Discover the configured and inferred entry points of the root package and
@@ -1011,6 +1122,84 @@ mod tests {
     }
 
     #[test]
+    fn package_entry_hidden_dir_scopes_are_exact_paths() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = fallow_config::FallowConfig::default().resolve(
+            dir.path().to_path_buf(),
+            fallow_config::OutputFormat::Human,
+            1,
+            true,
+            true,
+            None,
+        );
+        let pkg: PackageJson = serde_json::from_value(serde_json::json!({
+            "main": ".lib/index.js",
+            "bin": { "x": ".tools/x.js" },
+            "exports": {
+                "./a": "./.dist/.esm/a.js",
+                "./*": "./src/*/.glob/x.js"
+            },
+            "types": "./.typings",
+            "module": ".output/server/index.mjs",
+            "source": ".cfg/build/main.js",
+            "typings": "/abs/.root/x.d.ts"
+        }))
+        .expect("valid package fixture");
+
+        let scopes = collect_hidden_dir_scopes(&config, Some(&pkg), &[]);
+
+        assert_eq!(scopes.len(), 1);
+        assert_eq!(scopes[0].match_mode(), super::HiddenDirMatch::ExactPath);
+        let mut dirs: Vec<String> = scopes[0]
+            .dirs()
+            .iter()
+            .map(|d| d.replace('\\', "/"))
+            .collect();
+        dirs.sort();
+        assert_eq!(dirs, [".dist", ".dist/.esm", ".lib", ".tools", ".typings"]);
+    }
+
+    #[test]
+    fn package_entry_in_hidden_dir_is_discovered() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".tools")).expect("create .tools");
+        std::fs::create_dir_all(root.join(".lib")).expect("create .lib");
+        std::fs::write(
+            root.join("package.json"),
+            r#"{ "name": "h", "private": true, "bin": { "x": ".tools/x.js" }, "main": "./.lib" }"#,
+        )
+        .expect("write package.json");
+        std::fs::write(root.join(".tools/x.js"), "require('../impl.js');").expect("write x.js");
+        std::fs::write(root.join(".lib/index.js"), "module.exports = 1;").expect("write index.js");
+        std::fs::write(root.join("impl.js"), "module.exports = 1;").expect("write impl.js");
+        let config = fallow_config::FallowConfig::default().resolve(
+            root.to_path_buf(),
+            fallow_config::OutputFormat::Human,
+            1,
+            true,
+            true,
+            None,
+        );
+
+        let discovery = super::prepare_analysis_discovery(&config);
+
+        let mut files: Vec<String> = discovery
+            .files()
+            .iter()
+            .map(|file| {
+                file.path
+                    .strip_prefix(root)
+                    .expect("file under root")
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .collect();
+        files.sort();
+        assert_eq!(files, [".lib/index.js", ".tools/x.js", "impl.js"]);
+    }
+
+    #[test]
     fn hidden_dir_path_extraction_rejects_escape_paths() {
         assert_eq!(
             extract_hidden_dir_paths(".foo/.bar/x.js"),
@@ -1021,5 +1210,114 @@ mod tests {
         );
         assert!(extract_hidden_dir_paths("../../.config/eslint.config.js").is_empty());
         assert!(extract_hidden_dir_paths(".env").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod workspace_warning_tests {
+    use super::{format_undeclared_workspace_warning, warn_undeclared_workspaces};
+    use fallow_config::{WorkspaceDiagnostic, WorkspaceDiagnosticKind};
+    use std::path::{Path, PathBuf};
+
+    fn diag(root: &Path, relative: &str) -> WorkspaceDiagnostic {
+        WorkspaceDiagnostic::new(
+            root,
+            root.join(relative),
+            WorkspaceDiagnosticKind::UndeclaredWorkspace,
+        )
+    }
+
+    #[test]
+    fn undeclared_workspace_warning_is_singular_for_one_path() {
+        let root = Path::new("/repo");
+        let warning = format_undeclared_workspace_warning(root, &[diag(root, "packages/api")])
+            .expect("warning should be rendered");
+
+        assert_eq!(
+            warning,
+            "1 directory with package.json is not declared as a workspace: packages/api. Add that path to package.json workspaces or pnpm-workspace.yaml if it should be analyzed as a workspace."
+        );
+    }
+
+    #[test]
+    fn undeclared_workspace_warning_summarizes_many_paths() {
+        let root = PathBuf::from("/repo");
+        let diagnostics = [
+            "examples/a",
+            "examples/b",
+            "examples/c",
+            "examples/d",
+            "examples/e",
+            "examples/f",
+        ]
+        .into_iter()
+        .map(|path| diag(&root, path))
+        .collect::<Vec<_>>();
+
+        let warning = format_undeclared_workspace_warning(&root, &diagnostics)
+            .expect("warning should be rendered");
+
+        assert_eq!(
+            warning,
+            "6 directories with package.json are not declared as workspaces: examples/a, examples/b, examples/c, examples/d, examples/e (and 1 more). Add those paths to package.json workspaces or pnpm-workspace.yaml if they should be analyzed as workspaces."
+        );
+    }
+
+    #[test]
+    fn warn_undeclared_workspaces_suppresses_paths_already_flagged_as_malformed() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let pkg_good = dir.path().join("packages").join("good");
+        let pkg_bad = dir.path().join("packages").join("bad");
+        std::fs::create_dir_all(&pkg_good).unwrap();
+        std::fs::create_dir_all(&pkg_bad).unwrap();
+        std::fs::write(
+            dir.path().join("package.json"),
+            r#"{"workspaces": ["packages/*"]}"#,
+        )
+        .unwrap();
+        std::fs::write(pkg_good.join("package.json"), r#"{"name": "good"}"#).unwrap();
+        std::fs::write(pkg_bad.join("package.json"), r"{,").unwrap();
+
+        let (workspaces, diagnostics) = fallow_config::discover_workspaces_with_diagnostics(
+            dir.path(),
+            &fallow_config::IgnorePatternSet::empty(),
+        )
+        .expect("root package.json is valid");
+        assert_eq!(workspaces.len(), 1, "only the valid workspace discovers");
+        fallow_config::stash_workspace_diagnostics(dir.path(), diagnostics);
+
+        warn_undeclared_workspaces(
+            dir.path(),
+            &workspaces,
+            &fallow_config::IgnorePatternSet::empty(),
+            false,
+        );
+
+        let diagnostics = fallow_config::workspace_diagnostics_for(dir.path());
+        let mut malformed = 0;
+        let mut undeclared_for_bad = 0;
+        for diag in &diagnostics {
+            if matches!(
+                diag.kind,
+                WorkspaceDiagnosticKind::MalformedPackageJson { .. }
+            ) && diag.path.ends_with("bad")
+            {
+                malformed += 1;
+            }
+            if matches!(diag.kind, WorkspaceDiagnosticKind::UndeclaredWorkspace)
+                && diag.path.ends_with("bad")
+            {
+                undeclared_for_bad += 1;
+            }
+        }
+        assert_eq!(
+            malformed, 1,
+            "expected one MalformedPackageJson for packages/bad: {diagnostics:?}"
+        );
+        assert_eq!(
+            undeclared_for_bad, 0,
+            "warn_undeclared_workspaces must NOT re-flag a path that already \
+             carries MalformedPackageJson; got duplicates: {diagnostics:?}"
+        );
     }
 }

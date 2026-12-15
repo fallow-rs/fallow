@@ -6,7 +6,7 @@ use super::common::{create_config, fixture_path};
 fn gulpfiles_and_their_imports_are_entry_points() {
     let root = fixture_path("gulp-plugin");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_paths: Vec<String> = results
         .unused_files

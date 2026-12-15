@@ -13,7 +13,7 @@ fn rel(path: &std::path::Path, root: &std::path::Path) -> String {
 fn unused_files() -> Vec<String> {
     let root = fixture_path("issue-2831-storybook-stories-base");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     results
         .unused_files
         .iter()
@@ -80,7 +80,7 @@ fn storybook_leading_slash_pattern_credits_nothing() {
     write("src/a.docs.tsx", "export const Docs = {};");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused: Vec<String> = results
         .unused_files
         .iter()

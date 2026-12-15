@@ -514,4 +514,97 @@ export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n";
         );
         assert_eq!(scan_facts(override_only), (false, true));
     }
+    #[test]
+    fn session_parse_surfaces_source_read_failure_diagnostic() {
+        let project = tempfile::tempdir().expect("create project");
+        let root = project.path();
+        let paths = ["a.ts", "b.ts", "c.ts"].map(|name| root.join(name));
+        for (index, path) in paths.iter().enumerate() {
+            std::fs::write(path, format!("export const value{index} = {index};\n"))
+                .expect("write source");
+        }
+        let files: Vec<DiscoveredFile> = paths
+            .iter()
+            .enumerate()
+            .map(|(index, path)| DiscoveredFile {
+                id: FileId(u32::try_from(index).expect("test index fits u32")),
+                path: path.clone(),
+                size_bytes: std::fs::metadata(path).expect("source metadata").len(),
+            })
+            .collect();
+        std::fs::remove_file(&paths[1]).expect("remove source after discovery");
+        let config = scanned_project_config(root, "{}");
+
+        let parsed = parse_files_with_config(&config, &files, false, None);
+
+        assert_eq!(
+            parsed
+                .modules
+                .iter()
+                .map(|module| module.file_id)
+                .collect::<Vec<_>>(),
+            vec![FileId(0), FileId(2)]
+        );
+        let diagnostics = fallow_config::workspace_diagnostics_for(root);
+        let diagnostic = diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.kind.id() == "source-read-failure")
+            .expect("source read failure diagnostic");
+        assert_eq!(diagnostic.path, paths[1]);
+        assert!(matches!(
+            diagnostic.kind,
+            fallow_config::WorkspaceDiagnosticKind::SourceReadFailure { .. }
+        ));
+    }
+    /// A same-length save that lands after the parse read the file, and before
+    /// the run stored the cache, gives the stored module the fingerprint of the
+    /// new content. A write in the same timestamp tick as the first write gives
+    /// the same result. The next run must still parse the new content.
+    #[test]
+    fn a_rewrite_after_the_parse_read_misses_the_next_run() {
+        use fallow_types::discover::{DiscoveredFile, FileId};
+
+        let project = tempfile::tempdir().expect("create project");
+        let path = project.path().join("api.ts");
+        let before = "export const alpha = 1;\n";
+        let after = "export const bravo = 1;\n";
+        assert_eq!(before.len(), after.len());
+        std::fs::write(&path, before).expect("write source");
+        let discovered = [DiscoveredFile {
+            id: FileId(0),
+            path: path.clone(),
+            size_bytes: u64::try_from(before.len()).expect("source length fits u64"),
+        }];
+
+        let read_started_ns = fallow_types::source_fingerprint::now_ns();
+        let first = fallow_extract::parse_all_files(&discovered, None, false);
+        std::fs::write(&path, after).expect("rewrite source with equal-length content");
+        let mut store = fallow_extract::cache::CacheStore::new(project.path());
+        update_parse_cache(
+            &mut store,
+            &ParseCacheWrite {
+                modules: &first.modules,
+                files: &discovered,
+                metadata_hits: &first.metadata_hits,
+                needs: fallow_extract::ParseNeeds {
+                    complexity: false,
+                    ..fallow_extract::ParseNeeds::ALL
+                },
+                fingerprint_of: &|file| {
+                    source_fingerprint(&file.path).for_content_read_at(read_started_ns)
+                },
+            },
+        );
+
+        let second = fallow_extract::parse_all_files(&discovered, Some(&store), false);
+        let exports: Vec<String> = second
+            .modules
+            .first()
+            .expect("second parse produces module")
+            .exports
+            .iter()
+            .map(|export| export.name.to_string())
+            .collect();
+        assert_eq!(exports, vec!["bravo".to_string()]);
+    }
 }

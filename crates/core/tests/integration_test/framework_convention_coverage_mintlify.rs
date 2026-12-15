@@ -5,7 +5,7 @@ use super::framework_convention_coverage_common::collect_unused_files;
 fn mintlify_docs_root_is_credited_and_cli_dependency_is_tooling() {
     let root = fixture_path("mintlify-docs-project");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files = collect_unused_files(&root, &results);
 
@@ -55,7 +55,7 @@ fn mintlify_docs_root_is_credited_and_cli_dependency_is_tooling() {
 #[test]
 fn mintlify_docs_root_keeps_css_module_classes_checked() {
     let root = fixture_path("mintlify-docs-project");
-    let results = fallow_core::analyze(&create_config(root)).expect("analysis should succeed");
+    let results = crate::run(&create_config(root)).expect("analysis should succeed");
     let unused_exports: Vec<(String, String)> = results
         .unused_exports
         .iter()

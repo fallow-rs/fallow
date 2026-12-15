@@ -28,7 +28,7 @@ fn unused_dev_dependencies(results: &fallow_types::results::AnalysisResults) -> 
 
 fn analyze(root: &Path) -> fallow_types::results::AnalysisResults {
     let config = create_config(root.to_path_buf());
-    fallow_core::analyze(&config).expect("analysis should succeed")
+    crate::run(&config).expect("analysis should succeed")
 }
 
 #[test]

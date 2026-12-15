@@ -91,18 +91,46 @@ fn local_publishable_dependencies(
     manifest: &str,
     publishable: &BTreeSet<String>,
 ) -> BTreeSet<String> {
-    manifest
-        .lines()
-        .filter_map(|line| {
-            let trimmed = line.trim();
-            if !trimmed.starts_with("fallow-") {
-                return None;
+    let manifest = toml::from_str::<toml::Table>(manifest).expect("parse Cargo.toml");
+    let targets = manifest
+        .get("target")
+        .and_then(toml::Value::as_table)
+        .into_iter()
+        .flat_map(toml::Table::values)
+        .filter_map(toml::Value::as_table);
+    let mut dependencies = BTreeSet::new();
+    for table in std::iter::once(&manifest).chain(targets) {
+        for section in ["dependencies", "build-dependencies", "dev-dependencies"] {
+            let Some(entries) = table.get(section).and_then(toml::Value::as_table) else {
+                continue;
+            };
+            for (key, spec) in entries {
+                let name = spec
+                    .get("package")
+                    .and_then(toml::Value::as_str)
+                    .unwrap_or(key);
+                // Cargo can resolve the engine for core tests from crates.io
+                // if the requirement accepts the published 3.58.0 release.
+                if section == "dev-dependencies"
+                    && name == "fallow-engine"
+                    && spec
+                        .get("version")
+                        .and_then(toml::Value::as_str)
+                        .is_some_and(|version| {
+                            semver::VersionReq::parse(version)
+                                .expect("valid engine version requirement")
+                                .matches(&semver::Version::new(3, 58, 0))
+                        })
+                {
+                    continue;
+                }
+                if publishable.contains(name) {
+                    dependencies.insert(name.to_owned());
+                }
             }
-            let (name, _) = trimmed.split_once('=')?;
-            let name = name.trim();
-            publishable.contains(name).then(|| name.to_string())
-        })
-        .collect()
+        }
+    }
+    dependencies
 }
 
 #[test]

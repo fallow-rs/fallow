@@ -9,7 +9,7 @@ use super::common::{create_config, fixture_path};
 fn flags_dead_astro_prop_but_credits_used_and_abstains_on_spread() {
     let root = fixture_path("astro-unused-prop");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let flagged: Vec<&str> = results
         .unused_component_props

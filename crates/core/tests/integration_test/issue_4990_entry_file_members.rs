@@ -18,7 +18,7 @@ fn analyze_fixture(include_entry_exports: bool) -> fallow_core::results::Analysi
         true,
         None,
     );
-    fallow_core::analyze(&config).expect("analysis should succeed")
+    crate::run(&config).expect("analysis should succeed")
 }
 
 fn members(findings: impl Iterator<Item = fallow_core::results::UnusedMember>) -> Vec<String> {

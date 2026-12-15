@@ -54,7 +54,7 @@ fn unresolved_specifiers(results: &fallow_types::results::AnalysisResults) -> Ve
 fn auto_imports_dts_typeof_import_traces_target_file() {
     let root = fixture_path("issue-396-auto-imports");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let names = unused_file_names(&results);
     assert!(
@@ -68,7 +68,7 @@ fn auto_imports_dts_typeof_import_traces_target_file() {
 fn components_dts_typeof_import_traces_target_file() {
     let root = fixture_path("issue-397-vue-components");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let names = unused_file_names(&results);
     assert!(
@@ -82,7 +82,7 @@ fn components_dts_typeof_import_traces_target_file() {
 fn new_url_dot_slash_does_not_produce_unresolved_import() {
     let root = fixture_path("issue-399-new-url");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let specifiers = unresolved_specifiers(&results);
     assert!(
@@ -116,7 +116,7 @@ fn new_url_dot_slash_does_not_produce_unresolved_import() {
 fn new_url_directory_target_does_not_produce_unresolved_import() {
     let root = fixture_path("issue-840-new-url-directory");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let specifiers = unresolved_specifiers(&results);
     assert!(
@@ -149,7 +149,7 @@ fn new_url_directory_target_does_not_produce_unresolved_import() {
 fn new_url_filesystem_path_argument_is_speculative() {
     let root = fixture_path("new-url-filesystem-path");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let specifiers = unresolved_specifiers(&results);
     assert_eq!(

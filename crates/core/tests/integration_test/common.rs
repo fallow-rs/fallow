@@ -42,6 +42,7 @@ pub fn create_config(root: PathBuf) -> fallow_config::ResolvedConfig {
         unused_component_props: fallow_config::UnusedComponentPropsConfig::default(),
         circular_dependencies: fallow_config::CircularDependenciesConfig::default(),
         effect: fallow_config::EffectConfig::default(),
+        test_only_exports: fallow_config::TestOnlyExportsConfig::default(),
         low_signal_tests: fallow_config::LowSignalTestsConfig::default(),
         duplicates: fallow_config::DuplicatesConfig::default(),
         similar_code: fallow_config::SimilarCodeConfig::default(),
@@ -104,6 +105,7 @@ pub fn create_production_config(root: PathBuf) -> fallow_config::ResolvedConfig 
         unused_component_props: fallow_config::UnusedComponentPropsConfig::default(),
         circular_dependencies: fallow_config::CircularDependenciesConfig::default(),
         effect: fallow_config::EffectConfig::default(),
+        test_only_exports: fallow_config::TestOnlyExportsConfig::default(),
         low_signal_tests: fallow_config::LowSignalTestsConfig::default(),
         duplicates: fallow_config::DuplicatesConfig::default(),
         similar_code: fallow_config::SimilarCodeConfig::default(),
@@ -212,6 +214,7 @@ pub fn create_config_with_cache(
         unused_component_props: fallow_config::UnusedComponentPropsConfig::default(),
         circular_dependencies: fallow_config::CircularDependenciesConfig::default(),
         effect: fallow_config::EffectConfig::default(),
+        test_only_exports: fallow_config::TestOnlyExportsConfig::default(),
         low_signal_tests: fallow_config::LowSignalTestsConfig::default(),
         duplicates: fallow_config::DuplicatesConfig::default(),
         similar_code: fallow_config::SimilarCodeConfig::default(),
@@ -279,6 +282,7 @@ where
         unused_component_props: fallow_config::UnusedComponentPropsConfig::default(),
         circular_dependencies: fallow_config::CircularDependenciesConfig::default(),
         effect: fallow_config::EffectConfig::default(),
+        test_only_exports: fallow_config::TestOnlyExportsConfig::default(),
         low_signal_tests: fallow_config::LowSignalTestsConfig::default(),
         duplicates: fallow_config::DuplicatesConfig::default(),
         similar_code: fallow_config::SimilarCodeConfig::default(),
@@ -349,6 +353,7 @@ pub fn create_config_with_overrides(
         unused_component_props: fallow_config::UnusedComponentPropsConfig::default(),
         circular_dependencies: fallow_config::CircularDependenciesConfig::default(),
         effect: fallow_config::EffectConfig::default(),
+        test_only_exports: fallow_config::TestOnlyExportsConfig::default(),
         low_signal_tests: fallow_config::LowSignalTestsConfig::default(),
         duplicates: fallow_config::DuplicatesConfig::default(),
         similar_code: fallow_config::SimilarCodeConfig::default(),
@@ -412,6 +417,7 @@ pub fn create_config_with_ignore_decorators(
         unused_component_props: fallow_config::UnusedComponentPropsConfig::default(),
         circular_dependencies: fallow_config::CircularDependenciesConfig::default(),
         effect: fallow_config::EffectConfig::default(),
+        test_only_exports: fallow_config::TestOnlyExportsConfig::default(),
         low_signal_tests: fallow_config::LowSignalTestsConfig::default(),
         duplicates: fallow_config::DuplicatesConfig::default(),
         similar_code: fallow_config::SimilarCodeConfig::default(),
@@ -463,4 +469,42 @@ pub fn copy_fixture_tree(src: &std::path::Path, dst: &std::path::Path) {
             std::fs::copy(entry.path(), &to).expect("copy file");
         }
     }
+}
+
+pub fn analyze(
+    config: &fallow_config::ResolvedConfig,
+) -> fallow_engine::EngineResult<fallow_core::results::AnalysisResults> {
+    fallow_engine::session::AnalysisSession::from_resolved_config(config.clone())?
+        .analyze_dead_code()
+        .map(|analysis| analysis.results)
+}
+
+pub fn analyze_with_diagnostics(
+    config: fallow_config::ResolvedConfig,
+) -> (
+    fallow_core::results::AnalysisResults,
+    Vec<fallow_config::WorkspaceDiagnostic>,
+) {
+    let session = fallow_engine::session::AnalysisSession::from_resolved_config(config)
+        .expect("load session");
+    let results = session
+        .analyze_dead_code()
+        .expect("analysis succeeds")
+        .results;
+    (results, session.current_workspace_diagnostics())
+}
+
+pub fn trace(
+    config: &fallow_config::ResolvedConfig,
+) -> fallow_engine::EngineResult<fallow_engine::dead_code::DeadCodeAnalysisArtifacts> {
+    artifacts(config, false, true)
+}
+
+pub fn artifacts(
+    config: &fallow_config::ResolvedConfig,
+    complexity: bool,
+    graph: bool,
+) -> fallow_engine::EngineResult<fallow_engine::dead_code::DeadCodeAnalysisArtifacts> {
+    fallow_engine::session::AnalysisSession::from_resolved_config(config.clone())?
+        .analyze_dead_code_with_artifacts(complexity, graph)
 }

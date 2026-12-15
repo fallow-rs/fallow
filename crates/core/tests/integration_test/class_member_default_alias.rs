@@ -6,7 +6,7 @@ use crate::common::{create_config, fixture_path};
 #[test]
 fn class_with_named_and_default_export_is_one_class() {
     let root = fixture_path("class-member-default-alias");
-    let results = fallow_core::analyze(&create_config(root)).expect("analysis should succeed");
+    let results = crate::run(&create_config(root)).expect("analysis should succeed");
 
     let unused_members: Vec<String> = results
         .unused_class_members
@@ -22,7 +22,7 @@ fn class_with_named_and_default_export_is_one_class() {
 #[test]
 fn class_used_through_one_alias_keeps_its_findings() {
     let root = fixture_path("class-member-default-only-alias");
-    let results = fallow_core::analyze(&create_config(root)).expect("analysis should succeed");
+    let results = crate::run(&create_config(root)).expect("analysis should succeed");
 
     let mut unused_members: Vec<String> = results
         .unused_class_members

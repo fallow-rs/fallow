@@ -4,7 +4,7 @@ use super::common::{create_config, fixture_path};
 fn test_only_dependency_detected() {
     let root = fixture_path("test-only-prod-dep");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let test_only_names: Vec<&str> = results
         .test_only_dependencies
@@ -30,7 +30,7 @@ fn test_only_dependency_detected() {
 fn test_runner_entry_files_count_as_test_files() {
     let root = fixture_path("test-only-runner-test-files");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let test_only_names: Vec<&str> = results
         .test_only_dependencies
@@ -56,7 +56,7 @@ fn test_runner_entry_files_count_as_test_files() {
 fn runtime_reachable_test_runner_entries_stay_production_code() {
     let root = fixture_path("test-only-runner-test-dir");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let test_only_names: Vec<&str> = results
         .test_only_dependencies

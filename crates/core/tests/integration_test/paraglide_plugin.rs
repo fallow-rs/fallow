@@ -78,7 +78,7 @@ fn paraglide_config_files_in_the_project_directory_stay_used() {
     write(root, "src/paraglide.config.ts", "export default {};\n");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files = unused_file_paths(root, &results);
     for used in [
@@ -154,7 +154,7 @@ fn inlang_settings_modules_are_credited_without_a_paraglide_config() {
     );
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused = unused_dependency_names(&results);
     for dep in ["@inlang/paraglide-js", "@inlang/plugin-i18next"] {
@@ -183,7 +183,7 @@ fn unrelated_vite_config_does_not_credit_an_unused_paraglide_dependency() {
     write(root, "vite.config.ts", "export default {};\n");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused = unused_dependency_names(&results);
     assert!(

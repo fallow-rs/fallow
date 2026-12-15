@@ -5,7 +5,7 @@ use fallow_config::{FallowConfig, OutputFormat, Severity};
 fn hidden_dir_allowlist_includes_storybook() {
     let root = fixture_path("hidden-dir-allowlist");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files: Vec<String> = results
         .unused_files
@@ -23,7 +23,7 @@ fn hidden_dir_allowlist_includes_storybook() {
 fn hidden_dir_non_allowlisted_is_skipped() {
     let root = fixture_path("hidden-dir-allowlist");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let all_paths: Vec<String> = results
         .unused_files
@@ -47,7 +47,7 @@ fn hidden_dir_non_allowlisted_is_skipped() {
 fn astro_files_parsed_and_analyzed() {
     let root = fixture_path("astro-project");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files: Vec<String> = results
         .unused_files
@@ -65,7 +65,7 @@ fn astro_files_parsed_and_analyzed() {
 fn mdx_unused_file_detected() {
     let root = fixture_path("mdx-project");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files: Vec<String> = results
         .unused_files
@@ -83,7 +83,7 @@ fn mdx_unused_file_detected() {
 fn mdx_code_fence_imports_do_not_report_unresolved() {
     let root = fixture_path("mdx-project");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unresolved_specifiers: Vec<&str> = results
         .unresolved_imports
@@ -107,7 +107,7 @@ fn mdx_code_fence_imports_do_not_report_unresolved() {
 fn error_no_package_json_produces_empty_results() {
     let root = fixture_path("error-no-package-json");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert_eq!(
         results.total_issues(),
@@ -143,7 +143,7 @@ fn toml_config_loads_and_applies_rules() {
     );
 
     let resolved = loaded.resolve(root, OutputFormat::Human, 4, true, true, None);
-    let results = fallow_core::analyze(&resolved).expect("analysis should succeed");
+    let results = crate::run(&resolved).expect("analysis should succeed");
 
     let unused_files: Vec<String> = results
         .unused_files

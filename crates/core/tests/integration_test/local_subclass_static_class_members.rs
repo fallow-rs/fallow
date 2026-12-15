@@ -16,7 +16,7 @@ use super::common::{create_config, fixture_path};
 fn unused_members(fixture: &str) -> Vec<String> {
     let root = fixture_path(fixture);
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     results
         .unused_class_members
@@ -359,8 +359,8 @@ fn ordinary_conditional_first_write_preserves_reachable_class_members() {
                 ""
             };
             std::fs::write(root.join("index.ts"), format!("{marker}import {{Alpha,Beta}} from './services';const holder={{property:new Alpha()}};function mutate(flag:boolean,value:unknown){{{body}holder.property.used();}}mutate(process.argv.length>2);")).unwrap();
-            let results = fallow_core::analyze(&create_config(root.to_path_buf()))
-                .expect("analysis should succeed");
+            let results =
+                crate::run(&create_config(root.to_path_buf())).expect("analysis should succeed");
             assert!(results.unresolved_imports.is_empty(), "imports resolve");
             let mut unused = results
                 .unused_class_members
@@ -406,8 +406,7 @@ fn ordinary_for_update_reaches_later_iteration_members() {
             ""
         };
         std::fs::write(root.join("index.ts"), format!("{marker}import {{Alpha,Beta}} from './services';const holder={{property:new Alpha()}};function mutate(){{for(let i=0;i<2;holder.property=new Beta(),i++){{holder.property.used();}}}}mutate();")).unwrap();
-        let results =
-            fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis succeeds");
+        let results = crate::run(&create_config(root.to_path_buf())).expect("analysis succeeds");
         assert!(results.unresolved_imports.is_empty(), "imports resolve");
         let mut unused = results
             .unused_class_members
@@ -457,8 +456,7 @@ fn nested_conditional_root_replacements_do_not_restore_subclass_proof() {
         )
         .unwrap();
         std::fs::write(root.join("index.ts"),format!("import * as ns from './base';class Sub extends ns.C {{}}Sub.live();let holder={{item:new Sub(),other:0}};holder.item.before();function opaque(){{return {{item:{{wrong(){{}}}},other:0}};}}const flag=process.argv.length>2;const other=process.argv.length>3;{body}holder.item.wrong();")).unwrap();
-        let results =
-            fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis succeeds");
+        let results = crate::run(&create_config(root.to_path_buf())).expect("analysis succeeds");
         assert!(results.unresolved_imports.is_empty(), "imports resolve");
         let mut unused = results
             .unused_class_members
@@ -630,8 +628,7 @@ fn assert_for_update_read_members(
         "new Alpha()"
     };
     std::fs::write(root.join("index.ts"),format!("{marker}import {{Alpha,Beta,Gamma}} from './services';new Alpha();new Beta();let holder={{nested:{{property:{initial}}},other:0}};function opaque(){{return {{nested:{{property:{{updateRead(){{}}}}}}}};}}function mutate(flag){{for(let i=0;i<2;({update},i++)){{holder.nested.property=new Gamma();holder.nested.property.bodyRead();}}}}mutate(process.argv.length>2);")).unwrap();
-    let results =
-        fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis succeeds");
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis succeeds");
     assert!(results.unresolved_imports.is_empty(), "imports resolve");
     for (class, used) in [("Gamma", gamma), ("Beta", beta)] {
         let unused = results
@@ -700,7 +697,7 @@ fn local_subclass_credit_survives_reads_on_receivers_without_proof() {
     std::fs::write(src.join("index.ts"), padded).expect("pressure fixture setup");
 
     let config = create_config(directory.path().to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused: Vec<String> = results
         .unused_class_members
         .iter()

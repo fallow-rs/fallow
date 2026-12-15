@@ -879,7 +879,13 @@ identified!(
 identified!(
     TestOnlyExportFinding,
     token: |_t| "test-only-export",
-    parts: |f, p| vec![p.key(&f.export.path), f.export.export_name.clone()],
+    parts: |f, p| {
+        let mut parts = vec![p.key(&f.export.path), f.export.export_name.clone()];
+        if f.export.is_type_only {
+            parts.push("type".to_owned());
+        }
+        parts
+    },
     position: |g| (g.export.line, g.export.col, 0),
 );
 

@@ -37,7 +37,7 @@ fn reports_used_optional_prop_missing_from_known_callers() {
     }))
     .expect("valid rule configuration");
     let config = config.resolve(root, OutputFormat::Human, 4, true, true, None);
-    let results = fallow_core::analyze(&config).expect("analysis succeeds");
+    let results = crate::run(&config).expect("analysis succeeds");
     let output = serde_json::to_value(results).expect("results serialize");
     let finding = output
         .get("absent_component_props")
@@ -86,7 +86,7 @@ fn analyze_visible_project(
     .unwrap();
     let mut config = config.resolve(root, OutputFormat::Human, 4, true, true, None);
     config.auto_imports = deps.get("nuxt").is_some();
-    fallow_core::analyze(&config).expect("private application analysis")
+    crate::run(&config).expect("private application analysis")
 }
 
 #[test]
@@ -622,7 +622,7 @@ fn suppression_default_off_and_legacy_rule_remain_distinct() {
     let root = fixture_path("absent-component-prop");
     let default = FallowConfig::default().resolve(root, OutputFormat::Human, 4, true, true, None);
     assert!(
-        fallow_core::analyze(&default)
+        crate::run(&default)
             .unwrap()
             .absent_component_props
             .is_empty(),
@@ -841,8 +841,8 @@ fn cached_optional_input_evidence_matches_fresh_analysis() {
         serde_json::from_value(serde_json::json!({"rules":{"absent-component-props":"warn"}}))
             .unwrap();
     let config = config.resolve(target, OutputFormat::Human, 4, false, true, None);
-    let cold = fallow_core::analyze(&config).unwrap();
-    let warm = fallow_core::analyze(&config).unwrap();
+    let cold = crate::run(&config).unwrap();
+    let warm = crate::run(&config).unwrap();
     assert!(
         cold.absent_component_props
             .iter()

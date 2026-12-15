@@ -19,3 +19,7 @@ export const internalTestOnly = (): string => "internal";
 export const expectedUnusedTestOnly = (): string => "expected";
 
 export type TestOnlyShape = { id: string };
+
+export type SharedShape = { id: string };
+export type AmbientShape = { id: string };
+export type UnusedShape = { id: string };

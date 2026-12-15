@@ -4,7 +4,7 @@ use super::common::{create_config, fixture_path};
 fn script_multiplexer_dependencies_not_flagged_as_unused() {
     let root = fixture_path("script-multiplexers");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_dev_dep_names: Vec<&str> = results
         .unused_dev_dependencies
@@ -32,7 +32,7 @@ fn script_multiplexer_dependencies_not_flagged_as_unused() {
 fn concurrently_inline_commands_credit_binaries_and_files() {
     let root = fixture_path("script-multiplexers");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files: Vec<String> = results
         .unused_files

@@ -14,7 +14,7 @@ use super::common::{create_config, fixture_path};
 fn tsc_project_files_become_entry_points() {
     let root = fixture_path("tsc-project-directory");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused_files: Vec<String> = results
         .unused_files
@@ -53,7 +53,7 @@ fn tsc_project_files_become_entry_points() {
 fn tsc_project_of_package_source_adds_no_entry_points() {
     let root = fixture_path("tsc-project-directory");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_members: Vec<(&str, &str)> = results
         .unused_class_members
@@ -89,7 +89,7 @@ fn tsc_project_of_package_source_adds_no_entry_points() {
 fn tsc_project_file_with_a_named_importer_checks_its_exports() {
     let root = fixture_path("tsc-project-imported-files");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused_exports: Vec<String> = results
         .unused_exports
@@ -144,7 +144,7 @@ fn tsc_project_file_with_a_named_importer_checks_its_exports() {
 fn tsrs_project_files_become_entry_points() {
     let root = fixture_path("tsrs-project-directory");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files: Vec<String> = results
         .unused_files

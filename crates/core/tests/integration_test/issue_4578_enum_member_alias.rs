@@ -28,7 +28,7 @@ use crate::common::{create_config, fixture_path};
 fn enum_member_read_through_alias_is_used() {
     let root = fixture_path("issue-4578-enum-member-alias");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused: Vec<String> = results
         .unused_enum_members

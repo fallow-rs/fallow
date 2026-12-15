@@ -56,7 +56,7 @@ fn vscode_provider_interface_methods_are_framework_used() {
 
     let mut config = create_config(root.to_path_buf());
     config.rules.unused_class_members = fallow_config::Severity::Error;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused: Vec<String> = results
         .unused_class_members
         .iter()

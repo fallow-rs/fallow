@@ -19,7 +19,7 @@ use super::common::{create_config, fixture_path};
 
 fn analyze_fixture() -> fallow_core::results::AnalysisResults {
     let config = create_config(fixture_path("effect-dead-code"));
-    fallow_core::analyze(&config).expect("analysis should succeed")
+    crate::run(&config).expect("analysis should succeed")
 }
 
 #[test]
@@ -92,7 +92,7 @@ fn catch_tags_report_every_handler_when_the_error_rule_is_off() {
     let root = fixture_path("effect-dead-code");
     let mut config = create_config(root);
     config.rules.unused_tagged_errors = fallow_config::Severity::Off;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     assert!(results.unused_tagged_errors.is_empty());
     let tags: Vec<&str> = results
         .unproduced_catch_tags

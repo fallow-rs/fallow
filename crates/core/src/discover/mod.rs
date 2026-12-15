@@ -1,7 +1,9 @@
+mod bin_scripts;
 mod default_index;
 mod dotdir_scan;
 mod entry_points;
 mod entry_report;
+mod hidden_dir_scope;
 mod infrastructure;
 mod orphan_declarations;
 mod output_entry_source;
@@ -10,6 +12,7 @@ mod production_excludes;
 pub(crate) mod project_read;
 mod source_partition;
 mod source_probe;
+mod static_site_index;
 
 mod walk;
 mod walk_types;
@@ -30,6 +33,7 @@ fn should_emit_note_once(key: String) -> bool {
         .map_or(true, |mut set| set.insert(key))
 }
 
+pub use bin_scripts::BinScripts;
 pub(crate) use default_index::PackageFiles;
 pub(crate) use entry_points::entry_output_dir::is_source_index_fallback;
 pub use entry_points::{
@@ -43,6 +47,7 @@ pub(crate) use entry_points::{
 };
 pub(crate) use entry_report::{record_entry_pattern_effect, summarize_entry_points};
 pub use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSource, FileId};
+pub use hidden_dir_scope::{HiddenDirMatch, HiddenDirScope};
 pub(crate) use infrastructure::discover_infrastructure_entry_points;
 pub(crate) use orphan_declarations::find_orphan_module_declaration_files;
 pub(crate) use output_entry_source::{
@@ -53,11 +58,11 @@ pub(crate) use parse_scripts::CommandRefContext;
 pub(crate) use production_excludes::production_exclude_globs;
 pub use production_excludes::{PRODUCTION_EXCLUDE_PATTERNS, test_file_patterns};
 pub(crate) use source_probe::{probe_directory_index, probe_runnable_file};
+pub(crate) use static_site_index::add_static_site_index;
 pub(crate) use walk::discover_files_with_additional_hidden_dirs;
 pub use walk::{
-    DiscoveredSources, HiddenDirMatch, HiddenDirScope, SOURCE_EXTENSIONS, discover_files,
-    discover_files_and_config_candidates, discover_files_config_candidates_and_diagnostics,
-    is_allowed_hidden_dir,
+    DiscoveredSources, SOURCE_EXTENSIONS, discover_files, discover_files_and_config_candidates,
+    discover_files_config_candidates_and_diagnostics, is_allowed_hidden_dir,
 };
 pub(crate) use web_server_apps::move_web_server_app_entries;
 
@@ -123,7 +128,7 @@ pub(crate) fn collect_hidden_dir_scopes(
 
     if let Some(pkg) = root_pkg {
         push_plugin_hidden_dir_scope(&mut scopes, &registry, pkg, &config.root);
-        if let Some(scope) = build_script_scope(pkg, &config.root) {
+        if let Some(scope) = build_package_path_scope(pkg, &config.root, config) {
             scopes.push(scope);
         }
     }
@@ -131,7 +136,7 @@ pub(crate) fn collect_hidden_dir_scopes(
     for ws in workspaces {
         if let Some(pkg) = fallow_config::load_dir_package_json(&ws.root) {
             push_plugin_hidden_dir_scope(&mut scopes, &registry, &pkg, &ws.root);
-            if let Some(scope) = build_script_scope(&pkg, &ws.root) {
+            if let Some(scope) = build_package_path_scope(&pkg, &ws.root, config) {
                 scopes.push(scope);
             }
         }
@@ -224,6 +229,7 @@ const SCRIPT_SCOPE_DENYLIST: &[&str] = &[
     ".velite",
     ".vercel",
     ".vinxi",
+    ".vite",
     ".vscode",
     ".wrangler",
     ".wxt",
@@ -232,7 +238,7 @@ const SCRIPT_SCOPE_DENYLIST: &[&str] = &[
 ];
 
 /// Collect package-scoped hidden directory traversal rules from
-/// `package.json#scripts` references.
+/// `package.json#scripts` references and package entry fields.
 ///
 /// Many tools accept custom config paths via `--config` / `-c` flags or positional
 /// file arguments (e.g. `eslint -c .config/eslint.config.js`,
@@ -260,13 +266,13 @@ pub fn collect_script_hidden_dir_scopes(
     let mut scopes = Vec::new();
 
     if let Some(pkg) = root_pkg
-        && let Some(scope) = build_script_scope(pkg, &config.root)
+        && let Some(scope) = build_package_path_scope(pkg, &config.root, config)
     {
         scopes.push(scope);
     }
     for ws in workspaces {
         if let Some(pkg) = fallow_config::load_dir_package_json(&ws.root)
-            && let Some(scope) = build_script_scope(&pkg, &ws.root)
+            && let Some(scope) = build_package_path_scope(&pkg, &ws.root, config)
         {
             scopes.push(scope);
         }
@@ -274,30 +280,67 @@ pub fn collect_script_hidden_dir_scopes(
     scopes
 }
 
-fn build_script_scope(pkg: &PackageJson, root: &Path) -> Option<HiddenDirScope> {
-    let scripts = pkg.scripts.as_ref()?;
+/// Build the exact-path scope for the hidden directories that a package
+/// names: the paths in `package.json#scripts` and the targets of its package
+/// entry fields (`main`, `bin`, `exports` and the other fields of
+/// `PackageJson::entry_points`).
+///
+/// A package entry is an entry point, so the walker must reach its file. The
+/// file is otherwise never parsed, and each module that it imports is
+/// reported as unused. `SCRIPT_SCOPE_DENYLIST` applies to both sources, so an
+/// entry under a build output directory such as `.output/` stays unwalked.
+fn build_package_path_scope(
+    pkg: &PackageJson,
+    root: &Path,
+    config: &ResolvedConfig,
+) -> Option<HiddenDirScope> {
     let mut seen = FxHashSet::default();
     let mut dirs: Vec<String> = Vec::new();
+    let mut admit = |path: &str, source: &str| {
+        for hidden in extract_hidden_dir_paths(path) {
+            if hidden_dir_path_is_denied(&hidden) {
+                continue;
+            }
+            if seen.insert(hidden.clone()) {
+                tracing::debug!(
+                    dir = %hidden,
+                    source = %source,
+                    package_root = %root.display(),
+                    "inferred hidden_dir_scope from package.json"
+                );
+                dirs.push(hidden);
+            }
+        }
+    };
 
-    for (script_name, script_value) in scripts {
-        for cmd in crate::scripts::parse_script(script_value) {
-            for path in cmd.config_args.iter().chain(cmd.file_args.iter()) {
-                for hidden in extract_hidden_dir_paths(path) {
-                    if hidden_dir_path_is_denied(&hidden) {
-                        continue;
-                    }
-                    if seen.insert(hidden.clone()) {
-                        tracing::debug!(
-                            dir = %hidden,
-                            script = %script_name,
-                            package_root = %root.display(),
-                            "inferred hidden_dir_scope from package.json#scripts"
-                        );
-                        dirs.push(hidden);
-                    }
+    if let Some(scripts) = pkg.scripts.as_ref() {
+        for (script_name, script_value) in scripts {
+            for cmd in crate::scripts::parse_script(script_value) {
+                for path in cmd.config_args.iter().chain(cmd.file_args.iter()) {
+                    admit(path, script_name);
                 }
             }
         }
+    }
+    // The ignore patterns take root-relative paths, and a workspace entry is
+    // relative to the workspace.
+    let package_prefix = root
+        .strip_prefix(&config.root)
+        .unwrap_or_else(|_| Path::new(""));
+    for entry in pkg.entry_points() {
+        let Some(dir_path) = entry_dir_path(&entry) else {
+            continue;
+        };
+        // The walk never reaches an ignored entry file, so its hidden
+        // parents stay closed. A `.vite/build/main.js` entry thus does not
+        // open the rest of `.vite/`.
+        if config
+            .ignore_patterns
+            .is_match(package_prefix.join(&dir_path))
+        {
+            continue;
+        }
+        admit(&format!("{dir_path}/_"), "package entry");
     }
 
     if dirs.is_empty() {
@@ -305,6 +348,34 @@ fn build_script_scope(pkg: &PackageJson, root: &Path) -> Option<HiddenDirScope> 
     } else {
         Some(HiddenDirScope::new_exact_paths(root.to_path_buf(), dirs))
     }
+}
+
+/// The part of a package entry path that names concrete directories.
+///
+/// The path stops before the first component with a `*` wildcard, because an
+/// exact-path scope cannot match a pattern: `./src/*/.tools/x.js` gives
+/// `src`. A final component stays in the path, because an entry such as
+/// `./.tools` can name a directory that resolves to `.tools/index.js`.
+/// Returns `None` for an absolute path, or when no concrete component
+/// remains.
+fn entry_dir_path(entry: &str) -> Option<String> {
+    if entry.starts_with(['/', '\\']) || Path::new(entry).is_absolute() {
+        return None;
+    }
+    let mut out = String::new();
+    for component in entry.split(['/', '\\']) {
+        if component.contains('*') {
+            break;
+        }
+        if component.is_empty() || component == "." {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push('/');
+        }
+        out.push_str(component);
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 /// Whether the last component of a root-relative hidden directory path is on

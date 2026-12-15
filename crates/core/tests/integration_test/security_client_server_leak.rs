@@ -16,7 +16,7 @@ fn analyze_with_security() -> AnalysisResults {
     let config = create_config_with_rules(root, |rules| {
         rules.security_client_server_leak = Severity::Warn;
     });
-    fallow_core::analyze(&config).expect("analysis should succeed")
+    crate::run(&config).expect("analysis should succeed")
 }
 
 /// Returns true when any finding is anchored on a file whose path ends with `suffix`.
@@ -708,13 +708,13 @@ fn child_process_import_is_a_server_only_sink() {
 #[test]
 fn default_off_emits_no_security_findings() {
     // Criterion 5 (core half): with the rule at its default `off`, bare
-    // `fallow_core::analyze` (the engine behind bare `fallow` and `audit`)
+    // The dead-code analysis of bare `fallow` and `audit`
     // produces zero security findings. The field is also `#[serde(skip)]`, so
     // it never reaches JSON output regardless.
     let root = fixture_path("security-client-server-leak");
     let config = create_config(root);
     assert_eq!(config.rules.security_client_server_leak, Severity::Off);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     assert!(
         results.security_findings.is_empty(),
         "default-off rule must not populate security_findings"

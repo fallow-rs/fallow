@@ -57,8 +57,7 @@ fn write_package(root: &Path, with_outputs: bool) {
 }
 
 fn unused_paths(root: &Path) -> Vec<String> {
-    let results =
-        fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis should succeed");
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis should succeed");
 
     results
         .unused_files

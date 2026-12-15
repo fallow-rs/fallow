@@ -3,7 +3,7 @@ use super::common::{create_config, fixture_path};
 fn assert_indexed_member(fixture: &str, used: bool) {
     let mut config = create_config(fixture_path(fixture));
     config.rules.unused_class_members = fallow_config::Severity::Error;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     assert!(
         results.unresolved_imports.is_empty(),
         "{fixture}: unresolved imports"
@@ -84,7 +84,7 @@ fn indexed_imported_element_uses_its_declaring_modules_property_type() {
 fn assert_review_projection(fixture: &str, used: bool, custom_container: bool) {
     let mut config = create_config(fixture_path(fixture));
     config.rules.unused_class_members = fallow_config::Severity::Error;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     assert!(results.unresolved_imports.is_empty(), "{fixture}");
     let mut actual: Vec<_> = results
         .unused_class_members
@@ -329,7 +329,7 @@ fn analyze_refusal_source(source: &str) -> Vec<String> {
     ).expect("refusal fixture setup");
     let mut config = create_config(directory.path().to_path_buf());
     config.rules.unused_class_members = fallow_config::Severity::Error;
-    let results = fallow_core::analyze(&config).expect("refusal fixture analysis");
+    let results = crate::run(&config).expect("refusal fixture analysis");
     assert!(
         results.unresolved_imports.is_empty(),
         "refusal imports must resolve"

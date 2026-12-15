@@ -19,7 +19,7 @@ fn fixture_config(name: &str) -> fallow_config::ResolvedConfig {
 #[test]
 fn use_client_entry_file_exports_are_flagged() {
     let config = fixture_config("invalid-client-export");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let findings: Vec<(&str, String)> = results
         .invalid_client_exports
@@ -60,7 +60,7 @@ fn use_client_entry_file_exports_are_flagged() {
 #[test]
 fn default_export_and_hook_in_client_file_are_not_flagged() {
     let config = fixture_config("invalid-client-export");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     // The clean client file (app/widget.tsx) exports only `default` and an
     // ordinary hook; neither is illegal, so nothing from it is flagged.
@@ -78,7 +78,7 @@ fn default_export_and_hook_in_client_file_are_not_flagged() {
 #[test]
 fn server_file_exporting_metadata_is_not_flagged() {
     let config = fixture_config("invalid-client-export");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     // The server file (no "use client") exporting `metadata` is the
     // legitimate pattern and must never be flagged.
@@ -96,7 +96,7 @@ fn server_file_exporting_metadata_is_not_flagged() {
 #[test]
 fn no_findings_when_next_is_absent() {
     let config = fixture_config("invalid-client-export-no-next");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.invalid_client_exports.is_empty(),
@@ -111,7 +111,7 @@ fn no_findings_when_next_is_absent() {
 #[test]
 fn names_outside_app_router_entry_files_are_not_flagged() {
     let config = fixture_config("invalid-client-export");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let flagged: Vec<String> = results
         .invalid_client_exports

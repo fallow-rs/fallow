@@ -41,7 +41,7 @@ fn analysis_never_runs_package_json_lifecycle_scripts() {
     fs::write(root.join("orphan.ts"), "export const orphan = 2;\n").expect("write orphan.ts");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         !sentinel.exists(),

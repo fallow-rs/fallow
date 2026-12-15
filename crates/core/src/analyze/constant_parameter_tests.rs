@@ -1,5 +1,3 @@
-#![expect(deprecated, reason = "the rule tests run the full in-crate pipeline")]
-
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -128,6 +126,39 @@ fn write_project(
     (directory, root)
 }
 
+/// The unit test build of the detector records gate counts and abstentions.
+/// The engine links the normal build, so use its parser and run the local
+/// detector on the parsed fixture.
+fn run_detectors(config: fallow_config::ResolvedConfig) -> AnalysisResults {
+    let parts = fallow_engine::session::AnalysisSession::from_resolved_config(config)
+        .expect("load session")
+        .parsed_parts(false);
+    let candidates = parts.files.iter().map(|file| file.path.clone()).collect();
+    let discovery = crate::AnalysisDiscovery::from_parts(
+        parts.files,
+        parts.workspaces,
+        fallow_config::load_dir_package_json(&parts.config.root),
+        candidates,
+        0.0,
+        0.0,
+    );
+    let prelude = crate::prepare_dead_code_backend_prelude(&parts.config, discovery)
+        .expect("prepare detector inputs");
+    let entries = crate::discover_dead_code_entry_points(&prelude);
+    let mut resolved = crate::resolve_dead_code_imports(&prelude, &parts.modules);
+    let built =
+        crate::build_dead_code_graph(&prelude, &mut resolved.project, &entries, &parts.modules);
+    crate::run_dead_code_detectors(
+        &prelude,
+        &built.graph,
+        &resolved.project.modules,
+        &parts.modules,
+        false,
+        &entries,
+    )
+    .results
+}
+
 fn analyze_with(
     package: &serde_json::Value,
     config: &serde_json::Value,
@@ -138,7 +169,7 @@ fn analyze_with(
     config["rules"] = serde_json::json!({ "constant-parameters": "warn" });
     let config: FallowConfig = serde_json::from_value(config).expect("valid config");
     let config = config.resolve(root.clone(), OutputFormat::Human, 2, true, true, None);
-    let results = crate::analyze(&config).expect("analysis succeeds");
+    let results = run_detectors(config);
     Project {
         _directory: directory,
         root,
@@ -1017,7 +1048,7 @@ fn the_rule_is_off_by_default() {
     );
     let config: FallowConfig = serde_json::from_value(entry_config()).expect("config");
     let config = config.resolve(root, OutputFormat::Human, 2, true, true, None);
-    let results = crate::analyze(&config).expect("analysis succeeds");
+    let results = run_detectors(config);
     assert!(results.constant_parameters.is_empty());
 }
 

@@ -3,7 +3,7 @@ use crate::common::{create_config, fixture_path};
 fn reported_unused_exports() -> Vec<String> {
     let root = fixture_path("issue-5098-astro-tag-attrs");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     results
         .unused_exports
         .iter()

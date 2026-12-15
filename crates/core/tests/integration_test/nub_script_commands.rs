@@ -8,7 +8,7 @@ use super::common::{create_config, fixture_path};
 fn nub_exec_and_nub_run_reach_the_wrapped_command() {
     let root = fixture_path("nub-script-commands");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused_files: Vec<String> = results
         .unused_files

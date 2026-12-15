@@ -116,6 +116,7 @@ doctest = false
 [dev-dependencies]
 # Decode captured coverage uploads in integration fixtures.
 flate2.workspace = true
+semver = { workspace = true }
 oxc_allocator = { workspace = true }
 oxc_ast = { workspace = true }
 oxc_ast_visit = { workspace = true }

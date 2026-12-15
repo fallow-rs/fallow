@@ -13,7 +13,7 @@ fn write(root: &Path, relative: &str, contents: &str) {
 
 fn unused_files(root: &Path) -> Vec<String> {
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let mut unused: Vec<String> = results
         .unused_files
         .iter()

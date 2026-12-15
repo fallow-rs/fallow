@@ -25,8 +25,7 @@ fn nested_build_output_is_not_analyzed() {
     );
     write_file(root, "projects/app/src/main.ts", "export const main = 1;\n");
 
-    let results =
-        fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis should succeed");
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis should succeed");
 
     let unused: Vec<String> = results
         .unused_files
@@ -61,8 +60,7 @@ fn imports_into_an_excluded_build_directory_still_resolve() {
         "import { compileStep } from '../build/steps';\nconsole.log(compileStep());\n",
     );
 
-    let results =
-        fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis should succeed");
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis should succeed");
 
     assert!(
         results.unresolved_imports.is_empty(),

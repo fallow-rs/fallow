@@ -526,6 +526,7 @@ fn provider_command(sidecar: &Path, allow_download: bool) -> Result<Command, Str
     if !allow_download {
         command.stdin(Stdio::piped());
     }
+    fallow_process::close_inherited_descriptors(&mut command);
     restrict_environment(&mut command, allow_download);
     Ok(command)
 }

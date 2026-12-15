@@ -37,7 +37,7 @@ fn nested_surface_keys_do_not_keep_convention_patterns() {
     let mut config = create_config(root.clone());
     config.auto_imports = true;
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
 
     for dead in ["components/Foo.vue", "composables/useThing.ts"] {
@@ -79,7 +79,7 @@ fn local_layer_conventions_are_entry_points_with_flag_off() {
     let config = create_config(root.clone());
     assert!(!config.auto_imports);
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
 
     for alive in LAYER_FILES_IN_USE
@@ -100,7 +100,7 @@ fn local_layer_sources_are_auto_imported_with_flag_on() {
     let mut config = create_config(root.clone());
     config.auto_imports = true;
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
 
     for alive in LAYER_FILES_IN_USE {
@@ -121,7 +121,7 @@ fn layer_alias_follows_meta_name_and_auto_registered_directory_name() {
     let root = fixture_path("nuxt-layer-aliases");
     let config = create_config(root.clone());
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
 
     let unresolved: Vec<&str> = results
@@ -152,7 +152,7 @@ fn layer_alias_resolves_root_meta_name_to_project_root() {
     let root = fixture_path("nuxt-root-layer-alias");
     let config = create_config(root.clone());
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
 
     for alive in ["shared/lib/branding.ts", "shared/lib/mark.ts"] {
@@ -175,7 +175,7 @@ fn root_layer_alias_wins_over_layers_directory_fallback() {
     let root = fixture_path("nuxt-root-layer-alias");
     let config = create_config(root.clone());
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
 
     assert!(
@@ -196,7 +196,7 @@ fn missing_target_through_named_layer_alias_is_unresolved() {
     let root = fixture_path("nuxt-root-layer-alias");
     let config = create_config(root);
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unresolved: Vec<&str> = results
         .unresolved_imports
         .iter()

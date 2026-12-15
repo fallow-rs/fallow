@@ -15,7 +15,7 @@ fn analyze_with_request_receivers(receivers: Vec<&str>) -> AnalysisResults {
         rules.security_sink = Severity::Warn;
     });
     config.security.request_receivers = receivers.into_iter().map(str::to_string).collect();
-    fallow_core::analyze(&config).expect("analysis should succeed")
+    crate::run(&config).expect("analysis should succeed")
 }
 
 fn line_of(needle: &str) -> u32 {

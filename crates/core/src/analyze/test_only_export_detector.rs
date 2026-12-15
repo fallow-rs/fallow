@@ -1,4 +1,4 @@
-//! Report the exported values that only test-side files use (issue #5252).
+//! Report exports that only test-side files use (issue #5252).
 
 use std::path::Path;
 
@@ -57,6 +57,7 @@ pub(super) fn run_test_only_export_detector(
                 || crate::results::SuppressedSemanticCandidate::TestOnlyExport {
                     path: module.path.clone(),
                     export_name: export.name.to_string(),
+                    is_type_only: export.is_type_only,
                     line,
                     col,
                 },
@@ -80,6 +81,7 @@ pub(super) fn run_test_only_export_detector(
             Some(TestOnlyExportFinding::with_actions(TestOnlyExport {
                 path: module.path.clone(),
                 export_name: export.name.to_string(),
+                is_type_only: export.is_type_only,
                 line,
                 col,
                 test_importers,

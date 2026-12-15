@@ -125,14 +125,14 @@ use std::path::PathBuf;
 use crate::external_plugin::ExternalPluginDef;
 use crate::workspace::WorkspaceConfig;
 
-/// Configuration for `ignoreExportsUsedInFile`: whether an export referenced elsewhere in its own file is excluded from `unused-export` findings.
+/// Controls which rules ignore exports used in the declaring file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged, rename_all = "camelCase")]
 pub enum IgnoreExportsUsedInFileConfig {
     /// Blanket toggle: `true` ignores any export referenced in its own file, regardless of kind (default: `false`).
     Bool(bool),
-    /// Object form that restricts this suppression to type-only exports.
+    /// Select rules and export kinds independently.
     ByKind(IgnoreExportsUsedInFileByKind),
 }
 
@@ -148,7 +148,7 @@ impl<'de> Deserialize<'de> for IgnoreExportsUsedInFileConfig {
             type Value = IgnoreExportsUsedInFileConfig;
 
             fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                formatter.write_str("a boolean or an object with `type` and `interface`")
+                formatter.write_str("a boolean or an object with `unusedExports`, `testOnlyExports`, `type` or `interface`")
             }
 
             fn visit_bool<E>(self, value: bool) -> Result<Self::Value, E>
@@ -192,30 +192,49 @@ impl From<IgnoreExportsUsedInFileByKind> for IgnoreExportsUsedInFileConfig {
 }
 
 impl IgnoreExportsUsedInFileConfig {
-    /// Whether any form of the same-file-use suppression is active (the bool form is `true`, or either by-kind field is set).
+    /// Select the policy for the pass that excludes test imports.
     #[must_use]
-    pub const fn is_enabled(self) -> bool {
+    pub const fn for_test_only_exports(self) -> Self {
         match self {
-            Self::Bool(value) => value,
-            Self::ByKind(kind) => kind.type_ || kind.interface,
+            Self::Bool(_) => self,
+            Self::ByKind(kind) => match kind.test_only_exports {
+                Some(enabled) => Self::Bool(enabled),
+                None => Self::ByKind(IgnoreExportsUsedInFileByKind {
+                    unused_exports: false,
+                    ..kind
+                }),
+            },
         }
     }
 
-    /// Whether an export with a same-file use should be suppressed, given whether fallow classified it as type-only. The bool form suppresses regardless of kind; the by-kind form suppresses type-only exports only.
+    /// Whether the current pass needs to look for same-file references.
+    #[must_use]
+    pub const fn is_enabled(self) -> bool {
+        self.suppresses(false) || self.suppresses(true)
+    }
+
+    /// Whether the current pass ignores a locally used export of this kind.
     #[must_use]
     pub const fn suppresses(self, is_type_only: bool) -> bool {
         match self {
             Self::Bool(value) => value,
-            Self::ByKind(kind) => is_type_only && (kind.type_ || kind.interface),
+            Self::ByKind(kind) if is_type_only => kind.type_ || kind.interface,
+            Self::ByKind(kind) => kind.unused_exports,
         }
     }
 }
 
-/// Object form of `ignoreExportsUsedInFile` (`{ "type": ..., "interface": ... }`), restricting same-file-use suppression to type-only exports.
+/// Same-file uses to ignore by rule and export kind.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct IgnoreExportsUsedInFileByKind {
+    /// Ignore locally used value exports for `unused-exports`. This leaves `test-only-exports` and `unused-types` unchanged.
+    #[serde(default)]
+    pub unused_exports: bool,
+    /// Ignore locally used exports for `test-only-exports`. If omitted, only the `type` and `interface` settings apply to this rule. Set `rules.test-only-exports` to `warn` or `error` to enable the rule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_only_exports: Option<bool>,
     /// If `true`, ignore type-only exports that are referenced in their own file (default: `false`). Because fallow groups type aliases and interfaces under one issue type, setting either `type` or `interface` enables the same type-only suppression.
     #[serde(default, rename = "type")]
     pub type_: bool,
@@ -391,6 +410,25 @@ impl FallowConfig {
             "lowSignalTests.keep",
             errors,
         );
+    }
+}
+
+/// Options for the `test-only-exports` rule.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct TestOnlyExportsConfig {
+    /// Include type-only exports such as type aliases and interfaces. Defaults to `false`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "schema", schemars(extend("default" = false)))]
+    pub include_types: bool,
+}
+
+impl TestOnlyExportsConfig {
+    /// Omit the section when only value exports are checked.
+    #[must_use]
+    pub const fn is_default(&self) -> bool {
+        !self.include_types
     }
 }
 
@@ -588,9 +626,9 @@ pub struct FallowConfig {
     #[cfg_attr(feature = "schema", schemars(extend("default" = [])))]
     pub ignore_dependency_overrides: Vec<IgnoreDependencyOverrideRule>,
 
-    /// Controls whether exports referenced only within their own file are treated as used and suppressed from `unused-exports` findings. References inside export specifiers (`export { foo }`, `export default foo`) do not count as same-file uses.
+    /// Ignore exports used in their declaring file. The default is `false`. Set `true` for all export rules or choose individual rules and kinds. Export specifiers such as `export { foo }` and `export default foo` do not count as uses.
     ///
-    /// Accepts a boolean (`false` by default) or `{ "type": true, "interface": true }` to suppress only type-only exports. Because fallow groups type aliases and interfaces under one issue type, both object keys have the same effect.
+    /// With `test-only-exports` enabled, `{ "testOnlyExports": true }` allows a locally used helper that tests import while `unused-exports` still reports a locally used helper that no other file imports. Set `type` or `interface` to ignore locally used types.
     #[serde(default)]
     pub ignore_exports_used_in_file: IgnoreExportsUsedInFileConfig,
 
@@ -675,6 +713,11 @@ pub struct FallowConfig {
     ///
     /// Also recognized: calls to local or imported functions whose every `return` produces a schema (`export const User = makeUser()`), conditional expressions where both branches are schemas (`flag ? Schema.String : Schema.Number`), namespace-import members (`Imported.makeUser()`), calls to functions that return a schema argument (`identity(Schema.String)`), members of local `const` object or array literals (`schemas[0]`, `factories.make()`) and destructured exports of them, and calls to lowercase `Schema` members whose declared return type in Effect 3 or Effect 4 is a schema (`Schema.optional(...)`). Decoders, encoders, guards, and annotation IDs (such as `Schema.BrandSchemaId`) do not count. `Schema` must come from `effect`, `effect/Schema`, or `@effect/schema`.
     pub effect: EffectConfig,
+
+    /// Set `includeTypes` to `true` to check type-only exports alongside values.
+    /// Enable the rule with `rules.test-only-exports` or `--test-only-exports`.
+    #[serde(default, skip_serializing_if = "TestOnlyExportsConfig::is_default")]
+    pub test_only_exports: TestOnlyExportsConfig,
 
     #[serde(default, skip_serializing_if = "LowSignalTestsConfig::is_default")]
     /// Options for the `low-signal-tests` rule: `categories` (subset of `smoke`, `mock-call-mirror`, `real-timer-wait`, `wall-clock-perf`, `duplicate-table-case`) and `keep` (root-relative globs whose static-import-reachable test files produce no findings).

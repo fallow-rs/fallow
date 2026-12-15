@@ -94,7 +94,7 @@ fn extends_subpath_credits_the_config_package() {
     write_subpath_extends_project(root);
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused = unused_dev_dependencies(&results);
     assert!(
@@ -117,7 +117,7 @@ fn extends_subpath_credits_the_files_of_a_linked_workspace_config_package() {
     .expect("link workspace package");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused = unused_file_paths(&results, root);
     assert!(
@@ -155,7 +155,7 @@ fn workspace_flat_config_with_import_keeps_root_eslintrc_credit() {
     );
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused = unused_dev_dependencies(&results);
     assert!(
