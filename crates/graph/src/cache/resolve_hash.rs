@@ -360,7 +360,7 @@ mod tests {
             imported_call_sites: _,
             import_binding_references: _,
             proof_facts: _,
-            has_global_declarations: _,
+            declaration_scope: _,
             triple_slash_reference_paths: _,
             referenced_import_bindings: _,
             component_contracts: _,

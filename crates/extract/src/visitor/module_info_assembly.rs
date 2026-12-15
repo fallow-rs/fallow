@@ -313,7 +313,7 @@ impl ModuleInfoExtractor {
             imported_call_sites: self.imported_call_sites.into(),
             import_binding_references: self.import_binding_references.into(),
             proof_facts: proof_sites::module_facts(self.proof_facts),
-            has_global_declarations: self.has_global_declarations,
+            declaration_scope: self.declaration_scope,
             triple_slash_reference_paths: self.triple_slash_reference_paths.into_boxed_slice(),
             // Populated in `release_resolution_payload`; empty at construction.
             referenced_import_bindings: Vec::new(),

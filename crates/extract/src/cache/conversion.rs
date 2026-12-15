@@ -91,7 +91,7 @@ payload! {
         parse_error_count: u32,
         parse_panicked: bool,
         parse_nesting_too_deep: bool,
-        has_global_declarations: bool,
+        declaration_scope: fallow_types::extract::DeclarationScope,
     }
     lists {
         unused_import_bindings: String,
@@ -277,7 +277,7 @@ fn restore(
         class_heritage: payload.class_heritage.into_vec(),
         callee_uses: payload.callee_uses.into_vec(),
         proof_facts: payload.proof_facts,
-        has_global_declarations: payload.has_global_declarations,
+        declaration_scope: payload.declaration_scope,
         triple_slash_reference_paths: payload.triple_slash_reference_paths,
         effect_facts: payload.effect_facts,
         boundary_facts: payload.boundary_facts,

@@ -62,7 +62,17 @@ fn module_is_coverage_suppressed(module: Option<&ModuleInfo>) -> bool {
 /// or `require()` call. A module with no exports can run side effects, so it
 /// does not qualify. Each named re-export also has an entry in `node.exports`.
 fn declares_only_types(graph: &ModuleGraph, node: &ModuleNode, module: &ModuleInfo) -> bool {
-    if is_declaration_file_path(&node.path) {
+    let is_ts_source = node
+        .path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| matches!(ext, "ts" | "tsx"));
+    if is_declaration_file_path(&node.path)
+        || (is_ts_source
+            && module.declaration_scope.is_ambient_script()
+            && module.parse_error_count == 0
+            && !module.parse_panicked)
+    {
         return true;
     }
     let exports_something = !node.exports.is_empty() || !node.re_exports.is_empty();

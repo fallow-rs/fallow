@@ -227,8 +227,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.record_program_directives(program);
         self.record_html_tag_provenance(program);
         self.is_module_file = program_has_module_syntax(program);
-        self.has_global_declarations =
-            program_has_global_declarations(program, self.is_module_file);
+        self.declaration_scope = program_declaration_scope(program, self.is_module_file);
         self.record_triple_slash_references(program);
         self.capture_subclass_provenance = program.body.iter().any(|statement| match statement {
             Statement::ClassDeclaration(class) => class.heritage.is_some(),
