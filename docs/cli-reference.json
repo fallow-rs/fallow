@@ -2231,7 +2231,12 @@
       "id": "fail_on_issues",
       "long": "--fail-on-issues",
       "short": null,
-      "aliases": [],
+      "aliases": [
+        {
+          "name": "--fail-on-findings",
+          "visible": true
+        }
+      ],
       "value_name": null,
       "value_names": [],
       "value_optional": false,
@@ -2241,7 +2246,7 @@
       "possible_values": [],
       "default": null,
       "env": null,
-      "help": "Exit with code 1 if findings are reported, including commands that normally exit 0 (`dupes`, and bare `fallow` in JSON, SARIF, CodeClimate, GitHub, comment, and review formats)",
+      "help": "Exit with code 1 if findings are reported, including commands that normally exit 0 (`dupes`, and bare `fallow` in JSON, SARIF, CodeClimate, GitHub, comment, and review formats). `--fail-on-findings` is the v4 name of this flag",
       "long_help": null,
       "hidden": false,
       "hidden_in_short_help": true,
@@ -7185,10 +7190,15 @@
     {
       "name": "dupes",
       "path": "dupes",
-      "aliases": [],
+      "aliases": [
+        {
+          "name": "duplication",
+          "visible": true
+        }
+      ],
       "help_group": "Analysis",
       "about": "Find code duplication and clone groups across the project",
-      "long_about": null,
+      "long_about": "Find code duplication and clone groups across the project.\n\n`fallow duplication` is the v4 name of this command.",
       "hidden": false,
       "usage": "fallow dupes [OPTIONS] [PATH]",
       "always_json": false,

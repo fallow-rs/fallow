@@ -755,8 +755,12 @@ impl ExtendsResolver {
     ) -> Result<serde_json::Value, miette::Report> {
         let mut value = parse_config_to_value_in(path, inside)?;
         let extends = extract_extends(&mut value, &path.display().to_string())?;
-        self.local_values
-            .push(super::outside_root::LocalValue::new(path, inside, &value));
+        let authored = super::v4_names::has_v4_key_names(&value).then(|| value.clone());
+        super::v4_names::accept_v4_key_names(&mut value, &path.display().to_string())
+            .map_err(|message| miette::miette!(message))?;
+        self.local_values.push(super::outside_root::LocalValue::new(
+            path, inside, &value, authored,
+        ));
         super::banned_dependencies::canonicalize_local_value(&mut value, path, inside)?;
         if extends.is_empty() {
             return Ok(value);
@@ -857,6 +861,8 @@ impl ExtendsResolver {
         })?;
         let mut value = fetcher
             .fetch(url, self.options.extends_timeout)
+            .map_err(|message| miette::miette!(message))?;
+        super::v4_names::accept_v4_key_names(&mut value, &url_display)
             .map_err(|message| miette::miette!(message))?;
         let extends = extract_extends(&mut value, &url_display)?;
         super::banned_dependencies::canonicalize_remote_value(&mut value, &url_display)?;
@@ -1341,9 +1347,10 @@ impl FallowConfig {
                 .path
                 .components()
                 .any(|part| part.as_os_str() == "node_modules");
-            if package && !old_paths && value.get("regression").is_none() && needs_upgrade(value) {
+            let needs_upgrade = needs_upgrade(source.authored());
+            if package && !old_paths && value.get("regression").is_none() && needs_upgrade {
                 packages.push(source.path.clone());
-            } else if old_paths || value.get("regression").is_some() || needs_upgrade(value) {
+            } else if old_paths || value.get("regression").is_some() || needs_upgrade {
                 return Err(miette::miette!(
                     "Migrate the extended config {} first with fallow migrate v4 --config <path>",
                     source.path.display()
@@ -1413,6 +1420,8 @@ impl FallowConfig {
             .is_some_and(|rules| {
                 rules.contains_key("private-type-leaks") || rules.contains_key("private-type-leak")
             });
+        let mut merged = merged;
+        super::v4_names::accept_v4_duplication_mode(&mut merged);
         let mut config: Self = serde_json::from_value(merged).map_err(|e| {
             if outside {
                 return super::outside_root::merged_error(path, local_values);

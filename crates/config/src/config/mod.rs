@@ -38,6 +38,7 @@ mod run_plan;
 mod similar_code;
 mod type_aware;
 mod used_class_members;
+mod v4_names;
 mod workspace_settings;
 
 pub use approved_dependencies::ApprovedDependencyRule;
@@ -130,6 +131,9 @@ pub use run_plan::{
 pub use similar_code::SimilarCodeConfig;
 pub use type_aware::{TypeAwareConfig, TypeAwareRequire};
 pub use used_class_members::{ScopedUsedClassMemberRule, UsedClassMemberRule};
+pub use v4_names::{
+    V4_KEY_NAMES, V4KeyName, accept_v4_duplication_mode, accept_v4_key_names, has_v4_key_names,
+};
 pub use workspace_settings::ResolvedWorkspaceSettings;
 
 use serde::{Deserialize, Deserializer, Serialize};
@@ -530,6 +534,7 @@ fn extends_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schem
 // root object and otherwise flag syntax the loader accepts. They are
 // annotations only: nothing in fallow reads them back.
 #[cfg_attr(feature = "schema", schemars(extend("allowComments" = true, "allowTrailingCommas" = true)))]
+#[cfg_attr(feature = "schema", schemars(transform = v4_names::root_schema))]
 pub struct FallowConfig {
     /// JSON Schema URL used by editors for autocomplete and validation in the config file. Has no effect on analysis, and fallow omits it when saving a config file.
     ///
@@ -1105,6 +1110,7 @@ impl ProductionConfig {
 /// Object form of `production`, enabling production mode independently for each analysis in bare `fallow` and `fallow audit`.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(transform = v4_names::production_schema))]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct PerAnalysisProductionConfig {
     /// Enable production mode for dead-code analysis only (default: `false`). Excludes test, spec, story, and dev files and sets `unused-dev-dependencies` and `unused-optional-dependencies` to `off`, while health and duplication still analyze the full project.
@@ -1123,6 +1129,7 @@ pub struct PerAnalysisProductionConfig {
 /// In-repo defaults for `fallow audit`. The matching CLI flag overrides each field.
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(transform = v4_names::audit_schema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct AuditConfig {
     /// Selects which findings determine the `fallow audit` verdict (default: `new-only`; CLI override: `--gate`).

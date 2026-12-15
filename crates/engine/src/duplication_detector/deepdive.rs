@@ -134,6 +134,19 @@ impl CloneFingerprintSet {
         )
     }
 
+    /// Return the full `dup:<16hex>:<count>` key of a group whose assigned
+    /// key `assigned` is the short form. `None` when the assigned key is
+    /// already full, as after a collision of the low 32 bits.
+    ///
+    /// v4 and `fallow migrate v4` write the full key of every group.
+    #[must_use]
+    pub(crate) fn full_ignored_clone_key(group: &CloneGroup, assigned: &str) -> Option<String> {
+        let hash = hash_instances(&group.instances);
+        let count = group.instances.len();
+        let short = format!("{}:{count}", fingerprint_for_hash(hash));
+        (assigned == short).then(|| format!("{FINGERPRINT_PREFIX}{hash:016x}:{count}"))
+    }
+
     /// Return the assigned fingerprint for clone-group parts.
     #[must_use]
     pub fn fingerprint_for_parts(

@@ -1709,3 +1709,34 @@ cannot edit it. Without a Fallow config, the command upgrades only the
 regression files.
 
 The existing `fallow migrate` import commands keep their v3 formats.
+
+### v4 names that v3 accepts
+
+From v3.59, v3 also reads the v4 names below. A v3 name keeps working until
+v4 removes it. The v3 JSON report does not change: `kind` stays `dupes`, and
+settings in a report keep their v3 names.
+
+| v3 name | v4 name |
+| --- | --- |
+| `fallow dupes` | `fallow duplication` |
+| `--fail-on-issues` | `--fail-on-findings` |
+| config `duplicates` | config `duplication` |
+| config `audit.dupes` | config `audit.duplication` |
+| config `production.dupes` | config `production.duplication` |
+| config `baselines.dupes` | config `baselines.duplication` |
+| config `baselines.deadCode` | config `baselines.dead_code` |
+| `duplicates.mode: "mild"` | `duplication.mode: "exact"` |
+| `duplicates.mode: "semantic"` | `duplication.mode: "loose"` |
+
+Fallow maps the v4 key names in each config source before `extends` merges
+the sources. A source that sets one key in both spellings fails to load with
+exit code 2. For the two v4 mode names, an unset
+`normalization.consistentIdentifiers` means `true`, as in v4.
+
+A config source that sets `baselines.duplication` or `baselines.dead_code`
+next to a different `audit.dupesBaseline` or `audit.deadCodeBaseline` path
+also fails with exit code 2. With the v3 key names, v3 keeps its warning
+and uses the `baselines` path.
+
+`duplicates.ignoredClones` also accepts the full clone key
+`dup:<16hex>:<count>` that v4 writes for each group.

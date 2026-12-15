@@ -373,7 +373,8 @@ pub struct NormalizationConfig {
     pub ignore_numeric_values: Option<bool>,
 
     /// Require a one-to-one mapping between identifier names across instances
-    /// of a clone group (default: `false` in every mode).
+    /// of a clone group (default: `false`; `true` with the v4 mode names
+    /// `exact` and `loose`).
     ///
     /// Applies only if `ignoreIdentifiers` is active: `a = b + c` matches
     /// `x = y + z`, but not `x = x + x`. If a match breaks the one-to-one
@@ -425,6 +426,7 @@ impl ResolvedNormalization {
 /// to detect renamed-variable (Type-2) clone groups.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(transform = super::v4_names::detection_mode_schema))]
 #[serde(rename_all = "lowercase")]
 pub enum DetectionMode {
     /// Preserve all tokens, including identifier names and literal values

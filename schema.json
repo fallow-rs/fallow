@@ -520,6 +520,10 @@
     "cache": {
       "description": "Location and size limit for fallow's persistent analysis cache (default: `.fallow/cache.bin` under the project root). Contains `dir` (cache directory resolved relative to the project root) and `maxSizeMb` (size limit in megabytes, overridden by `FALLOW_CACHE_MAX_SIZE`).",
       "$ref": "#/$defs/CacheConfig"
+    },
+    "duplication": {
+      "description": "The v4 name of `duplicates`. It takes the same value. Set one of the two keys: a config source that sets both fails to load.",
+      "$ref": "#/$defs/DuplicatesConfig"
     }
   },
   "additionalProperties": false,
@@ -1219,6 +1223,16 @@
           "description": "Ignore all identifiers and literal values for Type-2 structural clone\ndetection.",
           "type": "string",
           "const": "semantic"
+        },
+        {
+          "description": "The v4 name of `mild`. An unset `normalization.consistentIdentifiers` means `true`.",
+          "type": "string",
+          "const": "exact"
+        },
+        {
+          "description": "The v4 name of `semantic`. An unset `normalization.consistentIdentifiers` means `true`.",
+          "type": "string",
+          "const": "loose"
         }
       ]
     },
@@ -1280,7 +1294,7 @@
           ]
         },
         "consistentIdentifiers": {
-          "description": "Require a one-to-one mapping between identifier names across instances\nof a clone group (default: `false` in every mode).\n\nApplies only if `ignoreIdentifiers` is active: `a = b + c` matches\n`x = y + z`, but not `x = x + x`. If a match breaks the one-to-one\nmapping, fallow splits it into the largest spans that preserve it.",
+          "description": "Require a one-to-one mapping between identifier names across instances\nof a clone group (default: `false`; `true` with the v4 mode names\n`exact` and `loose`).\n\nApplies only if `ignoreIdentifiers` is active: `a = b + c` matches\n`x = y + z`, but not `x = x + x`. If a match breaks the one-to-one\nmapping, fallow splits it into the largest spans that preserve it.",
           "type": [
             "boolean",
             "null"
@@ -3049,6 +3063,10 @@
           "items": {
             "type": "string"
           }
+        },
+        "duplication": {
+          "description": "The v4 name of `production.dupes`. It takes the same value. Set one of the two keys: a config source that sets both fails to load.",
+          "type": "boolean"
         }
       },
       "additionalProperties": false
@@ -4504,6 +4522,13 @@
           "items": {
             "$ref": "#/$defs/ApprovedDependencyRule"
           }
+        },
+        "duplication": {
+          "description": "The v4 name of `audit.dupes`. It takes the same value. Set one of the two keys: a config source that sets both fails to load.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "additionalProperties": false
@@ -4653,6 +4678,20 @@
         },
         "dupes": {
           "description": "Path to the duplication baseline file created by\n`fallow dupes --save-baseline <path>`, resolved relative to the project\nroot. Used by `fallow dupes`, bare `fallow`, `fallow audit`, and\n`fallow baselines prune` if no baseline flag is passed.\n\nPass `--baseline` on `fallow dupes` (or `--dupes-baseline` on bare\n`fallow` and `fallow audit`) to override it, or `--no-baseline` to\ndisable it for that run. A missing file fails the run unless you are\nsaving this baseline. Older fallow versions reject this key as unknown,\nso pair it with `minimumVersion`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "duplication": {
+          "description": "The v4 name of `baselines.dupes`. It takes the same value. Set one of the two keys: a config source that sets both fails to load.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dead_code": {
+          "description": "The v4 name of `baselines.deadCode`. It takes the same value. Set one of the two keys: a config source that sets both fails to load.",
           "type": [
             "string",
             "null"
