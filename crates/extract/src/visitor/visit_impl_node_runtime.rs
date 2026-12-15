@@ -368,30 +368,38 @@ impl ModuleInfoExtractor {
     }
 
     /// Whether `expr` is the file path of the current module: `__filename`,
+    /// `import.meta.filename`, `import.meta.path`,
     /// `fileURLToPath(import.meta.url)`, or a binding of one of them.
     fn is_current_module_file_expression(&self, expr: &Expression<'_>) -> bool {
         match expr {
             Expression::Identifier(ident) => {
                 self.module_path_binding(ident.name.as_str()) == Some(ModulePathBinding::File)
             }
+            Expression::StaticMemberExpression(member) => {
+                matches!(member.property.name.as_str(), "filename" | "path")
+                    && matches!(&member.object, Expression::ImportMeta(_))
+            }
             Expression::CallExpression(call) => {
                 self.is_file_url_to_path_callee(&call.callee)
                     && call.arguments.first().is_some_and(is_meta_url_arg)
+            }
+            Expression::ParenthesizedExpression(paren) => {
+                self.is_current_module_file_expression(&paren.expression)
             }
             _ => false,
         }
     }
 
     /// Whether `expr` is the directory of the current module: `__dirname`,
-    /// `import.meta.dirname`, `path.dirname(<current module file>)`, or a
-    /// binding of one of them.
+    /// `import.meta.dirname`, `import.meta.dir`, `path.dirname(<current module file>)`,
+    /// or a binding of one of them.
     fn is_current_module_dir_expression(&self, expr: &Expression<'_>) -> bool {
         match expr {
             Expression::Identifier(ident) => {
                 self.module_path_binding(ident.name.as_str()) == Some(ModulePathBinding::Directory)
             }
             Expression::StaticMemberExpression(member) => {
-                member.property.name == "dirname"
+                matches!(member.property.name.as_str(), "dirname" | "dir")
                     && matches!(&member.object, Expression::ImportMeta(_))
             }
             Expression::CallExpression(call) => {

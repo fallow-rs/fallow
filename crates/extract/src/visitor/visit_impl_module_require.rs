@@ -35,7 +35,7 @@ fn is_import_meta_file(expr: &Expression<'_>) -> bool {
         return false;
     };
     matches!(member.object, Expression::ImportMeta(_))
-        && matches!(member.property.name.as_str(), "url" | "filename")
+        && matches!(member.property.name.as_str(), "url" | "filename" | "path")
 }
 
 fn is_file_url_to_path_of_import_meta(call: &CallExpression<'_>) -> bool {

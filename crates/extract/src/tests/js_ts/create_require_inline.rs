@@ -36,6 +36,7 @@ fn inline_call_loads_each_this_file_base() {
     for base in [
         "import.meta.url",
         "import.meta.filename",
+        "import.meta.path",
         "__filename",
         "fileURLToPath(import.meta.url)",
         "url.fileURLToPath(import.meta.url)",

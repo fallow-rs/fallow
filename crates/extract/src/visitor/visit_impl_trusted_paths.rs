@@ -17,7 +17,7 @@ use super::super::visit_constant_bindings::{LocalBinding, LocalConstValue};
 use super::unwrap_static_expr;
 
 /// `import.meta` properties that hold the module location.
-const TRUSTED_IMPORT_META_PROPERTIES: &[&str] = &["url", "dirname", "filename"];
+const TRUSTED_IMPORT_META_PROPERTIES: &[&str] = &["url", "dirname", "dir", "filename", "path"];
 
 /// CommonJS module-location globals.
 const TRUSTED_MODULE_GLOBALS: &[&str] = &["__dirname", "__filename"];
