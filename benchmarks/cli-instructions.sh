@@ -140,7 +140,7 @@ clone_project() {
 # harness rejects a non-zero exit. The bench config keeps every default and
 # only turns each "error" rule into "warn", so the analysis work is the same.
 write_bench_config() {
-    "${FALLOW_BIN}" config-schema | python3 -c '
+    "${FALLOW_BIN}" schema config | python3 -c '
 import json, sys
 rules = json.load(sys.stdin)["properties"]["rules"]["default"]
 warned = {rule: "warn" for rule, severity in rules.items() if severity == "error"}

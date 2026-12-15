@@ -64,6 +64,7 @@ schema = ["fallow-types/schema"]
 fallow-config = { workspace = true, features = ["testing"] }
 fallow-graph = { workspace = true, features = ["testing"] }
 fallow-io = { workspace = true, features = ["testing"] }
+fallow-process = { workspace = true }
 criterion = { workspace = true }
 proptest = { workspace = true }
 postcard = { workspace = true }
