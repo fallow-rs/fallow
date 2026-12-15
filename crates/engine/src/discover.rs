@@ -453,7 +453,7 @@ fn push_plugin_hidden_dir_scope(
     }
 }
 
-/// Collect plugin and script-derived hidden directory scopes.
+/// Collect plugin, script and package entry hidden directory scopes.
 #[must_use]
 fn collect_hidden_dir_scopes(
     config: &ResolvedConfig,
@@ -490,35 +490,51 @@ fn collect_hidden_dir_scopes(
 }
 
 fn push_script_hidden_dir_scope(scopes: &mut Vec<HiddenDirScope>, pkg: &PackageJson, root: &Path) {
-    if let Some(scope) = build_script_scope(pkg, root) {
+    if let Some(scope) = build_package_path_scope(pkg, root) {
         scopes.push(scope);
     }
 }
 
-fn build_script_scope(pkg: &PackageJson, root: &Path) -> Option<HiddenDirScope> {
-    let scripts = pkg.scripts.as_ref()?;
+/// Build the exact-path scope for the hidden directories that a package
+/// names: the paths in `package.json#scripts` and the targets of its package
+/// entry fields (`main`, `bin`, `exports` and the other fields of
+/// `PackageJson::entry_points`).
+///
+/// A package entry is an entry point, so the walker must reach its file. The
+/// file is otherwise never parsed, and each module that it imports is
+/// reported as unused. `SCRIPT_SCOPE_DENYLIST` applies to both sources, so an
+/// entry under a build output directory such as `.output/` stays unwalked.
+fn build_package_path_scope(pkg: &PackageJson, root: &Path) -> Option<HiddenDirScope> {
     let mut seen = FxHashSet::default();
     let mut dirs: Vec<String> = Vec::new();
+    let mut admit = |path: &str, source: &str| {
+        for hidden in extract_hidden_dir_paths(path) {
+            if hidden_dir_path_is_denied(&hidden) {
+                continue;
+            }
+            if seen.insert(hidden.clone()) {
+                tracing::debug!(
+                    dir = %hidden,
+                    source = %source,
+                    package_root = %root.display(),
+                    "inferred hidden_dir_scope from package.json"
+                );
+                dirs.push(hidden);
+            }
+        }
+    };
 
-    for (script_name, script_value) in scripts {
-        for cmd in parse_script_value(script_value) {
-            for path in cmd.config_args.iter().chain(cmd.file_args.iter()) {
-                for hidden in extract_hidden_dir_paths(path) {
-                    if hidden_dir_path_is_denied(&hidden) {
-                        continue;
-                    }
-                    if seen.insert(hidden.clone()) {
-                        tracing::debug!(
-                            dir = %hidden,
-                            script = %script_name,
-                            package_root = %root.display(),
-                            "inferred hidden_dir_scope from package.json#scripts"
-                        );
-                        dirs.push(hidden);
-                    }
+    if let Some(scripts) = pkg.scripts.as_ref() {
+        for (script_name, script_value) in scripts {
+            for cmd in parse_script_value(script_value) {
+                for path in cmd.config_args.iter().chain(cmd.file_args.iter()) {
+                    admit(path, script_name);
                 }
             }
         }
+    }
+    for entry in pkg.entry_points() {
+        admit(&entry, "package entry");
     }
 
     if dirs.is_empty() {
@@ -1048,6 +1064,38 @@ mod tests {
         let mut dirs = scopes[0].dirs().to_vec();
         dirs.sort();
         assert_eq!(dirs, [".config", ".scripts"]);
+    }
+
+    #[test]
+    fn package_entry_hidden_dir_scopes_are_exact_paths() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = fallow_config::FallowConfig::default().resolve(
+            dir.path().to_path_buf(),
+            fallow_config::OutputFormat::Human,
+            1,
+            true,
+            true,
+            None,
+        );
+        let pkg: PackageJson = serde_json::from_value(serde_json::json!({
+            "main": ".lib/index.js",
+            "bin": { "x": ".tools/x.js" },
+            "exports": { "./a": "./.dist/.esm/a.js" },
+            "module": ".output/server/index.mjs"
+        }))
+        .expect("valid package fixture");
+
+        let scopes = collect_hidden_dir_scopes(&config, Some(&pkg), &[]);
+
+        assert_eq!(scopes.len(), 1);
+        assert_eq!(scopes[0].match_mode(), super::HiddenDirMatch::ExactPath);
+        let mut dirs: Vec<String> = scopes[0]
+            .dirs()
+            .iter()
+            .map(|d| d.replace('\\', "/"))
+            .collect();
+        dirs.sort();
+        assert_eq!(dirs, [".dist", ".dist/.esm", ".lib", ".tools"]);
     }
 
     #[test]

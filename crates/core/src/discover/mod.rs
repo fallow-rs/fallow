@@ -117,7 +117,7 @@ pub(crate) fn collect_hidden_dir_scopes(
 
     if let Some(pkg) = root_pkg {
         push_plugin_hidden_dir_scope(&mut scopes, &registry, pkg, &config.root);
-        if let Some(scope) = build_script_scope(pkg, &config.root) {
+        if let Some(scope) = build_package_path_scope(pkg, &config.root) {
             scopes.push(scope);
         }
     }
@@ -125,7 +125,7 @@ pub(crate) fn collect_hidden_dir_scopes(
     for ws in workspaces {
         if let Some(pkg) = fallow_config::load_dir_package_json(&ws.root) {
             push_plugin_hidden_dir_scope(&mut scopes, &registry, &pkg, &ws.root);
-            if let Some(scope) = build_script_scope(&pkg, &ws.root) {
+            if let Some(scope) = build_package_path_scope(&pkg, &ws.root) {
                 scopes.push(scope);
             }
         }
@@ -226,7 +226,7 @@ const SCRIPT_SCOPE_DENYLIST: &[&str] = &[
 ];
 
 /// Collect package-scoped hidden directory traversal rules from
-/// `package.json#scripts` references.
+/// `package.json#scripts` references and package entry fields.
 ///
 /// Many tools accept custom config paths via `--config` / `-c` flags or positional
 /// file arguments (e.g. `eslint -c .config/eslint.config.js`,
@@ -254,13 +254,13 @@ pub fn collect_script_hidden_dir_scopes(
     let mut scopes = Vec::new();
 
     if let Some(pkg) = root_pkg
-        && let Some(scope) = build_script_scope(pkg, &config.root)
+        && let Some(scope) = build_package_path_scope(pkg, &config.root)
     {
         scopes.push(scope);
     }
     for ws in workspaces {
         if let Some(pkg) = fallow_config::load_dir_package_json(&ws.root)
-            && let Some(scope) = build_script_scope(&pkg, &ws.root)
+            && let Some(scope) = build_package_path_scope(&pkg, &ws.root)
         {
             scopes.push(scope);
         }
@@ -268,30 +268,46 @@ pub fn collect_script_hidden_dir_scopes(
     scopes
 }
 
-fn build_script_scope(pkg: &PackageJson, root: &Path) -> Option<HiddenDirScope> {
-    let scripts = pkg.scripts.as_ref()?;
+/// Build the exact-path scope for the hidden directories that a package
+/// names: the paths in `package.json#scripts` and the targets of its package
+/// entry fields (`main`, `bin`, `exports` and the other fields of
+/// `PackageJson::entry_points`).
+///
+/// A package entry is an entry point, so the walker must reach its file. The
+/// file is otherwise never parsed, and each module that it imports is
+/// reported as unused. `SCRIPT_SCOPE_DENYLIST` applies to both sources, so an
+/// entry under a build output directory such as `.output/` stays unwalked.
+fn build_package_path_scope(pkg: &PackageJson, root: &Path) -> Option<HiddenDirScope> {
     let mut seen = FxHashSet::default();
     let mut dirs: Vec<String> = Vec::new();
+    let mut admit = |path: &str, source: &str| {
+        for hidden in extract_hidden_dir_paths(path) {
+            if hidden_dir_path_is_denied(&hidden) {
+                continue;
+            }
+            if seen.insert(hidden.clone()) {
+                tracing::debug!(
+                    dir = %hidden,
+                    source = %source,
+                    package_root = %root.display(),
+                    "inferred hidden_dir_scope from package.json"
+                );
+                dirs.push(hidden);
+            }
+        }
+    };
 
-    for (script_name, script_value) in scripts {
-        for cmd in crate::scripts::parse_script(script_value) {
-            for path in cmd.config_args.iter().chain(cmd.file_args.iter()) {
-                for hidden in extract_hidden_dir_paths(path) {
-                    if hidden_dir_path_is_denied(&hidden) {
-                        continue;
-                    }
-                    if seen.insert(hidden.clone()) {
-                        tracing::debug!(
-                            dir = %hidden,
-                            script = %script_name,
-                            package_root = %root.display(),
-                            "inferred hidden_dir_scope from package.json#scripts"
-                        );
-                        dirs.push(hidden);
-                    }
+    if let Some(scripts) = pkg.scripts.as_ref() {
+        for (script_name, script_value) in scripts {
+            for cmd in crate::scripts::parse_script(script_value) {
+                for path in cmd.config_args.iter().chain(cmd.file_args.iter()) {
+                    admit(path, script_name);
                 }
             }
         }
+    }
+    for entry in pkg.entry_points() {
+        admit(&entry, "package entry");
     }
 
     if dirs.is_empty() {
