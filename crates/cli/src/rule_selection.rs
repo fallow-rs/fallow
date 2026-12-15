@@ -55,6 +55,9 @@ const UNFLAGGED_DEAD_CODE: &[&str] = &[
     "misplaced-directive",
     "route-collision",
     "dynamic-segment-name-conflict",
+    "prop-drilling",
+    "thin-wrapper",
+    "duplicate-prop-shape",
 ];
 
 /// The command that a rule list belongs to.
@@ -98,24 +101,21 @@ impl RuleCommand {
         names
     }
 
-    /// The clap parser for a rule list. An empty value is valid: an empty
+    /// The clap parser for a rule list.
+    pub const fn parser(self) -> RuleNameParser {
+        RuleNameParser(self)
+    }
+
+    /// The names that the parser accepts. An empty value is valid: an empty
     /// `--only-rules` keeps no rule, an empty `--skip-rules` skips none.
-    pub fn parser(self) -> clap::builder::PossibleValuesParser {
+    fn accepted(self) -> clap::builder::PossibleValuesParser {
         let names = self
             .names()
             .into_iter()
             .map(clap::builder::PossibleValue::new);
-        // `dead-code` parses the architecture names too, so that the run can
-        // point at `fallow architecture` instead of a plain clap error.
-        let other = match self {
-            Self::DeadCode => Self::Architecture.names(),
-            Self::Architecture => Vec::new(),
-        };
-        let hidden = other
-            .into_iter()
-            .chain([""])
-            .map(|name| clap::builder::PossibleValue::new(name).hide(true));
-        clap::builder::PossibleValuesParser::new(names.chain(hidden))
+        clap::builder::PossibleValuesParser::new(
+            names.chain([clap::builder::PossibleValue::new("").hide(true)]),
+        )
     }
 }
 
@@ -143,6 +143,103 @@ pub fn check_filters(
         rules.skip_rules.as_deref(),
         &passed,
     )
+}
+
+/// The value parser of `--only-rules` and `--skip-rules`. An architecture
+/// rule on `dead-code` gets an error that names `fallow architecture`.
+#[derive(Clone, Copy, Debug)]
+pub struct RuleNameParser(RuleCommand);
+
+impl clap::builder::TypedValueParser for RuleNameParser {
+    type Value = String;
+
+    fn parse_ref(
+        &self,
+        cmd: &clap::Command,
+        arg: Option<&clap::Arg>,
+        value: &std::ffi::OsStr,
+    ) -> Result<String, clap::Error> {
+        let text = value.to_str().unwrap_or_default();
+        if self.0 == RuleCommand::DeadCode && RuleCommand::Architecture.names().contains(&text) {
+            let option = arg.map_or_else(|| "--only-rules".to_owned(), ToString::to_string);
+            let option = option
+                .split(' ')
+                .next()
+                .unwrap_or("--only-rules")
+                .to_owned();
+            return Err(clap::Error::raw(
+                clap::error::ErrorKind::InvalidValue,
+                format!(
+                    "{text} is an architecture rule. Use `fallow architecture {option} {text}`.\n"
+                ),
+            )
+            .with_cmd(cmd));
+        }
+        self.0.accepted().parse_ref(cmd, arg, value)
+    }
+
+    fn possible_values(
+        &self,
+    ) -> Option<Box<dyn Iterator<Item = clap::builder::PossibleValue> + '_>> {
+        Some(Box::new(
+            self.0
+                .names()
+                .into_iter()
+                .map(clap::builder::PossibleValue::new),
+        ))
+    }
+}
+
+/// Whether a rule list keeps the findings of one dead-code baseline field.
+/// `None` when the run has no rule list or the field belongs to one filter
+/// with one report code, which the filter flags decide.
+pub fn category_kept(selection: &RuleSelection, category: &str) -> Option<bool> {
+    let (RuleSelection::Only(list) | RuleSelection::Skip(list)) = selection else {
+        return None;
+    };
+    let codes: &[&str] = match category {
+        "unused_dependencies" => &["unused-dependency"],
+        "unused_dev_dependencies" => &["unused-dev-dependency"],
+        "unused_optional_dependencies" => &["unused-optional-dependency"],
+        "type_only_dependencies" => &["type-only-dependency"],
+        "test_only_dependencies" => &["test-only-dependency"],
+        "dev_dependencies_in_production" => &["dev-dependency-in-production"],
+        "boundary_violations" => &["boundary-violation"],
+        "boundary_coverage_violations" => &["boundary-coverage"],
+        "boundary_call_violations" => &["boundary-call-violation"],
+        // One field holds both codes, so the run must keep both.
+        "stale_suppressions" => &["stale-suppression", "missing-suppression-reason"],
+        _ => return None,
+    };
+    Some(codes.iter().all(|code| list.kept.contains(code)))
+}
+
+/// Keep the `requested-rule-off` notes of an `--only-rules` run that name a
+/// rule of the list, and name `--only-rules` as the request.
+pub fn narrow_requested_rule_off(
+    selection: &RuleSelection,
+    diagnostics: &mut Vec<fallow_types::workspace::WorkspaceDiagnostic>,
+) {
+    use fallow_types::workspace::WorkspaceDiagnosticKind;
+    let RuleSelection::Only(list) = selection else {
+        return;
+    };
+    diagnostics.retain_mut(|diagnostic| {
+        let WorkspaceDiagnosticKind::RequestedRuleOff { rule, flag } = &mut diagnostic.kind else {
+            return true;
+        };
+        let listed = ISSUE_KIND_META.iter().any(|meta| {
+            (meta.config_key == Some(rule.as_str()) || meta.aliases.contains(&rule.as_str()))
+                && list.kept.contains(&meta.code)
+        });
+        if listed {
+            diagnostic.message = diagnostic
+                .message
+                .replace(&format!("so {flag} did"), "so --only-rules did");
+            "--only-rules".clone_into(flag);
+        }
+        listed
+    });
 }
 
 /// The rule list of a run and the report codes that the run keeps.
@@ -264,6 +361,8 @@ fn enable_code(filters: &mut IssueFilters, code: &str) {
         "misplaced-directive" => filters.misplaced_directives = true,
         "route-collision" => filters.route_collisions = true,
         "dynamic-segment-name-conflict" => filters.dynamic_segment_name_conflicts = true,
+        // No filter flag covers these rules. `clear_codes_not_kept` drops them.
+        "prop-drilling" | "thin-wrapper" | "duplicate-prop-shape" => {}
         _ => {
             let flag = ISSUE_KIND_META
                 .iter()
@@ -320,6 +419,15 @@ pub fn clear_codes_not_kept(kept: &[&str], results: &mut AnalysisResults) {
     });
     if !stale {
         results.suppressed_semantic_groups.clear();
+    }
+    if !keeps("prop-drilling") {
+        results.prop_drilling_chains.clear();
+    }
+    if !keeps("thin-wrapper") {
+        results.thin_wrappers.clear();
+    }
+    if !keeps("duplicate-prop-shape") {
+        results.duplicate_prop_shapes.clear();
     }
 }
 

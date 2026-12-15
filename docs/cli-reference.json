@@ -5027,6 +5027,24 @@
               "hidden": false
             },
             {
+              "name": "prop-drilling",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "thin-wrapper",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "duplicate-prop-shape",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
               "name": "unused-deps",
               "aliases": [],
               "help": null,
@@ -5043,66 +5061,6 @@
               "aliases": [],
               "help": null,
               "hidden": false
-            },
-            {
-              "name": "circular-dependency",
-              "aliases": [],
-              "help": null,
-              "hidden": true
-            },
-            {
-              "name": "re-export-cycle",
-              "aliases": [],
-              "help": null,
-              "hidden": true
-            },
-            {
-              "name": "package-cycle",
-              "aliases": [],
-              "help": null,
-              "hidden": true
-            },
-            {
-              "name": "boundary-violation",
-              "aliases": [],
-              "help": null,
-              "hidden": true
-            },
-            {
-              "name": "boundary-coverage",
-              "aliases": [],
-              "help": null,
-              "hidden": true
-            },
-            {
-              "name": "boundary-call-violation",
-              "aliases": [],
-              "help": null,
-              "hidden": true
-            },
-            {
-              "name": "policy-violation",
-              "aliases": [],
-              "help": null,
-              "hidden": true
-            },
-            {
-              "name": "cycles",
-              "aliases": [],
-              "help": null,
-              "hidden": true
-            },
-            {
-              "name": "boundaries",
-              "aliases": [],
-              "help": null,
-              "hidden": true
-            },
-            {
-              "name": "",
-              "aliases": [],
-              "help": null,
-              "hidden": true
             }
           ],
           "default": null,
@@ -5433,6 +5391,24 @@
               "hidden": false
             },
             {
+              "name": "prop-drilling",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "thin-wrapper",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "duplicate-prop-shape",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
               "name": "unused-deps",
               "aliases": [],
               "help": null,
@@ -5449,66 +5425,6 @@
               "aliases": [],
               "help": null,
               "hidden": false
-            },
-            {
-              "name": "circular-dependency",
-              "aliases": [],
-              "help": null,
-              "hidden": true
-            },
-            {
-              "name": "re-export-cycle",
-              "aliases": [],
-              "help": null,
-              "hidden": true
-            },
-            {
-              "name": "package-cycle",
-              "aliases": [],
-              "help": null,
-              "hidden": true
-            },
-            {
-              "name": "boundary-violation",
-              "aliases": [],
-              "help": null,
-              "hidden": true
-            },
-            {
-              "name": "boundary-coverage",
-              "aliases": [],
-              "help": null,
-              "hidden": true
-            },
-            {
-              "name": "boundary-call-violation",
-              "aliases": [],
-              "help": null,
-              "hidden": true
-            },
-            {
-              "name": "policy-violation",
-              "aliases": [],
-              "help": null,
-              "hidden": true
-            },
-            {
-              "name": "cycles",
-              "aliases": [],
-              "help": null,
-              "hidden": true
-            },
-            {
-              "name": "boundaries",
-              "aliases": [],
-              "help": null,
-              "hidden": true
-            },
-            {
-              "name": "",
-              "aliases": [],
-              "help": null,
-              "hidden": true
             }
           ],
           "default": null,
@@ -7106,12 +7022,6 @@
               "aliases": [],
               "help": null,
               "hidden": false
-            },
-            {
-              "name": "",
-              "aliases": [],
-              "help": null,
-              "hidden": true
             }
           ],
           "default": null,
@@ -7194,12 +7104,6 @@
               "aliases": [],
               "help": null,
               "hidden": false
-            },
-            {
-              "name": "",
-              "aliases": [],
-              "help": null,
-              "hidden": true
             }
           ],
           "default": null,

@@ -80,7 +80,7 @@ pub(super) fn dispatch_architecture_command(
     dispatch_check(
         dispatch,
         &CheckDispatchArgs {
-            filters: match rule_filters {
+            filters: match rule_filters.clone() {
                 Some(filters) => IssueFilters {
                     shared_state,
                     ..filters
@@ -103,7 +103,7 @@ pub(super) fn dispatch_architecture_command(
             file,
             scope,
             finding_ids,
-            surface: check::CheckSurface::architecture(cycles, boundaries, policy),
+            surface: requested_groups(rule_filters.as_ref(), [cycles, boundaries, policy]),
         },
     )
 }
@@ -140,4 +140,26 @@ fn architecture_inventory_filters(
         enable_check_filter(&mut filters, flag, selected || all);
     }
     filters
+}
+
+/// The architecture surface with the groups that the user asked for: the
+/// boolean flags, or the groups of the report codes in `--only-rules`.
+fn requested_groups(filters: Option<&IssueFilters>, flags: [bool; 3]) -> check::CheckSurface {
+    let [cycles, boundaries, policy] = match filters.map(|filters| &filters.rule_selection) {
+        Some(crate::rule_selection::RuleSelection::Only(list)) => {
+            let any = |codes: &[&str]| codes.iter().any(|code| list.kept.contains(code));
+            [
+                any(&["circular-dependency", "re-export-cycle", "package-cycle"]),
+                any(&[
+                    "boundary-violation",
+                    "boundary-coverage",
+                    "boundary-call-violation",
+                ]),
+                any(&["policy-violation"]),
+            ]
+        }
+        Some(_) => [false; 3],
+        None => flags,
+    };
+    check::CheckSurface::architecture(cycles, boundaries, policy)
 }

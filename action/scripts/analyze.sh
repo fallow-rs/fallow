@@ -108,7 +108,9 @@ fi
 # commands. The value goes in one argument so that the stale-baseline gate can
 # drop it as one issue-type filter.
 add_rule_list_args() {
-  local only=${INPUT_ONLY_RULES// /} skip=${INPUT_SKIP_RULES// /}
+  local only=${INPUT_ONLY_RULES:-} skip=${INPUT_SKIP_RULES:-}
+  only=${only// /}
+  skip=${skip// /}
   [ -z "$only$skip" ] && return 0
   if [ -n "$only" ] && [ -n "$skip" ]; then
     printf '%s\n' "::error::Set only-rules or skip-rules, not both."

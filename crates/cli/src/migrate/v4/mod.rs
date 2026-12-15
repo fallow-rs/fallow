@@ -2,6 +2,7 @@ mod config;
 mod files;
 mod invocation_files;
 pub mod invocations;
+mod yaml_commands;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;

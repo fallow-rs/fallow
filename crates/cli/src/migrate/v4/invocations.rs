@@ -204,58 +204,114 @@ struct Token<'a> {
     text: &'a str,
 }
 
-/// Split a command line into segments at `&&`, `||`, `;` and `|` outside
-/// quotes. Each segment is a byte range.
-fn segments(line: &str) -> Vec<(usize, usize)> {
+/// Split a command line into commands at `&&`, `||`, `;` and `|`, and each
+/// command into words. A quoted part stays inside its word, so a flag name in
+/// a quoted argument is not a flag. A `#` at the start of a word ends the
+/// line: the rest is a comment.
+fn commands(line: &str) -> Vec<Vec<Token<'_>>> {
     let bytes = line.as_bytes();
-    let mut out = Vec::new();
-    let (mut start, mut quote, mut index) = (0, None, 0);
+    let mut out = vec![Vec::new()];
+    let (mut quote, mut start) = (None, None::<usize>);
+    let mut index = 0;
     while index < bytes.len() {
         let byte = bytes[index];
-        match quote {
-            Some(open) if byte == open => quote = None,
-            None if byte == b'\'' || byte == b'"' => quote = Some(byte),
-            None if byte == b';' || byte == b'|' || byte == b'&' => {
-                out.push((start, index));
+        if let Some(open) = quote {
+            if byte == open {
+                quote = None;
+            }
+            index += 1;
+            continue;
+        }
+        let separator = matches!(byte, b';' | b'|' | b'&');
+        if byte.is_ascii_whitespace() || separator {
+            if let Some(from) = start.take() {
+                push_token(&mut out, line, from, index);
+            }
+            if separator {
                 while index + 1 < bytes.len() && matches!(bytes[index + 1], b'|' | b'&') {
                     index += 1;
                 }
-                start = index + 1;
+                out.push(Vec::new());
             }
-            Some(_) | None => {}
+        } else if byte == b'#' && start.is_none() {
+            break;
+        } else {
+            if byte == b'\'' || byte == b'"' {
+                quote = Some(byte);
+            }
+            start.get_or_insert(index);
         }
         index += 1;
     }
-    out.push((start, bytes.len()));
+    if let Some(from) = start {
+        push_token(&mut out, line, from, index.min(bytes.len()));
+    }
+    out.retain(|command| !command.is_empty());
     out
 }
 
-fn tokens(line: &str, (start, end): (usize, usize)) -> Vec<Token<'_>> {
-    let mut out = Vec::new();
-    let mut token_start = None;
-    for (offset, ch) in line[start..end].char_indices() {
-        let at = start + offset;
-        match (ch.is_whitespace(), token_start) {
-            (true, Some(from)) => {
-                out.push(Token {
-                    start: from,
-                    end: at,
-                    text: &line[from..at],
-                });
-                token_start = None;
-            }
-            (false, None) => token_start = Some(at),
-            _ => {}
-        }
-    }
-    if let Some(from) = token_start {
-        out.push(Token {
-            start: from,
+fn push_token<'a>(out: &mut [Vec<Token<'a>>], line: &'a str, start: usize, end: usize) {
+    if let Some(command) = out.last_mut() {
+        command.push(Token {
+            start,
             end,
-            text: &line[from..end],
+            text: &line[start..end],
         });
     }
-    out
+}
+
+/// Whether the words before `fallow` start it as a command: nothing, a
+/// variable assignment, or a package runner such as `npx`, `pnpm exec`,
+/// `yarn dlx` or `bunx`, with its options.
+fn command_position(prefix: &[Token<'_>]) -> bool {
+    let words: Vec<&str> = prefix
+        .iter()
+        .map(|token| token.text)
+        .skip_while(|word| {
+            word.split_once('=').is_some_and(|(name, _)| {
+                !name.is_empty()
+                    && name
+                        .chars()
+                        .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+            })
+        })
+        .filter(|word| !word.starts_with('-'))
+        .collect();
+    matches!(
+        words.as_slice(),
+        [] | ["npx" | "bunx" | "pnpx" | "pnpm" | "yarn"]
+            | ["pnpm" | "yarn", "exec" | "dlx"]
+            | ["npm" | "bun", "exec" | "x"]
+    )
+}
+
+/// Whether `fallow architecture` takes an option, by its name before `=`.
+fn architecture_accepts(option: &str) -> bool {
+    use clap::CommandFactory as _;
+    static OPTIONS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let options = OPTIONS.get_or_init(|| {
+        let cli = crate::cli_args::Cli::command();
+        let architecture = cli.find_subcommand("architecture").cloned();
+        cli.get_arguments()
+            .filter(|arg| arg.is_global_set())
+            .chain(architecture.iter().flat_map(clap::Command::get_arguments))
+            .flat_map(|arg| {
+                let long = arg.get_long().map(|long| format!("--{long}"));
+                let short = arg.get_short().map(|short| format!("-{short}"));
+                let aliases = arg
+                    .get_all_aliases()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|alias| format!("--{alias}"));
+                long.into_iter()
+                    .chain(short)
+                    .chain(aliases)
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    });
+    let name = option.split('=').next().unwrap_or(option);
+    options.iter().any(|known| known == name)
 }
 
 /// Whether a token starts Fallow: `fallow`, a path that ends in `/fallow`,
@@ -285,6 +341,22 @@ const SUBCOMMANDS: &[&str] = &[
 
 /// One text change: replace `start..end` with `text`.
 type Change = (usize, usize, String);
+
+/// The text from the first to the last word.
+fn invocation_text<'a>(line: &'a str, tokens: &[Token<'_>]) -> &'a str {
+    let start = tokens.first().map_or(0, |token| token.start);
+    let end = tokens.last().map_or(0, |token| token.end);
+    &line[start..end]
+}
+
+/// Whether the words after `fallow` can select rules or analyses: a bare
+/// run, `dead-code`, `check` or `architecture`.
+fn selects(tokens: &[Token<'_>]) -> bool {
+    tokens
+        .iter()
+        .find(|token| SUBCOMMANDS.contains(&token.text))
+        .is_none_or(|token| Command::parse(token.text).is_some())
+}
 
 /// The changes for one Fallow invocation in `tokens` after the launcher.
 fn invocation_changes(line: &str, tokens: &[Token<'_>]) -> Result<Vec<Change>, String> {
@@ -321,11 +393,8 @@ fn invocation_changes(line: &str, tokens: &[Token<'_>]) -> Result<Vec<Change>, S
     let target = if flags.is_empty() {
         command
     } else {
-        let list = rule_list(command, &flag_names).map_err(|reason| {
-            let start = tokens.first().map_or(0, |token| token.start);
-            let end = tokens.last().map_or(0, |token| token.end);
-            format!("`{}`: {reason}", &line[start..end])
-        })?;
+        let list = rule_list(command, &flag_names)
+            .map_err(|reason| format!("`{}`: {reason}", invocation_text(line, tokens)))?;
         let first = flags[0];
         changes.push((
             first.start,
@@ -335,6 +404,20 @@ fn invocation_changes(line: &str, tokens: &[Token<'_>]) -> Result<Vec<Change>, S
         for token in &flags[1..] {
             let start = line[..token.start].trim_end().len();
             changes.push((start, token.end, String::new()));
+        }
+        if list.command != command {
+            let removed: Vec<usize> = flags.iter().map(|token| token.start).collect();
+            if let Some(option) = rest.iter().find(|token| {
+                token.text.starts_with('-')
+                    && !removed.contains(&token.start)
+                    && !architecture_accepts(token.text)
+            }) {
+                return Err(format!(
+                    "`{}`: the rules move to `fallow architecture`, which has no `{}` option",
+                    invocation_text(line, tokens),
+                    option.text
+                ));
+            }
         }
         list.command
     };
@@ -400,15 +483,15 @@ pub fn rewrite_command(line: &str) -> Rewrite {
     let mut changes: Vec<Change> = Vec::new();
     let mut skipped = Vec::new();
     let continued = line.trim_end().ends_with('\\');
-    for segment in segments(line) {
-        let tokens = tokens(line, segment);
-        let invocation = line[segment.0..segment.1].trim();
+    for tokens in commands(line) {
+        let invocation = invocation_text(line, &tokens);
+        if forwards_old_flags(&tokens) {
+            skipped.push(format!(
+                "`{invocation}` passes Fallow flags to a script after `--`. Rewrite the script and the flags by hand"
+            ));
+            continue;
+        }
         let Some(launcher) = tokens.iter().position(|token| is_fallow(token.text)) else {
-            if forwards_old_flags(&tokens) {
-                skipped.push(format!(
-                    "`{invocation}` passes Fallow flags to a script after `--`. Rewrite the script and the flags by hand"
-                ));
-            }
             continue;
         };
         let args = &tokens[launcher + 1..];
@@ -418,17 +501,18 @@ pub fn rewrite_command(line: &str) -> Rewrite {
             ));
             continue;
         }
+        if selects(args) && args.iter().any(|token| token.text.contains('$')) {
+            skipped.push(format!(
+                "`{invocation}` uses a shell or workflow variable. Check its flags by hand"
+            ));
+            continue;
+        }
         match invocation_changes(line, args) {
             Ok(found) if found.is_empty() => {}
-            Ok(found) => {
-                if args.iter().any(|token| token.text.contains('$')) {
-                    skipped.push(format!(
-                        "`{invocation}` uses a shell or workflow variable. Rewrite it by hand"
-                    ));
-                } else {
-                    changes.extend(found);
-                }
-            }
+            Ok(_) if !command_position(&tokens[..launcher]) => skipped.push(format!(
+                "`{invocation}` names fallow but does not start it. Check it by hand"
+            )),
+            Ok(found) => changes.extend(found),
             Err(reason) => skipped.push(reason),
         }
     }
@@ -562,6 +646,32 @@ mod tests {
             assert_eq!(rewrite.skipped.len(), 1, "{line}");
         }
         assert_eq!(rewrite_command("fallow health $ARGS"), Rewrite::default());
+    }
+
+    #[test]
+    fn quotes_comments_and_other_commands_stay_as_written() {
+        assert_eq!(
+            rewrite("fallow dead-code --unused-files # --unused-exports"),
+            "fallow dead-code --only-rules unused-file # --unused-exports"
+        );
+        assert_eq!(
+            rewrite("fallow dead-code --unused-files --config \"a --unused-exports b.json\""),
+            "fallow dead-code --only-rules unused-file --config \"a --unused-exports b.json\""
+        );
+        for line in [
+            "echo fallow dead-code --unused-files",
+            "npm run fallow -- --only dupes",
+            "fallow dead-code $RULES",
+            "fallow dead-code --circular-deps --top 1",
+        ] {
+            let rewrite = rewrite_command(line);
+            assert_eq!(rewrite.text, None, "{line}");
+            assert_eq!(rewrite.skipped.len(), 1, "{line}");
+        }
+        assert_eq!(
+            rewrite("CI=1 npx -y fallow dead-code --circular-deps --format json"),
+            "CI=1 npx -y fallow architecture --only-rules circular-dependency --format json"
+        );
     }
 
     #[test]

@@ -15,6 +15,9 @@ impl IssueFilters {
     /// field. Mirrors [`Self::apply`]. A field with no mapping here reads as not
     /// reported, so a new field keeps the run inert on a file that holds it.
     pub fn reports_baseline_category(&self, category: &str) -> bool {
+        if let Some(kept) = crate::rule_selection::category_kept(&self.rule_selection, category) {
+            return kept;
+        }
         self.clone()
             .category_flag(category)
             .is_some_and(|flag| *flag)
@@ -211,13 +214,13 @@ pub(super) fn run_notes(
     let reports_dependencies = opts.filters.reports_dependency_findings() && opts.file.is_empty();
     let mut notes =
         fallow_engine::dead_code::config_pattern_diagnostics(config, reports_dependencies);
-    notes.extend(
-        fallow_engine::requested_rule_off::requested_rule_off_diagnostics(
-            config,
-            &opts.surface.requested_flags(opts.filters),
-            reports_dependencies,
-        ),
+    let mut requested = fallow_engine::requested_rule_off::requested_rule_off_diagnostics(
+        config,
+        &opts.surface.requested_flags(opts.filters),
+        reports_dependencies,
     );
+    crate::rule_selection::narrow_requested_rule_off(&opts.filters.rule_selection, &mut requested);
+    notes.extend(requested);
     notes.extend(loaded.and_then(|loaded| loaded.install_state.clone()));
     notes
 }

@@ -4,7 +4,9 @@
 
 use fallow_types::issue_meta::{DEAD_CODE_FILTER_FLAGS, ISSUE_KIND_META};
 
-use crate::common::{parse_json, run_fallow, strip_volatile_fields};
+use crate::common::{
+    copy_fixture, parse_json, run_fallow, run_fallow_in_root, run_fallow_raw, strip_volatile_fields,
+};
 
 fn report(subcommand: &str, fixture: &str, args: &[&str]) -> (i32, serde_json::Value) {
     let mut args = args.to_vec();
@@ -107,4 +109,55 @@ fn a_rule_list_with_a_boolean_flag_exits_2() {
         "{}",
         output.stderr
     );
+}
+
+/// `fallow migrate v4 --write` rewrites a script so that v3 reports the same
+/// as before the rewrite.
+#[test]
+fn a_migrated_script_gives_the_report_of_the_original() {
+    let dir = copy_fixture("basic-project");
+    let root = dir.path();
+    let scripts = [
+        "fallow dead-code --unused-exports --unused-deps",
+        "fallow check --unused-files --unused-types",
+        "fallow dead-code --stale-suppressions",
+        "fallow architecture --cycles --boundaries",
+    ];
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("package.json")).unwrap()).unwrap();
+    manifest["scripts"] = scripts
+        .iter()
+        .enumerate()
+        .map(|(index, script)| (format!("s{index}"), serde_json::json!(script)))
+        .collect::<serde_json::Map<_, _>>()
+        .into();
+    std::fs::write(
+        root.join("package.json"),
+        serde_json::to_string_pretty(&manifest).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(root.join(".fallowrc.json"), "{}\n").unwrap();
+
+    let migrate = run_fallow_raw(&["migrate", "v4", "--write", "--root", root.to_str().unwrap()]);
+    assert_eq!(migrate.code, 0, "{}", migrate.stderr);
+    // The config rewrite has its own tests. Restore the config so that the
+    // report compares only the rewritten scripts.
+    std::fs::write(root.join(".fallowrc.json"), "{}\n").unwrap();
+    let migrated: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("package.json")).unwrap()).unwrap();
+
+    let run = |script: &str| {
+        let words: Vec<&str> = script.split_whitespace().skip(1).collect();
+        let mut args = words[1..].to_vec();
+        args.extend(["--format", "json", "--quiet"]);
+        let output = run_fallow_in_root(words[0], root, &args);
+        let mut json = parse_json(&output);
+        strip_volatile_fields(&mut json);
+        (output.code, json)
+    };
+    for (index, old) in scripts.iter().enumerate() {
+        let new = migrated["scripts"][format!("s{index}")].as_str().unwrap();
+        assert!(new.contains("--only-rules"), "{new}");
+        assert_eq!(run(old), run(new), "{old} => {new}");
+    }
 }

@@ -15,7 +15,9 @@ pub(super) fn prepare_check_config(
         config_override: opts.type_aware_config_override,
         projects: opts.type_aware_projects,
         require: opts.type_aware_require,
-        issue_filters_active: opts.filters.any_active(),
+        // `--skip-rules` keeps the default rule set, so the type-aware
+        // defaults still apply.
+        issue_filters_active: opts.filters.any_active() && !opts.filters.skips_rules(),
     };
     let values = type_aware_values(
         Some(opts.run.run()),

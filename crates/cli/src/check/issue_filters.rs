@@ -45,6 +45,22 @@ macro_rules! define_issue_filters {
 fallow_types::dead_code_filter_fields!(define_issue_filters);
 
 impl IssueFilters {
+    /// Whether `--only-rules` or `--skip-rules` selects the run.
+    pub const fn has_rule_list(&self) -> bool {
+        !matches!(
+            self.rule_selection,
+            crate::rule_selection::RuleSelection::Flags
+        )
+    }
+
+    /// Whether `--skip-rules` selects the run.
+    pub const fn skips_rules(&self) -> bool {
+        matches!(
+            self.rule_selection,
+            crate::rule_selection::RuleSelection::Skip(_)
+        )
+    }
+
     pub const fn any_active(&self) -> bool {
         !self.to_filter_set().is_empty()
             || !matches!(
@@ -113,10 +129,12 @@ impl IssueFilters {
         if !self.constant_parameters {
             results.constant_parameters.clear();
         }
-        if let crate::rule_selection::RuleSelection::Only(list)
-        | crate::rule_selection::RuleSelection::Skip(list) = &self.rule_selection
-        {
-            crate::rule_selection::clear_codes_not_kept(&list.kept, results);
+        match &self.rule_selection {
+            crate::rule_selection::RuleSelection::Only(list)
+            | crate::rule_selection::RuleSelection::Skip(list) => {
+                crate::rule_selection::clear_codes_not_kept(&list.kept, results);
+            }
+            crate::rule_selection::RuleSelection::Flags => {}
         }
     }
 

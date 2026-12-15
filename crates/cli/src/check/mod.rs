@@ -965,7 +965,7 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
 
     let adjustments = process_clock::time(ProcessSpan::Config, || prepare_check_config(opts))?;
     let config = opts.run.config();
-    if config.production && !opts.quiet {
+    if config.production && !opts.quiet && !opts.filters.skips_rules() {
         warn_test_side_filters_in_production(opts.filters);
     }
 
@@ -1138,6 +1138,11 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
         // the refined set. They only remove findings, so this pass keeps what
         // the first pass kept. The first pass only saves sidecar work.
         apply_scope_filters(opts, &config, &mut data, ws_roots.as_ref(), &change_scope);
+        // A rule list keeps only its report codes, also among the findings
+        // that reconciliation added.
+        if opts.filters.has_rule_list() {
+            opts.filters.apply(&mut data.results);
+        }
         // Reconciliation can add findings a syntactic pass never produced, so
         // effective severities are resolved once more over the refined set.
         // The pass removes findings and writes each gate severity again, so a

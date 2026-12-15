@@ -3155,19 +3155,12 @@
             "unresolved-catalog-reference",
             "unused-dependency-override",
             "misconfigured-dependency-override",
+            "prop-drilling",
+            "thin-wrapper",
+            "duplicate-prop-shape",
             "unused-deps",
             "misplaced-deps",
-            "suppressions",
-            "circular-dependency",
-            "re-export-cycle",
-            "package-cycle",
-            "boundary-violation",
-            "boundary-coverage",
-            "boundary-call-violation",
-            "policy-violation",
-            "cycles",
-            "boundaries",
-            ""
+            "suppressions"
           ]
         },
         {
@@ -3226,19 +3219,12 @@
             "unresolved-catalog-reference",
             "unused-dependency-override",
             "misconfigured-dependency-override",
+            "prop-drilling",
+            "thin-wrapper",
+            "duplicate-prop-shape",
             "unused-deps",
             "misplaced-deps",
-            "suppressions",
-            "circular-dependency",
-            "re-export-cycle",
-            "package-cycle",
-            "boundary-violation",
-            "boundary-coverage",
-            "boundary-call-violation",
-            "policy-violation",
-            "cycles",
-            "boundaries",
-            ""
+            "suppressions"
           ]
         },
         {
@@ -3820,8 +3806,7 @@
             "boundary-call-violation",
             "policy-violation",
             "cycles",
-            "boundaries",
-            ""
+            "boundaries"
           ]
         },
         {
@@ -3838,8 +3823,7 @@
             "boundary-call-violation",
             "policy-violation",
             "cycles",
-            "boundaries",
-            ""
+            "boundaries"
           ]
         },
         {
