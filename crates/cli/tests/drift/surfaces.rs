@@ -581,8 +581,15 @@ pub fn mcp_envelope(
         arguments["baseline"] = fallback_baseline(analysis, scratch, scope.production);
     }
     let envelope = server.call_tool("analyze", &arguments);
+    // The test reader restores the health baseline to the summary. A
+    // configured baseline can also appear on the typed route.
+    let baseline = if analysis == Analysis::Health {
+        &envelope["summary"]["baseline_staleness"]
+    } else {
+        &envelope["baseline_staleness"]
+    };
     assert_eq!(
-        envelope.get("baseline_staleness").is_some(),
+        baseline["source"] == "flag",
         path == McpPath::CliFallback,
         "unexpected route: {envelope}"
     );
@@ -799,8 +806,15 @@ pub fn api_security(root: &Path) -> Value {
 }
 
 /// Run a dead-code finding-id query through the CLI and return its envelope.
-pub fn cli_finding_id_query(root: &Path, ids: &[String]) -> Value {
+pub fn cli_finding_id_query(root: &Path, ids: &[String], baseline_dir: Option<&Path>) -> Value {
     let mut args = vec!["dead-code".to_string()];
+    if let Some(dir) = baseline_dir {
+        let file = fallback_baseline(Analysis::DeadCode, dir, false);
+        args.extend([
+            "--baseline".to_string(),
+            file.as_str().expect("baseline path").to_owned(),
+        ]);
+    }
     for id in ids {
         args.extend(["--finding-id".to_string(), id.clone()]);
     }

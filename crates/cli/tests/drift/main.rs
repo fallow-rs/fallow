@@ -625,20 +625,41 @@ fn i11_finding_id_queries_agree_across_surfaces() {
         let mut requested = expected.clone();
         requested.push(UNKNOWN_FINDING_ID.to_string());
 
-        let mut runs = vec![
-            ("CLI".to_string(), cli_finding_id_query(root, &requested)),
+        let query = |server: &mut McpServer, path| {
+            mcp_finding_id_query(server, path, root, &requested, &project.scratch)
+        };
+        let runs = [
+            (
+                "CLI".to_string(),
+                cli_finding_id_query(root, &requested, None),
+            ),
             (
                 "fallow_engine".to_string(),
                 api_finding_id_query(root, &requested),
             ),
+            (
+                "MCP Typed".to_string(),
+                with_typed_server(|server| query(server, McpPath::Typed)),
+            ),
         ];
-        for path in [McpPath::Typed, McpPath::CliFallback] {
-            let envelope = with_server(|server| {
-                mcp_finding_id_query(server, path, root, &requested, &project.scratch)
-            });
-            runs.push((format!("MCP {path:?}"), envelope));
-        }
-        project.explain(invariants::i11_finding_id_query_agrees(&runs, &expected))
+        project.explain(invariants::i11_finding_id_query_agrees(&runs, &expected))?;
+
+        // Even an empty baseline makes the query inconclusive. Give the CLI
+        // and the MCP fallback the same file to compare the complete verdict.
+        let baseline_runs = [
+            (
+                "CLI with baseline".to_string(),
+                cli_finding_id_query(root, &requested, Some(&project.scratch)),
+            ),
+            (
+                "MCP CliFallback".to_string(),
+                with_server(|server| query(server, McpPath::CliFallback)),
+            ),
+        ];
+        project.explain(invariants::i11_finding_id_query_agrees(
+            &baseline_runs,
+            &expected,
+        ))
     });
 }
 
