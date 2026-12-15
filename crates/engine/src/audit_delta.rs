@@ -347,6 +347,11 @@ fn prune_base_core_rules_for_head(rules: &mut fallow_config::RulesConfig, head: 
         head.security_findings.is_empty(),
     );
     off_if_empty(&mut rules.security_sink, head.security_findings.is_empty());
+    if head.security_findings.is_empty() {
+        for severity in rules.security_codes.values_mut() {
+            *severity = fallow_config::Severity::Off;
+        }
+    }
 }
 
 fn prune_base_framework_rules_for_head(

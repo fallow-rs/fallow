@@ -194,43 +194,13 @@ fn dead_code(mut value: Value) -> Result<Value, String> {
     Ok(value)
 }
 
-/// The rule codes that v4 renames. A suppression key holds the code of the
-/// suppressed issue kind.
-const RENAMED_RULE_CODES: [(&str, &str); 2] = [
-    ("coverage-gaps", "coverage-gap"),
-    ("weakened-tests", "weakened-test"),
-];
-
 /// Rename the issue kind in the comment suppression keys of a dead-code
 /// section. A key has the form `<rule>:<path>:comment:<kind>:<line|file>`.
 /// The path can contain colons, so the match starts at the end of the key.
 fn rename_suppression_kinds(section: &mut Value) -> bool {
-    let Some(keys) = section
-        .get_mut("stale_suppressions")
-        .and_then(Value::as_array_mut)
-    else {
-        return false;
-    };
-    let mut changed = false;
-    for key in keys {
-        let Some(text) = key.as_str() else { continue };
-        if !(text.starts_with("stale-suppression:")
-            || text.starts_with("missing-suppression-reason:"))
-        {
-            continue;
-        }
-        let renamed = RENAMED_RULE_CODES.iter().find_map(|(old, new)| {
-            ["line", "file"].iter().find_map(|scope| {
-                text.strip_suffix(&format!(":comment:{old}:{scope}"))
-                    .map(|head| format!("{head}:comment:{new}:{scope}"))
-            })
-        });
-        if let Some(renamed) = renamed {
-            *key = Value::String(renamed);
-            changed = true;
-        }
-    }
-    changed
+    section.as_object_mut().is_some_and(|fields| {
+        super::v4_read::rewrite_suppression_kinds(fields, super::v4_read::SuppressionRewrite::ToV4)
+    })
 }
 
 fn convert_legacy_keys(value: &mut Value) -> Result<(), String> {
@@ -500,6 +470,8 @@ mod tests {
     #[test]
     fn suppression_keys_use_the_v4_rule_codes() {
         let keys = json!([
+            "stale-suppression:src/a:b.ts:comment:security-sink:line",
+            "stale-suppression:src/a.ts:comment:security-client-server-leak:file",
             "stale-suppression:src/a:b.ts:comment:coverage-gaps:line",
             "missing-suppression-reason:src/a.ts:comment:weakened-tests:file",
             "stale-suppression:src/a.ts:comment:unused-export:line",
@@ -507,7 +479,9 @@ mod tests {
             "unused-export:src/a.ts:comment:coverage-gaps:line"
         ]);
         let expected = json!([
-            "stale-suppression:src/a:b.ts:comment:coverage-gap:line",
+            "stale-suppression:src/a:b.ts:comment:security-sinks:line",
+            "stale-suppression:src/a.ts:comment:server-leaks:file",
+            "stale-suppression:src/a:b.ts:comment:coverage-gaps:line",
             "missing-suppression-reason:src/a.ts:comment:weakened-test:file",
             "stale-suppression:src/a.ts:comment:unused-export:line",
             "stale-suppression:src/coverage-gaps.ts:jsdoc_tag:*:coverage-gaps",

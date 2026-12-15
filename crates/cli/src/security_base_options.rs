@@ -37,6 +37,8 @@ pub(super) fn base_snapshot_security_options<'a>(
         gate: None,
         runtime_coverage: None,
         min_invocations_hot: opts.min_invocations_hot,
+        only_rules: opts.only_rules,
+        skip_rules: opts.skip_rules,
         explain: false,
     }
 }

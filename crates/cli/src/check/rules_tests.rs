@@ -292,6 +292,8 @@ fn apply_rules_all_off_clears_everything() {
         diverged_clone_sibling: Severity::Warn,
         introduced_clone_group: Severity::Warn,
         added_dependency: Severity::Warn,
+        security_codes: std::collections::BTreeMap::new(),
+        security_v4: false,
     };
     let config = config_with_rules(rules);
     apply_rules(&mut results, &config);
@@ -457,6 +459,8 @@ fn warn_severity_with_issues_returns_false() {
         diverged_clone_sibling: Severity::Warn,
         introduced_clone_group: Severity::Warn,
         added_dependency: Severity::Warn,
+        security_codes: std::collections::BTreeMap::new(),
+        security_v4: false,
     };
     assert!(!has_error_severity_issues(&results, &rules, None, false));
 }
@@ -548,6 +552,8 @@ fn mixed_severity_returns_true_for_error_with_issues() {
         diverged_clone_sibling: Severity::Warn,
         introduced_clone_group: Severity::Warn,
         added_dependency: Severity::Warn,
+        security_codes: std::collections::BTreeMap::new(),
+        security_v4: false,
     };
     assert!(!has_error_severity_issues(&results, &rules, None, false));
 
@@ -2128,6 +2134,8 @@ fn default_file_scoped_stale_suppression_missing_reason_warn_not_error() {
         diverged_clone_sibling: Severity::Warn,
         introduced_clone_group: Severity::Warn,
         added_dependency: Severity::Warn,
+        security_codes: std::collections::BTreeMap::new(),
+        security_v4: false,
     };
     assert!(!has_error_severity_issues(&results, &all_warn, None, false));
 }

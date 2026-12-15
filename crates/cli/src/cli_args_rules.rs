@@ -61,3 +61,32 @@ pub struct ArchitectureRules {
     )]
     pub skip_rules: Option<Vec<String>>,
 }
+
+/// `--only-rules` and `--skip-rules` of `fallow security`.
+#[derive(clap::Args, Clone, Debug, Default)]
+pub struct SecurityRules {
+    /// Report only these security rules. A name is a rule code (for example
+    /// `sql-injection`, `client-server-leak`, `hardcoded-secret`) or a group:
+    /// `security-sinks`, `server-leaks`. Comma-separated or repeated. An empty
+    /// list reports nothing. `security-sinks` does not enable opt-in rules.
+    #[arg(
+        long,
+        value_name = "RULES",
+        value_delimiter = ',',
+        value_parser = crate::security_rule_selection::SecurityRuleNameParser,
+        help_heading = "Rule selection"
+    )]
+    pub only_rules: Option<Vec<String>>,
+
+    /// Report every security rule except these. Takes the same names as
+    /// `--only-rules`.
+    #[arg(
+        long,
+        value_name = "RULES",
+        value_delimiter = ',',
+        value_parser = crate::security_rule_selection::SecurityRuleNameParser,
+        conflicts_with = "only_rules",
+        help_heading = "Rule selection"
+    )]
+    pub skip_rules: Option<Vec<String>>,
+}

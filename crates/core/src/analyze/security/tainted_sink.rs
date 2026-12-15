@@ -69,6 +69,29 @@ impl CategoryFilter {
         )
     }
 
+    /// Build a filter from v4 per-code security rules.
+    ///
+    /// Admits every sink code enabled at the top level or in any override.
+    /// Opt-in codes (`hardcoded-secret`, `secret-to-network`) are admitted only
+    /// when explicitly enabled by code name.
+    #[must_use]
+    pub fn from_v4_config(config: &fallow_config::ResolvedConfig) -> Self {
+        let mut include = Vec::new();
+        for &code in fallow_types::security_rules::SECURITY_SINK_CODES {
+            let enabled = config.rules.security_code_severity(code) != fallow_config::Severity::Off
+                || config.overrides.iter().any(|ov| {
+                    ov.rules
+                        .security_codes
+                        .get(code)
+                        .is_some_and(|&severity| severity != fallow_config::Severity::Off)
+                });
+            if enabled {
+                include.push(code.to_owned());
+            }
+        }
+        Self::new(Some(include), None)
+    }
+
     /// Whether the given category id is admitted. When `include` is set, only
     /// listed ids are admitted; `exclude` then removes ids from the set.
     #[must_use]
@@ -1058,10 +1081,12 @@ fn collect_module_tainted_sinks(
             line_offsets_by_file: run.line_offsets_by_file,
             file_id,
         });
-        if run
-            .suppressions
-            .is_suppressed(file_id, line, IssueKind::SecuritySink)
-        {
+        if run.suppressions.is_security_suppressed(
+            file_id,
+            line,
+            IssueKind::SecuritySink,
+            &matcher.id,
+        ) {
             if !matcher.reads_several_arguments()
                 || suppressed_multi_arg_calls.insert((sink.span_start, std::ptr::from_ref(matcher)))
             {

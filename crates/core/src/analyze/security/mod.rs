@@ -216,10 +216,13 @@ pub(super) fn populate_tainted_sink_findings(
     ctx: &super::SecurityDetectionContext<'_, '_>,
     results: &mut crate::results::AnalysisResults,
 ) {
-    let (filter, client_modules) = (
-        CategoryFilter::from_categories(ctx.config.security.categories.as_ref()),
-        react_router_client_modules(ctx.graph, &ctx.config.root, ctx.plugin_result),
-    );
+    let filter = if ctx.config.rules.security_v4 {
+        CategoryFilter::from_v4_config(ctx.config)
+    } else {
+        CategoryFilter::from_categories(ctx.config.security.categories.as_ref())
+    };
+    let client_modules =
+        react_router_client_modules(ctx.graph, &ctx.config.root, ctx.plugin_result);
     let sink_context = TaintedSinkContext {
         category_filter: &filter,
         request_receivers: ctx.request_receivers,
@@ -609,20 +612,23 @@ fn walk_client_cone(scan: &LeakScanInput<'_>, client_id: FileId) -> ClientConeRe
     // leak that the cone would report: a runnable secret, or the first
     // server-only module.
     let parent = &result.parent;
-    let is_hidden = |file_id: FileId| {
+    let is_hidden = |file_id: FileId, code: &str| {
         suppressed_entry(parent, &suppressed_only, file_id)
-            .is_some_and(|importer| is_leak_cause_suppressed(scan, importer))
+            .is_some_and(|importer| is_leak_cause_suppressed(scan, importer, code))
     };
     result.reached_secret = secret_order.into_iter().find_map(|secret_id| {
         let reads = runnable_reads(scan, secret_id, cone_imports.get(&secret_id));
-        if reads.is_empty() || is_hidden(secret_id) || is_leak_cause_suppressed(scan, secret_id) {
+        if reads.is_empty()
+            || is_hidden(secret_id, SECRET_LEAK_CATEGORY)
+            || is_leak_cause_suppressed(scan, secret_id, SECRET_LEAK_CATEGORY)
+        {
             return None;
         }
         Some((secret_id, reads))
     });
     result.reached_server_only = server_only_order
         .into_iter()
-        .find(|&server_id| !is_hidden(server_id));
+        .find(|&server_id| !is_hidden(server_id, SERVER_ONLY_CATEGORY));
     result
 }
 
@@ -655,14 +661,20 @@ fn suppressed_entry(
 /// This check marks the suppression as used, so call it only when the
 /// suppression changes the reported leak. [`has_leak_cause_suppression`]
 /// reads the same fact without that mark.
-fn is_leak_cause_suppressed(scan: &LeakScanInput<'_>, file_id: FileId) -> bool {
-    scan.suppressions
-        .is_file_suppressed(file_id, IssueKind::SecurityClientServerLeak)
+fn is_leak_cause_suppressed(scan: &LeakScanInput<'_>, file_id: FileId, code: &str) -> bool {
+    scan.suppressions.is_security_file_suppressed(
+        file_id,
+        IssueKind::SecurityClientServerLeak,
+        code,
+    )
 }
 
-fn has_leak_cause_suppression(scan: &LeakScanInput<'_>, file_id: FileId) -> bool {
-    scan.suppressions
-        .has_file_suppression(file_id, IssueKind::SecurityClientServerLeak)
+fn has_leak_cause_suppression(scan: &LeakScanInput<'_>, file_id: FileId, code: &str) -> bool {
+    scan.suppressions.has_security_file_suppression(
+        file_id,
+        IssueKind::SecurityClientServerLeak,
+        code,
+    )
 }
 
 /// The mutable state of one cone walk.
@@ -724,8 +736,8 @@ fn enqueue_client_cone_edges(
             // React Router `.server` modules) still fail the client build.
             continue;
         }
-        let suppressed_edge =
-            scan.server_only_sources.contains(&target) && has_leak_cause_suppression(scan, current);
+        let suppressed_edge = scan.server_only_sources.contains(&target)
+            && has_leak_cause_suppression(scan, current, SERVER_ONLY_CATEGORY);
         if scan.secret_sources.contains_key(&target) {
             walk.cone_imports.entry(target).or_default().add(
                 scan.graph
@@ -896,7 +908,13 @@ fn emit_direct_client_file_leaks(
 ) {
     // Direct case: the client file itself reads a non-public secret. The
     // most direct leak; no import hop needed.
-    if scan.secret_sources.contains_key(&client_id) {
+    if scan.secret_sources.contains_key(&client_id)
+        && !scan.suppressions.is_security_file_suppressed(
+            client_id,
+            IssueKind::SecurityClientServerLeak,
+            SECRET_LEAK_CATEGORY,
+        )
+    {
         findings.push(build_direct_finding(scan, client_id, kind));
         // Still count its dynamic-import blind spot below.
     }
@@ -906,7 +924,13 @@ fn emit_direct_client_file_leaks(
     // API). The most direct server-only leak; no
     // import hop needed. The transitive server-only emit below is gated so a
     // file that is both a direct AND a transitive sink is flagged once.
-    if scan.server_only_sources.contains(&client_id) {
+    if scan.server_only_sources.contains(&client_id)
+        && !scan.suppressions.is_security_file_suppressed(
+            client_id,
+            IssueKind::SecurityClientServerLeak,
+            SERVER_ONLY_CATEGORY,
+        )
+    {
         findings.push(build_direct_server_only_finding(scan, client_id, kind));
     }
 }
@@ -929,6 +953,11 @@ fn emit_transitive_client_file_leaks(
     // flagged by the direct case (avoid double-flagging the same file).
     if let Some((secret_id, reads)) = &cone.reached_secret
         && !scan.secret_sources.contains_key(&client_id)
+        && !scan.suppressions.is_security_file_suppressed(
+            client_id,
+            IssueKind::SecurityClientServerLeak,
+            SECRET_LEAK_CATEGORY,
+        )
     {
         findings.push(build_leak_finding(
             scan,
@@ -946,6 +975,11 @@ fn emit_transitive_client_file_leaks(
     // direct server-only case above (avoid double-flagging the same file).
     if let Some(server_id) = cone.reached_server_only
         && !scan.server_only_sources.contains(&client_id)
+        && !scan.suppressions.is_security_file_suppressed(
+            client_id,
+            IssueKind::SecurityClientServerLeak,
+            SERVER_ONLY_CATEGORY,
+        )
     {
         findings.push(build_server_only_finding(
             scan,

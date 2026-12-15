@@ -8,12 +8,7 @@
 use serde_json::{Map, Value};
 
 use super::super::{BaselineData, BaselineKind};
-
-/// The v3 suppression codes that v4 renames, with the v4 code.
-const RENAMED_SUPPRESSION_KINDS: [(&str, &str); 2] = [
-    ("coverage-gaps", "coverage-gap"),
-    ("weakened-tests", "weakened-test"),
-];
+use super::{SuppressionRewrite, rewrite_suppression_kinds};
 
 /// Members that only the v3 view has.
 const VIEW_ONLY: [&str; 4] = [
@@ -61,7 +56,9 @@ pub fn into_container(
     // have, and the v4 reader refuses unknown members.
     fields.retain(|member, value| saved.contains_key(member) || !is_empty(value));
     match kind {
-        BaselineKind::DeadCode => rename_suppression_kinds(&mut fields),
+        BaselineKind::DeadCode => {
+            rewrite_suppression_kinds(&mut fields, SuppressionRewrite::ToV4);
+        }
         BaselineKind::Dupes | BaselineKind::Health => {}
     }
     // The settings and any member that the v3 struct leaves out stay as
@@ -118,32 +115,6 @@ fn order(mut fields: Map<String, Value>) -> Map<String, Value> {
     ordered
 }
 
-fn rename_suppression_kinds(fields: &mut Map<String, Value>) {
-    let Some(keys) = fields
-        .get_mut("stale_suppressions")
-        .and_then(Value::as_array_mut)
-    else {
-        return;
-    };
-    for key in keys {
-        let Some(text) = key.as_str() else { continue };
-        if !(text.starts_with("stale-suppression:")
-            || text.starts_with("missing-suppression-reason:"))
-        {
-            continue;
-        }
-        let renamed = RENAMED_SUPPRESSION_KINDS.iter().find_map(|(old, new)| {
-            ["line", "file"].iter().find_map(|scope| {
-                text.strip_suffix(&format!(":comment:{old}:{scope}"))
-                    .map(|head| format!("{head}:comment:{new}:{scope}"))
-            })
-        });
-        if let Some(renamed) = renamed {
-            *key = Value::String(renamed);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,7 +141,9 @@ mod tests {
         let original = json!({"version":4,
             "dead_code":{"settings":{"production":true},"identity":"dc1",
                 "unused_files":["unused-file:a.ts","unused-file:b.ts"],
-                "stale_suppressions":["stale-suppression:a:b.ts:comment:coverage-gap:line"]},
+                "stale_suppressions":["stale-suppression:a:b.ts:comment:security-sinks:line",
+                    "stale-suppression:a.ts:comment:server-leaks:file",
+                    "stale-suppression:a.ts:comment:coverage-gaps:file"]},
             "duplication":{"settings":{"production":true},
                 "normalized_clone_fingerprints":["dup:0123456789abcdef:2","dup:fedcba9876543210:2"]},
             "health":{"settings":{},"identity_finding_counts":{"a.ts\u{0}x":{"complexity_high":{"count":1}}},
@@ -180,13 +153,17 @@ mod tests {
             BaselineKind::DeadCode,
             &json!({"kind":"dead-code","scope_reasons":["production"],"identity":"dc1",
                 "unused_files":["unused-file:a.ts"],
-                "stale_suppressions":["stale-suppression:a:b.ts:comment:coverage-gaps:line"]}),
+                "stale_suppressions":["stale-suppression:a:b.ts:comment:security-sink:line",
+                    "stale-suppression:a.ts:comment:security-client-server-leak:file",
+                    "stale-suppression:a.ts:comment:coverage-gaps:file"]}),
         );
         assert_eq!(
             dead["dead_code"],
             json!({"settings":{"production":true},"identity":"dc1",
                 "unused_files":["unused-file:a.ts"],
-                "stale_suppressions":["stale-suppression:a:b.ts:comment:coverage-gap:line"]})
+                "stale_suppressions":["stale-suppression:a:b.ts:comment:security-sinks:line",
+                    "stale-suppression:a.ts:comment:server-leaks:file",
+                    "stale-suppression:a.ts:comment:coverage-gaps:file"]})
         );
         assert_eq!(dead["duplication"], original["duplication"]);
         assert_eq!(dead["health"], original["health"]);

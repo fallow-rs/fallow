@@ -120,11 +120,14 @@ pub use resolution::{
     config_cache_dir, package_baselines_disabled_by_env_value, resolve_max_file_size_bytes,
 };
 pub use resolve::ResolveConfig;
-pub use rule_keys::{canonicalize_rule_keys, partial_rules_from_value};
+pub use rule_keys::{
+    canonicalize_rule_keys, check_mixed_security_config, extract_security_codes,
+    partial_rules_from_value, rule_severity_key,
+};
 pub use rules::{
     KNOWN_RULE_NAMES, PartialRulesConfig, RulesConfig, SEMANTIC_REFINABLE_KINDS,
     SYMBOL_USE_REFINABLE_KINDS, Severity, any_symbol_use_rule_active, closest_known_rule_name,
-    default_severity_for_kind, is_opt_in_kind,
+    default_severity_for_kind, is_known_rule_name, is_opt_in_kind,
 };
 pub use run_plan::{
     AnalysisRequest, AnalysisSelection, ConfigKey, PlanSections, PlannedAnalysis, RunCommand,
@@ -898,15 +901,34 @@ pub struct FallowConfig {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct SecurityConfig {
-    /// Include and exclude filters over security category IDs (for example, `dangerous-html`).
+    /// Legacy v3 include and exclude filters over security category IDs (for example, `dangerous-html`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub categories: Option<SecurityCategories>,
+    /// V4 list of security rule codes or groups (`security-sinks`, `server-leaks`)
+    /// that opt into reporting matches without source evidence in v4.0.0. On
+    /// v3.59, entries are validated and setting this field activates v4 security
+    /// rule semantics while keeping full v3 candidate detection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidates: Option<Vec<String>>,
     /// Extra project-local names for HTTP request objects, added to the built-in allowlist for `*.query`, `*.params`, and `*.body` sources. Extends rather than replaces the built-ins and does not affect `*.searchParams`, which stays ungated.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub request_receivers: Vec<String>,
 }
 
 impl SecurityConfig {
+    /// Return any entries in `security.candidates` that are not valid security
+    /// rule codes or groups (`security-sinks`, `server-leaks`).
+    #[must_use]
+    pub fn invalid_candidates(&self) -> Vec<&str> {
+        let Some(candidates) = &self.candidates else {
+            return Vec::new();
+        };
+        candidates
+            .iter()
+            .map(String::as_str)
+            .filter(|entry| !fallow_types::security_rules::is_v4_security_rule_name(entry))
+            .collect()
+    }
     /// The configured `requestReceivers` trimmed, lowercased, and deduplicated in first-seen order, with empty entries dropped; the form the matcher compares receiver names against (matching is case-insensitive).
     #[must_use]
     pub fn normalized_request_receivers(&self) -> Vec<String> {

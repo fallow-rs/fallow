@@ -36,6 +36,9 @@ pub(super) fn suppression_token(token: &str) -> TokenRewrite {
             None => TokenRewrite::Keep,
         };
     }
+    if fallow_types::security_rules::is_security_rule_code(token) {
+        return TokenRewrite::Keep;
+    }
     let Some(meta) = issue_meta_for_token(token).filter(|meta| meta.kind.is_some()) else {
         return TokenRewrite::Unknown;
     };
@@ -74,9 +77,29 @@ mod tests {
     #[test]
     fn tokens_map_to_report_codes() {
         assert_eq!(suppression_token("unused-export"), TokenRewrite::Keep);
+        assert_eq!(suppression_token("coverage-gaps"), TokenRewrite::Keep);
         assert_eq!(
-            suppression_token("coverage-gaps"),
-            TokenRewrite::Replace("coverage-gap".into())
+            suppression_token("coverage-gap"),
+            TokenRewrite::Replace("coverage-gaps".into())
+        );
+        assert_eq!(suppression_token("complexity"), TokenRewrite::Keep);
+        assert_eq!(
+            suppression_token("security-sink"),
+            TokenRewrite::Replace("security-sinks".into())
+        );
+        assert_eq!(suppression_token("security-sinks"), TokenRewrite::Keep);
+        assert_eq!(
+            suppression_token("security-client-server-leak"),
+            TokenRewrite::Replace("server-leaks".into())
+        );
+        assert_eq!(suppression_token("server-leaks"), TokenRewrite::Keep);
+        assert_eq!(suppression_token("sql-injection"), TokenRewrite::Keep);
+        assert_eq!(suppression_token("hardcoded-secret"), TokenRewrite::Keep);
+        assert_eq!(suppression_token("client-server-leak"), TokenRewrite::Keep);
+        assert_eq!(suppression_token("server-only-import"), TokenRewrite::Keep);
+        assert_eq!(
+            suppression_token("weakened-tests"),
+            TokenRewrite::Replace("weakened-test".into())
         );
         assert_eq!(
             suppression_token("policy-violations:pack/rule"),

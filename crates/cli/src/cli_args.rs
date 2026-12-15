@@ -1677,16 +1677,16 @@ pub enum Command {
         /// state to `tainted-sink` candidates as a ranking signal. A single
         /// local capture is free; continuous or multi-capture monitoring
         /// requires a license (see `fallow license`).
-        #[arg(long, value_name = "PATH")]
+        #[arg(long, value_name = "PATH", help_heading = "Coverage")]
         runtime_coverage: Option<PathBuf>,
         /// Minimum invocation count to classify a function as a hot path when
         /// `--runtime-coverage` is set.
-        #[arg(long, default_value_t = 100)]
+        #[arg(long, default_value_t = 100, help_heading = "Coverage")]
         min_invocations_hot: u64,
         /// Only report security candidates in or reachable from the specified
         /// files (repeatable). Fallow still builds the full project graph and
         /// scopes output to matching anchors or trace hops.
-        #[arg(long, value_name = "PATH")]
+        #[arg(long, value_name = "PATH", help_heading = "Scope")]
         file: Vec<std::path::PathBuf>,
         /// Opt-in regression gate: exit with code 8 when the change adds a
         /// security-sink candidate (`new`) or makes one reachable from an entry
@@ -1695,17 +1695,16 @@ pub enum Command {
         /// `new` needs a diff source (`--changed-since`, `--diff-file`, or
         /// `--diff-stdin`) and checks changed lines only. `newly-reachable`
         /// compares with the base tree of `--changed-since <ref>`; a diff-only
-        /// input exits with code 2.
-        ///
-        /// On a failed verdict, human output says `REVIEW REQUIRED`. JSON
-        /// output adds a `gate` block (`mode`, `verdict`, `new_count`), and
-        /// SARIF output holds the verdict in `run.properties.fallowGate`.
-        #[arg(long, value_name = "MODE")]
+        /// input exits with code 2. On failure, human output says `REVIEW
+        /// REQUIRED`, JSON adds a `gate` block, and SARIF sets
+        /// `run.properties.fallowGate`.
+        #[arg(long, value_name = "MODE", help_heading = "Gates")]
         gate: Option<security::SecurityGateArg>,
         /// Include the attack-surface inventory in JSON output.
-        #[arg(long)]
+        #[arg(long, help_heading = "Output")]
         surface: bool,
-
+        #[command(flatten)]
+        rules: SecurityRules,
         /// Limit reported findings to this file or directory (default: whole project).
         /// Fallow still builds the full project graph and narrows only the reported findings.
         #[arg(value_name = "PATH")]
@@ -1956,7 +1955,7 @@ pub enum BaselinesCli {
 mod conversions;
 #[path = "cli_args_rules.rs"]
 mod rules_args;
-pub use rules_args::{ArchitectureRules, DeadCodeRules};
+pub use rules_args::{ArchitectureRules, DeadCodeRules, SecurityRules};
 #[path = "cli_args_health.rs"]
 mod health_args;
 pub use health_args::*;

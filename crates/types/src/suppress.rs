@@ -552,6 +552,9 @@ pub enum SuppressionTarget {
     /// A scoped rule-pack policy token such as
     /// `policy-violation:team-policy/no-child-process`.
     PolicyRule(PolicyRuleSuppression),
+    /// A specific security rule code such as `sql-injection`,
+    /// `hardcoded-secret`, `client-server-leak`, or `server-only-import`.
+    SecurityCode(&'static str),
 }
 
 impl SuppressionTarget {
@@ -561,7 +564,16 @@ impl SuppressionTarget {
     pub const fn issue_kind(&self) -> Option<IssueKind> {
         match self {
             Self::Issue(kind) => Some(*kind),
-            Self::PolicyRule(_) => None,
+            Self::PolicyRule(_) | Self::SecurityCode(_) => None,
+        }
+    }
+
+    /// Return the specific security rule code when this target names one.
+    #[must_use]
+    pub const fn security_code(&self) -> Option<&'static str> {
+        match self {
+            Self::SecurityCode(code) => Some(*code),
+            Self::Issue(_) | Self::PolicyRule(_) => None,
         }
     }
 
@@ -571,6 +583,7 @@ impl SuppressionTarget {
         match self {
             Self::Issue(kind) => issue_kind_to_kebab(*kind).to_owned(),
             Self::PolicyRule(rule) => rule.token(),
+            Self::SecurityCode(code) => (*code).to_owned(),
         }
     }
 }
@@ -630,6 +643,10 @@ pub fn parse_suppression_target(token: &str) -> Option<SuppressionTarget> {
     parse_policy_rule_suppression_token(token)
         .map(SuppressionTarget::PolicyRule)
         .or_else(|| IssueKind::parse(token).map(SuppressionTarget::Issue))
+        .or_else(|| {
+            crate::security_rules::canonical_security_rule_code(token)
+                .map(SuppressionTarget::SecurityCode)
+        })
 }
 
 /// Reserved policy pack name for top-level `bannedDependencies` config rules.
@@ -896,7 +913,9 @@ impl Suppression {
     pub const fn issue_kind_target(&self) -> Option<IssueKind> {
         match &self.target {
             Some(SuppressionTarget::Issue(kind)) => Some(*kind),
-            Some(SuppressionTarget::PolicyRule(_)) | None => None,
+            Some(SuppressionTarget::PolicyRule(_) | SuppressionTarget::SecurityCode(_)) | None => {
+                None
+            }
         }
     }
 
@@ -905,7 +924,16 @@ impl Suppression {
     pub const fn policy_rule_target(&self) -> Option<&PolicyRuleSuppression> {
         match &self.target {
             Some(SuppressionTarget::PolicyRule(rule)) => Some(rule),
-            Some(SuppressionTarget::Issue(_)) | None => None,
+            Some(SuppressionTarget::Issue(_) | SuppressionTarget::SecurityCode(_)) | None => None,
+        }
+    }
+
+    /// The specific security rule code if this suppression targets one.
+    #[must_use]
+    pub const fn security_code_target(&self) -> Option<&'static str> {
+        match &self.target {
+            Some(SuppressionTarget::SecurityCode(code)) => Some(*code),
+            Some(SuppressionTarget::Issue(_) | SuppressionTarget::PolicyRule(_)) | None => None,
         }
     }
 
@@ -936,6 +964,34 @@ impl Suppression {
             && match &self.target {
                 None => true,
                 Some(SuppressionTarget::Issue(target_kind)) => *target_kind == kind,
+                Some(SuppressionTarget::PolicyRule(_) | SuppressionTarget::SecurityCode(_)) => {
+                    false
+                }
+            }
+    }
+
+    /// Whether this suppression covers a security finding of `group_kind` and
+    /// specific rule `code` on `line`.
+    #[must_use]
+    pub fn matches_security_rule(&self, line: u32, group_kind: IssueKind, code: &str) -> bool {
+        self.applies_to_line(line)
+            && match &self.target {
+                None => true,
+                Some(SuppressionTarget::Issue(target_kind)) => *target_kind == group_kind,
+                Some(SuppressionTarget::SecurityCode(target_code)) => *target_code == code,
+                Some(SuppressionTarget::PolicyRule(_)) => false,
+            }
+    }
+
+    /// Whether this file-level suppression covers a security finding of
+    /// `group_kind` and specific rule `code`.
+    #[must_use]
+    pub fn matches_security_file(&self, group_kind: IssueKind, code: &str) -> bool {
+        self.scope == SuppressionScope::File
+            && match &self.target {
+                None => true,
+                Some(SuppressionTarget::Issue(target_kind)) => *target_kind == group_kind,
+                Some(SuppressionTarget::SecurityCode(target_code)) => *target_code == code,
                 Some(SuppressionTarget::PolicyRule(_)) => false,
             }
     }
@@ -958,7 +1014,7 @@ impl Suppression {
         self.applies_to_line(line)
             && match &self.target {
                 None | Some(SuppressionTarget::Issue(IssueKind::PolicyViolation)) => true,
-                Some(SuppressionTarget::Issue(_)) => false,
+                Some(SuppressionTarget::Issue(_) | SuppressionTarget::SecurityCode(_)) => false,
                 Some(SuppressionTarget::PolicyRule(target)) => {
                     target.pack == pack && target.rule_id == rule_id
                 }
@@ -1100,7 +1156,13 @@ pub struct UnknownSuppressionKind {
 /// Applies the policy of [`crate::levenshtein::closest_match`].
 #[must_use]
 pub fn closest_known_kind_name(input: &str) -> Option<&'static str> {
-    crate::levenshtein::closest_match(input, KNOWN_ISSUE_KIND_NAMES.iter().copied())
+    crate::levenshtein::closest_match(
+        input,
+        KNOWN_ISSUE_KIND_NAMES
+            .iter()
+            .copied()
+            .chain(crate::security_rules::all_security_rule_codes()),
+    )
 }
 
 const _: () = assert!(std::mem::size_of::<IssueKind>() == 1);

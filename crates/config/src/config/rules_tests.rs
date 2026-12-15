@@ -272,6 +272,7 @@ fn complexity_rules_default_to_error_and_deserialize() {
     assert_eq!(rules.complexity_cyclomatic, Severity::Error);
     assert_eq!(rules.complexity_cognitive, Severity::Error);
     assert_eq!(rules.complexity_crap, Severity::Error);
+    assert_eq!(rules.complexity_file_lines, Severity::Error);
 
     let partial: PartialRulesConfig =
         serde_json::from_str(r#"{ "complexity-crap": "warn", "complexity-cognitive": "off" }"#)
@@ -279,6 +280,34 @@ fn complexity_rules_default_to_error_and_deserialize() {
     assert_eq!(partial.complexity_crap, Some(Severity::Warn));
     assert_eq!(partial.complexity_cognitive, Some(Severity::Off));
     assert_eq!(partial.complexity_cyclomatic, None);
+
+    let aliases: RulesConfig = serde_json::from_str(
+        r#"{
+            "high-cyclomatic-complexity": "warn",
+            "high-cognitive-complexity": "off",
+            "high-crap-score": "warn",
+            "long-file": "off"
+        }"#,
+    )
+    .unwrap();
+    assert_eq!(aliases.complexity_cyclomatic, Severity::Warn);
+    assert_eq!(aliases.complexity_cognitive, Severity::Off);
+    assert_eq!(aliases.complexity_crap, Severity::Warn);
+    assert_eq!(aliases.complexity_file_lines, Severity::Off);
+
+    let partial_aliases: PartialRulesConfig = serde_json::from_str(
+        r#"{
+            "high-cyclomatic-complexity": "off",
+            "high-cognitive-complexity": "warn",
+            "high-crap-score": "off",
+            "long-file": "warn"
+        }"#,
+    )
+    .unwrap();
+    assert_eq!(partial_aliases.complexity_cyclomatic, Some(Severity::Off));
+    assert_eq!(partial_aliases.complexity_cognitive, Some(Severity::Warn));
+    assert_eq!(partial_aliases.complexity_crap, Some(Severity::Off));
+    assert_eq!(partial_aliases.complexity_file_lines, Some(Severity::Warn));
 }
 
 #[test]
@@ -408,6 +437,7 @@ fn apply_partial_all_fields_set() {
         misconfigured_dependency_overrides: Some(Severity::Off),
         security_client_server_leak: Some(Severity::Off),
         security_sink: Some(Severity::Off),
+        security_codes: BTreeMap::new(),
         policy_violation: Some(Severity::Off),
         invalid_client_export: Some(Severity::Off),
         mixed_client_server_barrel: Some(Severity::Off),
@@ -471,7 +501,7 @@ fn severity_from_str_invalid_returns_error() {
 /// more. See the note on [`KNOWN_RULE_NAMES`].
 #[test]
 fn known_rule_names_list_length_is_pinned() {
-    assert_eq!(KNOWN_RULE_NAMES.len(), 145);
+    assert_eq!(KNOWN_RULE_NAMES.len(), 149);
 }
 
 /// The reverse of `known_rule_names_covers_every_struct_field`. That one
@@ -540,8 +570,8 @@ fn known_rule_names_covers_every_serde_alias_in_source() {
 
     assert_eq!(
         aliases_found.len(),
-        148,
-        "expected 148 source-level alias attrs (74 per struct); got {}: {:?}",
+        156,
+        "expected 156 source-level alias attrs (78 per struct); got {}: {:?}",
         aliases_found.len(),
         aliases_found
     );

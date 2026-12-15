@@ -237,6 +237,8 @@ mod orchestration {
         diverged_clone_sibling: Severity::Off,
         introduced_clone_group: Severity::Off,
         added_dependency: Severity::Off,
+        security_codes: std::collections::BTreeMap::new(),
+        security_v4: false,
     };
 
     /// Build a two-module graph: an entry `index.ts` and a reachable

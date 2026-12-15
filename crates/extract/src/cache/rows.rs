@@ -365,6 +365,18 @@ fn cached_suppressions_to_module(
                     suppression.policy_pack,
                     suppression.policy_rule_id,
                 )))
+            } else if matches!(
+                crate::suppress::IssueKind::from_discriminant(suppression.kind),
+                Some(
+                    crate::suppress::IssueKind::SecuritySink
+                        | crate::suppress::IssueKind::SecurityClientServerLeak
+                )
+            ) && !suppression.policy_rule_id.is_empty()
+            {
+                fallow_types::security_rules::canonical_security_rule_code(
+                    &suppression.policy_rule_id,
+                )
+                .map(SuppressionTarget::SecurityCode)
             } else {
                 crate::suppress::IssueKind::from_discriminant(suppression.kind)
                     .map(SuppressionTarget::Issue)
@@ -679,6 +691,14 @@ fn module_suppressions_to_cached(
                     target.pack.as_str(),
                     target.rule_id.as_str(),
                 ),
+                Some(SuppressionTarget::SecurityCode(code)) => {
+                    let group = if fallow_types::security_rules::is_server_leak_code(code) {
+                        crate::suppress::IssueKind::SecurityClientServerLeak
+                    } else {
+                        crate::suppress::IssueKind::SecuritySink
+                    };
+                    (group.to_discriminant(), "", *code)
+                }
             };
             CachedSuppression {
                 line: suppression.line,

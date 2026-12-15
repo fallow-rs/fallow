@@ -300,18 +300,6 @@ impl<'a> SuppressionContext<'a> {
         false
     }
 
-    /// Whether the entire file is suppressed for the given kind. Unlike
-    /// [`Self::is_file_suppressed`], this check does not mark the
-    /// suppression as consumed.
-    #[must_use]
-    pub(crate) fn has_file_suppression(&self, file_id: FileId, kind: IssueKind) -> bool {
-        self.by_file.get(&file_id).is_some_and(|supps| {
-            supps
-                .iter()
-                .any(|s| s.scope == SuppressionScope::File && s.matches_issue_kind(0, kind))
-        })
-    }
-
     /// Check if a policy finding at a given line should be suppressed.
     #[must_use]
     pub(crate) fn is_policy_suppressed(
@@ -336,6 +324,77 @@ impl<'a> SuppressionContext<'a> {
             }
         }
         false
+    }
+
+    /// Check if a security finding of `group_kind` and specific rule `code` at
+    /// `line` is suppressed (by a blanket, group, or per-code comment), and
+    /// mark the matching suppression as consumed.
+    #[must_use]
+    pub(crate) fn is_security_suppressed(
+        &self,
+        file_id: FileId,
+        line: u32,
+        group_kind: IssueKind,
+        code: &str,
+    ) -> bool {
+        let Some(supps) = self.by_file.get(&file_id) else {
+            return false;
+        };
+        let Some(used) = self.used.get(&file_id) else {
+            return false;
+        };
+        let non_refinable = &self.non_refinable_used[&file_id];
+        for (i, s) in supps.iter().enumerate() {
+            if s.matches_security_rule(line, group_kind, code) {
+                used[i].store(true, Ordering::Relaxed);
+                non_refinable[i].store(true, Ordering::Relaxed);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Check if the entire file is suppressed for a security finding of
+    /// `group_kind` and specific rule `code`, marking the matching suppression
+    /// as consumed.
+    #[must_use]
+    pub(crate) fn is_security_file_suppressed(
+        &self,
+        file_id: FileId,
+        group_kind: IssueKind,
+        code: &str,
+    ) -> bool {
+        let Some(supps) = self.by_file.get(&file_id) else {
+            return false;
+        };
+        let Some(used) = self.used.get(&file_id) else {
+            return false;
+        };
+        let non_refinable = &self.non_refinable_used[&file_id];
+        for (i, s) in supps.iter().enumerate() {
+            if s.matches_security_file(group_kind, code) {
+                used[i].store(true, Ordering::Relaxed);
+                non_refinable[i].store(true, Ordering::Relaxed);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whether the entire file has a suppression for a security finding of
+    /// `group_kind` and specific rule `code`, without marking it consumed.
+    #[must_use]
+    pub(crate) fn has_security_file_suppression(
+        &self,
+        file_id: FileId,
+        group_kind: IssueKind,
+        code: &str,
+    ) -> bool {
+        self.by_file.get(&file_id).is_some_and(|supps| {
+            supps
+                .iter()
+                .any(|s| s.matches_security_file(group_kind, code))
+        })
     }
 
     /// Get the raw suppressions for a file (for detectors that need direct access).
@@ -771,8 +830,21 @@ fn stale_entry_for_suppression(
         return None;
     }
 
-    if let Some(kind) = s.issue_kind_target()
-        && file_rules.severity_for_kind(kind) == Severity::Off
+    if let Some(kind) = s.issue_kind_target() {
+        let off = match kind {
+            IssueKind::SecuritySink => !file_rules.any_security_sink_enabled(),
+            IssueKind::SecurityClientServerLeak => !file_rules.any_server_leak_enabled(),
+            _ => file_rules.severity_for_kind(kind) == Severity::Off,
+        };
+        if off {
+            return None;
+        }
+    }
+
+    if let Some(code) = s.security_code_target()
+        && (file_rules.security_code_severity(code) == Severity::Off
+            || (!file_rules.security_v4
+                && !legacy_security_code_enabled(config.security.categories.as_ref(), code)))
     {
         return None;
     }
@@ -858,6 +930,28 @@ fn unknown_kind_stale_entry(
         actions: StaleSuppression::actions_for(missing_reason),
         effective_severity: None,
     }
+}
+
+fn legacy_security_code_enabled(
+    categories: Option<&fallow_config::SecurityCategories>,
+    code: &str,
+) -> bool {
+    if !fallow_types::security_rules::is_security_sink_code(code) {
+        return true;
+    }
+    if let Some(cats) = categories {
+        if cats
+            .exclude
+            .as_ref()
+            .is_some_and(|list| list.iter().any(|id| id == code))
+        {
+            return false;
+        }
+        if let Some(include) = &cats.include {
+            return include.iter().any(|id| id == code);
+        }
+    }
+    !fallow_types::security_rules::is_security_opt_in_code(code)
 }
 
 fn policy_rule_exists(config: &ResolvedConfig, target: &PolicyRuleSuppression) -> bool {

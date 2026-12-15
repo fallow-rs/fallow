@@ -116,7 +116,7 @@ fn collect_module_secret_candidates(
     let file_id = node.file_id;
     if ctx
         .suppressions
-        .is_file_suppressed(file_id, IssueKind::SecuritySink)
+        .is_security_file_suppressed(file_id, IssueKind::SecuritySink, CATEGORY_ID)
     {
         return;
     }
@@ -125,10 +125,12 @@ fn collect_module_secret_candidates(
         let Some(finding) = build_hardcoded_secret_finding(node, file_id, sink, ctx) else {
             continue;
         };
-        if ctx
-            .suppressions
-            .is_suppressed(file_id, finding.line, IssueKind::SecuritySink)
-        {
+        if ctx.suppressions.is_security_suppressed(
+            file_id,
+            finding.line,
+            IssueKind::SecuritySink,
+            CATEGORY_ID,
+        ) {
             candidates.suppressed.push(finding);
         } else {
             candidates.findings.push(finding);

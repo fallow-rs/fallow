@@ -313,25 +313,29 @@ mod tests {
 export const a = 1;
 /** fallow-ignore-next-line weakened-tests **/
 export const b = 2;
+// fallow-ignore-next-line security-sink -- verified safe
+// fallow-ignore-file security-client-server-leak -- public config
 foo(); // fallow-ignore-next-line circular-dependencies
-const text = \"// fallow-ignore-next-line coverage-gaps\";
+const text = \"// fallow-ignore-next-line security-sink\";
 const view = <pre>
-// fallow-ignore-file coverage-gaps
+// fallow-ignore-file security-client-server-leak
 </pre>;
 ";
         let (out, notes) = run("src/a.tsx", source);
         assert_eq!(
             out,
             "\
-// fallow-ignore-file coverage-gap -- tested in e2e
+// fallow-ignore-file coverage-gaps -- tested in e2e
 /* fallow-ignore-next-line unused-export, unused-dev-dependency */
 export const a = 1;
 /** fallow-ignore-next-line weakened-test **/
 export const b = 2;
+// fallow-ignore-next-line security-sinks -- verified safe
+// fallow-ignore-file server-leaks -- public config
 foo(); // fallow-ignore-next-line circular-dependency
-const text = \"// fallow-ignore-next-line coverage-gaps\";
+const text = \"// fallow-ignore-next-line security-sink\";
 const view = <pre>
-// fallow-ignore-file coverage-gaps
+// fallow-ignore-file security-client-server-leak
 </pre>;
 "
         );
@@ -340,13 +344,13 @@ const view = <pre>
 
     #[test]
     fn a_reason_and_code_after_a_lone_carriage_return_stay() {
-        let source = "// fallow-ignore-next-line coverage-gaps -- coverage-gaps are fine\nx;\n\
-             // fallow-ignore-file unused-file\rconsole.log( coverage-gaps );\n";
+        let source = "// fallow-ignore-next-line security-sink -- security-sink is fine\nx;\n\
+             // fallow-ignore-file unused-file\rconsole.log( security-sink );\n";
         let (out, _) = run("src/a.ts", source);
         assert_eq!(
             out,
-            "// fallow-ignore-next-line coverage-gap -- coverage-gaps are fine\nx;\n\
-             // fallow-ignore-file unused-file\rconsole.log( coverage-gaps );\n"
+            "// fallow-ignore-next-line security-sinks -- security-sink is fine\nx;\n\
+             // fallow-ignore-file unused-file\rconsole.log( security-sink );\n"
         );
     }
 
@@ -374,13 +378,13 @@ const view = <pre>
 
     #[test]
     fn markup_comments_change_and_attribute_text_stays() {
-        let source = "<!-- fallow-ignore-file coverage-gaps -->\n\
-            <div title=\"\n// fallow-ignore-file coverage-gaps\n\"></div>\n";
+        let source = "<!-- fallow-ignore-file security-client-server-leak -->\n\
+            <div title=\"\n// fallow-ignore-file security-client-server-leak\n\"></div>\n";
         let (out, notes) = run("page.vue", source);
         assert_eq!(
             out,
-            "<!-- fallow-ignore-file coverage-gap -->\n\
-             <div title=\"\n// fallow-ignore-file coverage-gaps\n\"></div>\n"
+            "<!-- fallow-ignore-file server-leaks -->\n\
+             <div title=\"\n// fallow-ignore-file security-client-server-leak\n\"></div>\n"
         );
         assert_eq!(notes.len(), 1, "{notes:?}");
         assert!(

@@ -3,7 +3,8 @@
 use std::path::PathBuf;
 
 use fallow_config::{
-    AnalysisSnapshot, DuplicatesConfig, ResolvedConfig, RulePackDef, RulesConfig, TypeAwareConfig,
+    AnalysisSnapshot, DuplicatesConfig, PartialRulesConfig, ResolvedConfig, RulePackDef,
+    RulesConfig, SecurityConfig, TypeAwareConfig,
 };
 
 /// A command can select detectors and facts without changing the file walk
@@ -17,6 +18,10 @@ use fallow_config::{
 pub struct SessionAdjustments {
     /// Rule severities after the command applies its filters.
     pub rules: Option<RulesConfig>,
+    /// Security settings after CLI rule selection materializes them.
+    pub security: Option<SecurityConfig>,
+    /// Per-override rule maps after CLI rule selection narrows them.
+    pub override_rules: Option<Vec<PartialRulesConfig>>,
     /// Type-aware settings for the command.
     pub type_aware: Option<TypeAwareConfig>,
     /// Enable default rules for a type-aware request without issue filters.
@@ -55,9 +60,34 @@ impl SessionAdjustments {
         }
     }
 
+    /// Copy the effective security rules, security config, and override rules.
+    #[must_use]
+    pub fn for_security(config: &ResolvedConfig) -> Self {
+        Self {
+            rules: Some(config.rules.clone()),
+            security: Some(config.security.clone()),
+            override_rules: Some(
+                config
+                    .overrides
+                    .iter()
+                    .map(|entry| entry.rules.clone())
+                    .collect(),
+            ),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn apply(self, config: &mut ResolvedConfig) {
         if let Some(rules) = self.rules {
             config.rules = rules;
+        }
+        if let Some(security) = self.security {
+            config.security = security;
+        }
+        if let Some(override_rules) = self.override_rules {
+            for (entry, rules) in config.overrides.iter_mut().zip(override_rules) {
+                entry.rules = rules;
+            }
         }
         if let Some(section) = self.type_aware {
             config.type_aware = section;

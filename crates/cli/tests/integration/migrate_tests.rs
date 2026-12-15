@@ -833,7 +833,7 @@ fn migrate_v4_previews_then_applies_config_and_all_baselines() {
             "migrate",
             "v4",
             arg,
-            "--preserve-v3-severities",
+            "--preserve-v3-defaults",
             "--root",
             root.to_str().unwrap(),
             "--format",
@@ -879,10 +879,19 @@ fn migrate_v4_previews_then_applies_config_and_all_baselines() {
     assert_eq!(config["audit"], serde_json::json!({"duplication":true}));
     assert_eq!(config["rules"]["unused-export"], "off");
     assert_eq!(config["rules"]["unused-file"], "error");
-    assert_eq!(config["rules"]["coverage-gap"], "off");
+    assert_eq!(config["rules"]["coverage-gaps"], "off");
+    assert_eq!(config["rules"]["high-cyclomatic-complexity"], "error");
+    assert_eq!(config["rules"]["high-cognitive-complexity"], "error");
+    assert_eq!(config["rules"]["high-crap-score"], "error");
+    assert_eq!(config["rules"]["long-file"], "error");
     assert_eq!(config["rules"]["missing-suppression-reason"], "off");
     assert_eq!(config["rules"]["boundary-coverage"], "error");
     assert!(config["rules"].get("unused-exports").is_none());
+    assert!(config["rules"].get("coverage-gap").is_none());
+    assert!(config["rules"].get("security-sink").is_none());
+    assert!(config["rules"].get("security-sinks").is_none());
+    assert!(config["rules"].get("security-client-server-leak").is_none());
+    assert!(config["rules"].get("server-leaks").is_none());
     assert!(config["rules"].get("private-type-leak").is_none());
     assert_eq!(config["overrides"][0]["rules"]["unused-file"], "warn");
     assert!(config.get("regression").is_none());
@@ -1034,7 +1043,7 @@ fn migrate_v4_resolves_inherited_rules_without_editing_the_base() {
             "migrate",
             "v4",
             "--write",
-            "--preserve-v3-severities",
+            "--preserve-v3-defaults",
             "--root",
             root.to_str().unwrap(),
             "--config",
@@ -1426,17 +1435,139 @@ fn migrate_v4_suppression_rewrite_keeps_the_report() {
 #[test]
 fn migrate_v4_with_v3_severities_keeps_the_report() {
     let config = r#"{"rules": {"unused-exports": "warn", "require-suppression-reason": "warn",
-        "boundary-violation": "warn", "coverage-gaps": "warn"},
-        "overrides": [{"files": ["site/**"], "rules": {"unused-catalog-entries": "warn"}}]}
+        "boundary-violation": "warn", "coverage-gaps": "warn",
+        "complexity-cyclomatic": "warn", "complexity-file-lines": "warn",
+        "security-sink": "off", "security-client-server-leak": "warn"},
+        "overrides": [{"files": ["site/**"], "rules": {
+            "unused-catalog-entries": "warn",
+            "security-sink": "off",
+            "security-client-server-leak": "off"
+        }}]}
 "#;
-    let migrated = assert_migration_keeps_report(config, &["--preserve-v3-severities"]);
+    let migrated = assert_migration_keeps_report(config, &["--preserve-v3-defaults"]);
     for code in [
         "\"unused-export\"",
         "\"missing-suppression-reason\"",
         "\"boundary-call-violation\"",
-        "\"coverage-gap\"",
+        "\"coverage-gaps\"",
         "\"weakened-test\"",
+        "\"high-cyclomatic-complexity\"",
+        "\"high-cognitive-complexity\"",
+        "\"high-crap-score\"",
+        "\"long-file\"",
+        "\"server-leaks\"",
+        "\"security-sinks\"",
     ] {
         assert!(migrated.contains(code), "{code} in {migrated}");
     }
+    let parsed: serde_json::Value = serde_json::from_str(&migrated).unwrap();
+    assert!(parsed["rules"].get("security-sinks").is_none());
+    assert!(parsed["rules"].get("security-sink").is_none());
+    assert_eq!(parsed["rules"]["server-leaks"], "warn");
+    assert_eq!(parsed["overrides"][0]["rules"]["security-sinks"], "off");
+    assert_eq!(parsed["overrides"][0]["rules"]["server-leaks"], "off");
+    assert_eq!(
+        parsed["security"]["candidates"],
+        serde_json::json!(["security-sinks", "server-leaks"])
+    );
+}
+
+#[test]
+fn migrate_v4_stops_when_removing_top_level_security_off_exposes_inherited_rule() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("base.json"),
+        r#"{"rules": {"security-sinks": "error"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"extends": "./base.json", "rules": {"security-sink": "off"}}"#,
+    )
+    .unwrap();
+    let output = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(output.code, 2, "{}\n{}", output.stdout, output.stderr);
+    let message = parse_json(&output)["message"].as_str().unwrap().to_owned();
+    assert!(
+        message.contains("Cannot remove rules.security-sink: \"off\""),
+        "{message}"
+    );
+}
+
+#[test]
+fn migrate_v4_preserve_v3_defaults_creates_config_when_missing_and_is_idempotent() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name": "no-config-preserve", "main": "src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/index.ts"), "export const x = 1;\n").unwrap();
+
+    let preview = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--dry-run",
+        "--preserve-v3-defaults",
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(preview.code, 0, "{}\n{}", preview.stdout, preview.stderr);
+    let preview_json = parse_json(&preview);
+    assert_eq!(preview_json["dry_run"], true);
+    assert_eq!(preview_json["changes"].as_array().unwrap().len(), 1);
+    assert_eq!(preview_json["changes"][0]["path"], ".fallowrc.json");
+    assert!(!root.join(".fallowrc.json").exists());
+
+    let write = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--write",
+        "--preserve-v3-defaults",
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(write.code, 0, "{}\n{}", write.stdout, write.stderr);
+    let created: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(root.join(".fallowrc.json")).unwrap()).unwrap();
+    assert_eq!(
+        created["security"]["candidates"],
+        serde_json::json!(["security-sinks", "server-leaks"])
+    );
+    assert!(created["rules"].get("security-sinks").is_none());
+    assert!(created["rules"].get("server-leaks").is_none());
+    assert!(created["rules"].get("private-type-leak").is_none());
+    assert_eq!(created["rules"]["high-cyclomatic-complexity"], "error");
+    assert_eq!(created["rules"]["coverage-gaps"], "off");
+
+    let again = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--write",
+        "--preserve-v3-defaults",
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(again.code, 0, "{}\n{}", again.stdout, again.stderr);
+    assert!(parse_json(&again)["changes"].as_array().unwrap().is_empty());
 }

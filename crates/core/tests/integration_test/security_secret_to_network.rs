@@ -31,6 +31,7 @@ fn analyze_included() -> AnalysisResults {
             exclude: None,
         }),
         request_receivers: Vec::new(),
+        candidates: None,
     };
     crate::run(&config).expect("analysis should succeed")
 }

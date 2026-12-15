@@ -1,5 +1,9 @@
-use fallow_config::{FallowConfig, KNOWN_RULE_NAMES, PartialRulesConfig, closest_known_rule_name};
+use fallow_config::{
+    FallowConfig, PartialRulesConfig, closest_known_rule_name, is_known_rule_name,
+};
 use serde_json::{Map, Value, json};
+
+use super::security::{remove_top_level_security_off, upgrade_security};
 
 type Object = Map<String, Value>;
 
@@ -17,6 +21,7 @@ pub(super) fn upgrade(
     }
     if let Some(rules) = config.get_mut("rules") {
         correct_rules(rules, &effective["rules"], "rules", notes)?;
+        remove_top_level_security_off(rules, notes);
     }
     if let Some(overrides) = config.get_mut("overrides").and_then(Value::as_array_mut) {
         for (index, item) in overrides.iter_mut().enumerate() {
@@ -34,10 +39,11 @@ pub(super) fn upgrade(
         pin_severities(config, effective)?;
     } else {
         notes.push(
-            "Rule defaults can change in v4. Use --preserve-v3-severities to keep v3 defaults."
+            "Rule defaults can change in v4. Use --preserve-v3-defaults to keep v3 defaults."
                 .into(),
         );
     }
+    upgrade_security(config, effective, preserve, notes)?;
     move_paths(config, notes)?;
     if let Some(baseline) = settings
         .regression
@@ -77,7 +83,7 @@ fn correct_rules(
         .ok_or_else(|| format!("{context} must be an object"))?;
     let unknown: Vec<_> = rules
         .keys()
-        .filter(|key| !KNOWN_RULE_NAMES.contains(&key.as_str()))
+        .filter(|key| !is_known_rule_name(key))
         .cloned()
         .collect();
     for key in unknown {
@@ -124,15 +130,23 @@ fn explicit_rules(
     serde_json::from_value(Value::Object(all))
 }
 
-fn pin_severities(config: &mut Value, effective: &Value) -> Result<(), String> {
+pub(super) fn pin_severities(config: &mut Value, effective: &Value) -> Result<(), String> {
     let rules = section(config, "rules")?;
     let explicit = json!(explicit_rules(rules, &effective["rules"]).map_err(|e| e.to_string())?);
     // The target binary can have different rule defaults.
     let defaults: Object = serde_json::from_str(include_str!("v3-severities.json"))
         .map_err(|error| error.to_string())?;
     for (name, severity) in defaults {
-        // An implicit private-type-leaks rule changes with --type-aware.
-        if name != "private-type-leaks" && explicit.get(&name).is_none() {
+        // Skip dynamic or command-promoted rules:
+        // - `private-type-leaks` changes with `--type-aware`.
+        // - `security-sink` and `security-client-server-leak` are promoted from
+        //   `off` to `warn` under `fallow security` in v3, while v4 keeps an
+        //   explicit `off` disabled.
+        let skipped = matches!(
+            name.as_str(),
+            "private-type-leaks" | "security-sink" | "security-client-server-leak"
+        );
+        if !skipped && explicit.get(&name).is_none() {
             rules.entry(name).or_insert(severity);
         }
     }
@@ -316,9 +330,48 @@ mod tests {
         assert_eq!(rules["unused-files"], "warn");
         assert_eq!(rules["unused-types"], "error");
         assert_eq!(rules["unused-dev-dependencies"], "warn");
-        assert_eq!(rules["security-sink"], "off");
+        assert!(rules.get("security-sink").is_none());
+        assert!(rules.get("security-client-server-leak").is_none());
         assert!(rules.get("private-type-leaks").is_none());
+        assert_eq!(
+            upgraded["security"]["candidates"],
+            json!(["security-sinks", "server-leaks"])
+        );
         assert_eq!(migrate(value.clone(), false).unwrap(), value);
+    }
+
+    #[test]
+    fn legacy_top_level_security_off_is_removed_while_overrides_and_enabled_rules_stay() {
+        let mut value = json!({
+            "rules": {
+                "security-sink": "off",
+                "security-client-server-leak": "warn"
+            },
+            "overrides": [{
+                "files": ["src/gen/**"],
+                "rules": {
+                    "security-sink": "off",
+                    "security-client-server-leak": "off"
+                }
+            }]
+        });
+        let config = serde_json::from_value(value.clone()).unwrap();
+        let effective = value.clone();
+        let mut notes = Vec::new();
+        upgrade(&mut value, &effective, &config, true, &mut notes).unwrap();
+        assert!(value["rules"].get("security-sink").is_none());
+        assert_eq!(value["rules"]["security-client-server-leak"], "warn");
+        assert_eq!(value["overrides"][0]["rules"]["security-sink"], "off");
+        assert_eq!(
+            value["overrides"][0]["rules"]["security-client-server-leak"],
+            "off"
+        );
+        assert!(
+            notes
+                .iter()
+                .any(|note| note.contains("Removed top-level rules.security-sink: \"off\"")),
+            "{notes:?}"
+        );
     }
 
     #[test]
