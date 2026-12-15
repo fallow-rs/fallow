@@ -470,7 +470,11 @@ pub struct RulesConfig {
     pub stale_suppressions: Severity,
     /// Require every `fallow-ignore-*` comment and `@expected-unused` tag to
     /// include a `-- <reason>` explanation. Opt-in; defaults to `off`.
-    #[serde(default = "Severity::default_off", alias = "suppression-reason")]
+    #[serde(
+        default = "Severity::default_off",
+        alias = "suppression-reason",
+        alias = "missing-suppression-reason"
+    )]
     pub require_suppression_reason: Severity,
     /// Entries in a `pnpm-workspace.yaml` or Bun root `package.json` catalog
     /// not referenced by any workspace package. Defaults to `warn`.
@@ -561,7 +565,7 @@ pub struct RulesConfig {
     /// removed test cases, fewer assertions, lowered coverage thresholds,
     /// weakened fallow rule severities, or broadened ignore entries. Applies to
     /// `fallow audit` only. Defaults to `warn`.
-    #[serde(default = "Severity::default_warn")]
+    #[serde(default = "Severity::default_warn", alias = "weakened-test")]
     pub weakened_tests: Severity,
     /// Changes that add a lint, type-check, coverage, or fallow suppression
     /// comment. Applies to `fallow audit` only. Defaults to `warn`.
@@ -1425,6 +1429,7 @@ pub struct PartialRulesConfig {
     #[serde(
         default,
         alias = "suppression-reason",
+        alias = "missing-suppression-reason",
         skip_serializing_if = "Option::is_none"
     )]
     pub require_suppression_reason: Option<Severity>,
@@ -1512,7 +1517,11 @@ pub struct PartialRulesConfig {
     )]
     pub dynamic_segment_name_conflict: Option<Severity>,
     /// Override severity for `weakened-tests` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        alias = "weakened-test",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub weakened_tests: Option<Severity>,
     /// Override severity for `added-suppression` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
@@ -1697,6 +1706,10 @@ pub const KNOWN_RULE_NAMES: &[&str] = &[
     "route-collisions",
     "dynamic-segment-name-conflicts",
     "weakened-tests",
+    "weakened-test",
+    "missing-suppression-reason",
+    "boundary-coverage",
+    "boundary-call-violation",
     "added-suppression",
     "added-suppressions",
     "test-only-branch",

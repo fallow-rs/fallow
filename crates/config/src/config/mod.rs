@@ -33,6 +33,7 @@ mod plugin_entry_filter;
 mod production_excluded_zones;
 mod resolution;
 mod resolve;
+mod rule_keys;
 mod rules;
 mod run_plan;
 mod similar_code;
