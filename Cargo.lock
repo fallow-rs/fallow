@@ -1215,7 +1215,6 @@ dependencies = [
  "rustc-hash",
  "rustix",
  "schemars",
- "scoped-tls",
  "serde",
  "serde_json",
  "sha2",
@@ -4242,12 +4241,6 @@ dependencies = [
  "serde_derive_internals",
  "syn 3.0.10",
 ]
-
-[[package]]
-name = "scoped-tls"
-version = "1.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e1cf6437eb19a8f4a6cc0f7dca544973b0b78843adbfeb3683d1a94a0024a294"
 
 [[package]]
 name = "scopeguard"

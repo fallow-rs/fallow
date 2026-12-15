@@ -237,6 +237,16 @@ pub fn before_run() {
 /// Record the run and return whether a notice was printed.
 #[must_use]
 pub fn after_run(facts: &RunFacts, host: &HostContext) -> bool {
+    after_run_with_hint(facts, host, || false)
+}
+
+/// Give the host a chance to print a hint before checking for updates.
+#[must_use]
+pub fn after_run_with_hint(
+    facts: &RunFacts,
+    host: &HostContext,
+    hint: impl FnOnce() -> bool,
+) -> bool {
     telemetry::record_workflow(
         &telemetry::WorkflowRecord {
             workflow: facts.workflow,
@@ -251,7 +261,43 @@ pub fn after_run(facts: &RunFacts, host: &HostContext) -> bool {
         &facts.observations,
     );
     before_run();
-    facts.exit_code == ExitCode::SUCCESS
-        && (telemetry::maybe_print_opt_in_note(host.output, host.quiet)
-            || (!facts.notice_printed && update_check::maybe_nudge(host.output, host.quiet)))
+    print_notice(
+        facts.exit_code == ExitCode::SUCCESS,
+        facts.notice_printed,
+        || telemetry::maybe_print_opt_in_note(host.output, host.quiet),
+        hint,
+        || update_check::maybe_nudge(host.output, host.quiet),
+    )
+}
+
+fn print_notice(
+    success: bool,
+    cache_notice: bool,
+    opt_in: impl FnOnce() -> bool,
+    hint: impl FnOnce() -> bool,
+    update: impl FnOnce() -> bool,
+) -> bool {
+    (success && opt_in()) || (!cache_notice && (hint() || (success && update())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::print_notice;
+
+    #[test]
+    fn exit_notices_stop_after_the_first_eligible_message() {
+        let unexpected = || panic!("a lower priority notice ran");
+        assert!(print_notice(true, false, || true, unexpected, unexpected));
+        assert!(print_notice(true, false, || false, || true, unexpected));
+        assert!(print_notice(true, false, || false, || false, || true));
+        assert!(!print_notice(true, true, || false, unexpected, unexpected));
+        assert!(print_notice(false, false, unexpected, || true, unexpected));
+        assert!(!print_notice(
+            false,
+            false,
+            unexpected,
+            || false,
+            unexpected
+        ));
+    }
 }

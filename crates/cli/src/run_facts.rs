@@ -1,4 +1,6 @@
+use std::cell::RefCell;
 use std::process::ExitCode;
+use std::sync::{Arc, Mutex};
 
 use fallow_config::OutputFormat;
 
@@ -10,25 +12,39 @@ use crate::exit_codes::{
 use crate::{cache_notice, claude_code_hint, output_runtime, telemetry};
 
 use fallow_output::host::{HostContext, RunFacts};
-use std::sync::{Arc, Mutex};
 
 // The CLI owns one record per dispatch. A scoped binding lets callbacks
 // contribute without retaining the record after the command returns.
-scoped_tls::scoped_thread_local!(static CURRENT: Arc<Mutex<RunFacts>>);
+type SharedFacts = Arc<Mutex<RunFacts>>;
+
+thread_local! {
+    static CURRENT: RefCell<Option<SharedFacts>> = const { RefCell::new(None) };
+}
+
+fn with_facts<T>(facts: Option<SharedFacts>, work: impl FnOnce() -> T) -> T {
+    // Rayon can run nested jobs on the same thread, including during a join.
+    struct Restore(Option<SharedFacts>);
+
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            CURRENT.set(self.0.take());
+        }
+    }
+
+    let _restore = Restore(CURRENT.replace(facts));
+    work()
+}
 
 /// Carry the dispatch binding into an analysis worker.
-pub struct Worker(Option<Arc<Mutex<RunFacts>>>);
+pub struct Worker(Option<SharedFacts>);
 
 impl Worker {
     pub fn capture() -> Self {
-        Self(CURRENT.is_set().then(|| CURRENT.with(Arc::clone)))
+        Self(CURRENT.with_borrow(Clone::clone))
     }
 
     pub fn collect<T>(&self, work: impl FnOnce() -> T) -> T {
-        match &self.0 {
-            Some(facts) => CURRENT.set(facts, work),
-            None => work(),
-        }
+        with_facts(self.0.clone(), work)
     }
 }
 
@@ -41,27 +57,23 @@ pub fn join<A: Send, B: Send>(
 }
 
 pub fn observe(update: impl FnOnce(&mut telemetry::Observations)) {
-    if CURRENT.is_set() {
-        CURRENT.with(|facts| {
-            update(
-                &mut facts
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .observations,
-            );
-        });
+    if let Some(facts) = CURRENT.with_borrow(Clone::clone) {
+        let mut facts = facts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        update(&mut facts.observations);
     }
 }
 
 pub struct TelemetryRun {
     pub host: HostContext,
     start: std::time::Instant,
-    facts: Arc<Mutex<RunFacts>>,
+    facts: SharedFacts,
 }
 
 impl TelemetryRun {
     pub fn collect<T>(&self, work: impl FnOnce() -> T) -> T {
-        CURRENT.set(&self.facts, work)
+        with_facts(Some(Arc::clone(&self.facts)), work)
     }
 }
 
@@ -82,18 +94,20 @@ pub fn record_run_epilogue(
         .or_else(|| fallback_failure_reason_for(facts.context, exit_code));
     facts.exit_code = exit_code;
     facts.elapsed = run.start.elapsed();
-    let notice = crate::ext_dispatch::after_run(&facts, &run.host);
-    let show_hint = !notice && !facts.notice_printed;
-    drop(facts);
-    if show_hint {
-        claude_code_hint::maybe_emit(
-            run.host.output,
-            run.host.quiet,
-            hint_root,
-            parent_run.is_some(),
-            exit_code == ExitCode::SUCCESS || exit_code == exit_gate_failed(),
-        );
+    if let Some(root) = hint_root {
+        let _ = crate::ext_dispatch::after_run_with_hint(&facts, &run.host, || {
+            claude_code_hint::maybe_emit(
+                run.host.output,
+                run.host.quiet,
+                Some(root),
+                parent_run.is_some(),
+                exit_code == ExitCode::SUCCESS || exit_code == exit_gate_failed(),
+            )
+        });
+    } else {
+        let _ = crate::ext_dispatch::after_run(&facts, &run.host);
     }
+    drop(facts);
     exit_code
 }
 

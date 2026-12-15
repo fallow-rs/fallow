@@ -682,9 +682,16 @@ jobs:
         # the `git diff --exit-code` step at the end of this job checks.
         run: npm run check:coverage-producers
 
-      # Each partition runs one extra step: partition 1 the coverage producer
-      # check, partition 2 these tests and partition 3 the schema drift gate.
-      # Partition 1 took about 3 minutes longer when it ran all three.
+      # The producer check uses the default binary. Build the minimal CLI
+      # only after that check has finished.
+      - name: Check the minimal CLI and its optional command errors
+        if: matrix.partition == 1
+        env:
+          CARGO_BUILD_JOBS: 8
+        run: |
+          cargo check -p fallow-cli --no-default-features
+          cargo test -p fallow-cli --no-default-features --lib --test integration optional_commands_explain_how_to_rebuild_before_any_io
+
       - name: Run runtime-coverage integration tests (feature-gated stub sidecar)
         if: matrix.partition == 2
         run: cargo test -p fallow-cli --features test-sidecar-key --test runtime_coverage_tests --test audit_brief_runtime_focus_tests

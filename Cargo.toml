@@ -341,11 +341,13 @@ deny = ["fallow-api"]
 
 [[workspace.metadata.fallow.boundaries.crates]]
 rule = "extensions-do-not-depend-on-hosts"
+message = "Extensions must use shared crates. Move host-independent code into fallow-engine, fallow-output or fallow-process."
 from = ["fallow-connect", "fallow-viz", "fallow-mutation-runner"]
 deny = ["fallow-cli", "fallow-lsp", "fallow-mcp", "fallow-node", "fallow-api"]
 
 [[workspace.metadata.fallow.boundaries.sources]]
 rule = "network-code-owned-by-connect"
+message = "{path} uses a network client directly. Move the network operation into fallow-connect."
 paths = ["crates/cli/src", "crates/api/src", "crates/output/src", "crates/lsp/src", "crates/mcp/src", "crates/napi/src"]
 deny = ["ureq::", "rustls::", "httparse::", "httpdate::", "http::HeaderMap", "http::StatusCode"]
 
@@ -353,6 +355,7 @@ deny = ["ureq::", "rustls::", "httparse::", "httpdate::", "http::HeaderMap", "ht
 # coverage until that command moves to its own runner.
 [[workspace.metadata.fallow.boundaries.sources]]
 rule = "extension-features-in-ext-dispatch"
+message = "{path} selects an extension feature. Keep feature checks in crates/cli/src/ext_dispatch.rs."
 paths = ["crates/cli/src"]
 deny = ['feature = "network"', 'feature = "connect"', 'feature = "coverage"']
 allow = [

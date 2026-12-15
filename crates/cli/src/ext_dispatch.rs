@@ -55,12 +55,9 @@ const fn connect(name: &'static str, about: &'static str) -> ExtensionCommand {
 pub use fallow_connect::{cloud, http, license};
 
 #[cfg(feature = "connect")]
-pub use fallow_connect::{ConnectCommand, InstallCommand, wait_for_background_tls};
-
-#[cfg(feature = "connect")]
-pub fn after_run(facts: &fallow_output::host::RunFacts, host: &HostContext) -> bool {
-    fallow_connect::after_run(facts, host)
-}
+pub use fallow_connect::{
+    ConnectCommand, InstallCommand, after_run, after_run_with_hint, wait_for_background_tls,
+};
 
 pub fn before_run() {
     #[cfg(feature = "connect")]
@@ -88,6 +85,16 @@ impl ConnectCommand {
 pub fn after_run(_: &fallow_output::host::RunFacts, _: &HostContext) -> bool {
     false
 }
+
+#[cfg(not(feature = "connect"))]
+pub fn after_run_with_hint(
+    facts: &fallow_output::host::RunFacts,
+    _: &HostContext,
+    hint: impl FnOnce() -> bool,
+) -> bool {
+    !facts.notice_printed && hint()
+}
+
 #[cfg(not(feature = "connect"))]
 pub fn wait_for_background_tls(code: ExitCode) -> ExitCode {
     code
@@ -260,9 +267,17 @@ fn connect_environment() -> ExtensionEnv {
             "APPDATA",
             "LOCALAPPDATA",
             "XDG_CONFIG_HOME",
-            "XDG_STATE_HOME",
             "XDG_DATA_HOME",
             "PATH",
+            // Winsock and child processes need the Windows system environment.
+            #[cfg(windows)]
+            "SYSTEMROOT",
+            #[cfg(windows)]
+            "WINDIR",
+            #[cfg(windows)]
+            "PATHEXT",
+            #[cfg(windows)]
+            "COMSPEC",
             "TMPDIR",
             "TEMP",
             "TMP",

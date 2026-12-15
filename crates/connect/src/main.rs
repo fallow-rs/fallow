@@ -9,6 +9,7 @@ fn main() -> ExitCode {
         host.protocol == fallow_process::extension::PROTOCOL_VERSION
             && host.core_version == env!("CARGO_PKG_VERSION")
             && host.core_path.is_absolute()
+            && host.root.is_absolute()
     }) else {
         let _ = std::io::Write::write_all(
             &mut std::io::stderr(),

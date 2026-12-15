@@ -29,7 +29,7 @@ const defaultRules = {
 };
 
 const minimalRules = {
-  "fallow-api": ["fallow-connect"],
+  "fallow-api": ["ureq", "rustls", "ring", "ml-dsa", "fallow-connect"],
   "fallow-engine": ["ureq", "rustls", "colored", ...schema],
   "fallow-cli": [
     "fallow-connect",

@@ -74,7 +74,6 @@ schema-emit = [
 ]
 
 [dependencies]
-scoped-tls = "1"
 fallow-connect = { workspace = true, optional = true }
 fallow-api = { workspace = true, default-features = false }
 fallow-engine = { workspace = true, default-features = false, features = ["analysis"] }
