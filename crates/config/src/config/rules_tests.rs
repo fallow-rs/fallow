@@ -471,7 +471,7 @@ fn severity_from_str_invalid_returns_error() {
 /// more. See the note on [`KNOWN_RULE_NAMES`].
 #[test]
 fn known_rule_names_list_length_is_pinned() {
-    assert_eq!(KNOWN_RULE_NAMES.len(), 141);
+    assert_eq!(KNOWN_RULE_NAMES.len(), 145);
 }
 
 /// The reverse of `known_rule_names_covers_every_struct_field`. That one
@@ -491,6 +491,7 @@ fn known_rule_names_holds_no_unreachable_entry() {
         .iter()
         .filter(|name| !canonical.contains_key(**name))
         .filter(|name| !source.contains(&format!("alias = \"{name}\"")))
+        .filter(|name| !super::super::rule_keys::BOUNDARY_CODES.contains(name))
         .collect();
 
     assert!(
@@ -539,8 +540,8 @@ fn known_rule_names_covers_every_serde_alias_in_source() {
 
     assert_eq!(
         aliases_found.len(),
-        144,
-        "expected 144 source-level alias attrs (72 per struct); got {}: {:?}",
+        148,
+        "expected 148 source-level alias attrs (74 per struct); got {}: {:?}",
         aliases_found.len(),
         aliases_found
     );
@@ -581,7 +582,13 @@ fn re_export_cycle_aliases_all_round_trip_to_the_same_field() {
 
 #[test]
 fn every_known_rule_name_round_trips_through_partial() {
-    for &name in KNOWN_RULE_NAMES {
+    // The config loader renames a boundary code to `boundary-violation`
+    // before serde reads the rules.
+    let boundary_codes = super::super::rule_keys::BOUNDARY_CODES;
+    for &name in KNOWN_RULE_NAMES
+        .iter()
+        .filter(|name| !boundary_codes.contains(name))
+    {
         let json = format!(r#"{{"{name}": "warn"}}"#);
         let partial: PartialRulesConfig = serde_json::from_str(&json)
             .unwrap_or_else(|e| panic!("'{name}' should deserialize: {e}"));

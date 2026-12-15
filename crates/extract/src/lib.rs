@@ -83,6 +83,7 @@ mod stack;
 mod style_tokens;
 pub mod suppress;
 mod suppress_literals;
+mod suppress_markers;
 /// Tailwind CSS arbitrary-value detection.
 pub mod tailwind;
 pub(crate) mod template_complexity;
@@ -160,6 +161,7 @@ pub use sink_identity::sink_identity_text;
 pub use source_map::{ExtractionResult, ScriptSection, embedded_script_sections};
 pub use stack::register_thread_stack;
 pub use suppress_literals::parse_suppressions_for_file;
+pub use suppress_markers::{SuppressionMarker, suppression_markers_for_file};
 pub use tailwind::{TailwindArbitraryUse, scan_tailwind_arbitrary_values};
 pub use template_usage::TEMPLATE_SINK_CALLEE_PREFIX;
 

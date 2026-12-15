@@ -1319,3 +1319,124 @@ fn migrate_v4_handles_shared_and_inherited_inputs() {
         assert!(output.stdout.contains("base.json"), "{}", output.stdout);
     }
 }
+
+fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+/// The report without values that change from run to run or with the byte
+/// length of a rewritten comment.
+fn stable_report(stdout: &str) -> serde_json::Value {
+    fn strip(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(map) => {
+                for key in ["elapsed_ms", "analysis_run_id", "span_start", "span_end"] {
+                    map.remove(key);
+                }
+                map.values_mut().for_each(strip);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    let mut value: serde_json::Value = serde_json::from_str(stdout).unwrap();
+    strip(&mut value);
+    value
+}
+
+/// Run a nested pnpm project with suppression comments before and after
+/// `migrate v4 --write`, and return the migrated config.
+fn assert_migration_keeps_report(config: &str, extra: &[&str]) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    copy_tree(
+        &crate::common::fixture_path("pnpm-nested-workspace-members"),
+        root,
+    );
+    fs::write(root.join(".fallowrc.json"), config).unwrap();
+    let nested = root.join("site/pnpm-workspace.yaml");
+    let yaml = fs::read_to_string(&nested).unwrap().replace(
+        "  unused-in-site:",
+        "  # fallow-ignore-next-line catalog\n  unused-in-site:",
+    );
+    fs::write(&nested, yaml).unwrap();
+    let app = root.join("packages/app/src");
+    fs::write(
+        app.join("index.ts"),
+        "import \"react\";\nimport { b } from './a';\nconsole.log(b);\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("a.ts"),
+        "// fallow-ignore-next-line circular-dependencies -- the cycle is on purpose\n\
+         import { c } from './b';\nexport const b = c;\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("b.ts"),
+        "import { b } from './a';\nexport const c = 1;\nexport const d = () => b;\n",
+    )
+    .unwrap();
+    let root_arg = root.to_str().unwrap();
+    let report = || {
+        let run = run_fallow_raw(&[
+            "--root",
+            root_arg,
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+        ]);
+        assert!(run.code <= 1, "{}", run.stderr);
+        stable_report(&run.stdout)
+    };
+    let before = report();
+    let mut args = vec!["migrate", "v4", "--root", root_arg, "--write"];
+    args.extend_from_slice(extra);
+    let write = run_fallow_raw(&args);
+    assert_eq!(write.code, 0, "{}", write.stderr);
+    assert!(
+        fs::read_to_string(&nested)
+            .unwrap()
+            .contains("# fallow-ignore-next-line unused-catalog-entry\n"),
+    );
+    assert!(
+        fs::read_to_string(app.join("a.ts"))
+            .unwrap()
+            .starts_with("// fallow-ignore-next-line circular-dependency -- the cycle"),
+    );
+    assert_eq!(report(), before);
+    fs::read_to_string(root.join(".fallowrc.json")).unwrap()
+}
+
+#[test]
+fn migrate_v4_suppression_rewrite_keeps_the_report() {
+    assert_migration_keeps_report("{}\n", &[]);
+}
+
+#[test]
+fn migrate_v4_with_v3_severities_keeps_the_report() {
+    let config = r#"{"rules": {"unused-exports": "warn", "require-suppression-reason": "warn",
+        "boundary-violation": "warn", "coverage-gaps": "warn"},
+        "overrides": [{"files": ["site/**"], "rules": {"unused-catalog-entries": "warn"}}]}
+"#;
+    let migrated = assert_migration_keeps_report(config, &["--preserve-v3-severities"]);
+    for code in [
+        "\"unused-export\"",
+        "\"missing-suppression-reason\"",
+        "\"boundary-call-violation\"",
+        "\"coverage-gap\"",
+        "\"weakened-test\"",
+    ] {
+        assert!(migrated.contains(code), "{code} in {migrated}");
+    }
+}

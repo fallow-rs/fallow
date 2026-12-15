@@ -112,8 +112,15 @@ fn explicit_rules(
     rules: &Object,
     effective: &Value,
 ) -> Result<PartialRulesConfig, serde_json::Error> {
-    let mut all = effective.as_object().cloned().unwrap_or_default();
-    all.extend(rules.clone());
+    // `effective` names each rule by its key, `rules` as the user wrote it.
+    let mut all = Map::new();
+    for source in [effective.as_object(), Some(rules)].into_iter().flatten() {
+        let partial = fallow_config::partial_rules_from_value(&Value::Object(source.clone()))
+            .map_err(<serde_json::Error as serde::de::Error>::custom)?;
+        if let Value::Object(keys) = json!(partial) {
+            all.extend(keys);
+        }
+    }
     serde_json::from_value(Value::Object(all))
 }
 

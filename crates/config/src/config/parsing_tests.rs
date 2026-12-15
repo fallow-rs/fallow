@@ -3097,3 +3097,25 @@ fn validate_resolved_boundaries_flags_a_public_file_glob_that_repeats_the_root()
         "got: {rendered:?}"
     );
 }
+
+#[test]
+fn a_report_code_in_the_child_overrides_the_old_key_in_the_base() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("base.json"),
+        r#"{"rules": {"unused-exports": "warn", "boundary-violation": "error"}}"#,
+    )
+    .unwrap();
+    let path = dir.path().join(".fallowrc.json");
+    std::fs::write(
+        &path,
+        r#"{"extends": ["base.json"], "rules": {"unused-export": "off", "weakened-test": "off",
+            "boundary-violation": "warn", "boundary-coverage": "warn", "boundary-call-violation": "warn"}}"#,
+    )
+    .unwrap();
+
+    let config = FallowConfig::load(&path).unwrap();
+    assert_eq!(config.rules.unused_exports, Severity::Off);
+    assert_eq!(config.rules.weakened_tests, Severity::Off);
+    assert_eq!(config.rules.boundary_violation, Severity::Warn);
+}

@@ -762,6 +762,7 @@ impl ExtendsResolver {
             path, inside, &value, authored,
         ));
         super::banned_dependencies::canonicalize_local_value(&mut value, path, inside)?;
+        super::rule_keys::canonicalize_local_value(&mut value, path, inside)?;
         if extends.is_empty() {
             return Ok(value);
         }
@@ -866,6 +867,7 @@ impl ExtendsResolver {
             .map_err(|message| miette::miette!(message))?;
         let extends = extract_extends(&mut value, &url_display)?;
         super::banned_dependencies::canonicalize_remote_value(&mut value, &url_display)?;
+        super::rule_keys::canonicalize_remote_value(&mut value, &url_display)?;
         if extends.is_empty() {
             return Ok(value);
         }

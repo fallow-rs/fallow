@@ -132,7 +132,7 @@ pub fn project_level_override_rules(rules: &PartialRulesConfig) -> Vec<&'static 
 /// or through an alias.
 pub(super) fn key_sets_rule(key: &str, rule: &str) -> bool {
     let map = serde_json::json!({ key: "off" });
-    let Ok(rules) = serde_json::from_value::<PartialRulesConfig>(map) else {
+    let Ok(rules) = super::rule_keys::partial_rules_from_value(&map) else {
         return false;
     };
     let in_project_level = PROJECT_LEVEL_RULES

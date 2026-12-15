@@ -62,7 +62,7 @@ fn parse_suppressions_outside_literals(
     parsed
 }
 
-fn script_sections_for_path(path: &Path, source: &str) -> Vec<ScriptSection> {
+pub fn script_sections_for_path(path: &Path, source: &str) -> Vec<ScriptSection> {
     if crate::astro::is_astro_file(path) {
         return host_sections(ScriptHost::Astro, source);
     }
