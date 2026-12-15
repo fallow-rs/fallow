@@ -1320,20 +1320,19 @@ fn cli_and_typed_security_agree_on_workspace_and_path_scope() {
         // The CLI resolves the root to no extra scope before dispatch.
         cli.scope = (path != ".").then(|| root.join(path));
         typed.scope = Some(path.into());
-        let command = build_security_command_output(&cli).expect("CLI report");
+        let mut command = build_security_command_output(&cli).expect("CLI report");
         let embedded = run_security(&typed).expect("in-process report");
         assert_eq!(command.exit_code, 1);
         assert_eq!(embedded.exit_code, command.exit_code);
         assert_eq!(embedded.output.security_findings.len(), count);
-        let mut expected: serde_json::Value =
-            serde_json::from_str(&render_json(&command.output)).expect("CLI JSON");
-        let mut actual = engine::serialize_security_programmatic_json(
-            embedded,
-            crate::output_runtime::telemetry_analysis_run_id().as_deref(),
-        )
-        .expect("engine JSON");
-        expected["elapsed_ms"] = 0.into();
-        actual["elapsed_ms"] = 0.into();
+        // The CLI request log and comparison status belong to the whole process.
+        // Compare the runner reports before the CLI adds its process status.
+        command.output.request_outcomes = None;
+        command.output.elapsed_ms = embedded.output.elapsed_ms;
+        let expected =
+            engine::serialize_security_programmatic_json(command, None).expect("CLI report JSON");
+        let actual = engine::serialize_security_programmatic_json(embedded, None)
+            .expect("engine report JSON");
         assert_eq!(actual, expected);
     }
 }
