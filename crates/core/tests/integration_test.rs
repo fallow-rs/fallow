@@ -236,6 +236,8 @@ mod n8n_plugin;
 mod nested_local_path_dependency;
 #[path = "integration_test/nesting_too_deep_diagnostic.rs"]
 mod nesting_too_deep_diagnostic;
+#[path = "integration_test/nextjs_turbopack_resolve_alias.rs"]
+mod nextjs_turbopack_resolve_alias;
 #[path = "integration_test/nub_script_commands.rs"]
 mod nub_script_commands;
 #[path = "integration_test/nx_project_json.rs"]

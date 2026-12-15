@@ -286,9 +286,9 @@ define_plugin!(
         "src/instrumentation.{ts,js}",
         "src/instrumentation-client.{ts,js}",
     ],
-    config_patterns: &["next.config.{ts,js,mjs,cjs}"],
+    config_patterns: &["next.config.{ts,mts,js,mjs,cjs}"],
     always_used: &[
-        "next.config.{ts,js,mjs,cjs}",
+        "next.config.{ts,mts,js,mjs,cjs}",
         "next-env.d.ts",
         "favicon.ico",
         "mdx-components.{ts,tsx,js,jsx}",
@@ -417,6 +417,8 @@ define_plugin!(
                     .referenced_dependencies
                     .push(REACT_COMPILER_BABEL_PLUGIN.to_string());
             }
+
+            super::turbopack_alias::apply(&mut result, ast, root);
 
             // `@module-federation/nextjs-mf` registers the plugin inside the
             // `webpack(config)` hook of this same file, so the Federation reader has

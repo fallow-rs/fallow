@@ -1,0 +1,3 @@
+### Added
+
+- **The Next.js plugin reads `turbopack.resolveAlias`.** Turbopack loads an alias target for every import of the aliased module, also an import inside a dependency. Before, fallow reported a local target file, such as a stub for a dependency, as an unused file. Now each local target is an entry point, and all its exports count as used. The plugin reads string targets, array fallbacks, condition objects such as `{ browser: "./src/shim.ts" }`, `next.config.mts`, and the `experimental.turbo.resolveAlias` option of Next.js 13 to 15. A package target, such as `underscore: "lodash"`, counts as a used dependency. (Closes [#6545](https://github.com/fallow-rs/fallow/issues/6545))
