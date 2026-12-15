@@ -156,7 +156,7 @@ mod saved_scope;
 mod stale_advice;
 mod staleness;
 pub mod upgrade;
-pub mod v4_read;
+mod v4_read;
 #[cfg(test)]
 use legacy_key_builders::{
     baseline_catalog_keys, baseline_dependency_keys, baseline_file_export_keys,

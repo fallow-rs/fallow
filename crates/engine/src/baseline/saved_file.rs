@@ -2,6 +2,9 @@
 
 use super::{BaselineData, BaselineKind, DuplicationBaselineData, HealthBaselineData};
 
+/// Read a v4 baseline file as the v3 file of one analysis.
+pub(crate) use super::v4_read::v3_view;
+
 /// Whether `json` is a baseline that `fallow dead-code`, `fallow dupes` or
 /// `fallow health` saves. A surface that takes a save path from a client uses
 /// it to refuse a path that names some other existing file.

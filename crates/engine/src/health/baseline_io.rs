@@ -58,7 +58,7 @@ fn check_identity_overwrite(
         return Ok(());
     };
     let existing_json =
-        crate::baseline::v4_read::v3_view(&existing_json, crate::baseline::BaselineKind::Health);
+        crate::baseline::saved_file::v3_view(&existing_json, crate::baseline::BaselineKind::Health);
     let Ok(existing) = serde_json::from_str::<HealthBaselineData>(&existing_json) else {
         return Ok(());
     };
@@ -161,7 +161,7 @@ pub(super) fn load_health_baseline(
 ) -> Result<LoadedHealthBaseline, HealthError> {
     let json = crate::saved_file::read_saved_file(root, baseline_path)
         .map_err(|e| HealthError::message(format!("failed to read health baseline: {e}"), 2))?;
-    let json = crate::baseline::v4_read::v3_view(&json, crate::baseline::BaselineKind::Health)
+    let json = crate::baseline::saved_file::v3_view(&json, crate::baseline::BaselineKind::Health)
         .into_owned();
     let baseline: HealthBaselineData = serde_json::from_str(&json).map_err(|e| {
         let position = crate::saved_file::json_error_position(&e);
