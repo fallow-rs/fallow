@@ -47,6 +47,8 @@ dependnecy = "dependnecy"
 # Intentional misspelling in #449 unknown-suppression-kind tests.
 # `unsed-export` is the close-typo Levenshtein-suggestion fixture.
 unsed = "unsed"
+# Transposed letters in the CLI command suggestion test.
+chekc = "chekc"
 # Intentional misspelling in the MCP unknown-tool did-you-mean tests.
 # `check_helth` is the close-typo fixture the suggestion path must resolve.
 helth = "helth"

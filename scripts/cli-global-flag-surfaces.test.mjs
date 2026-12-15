@@ -25,7 +25,7 @@ const SCHEMA_EXCLUDED_FLAGS = new Set(["--help", "--version"]);
 const ARG_FIELD = /#\[arg\(([\s\S]*?)\)\]\s*(?:#\[[\s\S]*?\]\s*)*(?:pub\s+)?([a-z0-9_]+)\s*:/g;
 
 const FLATTEN_FIELD =
-  /#\[command\(flatten\)\]\s*pub\s+[a-z0-9_]+\s*:\s*crate::([a-z0-9_]+)::([A-Za-z0-9_]+)\s*,/g;
+  /#\[command\(flatten\)\]\s*pub\s+[a-z0-9_]+\s*:\s*(?:crate::([a-z0-9_]+)::)?([A-Za-z0-9_]+)\s*,/g;
 
 /** Body of `pub struct <name>` in `source`, from the declaration to its closing brace. */
 const structBody = (source, name, file) => {
@@ -41,6 +41,7 @@ const declaredGlobalFlags = () => {
   const body = structBody(source, "Cli", "crates/cli/src/cli_args_root.rs").replace(
     FLATTEN_FIELD,
     (_, module, name) => {
+      if (!module) return structBody(source, name, CLI_SOURCE);
       const file = `crates/cli/src/${module}.rs`;
       return structBody(readFileSync(join(REPO_ROOT, file), "utf8"), name, file);
     },

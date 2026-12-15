@@ -1045,7 +1045,7 @@ pub struct WorkflowRecord<'a> {
 pub fn run(command: TelemetryCommand, output: OutputFormat, json_style: JsonStyle) -> ExitCode {
     #[cfg(not(feature = "network"))]
     if matches!(command, TelemetryCommand::Enable) {
-        return crate::error::network_required(output);
+        return crate::ext_dispatch::missing_network(output);
     }
     match command {
         TelemetryCommand::Status => print_status(output, json_style),

@@ -1,27 +1,18 @@
-//! Ambient output sink for the report layer.
+//! Report output for a command host.
 //!
-//! By default the `outln!` macro writes report CONTENT to stdout, so the CLI
-//! behaves exactly as it always has. When the user passes
-//! `--output-file <PATH>`, `main` opens the file and calls [`set_file_sink`]
-//! once before dispatch; from then on every `outln!` lands in the file instead
-//! of stdout. The sink is process-global and ambient, so no command `Options`
-//! struct needs to thread the path through, and the programmatic / NAPI
-//! consumers (which call the `build_*` helpers and never the `print_*`
-//! dispatch) are unaffected because they never set the sink.
+//! The `outln!` macro writes reports to stdout by default. A host that
+//! accepts `--output-file` calls [`set_file_sink`] once before dispatch to
+//! redirect reports for the process. Progress messages, errors and file
+//! confirmations stay on stderr. Check [`is_redirected`] before writing
+//! interactive hints or headers to the report.
 //!
-//! Progress, errors, and the "Report written to `<path>`" confirmation stay on
-//! stderr (plain `eprintln!`); interactive terminal chrome (the `--explain`
-//! tip, the combined orientation header) is gated on [`is_redirected`] so it
-//! never pollutes the file.
-//!
-//! Stdout writes go through [`write_all_retrying`]. A parent process can make
-//! the stdout pipe non-blocking (Bun does this, issue #3276), so a large write
-//! can fail with `WouldBlock`. The sink then waits until stdout is writable and
-//! writes the remaining bytes. A closed reader (`BrokenPipe`) stops further
-//! stdout output without an error. The sink keeps any other stdout write error,
-//! and [`finish_stdout`] changes it into exit code 2 at the end of the run.
+//! A parent process can make the stdout pipe non-blocking (Bun does this,
+//! issue #3276). On `WouldBlock`, the sink waits until stdout is writable
+//! and writes the remaining bytes. A closed reader (`BrokenPipe`) stops
+//! further stdout output without an error. The sink keeps any other stdout
+//! write error, and [`finish_stdout`] returns exit code 2 at the end of the run.
 
-use crate::exit_codes::exit_invalid_input;
+use crate::exit_code::exit_invalid_input;
 use std::fmt;
 use std::io::{self, BufWriter, Write};
 use std::sync::Mutex;
@@ -304,13 +295,6 @@ impl Write for RetryingStdoutWriter<'_> {
     }
 }
 
-#[cfg(test)]
-pub fn test_guard() -> std::sync::MutexGuard<'static, ()> {
-    tests::TEST_GUARD
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
 /// Write a line of report content (a trailing newline is added). Routed to the
 /// file sink when redirected, else stdout. Backs the `outln!` macro.
 pub fn write_fmt_line(args: fmt::Arguments<'_>) {
@@ -461,6 +445,10 @@ fn wait_until_stdout_writable() -> io::Result<()> {
 /// Report a stdout write failure at the end of the run. A failed write gives
 /// exit code 2 and a message on stderr, so that a cut-off report never looks
 /// like a successful run. A closed reader keeps `code`.
+#[expect(
+    clippy::print_stderr,
+    reason = "report a failed stdout write on stderr"
+)]
 pub fn finish_stdout(code: std::process::ExitCode) -> std::process::ExitCode {
     let mut inner = lock();
     if !matches!(inner.stdout, StdoutState::Failed(_)) {
@@ -477,38 +465,38 @@ pub fn finish_stdout(code: std::process::ExitCode) -> std::process::ExitCode {
 
 /// Write a line of report content to the sink. Drop-in replacement for
 /// `println!` on report CONTENT (not progress / errors / interactive chrome).
+#[macro_export]
 macro_rules! outln {
     () => {
-        $crate::report::sink::write_fmt_line(::std::format_args!(""))
+        $crate::host::sink::write_fmt_line(::std::format_args!(""))
     };
     ($($arg:tt)*) => {
-        $crate::report::sink::write_fmt_line(::std::format_args!($($arg)*))
+        $crate::host::sink::write_fmt_line(::std::format_args!($($arg)*))
     };
 }
 
-pub(crate) use outln;
+pub use crate::outln;
 
 /// Write a line to stdout through the sink, also when `--output-file` is set.
 /// Drop-in replacement for `println!` on large command output that does not
 /// use the file sink. Unlike `println!`, it writes the full line to a
 /// non-blocking stdout pipe and does not panic on a closed reader.
+#[macro_export]
 macro_rules! stdoutln {
     ($($arg:tt)*) => {
-        $crate::report::sink::write_stdout_fmt_line(::std::format_args!($($arg)*))
+        $crate::host::sink::write_stdout_fmt_line(::std::format_args!($($arg)*))
     };
 }
 
-pub(crate) use stdoutln;
+pub use crate::stdoutln;
 
 #[cfg(test)]
-pub mod tests {
+mod tests {
     use super::*;
     use std::io::Read;
 
-    // The sink is process-global; these tests mutate it and must not run
-    // concurrently with each other or with the `--json-file` tests. They run
-    // serially via a shared guard.
-    pub static TEST_GUARD: Mutex<()> = Mutex::new(());
+    // Serialize tests that change the process-wide sink.
+    static TEST_GUARD: Mutex<()> = Mutex::new(());
 
     fn reset() {
         let mut inner = lock();

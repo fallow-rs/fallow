@@ -249,7 +249,8 @@ jobs:
               - 'crates/cli/src/coverage/upload_source_maps.rs'
               - 'crates/cli/src/health/coverage.rs'
               - 'crates/cli/src/health/coverage_sidecar.rs'
-              - 'crates/cli/src/report/sink.rs'
+              - 'crates/output/src/host/sink.rs'
+              - 'crates/cli/src/ext_dispatch.rs'
               - 'crates/cli/src/report/mutation_evidence.rs'
               - 'crates/cli/src/impact.rs'
               - 'crates/cli/src/lib.rs'
@@ -905,7 +906,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: Clippy platform-specific paths
-        run: cargo clippy -p fallow-cli -p fallow-core -p fallow-engine -p fallow-lsp -p fallow-mcp -p fallow-graph -p fallow-api -p fallow-multicall -p fallow-mutation-runner -p fallow-config -p fallow-process -p fallow-types -p fallow-io --all-targets -- -D warnings
+        run: cargo clippy -p fallow-cli -p fallow-core -p fallow-engine -p fallow-lsp -p fallow-mcp -p fallow-graph -p fallow-api -p fallow-multicall -p fallow-mutation-runner -p fallow-config -p fallow-process -p fallow-output -p fallow-types -p fallow-io --all-targets -- -D warnings
 
   # The drift harness runs in its own Windows job, in parallel with the job
   # above. It has the same trigger, so a change that the job above tests also

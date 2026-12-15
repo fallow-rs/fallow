@@ -52,7 +52,7 @@ const AUTO_HELP_COMMAND: &str = "help";
 /// whose heading ends in `...`, is skipped.
 fn help_groups(cmd: &Command) -> Vec<(String, Vec<String>)> {
     let mut groups: Vec<(String, Vec<String>)> = Vec::new();
-    for line in crate::cli_args::TOP_LEVEL_AFTER_LONG_HELP.lines() {
+    for line in crate::ext_dispatch::long_help().lines() {
         if !line.starts_with(' ') && line.ends_with(':') {
             groups.push((line.trim_end_matches(':').to_string(), Vec::new()));
             continue;

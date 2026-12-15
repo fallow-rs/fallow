@@ -48,7 +48,7 @@ static GRACEFUL: AtomicBool = AtomicBool::new(false);
 
 /// True once a signal handler decided to end the process with `exit`.
 /// [`after_pending_exit`] reads it.
-static EXIT_PENDING: AtomicBool = AtomicBool::new(false);
+static SIGNAL_EXIT_PENDING: AtomicBool = AtomicBool::new(false);
 
 /// True once a signal thread began to end the process.
 static EXITING: AtomicBool = AtomicBool::new(false);
@@ -231,7 +231,7 @@ impl Drop for GracefulModeGuard {
     }
 }
 
-/// Sets `EXIT_PENDING` and clears it again on a drop. A panic in the drain
+/// Sets `SIGNAL_EXIT_PENDING` and clears it again on a drop. A panic in the drain
 /// of a debug build unwinds the signal thread, and the drop then frees a
 /// main thread that waits in [`after_pending_exit`].
 struct PendingExit {
@@ -240,7 +240,7 @@ struct PendingExit {
 
 impl PendingExit {
     fn start() -> Self {
-        EXIT_PENDING.store(true, Ordering::SeqCst);
+        SIGNAL_EXIT_PENDING.store(true, Ordering::SeqCst);
         Self { drained: false }
     }
 }
@@ -248,7 +248,7 @@ impl PendingExit {
 impl Drop for PendingExit {
     fn drop(&mut self) {
         if !self.drained {
-            EXIT_PENDING.store(false, Ordering::SeqCst);
+            SIGNAL_EXIT_PENDING.store(false, Ordering::SeqCst);
         }
     }
 }
@@ -259,7 +259,7 @@ impl Drop for PendingExit {
 /// the command sees after that point (for example a child that exited) comes
 /// from the signal, so the command must not report it.
 pub fn exit_pending() -> bool {
-    EXIT_PENDING.load(Ordering::SeqCst)
+    SIGNAL_EXIT_PENDING.load(Ordering::SeqCst)
 }
 
 /// Blocks for good when a signal handler is about to end the process.
@@ -271,7 +271,7 @@ pub fn exit_pending() -> bool {
 /// before it returns.
 pub fn after_pending_exit(code: std::process::ExitCode) -> std::process::ExitCode {
     MAIN_DONE.store(true, Ordering::SeqCst);
-    while EXIT_PENDING.load(Ordering::SeqCst) {
+    while SIGNAL_EXIT_PENDING.load(Ordering::SeqCst) {
         std::thread::park_timeout(std::time::Duration::from_millis(50));
     }
     code
@@ -384,11 +384,11 @@ mod tests {
     fn a_pending_exit_that_unwinds_frees_the_main_thread() {
         let unwound = std::panic::catch_unwind(|| {
             let _pending = PendingExit::start();
-            assert!(EXIT_PENDING.load(Ordering::SeqCst));
+            assert!(SIGNAL_EXIT_PENDING.load(Ordering::SeqCst));
             panic!("the drain panics");
         });
         assert!(unwound.is_err());
-        assert!(!EXIT_PENDING.load(Ordering::SeqCst));
+        assert!(!SIGNAL_EXIT_PENDING.load(Ordering::SeqCst));
         let _ = after_pending_exit(std::process::ExitCode::SUCCESS);
     }
 

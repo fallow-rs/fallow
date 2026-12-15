@@ -4,7 +4,7 @@
 //! for example `ESC [ 8 m`, which hides all later text. The human renderers
 //! (the report, `audit` and the sink candidates) color most values, so this trait
 //! escapes the control characters of each value (see
-//! [`fallow_output::display_text`]) before it adds the color. The renderers
+//! [`crate::display_text`]) before it adds the color. The renderers
 //! import this trait in place of `colored::Colorize`. The method names are the
 //! same, so a call site does not change.
 
@@ -18,51 +18,61 @@ pub trait Colorize: Sized {
     /// The value, with its control characters escaped and no style.
     fn escaped(self) -> ColoredString;
 
+    /// Apply the `bold` style.
     fn bold(self) -> ColoredString {
         colored::Colorize::bold(self.escaped())
     }
 
+    /// Apply the `dimmed` style.
     fn dimmed(self) -> ColoredString {
         colored::Colorize::dimmed(self.escaped())
     }
 
+    /// Apply the `red` style.
     fn red(self) -> ColoredString {
         colored::Colorize::red(self.escaped())
     }
 
+    /// Apply the `green` style.
     fn green(self) -> ColoredString {
         colored::Colorize::green(self.escaped())
     }
 
+    /// Apply the `yellow` style.
     fn yellow(self) -> ColoredString {
         colored::Colorize::yellow(self.escaped())
     }
 
+    /// Apply the `cyan` style.
     fn cyan(self) -> ColoredString {
         colored::Colorize::cyan(self.escaped())
     }
 
+    /// Apply the `blue` style.
     fn blue(self) -> ColoredString {
         colored::Colorize::blue(self.escaped())
     }
 
-    #[cfg(feature = "coverage")]
+    /// Apply the `bright_black` style.
     fn bright_black(self) -> ColoredString {
         colored::Colorize::bright_black(self.escaped())
     }
 
+    /// Apply the `magenta` style.
     fn magenta(self) -> ColoredString {
         colored::Colorize::magenta(self.escaped())
     }
 }
 
 impl Colorize for &str {
+    /// Apply the `escaped` style.
     fn escaped(self) -> ColoredString {
-        ColoredString::from(&*fallow_output::display_text(self))
+        ColoredString::from(&*crate::display_text(self))
     }
 }
 
 impl Colorize for ColoredString {
+    /// Apply the `escaped` style.
     fn escaped(self) -> ColoredString {
         self
     }

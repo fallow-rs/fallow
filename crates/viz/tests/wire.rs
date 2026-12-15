@@ -5,7 +5,9 @@ use std::fs;
 
 use ed25519_dalek::{Signer, SigningKey};
 use fallow_process::extension::wire::MAX_FRAME_BYTES;
-use fallow_process::extension::{ExtensionManifest, ExtensionTrustError, PROTOCOL_VERSION};
+use fallow_process::extension::{
+    Ed25519Verifier, ExtensionManifest, ExtensionTrustError, PROTOCOL_VERSION, discover,
+};
 use fallow_viz::{Format, Renderer, render};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -69,8 +71,10 @@ fn signed_binary_matches_local_renderer_across_frames() -> Result<(), Box<dyn st
         "health":{"score":0.123_456_789_012_345_68,"findings":[{"title":"</script>".repeat(MAX_FRAME_BYTES / 8)}]}
     });
     for format in [Format::Html, Format::Dot, Format::Mermaid] {
-        let renderer = Renderer::discover(&binary, &key)?.ok_or("missing renderer")?;
-        let document = renderer.render(format, &data)?;
+        let renderer = discover(&binary, None, &Ed25519Verifier::new(key))?
+            .pop()
+            .ok_or("missing renderer")?;
+        let document = Renderer::new(renderer).render(format, &data)?;
         let local = render(format, data.clone())?;
         assert!(document.as_bytes() == local.as_bytes());
     }
@@ -85,10 +89,13 @@ fn reject_invalid_manifest_signatures() -> Result<(), Box<dyn std::error::Error>
     let binary = dir.path().join(BINARY);
     let path = dir.path().join(MANIFEST);
     let mut manifest = install(dir.path(), b"fixture", &signer)?;
-    assert!(Renderer::discover(&binary, &key)?.is_some());
+    assert_eq!(
+        discover(&binary, None, &Ed25519Verifier::new(key))?.len(),
+        1
+    );
     let wrong_key = SigningKey::from_bytes(&[43; 32]).verifying_key().to_bytes();
     assert!(matches!(
-        Renderer::discover(&binary, &wrong_key),
+        discover(&binary, None, &Ed25519Verifier::new(wrong_key)),
         Err(ExtensionTrustError::InvalidSignature)
     ));
 
@@ -106,7 +113,7 @@ fn reject_invalid_manifest_signatures() -> Result<(), Box<dyn std::error::Error>
         manifest.signature = invalid;
         fs::write(&path, serde_json::to_vec(&manifest)?)?;
         assert!(matches!(
-            Renderer::discover(&binary, &key),
+            discover(&binary, None, &Ed25519Verifier::new(key)),
             Err(ExtensionTrustError::InvalidSignature)
         ));
     }
@@ -114,7 +121,7 @@ fn reject_invalid_manifest_signatures() -> Result<(), Box<dyn std::error::Error>
     manifest.reserved_commands.push("other".into());
     fs::write(path, serde_json::to_vec(&manifest)?)?;
     assert!(matches!(
-        Renderer::discover(&binary, &key),
+        discover(&binary, None, &Ed25519Verifier::new(key)),
         Err(ExtensionTrustError::InvalidSignature)
     ));
     Ok(())

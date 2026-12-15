@@ -13,7 +13,7 @@ pub use client::{
     CANCEL_GRACE, ClientError, ClientOptions, DEFAULT_HANDSHAKE_TIMEOUT, ExtensionClient,
     ExtensionExit, STDERR_TAIL_CAP,
 };
-pub use discovery::{VerifiedExtension, discover};
+pub use discovery::{ExtensionEnv, VerifiedExtension, discover};
 pub use manifest::{
     Ed25519Verifier, ExtensionManifest, ExtensionTrustError, ManifestSignatureVerifier,
 };

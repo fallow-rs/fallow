@@ -2,7 +2,12 @@ use super::*;
 use std::path::{Path, PathBuf};
 
 #[test]
-fn format_bytes_pivots_at_power_of_1024() {
+fn byte_units_change_at_powers_of_1024() {
+    use fallow_output::host::format_entry_weight_bytes;
+
+    assert_eq!(format_entry_weight_bytes(1536), "1.5 KiB");
+    assert_eq!(format_entry_weight_bytes(1_073_741_824), "1024.0 MiB");
+
     assert_eq!(format_bytes(0), "0 B");
     assert_eq!(format_bytes(1023), "1023 B");
     assert_eq!(format_bytes(1024), "1 KiB");
@@ -215,7 +220,7 @@ fn elide_common_prefix_partial_filename_match_not_stripped() {
 
 #[test]
 fn emit_json_returns_success_for_valid_value() {
-    let _guard = sink::test_guard();
+    let _guard = crate::report::sink_test_guard();
     let value = serde_json::json!({"key": "value"});
     let code = emit_json(&value, "test");
     assert_eq!(code, ExitCode::SUCCESS);

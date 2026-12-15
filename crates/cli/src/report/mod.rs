@@ -2,7 +2,6 @@ mod badge;
 pub mod baseline_advisory_text;
 pub mod ci;
 pub(crate) mod codeclimate;
-pub(crate) mod colorize;
 mod compact;
 pub(crate) mod config_pattern_text;
 pub mod dupes_grouping;
@@ -21,7 +20,6 @@ pub(crate) mod notices;
 pub(crate) mod request_outcome_text;
 pub(crate) mod sarif;
 mod shared;
-pub(crate) mod sink;
 mod status;
 pub(crate) mod suggestions;
 #[cfg(test)]
@@ -44,6 +42,7 @@ use fallow_types::trace::{
 
 use crate::{exit_codes::exit_invalid_input, report::sink::outln};
 
+pub(crate) use fallow_output::host::{colorize, format_bytes, sink};
 pub use fallow_output::strip_root_prefix;
 pub use grouping::OwnershipResolver;
 pub(crate) use human::dupes::MAX_CLONE_GROUPS;
@@ -265,28 +264,6 @@ fn split_dir_filename(path: &str) -> (&str, &str) {
 #[must_use]
 pub(crate) const fn plural(n: usize) -> &'static str {
     if n == 1 { "" } else { "s" }
-}
-
-/// Format a byte count in KiB / MiB / GiB for terminal output. Byte-exact
-/// sizes are available in JSON output paths; humans get a readable form.
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "reported byte counts are well under the f64 precision loss range"
-)]
-#[must_use]
-pub(crate) fn format_bytes(bytes: u64) -> String {
-    const KIB: u64 = 1024;
-    const MIB: u64 = KIB * 1024;
-    const GIB: u64 = MIB * 1024;
-    if bytes >= GIB {
-        format!("{:.1} GiB", bytes as f64 / GIB as f64)
-    } else if bytes >= MIB {
-        format!("{:.1} MiB", bytes as f64 / MIB as f64)
-    } else if bytes >= KIB {
-        format!("{:.0} KiB", bytes as f64 / KIB as f64)
-    } else {
-        format!("{bytes} B")
-    }
 }
 
 /// Serialize a spec-defined JSON value with its established pretty formatting.
@@ -1572,3 +1549,11 @@ pub(crate) use sarif::api_sarif_document;
 #[cfg(test)]
 #[path = "mod_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+pub(crate) fn sink_test_guard() -> std::sync::MutexGuard<'static, ()> {
+    static GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    GUARD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}

@@ -1,5 +1,6 @@
 //! Clap definition of the `fallow` command line.
 
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
@@ -25,6 +26,9 @@ mod overrides;
 
 #[derive(Subcommand)]
 pub enum Command {
+    #[command(external_subcommand)]
+    Extension(Vec<OsString>),
+
     /// Analyze a project for unused code and dependency hygiene.
     #[command(name = "dead-code")]
     Check {

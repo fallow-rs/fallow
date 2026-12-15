@@ -11,6 +11,18 @@ use std::path::{Path, PathBuf};
 use syn::spanned::Spanned;
 
 #[test]
+fn unknown_extension_suggests_the_closest_command() {
+    let output = run_fallow_raw(&["chekc"]);
+    assert_eq!(output.code, 2);
+    assert!(
+        output.stderr.contains("similar subcommand") && output.stderr.contains("'check'"),
+        "{}",
+        output.stderr
+    );
+    assert!(output.stderr.contains("fallow dead-code"));
+}
+
+#[test]
 fn removed_cli_spellings_report_the_replacement() {
     for (args, hint) in [
         (&["check"][..], "fallow dead-code"),

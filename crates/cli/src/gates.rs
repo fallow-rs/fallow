@@ -31,32 +31,13 @@ use std::path::Path;
 use fallow_config::{WorkspaceDiagnostic, WorkspaceDiagnosticKind};
 use fallow_output::{GateFile, GateFileReason, GateName, GateOutcome, GateOutcomes, GateStatus};
 
-/// All sections, including those on worker threads, share the CLI invocation's
-/// enforcement policy. It applies only to analysis gates.
-static REPORT_ONLY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-
-pub fn set_report_only(value: bool) {
-    let _ = REPORT_ONLY.set(value);
-}
-
-pub fn report_only() -> bool {
-    REPORT_ONLY.get().copied().unwrap_or(false)
-}
+pub use fallow_output::exit_code::{report_only, set_report_only, status_of};
 
 fn finish(mut gates: GateOutcomes) -> Option<GateOutcomes> {
     if report_only() {
         gates.make_advisory();
     }
     gates.into_option()
-}
-
-/// `pass` or `fail` from a plain predicate.
-pub const fn status_of(failed: bool) -> GateStatus {
-    if failed {
-        GateStatus::Fail
-    } else {
-        GateStatus::Pass
-    }
 }
 
 /// The regression gate's outcome, `None` when no regression comparison ran.

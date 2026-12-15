@@ -11,7 +11,9 @@ mod issue_selection;
 
 use std::process::ExitCode;
 
-use clap::{CommandFactory, ValueEnum};
+#[cfg(test)]
+use clap::CommandFactory;
+use clap::ValueEnum;
 use environment::ENVIRONMENT_VARIABLES;
 use fallow_output::issue_output_contract_by_code;
 use fallow_types::issue_meta::{issue_is_fixable, issue_meta_by_code};
@@ -19,6 +21,7 @@ use fallow_types::mcp_manifest::{MCP_RESOURCES, MCP_TOOLS, RUNTIME_COVERAGE_LICE
 use fallow_types::rules::RULES;
 use fallow_types::suppress::IssueKind;
 
+#[cfg(test)]
 use crate::Cli;
 use crate::cli_format::Format;
 use crate::exit_codes::exit_invalid_input;
@@ -38,7 +41,7 @@ pub fn run_schema(args: SchemaArgs, json_style: crate::json_style::JsonStyle) ->
             SchemaTarget::RulePack => crate::init::run_rule_pack_schema(json_style),
         };
     }
-    let cmd = Cli::command();
+    let cmd = crate::ext_dispatch::reference_command();
     let schema = if args.cli_reference {
         cli_reference::build_cli_reference(&cmd)
     } else {

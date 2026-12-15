@@ -14,6 +14,30 @@ use super::{
 const MANIFEST_SUFFIX: &str = ".fallow-extension.json";
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 
+/// Host variables selected by the caller. Project configuration cannot add entries.
+#[derive(Clone, Default)]
+pub struct ExtensionEnv(Vec<(OsString, OsString)>);
+
+impl std::fmt::Debug for ExtensionEnv {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ExtensionEnv")
+            .field("count", &self.0.len())
+            .finish()
+    }
+}
+
+impl ExtensionEnv {
+    /// Select names from a host-owned allowlist. Keep values as OS strings.
+    #[must_use]
+    pub fn from_host(exact: &[&str], prefixes: &[&str]) -> Self {
+        Self(crate::host_paths::extension_env(exact, prefixes))
+    }
+
+    pub(super) fn into_vars(self) -> Vec<(OsString, OsString)> {
+        self.0
+    }
+}
+
 /// A signed manifest and its verified installation folder.
 #[derive(Debug)]
 pub struct VerifiedExtension {
@@ -34,6 +58,17 @@ impl VerifiedExtension {
             .stdin(Stdio::inherit())
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit());
+        Ok(command)
+    }
+
+    /// Inherit the terminal and pass only the selected host variables.
+    pub fn interactive_command_with_env(
+        &self,
+        args: &[OsString],
+        env: &ExtensionEnv,
+    ) -> Result<Command, TrustError> {
+        let mut command = self.interactive_command(args)?;
+        command.envs(env.0.iter().map(|(key, value)| (key, value)));
         Ok(command)
     }
 
