@@ -154,6 +154,11 @@ pub enum SemanticFact {
     /// constructor, as in `new Worker("worker.js")`.
     /// Appended because bitcode encodes enum variants by ordinal.
     WorkerScriptUrl(WorkerScriptUrlFact),
+    /// Start byte offset of an `export declare` value export. TypeScript erases
+    /// these declarations at emit time, so runtime coverage gaps skip them even
+    /// though they occupy the value namespace.
+    /// Appended because bitcode encodes enum variants by ordinal.
+    AmbientValueExport(u32),
 }
 
 /// A string URL of a worker script.

@@ -70,7 +70,7 @@ fn declares_only_types(graph: &ModuleGraph, node: &ModuleNode, module: &ModuleIn
         && node
             .exports
             .iter()
-            .all(|export| !is_value_export(graph, node.file_id, export))
+            .all(|export| !is_value_export(graph, node.file_id, Some(module), export))
         && node
             .re_exports
             .iter()
@@ -89,6 +89,14 @@ fn declares_only_types(graph: &ModuleGraph, node: &ModuleNode, module: &ModuleIn
             .all(|import| !matches!(import.imported_name, ImportedName::SideEffect))
 }
 
+fn is_erased_ambient_export(module: Option<&ModuleInfo>, export: &ExportSymbol) -> bool {
+    module.is_some_and(|module| {
+        module
+            .semantic_facts
+            .contains(&SemanticFact::AmbientValueExport(export.span.start))
+    })
+}
+
 /// Whether an export can carry runtime code.
 ///
 /// A re-export without the `type` keyword is not type-only in the graph, but
@@ -96,8 +104,15 @@ fn declares_only_types(graph: &ModuleGraph, node: &ModuleNode, module: &ModuleIn
 /// interface (issue #5361). Such an export has a type binding and no value
 /// binding. An export with no binding in either namespace, for example a
 /// re-export from an unresolved package, stays a value export.
-fn is_value_export(graph: &ModuleGraph, file_id: FileId, export: &ExportSymbol) -> bool {
-    if export.is_type_only {
+/// An `export declare` value declaration occupies value space in the graph,
+/// but TypeScript erases it at emit time, so it carries no runtime code.
+fn is_value_export(
+    graph: &ModuleGraph,
+    file_id: FileId,
+    module: Option<&ModuleInfo>,
+    export: &ExportSymbol,
+) -> bool {
+    if export.is_type_only || is_erased_ambient_export(module, export) {
         return false;
     }
     let name = match &export.name {
@@ -214,7 +229,7 @@ fn scan_runtime_files(
         let value_exports: Vec<&ExportSymbol> = node
             .exports
             .iter()
-            .filter(|export| is_value_export(graph, node.file_id, export))
+            .filter(|export| is_value_export(graph, node.file_id, module, export))
             .collect();
 
         scan.runtime_files += 1;
@@ -398,5 +413,77 @@ pub(super) fn prepare_file_score_coverage_setup<'a>(
     FileScoreCoverageSetup {
         module_by_id,
         coverage,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use fallow_graph::resolve::ResolvedModule;
+    use fallow_types::discover::DiscoveredFile;
+
+    use super::*;
+
+    fn analyze_module(path: &str, source: &str) -> (ModuleGraph, ModuleInfo) {
+        let file_id = FileId(0);
+        let path = PathBuf::from(path);
+        let module = fallow_extract::parse_source_to_module(file_id, &path, source, 0, false);
+        let resolved = ResolvedModule {
+            file_id,
+            path: path.clone(),
+            exports: std::sync::Arc::clone(&module.exports),
+            ..Default::default()
+        };
+        let files = [DiscoveredFile {
+            id: file_id,
+            path,
+            size_bytes: source.len() as u64,
+        }];
+        let graph = ModuleGraph::build(&[resolved], &[], &files);
+        (graph, module)
+    }
+
+    #[test]
+    fn ambient_value_exports_do_not_count_as_runtime_coverage_gaps() {
+        let (ambient_graph, ambient_module) = analyze_module(
+            "/p/src/ambient.ts",
+            "export declare function f(): void;\n\
+             export declare const c: number;\n\
+             export declare class Cls {}\n\
+             export declare enum Mode { A }\n",
+        );
+        let ambient_node = ambient_graph.module(FileId(0)).expect("ambient node");
+        assert!(
+            declares_only_types(&ambient_graph, ambient_node, &ambient_module),
+            "a module with only erased `export declare` declarations has no runtime code"
+        );
+        assert!(
+            ambient_node.exports.iter().all(|export| !is_value_export(
+                &ambient_graph,
+                FileId(0),
+                Some(&ambient_module),
+                export
+            )),
+            "erased ambient declarations must not count as runtime value exports"
+        );
+
+        let (mixed_graph, mixed_module) = analyze_module(
+            "/p/src/mixed.ts",
+            "export declare function f(): void;\n\
+             export function g(): void {}\n",
+        );
+        let mixed_node = mixed_graph.module(FileId(0)).expect("mixed node");
+        assert!(
+            !declares_only_types(&mixed_graph, mixed_node, &mixed_module),
+            "a module with a runtime function still counts as a runtime file"
+        );
+        let runtime_names: Vec<String> = mixed_node
+            .exports
+            .iter()
+            .filter(|export| is_value_export(&mixed_graph, FileId(0), Some(&mixed_module), export))
+            .map(|export| export.name.to_string())
+            .collect();
+        assert_eq!(runtime_names, ["g"]);
     }
 }

@@ -387,13 +387,9 @@ impl<'a> ModuleInfoExtractor {
     }
 
     /// Record the exports of an `export <declaration>` statement.
-    pub(super) fn record_export_declaration(
-        &mut self,
-        declaration: &Declaration<'a>,
-        is_type_only: bool,
-    ) {
-        self.extract_declaration_exports(declaration, is_type_only);
-        if !is_type_only {
+    pub(super) fn record_export_declaration(&mut self, declaration: &Declaration<'a>) {
+        self.extract_declaration_exports(declaration);
+        if !declaration.declare() {
             self.try_harvest_load_export(declaration);
         }
     }

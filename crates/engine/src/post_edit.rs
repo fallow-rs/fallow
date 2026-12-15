@@ -21,8 +21,8 @@ use std::path::Path;
 use oxc_ast::ast::{
     BinaryExpression, BinaryOperator, Class, ClassElement, ExportDefaultDeclarationKind,
     Expression, MethodDefinitionKind, Program, PropertyKey, Statement, TSEnumDeclaration,
-    TSEnumMemberName, TSExternalModuleDeclaration, TSGlobalDeclaration, TSNamespaceDeclaration,
-    UnaryOperator,
+    TSEnumMemberName, TSExternalModuleDeclaration, TSGlobalDeclaration, TSModuleReference,
+    TSNamespaceDeclaration, UnaryOperator,
 };
 use oxc_ast_visit::Visit;
 use oxc_span::GetSpan;
@@ -81,6 +81,10 @@ pub enum PostEditViolation {
         /// The local name of the import binding.
         name: String,
     },
+    /// Removing the last `import` or `export` from a module leaves a top-level
+    /// ambient declaration in a script file, where TypeScript places it in the
+    /// global scope.
+    AmbientEscapedToGlobal,
 }
 
 impl PostEditViolation {
@@ -108,6 +112,10 @@ impl PostEditViolation {
             }
             Self::ImportLeftBehind { name } => {
                 format!("the edit leaves the import of `{name}` with no use")
+            }
+            Self::AmbientEscapedToGlobal => {
+                "the edit leaves an ambient declaration in a script file, making it global"
+                    .to_owned()
             }
         }
     }
@@ -162,6 +170,12 @@ pub struct SourceFacts {
     exported_declarations: FxHashMap<String, FxHashSet<MergeKind>>,
     /// The merge kinds of the top-level declarations without `export`.
     local_declarations: FxHashMap<String, FxHashSet<MergeKind>>,
+    /// Whether the file contains top-level ES or CommonJS module syntax.
+    is_module: bool,
+    /// Whether the file contains a non-exported top-level ambient declaration
+    /// (any `declare` declaration, or any top-level declaration in a `.d.ts`
+    /// file).
+    has_local_ambient_declaration: bool,
 }
 
 impl SourceFacts {
@@ -186,7 +200,11 @@ impl SourceFacts {
                     facts: &mut facts,
                 };
                 collector.visit_program(&parsed.program);
-                collect_module_facts(&parsed.program, &mut facts);
+                collect_module_facts(
+                    &parsed.program,
+                    block.source_type.is_typescript_definition(),
+                    &mut facts,
+                );
                 true
             });
             if parsed != Some(true) {
@@ -264,6 +282,9 @@ impl SourceFacts {
             {
                 return Err(PostEditViolation::ImportLeftBehind { name: name.clone() });
             }
+        }
+        if self.is_module && !facts.is_module && facts.has_local_ambient_declaration {
+            return Err(PostEditViolation::AmbientEscapedToGlobal);
         }
         Ok(facts)
     }
@@ -460,8 +481,25 @@ fn add_merge(map: &mut FxHashMap<String, FxHashSet<MergeKind>>, name: &str, kind
     map.entry(name.to_owned()).or_default().insert(kind);
 }
 
+fn statement_is_module_syntax(statement: &Statement<'_>) -> bool {
+    match statement {
+        Statement::ImportDeclaration(_)
+        | Statement::ExportDeclaration(_)
+        | Statement::ExportNamedDeclaration(_)
+        | Statement::ExportFromDeclaration(_)
+        | Statement::ExportAllDeclaration(_)
+        | Statement::ExportDefaultDeclaration(_)
+        | Statement::TSExportAssignment(_) => true,
+        Statement::TSImportEqualsDeclaration(import) => matches!(
+            import.module_reference,
+            TSModuleReference::ExternalModuleReference(_)
+        ),
+        _ => false,
+    }
+}
+
 /// Record the exports and the merge kinds of one top-level statement.
-fn record_statement(statement: &Statement<'_>, facts: &mut SourceFacts) {
+fn record_statement(statement: &Statement<'_>, is_declaration_file: bool, facts: &mut SourceFacts) {
     match statement {
         Statement::ExportDeclaration(export) => {
             if let Some((_, names)) = declaration_names(&export.declaration) {
@@ -498,14 +536,27 @@ fn record_statement(statement: &Statement<'_>, facts: &mut SourceFacts) {
             }
         }
         other => {
-            if let Some(declaration) = other.as_declaration()
-                && let Some(kind) = MergeKind::of(declaration)
-                && let Some((_, names)) = declaration_names(declaration)
-            {
-                for name in &names {
-                    add_merge(&mut facts.local_declarations, name, kind);
-                }
+            if let Some(declaration) = other.as_declaration() {
+                record_local_declaration(declaration, is_declaration_file, facts);
             }
+        }
+    }
+}
+
+/// Record a non-exported top-level declaration for merge and ambient-scope checks.
+fn record_local_declaration(
+    declaration: &oxc_ast::ast::Declaration<'_>,
+    is_declaration_file: bool,
+    facts: &mut SourceFacts,
+) {
+    if is_declaration_file || declaration.declare() {
+        facts.has_local_ambient_declaration = true;
+    }
+    if let Some(kind) = MergeKind::of(declaration)
+        && let Some((_, names)) = declaration_names(declaration)
+    {
+        for name in &names {
+            add_merge(&mut facts.local_declarations, name, kind);
         }
     }
 }
@@ -530,9 +581,10 @@ fn named_default<'a>(
 
 /// Collect the exports, the unresolved references and the import uses of one
 /// parsed block.
-fn collect_module_facts(program: &Program<'_>, facts: &mut SourceFacts) {
+fn collect_module_facts(program: &Program<'_>, is_declaration_file: bool, facts: &mut SourceFacts) {
     for statement in &program.body {
-        record_statement(statement, facts);
+        facts.is_module |= statement_is_module_syntax(statement);
+        record_statement(statement, is_declaration_file, facts);
     }
     let semantic = oxc_semantic::SemanticBuilder::new().build(program);
     let scoping = semantic.semantic.scoping();

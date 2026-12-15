@@ -642,3 +642,90 @@ fn circular_import_next_line_suppression_hides_cycle() {
         results.stale_suppressions
     );
 }
+
+#[test]
+fn value_imports_credit_export_declare_value_declarations() {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let root = tmp.path();
+    std::fs::create_dir_all(root.join("src")).expect("src dir");
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name": "ambient-values", "private": true, "main": "src/main.ts"}"#,
+    )
+    .expect("package.json");
+    std::fs::write(
+        root.join("src/lib.ts"),
+        "export declare function usedFn(): void;\n\
+         export declare const usedConst: number;\n\
+         export declare class UsedClass {}\n\
+         export declare enum UsedEnum { A }\n\
+         export declare class TypeImportedClass {}\n\
+         export declare enum TypeImportedEnum { A }\n\
+         export declare function unusedFn(): void;\n\
+         export declare const unusedConst: number;\n\
+         export declare type UnusedAlias = string;\n\
+         export declare interface UnusedShape { id: number }\n",
+    )
+    .expect("lib.ts");
+    std::fs::write(
+        root.join("src/types.d.ts"),
+        "export declare function usedDtsDeclare(): void;\n\
+         export function usedDtsBare(): void;\n\
+         export declare const unusedDtsDeclare: number;\n\
+         export const unusedDtsBare: number;\n\
+         export interface UnusedDtsInterface { ok: boolean }\n",
+    )
+    .expect("types.d.ts");
+    std::fs::write(
+        root.join("src/main.ts"),
+        "import {\n\
+             usedFn,\n\
+             usedConst,\n\
+             UsedClass,\n\
+             UsedEnum,\n\
+             type TypeImportedClass,\n\
+             type TypeImportedEnum,\n\
+         } from './lib';\n\
+         import { usedDtsDeclare, usedDtsBare } from './types';\n\
+         usedFn();\n\
+         usedDtsDeclare();\n\
+         usedDtsBare();\n\
+         const a: TypeImportedClass | undefined = undefined;\n\
+         const b: TypeImportedEnum | undefined = undefined;\n\
+         console.log(usedConst, new UsedClass(), UsedEnum.A, a, b);\n",
+    )
+    .expect("main.ts");
+
+    let mut config = create_config(root.to_path_buf());
+    config.include_entry_exports = true;
+    let results = crate::run(&config).expect("analysis should succeed");
+
+    let mut unused_exports: Vec<&str> = results
+        .unused_exports
+        .iter()
+        .map(|finding| finding.export.export_name.as_str())
+        .collect();
+    unused_exports.sort_unstable();
+    assert_eq!(
+        unused_exports,
+        [
+            "unusedConst",
+            "unusedDtsBare",
+            "unusedDtsDeclare",
+            "unusedFn",
+        ],
+        "used ambient values must be credited and unused ambient values must report as unused-export"
+    );
+
+    let mut unused_types: Vec<&str> = results
+        .unused_types
+        .iter()
+        .map(|finding| finding.export.export_name.as_str())
+        .collect();
+    unused_types.sort_unstable();
+    assert_eq!(
+        unused_types,
+        ["UnusedAlias", "UnusedDtsInterface", "UnusedShape"],
+        "ambient type declarations must stay in unused-type"
+    );
+}
