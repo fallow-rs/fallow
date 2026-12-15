@@ -62,8 +62,7 @@ pub fn into_container(
     fields.retain(|member, value| saved.contains_key(member) || !is_empty(value));
     match kind {
         BaselineKind::DeadCode => rename_suppression_kinds(&mut fields),
-        BaselineKind::Dupes => restore_full_keys(&mut fields, &saved),
-        BaselineKind::Health => {}
+        BaselineKind::Dupes | BaselineKind::Health => {}
     }
     // The settings and any member that the v3 struct leaves out stay as
     // saved. A v3 member that the change emptied stays as an empty value,
@@ -145,37 +144,6 @@ fn rename_suppression_kinds(fields: &mut Map<String, Value>) {
     }
 }
 
-/// The v3 view holds the short clone keys. A change only removes keys and
-/// keeps the order, so match each kept short key to the next saved full key
-/// that ends with it.
-fn restore_full_keys(fields: &mut Map<String, Value>, saved: &Map<String, Value>) {
-    let Some(full) = saved
-        .get("normalized_clone_fingerprints")
-        .and_then(Value::as_array)
-    else {
-        return;
-    };
-    let Some(kept) = fields
-        .get_mut("normalized_clone_fingerprints")
-        .and_then(Value::as_array_mut)
-    else {
-        return;
-    };
-    let mut saved_keys = full.iter().filter_map(Value::as_str);
-    for key in kept.iter_mut() {
-        let Some(short) = key.as_str().and_then(|text| text.strip_prefix("dup:")) else {
-            continue;
-        };
-        if let Some(found) = saved_keys.by_ref().find(|candidate| {
-            candidate
-                .strip_prefix("dup:")
-                .is_some_and(|rest| rest.ends_with(short))
-        }) {
-            *key = Value::String(found.to_owned());
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,7 +194,7 @@ mod tests {
             &original,
             BaselineKind::Dupes,
             &json!({"kind":"dupes","clone_groups":[],"clone_fingerprints":[],
-                "normalized_clone_fingerprints":["dup:76543210:2"]}),
+                "normalized_clone_fingerprints":["dup:fedcba9876543210:2"]}),
         );
         assert_eq!(
             dupes["duplication"],

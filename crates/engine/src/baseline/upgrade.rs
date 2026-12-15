@@ -263,20 +263,10 @@ fn health(value: Value, config: &FallowConfig) -> Result<Value, String> {
     if !data.file_lines_categories && !data.identity_finding_counts.is_empty() {
         return Err("Health categories do not distinguish file length from complexity. Run fallow health --baseline-mode identity --save-baseline <path> with v3 on the original revision first.".into());
     }
-    let h = &config.health;
-    let mut overrides = h.threshold_overrides.clone();
-    for entry in &mut overrides {
-        entry.reason = None;
-    }
     let mut section = json!({
         "settings": {
             "mode":"identity", "production":data.saved_mode().production, "typeAware":config.type_aware.enabled,
-            "thresholds": {
-                "maxCyclomatic":h.max_cyclomatic, "maxCognitive":h.max_cognitive, "maxCrap":h.max_crap,
-                "maxFileLines":h.max_file_lines, "maxUnitSize":h.max_unit_size, "cyclomaticPolicy":h.cyclomatic_policy,
-                "ignore":h.ignore, "crapCoverage":h.crap_coverage,
-                "thresholdOverrides":overrides, "inlineThresholdOverrides":h.inline_threshold_overrides
-            }
+            "thresholds": health_thresholds(&config.health)
         },
         "identity_finding_counts":data.identity_finding_counts,
         "runtime_coverage_findings":data.runtime_coverage_findings,
@@ -303,29 +293,61 @@ fn dupes(
         return Err("Clone locations and raw hashes cannot identify normalized clones. Run fallow dupes --save-baseline <path> with v3 on the original revision first.".into());
     }
     let fingerprints = clones.baseline(&data, settings)?;
-    let config = &settings.duplicates;
+    Ok(json!({
+        "settings": {
+            "mode":mode, "production":data.saved_mode().production, "typeAware":false,
+            "thresholds": duplication_thresholds(&settings.duplicates)
+        },
+        "normalized_clone_fingerprints":fingerprints
+    }))
+}
+
+/// The thresholds that a v4 health baseline records for `config`, with v4
+/// member names.
+#[must_use]
+pub fn health_thresholds(config: &fallow_config::HealthConfig) -> Value {
+    let mut overrides = config.threshold_overrides.clone();
+    for entry in &mut overrides {
+        entry.reason = None;
+    }
+    snake_case_keys(json!({
+        "maxCyclomatic":config.max_cyclomatic, "maxCognitive":config.max_cognitive,
+        "maxCrap":config.max_crap, "maxFileLines":config.max_file_lines,
+        "maxUnitSize":config.max_unit_size, "cyclomaticPolicy":config.cyclomatic_policy,
+        "ignore":config.ignore, "crapCoverage":config.crap_coverage,
+        "thresholdOverrides":overrides, "inlineThresholdOverrides":config.inline_threshold_overrides
+    }))
+}
+
+/// The v4 mode name of a v3 duplication mode.
+#[must_use]
+pub const fn duplication_mode(mode: fallow_config::DetectionMode) -> &'static str {
+    match mode {
+        fallow_config::DetectionMode::Semantic => "loose",
+        _ => "exact",
+    }
+}
+
+/// The thresholds that a v4 duplication baseline records for `config`, with
+/// v4 member names.
+#[must_use]
+pub fn duplication_thresholds(config: &fallow_config::DuplicatesConfig) -> Value {
     let normalization = ResolvedNormalization::resolve(config.mode, &config.normalization);
     // V3 has no tests.ignore option or mode that normalizes only local names.
     let mut tests = json!(config.tests);
     tests["ignore"] = false.into();
-    Ok(json!({
-        "settings": {
-            "mode":mode, "production":data.saved_mode().production, "typeAware":false,
-            "thresholds": {
-                "minTokens":config.min_tokens, "minLines":config.min_lines, "minOccurrences":config.min_occurrences,
-                "threshold": (config.threshold > 0.0).then_some(config.threshold), "tests":tests,
-                "normalization": {
-                    "ignoreIdentifiers":normalization.ignore_identifiers, "localsOnly":false,
-                    "ignoreStringValues":normalization.ignore_string_values,
-                    "ignoreNumericValues":normalization.ignore_numeric_values,
-                    "consistentIdentifiers":normalization.consistent_identifiers
-                },
-                "ignoreImports":config.ignore_imports, "crossLanguage":config.cross_language, "skipLocal":config.skip_local,
-                "ignoreSymlinks":config.ignore_symlinks, "ignoreDefaults":config.ignore_defaults,
-                "ignore":config.ignore, "ignoredClones":config.ignored_clones
-            }
+    snake_case_keys(json!({
+        "minTokens":config.min_tokens, "minLines":config.min_lines, "minOccurrences":config.min_occurrences,
+        "threshold": (config.threshold > 0.0).then_some(config.threshold), "tests":tests,
+        "normalization": {
+            "ignoreIdentifiers":normalization.ignore_identifiers, "localsOnly":false,
+            "ignoreStringValues":normalization.ignore_string_values,
+            "ignoreNumericValues":normalization.ignore_numeric_values,
+            "consistentIdentifiers":normalization.consistent_identifiers
         },
-        "normalized_clone_fingerprints":fingerprints
+        "ignoreImports":config.ignore_imports, "crossLanguage":config.cross_language, "skipLocal":config.skip_local,
+        "ignoreSymlinks":config.ignore_symlinks, "ignoreDefaults":config.ignore_defaults,
+        "ignore":config.ignore, "ignoredClones":config.ignored_clones
     }))
 }
 

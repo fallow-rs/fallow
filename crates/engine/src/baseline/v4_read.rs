@@ -90,6 +90,23 @@ pub fn v3_view(content: &str, kind: BaselineKind) -> Cow<'_, str> {
     Cow::Owned(Value::Object(section).to_string())
 }
 
+/// The raw section of `kind` in a version 4 file, or `None` for any other
+/// input.
+pub(super) fn raw_section(content: &str, kind: BaselineKind) -> Option<Map<String, Value>> {
+    if !is_container(content) {
+        return None;
+    }
+    let Ok(Value::Object(mut root)) = serde_json::from_str::<Value>(content) else {
+        return None;
+    };
+    section_names(kind)
+        .iter()
+        .find_map(|name| match root.remove(*name) {
+            Some(Value::Object(section)) => Some(section),
+            _ => None,
+        })
+}
+
 /// Whether `content` is a version 4 baseline file: version 4 and at least one
 /// section of an analysis with its settings.
 #[must_use]
