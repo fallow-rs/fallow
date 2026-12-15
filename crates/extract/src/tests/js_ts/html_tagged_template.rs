@@ -471,3 +471,30 @@ export const B = () => html`<link rel="stylesheet" href="/custom.css" />`;"#,
     );
     assert_eq!(info.runtime_stylesheet_urls(), ["/custom.css"]);
 }
+
+#[test]
+fn html_tagged_template_skips_truncated_classification_and_maps_utf8_bare_span() {
+    let source = r#"import { html } from "hono/html";
+export const view = (fmt, suffix) => html`
+  <script src="./ghost.js" type="application/${fmt}"></script>
+  <link href="./ghost.css" rel=stylesheet${suffix}>
+  <script src=./café.js></script>
+`;"#;
+    let info = parse_ts(source);
+    let assets: Vec<&str> = info
+        .imports
+        .iter()
+        .map(|import| import.source.as_str())
+        .filter(|spec| spec.starts_with("./"))
+        .collect();
+    assert_eq!(assets, vec!["./café.js"]);
+    let import = info
+        .imports
+        .iter()
+        .find(|import| import.source == "./café.js")
+        .expect("utf8 unquoted script import");
+    assert_eq!(
+        &source[import.source_span.start as usize..import.source_span.end as usize],
+        "./café.js"
+    );
+}
