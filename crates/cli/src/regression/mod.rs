@@ -126,6 +126,38 @@ pub fn upgrade_external_baseline(source: &str) -> Result<Option<String>, String>
         .map_err(|e| e.to_string())
 }
 
+/// Read a schema 3 file from `fallow migrate v4` as the schema 2 file of this
+/// build, with the v3 member names. Return any other input unchanged.
+pub fn v3_view(content: &str) -> std::borrow::Cow<'_, str> {
+    let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_str(content) else {
+        return std::borrow::Cow::Borrowed(content);
+    };
+    if fields
+        .get("schema_version")
+        .and_then(serde_json::Value::as_u64)
+        != Some(u64::from(V4_SCHEMA_VERSION))
+    {
+        return std::borrow::Cow::Borrowed(content);
+    }
+    for (new, old) in [("dead_code", "check"), ("duplication", "dupes")] {
+        if let Some(counts) = fields.remove(new) {
+            fields.insert(old.into(), counts);
+        }
+    }
+    if let Some(counts) = fields
+        .get_mut("check")
+        .and_then(serde_json::Value::as_object_mut)
+        && let Some(total) = counts.remove("total_findings")
+    {
+        counts.insert("total_issues".into(), total);
+    }
+    fields.insert(
+        "schema_version".into(),
+        counts::REGRESSION_SCHEMA_VERSION.into(),
+    );
+    std::borrow::Cow::Owned(serde_json::Value::Object(fields).to_string())
+}
+
 #[cfg(test)]
 mod v4_tests {
     use super::*;
@@ -162,6 +194,10 @@ mod v4_tests {
             let file: serde_json::Value = serde_json::from_str(&text).unwrap();
             assert_eq!(file, expected, "{version}");
             assert!(upgrade_external_baseline(&text).unwrap().is_none());
+            if version == 2 {
+                let read: serde_json::Value = serde_json::from_str(&v3_view(&text)).unwrap();
+                assert_eq!(read, old);
+            }
         }
         for invalid in [
             r#"{"check":{}}"#,

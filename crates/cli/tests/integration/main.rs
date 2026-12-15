@@ -219,6 +219,7 @@ mod list_tests;
 mod logging_tests;
 mod low_signal_test_tests;
 mod migrate_tests;
+mod migrate_v4_read_tests;
 mod monorepo_report_paths_tests;
 mod mutation_cause_tests;
 mod mutation_explicit_diff_tests;

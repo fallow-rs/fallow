@@ -14,6 +14,9 @@ use super::{BaselineData, BaselineKind, DuplicationBaselineData, HealthBaselineD
 /// required keys, so a successful load identifies it.
 #[must_use]
 pub fn is_saved_baseline(json: &str) -> bool {
+    if super::v4_read::is_container(json) {
+        return true;
+    }
     let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
         return false;
     };

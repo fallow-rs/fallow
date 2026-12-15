@@ -1,0 +1,262 @@
+//! Read a version 4 baseline file as the v3 file of one analysis.
+//!
+//! `fallow migrate v4 --write` writes baseline files in the v4 format. A v3
+//! run with those files must give the same report as with the files before
+//! the migration, so each reader converts the section of its analysis back.
+
+use std::borrow::Cow;
+
+use serde_json::{Map, Value, json};
+
+use super::BaselineKind;
+
+/// The section names of an analysis: the v4 name first, then the name that an
+/// earlier v3 build wrote.
+fn section_names(kind: BaselineKind) -> [&'static str; 2] {
+    match kind {
+        BaselineKind::DeadCode => ["dead_code", "deadCode"],
+        BaselineKind::Health => ["health", "health"],
+        BaselineKind::Dupes => ["duplication", "dupes"],
+    }
+}
+
+/// The v4 suppression codes that differ from the v3 codes.
+const RENAMED_SUPPRESSION_KINDS: [(&str, &str); 2] = [
+    ("coverage-gap", "coverage-gaps"),
+    ("weakened-test", "weakened-tests"),
+];
+
+/// Return the v3 file of `kind` for a version 4 file, or `content` for any
+/// other input. A version 4 file without a section for `kind` gives an
+/// object with only the `kind` member, which the readers report as a file of
+/// another analysis.
+#[must_use]
+pub fn v3_view(content: &str, kind: BaselineKind) -> Cow<'_, str> {
+    let Ok(Value::Object(mut root)) = serde_json::from_str::<Value>(content) else {
+        return Cow::Borrowed(content);
+    };
+    if root.get("version").and_then(Value::as_u64) != Some(4) {
+        return Cow::Borrowed(content);
+    }
+    let section = section_names(kind)
+        .iter()
+        .find_map(|name| root.remove(*name))
+        .and_then(|section| match section {
+            Value::Object(fields) => Some(fields),
+            _ => None,
+        });
+    let Some(mut section) = section else {
+        let other = [
+            BaselineKind::DeadCode,
+            BaselineKind::Health,
+            BaselineKind::Dupes,
+        ]
+        .into_iter()
+        .find(|other| {
+            section_names(*other)
+                .iter()
+                .any(|name| root.contains_key(*name))
+        })
+        .unwrap_or(kind);
+        let marker = if other == kind {
+            "unknown"
+        } else {
+            other.as_str()
+        };
+        return Cow::Owned(json!({ "kind": marker }).to_string());
+    };
+    let settings = section.remove("settings").unwrap_or(Value::Null);
+    if !section.contains_key("scope_reasons") {
+        let mut reasons = Vec::new();
+        if settings["production"] == true {
+            reasons.push(fallow_output::ScopeReason::Production.as_str());
+        }
+        let thresholds = &settings["thresholds"];
+        if kind == BaselineKind::DeadCode
+            && (thresholds["include_entry_exports"] == true
+                || thresholds["includeEntryExports"] == true)
+        {
+            reasons.push(fallow_output::ScopeReason::IncludeEntryExports.as_str());
+        }
+        if !reasons.is_empty() {
+            section.insert("scope_reasons".into(), json!(reasons));
+        }
+    }
+    match kind {
+        BaselineKind::DeadCode => restore_suppression_kinds(&mut section),
+        BaselineKind::Health => restore_health_counts(&mut section),
+        BaselineKind::Dupes => shorten_fingerprints(&mut section),
+    }
+    section.insert("kind".into(), kind.as_str().into());
+    Cow::Owned(Value::Object(section).to_string())
+}
+
+/// Whether `content` is a version 4 baseline file.
+#[must_use]
+pub fn is_container(content: &str) -> bool {
+    serde_json::from_str::<Value>(content)
+        .is_ok_and(|value| value.get("version").and_then(Value::as_u64) == Some(4))
+}
+
+/// The analysis of another section in a version 4 file, which a save of
+/// `saving` in the v3 format would remove.
+#[must_use]
+pub fn other_sections(content: &str, saving: BaselineKind) -> Option<&'static str> {
+    let Ok(Value::Object(root)) = serde_json::from_str::<Value>(content) else {
+        return None;
+    };
+    if root.get("version").and_then(Value::as_u64) != Some(4) {
+        return None;
+    }
+    [
+        BaselineKind::DeadCode,
+        BaselineKind::Health,
+        BaselineKind::Dupes,
+    ]
+    .into_iter()
+    .filter(|kind| *kind != saving)
+    .find(|kind| {
+        section_names(*kind)
+            .iter()
+            .any(|name| root.contains_key(*name))
+    })
+    .map(BaselineKind::as_str)
+}
+
+/// Give suppression keys the v3 code of the suppressed issue kind.
+fn restore_suppression_kinds(section: &mut Map<String, Value>) {
+    let Some(keys) = section
+        .get_mut("stale_suppressions")
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    for key in keys {
+        let Some(text) = key.as_str() else { continue };
+        if !(text.starts_with("stale-suppression:")
+            || text.starts_with("missing-suppression-reason:"))
+        {
+            continue;
+        }
+        let restored = RENAMED_SUPPRESSION_KINDS.iter().find_map(|(new, old)| {
+            ["line", "file"].iter().find_map(|scope| {
+                text.strip_suffix(&format!(":comment:{new}:{scope}"))
+                    .map(|head| format!("{head}:comment:{old}:{scope}"))
+            })
+        });
+        if let Some(restored) = restored {
+            *key = Value::String(restored);
+        }
+    }
+}
+
+/// A v4 clone key holds the full 64-bit fingerprint in 16 hex digits. This
+/// build computes the low 32 bits, so keep the last 8 hex digits.
+fn shorten_fingerprints(section: &mut Map<String, Value>) {
+    let Some(keys) = section
+        .get_mut("normalized_clone_fingerprints")
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    for key in keys {
+        let Some(text) = key.as_str() else { continue };
+        let mut parts = text.split(':');
+        if let (Some("dup"), Some(hash), Some(count), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+            && hash.len() == 16
+            && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            *key = Value::String(format!("dup:{}:{count}", &hash[8..]));
+        }
+    }
+}
+
+/// A v4 health section keeps only the counts per function. A v3 run in count
+/// mode compares counts per file, so add their sum for each file.
+fn restore_health_counts(section: &mut Map<String, Value>) {
+    section.insert("file_lines_categories".into(), true.into());
+    if section.contains_key("finding_counts") {
+        return;
+    }
+    let Some(Value::Object(identities)) = section.get("identity_finding_counts") else {
+        return;
+    };
+    let mut files: Map<String, Value> = Map::new();
+    for (bucket, categories) in identities {
+        let path = bucket.split('\0').next().unwrap_or(bucket);
+        let Value::Object(categories) = categories else {
+            continue;
+        };
+        let file = files
+            .entry(path.to_owned())
+            .or_insert_with(|| Value::Object(Map::new()));
+        for (category, count) in categories {
+            let add = count["count"].as_u64().unwrap_or(0);
+            let entry = &mut file[category.as_str()];
+            let total = entry["count"].as_u64().unwrap_or(0) + add;
+            *entry = json!({ "count": total });
+        }
+    }
+    section.insert("finding_counts".into(), Value::Object(files));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn view(value: &Value, kind: BaselineKind) -> Value {
+        serde_json::from_str(&v3_view(&value.to_string(), kind)).unwrap()
+    }
+
+    #[test]
+    fn a_v3_file_is_read_as_it_is() {
+        let text = r#"{"kind":"dupes","clone_groups":[]}"#;
+        assert!(matches!(
+            v3_view(text, BaselineKind::Dupes),
+            Cow::Borrowed(_)
+        ));
+    }
+
+    #[test]
+    fn each_section_gives_the_v3_file_of_its_analysis() {
+        let file = json!({"version":4,
+            "dead_code":{"settings":{"mode":"dead-code","production":true,"type_aware":false,
+                "thresholds":{"include_entry_exports":true}},"identity":"dc1",
+                "unused_exports":["unused-export:a.ts:x"],
+                "stale_suppressions":["stale-suppression:a:b.ts:comment:coverage-gap:line",
+                    "stale-suppression:a.ts:comment:unused-export:file"]},
+            "health":{"settings":{"mode":"identity","production":false,"type_aware":false,
+                "thresholds":{}},"identity_finding_counts":{
+                    "a.ts\u{0}run":{"complexity_high":{"count":2}},
+                    "a.ts\u{0}stop":{"complexity_high":{"count":1},"file_lines_high":{"count":1}}},
+                "target_keys":[]},
+            "duplication":{"settings":{"mode":"exact","production":true,"type_aware":false,
+                "thresholds":{}},"normalized_clone_fingerprints":["dup:0123456789abcdef:2"]}});
+        assert_eq!(
+            view(&file, BaselineKind::DeadCode),
+            json!({"kind":"dead-code","identity":"dc1","scope_reasons":["production","include-entry-exports"],
+                "unused_exports":["unused-export:a.ts:x"],
+                "stale_suppressions":["stale-suppression:a:b.ts:comment:coverage-gaps:line",
+                    "stale-suppression:a.ts:comment:unused-export:file"]})
+        );
+        let health = view(&file, BaselineKind::Health);
+        assert_eq!(health["kind"], "health");
+        assert_eq!(health["file_lines_categories"], true);
+        assert_eq!(
+            health["finding_counts"],
+            json!({"a.ts":{"complexity_high":{"count":3},"file_lines_high":{"count":1}}})
+        );
+        assert_eq!(
+            view(&file, BaselineKind::Dupes),
+            json!({"kind":"dupes","scope_reasons":["production"],
+                "normalized_clone_fingerprints":["dup:89abcdef:2"]})
+        );
+    }
+
+    #[test]
+    fn a_missing_section_names_the_analysis_of_the_file() {
+        let file = json!({"version":4,"health":{"settings":{},"identity_finding_counts":{}}});
+        assert_eq!(view(&file, BaselineKind::Dupes), json!({"kind":"health"}));
+    }
+}
