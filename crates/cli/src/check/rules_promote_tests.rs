@@ -2,9 +2,8 @@
 
 use super::*;
 
-#[test]
-fn promote_warns_to_errors_promotes_all_warns() {
-    let mut rules = RulesConfig {
+fn warn_rules() -> RulesConfig {
+    RulesConfig {
         unused_files: Severity::Warn,
         unused_exports: Severity::Warn,
         unused_types: Severity::Warn,
@@ -83,28 +82,39 @@ fn promote_warns_to_errors_promotes_all_warns() {
         diverged_clone_sibling: Severity::Warn,
         introduced_clone_group: Severity::Warn,
         added_dependency: Severity::Warn,
-    };
+        security_codes: std::collections::BTreeMap::new(),
+        security_v4: false,
+    }
+}
+
+#[test]
+fn promote_warns_to_errors_promotes_all_warns() {
+    let mut rules = warn_rules();
     promote_warns_to_errors(&mut rules);
 
-    assert_eq!(rules.unused_files, Severity::Error);
-    assert_eq!(rules.unused_exports, Severity::Error);
-    assert_eq!(rules.unused_types, Severity::Error);
-    assert_eq!(rules.private_type_leaks, Severity::Error);
-    assert_eq!(rules.deprecated_exports_in_use, Severity::Error);
-    assert_eq!(rules.unused_dependencies, Severity::Error);
-    assert_eq!(rules.unused_dev_dependencies, Severity::Error);
-    assert_eq!(rules.unused_optional_dependencies, Severity::Error);
-    assert_eq!(rules.unused_enum_members, Severity::Error);
-    assert_eq!(rules.unused_class_members, Severity::Error);
-    assert_eq!(rules.unused_store_members, Severity::Error);
-    assert_eq!(rules.unresolved_imports, Severity::Error);
-    assert_eq!(rules.unlisted_dependencies, Severity::Error);
-    assert_eq!(rules.duplicate_exports, Severity::Error);
-    assert_eq!(rules.type_only_dependencies, Severity::Error);
-    assert_eq!(rules.test_only_dependencies, Severity::Error);
-    assert_eq!(rules.circular_dependencies, Severity::Error);
-    assert_eq!(rules.coverage_gaps, Severity::Error);
-    assert_eq!(rules.unused_catalog_entries, Severity::Error);
+    for severity in [
+        rules.unused_files,
+        rules.unused_exports,
+        rules.unused_types,
+        rules.private_type_leaks,
+        rules.deprecated_exports_in_use,
+        rules.unused_dependencies,
+        rules.unused_dev_dependencies,
+        rules.unused_optional_dependencies,
+        rules.unused_enum_members,
+        rules.unused_class_members,
+        rules.unused_store_members,
+        rules.unresolved_imports,
+        rules.unlisted_dependencies,
+        rules.duplicate_exports,
+        rules.type_only_dependencies,
+        rules.test_only_dependencies,
+        rules.circular_dependencies,
+        rules.coverage_gaps,
+        rules.unused_catalog_entries,
+    ] {
+        assert_eq!(severity, Severity::Error);
+    }
 }
 
 #[test]
@@ -188,6 +198,8 @@ fn promote_warns_to_errors_preserves_off() {
         diverged_clone_sibling: Severity::Warn,
         introduced_clone_group: Severity::Warn,
         added_dependency: Severity::Warn,
+        security_codes: std::collections::BTreeMap::new(),
+        security_v4: false,
     };
     promote_warns_to_errors(&mut rules);
 

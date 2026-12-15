@@ -109,6 +109,9 @@ pub mod rule_id;
 /// The `Next:` step of a `client-server-leak` candidate, shared by the CLI
 /// and the LSP hover.
 pub mod security_next_step;
+/// Canonical security rule codes and groups shared across config, analysis,
+/// suppressions, and migration.
+pub mod security_rules;
 /// Security sink names shared by the extractor and the sink catalogue.
 pub mod security_sinks;
 /// The line-free input of the stable id of a security finding.

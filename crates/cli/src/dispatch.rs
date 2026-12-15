@@ -494,6 +494,7 @@ fn dispatch_security_command(command: Command, dispatch: &DispatchContext<'_>) -
         file,
         gate,
         surface,
+        rules,
         path,
     } = command
     else {
@@ -516,6 +517,7 @@ fn dispatch_security_command(command: Command, dispatch: &DispatchContext<'_>) -
         file: file.as_slice(),
         gate,
         surface,
+        rules: &rules,
     };
     if let Some(code) = try_run_security_survivors(subcommand.as_ref(), &derived_flags) {
         return code;
@@ -531,6 +533,7 @@ fn dispatch_security_command(command: Command, dispatch: &DispatchContext<'_>) -
             min_invocations_hot,
             gate,
             surface,
+            rules: &rules,
             scope,
         },
         &derived_flags,
@@ -546,6 +549,7 @@ struct SecurityRunInputs<'a> {
     min_invocations_hot: u64,
     gate: Option<security::SecurityGateMode>,
     surface: bool,
+    rules: &'a crate::cli_args::SecurityRules,
     scope: Option<PathBuf>,
 }
 
@@ -594,6 +598,8 @@ fn run_security_blind_spots_or_default(
             gate: inputs.gate,
             runtime_coverage: inputs.runtime_coverage,
             min_invocations_hot: inputs.min_invocations_hot,
+            only_rules: inputs.rules.only_rules.as_deref(),
+            skip_rules: inputs.rules.skip_rules.as_deref(),
             explain: dispatch.cli.explain,
         };
         if blind_spots {
@@ -655,44 +661,43 @@ struct SecurityDerivedFlagState<'a> {
     file: &'a [PathBuf],
     gate: Option<security::SecurityGateMode>,
     surface: bool,
+    rules: &'a crate::cli_args::SecurityRules,
 }
 
-fn validate_security_survivors_flags(flags: &SecurityDerivedFlagState<'_>) -> Option<ExitCode> {
+fn validate_security_derived_flags(
+    flags: &SecurityDerivedFlagState<'_>,
+    subcommand: &str,
+    reject_file: bool,
+) -> Option<ExitCode> {
     let flag = if flags.runtime_coverage.is_some() {
         Some("--runtime-coverage")
     } else if flags.min_invocations_hot != DEFAULT_MIN_INVOCATIONS_HOT {
         Some("--min-invocations-hot")
-    } else if !flags.file.is_empty() {
+    } else if reject_file && !flags.file.is_empty() {
         Some("--file")
     } else if flags.gate.is_some() {
         Some("--gate")
     } else if flags.surface {
         Some("--surface")
+    } else if flags.rules.only_rules.is_some() {
+        Some("--only-rules")
+    } else if flags.rules.skip_rules.is_some() {
+        Some("--skip-rules")
     } else {
         None
     }?;
     Some(emit_input_error(
-        &format!("{flag} is not valid with `fallow security survivors`."),
+        &format!("{flag} is not valid with `fallow security {subcommand}`."),
         flags.output,
     ))
 }
 
+fn validate_security_survivors_flags(flags: &SecurityDerivedFlagState<'_>) -> Option<ExitCode> {
+    validate_security_derived_flags(flags, "survivors", true)
+}
+
 fn validate_security_blind_spots_flags(flags: &SecurityDerivedFlagState<'_>) -> Option<ExitCode> {
-    let flag = if flags.runtime_coverage.is_some() {
-        Some("--runtime-coverage")
-    } else if flags.min_invocations_hot != DEFAULT_MIN_INVOCATIONS_HOT {
-        Some("--min-invocations-hot")
-    } else if flags.gate.is_some() {
-        Some("--gate")
-    } else if flags.surface {
-        Some("--surface")
-    } else {
-        None
-    }?;
-    Some(emit_input_error(
-        &format!("{flag} is not valid with `fallow security blind-spots`."),
-        flags.output,
-    ))
+    validate_security_derived_flags(flags, "blind-spots", false)
 }
 
 fn dispatch_dupes_command(command: Command, dispatch: &DispatchContext<'_>) -> ExitCode {

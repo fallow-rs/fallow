@@ -782,7 +782,9 @@ fn security_alias_id(normalized: &str) -> Option<&'static str> {
         "client-server-leak"
         | "client-server-leaks"
         | "security-client-server-leak"
-        | "security-client-server-leaks" => Some("security/client-server-leak"),
+        | "security-client-server-leaks"
+        | "server-leak"
+        | "server-leaks" => Some("security/client-server-leak"),
         "hardcoded-secret" | "hardcoded-secrets" | "hard-coded-secret" | "hard-coded-secrets" => {
             Some("security/hardcoded-secret")
         }

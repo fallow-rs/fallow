@@ -1,3 +1,9 @@
+use std::collections::BTreeMap;
+
+use fallow_types::security_rules::{
+    all_v4_security_rule_names, is_security_sink_code, is_server_leak_code,
+    is_v4_security_rule_name,
+};
 use fallow_types::suppress::IssueKind;
 use serde::{Deserialize, Serialize};
 
@@ -66,6 +72,7 @@ impl std::str::FromStr for Severity {
 /// Rule keys use kebab-case in config files (for example, `"unused-files": "error"`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(transform = super::rule_keys::rules_schema))]
 #[serde(rename_all = "kebab-case")]
 pub struct RulesConfig {
     /// Files not reachable from any entry point. Defaults to `error`.
@@ -375,13 +382,13 @@ pub struct RulesConfig {
     ///
     /// After setting a complexity rule to `off`, re-save your health baseline
     /// so entries for hidden findings are removed. Defaults to `error`.
-    #[serde(default)]
+    #[serde(default, alias = "high-cyclomatic-complexity")]
     pub complexity_cyclomatic: Severity,
     /// Functions that exceed the cognitive complexity threshold
     /// (`health.maxCognitive` or a `thresholdOverrides` entry). The threshold
     /// controls whether a finding is produced; this rule controls its severity.
     /// Defaults to `error`.
-    #[serde(default)]
+    #[serde(default, alias = "high-cognitive-complexity")]
     pub complexity_cognitive: Severity,
     /// Functions that exceed the CRAP score threshold (`health.maxCrap` or a
     /// `thresholdOverrides` entry). The threshold controls whether a finding is
@@ -390,12 +397,12 @@ pub struct RulesConfig {
     /// Setting this rule to `off` hides findings only; set `health.maxCrap` to
     /// `0` to also disable threshold-relative file-score signals. Defaults to
     /// `error`.
-    #[serde(default)]
+    #[serde(default, alias = "high-crap-score")]
     pub complexity_crap: Severity,
     /// Files that exceed the line-count threshold (`health.maxFileLines` or a
     /// `thresholdOverrides` entry). The threshold is unset by default; once
     /// configured, this rule controls its severity. Defaults to `error`.
-    #[serde(default)]
+    #[serde(default, alias = "long-file")]
     pub complexity_file_lines: Severity,
     /// Import specifiers that do not resolve to any file or package. Defaults
     /// to `error`.
@@ -518,6 +525,17 @@ pub struct RulesConfig {
     /// bare `fallow` or `fallow audit`.
     #[serde(default = "Severity::default_off")]
     pub security_sink: Severity,
+    /// Per-code security severities populated when the config uses v4 security
+    /// rule codes or groups (`security-sinks`, `server-leaks`).
+    ///
+    /// Keyed by canonical security rule code. An explicit `off` stays `off` on
+    /// every command, including `fallow security`.
+    #[serde(skip)]
+    pub security_codes: BTreeMap<String, Severity>,
+    /// Whether the config uses v4 security settings (per-code security rules,
+    /// `security-sinks` / `server-leaks` groups, or `security.candidates`).
+    #[serde(skip)]
+    pub security_v4: bool,
     /// Default severity for findings from configured `rulePacks`.
     ///
     /// Defaults to `warn` so enabling a rule pack does not immediately fail CI;
@@ -665,6 +683,8 @@ impl Default for RulesConfig {
             misconfigured_dependency_overrides: Severity::Error,
             security_client_server_leak: Severity::Off,
             security_sink: Severity::Off,
+            security_codes: BTreeMap::new(),
+            security_v4: false,
             policy_violation: Severity::Warn,
             invalid_client_export: Severity::Warn,
             mixed_client_server_barrel: Severity::Warn,
@@ -825,8 +845,62 @@ impl RulesConfig {
         .unwrap_or(Severity::Off)
     }
 
+    /// Resolve the severity of a specific security rule code (`sql-injection`,
+    /// `hardcoded-secret`, `client-server-leak`, `server-only-import`, and so
+    /// on).
+    ///
+    /// In v4 security mode, explicit per-code entries (expanded from groups and
+    /// individual codes) decide the severity and unset rules default to `off`.
+    /// In legacy v3 mode, sink codes read `security_sink` and server-leak codes
+    /// read `security_client_server_leak`.
+    #[must_use]
+    pub fn security_code_severity(&self, code: &str) -> Severity {
+        if self.security_v4 {
+            return self
+                .security_codes
+                .get(code)
+                .copied()
+                .unwrap_or(Severity::Off);
+        }
+        if is_server_leak_code(code) {
+            self.security_client_server_leak
+        } else {
+            self.security_sink
+        }
+    }
+
+    /// Whether any tainted-sink or hardcoded-secret security rule is enabled.
+    #[must_use]
+    pub fn any_security_sink_enabled(&self) -> bool {
+        if self.security_v4 {
+            self.security_codes
+                .iter()
+                .any(|(code, &severity)| is_security_sink_code(code) && severity != Severity::Off)
+        } else {
+            self.security_sink != Severity::Off
+        }
+    }
+
+    /// Whether any client-server leak security rule is enabled.
+    #[must_use]
+    pub fn any_server_leak_enabled(&self) -> bool {
+        if self.security_v4 {
+            self.security_codes
+                .iter()
+                .any(|(code, &severity)| is_server_leak_code(code) && severity != Severity::Off)
+        } else {
+            self.security_client_server_leak != Severity::Off
+        }
+    }
+
+    /// Whether any security rule (sink or server-leak) is enabled.
+    #[must_use]
+    pub fn any_security_rule_enabled(&self) -> bool {
+        self.any_security_sink_enabled() || self.any_server_leak_enabled()
+    }
+
     /// Apply a partial rules config on top. Only `Some` fields override.
-    pub const fn apply_partial(&mut self, partial: &PartialRulesConfig) {
+    pub fn apply_partial(&mut self, partial: &PartialRulesConfig) {
         apply_partial_rules!(
             self,
             partial,
@@ -909,6 +983,9 @@ impl RulesConfig {
             ]
         );
         self.apply_partial_security_and_audit(partial);
+        for (code, &severity) in &partial.security_codes {
+            self.security_codes.insert(code.clone(), severity);
+        }
     }
 
     const fn apply_partial_security_and_audit(&mut self, partial: &PartialRulesConfig) {
@@ -1032,12 +1109,40 @@ impl PartialRulesConfig {
             *severity = severity.map(cap_at_warn);
         }
     }
+
+    /// Whether this override enables any tainted-sink or hardcoded-secret rule.
+    #[must_use]
+    pub fn any_security_sink_enabled(&self) -> bool {
+        self.security_sink.is_some_and(|s| s != Severity::Off)
+            || self
+                .security_codes
+                .iter()
+                .any(|(code, &severity)| is_security_sink_code(code) && severity != Severity::Off)
+    }
+
+    /// Whether this override enables any client-server leak rule.
+    #[must_use]
+    pub fn any_server_leak_enabled(&self) -> bool {
+        self.security_client_server_leak
+            .is_some_and(|s| s != Severity::Off)
+            || self
+                .security_codes
+                .iter()
+                .any(|(code, &severity)| is_server_leak_code(code) && severity != Severity::Off)
+    }
+
+    /// Whether this override enables any security rule.
+    #[must_use]
+    pub fn any_security_rule_enabled(&self) -> bool {
+        self.any_security_sink_enabled() || self.any_server_leak_enabled()
+    }
 }
 
 /// Partial per-issue-type severity overrides. All fields are optional; omitted
 /// rules inherit their top-level severity from `rules`.
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(transform = super::rule_keys::partial_rules_schema))]
 #[serde(rename_all = "kebab-case")]
 pub struct PartialRulesConfig {
     /// Override severity for `unused-files` on matching files. Omit to inherit from top-level `rules`.
@@ -1307,16 +1412,28 @@ pub struct PartialRulesConfig {
     )]
     pub css_broken_reference: Option<Severity>,
     /// Override severity for `complexity-cyclomatic` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        alias = "high-cyclomatic-complexity",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub complexity_cyclomatic: Option<Severity>,
     /// Override severity for `complexity-cognitive` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        alias = "high-cognitive-complexity",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub complexity_cognitive: Option<Severity>,
     /// Override severity for `complexity-crap` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        alias = "high-crap-score",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub complexity_crap: Option<Severity>,
     /// Override severity for `complexity-file-lines` on matching files. Omit to inherit from top-level `rules`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, alias = "long-file", skip_serializing_if = "Option::is_none")]
     pub complexity_file_lines: Option<Severity>,
     /// Override severity for `unresolved-imports` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
@@ -1474,6 +1591,10 @@ pub struct PartialRulesConfig {
     /// Override severity for `security-sink` on matching files. Omit to inherit from top-level `rules`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub security_sink: Option<Severity>,
+    /// Per-code security severity overrides populated when an override uses v4
+    /// security rule codes or groups (`security-sinks`, `server-leaks`).
+    #[serde(skip)]
+    pub security_codes: BTreeMap<String, Severity>,
     /// Override severity for `policy-violation` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
@@ -1617,6 +1738,10 @@ pub const KNOWN_RULE_NAMES: &[&str] = &[
     "complexity-cognitive",
     "complexity-crap",
     "complexity-file-lines",
+    "high-cyclomatic-complexity",
+    "high-cognitive-complexity",
+    "high-crap-score",
+    "long-file",
     "unresolved-imports",
     "unlisted-dependencies",
     "unlisted-binaries",
@@ -1722,15 +1847,29 @@ pub const KNOWN_RULE_NAMES: &[&str] = &[
     "introduced-clone-groups",
 ];
 
+/// Whether `name` is a recognized config rule name: a `RulesConfig` field or
+/// alias, a boundary code, or a v4 security rule code or group.
+#[must_use]
+pub fn is_known_rule_name(name: &str) -> bool {
+    KNOWN_RULE_NAMES.contains(&name) || is_v4_security_rule_name(name)
+}
+
 /// Find the closest known rule name to `input` when it is plausibly a typo.
 ///
 /// Thin wrapper over [`crate::levenshtein::closest_match`] that scopes the
-/// candidate set to [`KNOWN_RULE_NAMES`]. The `'static` lifetime comes from that
-/// slice, so the suggestion can be embedded in tracing warnings without
-/// allocation. `closest_match` lowercases `input` itself.
+/// candidate set to [`KNOWN_RULE_NAMES`] plus v4 security rule codes and
+/// groups. The `'static` lifetime comes from those tables, so the suggestion
+/// can be embedded in tracing warnings without allocation. `closest_match`
+/// lowercases `input` itself.
 #[must_use]
 pub fn closest_known_rule_name(input: &str) -> Option<&'static str> {
-    crate::levenshtein::closest_match(input, KNOWN_RULE_NAMES.iter().copied())
+    crate::levenshtein::closest_match(
+        input,
+        KNOWN_RULE_NAMES
+            .iter()
+            .copied()
+            .chain(all_v4_security_rule_names()),
+    )
 }
 
 /// An unknown key found inside a `rules` (or `overrides[].rules`) object.
@@ -1762,7 +1901,7 @@ pub fn find_unknown_rule_keys(value: &serde_json::Value, context: &str) -> Vec<U
     };
 
     map.keys()
-        .filter(|key| !KNOWN_RULE_NAMES.contains(&key.as_str()))
+        .filter(|key| !is_known_rule_name(key))
         .map(|key| UnknownRuleKey {
             context: context.to_owned(),
             key: key.clone(),

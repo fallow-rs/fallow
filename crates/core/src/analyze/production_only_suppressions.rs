@@ -248,7 +248,7 @@ fn targets_kind(suppression: &Suppression, kind: IssueKind) -> bool {
     match &suppression.target {
         None => true,
         Some(SuppressionTarget::Issue(target)) => *target == kind,
-        Some(SuppressionTarget::PolicyRule(_)) => false,
+        Some(SuppressionTarget::PolicyRule(_) | SuppressionTarget::SecurityCode(_)) => false,
     }
 }
 

@@ -1342,6 +1342,11 @@ impl FallowConfig {
                     "Remove the inherited duplicates.threshold before migrating a disabled v3 gate"
                 ));
             }
+            super::rule_keys::check_migration_security_inheritance(
+                &resolver.local_values,
+                source,
+                &merged,
+            )?;
             let old_paths = ["deadCodeBaseline", "healthBaseline", "dupesBaseline"]
                 .iter()
                 .any(|key| value["audit"].get(key).is_some());
@@ -1424,7 +1429,7 @@ impl FallowConfig {
             });
         let mut merged = merged;
         super::v4_names::accept_v4_duplication_mode(&mut merged);
-        let mut config: Self = serde_json::from_value(merged).map_err(|e| {
+        let mut config: Self = serde_json::from_value(merged.clone()).map_err(|e| {
             if outside {
                 return super::outside_root::merged_error(path, local_values);
             }
@@ -1433,6 +1438,7 @@ impl FallowConfig {
             miette::miette!("{reason} in {}{hint}", path.display())
         })?;
         config.rules.private_type_leaks_configured = private_type_leaks_configured;
+        super::rule_keys::populate_v4_security_rules(&mut config, local_values, &merged, path)?;
         config.outside_keys = outside_keys;
         warn_on_unknown_workspace_keys(path, config.workspaces.as_ref(), &config.outside_keys);
         config.check_merged_values()?;
@@ -1460,6 +1466,13 @@ impl FallowConfig {
             return Err(invalid(vec![
                 "security.requestReceivers entries must be non-empty strings".to_owned(),
             ]));
+        }
+        let invalid_candidates = config.security.invalid_candidates();
+        if !invalid_candidates.is_empty() {
+            return Err(invalid(vec![format!(
+                "security.candidates contains unknown security rule names: {}",
+                invalid_candidates.join(", ")
+            )]));
         }
         let mut health_errors = config.health.threshold_override_errors();
         health_errors.extend(config.health.change_coupling.errors());

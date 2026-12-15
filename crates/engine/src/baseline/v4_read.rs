@@ -24,11 +24,56 @@ fn section_names(kind: BaselineKind) -> [&'static str; 2] {
     }
 }
 
-/// The v4 suppression codes that differ from the v3 codes.
-const RENAMED_SUPPRESSION_KINDS: [(&str, &str); 2] = [
-    ("coverage-gap", "coverage-gaps"),
-    ("weakened-test", "weakened-tests"),
+/// The v3 suppression codes that v4 renames, paired as `(v3, v4)`.
+const RENAMED_SUPPRESSION_KINDS: [(&str, &str); 3] = [
+    ("security-sink", "security-sinks"),
+    ("security-client-server-leak", "server-leaks"),
+    ("weakened-tests", "weakened-test"),
 ];
+
+/// Direction of a suppression-kind rewrite in dead-code baseline keys.
+#[derive(Clone, Copy)]
+pub(super) enum SuppressionRewrite {
+    ToV3,
+    ToV4,
+}
+
+/// Rewrite renamed suppression kinds in a `stale_suppressions` array.
+pub(super) fn rewrite_suppression_kinds(
+    section: &mut Map<String, Value>,
+    direction: SuppressionRewrite,
+) -> bool {
+    let Some(keys) = section
+        .get_mut("stale_suppressions")
+        .and_then(Value::as_array_mut)
+    else {
+        return false;
+    };
+    let mut changed = false;
+    for key in keys {
+        let Some(text) = key.as_str() else { continue };
+        if !(text.starts_with("stale-suppression:")
+            || text.starts_with("missing-suppression-reason:"))
+        {
+            continue;
+        }
+        let rewritten = RENAMED_SUPPRESSION_KINDS.iter().find_map(|&(v3, v4)| {
+            let (from, to) = match direction {
+                SuppressionRewrite::ToV3 => (v4, v3),
+                SuppressionRewrite::ToV4 => (v3, v4),
+            };
+            ["line", "file"].iter().find_map(|scope| {
+                text.strip_suffix(&format!(":comment:{from}:{scope}"))
+                    .map(|head| format!("{head}:comment:{to}:{scope}"))
+            })
+        });
+        if let Some(rewritten) = rewritten {
+            *key = Value::String(rewritten);
+            changed = true;
+        }
+    }
+    changed
+}
 
 /// Return the v3 file of `kind` for a version 4 file, or `content` for any
 /// other input. A version 4 file without a section for `kind` gives an
@@ -82,7 +127,9 @@ pub fn v3_view(content: &str, kind: BaselineKind) -> Cow<'_, str> {
         }
     }
     match kind {
-        BaselineKind::DeadCode => restore_suppression_kinds(&mut section),
+        BaselineKind::DeadCode => {
+            rewrite_suppression_kinds(&mut section, SuppressionRewrite::ToV3);
+        }
         BaselineKind::Health => restore_health_counts(&mut section),
         BaselineKind::Dupes => shorten_fingerprints(&mut section),
     }
@@ -181,33 +228,6 @@ pub fn other_sections(content: &str, saving: BaselineKind) -> Option<&'static st
     .map(BaselineKind::as_str)
 }
 
-/// Give suppression keys the v3 code of the suppressed issue kind.
-fn restore_suppression_kinds(section: &mut Map<String, Value>) {
-    let Some(keys) = section
-        .get_mut("stale_suppressions")
-        .and_then(Value::as_array_mut)
-    else {
-        return;
-    };
-    for key in keys {
-        let Some(text) = key.as_str() else { continue };
-        if !(text.starts_with("stale-suppression:")
-            || text.starts_with("missing-suppression-reason:"))
-        {
-            continue;
-        }
-        let restored = RENAMED_SUPPRESSION_KINDS.iter().find_map(|(new, old)| {
-            ["line", "file"].iter().find_map(|scope| {
-                text.strip_suffix(&format!(":comment:{new}:{scope}"))
-                    .map(|head| format!("{head}:comment:{old}:{scope}"))
-            })
-        });
-        if let Some(restored) = restored {
-            *key = Value::String(restored);
-        }
-    }
-}
-
 /// A v4 clone key holds the full 64-bit fingerprint in 16 hex digits. This
 /// build computes the low 32 bits, so keep the last 8 hex digits.
 fn shorten_fingerprints(section: &mut Map<String, Value>) {
@@ -282,7 +302,10 @@ mod tests {
             "dead_code":{"settings":{"mode":"dead-code","production":true,"type_aware":false,
                 "thresholds":{"include_entry_exports":true}},"identity":"dc1",
                 "unused_exports":["unused-export:a.ts:x"],
-                "stale_suppressions":["stale-suppression:a:b.ts:comment:coverage-gap:line",
+                "stale_suppressions":["stale-suppression:a:b.ts:comment:security-sinks:line",
+                    "stale-suppression:a.ts:comment:server-leaks:file",
+                    "stale-suppression:a.ts:comment:weakened-test:line",
+                    "stale-suppression:a.ts:comment:coverage-gaps:file",
                     "stale-suppression:a.ts:comment:unused-export:file"]},
             "health":{"settings":{"mode":"identity","production":false,"type_aware":false,
                 "thresholds":{}},"identity_finding_counts":{
@@ -295,7 +318,10 @@ mod tests {
             view(&file, BaselineKind::DeadCode),
             json!({"kind":"dead-code","identity":"dc1","scope_reasons":["production","include-entry-exports"],
                 "unused_exports":["unused-export:a.ts:x"],
-                "stale_suppressions":["stale-suppression:a:b.ts:comment:coverage-gaps:line",
+                "stale_suppressions":["stale-suppression:a:b.ts:comment:security-sink:line",
+                    "stale-suppression:a.ts:comment:security-client-server-leak:file",
+                    "stale-suppression:a.ts:comment:weakened-tests:line",
+                    "stale-suppression:a.ts:comment:coverage-gaps:file",
                     "stale-suppression:a.ts:comment:unused-export:file"]})
         );
         let health = view(&file, BaselineKind::Health);

@@ -19,6 +19,7 @@ fn analyze_with_category(include: bool, exclude: bool) -> AnalysisResults {
             exclude: exclude.then(|| vec![CATEGORY.to_string()]),
         }),
         request_receivers: Vec::new(),
+        candidates: None,
     };
     crate::run(&config).expect("analysis should succeed")
 }

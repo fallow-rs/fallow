@@ -62,8 +62,6 @@
   "unresolved-catalog-references": "error",
   "unused-dependency-overrides": "warn",
   "misconfigured-dependency-overrides": "error",
-  "security-client-server-leak": "off",
-  "security-sink": "off",
   "policy-violation": "warn",
   "invalid-client-export": "warn",
   "mixed-client-server-barrel": "warn",

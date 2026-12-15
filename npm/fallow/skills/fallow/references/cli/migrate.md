@@ -5,18 +5,19 @@ Use `fallow migrate v4` to upgrade a Fallow project.
 
 ## Upgrade to v4
 
-Run `fallow migrate v4 --dry-run --preserve-v3-severities` on the source
+Run `fallow migrate v4 --dry-run --preserve-v3-defaults` on the source
 revision that produced the baselines. Use `--config <path>` to select a
 project config. Without `--write`, the command only shows a diff. Use
 `--format json` for the file paths, diffs, and notes.
 
 Review rule suggestions, duplicate settings, and each baseline path.
-A path under `baselines` also applies outside `audit`. The severity flag
-sets implicit rule severities to their v3 values and leaves explicit rules
-in place. Omit it to use the v4 defaults for implicit rules.
+A path under `baselines` also applies outside `audit`. The defaults flag
+sets implicit rule severities and `security.candidates` to their v3 values and
+leaves explicit rules in place. Omit it to use the v4 defaults for implicit
+rules and security detection.
 
 After approval, repeat the preview command with `--write` in place of
-`--dry-run`. Read the new files with v4. For an embedded regression
+`--dry-run`. Read the new files with v3.59 or v4. For an embedded regression
 baseline, pass `--regression-baseline fallow-regression.json` with
 `--fail-on-regression`.
 

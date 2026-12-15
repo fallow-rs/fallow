@@ -1187,7 +1187,7 @@ fn added_fallow_ignore(list: &[Suppression], finding: &RawFinding) -> Option<Dif
         names_security |= matches!(
             suppression.issue_kind_target(),
             Some(IssueKind::SecuritySink | IssueKind::SecurityClientServerLeak)
-        );
+        ) || suppression.security_code_target().is_some();
         if let Some(token) = suppression.target_token() {
             kinds.push(token);
         }

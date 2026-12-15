@@ -28,13 +28,29 @@ fn branchy(name: &str) -> String {
 
 const V3_CONFIG: &str = r#"{
   "duplicates": { "minLines": 5, "mode": "mild" },
-  "health": { "maxCyclomatic": 10 },
+  "health": { "maxCyclomatic": 10, "maxFileLines": 200 },
   "rules": {
     "unused-exports": "error",
     "unused-files": "warn",
     "unused-dependencies": "error",
-    "boundary-violation": "error"
-  }
+    "boundary-violation": "error",
+    "coverage-gaps": "warn",
+    "complexity-cyclomatic": "warn",
+    "complexity-cognitive": "warn",
+    "complexity-crap": "warn",
+    "complexity-file-lines": "warn",
+    "security-sink": "off",
+    "security-client-server-leak": "warn"
+  },
+  "overrides": [
+    {
+      "files": ["src/gen/**"],
+      "rules": {
+        "security-sink": "off",
+        "security-client-server-leak": "off"
+      }
+    }
+  ]
 }
 "#;
 
@@ -66,7 +82,7 @@ fn write_project(root: &Path) {
     )
     .unwrap();
     fs::write(root.join(".fallowrc.json"), V3_CONFIG).unwrap();
-    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(root.join("src/gen")).unwrap();
     fs::write(root.join("src/a.ts"), branchy("worka")).unwrap();
     fs::write(root.join("src/b.ts"), branchy("workb")).unwrap();
     fs::write(
@@ -76,9 +92,40 @@ fn write_project(root: &Path) {
     )
     .unwrap();
     fs::write(
+        root.join("src/secret.ts"),
+        "export function secret() {\n  return process.env.DATABASE_SECRET;\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/client-suppressed.ts"),
+        "\"use client\";\n\
+         // fallow-ignore-file security-client-server-leak -- reviewed public facade\n\
+         import { secret } from './secret';\n\
+         export function renderSafe(input: string, el: { innerHTML: string }) {\n\
+           // fallow-ignore-next-line security-sink -- sanitized upstream\n\
+           el.innerHTML = input;\n\
+           // fallow-ignore-next-line security-sink -- stale sink comment\n\
+           const safe = secret();\n\
+           return safe;\n\
+         }\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/gen/ignored.ts"),
+        "\"use client\";\n\
+         import { secret } from '../secret';\n\
+         export function genSink(input: string, el: { innerHTML: string }) {\n\
+           el.innerHTML = input;\n\
+           return secret();\n\
+         }\n",
+    )
+    .unwrap();
+    fs::write(
         root.join("src/index.ts"),
         "import { worka } from './a';\nimport { workb } from './b';\nimport { used } from './e';\n\
-         console.log(worka(1), workb(2), used);\n",
+         import { renderSafe } from './client-suppressed';\n\
+         import { genSink } from './gen/ignored';\n\
+         console.log(worka(1), workb(2), used, renderSafe, genSink);\n",
     )
     .unwrap();
 }
@@ -147,6 +194,8 @@ fn strip_run_identity(value: &mut serde_json::Value) {
                 "head",
                 "span_start",
                 "span_end",
+                // Committing rewritten suppression comments adds one commit to git history.
+                "commits_analyzed",
             ] {
                 map.remove(key);
             }
@@ -177,6 +226,8 @@ fn reports(root: &Path) -> Reports {
         vec!["dead-code"],
         vec!["health"],
         vec!["dupes"],
+        vec!["duplication"],
+        vec!["security"],
         vec!["audit", "--base", "main"],
     ]
     .into_iter()
@@ -215,13 +266,41 @@ fn migrate_v4_write_keeps_each_v3_report() {
         "--root",
         root.to_str().unwrap(),
         "--write",
-        "--preserve-v3-severities",
+        "--preserve-v3-defaults",
     ]);
     assert_eq!(write.code, 0, "{}\n{}", write.stdout, write.stderr);
     let config = fs::read_to_string(root.join(".fallowrc.json")).unwrap();
     assert!(config.contains("\"duplication\""), "{config}");
     assert!(config.contains("\"unused-export\""), "{config}");
+    assert!(
+        config.contains("\"high-cyclomatic-complexity\""),
+        "{config}"
+    );
+    assert!(config.contains("\"high-cognitive-complexity\""), "{config}");
+    assert!(config.contains("\"high-crap-score\""), "{config}");
+    assert!(config.contains("\"long-file\""), "{config}");
+    assert!(config.contains("\"coverage-gaps\""), "{config}");
+    assert!(config.contains("\"security-sinks\""), "{config}");
+    assert!(config.contains("\"server-leaks\""), "{config}");
+    let client_src = fs::read_to_string(root.join("src/client-suppressed.ts")).unwrap();
+    assert!(
+        client_src.contains("fallow-ignore-file server-leaks"),
+        "{client_src}"
+    );
+    assert!(
+        client_src.contains("fallow-ignore-next-line security-sinks"),
+        "{client_src}"
+    );
     assert!(script_words(root, "clones").contains(&"duplication".to_owned()));
+    let prune = run_fallow_raw(&[
+        "baselines",
+        "prune",
+        "--check",
+        "--root",
+        root.to_str().unwrap(),
+        "--quiet",
+    ]);
+    assert_eq!(prune.code, 0, "{}\n{}", prune.stdout, prune.stderr);
     commit_all(root, "migrate");
     git(root, &["checkout", "-q", "feature"]);
     git(

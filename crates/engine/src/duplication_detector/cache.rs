@@ -446,6 +446,15 @@ impl CachedTokenFile {
                         suppression.policy_pack.clone(),
                         suppression.policy_rule_id.clone(),
                     )))
+                } else if matches!(
+                    IssueKind::from_discriminant(suppression.kind),
+                    Some(IssueKind::SecuritySink | IssueKind::SecurityClientServerLeak)
+                ) && !suppression.policy_rule_id.is_empty()
+                {
+                    fallow_types::security_rules::canonical_security_rule_code(
+                        &suppression.policy_rule_id,
+                    )
+                    .map(SuppressionTarget::SecurityCode)
                 } else {
                     IssueKind::from_discriminant(suppression.kind).map(SuppressionTarget::Issue)
                 };
@@ -505,6 +514,14 @@ fn cached_suppression(suppression: &Suppression) -> CachedSuppression {
             target.pack.clone(),
             target.rule_id.clone(),
         ),
+        Some(SuppressionTarget::SecurityCode(code)) => {
+            let group = if fallow_types::security_rules::is_server_leak_code(code) {
+                IssueKind::SecurityClientServerLeak
+            } else {
+                IssueKind::SecuritySink
+            };
+            (group.to_discriminant(), String::new(), (*code).to_owned())
+        }
     };
     CachedSuppression {
         line: suppression.line,

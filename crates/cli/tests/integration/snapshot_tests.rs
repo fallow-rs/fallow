@@ -678,6 +678,8 @@ fn sarif_mixed_severity_snapshot() {
         diverged_clone_sibling: fallow_config::Severity::Warn,
         introduced_clone_group: fallow_config::Severity::Warn,
         added_dependency: fallow_config::Severity::Warn,
+        security_codes: std::collections::BTreeMap::new(),
+        security_v4: false,
     };
     let sarif = build_sarif(&results, &root, &rules);
     let json_str = serde_json::to_string_pretty(&sarif).expect("should serialize");
@@ -1657,6 +1659,8 @@ fn codeclimate_mixed_severity_snapshot() {
         diverged_clone_sibling: fallow_config::Severity::Warn,
         introduced_clone_group: fallow_config::Severity::Warn,
         added_dependency: fallow_config::Severity::Warn,
+        security_codes: std::collections::BTreeMap::new(),
+        security_v4: false,
     };
     let cc = codeclimate_issues_to_value(&build_codeclimate(&results, &root, &rules));
     let json_str = serde_json::to_string_pretty(&cc).expect("should serialize");

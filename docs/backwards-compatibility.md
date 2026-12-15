@@ -1665,8 +1665,9 @@ These are documented for the rare CI script that depended on the old behavior. N
 ## Config format migration
 
 Use `fallow migrate v4` to preview a project upgrade. Add
-`--preserve-v3-severities` to set the implicit rule severities to their v3
-values. Review the diff before you add `--write`. The output files require v4.
+`--preserve-v3-defaults` to set the implicit rule severities and security
+candidates to their v3 values. Review the diff before you add `--write`. The
+output files work on v3.59 and v4.
 
 The JSON preview (`--format json`) has `kind: "migrate-v4"`, `dry_run`, a
 `changes` array of project-relative paths and unified diffs, and a `notes`

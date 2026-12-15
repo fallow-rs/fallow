@@ -118,6 +118,7 @@ mod schema;
 mod scope_path;
 mod security;
 mod security_help;
+mod security_rule_selection;
 mod selector;
 #[path = "coverage/setup_cli.rs"]
 mod setup_cli;

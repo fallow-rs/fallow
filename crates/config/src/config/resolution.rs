@@ -541,8 +541,43 @@ fn detection_config_json(config: &FallowConfig) -> String {
         for key in NON_DETECTION_CONFIG_KEYS {
             map.shift_remove(*key);
         }
+        if config.rules.security_v4 {
+            inject_v4_security_codes(config, map);
+        }
     }
     canonical_json(value).to_string()
+}
+
+fn inject_v4_security_codes(
+    config: &FallowConfig,
+    map: &mut serde_json::Map<String, serde_json::Value>,
+) {
+    map.insert("security_v4".to_owned(), serde_json::Value::Bool(true));
+    if let Some(serde_json::Value::Object(rules_map)) = map.get_mut("rules") {
+        insert_security_codes(rules_map, &config.rules.security_codes);
+    }
+    if let Some(serde_json::Value::Array(overrides)) = map.get_mut("overrides") {
+        for (entry, item) in config.overrides.iter().zip(overrides.iter_mut()) {
+            if let Some(rules_map) = item
+                .get_mut("rules")
+                .and_then(serde_json::Value::as_object_mut)
+            {
+                insert_security_codes(rules_map, &entry.rules.security_codes);
+            }
+        }
+    }
+}
+
+fn insert_security_codes(
+    rules_map: &mut serde_json::Map<String, serde_json::Value>,
+    codes: &std::collections::BTreeMap<String, Severity>,
+) {
+    for (code, severity) in codes {
+        rules_map.insert(
+            code.clone(),
+            serde_json::Value::String(severity.to_string()),
+        );
+    }
 }
 
 /// Default per-file size ceiling (in megabytes) for source discovery. A value
@@ -1503,14 +1538,12 @@ impl ResolvedConfig {
     /// cache records which entries hold them.
     #[must_use]
     pub fn reads_security_facts(&self) -> bool {
-        let on = |severity: crate::Severity| severity != crate::Severity::Off;
         self.security_facts_requested
-            || on(self.rules.security_sink)
-            || on(self.rules.security_client_server_leak)
-            || self.overrides.iter().any(|overrides| {
-                overrides.rules.security_sink.is_some_and(on)
-                    || overrides.rules.security_client_server_leak.is_some_and(on)
-            })
+            || self.rules.any_security_rule_enabled()
+            || self
+                .overrides
+                .iter()
+                .any(|overrides| overrides.rules.any_security_rule_enabled())
     }
 
     /// Whether the run reads the component contracts of the modules: the

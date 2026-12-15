@@ -4,6 +4,7 @@ mod files;
 mod invocation_files;
 pub mod invocations;
 mod rule_codes;
+mod security;
 mod suppression_tokens;
 mod suppressions;
 mod yaml_commands;
@@ -25,7 +26,7 @@ use files::{Edit, Plan};
 pub enum Upgrade {
     /// Preview the v4 upgrade of the Fallow config and its baseline files.
     ///
-    /// Check the diff before you use --write. The new files require v4.
+    /// Check the diff before you use --write. The new files work on v3.59 and v4.
     /// Use --config to select a config in the project.
     V4 {
         /// Apply the changes to the config and baseline files.
@@ -36,23 +37,23 @@ pub enum Upgrade {
         #[arg(long)]
         dry_run: bool,
 
-        /// Set implicit rule severities to their v3 values.
+        /// Pin implicit rule severities and security candidates to v3 defaults.
         #[arg(long)]
-        preserve_v3_severities: bool,
+        preserve_v3_defaults: bool,
     },
 }
 
 pub fn run(dispatch: &DispatchContext<'_>, command: Upgrade) -> ExitCode {
     let Upgrade::V4 {
         write,
-        preserve_v3_severities,
+        preserve_v3_defaults,
         ..
     } = command;
     let result = plan(
         dispatch.root,
         dispatch.cli.config.as_deref(),
         dispatch.cli.regression_baseline.as_deref(),
-        preserve_v3_severities,
+        preserve_v3_defaults,
     )
     .and_then(|plan| {
         if write {
@@ -121,7 +122,38 @@ fn settings(mut copy: Value) -> Result<FallowConfig, String> {
             _ => {}
         }
     }
-    serde_json::from_value(copy).map_err(|e| format!("Invalid Fallow config: {e}"))
+    let top_security_codes = fallow_config::extract_security_codes(copy.get("rules"))?;
+    let override_security_codes: Vec<_> = copy
+        .get("overrides")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .map(|item| fallow_config::extract_security_codes(item.get("rules")))
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .transpose()?
+        .unwrap_or_default();
+    let mut config: FallowConfig =
+        serde_json::from_value(copy).map_err(|e| format!("Invalid Fallow config: {e}"))?;
+    config.rules.security_codes = top_security_codes;
+    for (entry, codes) in config.overrides.iter_mut().zip(override_security_codes) {
+        entry.rules.security_codes = codes;
+    }
+    config.rules.security_v4 = config.security.candidates.is_some()
+        || !config.rules.security_codes.is_empty()
+        || config
+            .overrides
+            .iter()
+            .any(|entry| !entry.rules.security_codes.is_empty());
+    let invalid_candidates = config.security.invalid_candidates();
+    if !invalid_candidates.is_empty() {
+        return Err(format!(
+            "security.candidates contains unknown security rule names: {}",
+            invalid_candidates.join(", ")
+        ));
+    }
+    Ok(config)
 }
 
 fn plan(
@@ -135,7 +167,7 @@ fn plan(
         .map(|path| root.join(path))
         .or_else(|| fallow_engine::project_config::find_config_file(&root))
     else {
-        return regression_plan(&root, regression);
+        return no_config_plan(&root, regression, preserve);
     };
     let mut plan = Plan::new(&root);
     let mut file = Edit::read(&root, &path)?;
@@ -145,6 +177,7 @@ fn plan(
         ConfigFormat::Json
     };
     let before = parse(&file.before, format)?;
+    fallow_config::check_mixed_security_config(&before)?;
     let mut effective = if before.get("extends").is_some() {
         let (merged, packages) =
             FallowConfig::migration_input(&root, &path, &rule_codes::needs_upgrade)
@@ -236,17 +269,49 @@ fn plan(
     Ok(plan)
 }
 
-/// A project without a Fallow config can still have regression files.
-fn regression_plan(root: &Path, regression: Option<&Path>) -> Result<Plan, String> {
+/// Build the `.fallowrc.json` object created when no config file exists and
+/// `--preserve-v3-defaults` is passed.
+fn default_preserved_config() -> Result<Value, String> {
+    let mut config = json!({
+        "rules": {},
+        "security": {
+            "candidates": [
+                fallow_types::security_rules::SECURITY_SINKS_GROUP,
+                fallow_types::security_rules::SERVER_LEAKS_GROUP
+            ]
+        }
+    });
+    let effective = config.clone();
+    config::pin_severities(&mut config, &effective)?;
+    rule_codes::to_v4(&mut config, Vec::new())?;
+    Ok(config)
+}
+
+/// A project without a Fallow config can still have regression files, or create
+/// `.fallowrc.json` when `--preserve-v3-defaults` is passed.
+fn no_config_plan(root: &Path, regression: Option<&Path>, preserve: bool) -> Result<Plan, String> {
     let mut plan = Plan::new(root);
-    plan.notes
-        .push("No Fallow config found. Only the regression files are upgraded.".into());
+    if preserve {
+        let config = default_preserved_config()?;
+        let content = format!(
+            "{}\n",
+            serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?
+        );
+        plan.create(PathBuf::from(".fallowrc.json"), content)?;
+    } else {
+        plan.notes
+            .push("No Fallow config found. Only the regression files are upgraded.".into());
+    }
     let default = root.join(REGRESSION_FILE);
     if default.try_exists().map_err(|e| e.to_string())? {
         add_regression(&mut plan, &default)?;
     }
     if let Some(path) = regression {
         add_regression(&mut plan, &root.join(path))?;
+    }
+    if preserve {
+        invocation_files::add(&mut plan)?;
+        suppressions::add_edits(&mut plan, &FallowConfig::default())?;
     }
     Ok(plan)
 }

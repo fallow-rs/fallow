@@ -9170,7 +9170,7 @@
           "hidden": false,
           "hidden_in_short_help": false,
           "global": false,
-          "help_heading": null,
+          "help_heading": "Coverage",
           "required": false,
           "conflicts_with": [],
           "negates": null,
@@ -9197,7 +9197,7 @@
           "hidden": false,
           "hidden_in_short_help": false,
           "global": false,
-          "help_heading": null,
+          "help_heading": "Coverage",
           "required": false,
           "conflicts_with": [],
           "negates": null,
@@ -9224,7 +9224,7 @@
           "hidden": false,
           "hidden_in_short_help": false,
           "global": false,
-          "help_heading": null,
+          "help_heading": "Scope",
           "required": false,
           "conflicts_with": [],
           "negates": null,
@@ -9260,11 +9260,11 @@
           "default": null,
           "env": null,
           "help": "Opt-in regression gate: exit with code 8 when the change adds a security-sink candidate (`new`) or makes one reachable from an entry point (`newly-reachable`)",
-          "long_help": "Opt-in regression gate: exit with code 8 when the change adds a security-sink candidate (`new`) or makes one reachable from an entry point (`newly-reachable`).\n\n`new` needs a diff source (`--changed-since`, `--diff-file`, or `--diff-stdin`) and checks changed lines only. `newly-reachable` compares with the base tree of `--changed-since <ref>`; a diff-only input exits with code 2.\n\nOn a failed verdict, human output says `REVIEW REQUIRED`. JSON output adds a `gate` block (`mode`, `verdict`, `new_count`), and SARIF output holds the verdict in `run.properties.fallowGate`.",
+          "long_help": "Opt-in regression gate: exit with code 8 when the change adds a security-sink candidate (`new`) or makes one reachable from an entry point (`newly-reachable`).\n\n`new` needs a diff source (`--changed-since`, `--diff-file`, or `--diff-stdin`) and checks changed lines only. `newly-reachable` compares with the base tree of `--changed-since <ref>`; a diff-only input exits with code 2. On failure, human output says `REVIEW REQUIRED`, JSON adds a `gate` block, and SARIF sets `run.properties.fallowGate`.",
           "hidden": false,
           "hidden_in_short_help": false,
           "global": false,
-          "help_heading": null,
+          "help_heading": "Gates",
           "required": false,
           "conflicts_with": [],
           "negates": null,
@@ -9289,9 +9289,691 @@
           "hidden": false,
           "hidden_in_short_help": false,
           "global": false,
-          "help_heading": null,
+          "help_heading": "Output",
           "required": false,
           "conflicts_with": [],
+          "negates": null,
+          "negated_by": null
+        },
+        {
+          "id": "only_rules",
+          "long": "--only-rules",
+          "short": null,
+          "aliases": [],
+          "value_name": "RULES",
+          "value_names": [
+            "RULES"
+          ],
+          "value_optional": false,
+          "action": "append",
+          "takes_value": true,
+          "multiple": true,
+          "possible_values": [
+            {
+              "name": "angular-trusted-html",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "cleartext-transport",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "code-injection",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "command-injection",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "dangerous-html",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "deprecated-cipher",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "dom-document-write",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "dynamic-module-load",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "dynamic-regex",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "electron-unsafe-webpreferences",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "hardcoded-secret",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "header-injection",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "insecure-cookie",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "insecure-randomness",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "insecure-temp-file",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "jquery-html",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "jwt-alg-none",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "jwt-verify-missing-algorithms",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "llm-call-injection",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "mass-assignment",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "mysql-multiple-statements",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "nextjs-open-redirect",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "nosql-injection",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "open-redirect",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "path-traversal",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "permissive-cors",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "postmessage-wildcard-origin",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "prototype-pollution",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "react-router-open-redirect",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "redos-regex",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "remix-open-redirect",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "resource-amplification",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "route-send-file",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "secret-pii-log",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "secret-to-network",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "sql-injection",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "ssrf",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "ssti",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "template-escape-bypass",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "tls-validation-disabled",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unsafe-buffer-alloc",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unsafe-deserialization",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "weak-crypto",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "webview-injection",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "world-writable-permission",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "xpath-injection",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "xxe",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "zip-slip",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "client-server-leak",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "server-only-import",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "security-sinks",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "server-leaks",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            }
+          ],
+          "default": null,
+          "env": null,
+          "help": "Report only these security rules. A name is a rule code (for example `sql-injection`, `client-server-leak`, `hardcoded-secret`) or a group: `security-sinks`, `server-leaks`. Comma-separated or repeated. An empty list reports nothing. `security-sinks` does not enable opt-in rules",
+          "long_help": null,
+          "hidden": false,
+          "hidden_in_short_help": false,
+          "global": false,
+          "help_heading": "Rule selection",
+          "required": false,
+          "conflicts_with": [],
+          "negates": null,
+          "negated_by": null
+        },
+        {
+          "id": "skip_rules",
+          "long": "--skip-rules",
+          "short": null,
+          "aliases": [],
+          "value_name": "RULES",
+          "value_names": [
+            "RULES"
+          ],
+          "value_optional": false,
+          "action": "append",
+          "takes_value": true,
+          "multiple": true,
+          "possible_values": [
+            {
+              "name": "angular-trusted-html",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "cleartext-transport",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "code-injection",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "command-injection",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "dangerous-html",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "deprecated-cipher",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "dom-document-write",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "dynamic-module-load",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "dynamic-regex",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "electron-unsafe-webpreferences",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "hardcoded-secret",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "header-injection",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "insecure-cookie",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "insecure-randomness",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "insecure-temp-file",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "jquery-html",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "jwt-alg-none",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "jwt-verify-missing-algorithms",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "llm-call-injection",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "mass-assignment",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "mysql-multiple-statements",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "nextjs-open-redirect",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "nosql-injection",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "open-redirect",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "path-traversal",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "permissive-cors",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "postmessage-wildcard-origin",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "prototype-pollution",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "react-router-open-redirect",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "redos-regex",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "remix-open-redirect",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "resource-amplification",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "route-send-file",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "secret-pii-log",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "secret-to-network",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "sql-injection",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "ssrf",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "ssti",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "template-escape-bypass",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "tls-validation-disabled",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unsafe-buffer-alloc",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unsafe-deserialization",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "weak-crypto",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "webview-injection",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "world-writable-permission",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "xpath-injection",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "xxe",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "zip-slip",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "client-server-leak",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "server-only-import",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "security-sinks",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "server-leaks",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            }
+          ],
+          "default": null,
+          "env": null,
+          "help": "Report every security rule except these. Takes the same names as `--only-rules`",
+          "long_help": null,
+          "hidden": false,
+          "hidden_in_short_help": false,
+          "global": false,
+          "help_heading": "Rule selection",
+          "required": false,
+          "conflicts_with": [
+            "--only-rules"
+          ],
           "negates": null,
           "negated_by": null
         }
@@ -16164,7 +16846,7 @@
           "aliases": [],
           "help_group": null,
           "about": "Preview the v4 upgrade of the Fallow config and its baseline files",
-          "long_about": "Preview the v4 upgrade of the Fallow config and its baseline files.\n\nCheck the diff before you use --write. The new files require v4. Use --config to select a config in the project.",
+          "long_about": "Preview the v4 upgrade of the Fallow config and its baseline files.\n\nCheck the diff before you use --write. The new files work on v3.59 and v4. Use --config to select a config in the project.",
           "hidden": false,
           "usage": "fallow migrate v4 [OPTIONS]",
           "always_json": false,
@@ -16224,8 +16906,8 @@
               "negated_by": null
             },
             {
-              "id": "preserve_v3_severities",
-              "long": "--preserve-v3-severities",
+              "id": "preserve_v3_defaults",
+              "long": "--preserve-v3-defaults",
               "short": null,
               "aliases": [],
               "value_name": null,
@@ -16237,7 +16919,7 @@
               "possible_values": [],
               "default": null,
               "env": null,
-              "help": "Set implicit rule severities to their v3 values",
+              "help": "Pin implicit rule severities and security candidates to v3 defaults",
               "long_help": null,
               "hidden": false,
               "hidden_in_short_help": false,

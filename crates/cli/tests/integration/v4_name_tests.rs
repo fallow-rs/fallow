@@ -205,7 +205,7 @@ fn migrate_v4_renames_keys_in_place_and_a_second_run_changes_nothing() {
         let mut args = vec![
             "migrate",
             "v4",
-            "--preserve-v3-severities",
+            "--preserve-v3-defaults",
             "--format",
             "json",
         ];

@@ -167,6 +167,10 @@ pub struct SecurityOptions<'a> {
     pub runtime_coverage: Option<&'a Path>,
     /// Threshold for hot-path classification when `--runtime-coverage` is set.
     pub min_invocations_hot: u64,
+    /// `--only-rules` security rule codes or groups.
+    pub only_rules: Option<&'a [String]>,
+    /// `--skip-rules` security rule codes or groups.
+    pub skip_rules: Option<&'a [String]>,
     /// Include security-specific `_meta` in JSON output.
     pub explain: bool,
 }
@@ -311,6 +315,8 @@ pub fn benchmark_security_json(root: &Path, threads: usize) -> Result<(usize, us
         gate: None,
         runtime_coverage: None,
         min_invocations_hot: crate::DEFAULT_MIN_INVOCATIONS_HOT,
+        only_rules: None,
+        skip_rules: None,
         explain: false,
     };
     let (output, _) = build_security_command_output(&opts, Instant::now())?;
@@ -360,6 +366,8 @@ pub fn create_security_survivors_benchmark_corpus(
         gate: None,
         runtime_coverage: None,
         min_invocations_hot: crate::DEFAULT_MIN_INVOCATIONS_HOT,
+        only_rules: None,
+        skip_rules: None,
         explain: false,
     };
     let (output, _) = build_security_command_output(&opts, Instant::now())?;
@@ -513,6 +521,11 @@ fn build_security_command_output(
 
     let configured_severities = security_rule_severities(&config);
     enable_security_rules(&mut config);
+    crate::security_rule_selection::apply_security_rule_selection(
+        &mut config,
+        opts.only_rules,
+        opts.skip_rules,
+    );
     let effective_severities = security_rule_severities(&config);
 
     let gate_new_diff = gate_new::resolve(opts)?;
@@ -641,10 +654,8 @@ pub fn validate_derived_security_output(
 }
 
 fn security_rule_severities(config: &fallow_config::ResolvedConfig) -> SecurityRuleSeverities {
-    SecurityRuleSeverities {
-        leak: config.rules.security_client_server_leak,
-        sink: config.rules.security_sink,
-    }
+    let (leak, sink) = crate::security_rule_selection::summary_rule_severities(config);
+    SecurityRuleSeverities { leak, sink }
 }
 
 fn build_security_output(input: SecurityOutputInput<'_, '_>) -> SecurityOutput {
@@ -654,7 +665,7 @@ fn build_security_output(input: SecurityOutputInput<'_, '_>) -> SecurityOutput {
         schema_version: SecuritySchemaVersion::V8,
         version: ToolVersion(env!("CARGO_PKG_VERSION").to_string()),
         elapsed_ms: ElapsedMs(input.started.elapsed().as_millis() as u64),
-        config: security_output_config(
+        config: crate::security_rule_selection::build_security_output_config(
             input.config,
             input.configured_severities.leak,
             input.effective_severities.leak,
@@ -864,30 +875,6 @@ fn prepare_security_findings(
     }
 }
 
-fn security_output_config(
-    config: &fallow_config::ResolvedConfig,
-    configured_severity: Severity,
-    effective_severity: Severity,
-    configured_sink_severity: Severity,
-    effective_sink_severity: Severity,
-) -> SecurityOutputConfig {
-    let categories = config.security.categories.as_ref();
-    SecurityOutputConfig {
-        rules: SecurityOutputRulesConfig {
-            security_client_server_leak: SecurityRuleSeverityConfig {
-                configured: configured_severity,
-                effective: effective_severity,
-            },
-            security_sink: SecurityRuleSeverityConfig {
-                configured: configured_sink_severity,
-                effective: effective_sink_severity,
-            },
-        },
-        categories_include: categories.and_then(|categories| categories.include.clone()),
-        categories_exclude: categories.and_then(|categories| categories.exclude.clone()),
-    }
-}
-
 fn apply_changed_scope(opts: &SecurityOptions<'_>, results: &mut AnalysisResults) {
     if let Some(git_ref) = opts.changed_since
         && let Some(changed) = crate::requests::resolve_changed_since(opts.root, git_ref)
@@ -1045,6 +1032,11 @@ fn compute_base_security_snapshot(
         .config()
         .clone();
     enable_security_rules(&mut base_config);
+    crate::security_rule_selection::apply_security_rule_selection(
+        &mut base_config,
+        opts.only_rules,
+        opts.skip_rules,
+    );
     let mut base_analysis = analyze_security_candidates(&base_opts, &base_config)?;
     scope_base_snapshot_to_workspaces(opts, &base_root, &base_config, &mut base_analysis.results)?;
     Ok(SecurityKeySnapshot {
@@ -1109,16 +1101,12 @@ fn security_base_snapshot_cache_key(
     config: &fallow_config::ResolvedConfig,
     base_sha: &str,
 ) -> Result<SecurityBaseSnapshotCacheKey, ExitCode> {
-    let payload = serde_json::json!({
-        "cache_version": SECURITY_BASE_SNAPSHOT_CACHE_VERSION,
-        "cli_version": env!("CARGO_PKG_VERSION"),
-        "base_sha": base_sha,
-        "config_hash": format!("{:016x}", config.cache_config_hash),
-        "security_client_server_leak": format!("{:?}", config.rules.security_client_server_leak),
-        "security_sink": format!("{:?}", config.rules.security_sink),
-        "workspace": opts.workspace,
-        "changed_workspaces": opts.changed_workspaces,
-    });
+    let payload = crate::security_rule_selection::base_snapshot_cache_payload(
+        SECURITY_BASE_SNAPSHOT_CACHE_VERSION,
+        opts,
+        config,
+        base_sha,
+    );
     let bytes = serde_json::to_vec(&payload).map_err(|err| {
         emit_input_error(
             &format!("failed to build security gate cache key: {err}"),
@@ -1147,7 +1135,7 @@ fn analyze_security_candidates(
     config: &fallow_config::ResolvedConfig,
 ) -> Result<SecurityAnalysisState, ExitCode> {
     let session = crate::cli_production::dead_code_runnable(opts.run, opts.output)?
-        .open_session_adjusted(SessionAdjustments::with_rules(config.rules.clone()));
+        .open_session_adjusted(SessionAdjustments::for_security(config));
     let changed_since_files = if opts.changed_since.is_some() {
         session.files().to_vec()
     } else {
@@ -3596,6 +3584,8 @@ mod tests {
             gate: None,
             runtime_coverage: None,
             min_invocations_hot: 100,
+            only_rules: None,
+            skip_rules: None,
             explain: false,
         }
     }
