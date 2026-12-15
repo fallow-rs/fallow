@@ -1043,7 +1043,7 @@ fn discover_all_entry_points(
     }
     spans.dynamic_ms = split_ms(&mut mark);
     discover::record_entry_pattern_effect(input.config, input.files, &entry_points, other_sources);
-    discover::add_static_site_index(&mut entry_points, &input.config.root, input.files);
+    entry_points.add_html_entries(input.config, input.workspaces, input.files);
     discover::move_web_server_app_entries(&mut entry_points, input.config, input.plugin_result);
     let deduped = entry_points.dedup();
     spans.dedup_ms = split_ms(&mut mark);

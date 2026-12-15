@@ -145,6 +145,7 @@ pub use dom_classes::{DomClassScan, scan_dom_class_values};
 pub use function_contracts::{ParameterCondition, parameter_conditions};
 pub use generated_file::is_generated_file;
 pub use glimmer::{is_glimmer_file, strip_glimmer_templates};
+pub use html::html_has_local_references;
 pub use js_text::JsText;
 pub use mdx::{extract_mdx_statements, extract_mdx_statements_mapped};
 pub(crate) use nesting::parse_style_bounded;

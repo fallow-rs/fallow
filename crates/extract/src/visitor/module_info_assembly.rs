@@ -343,6 +343,26 @@ impl ModuleInfoExtractor {
         self.merge_framework_info(info);
     }
 
+    /// Whether an inline HTML script references a local or package module,
+    /// dynamic import pattern, or worker script.
+    pub(crate) fn has_html_inline_module_references(mut self) -> bool {
+        self.finalize_worker_script_urls();
+        self.imports
+            .iter()
+            .any(|imp| !crate::html::is_remote_url(&imp.source))
+            || self
+                .dynamic_imports
+                .iter()
+                .any(|imp| !crate::html::is_remote_url(&imp.source))
+            || !self.dynamic_import_patterns.is_empty()
+            || self.semantic_facts.iter().any(|fact| {
+                matches!(
+                    fact,
+                    SemanticFact::WorkerScriptUrl(url) if !crate::html::is_remote_url(&url.source)
+                )
+            })
+    }
+
     fn merge_module_graph(
         &mut self,
         info: &mut ModuleInfo,

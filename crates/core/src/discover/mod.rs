@@ -49,7 +49,6 @@ pub(crate) use parse_scripts::CommandRefContext;
 pub(crate) use production_excludes::production_exclude_globs;
 pub use production_excludes::{PRODUCTION_EXCLUDE_PATTERNS, test_file_patterns};
 pub(crate) use source_probe::{probe_directory_index, probe_runnable_file};
-pub(crate) use static_site_index::add_static_site_index;
 pub(crate) use walk::discover_files_with_additional_hidden_dirs;
 pub use walk::{
     DiscoveredSources, SOURCE_EXTENSIONS, discover_files, discover_files_and_config_candidates,

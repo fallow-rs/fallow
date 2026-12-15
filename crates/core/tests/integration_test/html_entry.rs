@@ -552,3 +552,357 @@ fn html_page_credits_worker_string_url_against_document() {
         .collect();
     assert!(unresolved.is_empty(), "unresolved imports: {unresolved:?}");
 }
+
+fn relative_unused_files(
+    root: &std::path::Path,
+    results: &fallow_types::results::AnalysisResults,
+) -> Vec<String> {
+    let mut unused: Vec<String> = results
+        .unused_files
+        .iter()
+        .map(|f| {
+            f.file
+                .path
+                .strip_prefix(root)
+                .unwrap_or(&f.file.path)
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+    unused.sort();
+    unused
+}
+
+/// A nested HTML page credits the scripts, stylesheets, and inline module
+/// imports that it loads, while an unreferenced sibling remains unused.
+/// Regression test for issue #6645.
+#[test]
+fn nested_html_page_credits_referenced_scripts_and_stylesheets() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("tools/view")).unwrap();
+
+    std::fs::write(
+        root.join("package.json"),
+        r#"{ "name": "repro", "private": true, "type": "module" }"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("src/index.js"), "export const a = 1;\n").unwrap();
+    std::fs::write(
+        root.join("tools/view/index.html"),
+        concat!(
+            "<!doctype html><html><head>",
+            "<link rel=\"stylesheet\" href=\"./style.css\">",
+            "</head><body>",
+            "<script type=\"module\" src=\"./app.js\"></script>",
+            "<script src=\"./classic.js\"></script>",
+            "<script type=\"module\">import './inline-dep.js';</script>",
+            "</body></html>\n",
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("tools/view/about.html"),
+        "<!doctype html><html><body><script type=\"module\" src=\"./about.js\"></script></body></html>\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("tools/view/app.js"), "console.log('app');\n").unwrap();
+    std::fs::write(
+        root.join("tools/view/classic.js"),
+        "console.log('classic');\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("tools/view/inline-dep.js"),
+        "console.log('inline');\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("tools/view/about.js"), "console.log('about');\n").unwrap();
+    std::fs::write(root.join("tools/view/style.css"), "body { margin: 0; }\n").unwrap();
+    std::fs::write(
+        root.join("tools/view/orphan.js"),
+        "export const dead = 1;\n",
+    )
+    .unwrap();
+
+    let config = create_config(root.to_path_buf());
+    let results = crate::run(&config).expect("analysis should succeed");
+
+    assert_eq!(
+        relative_unused_files(root, &results),
+        vec!["tools/view/orphan.js"]
+    );
+}
+
+/// A nested HTML page credits its script even when `package.json` owns the
+/// package entry points via `main`, while a stale root `index.html` stays
+/// unseeded (issue #6503 and issue #6645).
+#[test]
+fn nested_html_page_works_with_package_main_without_seeding_stale_root_index() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("tools/view")).unwrap();
+
+    std::fs::write(
+        root.join("package.json"),
+        r#"{ "name": "lib", "private": true, "type": "module", "main": "src/index.js" }"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("src/index.js"), "export const a = 1;\n").unwrap();
+    std::fs::write(
+        root.join("index.html"),
+        "<!doctype html><html><body><script type=\"module\" src=\"./src/stale.js\"></script></body></html>\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("src/stale.js"), "console.log('stale');\n").unwrap();
+    std::fs::write(
+        root.join("tools/view/index.html"),
+        "<!doctype html><html><body><script type=\"module\" src=\"./app.js\"></script></body></html>\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("tools/view/app.js"), "console.log('app');\n").unwrap();
+
+    let config = create_config(root.to_path_buf());
+    let results = crate::run(&config).expect("analysis should succeed");
+
+    assert_eq!(relative_unused_files(root, &results), vec!["src/stale.js"]);
+}
+
+/// HTML pages in build output, fixture, test, or ignored directories stay
+/// unseeded so they do not hide unused source files.
+#[test]
+fn ignored_build_and_fixture_html_pages_stay_unseeded() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+
+    for sub in [
+        "src",
+        "dist",
+        "fixtures/demo",
+        "tests/pages",
+        "ignored-pages",
+    ] {
+        std::fs::create_dir_all(root.join(sub)).unwrap();
+    }
+
+    std::fs::write(
+        root.join("package.json"),
+        r#"{ "name": "repro", "private": true, "type": "module", "main": "src/index.js" }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join(".fallowrc.json"),
+        r#"{ "ignorePatterns": ["ignored-pages/**"] }"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("src/index.js"), "export const a = 1;\n").unwrap();
+    std::fs::write(
+        root.join("dist/index.html"),
+        "<script type=\"module\" src=\"../src/only-in-dist.js\"></script>\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("fixtures/demo/package.json"),
+        r#"{ "name": "demo-fixture", "private": true }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("fixtures/demo/index.html"),
+        "<script type=\"module\" src=\"../../src/only-in-fixture.js\"></script>\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("tests/pages/demo.html"),
+        "<script type=\"module\" src=\"../../src/only-in-test.js\"></script>\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("ignored-pages/index.html"),
+        "<script type=\"module\" src=\"../src/only-in-ignored.js\"></script>\n",
+    )
+    .unwrap();
+
+    for name in [
+        "src/only-in-dist.js",
+        "src/only-in-fixture.js",
+        "src/only-in-test.js",
+        "src/only-in-ignored.js",
+    ] {
+        std::fs::write(root.join(name), "console.log('unused');\n").unwrap();
+    }
+
+    let config = fallow_config::FallowConfig::load(&root.join(".fallowrc.json"))
+        .expect("load config")
+        .resolve(
+            root.to_path_buf(),
+            fallow_config::OutputFormat::Human,
+            1,
+            true,
+            true,
+            None,
+        );
+    let results = crate::run(&config).expect("analysis should succeed");
+
+    assert_eq!(
+        relative_unused_files(root, &results),
+        vec![
+            "src/only-in-dist.js",
+            "src/only-in-fixture.js",
+            "src/only-in-ignored.js",
+            "src/only-in-test.js",
+        ]
+    );
+}
+
+/// A nested HTML page marked as `supportEntry` stays excluded in production
+/// mode unless an explicit runtime `entry` also seeds it.
+#[test]
+fn support_entry_html_stays_excluded_in_production_mode() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("tools/view")).unwrap();
+
+    std::fs::write(
+        root.join("package.json"),
+        r#"{ "name": "repro", "private": true, "type": "module", "main": "src/index.js" }"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("src/index.js"), "export const a = 1;\n").unwrap();
+    std::fs::write(
+        root.join("tools/view/index.html"),
+        "<!doctype html><html><body><script type=\"module\" src=\"./app.js\"></script></body></html>\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("tools/view/app.js"), "console.log('app');\n").unwrap();
+
+    let support_only = fallow_config::FallowConfig {
+        support_entry: vec!["tools/view/index.html".to_owned()],
+        ..Default::default()
+    };
+    let mut prod_config = support_only.clone().resolve(
+        root.to_path_buf(),
+        fallow_config::OutputFormat::Human,
+        1,
+        true,
+        true,
+        None,
+    );
+    prod_config.production = true;
+    let prod_results = crate::run(&prod_config).expect("production analysis should succeed");
+    assert_eq!(
+        relative_unused_files(root, &prod_results),
+        vec!["tools/view/app.js"],
+        "supportEntry HTML must stay excluded in --production mode"
+    );
+
+    let default_config = support_only.resolve(
+        root.to_path_buf(),
+        fallow_config::OutputFormat::Human,
+        1,
+        true,
+        true,
+        None,
+    );
+    let default_results = crate::run(&default_config).expect("default analysis should succeed");
+    assert!(
+        relative_unused_files(root, &default_results).is_empty(),
+        "supportEntry HTML credits its script in default mode"
+    );
+
+    let mut with_runtime_override = fallow_config::FallowConfig {
+        entry: vec!["tools/view/index.html".to_owned()],
+        support_entry: vec!["tools/view/index.html".to_owned()],
+        ..Default::default()
+    }
+    .resolve(
+        root.to_path_buf(),
+        fallow_config::OutputFormat::Human,
+        1,
+        true,
+        true,
+        None,
+    );
+    with_runtime_override.production = true;
+    let override_results =
+        crate::run(&with_runtime_override).expect("override analysis should succeed");
+    assert!(
+        relative_unused_files(root, &override_results).is_empty(),
+        "explicit runtime entry overrides supportEntry in --production mode"
+    );
+}
+
+/// A deeply nested non-workspace package whose own `package.json` declares
+/// entry fields keeps its stale `index.html` unseeded, while a nested
+/// tool-only `package.json` with no entry fields still seeds its `index.html`.
+#[test]
+fn deep_nested_package_with_main_keeps_stale_index_html_unseeded() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+
+    for sub in ["src", "tools/legacy/lib/src", "tools/static/view"] {
+        std::fs::create_dir_all(root.join(sub)).unwrap();
+    }
+
+    std::fs::write(
+        root.join("package.json"),
+        r#"{ "name": "root", "private": true, "type": "module", "main": "src/index.js" }"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("src/index.js"), "export const a = 1;\n").unwrap();
+
+    std::fs::write(
+        root.join("tools/legacy/lib/package.json"),
+        r#"{ "name": "legacy-lib", "private": true, "main": "src/index.js" }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("tools/legacy/lib/src/index.js"),
+        "export const legacy = 1;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("tools/legacy/lib/index.html"),
+        "<script type=\"module\" src=\"./dead.js\"></script>\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("tools/legacy/lib/dead.js"),
+        "console.log('dead');\n",
+    )
+    .unwrap();
+
+    std::fs::write(
+        root.join("tools/static/view/package.json"),
+        r#"{ "name": "static-view", "private": true, "scripts": { "dev": "vite" } }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("tools/static/view/index.html"),
+        "<script type=\"module\" src=\"./app.js\"></script>\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("tools/static/view/app.js"),
+        "console.log('app');\n",
+    )
+    .unwrap();
+
+    let config = create_config(root.to_path_buf());
+    let results = crate::run(&config).expect("analysis should succeed");
+    let unused = relative_unused_files(root, &results);
+
+    assert!(
+        unused.contains(&"tools/legacy/lib/dead.js".to_owned()),
+        "stale index.html next to a package.json with main must stay unseeded, got: {unused:?}"
+    );
+    assert!(
+        !unused.contains(&"tools/static/view/app.js".to_owned()),
+        "nested static tool with a tool-only package.json must credit its script, got: {unused:?}"
+    );
+}
