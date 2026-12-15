@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Fallow JSON Output Schemas",
-  "description": "Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `list-boundaries`, `list-workspaces`, `health`, `duplication`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`, `mutation-verify-tests`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. A `--lean` document is not a root branch: it validates against `LeanOutput`.",
+  "description": "Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `fix`, `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `list-boundaries`, `list-workspaces`, `health`, `duplication`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`, `mutation-verify-tests`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. A `--lean` document is not a root branch: it validates against `LeanOutput`.",
   "oneOf": [
     {
       "$ref": "#/definitions/FallowOutput"
@@ -3475,6 +3475,10 @@
           "type": "integer",
           "description": "Findings with moderate severity."
         },
+        "total_findings": {
+          "type": "integer",
+          "minimum": 0
+        },
         "by_rule": {
           "type": "object",
           "additionalProperties": {
@@ -3494,6 +3498,7 @@
         "severity_critical_count",
         "severity_high_count",
         "severity_moderate_count",
+        "total_findings",
         "by_rule"
       ],
       "description": "Summary statistics for the health report."
@@ -6719,13 +6724,6 @@
           "type": "string",
           "description": "Stable finding fingerprint used for comment reconciliation."
         },
-        "legacy_fingerprint": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "description": "The fingerprint that an older Fallow release wrote into the\n`fallow-fingerprint:v2:` marker of this comment, when it is different\nfrom `fingerprint`. For one release, an existing comment whose marker\nholds this value is the same comment. Omitted when equal."
-        },
         "truncated": {
           "type": "boolean",
           "description": "True when the body was cut to fit the provider size limit; omitted\nwhen false."
@@ -6754,13 +6752,6 @@
         "fingerprint": {
           "type": "string",
           "description": "Stable finding fingerprint used for comment reconciliation."
-        },
-        "legacy_fingerprint": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "description": "The fingerprint that an older Fallow release wrote into the\n`fallow-fingerprint:v2:` marker of this comment, when it is different\nfrom `fingerprint`. For one release, an existing comment whose marker\nholds this value is the same comment. Omitted when equal."
         },
         "truncated": {
           "type": "boolean",
@@ -8953,6 +8944,10 @@
           "type": "integer",
           "description": "Clone groups touching the changed files."
         },
+        "total_findings": {
+          "type": "integer",
+          "minimum": 0
+        },
         "by_rule": {
           "type": "object",
           "additionalProperties": {
@@ -8966,6 +8961,7 @@
         "dead_code_has_errors",
         "complexity_findings",
         "duplication_clone_groups",
+        "total_findings",
         "by_rule"
       ],
       "description": "Per-category summary counts for the audit result."
@@ -9892,6 +9888,26 @@
     },
     "FallowOutput": {
       "oneOf": [
+        {
+          "description": "`fallow fix --format json`. The preview or the result of an approved plan.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/FixJsonOutput"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "fix"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            }
+          ]
+        },
         {
           "description": "`fallow audit --format json`. Required `command: \"audit\"` singleton\nplus `verdict` and `summary`.",
           "allOf": [
@@ -31177,6 +31193,11 @@
         },
         {
           "type": "string",
+          "const": "empty-analysis",
+          "description": "A CI analysis found no source files in its input."
+        },
+        {
+          "type": "string",
           "const": "mutation-min-score",
           "description": "`fallow mutation --min-score` or `mutation.minScore`. `observed` is the\nscore in percent, and `threshold` is the minimum. `skipped` when no\nmutant was counted. Absent on a recheck, because the score of a\nrecheck covers only the rechecked mutants."
         },
@@ -31203,7 +31224,7 @@
       "additionalProperties": {
         "$ref": "#/definitions/GateOutcome"
       },
-      "description": "The verdict of every gate that a run evaluated, keyed by gate name.\n\nEach tool defines its own gate names. The name of a gate is the JSON member\nname, and the members are in the order of the names. A tool never writes an\nempty object. When no gate ran, the member is absent.\n\nThe key set is open. A name that a consumer does not recognize means \"some\ngate\", not an error.\n\nThe names that this build can emit are `error-severity-findings`, `regression`, `stale-baseline`, `baseline-growth`, `duplication-threshold`, `duplication-findings`, `health-min-score`, `health-min-severity`, `health-findings`, `health-coverage-gaps`, `health-runtime-coverage`, `health-unmatched-coverage`, `security`, `security-advisory`, `audit-verdict`, `type-aware-require`, `type-aware-fallback`, `parse-error`, `mutation-min-score`, `mutation-min-coverage`, `guardrail-weakening` and `stale-threshold-override`. `GateName` describes each name and the default entries of each command."
+      "description": "The verdict of every gate that a run evaluated, keyed by gate name.\n\nEach tool defines its own gate names. The name of a gate is the JSON member\nname, and the members are in the order of the names. A tool never writes an\nempty object. When no gate ran, the member is absent.\n\nThe key set is open. A name that a consumer does not recognize means \"some\ngate\", not an error.\n\nThe names that this build can emit are `error-severity-findings`, `regression`, `stale-baseline`, `baseline-growth`, `duplication-threshold`, `duplication-findings`, `health-min-score`, `health-min-severity`, `health-findings`, `health-coverage-gaps`, `health-runtime-coverage`, `health-unmatched-coverage`, `security`, `security-advisory`, `audit-verdict`, `type-aware-require`, `type-aware-fallback`, `parse-error`, `empty-analysis`, `mutation-min-score`, `mutation-min-coverage`, `guardrail-weakening` and `stale-threshold-override`. `GateName` describes each name and the default entries of each command."
     },
     "RequestOutcomes": {
       "type": "object",
@@ -46369,6 +46390,1517 @@
       ],
       "description": "A test file that hit mutants outside its static reach."
     },
+    "FixJsonOutput": {
+      "type": "object",
+      "properties": {
+        "plan": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/FixEditPlan"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The approval document of a JSON preview."
+        },
+        "recheck": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/FixRecheck"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Result of a new analysis after writes."
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "True when `--dry-run` was passed and no files were modified."
+        },
+        "fixes": {
+          "type": "array",
+          "items": true,
+          "description": "Per-fix entries, applied and skipped alike."
+        },
+        "total_fixed": {
+          "type": "integer",
+          "description": "Number of entries in `fixes` whose `applied` flag is true."
+        },
+        "skipped": {
+          "type": "integer",
+          "description": "User-facing skipped entries; excludes plan-level skip diagnostics,\nwhich are reported through the dedicated `skipped_*` counters."
+        },
+        "skipped_content_changed": {
+          "type": "integer",
+          "description": "Fixes skipped because file content changed since analysis."
+        },
+        "skipped_mixed_line_endings": {
+          "type": "integer",
+          "description": "Fixes skipped because the file mixes line endings."
+        },
+        "skipped_low_confidence_exports": {
+          "type": "integer",
+          "description": "Export removals skipped because confidence was below the threshold."
+        },
+        "skipped_low_confidence_dependencies": {
+          "type": "integer",
+          "description": "Dependency removals withheld because the finding carried a\nreachability caveat. Counted separately from the export withholding\nso the two names stay honest; both are intentional and neither moves\nthe exit code."
+        },
+        "skipped_low_confidence_members": {
+          "type": "integer",
+          "description": "Enum- and class-member removals withheld because the finding carried a\nreachability caveat. A third counter for the same reason the second\none exists: a member is neither an export nor a dependency, and\nfolding it into either name would make that name lie. Intentional,\nexit-code-neutral, and `0` on a run that read every file it found."
+        },
+        "skipped_kept_re_exports": {
+          "type": "integer",
+          "description": "Export removals withheld because a re-export that the run keeps still\nnames the export: the removal would leave that re-export pointing at a\ndeclaration that is no longer exported. Each withheld export is a\n`remove_export` entry with `skip_reason: \"kept_re_export\"`, so this\ncounts exports, not files. Intentional and exit-code-neutral."
+        },
+        "skipped_shared_declarations": {
+          "type": "integer",
+          "description": "Export removals withheld because the same `export` keyword also\nexports a name that the run keeps, as in `export const { a, b } = x;`\nwith only `b` unused: the removal of the keyword would remove the\nexport of `a` too. Each withheld export is a `remove_export` entry\nwith `skip_reason: \"shared_declaration_in_use\"`, so this counts\nexports, not files. Intentional and exit-code-neutral."
+        },
+        "skipped_test_importers": {
+          "type": "integer",
+          "description": "Export removals withheld in production mode because a reachable test,\nstory, fixture or other file outside the production scope imports the\nexport: the removal would break that import. Each withheld export is a\n`remove_export` entry with `skip_reason: \"test_importers\"`, so this\ncounts exports, not files. Intentional and exit-code-neutral."
+        },
+        "skipped_kept_imports": {
+          "type": "integer",
+          "description": "Export removals withheld because a file imports the export without a\nread of the binding, and the run cannot remove that import binding:\nthe kept import would name a declaration that is no longer exported.\nEach withheld export is a `remove_export` entry with\n`skip_reason: \"kept_import\"`, so this counts exports, not files.\nIntentional and exit-code-neutral."
+        },
+        "incomplete_analysis_diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/IncompleteAnalysisDiagnostic"
+          },
+          "description": "The diagnostics that can withhold the entries of `fixes` with\n`skip_reason: \"low_confidence_incomplete_analysis\"`: each source file\nor hidden folder that the run did not fully analyze, with the step\nthat unblocks the fix. Files that the run never read come first, then\nparse failures, each group sorted by path. A diagnostic that degrades\nthe analysis but can withhold no fix (for example\n`undeclared-workspace`) is not listed. Omitted when no fix is withheld\nfor this reason."
+        },
+        "kind": {
+          "type": "string",
+          "const": "fix",
+          "description": "Output discriminator. The root envelope always has the value `fix`. An envelope nested in another envelope has no `kind`."
+        },
+        "summary": {
+          "$ref": "#/definitions/RuleSummary"
+        },
+        "schema_version": {
+          "type": "integer",
+          "const": 1
+        },
+        "protocol_version": {
+          "type": "integer",
+          "const": 1
+        },
+        "type_aware": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "enabled",
+            "version"
+          ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        }
+      },
+      "required": [
+        "dry_run",
+        "fixes",
+        "total_fixed",
+        "skipped",
+        "skipped_content_changed",
+        "skipped_mixed_line_endings",
+        "skipped_low_confidence_exports",
+        "skipped_low_confidence_dependencies",
+        "skipped_low_confidence_members",
+        "skipped_kept_re_exports",
+        "skipped_shared_declarations",
+        "skipped_test_importers",
+        "skipped_kept_imports",
+        "summary",
+        "schema_version",
+        "protocol_version",
+        "type_aware",
+        "exit_code"
+      ],
+      "title": "fallow fix --format json",
+      "description": "JSON root emitted by `fallow fix --format json`."
+    },
+    "FixEditPlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "type": "integer",
+          "description": "Version of the approval format."
+        },
+        "analysis_fingerprint": {
+          "type": "string",
+          "description": "Identity of the effective analysis settings and resolver inputs."
+        },
+        "policy_hash": {
+          "type": "string",
+          "description": "SHA-256 of the merged config, fix policy and scope."
+        },
+        "finding_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "All finding ids in scope, including findings without an automatic fix."
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FixFileEdit"
+          },
+          "description": "Exact writes in path order."
+        }
+      },
+      "required": [
+        "version",
+        "analysis_fingerprint",
+        "policy_hash",
+        "finding_ids",
+        "files"
+      ],
+      "description": "The writes and analysis inputs of one approved preview."
+    },
+    "FixFileEdit": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Requested path relative to the project root."
+        },
+        "resolved_path": {
+          "type": "string",
+          "description": "Path after symbolic link resolution."
+        },
+        "content_hash": {
+          "type": "string",
+          "description": "SHA-256 of the exact input bytes or `missing` for a new file."
+        },
+        "result_hash": {
+          "type": "string",
+          "description": "SHA-256 of the complete result."
+        },
+        "edits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FixReplacement"
+          },
+          "description": "Replacements in ascending order against the original bytes."
+        }
+      },
+      "required": [
+        "path",
+        "resolved_path",
+        "content_hash",
+        "result_hash",
+        "edits"
+      ],
+      "description": "One target of a fix. Byte offsets include any byte order mark."
+    },
+    "FixReplacement": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "start": {
+          "type": "integer",
+          "description": "First byte to replace."
+        },
+        "end": {
+          "type": "integer",
+          "description": "First byte after the replaced range."
+        },
+        "text": {
+          "type": "string",
+          "description": "Replacement text."
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "text"
+      ],
+      "description": "Replace the half-open byte range from `start` to `end` with `text`."
+    },
+    "FixRecheck": {
+      "type": "object",
+      "properties": {
+        "remaining": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Still in the report."
+        },
+        "hidden": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Still present under the original policy, but absent from the new report."
+        },
+        "absent": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Absent even under the original policy."
+        }
+      },
+      "required": [
+        "remaining",
+        "hidden",
+        "absent"
+      ],
+      "description": "Visibility of the original finding ids after a write."
+    },
+    "IncompleteAnalysisDiagnostic": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Path to the directory or file that triggered the diagnostic."
+        },
+        "message": {
+          "type": "string",
+          "description": "Human-readable rendering derived from `kind` + `path`. Always ends\nwith a next-step hint. A control character of a path or a value in it\nis a visible escape (see [`crate::display_text::display_text()`]), so\nthe message stays on one line on stderr."
+        },
+        "degrades_analysis": {
+          "type": "boolean",
+          "description": "True when this diagnostic reports a run whose results are degraded:\nsomething the user installed, wrote, or expected did not reach the\nanalysis. Projected from [`WorkspaceDiagnosticKind::warns_on_stderr`],\nwhich is the same classification that decides whether the CLI prints a\nstderr line, so a CI log built from this field and a local non-quiet run\nsay the same thing.\n\nOmitted when false, which is what keeps every clean run byte-identical.\nThe two unconfigured-check kinds answer false on purpose: they fire in\nthe product's default state on every project that never opted into\nboundaries or rule packs, so warning on them would warn forever. So does\n`excluded-by-default-ignore`, which is designed behavior on generated\noutput; the alarm for that case is `no-source-files-analyzed`.\n\nRead this instead of hardcoding a kind allowlist: a degrading kind added\nin a later release then reaches an unchanged consumer."
+        },
+        "action": {
+          "type": "string",
+          "description": "The config change or command that lets the run analyze the path, so\nthat the withheld fixes become available."
+        }
+      },
+      "required": [
+        "path",
+        "message",
+        "action"
+      ],
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "undeclared-workspace"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "A directory contains `package.json` but is not declared as a workspace\nin `package.json` `workspaces`, `pnpm-workspace.yaml`, or\n`tsconfig.json` `references`. Surfaced by\n`find_undeclared_workspaces`."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "malformed-package-json"
+            },
+            "error": {
+              "type": "string",
+              "description": "`serde_json` parse error text."
+            }
+          },
+          "required": [
+            "kind",
+            "error"
+          ],
+          "description": "A declared workspace's `package.json` failed to parse. The directory is\ndropped from discovery, but analysis still proceeds (degraded)."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "glob-matched-no-package-json"
+            },
+            "pattern": {
+              "type": "string",
+              "description": "The glob pattern that matched the directory."
+            }
+          },
+          "required": [
+            "kind",
+            "pattern"
+          ],
+          "description": "A workspace glob pattern matched a directory that contains no\n`package.json`. Honors the extended skip list and `ignorePatterns`\nbefore emitting."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "workspace-glob-outside-root"
+            },
+            "pattern": {
+              "type": "string",
+              "description": "The workspace entry, as written in the file."
+            }
+          },
+          "required": [
+            "kind",
+            "pattern"
+          ],
+          "description": "A workspace entry is an absolute path or has `..` segments that lead\nabove the project root, so it can name directories outside the root. Fallow skips the entry\nbefore it reads the disk and analyzes no package from it. `path` is\nthe file that declares the entry (`package.json`,\n`pnpm-workspace.yaml`, `deno.json` or `deno.jsonc`), or the project\nroot for an entry of the fallow config `workspaces.patterns`. The\ndiagnostic never names a directory outside the root.\n\nnpm, pnpm and yarn accept such an entry, so fallow does not exit with\nan error on it. The project root is the security boundary of a run."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "workspace-pattern-dir-missing"
+            },
+            "pattern": {
+              "type": "string",
+              "description": "The workspace pattern, as written in the file."
+            }
+          },
+          "required": [
+            "kind",
+            "pattern"
+          ],
+          "description": "A positive workspace pattern names a directory that does not exist.\nThe check reads the literal part of the pattern before the first\nsegment with a glob character (`vite` for `vite/packages/*`). A pattern\nwithout a literal part (`**/pkg`) never gets this diagnostic, and a\nliteral directory that exists but holds no package does not get it\neither. `path` is the file that declares the pattern, or the project\nroot for an entry of the fallow config `workspaces.patterns`.\n\nA repository that clones other repositories into the workspace in CI\ndeclares such patterns. The packages there can consume catalog\nentries, so the run does not report `unused-catalog-entry` while a\npattern of this kind exists. For a `packages` entry of the\n`pnpm-workspace.yaml` of a nested pnpm project, the pattern is\nrelative to that file, and the run does not report the unused entries\nof that catalog only."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "nested-project-root"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "A directory has its own `package.json` and also a `pnpm-workspace.yaml`\nor a lockfile, and no workspace pattern of the root manifests declares\nit. The package manager installs it as an independent project. Fallow\nanalyzes it as a workspace, so its `package.json` owns its files and\ndependencies, and framework plugins activate from its dependencies.\nThe members that the `packages` list of its `pnpm-workspace.yaml`\ndeclares are workspaces too. The `catalog:` references of the project\nand its members resolve against its own catalog, not against the root\ncatalog.\n\nInformation only: nothing is lost from the analysis, so\n`degrades_analysis` is false."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "malformed-tsconfig"
+            },
+            "error": {
+              "type": "string",
+              "description": "JSONC parse error text."
+            }
+          },
+          "required": [
+            "kind",
+            "error"
+          ],
+          "description": "The root `tsconfig.json`, or a config in its `extends` chain, exists\nbut failed to parse. `path` names the file that failed. Fallow ignores\nthe project references, path aliases and compiler options of that file."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "tsconfig-reference-dir-missing"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "`tsconfig.json` lists a `references[].path` that does not point to an\nexisting directory."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "malformed-pnpm-workspace-yaml"
+            },
+            "error": {
+              "type": "string",
+              "description": "YAML parse error text."
+            }
+          },
+          "required": [
+            "kind",
+            "error"
+          ],
+          "description": "`pnpm-workspace.yaml` exists but failed to parse as YAML. The catalog\nchecks are skipped and dependency-override analysis proceeds without\nthe file's entries (degraded) until the syntax is fixed."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "skipped-large-file"
+            },
+            "size_bytes": {
+              "type": "integer",
+              "description": "On-disk size of the skipped file in bytes."
+            }
+          },
+          "required": [
+            "kind",
+            "size_bytes"
+          ],
+          "description": "A source file was skipped at discovery because it exceeds the configured\nper-file size limit (`--max-file-size` / `FALLOW_MAX_FILE_SIZE`, default\n5 MB). The file is never read, parsed, or analyzed, guarding against the\nout-of-memory blowup a single multi-MB generated/vendored/bundled file\ncauses (issue #1086). Surfaced by source discovery, not workspace\ndiscovery, but shares this channel so the skip is visible in\n`workspace_diagnostics[]` on `fallow dead-code / duplication / health` JSON."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "skipped-minified-file"
+            },
+            "size_bytes": {
+              "type": "integer",
+              "description": "On-disk size of the skipped file in bytes."
+            }
+          },
+          "required": [
+            "kind",
+            "size_bytes"
+          ],
+          "description": "A large JavaScript bundle was skipped at discovery because it appears to\nbe minified generated output. The file is never parsed or analyzed,\nguarding against sub-limit bundles that can still create very large ASTs\nand extraction payloads (issue #1086). Use `--max-file-size 0` when the\nbundled file really should be analyzed."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "skipped-source-dotdir"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "A dot-prefixed directory was not traversed by source discovery even\nthough it contains at least one source file the project has not\nexcluded. Hidden directories are skipped by default apart from a small\nconvention allowlist (`.storybook`, `.vitepress`, `.well-known`,\n`.changeset`, `.github`) and the directories an active framework plugin\nor a `package.json` script reference contributes, so files inside are\nnever parsed and their imports and exports are invisible to every\nanalysis. A file, export or dependency that only the directory uses can\nbe reported as unused. A `!<dir>/**` entry in `ignorePatterns` adds the\ndirectory to traversal (issue #2452). Or add the file to `entry`, the\nexport to `ignoreExports` or the dependency to `ignoreDependencies` to\nstop that false positive, or add the directory to `ignorePatterns` to\nsilence this (issue #461). Running\nfallow with `--root` against the directory analyzes it on its own and\ndoes not fix the main run (issue #2797).\n\n\"Not excluded\" is measured the way the run measures it: a directory\nwhose contents are gitignored, or excluded by `ignorePatterns`, or (on\na `--production` run) excluded as test or story files, never earns this\ndiagnostic, because the advertised remedies would find nothing there\neither. Generated tool output and non-git VCS metadata are excluded by\nname.\n\nThe advisory is best-effort and bounded: one run inspects a fixed\nnumber of skipped directories with a fixed I/O budget, in sorted path\norder, so a pathological tree yields a deterministic prefix rather than\nan unbounded array or an unbounded scan. The stderr note says \"at\nleast\" when a ceiling bound the run.\n\nSurfaced by source discovery, not workspace discovery, but shares this\nchannel so the skip is visible in `workspace_diagnostics[]` on\n`fallow dead-code / duplication / health` JSON.\n\nUnlike the two skipped-file kinds beside it, this one is capped. To\nbound the directory reads the check costs, a run classifies at most 64\ncandidate directories and spends at most 1024 directory entries across\nall of them, so on a project that exceeds either ceiling the array is a\nprefix of the skipped directories rather than all of them, and the\nstderr note says \"at least N\". No measured repository comes close to\neither ceiling. A consumer needing an exact total should run fallow\nwith `--root` against the tree rather than infer one from this array."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "source-read-failure"
+            },
+            "error": {
+              "type": "string",
+              "description": "Filesystem or UTF-8 decoding error from `read_to_string`."
+            }
+          },
+          "required": [
+            "kind",
+            "error"
+          ],
+          "description": "A source discovered with a stable [`FileId`](crate::discover::FileId)\ncould not be read before parsing. Analysis continues with the remaining\nsparse module IDs and reports the underlying filesystem or UTF-8 error."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "source-parse-degraded"
+            },
+            "error_count": {
+              "type": "integer",
+              "description": "Number of parser diagnostics reported for the file."
+            },
+            "panicked": {
+              "type": "boolean",
+              "description": "`true` when the parser abandoned the file instead of recovering, so\nthe extracted module is a fragment at best."
+            }
+          },
+          "required": [
+            "kind",
+            "error_count",
+            "panicked"
+          ],
+          "description": "A source file was read but parsed with diagnostics, so the module\nextracted from it may be missing imports, exports, or references after\nthe first error. Analysis proceeds with the partial module, which is why\nthis is reported: an import the parser never saw credits nothing, and its\ntarget can surface as a confident `unused-file` or `unused-export`\nfinding with a `delete-file` or `remove-export` action on it.\n\nRecorded by the parse stage, alongside `source-read-failure`, and never\nused to withhold a finding. oxc reports recoverable errors for valid\nsyntax newer than the parser as well as for genuinely broken files, so\ngating findings on this would mute real results project-wide instead of\njust the affected file.\n\nA file that `ignoreFindings` covers is not reported. The user marked it\nas broken on purpose, so its partial parse also adds no caveat to other\nfindings and does not count for the parse-error gate."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "source-nesting-too-deep"
+            },
+            "limit": {
+              "type": "integer",
+              "description": "The bracket nesting cap of the pre-parse scan."
+            }
+          },
+          "required": [
+            "kind",
+            "limit"
+          ],
+          "description": "A source file nests brackets deeper than the parser cap, or needs more\nstack than fallow reserves, so it was not parsed at all. The file can be\nvalid code, so this is not reported as a syntax error, but it degrades\nthe run in the same way: its imports credit nothing. It counts for the\nparse-error gate and adds the same caveats as `source-parse-degraded`."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "bun-lockb-override-resolution-skipped"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "Dependency-override resolution was skipped because bun's legacy binary\n`bun.lockb` sits next to this `package.json`, fallow cannot read the\nbinary format, and no parseable text lockfile was found to use\ninstead: no `bun.lock` that parses, and no readable `pnpm-lock.yaml`,\n`package-lock.json`, or `npm-shrinkwrap.json`. A `yarn.lock` is never\nconsulted (yarn ignores `overrides`), so it does not prevent the skip\neither. The manifest declares overrides, so the\n`unused-dependency-override` check would otherwise have run; without\nresolution ground truth it would flag every transitive-only pin, so no\nunused-override findings are reported at all (issue #2358). Surfaced\nby the override analysis, not workspace discovery, but shares this\nchannel so the skip is visible in `workspace_diagnostics[]` JSON and\nas a stderr warning."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "bun-lock-override-resolution-skipped"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "Dependency-override resolution was skipped because bun's text\n`bun.lock` exists but could not be parsed and no readable pnpm or npm\nlockfile was available as independent resolution ground truth."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "pnpm-lock-override-resolution-skipped"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "Dependency-override resolution was skipped because `pnpm-lock.yaml`\nexists but could not be parsed, for example because it still holds\nunresolved merge-conflict markers, and no other parseable lockfile was\navailable as independent resolution ground truth."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "npm-lock-override-resolution-skipped"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "Dependency-override resolution was skipped because `package-lock.json`\nor `npm-shrinkwrap.json` exists but could not be parsed, for example\nbecause it still holds unresolved merge-conflict markers, and no other\nparseable lockfile was available as independent resolution ground\ntruth."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "bun-resolutions-shadowed-by-overrides"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "A bun manifest declares both `overrides` and a non-empty `resolutions`\nobject. Bun applies `overrides` and ignores `resolutions`, so fallow\nreports the shadowed configuration without offering removal advice."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "pnpm-workspace-overrides-ignored"
+            },
+            "cause": {
+              "description": "Why pnpm ignores the section. The cause decides the remedy.",
+              "$ref": "#/definitions/PnpmWorkspaceOverridesIgnoredCause"
+            }
+          },
+          "required": [
+            "kind",
+            "cause"
+          ],
+          "description": "The declared pnpm version ignores the `overrides` section of\n`pnpm-workspace.yaml`. pnpm does not print a warning. Fallow reports\nno findings for the ignored entries. `cause` tells why pnpm ignores\nthe section."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "node-modules-missing"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "The project has no `node_modules` directory and is not a Deno project\nthat legitimately runs without one. Analysis proceeds, but three things\ndegrade silently: package `exports` and conditional exports cannot be\nread, so imports into a dependency's subpaths resolve less precisely;\nframework plugins that activate on an installed package stay inactive,\nso their entry points and path aliases are missing; and a dependency's\ninstalled shape cannot be inspected, so type-only dependency\nclassification falls back to declaration-based heuristics.\n\nRecorded once per run by the source walk, anchored at the missing\n`node_modules` directory so the reported path is a real location rather\nthan the empty string a root-anchored diagnostic would render. This used\nto be a bare `tracing::warn!` duplicated in two pipelines, so it never\nreached JSON output and never reached `fallow doctor`, which reported\n`pass` on a tree that had never been installed."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "boundaries-not-configured"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "`boundaries` is empty while `boundary-violation` is not `off`, so the\nboundary detector never ran. Its summary counters are therefore\nstructurally zero and say nothing about the project.\n\nThis is the unconfigured zero, not the user-chosen one: a project that\nsets `boundary-violation: off` asked for silence and can see that\nchoice in `fallow config`. A project that left `boundaries` empty\ncannot distinguish \"no violations\" from \"nothing was measured\"."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "rule-packs-not-configured"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "`rulePacks` is empty while `policy-violation` is not `off`, so the\npolicy detector never ran and its summary counters are structurally\nzero. The unconfigured counterpart of\n[`Self::BoundariesNotConfigured`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "client-server-leak-no-client-roots"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "`client-server-leak` is not `off`, but no analyzed file has a\ntop-level `\"use client\"` directive and no framework plugin supplies a\nclient root. The detector starts only from those files, so it had no\nstarting point and its zero count measures nothing. A plain Vite SPA\nis a typical project of this shape. The React Router plugin supplies\nits route modules and `.client` modules as client roots.\n\nLike [`Self::BoundariesNotConfigured`], an analyze pass with the rule\n`off` does not report it. `fallow security` raises a top-level `off`\nto `warn` before the pass, so that command always reports it."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "public-package-candidate"
+            },
+            "package": {
+              "type": "string",
+              "description": "The `name` of the package manifest."
+            },
+            "findings": {
+              "type": "integer",
+              "description": "The number of findings on the exports or members that the\npackage entry publishes. A finding counts when its rule is not\n`off` for its file and `ignoreFindings` does not cover it. The\ncount is taken before a baseline."
+            }
+          },
+          "required": [
+            "kind",
+            "package",
+            "findings"
+          ],
+          "description": "A workspace package looks published, but `publicPackages` does not\nlist it (issue #5335). The manifest is not `\"private\": true`, it has\nan `exports`, `main` or `module` field, and the dead-code pass has a\nfinding on at least one export or member that the package entry\npublishes.\n\nFallow treats a workspace package as internal unless\n`publicPackages` lists it, so a package that the project publishes to\na registry gets findings for its public API. This entry is a hint\nonly: it changes no finding, no count and no gate. `path` is the\npackage directory. A workspace scope keeps only the entries of the\npackages inside it. A change, diff or file scope has no entry."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "production-excluded-file-imported"
+            },
+            "pattern": {
+              "type": "string",
+              "description": "The built-in production pattern that matched, verbatim."
+            },
+            "file_count": {
+              "type": "integer",
+              "description": "Excluded files that this pattern matched and that a production\nfile imports. Exact."
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "The first excluded files in path order, project-root-relative\nwith forward slashes. Capped at five entries."
+            }
+          },
+          "required": [
+            "kind",
+            "pattern",
+            "file_count",
+            "files"
+          ],
+          "description": "In production mode, a built-in production pattern (for example\n`**/test/**`) excluded at least one source file that a production file\nimports (issue #4498). Fallow does not analyze an excluded file, so an\nexport or a parameter that only this file uses can show up in a\nfinding.\n\nOne entry per pattern. `path` is the first excluded file in path\norder. The dead-code pass records the entry from the resolved imports\nof the analyzed files. It reads no excluded file. The production\npatterns do not change."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "build-output-entry-unmapped"
+            },
+            "field": {
+              "type": "string",
+              "description": "The `package.json` field that declares the entry (`main`,\n`module`, `source`, `browser`, `bin` or `exports`)."
+            },
+            "entry": {
+              "type": "string",
+              "description": "The entry target, as written in `package.json`."
+            }
+          },
+          "required": [
+            "kind",
+            "field",
+            "entry"
+          ],
+          "description": "A `package.json` entry points into a build output directory such as\n`dist/`, and no analyzed source file maps to it (issue #6247). A\nbuild step can make the file from a source file with another name,\nfor example a bundler plugin that builds a virtual module. Fallow\ndoes not run the build, so that source file and its imports can show\nas unused files. The fix is an `entry` pattern for the source file.\n\nThe dead-code pass records one entry for each such `package.json`\nentry, at most five for each run. It checks only a package that owns\na reported unused file, and records none when the config has an\n`entry` pattern. An entry that maps only to the source index of its\npackage (`src/index.ts`) counts as unmapped, unless the `source` field\nnames that file. Type declaration targets (`types`, `typings`,\n`.d.ts`) and targets that are not scripts (a stylesheet) are not\nreported. `path` is the manifest file: `package.json`, or `deno.json`\nor `deno.jsonc` for a Deno package."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "excluded-by-default-ignore"
+            },
+            "pattern": {
+              "type": "string",
+              "description": "The built-in glob that matched, verbatim (for example\n`**/build/**`)."
+            },
+            "file_count": {
+              "type": "integer",
+              "description": "Candidate source files this pattern excluded in this walk, across\nevery directory it matched, not just the one `path` anchors at.\nExact: the walk counts each excluded candidate once."
+            },
+            "directory_count": {
+              "type": "integer",
+              "description": "Distinct directories this pattern matched at, `path` included, and\nnot the number of directories that held the files. A\ndirectory-shaped pattern (`**/dist/**`) matches at the directory it\nnames, so an excluded subtree counts once however many nested\ndirectories inside it held source: a `dist/` holding files in three\nsub-directories reports `1`. A file-shaped pattern (`**/*.min.js`)\nhas no directory to collapse to and counts each matched file's own\nparent. Exact either way, and anything above `1` says `path` names\none matched location out of several."
+            }
+          },
+          "required": [
+            "kind",
+            "pattern",
+            "file_count",
+            "directory_count"
+          ],
+          "description": "One of fallow's built-in discovery ignore patterns (`**/dist/**`,\n`**/build/**`, `**/coverage/**`, and the four minified-bundle globs)\nremoved at least one candidate source file from this walk. The files\nare never read, so their imports and exports are invisible to every\nanalysis, and until issue #2638 the drop was completely silent:\npointing fallow at a directory a built-in pattern matches returned a\nclean report with exit 0 and nothing said why.\n\n`**/node_modules/**` is carved out and never appears in `pattern`:\ninstalled dependencies are not the first-party source this diagnostic\nis about, and a project that does not gitignore them would get a\nfive-figure count with no useful remedy. `**/.git/**` cannot fire,\nbecause hidden directories are not traversed.\n\nOne entry per pattern, never per file or per directory, so the array\ngrows by at most the number of built-in patterns on a project of any\nsize. `path` anchors at the matched directory holding the most excluded\nfiles for that pattern, ties broken by the lexicographically first\npath, so two runs on one tree report the same location. On a nested\nmatch it is the deepest segment the pattern matched\n(`build/tools/build`, not `build`), because that is the directory the\n`--root` remedy names and re-rooting at a shallower one would leave a\nmatching segment behind. That directory is the\nlargest group and not a majority: a flat monorepo can spread ten\nexcluded files over ten sibling `dist/` directories and every one of\nthem is then \"the largest\". `file_count` spans all of them, and\n`directory_count` says how many there were, so a reader can tell a\nsingle tree from a scattered one without a directory list in the\npayload.\n\nThree properties of the population are load-bearing and easy to\nmisread:\n\n- **Gitignored trees count zero.** Source discovery honors\n  `.gitignore`, `.git/info/exclude`, and the global gitignore, and\n  prunes those directories before this check runs. The honest reading\n  is \"candidate source files git did not already hide and a built-in\n  pattern then dropped\", which is why a repository that gitignores its\n  own `dist/` never sees this diagnostic.\n- **A user `ignorePatterns` entry is not a surprise.** The compiled\n  ignore set is the union of `ignorePatterns` and the built-ins, so a\n  file both matched was an explicit project choice and is attributed to\n  no pattern here. A `!` entry in `ignorePatterns` lifts a built-in for\n  the paths it matches (issue #2940), and a lifted file is discovered,\n  so it is never counted here.\n- **The remedy depends on the pattern's shape.** A directory-shaped\n  built-in (`**/dist/**`) is matched against the path relative to the\n  run root, so re-rooting inside the matched directory removes the\n  matched segment and the files become visible: the message advertises\n  `fallow --root <dir>`. A file-shaped built-in (`**/*.min.js` and the\n  three other bundle globs) matches on the file name and keeps matching\n  at any root, so the message says so and points at renaming instead of\n  handing out a command that provably does nothing.\n\nDeliberately NOT one of the [`Self::source_never_analyzed`] kinds. These\nexclusions are the product's designed behavior on generated output, not\na degraded run: answering `true` would attach `IncompleteFileAnalysis`\nand `IncompleteImportGraph` caveats to findings on nearly every project\nthat keeps a non-gitignored `dist/` or `coverage/`, and make `fallow\nfix` withhold `delete-file` and `remove-export` actions project-wide."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "no-source-files-analyzed"
+            },
+            "excluded_file_count": {
+              "type": "integer",
+              "description": "Candidate source files the built-in ignore patterns removed from\nthis walk, summed across every pattern. `0` when the walk found no\ncandidate to exclude in the first place."
+            }
+          },
+          "required": [
+            "kind",
+            "excluded_file_count"
+          ],
+          "description": "The walk finished with no source file to analyze at all, so every\nfinding count this run reports is zero because nothing was measured\nrather than because the project is clean (issue #2686).\n\nDistinct from [`Self::ExcludedByDefaultIgnore`], which reports one\npattern's exclusions and is designed behavior on generated output. The\nalarm is not the exclusion, it is having nothing left afterwards, and\nthat condition also fires with no exclusion at all: a docs-only\nrepository, a workspace member with no TypeScript, or a path filter that\nmatched nothing. `excluded_file_count` names the built-in-ignore\ncontribution so the common cause is still attributable, and is `0` when\nno built-in pattern took part.\n\nThis is the kind a CI consumer reads to tell \"measured zero\" from\n\"measured nothing\": the human report has said so since 3.26.0, but only\nin human format and only under the built-in-ignore cause, so `--quiet\n--format json` saw a clean green either way."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "file-scores-unavailable"
+            },
+            "error": {
+              "type": "string",
+              "description": "Scoring error text."
+            }
+          },
+          "required": [
+            "kind",
+            "error"
+          ],
+          "description": "Per-file health scoring failed, so the score list is empty and the\nscored-file count is `0` because nothing was measured rather than\nbecause the project has no files worth scoring. Every score-derived\nnumber (the average maintainability index, the refactoring targets, the\nhotspot complexity half) is then structurally zero (issue #2689)."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "hotspots-skipped"
+            },
+            "cause": {
+              "type": "string",
+              "description": "Which input stopped it, as a kebab-case token: `not-a-repository`,\n`no-commits`, `invalid-since` or `churn-file-unreadable`. The set is\nopen.\n\nThe cause decides the remedy, which is why it is on the wire: a run\noutside a repository is fixed by running fallow inside one, a\nbranch without a commit by committing, a malformed `--since` by\nrespelling the flag, and a churn file that changed under the run by\nrerunning it. A consumer reading only the kind would offer the first\nremedy for all four."
+            }
+          },
+          "required": [
+            "kind",
+            "cause"
+          ],
+          "description": "Churn-based hotspot analysis was skipped, so the hotspots, churn and\nownership sections report nothing at all. The remaining health sections\nare unaffected."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "change-coupling-skipped"
+            },
+            "cause": {
+              "type": "string",
+              "description": "Kebab-case token: `shallow-clone` (the fetched history is\nincomplete) or `too-few-commits` (fewer analyzed commits than the\nminimum revisions of one file). The set is open."
+            }
+          },
+          "required": [
+            "kind",
+            "cause"
+          ],
+          "description": "Change coupling found no pairs because the history cannot show them.\nThe `change_coupling` section is present with an empty `pairs` list,\nand this entry tells why the list is empty."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "shallow-clone"
+            },
+            "ownership_requested": {
+              "type": "boolean",
+              "description": "`true` when the run also asked for ownership attribution, which a\nshallow clone skews further by inflating single-author dominance."
+            }
+          },
+          "required": [
+            "kind",
+            "ownership_requested"
+          ],
+          "description": "The repository is a shallow clone, so churn is measured over the fetched\nhistory only and every hotspot figure is incomplete."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unpinned-clock"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "No commit timestamp was available, so churn recency and ownership\nstaleness were measured against the wall clock and drift between two\nruns over the same commit."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "ownership-unavailable"
+            },
+            "cause": {
+              "type": "string",
+              "description": "Which input failed, as a kebab-case token: `invalid-bot-pattern` or\n`codeowners-parse-failed`. The set is open."
+            },
+            "error": {
+              "type": "string",
+              "description": "Underlying error text."
+            }
+          },
+          "required": [
+            "kind",
+            "cause",
+            "error"
+          ],
+          "description": "Ownership attribution was requested but its inputs did not load, so\nhotspot entries carry degraded or absent owner signals."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "trend-snapshot-unreadable"
+            },
+            "error": {
+              "type": "string",
+              "description": "Filesystem or JSON error text."
+            }
+          },
+          "required": [
+            "kind",
+            "error"
+          ],
+          "description": "A saved health snapshot could not be read or parsed, so the trend is\ncomputed over fewer snapshots than the project has on disk and a\ndirection can flip on the missing point alone."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "trend-group-baseline-unavailable"
+            },
+            "cause": {
+              "type": "string",
+              "description": "Why the groups have no baseline, as a kebab-case token:\n`snapshot-has-no-groups` or `grouped-by-mismatch`. The set is open."
+            }
+          },
+          "required": [
+            "kind",
+            "cause"
+          ],
+          "description": "A grouped health run asked for a trend, but the baseline snapshot holds\nno group data that matches this run, so the groups carry no trend. The\nproject trend is not affected. `path` names the baseline snapshot."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "plugin-config-unreadable"
+            },
+            "plugin": {
+              "type": "string",
+              "description": "The plugin that read the config, as it labels itself:\n`module-federation` for a standalone `module-federation.config.*`,\nor the bundler plugin (`webpack`, `rspack`, `rsbuild`, `vite`) that\nread the same options inline from its own config, or `playwright`."
+            },
+            "key": {
+              "type": "string",
+              "description": "The config key that was present and not fully readable (`exposes`,\n`remotes`, `testMatch`), or the Module Federation runtime function whose\nargument was not readable (`registerRemotes`, `loadRemote`, `init`,\n`createInstance`). The set is open."
+            },
+            "reason": {
+              "type": "string",
+              "description": "Why it could not be read, as a kebab-case token:\n`not-object-literal`, `array-form`, `spread`,\n`unreadable-entries`, `unrecognized-call`,\n`import-target-unreadable`, `dynamic-argument` or\n`regex-not-translated`. The set is open.\n\nThe reason decides the remedy, which is why it is on the wire: a\nvalue that is not an object literal is fixed by writing one, while\nunreadable entries are fixed by naming those entries in the config\noption the message points at."
+            }
+          },
+          "required": [
+            "kind",
+            "plugin",
+            "key",
+            "reason"
+          ],
+          "description": "A framework plugin read a build config and could not read one of its\nkeys in full, so part of what the key declares never reached the\nanalysis. `path` names the config file.\n\nThe reader is syntactic, so a key whose value is computed at build time\nis invisible to it: a Module Federation `exposes: makeExposes()` or a\n`remotes` map spread from an environment module declares entries this\nrun does not know about. The consequence is a finding, not a missing\nnumber: an unread `exposes` target is not registered as an entry point\nand its file can surface as `unused-file`, and an unread `remotes` alias\nis not treated as provided by a remote container and its import can\nsurface as an unlisted dependency.\n\nRecorded by the plugin stage, which runs before analysis and is not\ncached, so the entry is present on a warm cache too. A bare\n`tracing::warn!` from inside the plugin reaches no envelope and no CI\nconsumer (issue #2736).\n\nA source file that calls the Module Federation runtime API gets the same\nentry: `path` names the source file, `key` names the runtime function\n(`registerRemotes`, `loadRemote`, `init`, `createInstance`) and\n`reason` is `dynamic-argument` when the call receives a value that is\nnot a static literal. The analysis records it from the facts of the\nparse, which a warm cache restores (issue #2795). A `.vue` or `.svelte`\nfile gets it for a call in its `<script>` blocks (issue #2876).\n\nThe Playwright plugin records it with `key` `testMatch` and `reason`\n`regex-not-translated` when a regular-expression `testMatch` has no\nglob translation. Every script file below `testDir` is then an entry\npoint, so an unused file there is not reported (issue #6222)."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "plugin-effect-not-modeled"
+            },
+            "plugin": {
+              "type": "string",
+              "description": "The plugin that read the config, as it labels itself (`nuxt`)."
+            },
+            "key": {
+              "type": "string",
+              "description": "The config key whose effect is not modeled (`components`,\n`imports`), or the virtual module a file reads (`#components`,\n`#imports`). The set is open."
+            },
+            "reason": {
+              "type": "string",
+              "description": "Why the effect is not modeled, as a kebab-case token:\n`key-effect-not-modeled` when the key's own value is the reason,\n`config-property-unreadable` when a top-level property of the same\nconfig file could not be read statically, so no surface in it can\nbe classified at all. The set is open."
+            }
+          },
+          "required": [
+            "kind",
+            "plugin",
+            "key",
+            "reason"
+          ],
+          "description": "A framework plugin read a config key it understands, does not model\nthat key's effect, and therefore stood a modeled default down. `path`\nnames the config file.\n\nA file can also be the `path`: a Nuxt file that reads `#components` or\n`#imports` in a way fallow cannot narrow to names, such as a spread of\na namespace import, has `key` set to that module and `reason` set to\n`key-effect-not-modeled`. Every name of the module then counts as used.\n\nThe Nuxt auto-import gate is the case this exists for. With\n`autoImports` enabled fallow drops the Nuxt convention entry patterns\nso a genuinely unreferenced convention file is reported, and a\n`components:` or `imports:` block whose effect it cannot model keeps\nthem, which silently costs the user the findings they opted in for.\n\nDeliberately NOT one of the [`Self::warns_on_stderr`] kinds. Nothing\nwas lost that the run could have measured: the patterns stayed, so\nfindings are suppressed rather than invented, and a project in this\nstate would otherwise warn on every run forever with \"write different\nconfig\" as the only remedy, which is the reason\n`boundaries-not-configured` is off stderr as well."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "coverage-auto-detected"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "Test coverage was auto-detected on disk rather than passed with\n`--coverage`, and `path` names the file that fed the CRAP scores.\n\nDeliberately NOT one of the [`Self::warns_on_stderr`] kinds: nothing\ndegraded, the run measured exactly what it found. It is provenance, and\nit is on the wire because a score computed against a file the user did\nnot name is not reproducible and nothing else says which file it was."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "flag-age-shallow-clone"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "`fallow flags --retirement` asked for flag age, but the repository is\na shallow clone. Blame and pickaxe see the fetched history only, so\nevery age would be too young. The report gives no age."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "flag-age-unavailable"
+            },
+            "cause": {
+              "type": "string",
+              "description": "Why no history is available, as a kebab-case token:\n`not-a-repository` or `no-commits`. The set is open."
+            }
+          },
+          "required": [
+            "kind",
+            "cause"
+          ],
+          "description": "`fallow flags --retirement` asked for flag age, but git history is\nnot available. The report gives no age."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "ignore-dependencies-glob-unmatched"
+            },
+            "pattern": {
+              "type": "string",
+              "description": "The `ignoreDependencies` entry, as written in the config."
+            }
+          },
+          "required": [
+            "kind",
+            "pattern"
+          ],
+          "description": "A glob in `ignoreDependencies` matched no dependency that a\n`package.json` of the project declares, so the entry had no effect in\nthis run. The usual cause is a typo in the scope or the name.\n\nThe dead-code run records it only when the unused-dependency check ran\nand the run reports dependency findings. A run filtered to other finding\ntypes (`--only-rules unused-file`) or scoped to files (`--file`) does not record\nit. An exact-name entry never produces it. `path` is the project root.\n\nNot a degraded run: the analysis measured what it was asked to, so\n`degrades_analysis` is false and no finding carries a caveat."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "ignore-findings-pattern-unmatched"
+            },
+            "pattern": {
+              "type": "string",
+              "description": "The `ignoreFindings` entry, as written in the config."
+            }
+          },
+          "required": [
+            "kind",
+            "pattern"
+          ],
+          "description": "A pattern in `ignoreFindings` matched no finding of the dead-code run,\nso the entry had no effect in this run. The usual cause is a typo in\nthe path.\n\nThe pattern is compared with every finding the analysis produced,\nbefore rule filters and scope filters, so a filtered run does not\nmake a pattern look unused. `path` is the project root.\n\nNot a degraded run, for the same reason as\n[`Self::IgnoreDependenciesGlobUnmatched`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "entry-pattern-redundant"
+            },
+            "pattern": {
+              "type": "string",
+              "description": "The `entry` pattern, as written in the config."
+            }
+          },
+          "required": [
+            "kind",
+            "pattern"
+          ],
+          "description": "An `entry` pattern matched only files that another source (a\n`package.json` field or script, a plugin, `dynamicallyLoaded`) makes\nruntime entry points (issue #3824). Not for a pattern that matches no\nfile, nor a `--production` run. `path` is the root. Not degraded."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "ignore-dependencies-entry-redundant"
+            },
+            "pattern": {
+              "type": "string",
+              "description": "The `ignoreDependencies` entry, as written in the config."
+            }
+          },
+          "required": [
+            "kind",
+            "pattern"
+          ],
+          "description": "An `ignoreDependencies` entry hid no dependency finding (issue #3824).\nA glob that matches no declared dependency is\n[`Self::IgnoreDependenciesGlobUnmatched`] instead. Same conditions as\nthat kind, and not a `--production` run. `path` is the root."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "ignore-patterns-entry-redundant"
+            },
+            "pattern": {
+              "type": "string",
+              "description": "The `ignorePatterns` glob, as written in the config."
+            }
+          },
+          "required": [
+            "kind",
+            "pattern"
+          ],
+          "description": "An `ignorePatterns` glob excluded no file that the run would otherwise\nanalyze (issue #3824). Never a `!` exception, a glob that names a\nhidden directory, or a `--production` run. A glob for build output has\nan effect only after a build. `path` is the root. Not degraded."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "ignore-exports-file-unmatched"
+            },
+            "pattern": {
+              "type": "string",
+              "description": "The `file` glob of the rule, as written in the config."
+            }
+          },
+          "required": [
+            "kind",
+            "pattern"
+          ],
+          "description": "An `ignoreExports` rule whose `file` glob matched no file of the\ndead-code run (issue #5167). The usual cause is a file that was moved\nor deleted. Not for a `--production` run. `path` is the root. Not\ndegraded."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "ignore-exports-name-unmatched"
+            },
+            "pattern": {
+              "type": "string",
+              "description": "The entry as one line: the export name, `in`, and the glob."
+            },
+            "file": {
+              "type": "string",
+              "description": "The `file` glob of the rule, as written in the config."
+            },
+            "export": {
+              "type": "string",
+              "description": "The export name, as written in the config."
+            }
+          },
+          "required": [
+            "kind",
+            "pattern",
+            "file",
+            "export"
+          ],
+          "description": "An export name of an `ignoreExports` rule that no file of its `file`\nglob declares or re-exports (issue #5167). The usual cause is an\nexport that was renamed or removed. A file with `export *` counts as\na file that can declare any name. Not for a `--production` run, nor\nfor the name `*`. `path` is the root. Not degraded."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "duplication-ignore-unmatched"
+            },
+            "pattern": {
+              "type": "string",
+              "description": "The glob, as written in the config."
+            }
+          },
+          "required": [
+            "kind",
+            "pattern"
+          ],
+          "description": "A `duplication.ignore` glob that matched no file of the dead-code run\n(issue #5167). Not for a `--production` run. `path` is the root. Not\ndegraded."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "health-ignore-unmatched"
+            },
+            "pattern": {
+              "type": "string",
+              "description": "The glob, as written in the config."
+            }
+          },
+          "required": [
+            "kind",
+            "pattern"
+          ],
+          "description": "A `health.ignore` glob that matched no file of the dead-code run\n(issue #5167). Not for a `--production` run. `path` is the root. Not\ndegraded."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "override-files-unmatched"
+            },
+            "pattern": {
+              "type": "string",
+              "description": "The glob, as written in the config."
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "The `files` globs of the override, as written in the config."
+            },
+            "rules": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "The canonical names of the rules of the override that apply per\nfile, also when the config uses an alias."
+            },
+            "reason": {
+              "type": "string",
+              "description": "Why the glob matched no file, as a kebab-case token."
+            }
+          },
+          "required": [
+            "kind",
+            "pattern",
+            "files",
+            "rules",
+            "reason"
+          ],
+          "description": "A glob of an `overrides[].files` list that matched no project file\n(issue #5227), so the override has no effect for it. The check reads\nthe analyzed files and the other project files, so the answer does not\ndepend on `--changed-since`, `--workspace` or `--production`. An\noverride whose every rule has a `project-level`\n`override-rule-ineffective` entry gets no entry of this kind. `reason`\nis `glob-unmatched`, `directory`, `path-not-found` or `not-a-path`.\nThe token set is open. `path` is the root. Not degraded."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "circular-dependencies-allow-unmatched"
+            },
+            "pattern": {
+              "type": "string",
+              "description": "The entry as one line: the files joined by `, ` in brackets."
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "The files of the entry, as written in the config."
+            }
+          },
+          "required": [
+            "kind",
+            "pattern",
+            "files"
+          ],
+          "description": "A `circularDependencies.allow` entry matched no cycle of the run\n(issue #4623): no cycle has exactly these files in this order, from\nany start file. The usual cause is a cycle that the code no longer\nhas, or a path that is not relative to the project root. Not for a\n`--production` run, nor a run with the `circular-dependency` rule\noff. `path` is the root. Not degraded."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "override-rule-ineffective"
+            },
+            "rule": {
+              "type": "string",
+              "description": "The canonical rule name, also when the config uses an alias."
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "The `overrides[].files` globs, as written in the config."
+            },
+            "reason": {
+              "type": "string",
+              "description": "Why the rule has no effect, as a kebab-case token."
+            }
+          },
+          "required": [
+            "kind",
+            "rule",
+            "files",
+            "reason"
+          ],
+          "description": "An `overrides` rule cannot change the result (issue #4065). `reason` is\n`project-level` (fallow reads only the top-level severity of the rule)\nor `base-rule-off` (the top-level rule is off after CLI flags, so its\ndetector does not run). The token set is open. `path` is the root. Not\ndegraded, and no finding or exit code changes."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "requested-rule-off"
+            },
+            "rule": {
+              "type": "string",
+              "description": "The canonical rule name in `rules`."
+            },
+            "flag": {
+              "type": "string",
+              "description": "The canonical CLI selector of the request, such as `--only-rules unused-deps`.\nA typed API or MCP request reports the same selector."
+            }
+          },
+          "required": [
+            "kind",
+            "rule",
+            "flag"
+          ],
+          "description": "An explicit rule selection asked for a rule that the config sets\nto `off`, so that check did not run (issue #4067). One entry per rule.\nThe opt-in flags that turn their rule on and a run with no selection\nnever report it. `path` is the root. Not degraded: the run measured\nwhat the config asked for, and no finding or exit code changes."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "baseline-install-state-mismatch"
+            },
+            "baseline_node_modules": {
+              "description": "The install state when the baseline was saved.",
+              "$ref": "#/definitions/NodeModulesState"
+            },
+            "run_node_modules": {
+              "description": "The install state of this run.",
+              "$ref": "#/definitions/NodeModulesState"
+            }
+          },
+          "required": [
+            "kind",
+            "baseline_node_modules",
+            "run_node_modules"
+          ],
+          "description": "The dead-code baseline was saved in a different install state than\nthis run: one of the two runs had `node_modules` and the other did not.\nFindings that need installed packages (dependency, unlisted,\nunresolved-import and script-binary findings) can differ, so the run\ncan report baseline findings as new. `path` is the baseline file.\n\nOnly a baseline that records its install state can report this. A\nlegacy baseline has no record, so the state is unknown."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "inert-flag"
+            },
+            "flag": {
+              "type": "string",
+              "description": "The flag, as the user spelled it, such as `--duplication-baseline`."
+            },
+            "analysis": {
+              "type": "string",
+              "description": "The analysis that the flag is for: `dead-code`, `duplication` or\n`health`."
+            },
+            "reason": {
+              "type": "string",
+              "description": "Why the flag has no effect, as a kebab-case token: `off-by-config`\n(a config key turns the analysis off) or `not-read-by-command`.\nThe token set is open."
+            },
+            "key": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The config key that turns the analysis off, for `off-by-config`."
+            }
+          },
+          "required": [
+            "kind",
+            "flag",
+            "analysis",
+            "reason"
+          ],
+          "description": "A flag of the request had no effect on the run, for example\n`--duplication-baseline` when the config turns the duplication analysis off,\nor `--production` on a command that does not read the production mode.\nThe run goes on. `path` is the root. Not degraded: the run measured\nwhat the config and the command ask for."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "config-load-fell-back"
+            },
+            "error": {
+              "type": "string",
+              "description": "The error of the discovered config."
+            }
+          },
+          "required": [
+            "kind",
+            "error"
+          ],
+          "description": "The discovered config did not load, validate or give workspace\nmetadata, so the run used the default config. Only a surface that\nkeeps running on a broken config, such as the language server, falls\nback. `path` is the root."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "config-file-shadowed"
+            },
+            "used": {
+              "type": "string",
+              "description": "The file name that the run loaded."
+            },
+            "ignored": {
+              "type": "string",
+              "description": "The file name that the run ignored."
+            }
+          },
+          "required": [
+            "kind",
+            "used",
+            "ignored"
+          ],
+          "description": "Two or more config files exist in one directory. The run loaded the\nfile with the highest precedence and ignored the other one. One entry\nper ignored file. `path` is the ignored file."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "config-file-name-unrecognized"
+            },
+            "name": {
+              "type": "string",
+              "description": "The file name that the run did not read."
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ],
+          "description": "The project root has a file whose name looks like a fallow config,\nsuch as `fallow.jsonc`, but no config file name that discovery reads\n(issue #5166). The run does not load that file, so its settings do not\napply. One entry per such file. Not for a run with an explicit config\nfile. `path` is the file."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unknown-security-category"
+            },
+            "id": {
+              "type": "string",
+              "description": "The category id, as written in the config."
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "description": "The `security.categories` config names a category that fallow does not\nknow, so the run ignores that entry. `path` is the root."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "env-value-ignored"
+            },
+            "name": {
+              "type": "string",
+              "description": "The name of the variable, such as `FALLOW_PRODUCTION`."
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ],
+          "description": "An environment variable that the run reads has a value that fallow\ncannot read, so the run ignores the variable. The entry holds the name\nof the variable and never its value. `path` is the root."
+        }
+      ],
+      "description": "A diagnostic that withholds at least one fix of the run, with the step\nthat unblocks the fix."
+    },
     "WeakenedTestKind": {
       "oneOf": [
         {
@@ -53374,10 +54906,15 @@
             "type": "integer",
             "minimum": 0
           }
+        },
+        "total_findings": {
+          "type": "integer",
+          "minimum": 0
         }
       },
       "required": [
-        "by_rule"
+        "by_rule",
+        "total_findings"
       ]
     },
     "DeadCodeSectionSummary": {
