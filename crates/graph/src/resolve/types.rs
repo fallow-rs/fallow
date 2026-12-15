@@ -256,9 +256,11 @@ pub struct ResolvedModule {
     /// All dynamic imports with resolved targets.
     pub resolved_dynamic_imports: Vec<ResolvedImport>,
     /// The module augmentations (`declare module "x" { ... }`) with resolved
-    /// targets, as type-only side-effect imports. Proof producer rules read
-    /// them. They are not graph edges: an augmentation does not load the
-    /// module that it names.
+    /// targets: one type-only named import for each top-level name that the
+    /// augmentation declares, or one type-only side-effect import when it
+    /// declares none. Proof producer rules read them. An augmentation of a
+    /// project file becomes a type-only graph edge that credits the merged
+    /// exports.
     pub resolved_augmentations: Vec<ResolvedImport>,
     /// Dynamic import patterns and their matched target files.
     pub resolved_dynamic_patterns: Vec<(fallow_types::extract::DynamicImportPattern, Vec<FileId>)>,

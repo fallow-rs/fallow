@@ -427,6 +427,30 @@ fn collect_module_symbols<'a>(
         }
     }
 
+    // A module augmentation of a project file credits the exports that it
+    // merges into, as a type-only import of each declared name would
+    // (issue #6547). The edge is type-only, so cycle detection skips it.
+    // An augmentation of an npm package already credits the package in
+    // extraction, so only project targets are collected here.
+    for augmentation in &resolved.resolved_augmentations {
+        let Some(target_id) = augmentation.target.internal_file_id() else {
+            continue;
+        };
+        pending.push((
+            target_id,
+            ImportedSymbolRef {
+                imported_name: ImportedNameRef::from(&augmentation.info.imported_name),
+                local_name: "",
+                import_span: augmentation.info.span,
+                is_type_only: true,
+                is_type_only_star: false,
+                mechanism: ModuleLoadMechanism::EsModule,
+                load_kind: ImportLoadKind::Static,
+                binding_use: BindingUse::TypeOnly,
+            },
+        ));
+    }
+
     for import in &resolved.resolved_dynamic_imports {
         let load_kind = load_kind_overrides
             .get(&import.info.span.start)
@@ -488,6 +512,7 @@ fn symbol_count(module: &ResolvedModule) -> usize {
         .resolved_imports
         .iter()
         .chain(&module.resolved_dynamic_imports)
+        .chain(&module.resolved_augmentations)
         .map(|import| &import.target)
         .chain(module.re_exports.iter().map(|export| &export.target))
         .filter(|target| target.internal_file_id().is_some())
