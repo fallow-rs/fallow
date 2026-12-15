@@ -1236,7 +1236,7 @@ fn find_returned_object_in_statement<'a>(
 }
 
 /// Check if an assignment target is `module.exports`.
-fn is_module_exports_target(target: &AssignmentTarget) -> bool {
+pub(super) fn is_module_exports_target(target: &AssignmentTarget) -> bool {
     if let AssignmentTarget::StaticMemberExpression(member) = target
         && let Expression::Identifier(obj) = &member.object
     {
@@ -1322,7 +1322,7 @@ pub(crate) fn find_config_merge_arguments<'a>(
 
 /// Every top-level variable declaration, including the one an
 /// `export const NAME = ...` declaration wraps.
-fn top_level_variable_declarations<'a>(
+pub(super) fn top_level_variable_declarations<'a>(
     program: &'a Program<'a>,
 ) -> impl Iterator<Item = &'a VariableDeclaration<'a>> {
     program.body.iter().filter_map(|stmt| match stmt {
