@@ -60,6 +60,21 @@ INPUT_ROOT="$work/empty" INPUT_COMMAND=duplication INPUT_REPORT_ONLY=false \
 test "$status" = 1
 jq -e '.exit_code == 1 and .gate_outcomes["empty-analysis"].enforced' "$file" >/dev/null
 
+# Both forms of the command must enforce the CI clone count gate.
+for command in duplication ""; do
+  status=0
+  INPUT_COMMAND="$command" INPUT_ONLY_ANALYSES=duplication INPUT_ROOT=tests/fixtures/duplicate-code \
+    INPUT_REPORT_ONLY=false INPUT_FAIL_ON_FINDINGS=true bash action/scripts/analyze.sh || status=$?
+  test "$status" = 1
+  jq -e '.exit_code == 1 and .gate_outcomes["duplication-findings"].enforced' "$file" >/dev/null
+done
+
+status=0
+INPUT_COMMAND=duplication INPUT_ROOT=tests/fixtures/duplicate-code INPUT_ARGS="--threshold 0" \
+  INPUT_REPORT_ONLY=false INPUT_FAIL_ON_FINDINGS=false bash action/scripts/analyze.sh || status=$?
+test "$status" = 1
+jq -e '.exit_code == 1 and .gate_outcomes["duplication-threshold"].enforced' "$file" >/dev/null
+
 # Disabling the default findings gate must leave an explicit security gate active.
 security_root=tests/fixtures/security-dangerous-html
 INPUT_COMMAND=security INPUT_ROOT="$security_root" INPUT_REPORT_ONLY=false \

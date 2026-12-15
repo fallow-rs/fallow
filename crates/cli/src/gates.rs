@@ -165,6 +165,12 @@ pub fn check_gate_outcomes(input: &CheckGateInputs<'_>) -> Option<GateOutcomes> 
     )
     .map(apply_ci_policy)
 }
+
+/// A CI run can count clone groups without promoting warnings to errors.
+pub fn duplication_findings_enabled(fail_on_findings: bool) -> bool {
+    fail_on_findings || crate::exit_codes::ci_findings() == Some(true)
+}
+
 pub fn duplication_gate_outcomes(input: &DuplicationGateInputs<'_>) -> Option<GateOutcomes> {
     fallow_engine::programmatic::gates::duplication_gate_outcomes(
         input,
