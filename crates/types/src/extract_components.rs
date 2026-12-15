@@ -274,31 +274,39 @@ pub struct ComponentFunction {
 }
 
 /// The kind of a React hook call. `Custom` covers any `use*`-named call that is
-/// not one of the built-in hooks.
+/// not a built-in React hook.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, bitcode::Encode, bitcode::Decode)]
 pub enum HookUseKind {
-    /// `useState(...)`.
+    /// `useState(...)` or `useReducer(...)`.
     UseState,
-    /// `useEffect(...)`.
+    /// `useEffect(...)`, `useLayoutEffect(...)`, or `useInsertionEffect(...)`.
     UseEffect,
     /// `useMemo(...)`.
     UseMemo,
     /// `useCallback(...)`.
     UseCallback,
+    /// Other built-in React or Preact hooks (`useRef`, `useContext`, `useId`,
+    /// `useTransition`, `useDeferredValue`, `useSyncExternalStore`,
+    /// `useImperativeHandle`, `useDebugValue`, `useActionState`,
+    /// `useOptimistic`, `useEffectEvent`, `useFormStatus`, `useFormState`,
+    /// `useErrorBoundary`).
+    Builtin,
     /// Any other `use*`-named call (a custom hook).
     Custom,
 }
 
-/// A React hook call site inside a component. Consumed by the complexity-fold
-/// phase (hook density) and surfaced as descriptive hotspot context.
+/// A React hook call site inside a component, surfaced as descriptive hotspot
+/// and editor context.
 #[derive(Debug, Clone, bitcode::Encode, bitcode::Decode)]
 pub struct HookUse {
     /// The hook kind.
     pub kind: HookUseKind,
-    /// The dependency-array arity, recorded ONLY when a literal array is present
-    /// at the dependency-array position (`[a, b]` -> `Some(2)`, `[]` ->
-    /// `Some(0)`). `None` when the call has no dependency array argument or the
-    /// argument is not a literal array (ADR-001: do not guess).
+    /// The dependency-array arity for `UseEffect`, `UseMemo`, and `UseCallback`
+    /// calls, recorded ONLY when a literal array sits at the second argument
+    /// (`[a, b]` -> `Some(2)`, `[]` -> `Some(0)`). `None` for other hook kinds
+    /// (including `useImperativeHandle`, which takes dependencies as its third
+    /// argument), and when the argument is absent or not a literal array
+    /// (ADR-001: do not guess).
     pub dep_array_arity: Option<u32>,
     /// Start byte offset of the hook call (anchors findings).
     pub span_start: u32,

@@ -9875,8 +9875,8 @@ react_jsx_max_depth?: number
  */
 react_prop_count?: number
 /**
- * Per-kind React hook breakdown (state/effect/memo/callback/custom) plus
- * the max `useEffect` dependency-array arity, derived from the cached
+ * Per-kind React hook breakdown (state/effect/memo/callback/builtin/custom)
+ * plus the max effect dependency-array arity, derived from the cached
  * `hook_uses` IR at the health layer. Descriptive refinement of
  * `react_hook_count`; present only when at least one component-scope hook
  * was attributed, so non-React findings stay byte-identical.
@@ -9998,7 +9998,8 @@ gate_exemption?: (AuditGateExemption | null)
  * Per-component React hook profile derived from the cached `hook_uses` IR at
  * the health layer. Descriptive context that refines the bare
  * [`ComplexityViolation::react_hook_count`] headline with a per-kind breakdown
- * and the maximum `useEffect` dependency-array arity.
+ * and the maximum effect dependency-array arity (`useEffect`,
+ * `useLayoutEffect`, `useInsertionEffect`).
  *
  * Attached only when at least one component-scope hook was attributed to the
  * function, so non-React findings stay byte-identical on the wire. The
@@ -10010,11 +10011,12 @@ gate_exemption?: (AuditGateExemption | null)
  */
 export interface ReactHookProfile {
 /**
- * `useState` call count attributed to this component.
+ * `useState` and `useReducer` call count attributed to this component.
  */
 state: number
 /**
- * `useEffect` call count attributed to this component.
+ * `useEffect`, `useLayoutEffect`, and `useInsertionEffect` call count
+ * attributed to this component.
  */
 effect: number
 /**
@@ -10026,14 +10028,21 @@ memo: number
  */
 callback: number
 /**
+ * Other built-in React or Preact hook call count (`useRef`, `useContext`,
+ * `useId`, and other standard built-in hooks) attributed to this
+ * component. Omitted when zero.
+ */
+builtin?: number
+/**
  * Custom `use*` hook call count attributed to this component.
  */
 custom: number
 /**
- * Largest `useEffect` dependency-array arity over the attributed effects
- * that carry a literal deps array. `None` when no attributed `useEffect`
- * had a literal array (absent or non-literal deps; ADR-001 syntactic-only,
- * so absence does NOT mean "no coupling").
+ * Largest `useEffect` / `useLayoutEffect` / `useInsertionEffect`
+ * dependency-array arity over the attributed effects that carry a literal
+ * deps array. `None` when no attributed effect had a literal array (absent
+ * or non-literal deps; ADR-001 syntactic-only, so absence does NOT mean
+ * "no coupling").
  */
 max_effect_dep_arity?: (number | null)
 }
@@ -14540,10 +14549,6 @@ coupled_helper_parameters: number
  * the total with the single-use helpers and the inline callbacks of the
  * function read inline, which stays comparable when code moves between the
  * function and its helpers.
- *
- * Every cognitive number here excludes the prop-count and hook-density
- * increments of a React component, so it can be lower than the cognitive
- * score that the complexity finding reported.
  */
 export interface ClearedComplexity {
 /**
@@ -22156,11 +22161,9 @@ delta: number
 /**
  * The cognitive figure and what drove it.
  *
- * `previous` and `current` exclude prop-count and hook-density increments.
- * Both are cognitive-only, and prop count records an excess over a floor, so
- * it is superlinear in a split and would move this number with branching and
- * nesting both flat. This therefore does not match the cognitive score the
- * complexity findings report.
+ * `previous` and `current` sum pure control-flow cognitive contributions
+ * across the compared files. Legacy `prop-count` and `hook-density`
+ * contributions are ignored if present on older units.
  */
 export interface BranchingCognitive {
 /**

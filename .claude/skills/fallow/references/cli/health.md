@@ -384,7 +384,7 @@ All `health` JSON output includes a `vital_signs` object with project-wide metri
 
 Fields are `null` when the corresponding data source is not available (e.g., `hotspot_count` is null without `--hotspots` or when git is not available).
 
-Health score formula v3 retains the scale-invariant density and tail fields: `critical_complexity_pct`, `maintainability_low_pct`, `unused_deps_per_k_files`, `circular_deps_per_k_files`, and `functions_over_60_loc_per_k`. The hotspot penalty is `hotspot_count / max(ceil(total_files × 0.01), 1) × 10`, capped at 10. Only files with a hotspot score of at least 50 enter `hotspot_count`; an empty scope has no hotspot penalty. `hotspot_top_pct_count` remains a rank diagnostic and does not determine the penalty.
+Health score formula v4 retains the v3 scale-invariant density, tail, and thresholded hotspot penalties (`critical_complexity_pct`, `maintainability_low_pct`, `unused_deps_per_k_files`, `circular_deps_per_k_files`, `functions_over_60_loc_per_k`, and `hotspot_count`) and resets score trend comparisons after removing React hook-density and prop-count weight from cognitive complexity. The hotspot penalty is `hotspot_count / max(ceil(total_files × 0.01), 1) × 10`, capped at 10. Only files with a hotspot score of at least 50 enter `hotspot_count`; an empty scope has no hotspot penalty. `hotspot_top_pct_count` remains a rank diagnostic and does not determine the penalty.
 
 The `unit_size_profile` and `unit_interfacing_profile` are risk distribution histograms (low risk / medium risk / high risk / very high risk as percentages). `p95_fan_in` is the 95th percentile of incoming dependencies. `coupling_high_pct` is the percentage of files above the effective coupling threshold.
 
@@ -393,7 +393,7 @@ With `--score`, the JSON output includes a `health_score` object:
 ```json
 {
   "health_score": {
-    "formula_version": 3,
+    "formula_version": 4,
     "score": 72.9,
     "grade": "B",
     "penalties": {
@@ -412,7 +412,7 @@ With `--score`, the JSON output includes a `health_score` object:
 }
 ```
 
-Score is reproducible: `100 - sum(penalties) == score`. `formula_version` identifies the scoring formula; version 3 retains the density and tail metrics from version 2 and corrects the hotspot penalty to use the thresholded count. Penalty fields are absent when the pipeline didn't run. `--score` automatically runs duplication analysis; add `--hotspots` (or combine `--score --targets`) when the score should include the churn-backed hotspot penalty. Grades: A (>= 85), B (70-84), C (55-69), D (40-54), F (< 40).
+Score is reproducible: `100 - sum(penalties) == score`. `formula_version` identifies the scoring formula; version 4 retains the v3 penalties and marks the cognitive complexity change for React components so score trends reset across the change. Penalty fields are absent when the pipeline didn't run. `--score` automatically runs duplication analysis; add `--hotspots` (or combine `--score --targets`) when the score should include the churn-backed hotspot penalty. Grades: A (>= 85), B (70-84), C (55-69), D (40-54), F (< 40).
 
 ## Health Trend
 
@@ -426,7 +426,7 @@ With `--trend`, the JSON output includes a `health_trend` object comparing curre
       "git_sha": "a1b2c3d",
       "score": 70.2,
       "grade": "B",
-      "score_formula_version": 3
+      "score_formula_version": 4
     },
     "metrics": [
       {
@@ -466,7 +466,7 @@ Metrics tracked: `score`, `dead_file_pct`, `dead_export_pct`, `avg_cyclomatic`, 
 {
   "snapshot_schema_version": 12,
   "timestamp": "2025-12-01T10:30:00Z",
-  "score_formula_version": 3,
+  "score_formula_version": 4,
   "vital_signs": {
     "dead_file_pct": 3.2,
     "dead_export_pct": 8.1,

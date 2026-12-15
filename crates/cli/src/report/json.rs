@@ -2111,23 +2111,9 @@ mod tests {
                 .unwrap_or(0),
             react_prop_count: u16::try_from(value["react_prop_count"].as_u64().unwrap_or(0))
                 .unwrap_or(0),
-            react_hook_profile: value.get("react_hook_profile").map(|p| {
-                let read_u16 = |key: &str| {
-                    u16::try_from(p.get(key).and_then(serde_json::Value::as_u64).unwrap_or(0))
-                        .unwrap_or(0)
-                };
-                fallow_output::ReactHookProfile {
-                    state: read_u16("state"),
-                    effect: read_u16("effect"),
-                    memo: read_u16("memo"),
-                    callback: read_u16("callback"),
-                    custom: read_u16("custom"),
-                    max_effect_dep_arity: p
-                        .get("max_effect_dep_arity")
-                        .and_then(serde_json::Value::as_u64)
-                        .and_then(|v| u32::try_from(v).ok()),
-                }
-            }),
+            react_hook_profile: value
+                .get("react_hook_profile")
+                .and_then(|p| serde_json::from_value(p.clone()).ok()),
             exceeded,
             effective_severity: None,
             severity,
