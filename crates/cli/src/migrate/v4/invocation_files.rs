@@ -117,58 +117,78 @@ fn package_json(source: &str, notes: &mut Vec<Note>) -> String {
     out
 }
 
+/// The index after the closing quote of the JSON string that starts at
+/// `start`.
+fn string_end(bytes: &[u8], start: usize) -> usize {
+    let mut end = start + 1;
+    while end < bytes.len() && bytes[end] != b'"' {
+        end += if bytes[end] == b'\\' { 2 } else { 1 };
+    }
+    (end + 1).min(bytes.len())
+}
+
+/// The state of a scan for the string values of the `scripts` object.
+#[derive(Default)]
+struct ScriptScan {
+    depth: usize,
+    key: Option<(usize, usize)>,
+    after_colon: bool,
+    scripts_depth: Option<usize>,
+    values: Vec<(usize, usize)>,
+}
+
+impl ScriptScan {
+    fn string(&mut self, span: (usize, usize)) {
+        if !self.after_colon {
+            self.key = Some(span);
+        } else if self.scripts_depth == Some(self.depth) {
+            self.values.push(span);
+        }
+        self.after_colon = false;
+    }
+
+    fn open(&mut self, source: &str, object: bool) {
+        let scripts = self
+            .key
+            .is_some_and(|(start, end)| &source[start..end] == "\"scripts\"");
+        if object && self.after_colon && self.depth == 1 && scripts {
+            self.scripts_depth = Some(self.depth + 1);
+        }
+        self.depth += 1;
+        self.after_colon = false;
+    }
+
+    fn close(&mut self) {
+        if self.scripts_depth == Some(self.depth) {
+            self.scripts_depth = None;
+        }
+        self.depth = self.depth.saturating_sub(1);
+    }
+}
+
 /// The byte range of each string value in the top-level `scripts` object,
 /// with its quotes.
 fn script_values(source: &str) -> Vec<(usize, usize)> {
     let bytes = source.as_bytes();
-    let mut out = Vec::new();
-    let (mut depth, mut index) = (0_usize, 0);
-    let (mut key, mut after_colon, mut scripts_depth) = (None::<(usize, usize)>, false, None);
+    let mut scan = ScriptScan::default();
+    let mut index = 0;
     while index < bytes.len() {
         match bytes[index] {
             b'"' => {
-                let mut end = index + 1;
-                while end < bytes.len() && bytes[end] != b'"' {
-                    end += if bytes[end] == b'\\' { 2 } else { 1 };
-                }
-                let span = (index, (end + 1).min(bytes.len()));
-                if after_colon {
-                    if scripts_depth == Some(depth) {
-                        out.push(span);
-                    }
-                    after_colon = false;
-                } else {
-                    key = Some(span);
-                }
-                index = span.1;
+                let end = string_end(bytes, index);
+                scan.string((index, end));
+                index = end;
                 continue;
             }
-            b':' => after_colon = true,
-            b'{' => {
-                let is_scripts =
-                    key.is_some_and(|(start, end)| &source[start..end] == "\"scripts\"");
-                if after_colon && depth == 1 && is_scripts {
-                    scripts_depth = Some(depth + 1);
-                }
-                depth += 1;
-                after_colon = false;
-            }
-            b'}' | b']' => {
-                if scripts_depth == Some(depth) {
-                    scripts_depth = None;
-                }
-                depth = depth.saturating_sub(1);
-            }
-            b'[' => {
-                depth += 1;
-                after_colon = false;
-            }
-            byte if !byte.is_ascii_whitespace() => after_colon = false,
+            b':' => scan.after_colon = true,
+            open @ (b'{' | b'[') => scan.open(source, open == b'{'),
+            b'}' | b']' => scan.close(),
+            byte if !byte.is_ascii_whitespace() => scan.after_colon = false,
             _ => {}
         }
         index += 1;
     }
-    out
+    scan.values
 }
 
 /// A `key: value  # comment` line of YAML.

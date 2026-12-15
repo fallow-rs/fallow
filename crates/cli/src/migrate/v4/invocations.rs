@@ -209,18 +209,17 @@ struct Token<'a> {
 /// a quoted argument is not a flag. A `#` at the start of a word ends the
 /// line: the rest is a comment.
 fn commands(line: &str) -> Vec<Vec<Token<'_>>> {
-    let bytes = line.as_bytes();
     let mut out = vec![Vec::new()];
     let (mut quote, mut start) = (None, None::<usize>);
-    let mut index = 0;
-    while index < bytes.len() {
-        let byte = bytes[index];
+    for (index, &byte) in line.as_bytes().iter().enumerate() {
         if let Some(open) = quote {
             if byte == open {
                 quote = None;
             }
-            index += 1;
             continue;
+        }
+        if byte == b'#' && start.is_none() {
+            break;
         }
         let separator = matches!(byte, b';' | b'|' | b'&');
         if byte.is_ascii_whitespace() || separator {
@@ -228,23 +227,17 @@ fn commands(line: &str) -> Vec<Vec<Token<'_>>> {
                 push_token(&mut out, line, from, index);
             }
             if separator {
-                while index + 1 < bytes.len() && matches!(bytes[index + 1], b'|' | b'&') {
-                    index += 1;
-                }
                 out.push(Vec::new());
             }
-        } else if byte == b'#' && start.is_none() {
-            break;
-        } else {
-            if byte == b'\'' || byte == b'"' {
-                quote = Some(byte);
-            }
-            start.get_or_insert(index);
+            continue;
         }
-        index += 1;
+        if matches!(byte, b'\'' | b'"') {
+            quote = Some(byte);
+        }
+        start.get_or_insert(index);
     }
     if let Some(from) = start {
-        push_token(&mut out, line, from, index.min(bytes.len()));
+        push_token(&mut out, line, from, line.len());
     }
     out.retain(|command| !command.is_empty());
     out
