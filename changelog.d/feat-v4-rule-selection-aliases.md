@@ -4,3 +4,7 @@
 - **`--only-analyses` and `--skip-analyses` are the version 4 names of `--only` and `--skip`.** Both forms work. `duplication` is now an alias of the `dupes` analysis value.
 - **GitHub Action and GitLab template: version 4 input names.** The Action adds `only-rules`, `skip-rules`, `only-analyses`, `skip-analyses` and `fail-on-findings`. The GitLab template adds `FALLOW_ONLY_RULES`, `FALLOW_SKIP_RULES`, `FALLOW_ONLY_ANALYSES`, `FALLOW_SKIP_ANALYSES` and `FALLOW_FAIL_ON_FINDINGS`. The old inputs keep working. A rule list together with `issue-types` or `FALLOW_ISSUE_TYPES` stops the job with exit code 2.
 - **`fallow migrate v4` rewrites the Fallow invocations of a project.** The preview and `--write` now also cover `package.json` scripts, GitHub workflow `run:` lines and Action inputs, and `.gitlab-ci.yml`. The rewrite replaces the boolean rule flags with `--only-rules`, `issue-types` with `only-rules`, `FALLOW_ISSUE_TYPES` with `FALLOW_ONLY_RULES`, and `--only` and `--skip` with the analysis names of version 4. The rewritten files work on fallow 3.59 and on version 4. An invocation that mixes dead-code and architecture flags stays unchanged, with a note.
+
+### Fixed
+
+- **An issue-type flag no longer reports React findings that it does not select.** A run such as `fallow dead-code --unused-files` reported prop-drilling, thin-wrapper and duplicate-prop-shape findings, and an `error` rule for them failed the run.

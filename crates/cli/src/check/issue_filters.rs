@@ -134,7 +134,13 @@ impl IssueFilters {
             | crate::rule_selection::RuleSelection::Skip(list) => {
                 crate::rule_selection::clear_codes_not_kept(&list.kept, results);
             }
-            crate::rule_selection::RuleSelection::Flags => {}
+            // No issue-type flag selects these React findings, so a run that
+            // a flag narrows reports none of them.
+            crate::rule_selection::RuleSelection::Flags => {
+                results.prop_drilling_chains.clear();
+                results.thin_wrappers.clear();
+                results.duplicate_prop_shapes.clear();
+            }
         }
     }
 

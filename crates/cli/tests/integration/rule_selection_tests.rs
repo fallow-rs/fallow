@@ -111,6 +111,36 @@ fn a_rule_list_with_a_boolean_flag_exits_2() {
     );
 }
 
+#[test]
+fn an_issue_type_flag_drops_the_react_findings_that_it_does_not_select() {
+    let dir = copy_fixture("prop-drilling");
+    std::fs::write(
+        dir.path().join(".fallowrc.json"),
+        r#"{"rules":{"prop-drilling":"error"}}"#,
+    )
+    .unwrap();
+    let all = run_fallow_in_root("dead-code", dir.path(), &["--format", "json", "--quiet"]);
+    assert!(
+        parse_json(&all)["prop_drilling_chains"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty()),
+        "the fixture must have a prop-drilling finding"
+    );
+    let narrowed = run_fallow_in_root(
+        "dead-code",
+        dir.path(),
+        &["--unused-files", "--format", "json", "--quiet"],
+    );
+    assert!(
+        parse_json(&narrowed)["prop_drilling_chains"]
+            .as_array()
+            .is_none_or(Vec::is_empty),
+        "{}",
+        narrowed.stdout
+    );
+    assert_eq!(narrowed.code, 0, "{}", narrowed.stderr);
+}
+
 /// `fallow migrate v4 --write` rewrites a script so that v3 reports the same
 /// as before the rewrite.
 #[test]
