@@ -73,7 +73,7 @@ pub fn refuse_baseline_kind_overwrite(save_path: &Path, saving: BaselineKind) ->
 ///
 /// `kind` decides whenever the file carries one, which is every baseline saved
 /// from this version onward. A file without one predates the member, so the keys
-/// it carries decide instead, exactly as [`declares_baseline_format`] documents.
+/// it carries decide instead, exactly as [`declares_baseline_format`](super::declares_baseline_format) documents.
 ///
 /// Reads the raw file rather than a deserialized struct, because the one format
 /// with required fields (`dead-code`) has to answer this before its own parse
