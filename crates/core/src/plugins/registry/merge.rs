@@ -210,4 +210,45 @@ impl AggregatedPluginResult {
             std::mem::take(&mut other.project_root_always_used),
         );
     }
+
+    /// Prefix existing directory-scoped path aliases and convert package-level
+    /// path aliases into workspace-scoped aliases.
+    pub(super) fn prefix_workspace_path_aliases(&mut self, ws_prefix: &str) {
+        self.scoped_path_aliases.retain_mut(|alias| {
+            let Some(replacement) = prefix_alias_replacement(&alias.replacement, ws_prefix) else {
+                return false;
+            };
+            alias.replacement = replacement;
+            alias.scope = if alias.scope.is_empty() {
+                ws_prefix.to_string()
+            } else {
+                format!("{ws_prefix}/{}", alias.scope)
+            };
+            true
+        });
+        self.scoped_path_aliases
+            .extend(
+                self.path_aliases
+                    .drain(..)
+                    .filter_map(|(prefix, replacement)| {
+                        let replacement = prefix_alias_replacement(&replacement, ws_prefix)?;
+                        Some(fallow_graph::resolve::ScopedPathAlias {
+                            scope: ws_prefix.to_string(),
+                            prefix,
+                            replacement,
+                        })
+                    }),
+            );
+    }
+}
+
+fn prefix_alias_replacement(replacement: &str, ws_prefix: &str) -> Option<String> {
+    if replacement.starts_with("../") {
+        let resolved = super::super::resolve_parent_relative_pattern(replacement, ws_prefix);
+        (!resolved.starts_with("../")).then_some(resolved)
+    } else if replacement.is_empty() {
+        Some(ws_prefix.to_string())
+    } else {
+        Some(format!("{ws_prefix}/{replacement}"))
+    }
 }

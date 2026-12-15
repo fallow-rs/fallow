@@ -113,7 +113,14 @@ use helpers::{
 fn must_parse_workspace_config_when_root_active(plugin_name: &str) -> bool {
     matches!(
         plugin_name,
-        "eslint" | "docusaurus" | "jest" | "nextjs" | "storybook" | "tanstack-router" | "vitest"
+        "eslint"
+            | "docusaurus"
+            | "jest"
+            | "nextjs"
+            | "storybook"
+            | "tanstack-router"
+            | "vite-ruby"
+            | "vitest"
     )
 }
 
@@ -725,27 +732,7 @@ impl AggregatedPluginResult {
             for checked in &mut self.checked_alias_prefixes {
                 checked.scope = ws_prefix.to_string();
             }
-            self.scoped_path_aliases
-                .extend(
-                    self.path_aliases
-                        .drain(..)
-                        .filter_map(|(prefix, replacement)| {
-                            let replacement = if replacement.starts_with("../") {
-                                let resolved =
-                                    super::resolve_parent_relative_pattern(&replacement, ws_prefix);
-                                (!resolved.starts_with("../")).then_some(resolved)?
-                            } else if replacement.is_empty() {
-                                ws_prefix.to_string()
-                            } else {
-                                format!("{ws_prefix}/{replacement}")
-                            };
-                            Some(fallow_graph::resolve::ScopedPathAlias {
-                                scope: ws_prefix.to_string(),
-                                prefix,
-                                replacement,
-                            })
-                        }),
-                );
+            self.prefix_workspace_path_aliases(ws_prefix);
             self.wildcard_aliases.retain_mut(|rule| {
                 if rule.target_prefix.starts_with("../") {
                     let resolved =
