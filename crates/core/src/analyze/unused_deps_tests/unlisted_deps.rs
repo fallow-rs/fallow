@@ -788,13 +788,17 @@ fn bun_builtins_not_reported_as_unlisted() {
     );
 }
 
-/// `node:sqlite` is a mandatory-`node:`-prefix builtin and must not be flagged as
-/// unlisted, while the bare `sqlite` form (a real npm package) still surfaces.
-/// See issue #627.
+/// `node:sqlite` and `node:ffi` are mandatory-`node:`-prefix builtins and must
+/// not be flagged as unlisted, while their bare forms (real npm packages) still
+/// surface. See issues #627 and #6476.
 #[test]
 fn node_prefix_only_builtins_not_reported_as_unlisted() {
-    let (graph, resolved_modules) =
-        build_graph_with_npm_imports(&[("node:sqlite", false), ("sqlite", false)]);
+    let (graph, resolved_modules) = build_graph_with_npm_imports(&[
+        ("node:sqlite", false),
+        ("sqlite", false),
+        ("node:ffi", false),
+        ("ffi", false),
+    ]);
     let pkg = make_pkg(&[], &[], &[]);
     let config = test_config(PathBuf::from("/project"));
     let line_offsets: LineOffsetsMap<'_> = FxHashMap::default();
@@ -816,6 +820,14 @@ fn node_prefix_only_builtins_not_reported_as_unlisted() {
     assert!(
         unlisted.iter().any(|d| d.package_name == "sqlite"),
         "bare sqlite is a real npm package and should still be flagged as unlisted"
+    );
+    assert!(
+        !unlisted.iter().any(|d| d.package_name == "node:ffi"),
+        "node:ffi builtin should not be flagged as unlisted"
+    );
+    assert!(
+        unlisted.iter().any(|d| d.package_name == "ffi"),
+        "bare ffi is a real npm package and should still be flagged as unlisted"
     );
 }
 
