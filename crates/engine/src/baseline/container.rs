@@ -171,8 +171,41 @@ impl Default for BaselineFile {
 }
 
 impl BaselineFile {
-    /// Upgrade the member names in a v4 container. Only settings and section
-    /// names change. The keys of finding maps can contain case-sensitive paths.
+    /// Upgrade the target of a dc1 suppression key in a dead-code section.
+    /// Match from the end so a colon in a path cannot change the target.
+    pub fn migrate_suppression_targets(section: &mut Value) -> bool {
+        let Some(keys) = section
+            .get_mut("stale_suppressions")
+            .and_then(Value::as_array_mut)
+        else {
+            return false;
+        };
+        let mut changed = false;
+        for entry in keys {
+            let Some(key) = entry.as_str() else { continue };
+            if !key.starts_with("stale-suppression:")
+                && !key.starts_with("missing-suppression-reason:")
+            {
+                continue;
+            }
+            let Some((origin, tail)) = key.rsplit_once(":comment:") else {
+                continue;
+            };
+            let Some((target, scope @ ("file" | "line"))) = tail.split_once(':') else {
+                continue;
+            };
+            let code = match target {
+                "coverage-gaps" => "coverage-gap",
+                "weakened-tests" => "weakened-test",
+                _ => continue,
+            };
+            *entry = Value::String(format!("{origin}:comment:{code}:{scope}"));
+            changed = true;
+        }
+        changed
+    }
+
+    /// Upgrade section names, settings and suppression targets in a v4 container.
     pub fn migrate_keys(mut source: Value) -> Result<Option<String>, String> {
         let root = source.as_object_mut().ok_or("Expected a baseline object")?;
         let mut changed = false;
@@ -183,6 +216,9 @@ impl BaselineFile {
                 }
                 changed = true;
             }
+        }
+        if let Some(section) = root.get_mut("dead_code") {
+            changed |= Self::migrate_suppression_targets(section);
         }
         for name in ["dead_code", "duplication", "health"] {
             if let Some(settings) = root
