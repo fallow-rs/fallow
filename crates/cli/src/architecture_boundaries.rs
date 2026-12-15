@@ -499,11 +499,13 @@ fn fix_command_dead_code_routes_through_analysis_session() {
     let fix =
         read_source_without_line_comments("crates/cli/src/fix/mod.rs").expect("read fix module");
     assert!(
-        fix.contains("cli_production::open_session("),
-        "fix must build an AnalysisSession before dead-code analysis"
+        fix.contains("programmatic::fix::run("),
+        "fix must use the programmatic runner"
     );
     assert!(
-        !fix.contains("fallow_engine::dead_code::analyze_with_file_hashes"),
+        read_source_without_line_comments("crates/engine/src/programmatic/runtime/fix.rs")
+            .expect("read fix runner")
+            .contains("run_dead_code(SessionDeadCode"),
         "fix must collect file hashes through AnalysisSession artifacts"
     );
 }
