@@ -141,10 +141,13 @@ pub fn resolve_workspace_scope(
     workspace: Option<&[String]>,
     changed_workspaces: Option<&str>,
     workspaces: &[WorkspaceInfo],
+    ignore_workspaces: &fallow_config::IgnoreWorkspacesMatcher,
 ) -> Result<Option<WorkspaceScope>, WorkspaceScopeError> {
     match (workspace, changed_workspaces) {
         (Some(patterns), None) => resolve_workspace_filter(root, patterns, workspaces).map(Some),
-        (None, Some(git_ref)) => resolve_changed_workspaces(root, git_ref, workspaces).map(Some),
+        (None, Some(git_ref)) => {
+            resolve_changed_workspaces(root, git_ref, workspaces, ignore_workspaces).map(Some)
+        }
         (None, None) => Ok(None),
         (Some(_), Some(_)) => Err(WorkspaceScopeError::MutuallyExclusive),
     }
@@ -211,6 +214,7 @@ fn resolve_changed_workspaces(
     root: &Path,
     git_ref: &str,
     workspaces: &[WorkspaceInfo],
+    ignore_workspaces: &fallow_config::IgnoreWorkspacesMatcher,
 ) -> Result<WorkspaceScope, WorkspaceScopeError> {
     if workspaces.is_empty() {
         return Err(WorkspaceScopeError::NoWorkspaces {
@@ -226,10 +230,12 @@ fn resolve_changed_workspaces(
             message: err.describe(),
         }
     })?;
+    let active_changed_files =
+        filter_non_ignored_changed_files(root, changed_files, ignore_workspaces);
     let mut roots = workspaces
         .iter()
         .filter(|workspace| {
-            changed_files
+            active_changed_files
                 .iter()
                 .any(|file| file.starts_with(&workspace.root))
         })
@@ -237,6 +243,20 @@ fn resolve_changed_workspaces(
         .collect::<Vec<_>>();
     roots.sort();
     Ok(WorkspaceScope::from_roots(roots))
+}
+
+fn filter_non_ignored_changed_files(
+    root: &Path,
+    changed_files: FxHashSet<PathBuf>,
+    ignore_workspaces: &fallow_config::IgnoreWorkspacesMatcher,
+) -> Vec<PathBuf> {
+    if ignore_workspaces.is_empty() {
+        return changed_files.into_iter().collect();
+    }
+    changed_files
+        .into_iter()
+        .filter(|file| !ignore_workspaces.is_ignored_path(root, file))
+        .collect()
 }
 
 fn match_positive_workspace_patterns(
@@ -667,5 +687,26 @@ mod tests {
     #[test]
     fn an_empty_scope_contains_nothing() {
         assert!(!WorkspaceScope::default().contains(Path::new("/project/apps/web/src/a.ts")));
+    }
+
+    #[test]
+    fn ignored_nested_workspace_changes_do_not_select_parent_workspace() {
+        let root = Path::new("/project");
+        let matcher =
+            fallow_config::IgnoreWorkspacesMatcher::compile(&["packages/web/legacy".to_owned()]);
+        matcher.bind(
+            root,
+            &[root.join("packages/web")],
+            &[root.join("packages/web/legacy")],
+            1,
+        );
+        let mut changed = FxHashSet::default();
+        changed.insert(root.join("packages/web/legacy/src/x.ts"));
+
+        let active = filter_non_ignored_changed_files(root, changed, &matcher);
+        assert!(
+            active.is_empty(),
+            "edits in ignored nested workspace must be filtered before parent starts_with: {active:?}"
+        );
     }
 }

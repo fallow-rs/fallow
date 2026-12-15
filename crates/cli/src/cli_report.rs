@@ -1161,11 +1161,17 @@ fn saved_group_resolver(
         .or(discovered.as_ref())
         .and_then(|config| config.workspaces.as_ref())
         .map_or(&[][..], |workspaces| workspaces.patterns.as_slice());
+    let ignore_workspaces = explicit
+        .as_ref()
+        .or(discovered.as_ref())
+        .map(|config| fallow_config::IgnoreWorkspacesMatcher::compile(&config.ignore_workspaces))
+        .unwrap_or_default();
     crate::runtime_support::build_ownership_resolver_for_mode(
         grouped_by,
         root,
         codeowners,
         workspace_patterns,
+        &ignore_workspaces,
         output,
     )
 }

@@ -62,6 +62,7 @@ pub(super) fn narrow_to_report(
         flags.workspace,
         flags.changed_workspaces,
         &config.workspace_patterns,
+        &config.ignore_workspaces,
         opts.output,
     )?;
     let roots = WorkspaceScope::with_root(roots, flags.path.as_ref());

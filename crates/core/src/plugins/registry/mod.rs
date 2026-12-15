@@ -241,6 +241,7 @@ fn compute_relative_files(
 pub struct PluginRegistry {
     plugins: Vec<Box<dyn Plugin>>,
     external_plugins: Vec<ExternalPluginDef>,
+    ignored_workspaces: Option<(PathBuf, fallow_config::BoundIgnoreWorkspacesSnapshot)>,
 }
 
 /// Facts of the root project run that every workspace plugin run reads.
@@ -762,7 +763,30 @@ impl PluginRegistry {
         Self {
             plugins: builtin::create_builtin_plugins(),
             external_plugins: external,
+            ignored_workspaces: None,
         }
+    }
+
+    /// Create a registry configured for `config`, binding its `ignoreWorkspaces`
+    /// snapshot so external plugin manifest walks skip excluded workspaces.
+    #[must_use]
+    pub(crate) fn for_config(config: &fallow_config::ResolvedConfig) -> Self {
+        let mut registry = Self::new(config.external_plugins.clone());
+        if !config.ignore_workspaces.is_empty() {
+            registry.ignored_workspaces = Some((
+                config.root.clone(),
+                config.ignore_workspaces.snapshot_for(&config.root),
+            ));
+        }
+        registry
+    }
+
+    fn ignored_workspaces_scope(
+        &self,
+    ) -> Option<(&Path, &fallow_config::BoundIgnoreWorkspacesSnapshot)> {
+        self.ignored_workspaces
+            .as_ref()
+            .map(|(root, snapshot)| (root.as_path(), snapshot))
     }
 
     /// Merge the result of each workspace run into `result`. Then move the
@@ -912,6 +936,7 @@ impl PluginRegistry {
             &all_deps,
             root,
             discovered_files,
+            self.ignored_workspaces_scope(),
             &mut result,
         );
         tooling_evidence::record_plugin_tooling(
@@ -1023,6 +1048,7 @@ impl PluginRegistry {
             &all_deps,
             input.root,
             &workspace_files,
+            self.ignored_workspaces_scope(),
             &mut result,
         );
 

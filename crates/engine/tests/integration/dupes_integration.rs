@@ -34,6 +34,7 @@ fn create_config(root: PathBuf) -> fallow_config::ResolvedConfig {
         entry: vec![],
         support_entry: vec![],
         ignore_patterns: vec![],
+        ignore_workspaces: vec![],
         ignore_findings: vec![],
         framework: vec![],
         workspaces: None,

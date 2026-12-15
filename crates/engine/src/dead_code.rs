@@ -383,7 +383,7 @@ fn input_files_digest(config: &ResolvedConfig) -> String {
         if !is_ignore_file && !globs.is_match(relative) {
             continue;
         }
-        if config.ignore_patterns.is_match(relative) {
+        if config.is_path_ignored(relative) {
             continue;
         }
         if let Some(content) = read_input_file(root, entry.path(), is_ignore_file) {

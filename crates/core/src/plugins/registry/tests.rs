@@ -1578,7 +1578,7 @@ fn process_external_plugins_prefix_enabler_requires_slash() {
     };
     let mut result = AggregatedPluginResult::default();
     let deps = vec!["@organism".to_string()];
-    helpers::process_external_plugins(&[ext], &deps, Path::new("/project"), &[], &mut result);
+    helpers::process_external_plugins(&[ext], &deps, Path::new("/project"), &[], None, &mut result);
     assert!(
         !result.active_plugins.contains(&"prefix-strict".to_string()),
         "@org/ prefix should not match @organism"
@@ -1604,7 +1604,7 @@ fn process_external_plugins_prefix_enabler_matches_scoped() {
     };
     let mut result = AggregatedPluginResult::default();
     let deps = vec!["@org/core".to_string()];
-    helpers::process_external_plugins(&[ext], &deps, Path::new("/project"), &[], &mut result);
+    helpers::process_external_plugins(&[ext], &deps, Path::new("/project"), &[], None, &mut result);
     assert!(
         result.active_plugins.contains(&"prefix-match".to_string()),
         "@org/ prefix should match @org/core"

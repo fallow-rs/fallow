@@ -703,7 +703,7 @@ fn analyze_all_scripts(
     let nm_roots = collect_node_modules_roots(config, workspaces);
     let ws_manifests = workspace_pkgs.iter().map(|(_, pkg)| pkg);
     let bin_map = scripts::project_bin_map(&nm_roots, &all_dep_names, ws_manifests, &all_dep_set);
-    let registry = plugins::PluginRegistry::new(config.external_plugins.clone());
+    let registry = plugins::PluginRegistry::for_config(config);
     let deps = ScriptDependencyContext {
         bin_map: &bin_map,
         all_dep_set: &all_dep_set,
@@ -1090,7 +1090,7 @@ fn run_plugins(
     workspace_pkgs: &[LoadedWorkspacePackage],
     config_candidates: &[std::path::PathBuf],
 ) -> Result<plugins::AggregatedPluginResult, FallowError> {
-    let registry = plugins::PluginRegistry::new(config.external_plugins.clone());
+    let registry = plugins::PluginRegistry::for_config(config);
     let file_paths: Vec<std::path::PathBuf> = files.iter().map(|f| f.path.clone()).collect();
 
     // The non-production config-discovery fast path: resolve plugin config

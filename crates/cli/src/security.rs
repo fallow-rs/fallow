@@ -518,7 +518,7 @@ fn build_security_command_output(
     let gate_new_diff = gate_new::resolve(opts)?;
     let mut analysis = analyze_security_candidates(opts, &config)?;
 
-    apply_security_scopes(opts, &config.workspace_patterns, &mut analysis)?;
+    apply_security_scopes(opts, &config, &mut analysis)?;
 
     let gate_mode = apply_security_gate(opts, &config, &mut analysis.results, gate_new_diff)?;
 
@@ -903,14 +903,15 @@ fn apply_changed_scope(opts: &SecurityOptions<'_>, results: &mut AnalysisResults
 
 fn apply_security_scopes(
     opts: &SecurityOptions<'_>,
-    workspace_patterns: &[String],
+    config: &fallow_config::ResolvedConfig,
     analysis: &mut SecurityAnalysisState,
 ) -> Result<(), ExitCode> {
     let ws_roots = crate::check::filtering::resolve_workspace_scope(
         opts.root,
         opts.workspace,
         opts.changed_workspaces,
-        workspace_patterns,
+        &config.workspace_patterns,
+        &config.ignore_workspaces,
         opts.output,
     )?;
     let ws_roots =
@@ -1045,12 +1046,7 @@ fn compute_base_security_snapshot(
         .clone();
     enable_security_rules(&mut base_config);
     let mut base_analysis = analyze_security_candidates(&base_opts, &base_config)?;
-    scope_base_snapshot_to_workspaces(
-        opts,
-        &base_root,
-        &base_config.workspace_patterns,
-        &mut base_analysis.results,
-    )?;
+    scope_base_snapshot_to_workspaces(opts, &base_root, &base_config, &mut base_analysis.results)?;
     Ok(SecurityKeySnapshot {
         reachable: security_reachable_keys(&base_analysis.results.security_findings, &base_root),
     })
@@ -1061,14 +1057,15 @@ fn compute_base_security_snapshot(
 fn scope_base_snapshot_to_workspaces(
     opts: &SecurityOptions<'_>,
     base_root: &Path,
-    workspace_patterns: &[String],
+    config: &fallow_config::ResolvedConfig,
     results: &mut AnalysisResults,
 ) -> Result<(), ExitCode> {
     if let Some(ref roots) = crate::check::filtering::resolve_workspace_scope(
         base_root,
         opts.workspace,
         None,
-        workspace_patterns,
+        &config.workspace_patterns,
+        &config.ignore_workspaces,
         opts.output,
     )? {
         crate::check::filtering::filter_to_workspaces(results, roots);

@@ -191,7 +191,7 @@ pub fn run_flags(opts: &FlagsOptions<'_>) -> ExitCode {
         return emit_input_error("no files discovered", opts.output);
     }
 
-    let scope = match resolve_flag_scope(opts, &session.config().workspace_patterns) {
+    let scope = match resolve_flag_scope(opts, session.config()) {
         Ok(scope) => scope,
         Err(code) => return code,
     };
@@ -583,7 +583,7 @@ impl FlagScope {
 
 fn resolve_flag_scope(
     opts: &FlagsOptions<'_>,
-    workspace_patterns: &[String],
+    config: &fallow_config::ResolvedConfig,
 ) -> Result<FlagScope, ExitCode> {
     // The recording resolver, not the printing one: an unresolvable ref widens
     // this report to the whole project, and the stderr line it prints is gone
@@ -595,7 +595,8 @@ fn resolve_flag_scope(
         opts.root,
         opts.workspace,
         opts.changed_workspaces,
-        workspace_patterns,
+        &config.workspace_patterns,
+        &config.ignore_workspaces,
         opts.output,
     )?;
     Ok(FlagScope {

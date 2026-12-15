@@ -343,7 +343,11 @@ fn run_programmatic_health_on_engine(
     let health = crate::run::runnable(run, PlannedAnalysis::Health)?;
     let loaded = fallow_engine::health::UngroupedHealthSession::load(&health_options, &health)
         .map_err(|error| programmatic_health_error("health", error))?;
-    let workspace_roots = workspace_roots_for_session(resolved, loaded.workspaces())?;
+    let workspace_roots = crate::analysis_context::workspace_roots_for_workspaces(
+        resolved,
+        loaded.workspaces(),
+        &health.config().ignore_workspaces,
+    )?;
     let mut result = loaded
         .run(&health_options, workspace_roots)
         .map_err(|error| programmatic_health_error("health", error))?;
@@ -400,7 +404,7 @@ pub(super) fn run_health_with_session_artifacts(
 ) -> ProgrammaticResult<HealthProgrammaticOutput> {
     crate::validate_complexity_options(options)?;
     let health_options = derive_programmatic_health_execution_options(resolved, options);
-    let workspace_roots = workspace_roots_for_session(resolved, session.workspaces())?;
+    let workspace_roots = workspace_roots_for_session(resolved, session)?;
     let result = fallow_engine::health::run_ungrouped_health_with_session_artifacts(
         &health_options,
         workspace_roots,
