@@ -321,7 +321,8 @@ pub use fix::{
 };
 pub use gate_outcomes::{
     GateFile, GateFileReason, GateName, GateOutcome, GateOutcomes, GateStatus,
-    with_gate_outcome_names,
+    duplication_threshold_outcome, error_severity_count, error_severity_outcome,
+    health_findings_outcome, with_gate_outcome_names,
 };
 pub use grouped_output::{ResultGroup, health_signal_header_part};
 pub use health::{

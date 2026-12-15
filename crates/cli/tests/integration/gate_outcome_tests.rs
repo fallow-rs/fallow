@@ -304,6 +304,7 @@ fn regressed_orphan_project() -> (TempDir, std::path::PathBuf) {
 /// `dupes` has none: a run with no armed gate always exits 0.
 const DEFAULT_RULES: &[(&str, &str)] = &[
     ("dead-code", "error-severity-findings"),
+    ("architecture", "error-severity-findings"),
     ("health", "health-findings"),
     ("security", "security-advisory"),
     ("", "error-severity-findings"),
@@ -311,7 +312,7 @@ const DEFAULT_RULES: &[(&str, &str)] = &[
 
 /// The headline invariant: every envelope with a default exit rule carries
 /// that rule in `gate_outcomes`, also when no flag armed a gate. A reader of
-/// the JSON sees a failing run without the exit code.
+/// the JSON can identify the gate that set the exit code.
 #[test]
 fn every_envelope_carries_its_default_exit_rule() {
     let project = orphan_project(2);
@@ -325,6 +326,7 @@ fn every_envelope_carries_its_default_exit_rule() {
         args.extend(["--root", root, "--format", "json", "--quiet"]);
         let output = run(&args);
         let envelope = parse_json(&output);
+        assert_eq!(envelope["exit_code"], output.code);
         let entry = gate(&envelope, rule);
         let failed = entry["status"] == "fail";
         let enforced = entry["enforced"].as_bool().expect("enforced is a boolean");
@@ -365,6 +367,7 @@ fn combined_formats_share_the_default_gate_and_the_explicit_opt_out() {
             assert!(!output.stderr.contains("Exit code 0:"), "{}", output.stderr);
             if *format == "json" {
                 let json = parse_json(&output);
+                assert_eq!(json["exit_code"], output.code);
                 let entry = gate(&json, "error-severity-findings");
                 assert_eq!(entry["status"], "fail");
                 assert_eq!(entry["enforced"], !report_only);
@@ -396,7 +399,9 @@ fn report_only_preserves_failures_and_comparison_errors() {
     for option in ["--changed-since", "--baseline", "--config"] {
         let mut invalid = args.to_vec();
         invalid.extend([option, "does-not-exist"]);
-        assert_eq!(run(&invalid).code, 2, "{invalid:?}");
+        let result = run(&invalid);
+        assert_eq!(result.code, 2, "{invalid:?}");
+        assert_eq!(parse_json(&result)["exit_code"], result.code, "{invalid:?}");
     }
 }
 

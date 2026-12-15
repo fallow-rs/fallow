@@ -97,6 +97,7 @@ pub struct FixPlan {
     pub by_type: BTreeMap<String, usize>,
     /// Digest of the planned fixes, carried in `requestState`.
     pub digest: String,
+    pub preview: String,
 }
 
 impl FixPlan {
@@ -109,7 +110,7 @@ impl FixPlan {
 
 /// Summarize the text of a `fix_preview` result.
 ///
-/// The digest covers the `fixes` array when the text is a fix envelope, and
+/// The digest covers the edits and the `fixes` array when the text is a fix envelope, and
 /// the raw text otherwise, so the confirmation binds to the plan that the
 /// person saw.
 #[must_use]
@@ -124,6 +125,7 @@ pub fn summarize_preview(text: &str) -> FixPlan {
             counts: None,
             by_type: BTreeMap::new(),
             digest: digest(text),
+            preview: text.to_owned(),
         };
     };
     let mut by_type = BTreeMap::new();
@@ -153,7 +155,7 @@ pub fn summarize_preview(text: &str) -> FixPlan {
             files.extend(created.iter().filter_map(Value::as_str).map(str::to_string));
         }
     }
-    let canonical: Vec<String> = fixes.iter().map(Value::to_string).collect();
+    let canonical = serde_json::json!([fixes, parsed.as_ref().and_then(|v| v.get("plan"))]);
     FixPlan {
         counts: Some(PlanCounts {
             fixes: planned,
@@ -161,7 +163,8 @@ pub fn summarize_preview(text: &str) -> FixPlan {
             skipped,
         }),
         by_type,
-        digest: digest(&canonical.join(",")),
+        digest: digest(&canonical.to_string()),
+        preview: text.to_owned(),
     }
 }
 

@@ -24,7 +24,6 @@ pub(super) fn withdraw_dropped_fixes(
     (root, plan): (&Path, &mut FixPlan<'_>),
     fixes: &mut Vec<serde_json::Value>,
     dropped: &[DroppedEdit],
-    output: fallow_config::OutputFormat,
 ) {
     for edit in dropped {
         let relative = edit
@@ -33,14 +32,12 @@ pub(super) fn withdraw_dropped_fixes(
             .unwrap_or(&edit.path)
             .to_string_lossy()
             .replace('\\', "/");
-        if !matches!(output, fallow_config::OutputFormat::Json) {
-            let line = edit.lines.first().copied().unwrap_or(1);
-            let text = format!(
-                "Kept {relative}:{line} as it is: {}. Edit the file by hand, then run `fallow fix --dry-run` again.",
-                edit.violation.describe(),
-            );
-            plan.note(&edit.path, line, text);
-        }
+        let line = edit.lines.first().copied().unwrap_or(1);
+        let text = format!(
+            "Kept {relative}:{line} as it is: {}. Edit the file by hand, then run `fallow fix --dry-run` again.",
+            edit.violation.describe(),
+        );
+        plan.note(&edit.path, line, text);
         fixes.retain(|fix| {
             let source_fix = fix
                 .get("type")

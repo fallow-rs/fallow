@@ -1801,7 +1801,7 @@ fn health_stale_baseline_gate_leaves_json_output_unchanged() {
     assert_eq!(
         canonical_report_without_gate_outcomes(&without),
         canonical_report_without_gate_outcomes(&with),
-        "the gate moves nothing in the health envelope but its own armed-ness"
+        "the gate must preserve the analysis results"
     );
     assert_eq!(
         parse_json(&without)["baseline_staleness"],

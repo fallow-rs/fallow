@@ -34,7 +34,7 @@ fn read(root: &Path, path: &str) -> String {
 }
 
 fn apply(root: &Path) {
-    let applied = run_fallow_in_root("fix", root, &["--yes", "--format", "json", "--quiet"]);
+    let applied = crate::common::apply_fix_plan(root, &["--format", "json", "--quiet"]);
     assert_eq!(applied.code, 0, "{}", applied.stderr);
 }
 

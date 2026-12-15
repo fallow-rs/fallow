@@ -139,11 +139,8 @@ fn fix_production_leaves_test_imported_exports_in_place() {
     let root = dir.path();
     write_project(root);
 
-    let output = run_fallow_in_root(
-        "fix",
-        root,
-        &["--production", "--yes", "--format", "json", "--quiet"],
-    );
+    let output =
+        crate::common::apply_fix_plan(root, &["--production", "--format", "json", "--quiet"]);
     assert_eq!(output.code, 0, "{}", output.stderr);
     let fixed = std::fs::read_to_string(root.join("src/a.ts")).unwrap();
     for name in [

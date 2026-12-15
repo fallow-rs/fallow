@@ -24,8 +24,8 @@ use fallow_output::BaselineMode;
 use crate::combined::{CombinedOptions, CombinedResults, collect_combined_results};
 use fallow_engine::shell_quote::shell_quote;
 
-use crate::exit_codes::{exit_gate_failed, exit_invalid_input};
 use crate::report;
+use fallow_output::exit_code::{EXIT_GATE_FAILED, EXIT_INVALID_INPUT, EXIT_OK};
 
 /// The most removed keys that the human report lists for one file.
 const HUMAN_REMOVED_KEY_LIMIT: usize = 10;
@@ -196,7 +196,7 @@ impl TypeAwareModes {
         }
         let saved = content
             .and_then(|content| serde_json::from_str::<serde_json::Value>(content).ok())
-            .is_some_and(|value| value["deadCode"]["analysis_identity"]["mode"] == "type-aware");
+            .is_some_and(|value| value["dead_code"]["analysis_identity"]["mode"] == "type-aware");
         let run = results
             .check
             .as_ref()
@@ -308,19 +308,17 @@ pub fn run_baselines_prune(opts: &BaselinesPruneOptions<'_>) -> ExitCode {
 
     let exit = exit_code(&outcomes, opts.check);
     if matches!(opts.output, OutputFormat::Json) {
-        let code = report::emit_report_json(
-            &prune_json(&outcomes, opts),
-            "baselines prune",
-            opts.json_style,
-        );
-        return if exit == ExitCode::SUCCESS {
+        let mut report = prune_json(&outcomes, opts);
+        report["exit_code"] = exit.into();
+        let code = report::emit_report_json(&report, "baselines prune", opts.json_style);
+        return if exit == EXIT_OK {
             code
         } else {
-            exit
+            ExitCode::from(exit)
         };
     }
     print_human(&outcomes, opts);
-    exit
+    ExitCode::from(exit)
 }
 
 /// The issue-type filters of the save that wrote the dead-code file. A filtered
@@ -655,12 +653,12 @@ fn write_atomically(path: &Path, contents: &[u8]) -> Result<(), String> {
     })
 }
 
-fn exit_code(outcomes: &[FileOutcome], check: bool) -> ExitCode {
+fn exit_code(outcomes: &[FileOutcome], check: bool) -> u8 {
     if outcomes
         .iter()
         .any(|outcome| matches!(outcome.status, Status::Refused | Status::Error))
     {
-        return exit_invalid_input();
+        return EXIT_INVALID_INPUT;
     }
     if !crate::gates::report_only()
         && check
@@ -668,9 +666,9 @@ fn exit_code(outcomes: &[FileOutcome], check: bool) -> ExitCode {
             .iter()
             .any(|outcome| outcome.status == Status::WouldPrune)
     {
-        return exit_gate_failed();
+        return EXIT_GATE_FAILED;
     }
-    ExitCode::SUCCESS
+    EXIT_OK
 }
 
 fn display_path(path: &Path, root: &Path) -> String {

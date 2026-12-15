@@ -197,7 +197,7 @@ fn architecture_save_baseline_keeps_the_dead_code_baseline_format() {
             .unwrap_or_else(|err| panic!("baseline saved ({err}): {}", save.stderr)),
     )
     .expect("baseline is JSON");
-    assert_eq!(saved["deadCode"]["identity"], "dc1");
+    assert_eq!(saved["dead_code"]["identity"], "dc1");
     assert_eq!(parse_json(&save)["kind"], "architecture");
 }
 
@@ -632,7 +632,7 @@ fn shared_state_regression_recovery_keeps_the_requested_architecture_checks() {
         let baseline: serde_json::Value =
             serde_json::from_slice(&std::fs::read(project.path().join(path)).unwrap()).unwrap();
         assert_eq!(
-            baseline["check"]["circular_dependencies"],
+            baseline["dead_code"]["circular_dependencies"],
             usize::from(cycles)
         );
     }

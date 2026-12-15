@@ -20,7 +20,7 @@ use tempfile::TempDir;
 
 const CONFIG: &str = r#"{
   "baselines": {
-    "deadCode": "baselines/dead-code.json",
+    "dead_code": "baselines/dead-code.json",
     "health": "baselines/health.json",
     "dupes": "baselines/dupes.json"
   }
@@ -139,6 +139,7 @@ fn prune(dir: &TempDir, extra: &[&str]) -> (CommandOutput, Value) {
     args.extend_from_slice(extra);
     let output = run_fallow_raw(&args);
     let json = parse_json(&output);
+    assert_eq!(json["exit_code"], output.code);
     (output, json)
 }
 
@@ -303,7 +304,7 @@ fn prune_without_a_configured_baseline_exits_2() {
     let (output, _) = prune(&dir, &[]);
     assert_eq!(output.code, 2, "{}", output.stdout);
     assert!(
-        output.stdout.contains("baselines.deadCode"),
+        output.stdout.contains("baselines.dead_code"),
         "{}",
         output.stdout
     );

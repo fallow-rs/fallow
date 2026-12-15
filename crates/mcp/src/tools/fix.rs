@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::time::Duration;
 
 use crate::params::FixParams;
@@ -21,7 +22,28 @@ pub async fn run_fix_preview(binary: &str, params: FixParams) -> Result<CallTool
 
 /// Run the mutating fix apply path. This intentionally remains CLI-backed.
 pub async fn run_fix_apply(binary: &str, params: FixParams) -> Result<CallToolResult, McpError> {
-    let args = build_fix_apply_args(&params);
+    let plan = match preview_plan(binary, &params).await? {
+        Ok(plan) => plan,
+        Err(preview) => return Ok(preview),
+    };
+    apply_plan(binary, &params, &plan).await
+}
+
+async fn apply_plan(
+    binary: &str,
+    params: &FixParams,
+    plan: &FixPlan,
+) -> Result<CallToolResult, McpError> {
+    let io_error = |e: std::io::Error| {
+        McpError::internal_error(format!("Cannot save the fix preview: {e}"), None)
+    };
+    let mut file = tempfile::NamedTempFile::new().map_err(io_error)?;
+    file.write_all(plan.preview.as_bytes()).map_err(io_error)?;
+    let path = file
+        .path()
+        .to_str()
+        .ok_or_else(|| McpError::internal_error("Invalid temporary path", None))?;
+    let args = build_fix_apply_args(params, path);
     run_tool_with_limit(binary, "fix_apply", &args, params.max_output_bytes).await
 }
 
@@ -52,7 +74,7 @@ pub async fn run_fix_apply_confirmed(
         Err(preview) => return Ok(preview.into()),
     };
     if plan.is_empty() {
-        return run_fix_apply(binary, params).await.map(Into::into);
+        return apply_plan(binary, &params, &plan).await.map(Into::into);
     }
     let answer = if route == ConfirmRoute::InputRequired {
         // The retry ran a fresh preview above, and `read_retry` compares its
@@ -69,7 +91,7 @@ pub async fn run_fix_apply_confirmed(
             if route == ConfirmRoute::Request && !plan_is_current(binary, &params, &plan).await? {
                 return Ok(fix_confirm::not_applied(NotApplied::PlanChanged, &plan));
             }
-            run_fix_apply(binary, params).await.map(Into::into)
+            apply_plan(binary, &params, &plan).await.map(Into::into)
         }
         Ok(Answer::Declined) => Ok(fix_confirm::not_applied(NotApplied::Declined, &plan)),
         Ok(Answer::Cancelled) => Ok(fix_confirm::not_applied(NotApplied::Cancelled, &plan)),
@@ -82,7 +104,7 @@ pub async fn run_fix_apply_confirmed(
 ///
 /// `fallow fix --dry-run` exits 2 when it skips a `content_changed` or
 /// `mixed_line_endings` file. That result has `is_error` set but still holds
-/// the full plan, so the form shows it.
+/// the plan. The form shows the skipped files with the proposed edits.
 async fn preview_plan(
     binary: &str,
     params: &FixParams,
@@ -90,7 +112,7 @@ async fn preview_plan(
     let args = build_fix_preview_args(params);
     let preview = run_tool_with_limit(binary, "fix_apply", &args, None).await?;
     let plan = fix_confirm::summarize_preview(&result_text(&preview));
-    if preview.is_error == Some(true) && plan.counts.is_none() {
+    if plan.counts.is_none() {
         return Ok(Err(preview));
     }
     Ok(Ok(plan))
@@ -189,10 +211,11 @@ pub fn build_fix_preview_args(params: &FixParams) -> Vec<String> {
 }
 
 /// Build CLI arguments for the `fix_apply` tool.
-pub fn build_fix_apply_args(params: &FixParams) -> Vec<String> {
+pub fn build_fix_apply_args(params: &FixParams, path: &str) -> Vec<String> {
     let mut args = vec![
         "fix".to_string(),
-        "--yes".to_string(),
+        "--plan".to_string(),
+        path.to_owned(),
         "--format".to_string(),
         "json".to_string(),
         "--quiet".to_string(),

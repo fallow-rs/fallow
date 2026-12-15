@@ -25,6 +25,7 @@ const params = (overrides: Partial<AnalysisCompleteParams> = {}): AnalysisComple
 const audit = (verdict: AuditOutput["verdict"], introduced = 0): AuditOutput => ({
   schema_version: 1,
   protocol_version: 1,
+  exit_code: verdict === "fail" ? 1 : 0,
   type_aware: { enabled: false, version: null },
   version: "3.43.2",
   command: "audit",

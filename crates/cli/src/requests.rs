@@ -37,20 +37,7 @@ use rustc_hash::FxHashSet;
 /// original value, which is the same value they would have computed.
 static CHANGED_SINCE_OUTCOME: OnceLock<RequestOutcome> = OnceLock::new();
 
-/// A required comparison could not run. Keep the report
-/// and give the caller the comparison error after rendering.
-static INCOMPLETE_COMPARISON: OnceLock<()> = OnceLock::new();
-
-pub fn incomplete_comparison() {
-    let _ = INCOMPLETE_COMPARISON.set(());
-}
-
-pub fn comparison_failed() -> bool {
-    INCOMPLETE_COMPARISON.get().is_some()
-        || PACKAGE_BASELINES
-            .request_outcome()
-            .is_some_and(|entry| entry.status == RequestStatus::NotApplied)
-}
+pub use fallow_output::exit_code::{comparison_failed, incomplete_comparison};
 
 /// The changed files of an applied `--changed-since` request, normalized the
 /// way the result filter normalizes them, so the scope count and the filter
@@ -87,6 +74,12 @@ pub fn package_baseline_cache() -> &'static PackageBaselineCache {
 /// The same sentence travels on the envelope as the `package-baselines`
 /// request outcome.
 pub fn warn_if_package_baselines_stood_down(scope: &ChangeScope) {
+    if scope
+        .request_outcome()
+        .is_some_and(|entry| entry.status == RequestStatus::NotApplied)
+    {
+        incomplete_comparison();
+    }
     if let Some(message) = scope.stand_down_message()
         && PACKAGE_BASELINES_WARNED.set(()).is_ok()
     {

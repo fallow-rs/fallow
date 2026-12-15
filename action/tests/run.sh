@@ -4817,7 +4817,7 @@ read_stale_baseline_path() {
 }
 
 for config_case in \
-  'dead-code:deadCode' \
+  'dead-code:dead_code' \
   'health:health' \
   'dupes:dupes'
 do
@@ -4861,21 +4861,21 @@ assert_contains "$STALE_STDOUT" "has no baseline to judge" \
 # `--no-baseline` turns the config baselines off for one run.
 run_stale_analyze INPUT_COMMAND="dead-code" INPUT_FAIL_ON_STALE_BASELINE="true" \
   INPUT_ARGS="--no-baseline" \
-  MOCK_CONFIG_JSON='{"baselines":{"deadCode":"fallow-baselines/dead-code.json"}}'
+  MOCK_CONFIG_JSON='{"baselines":{"dead_code":"fallow-baselines/dead-code.json"}}'
 assert_contains "$STALE_STDOUT" "has no baseline to judge" \
   "config baselines: --no-baseline in args turns the config baseline off"
 
 # A run that saves the baseline reads no config baseline of that kind.
 run_stale_analyze INPUT_COMMAND="dead-code" INPUT_FAIL_ON_STALE_BASELINE="true" \
   INPUT_SAVE_BASELINE="new.json" \
-  MOCK_CONFIG_JSON='{"baselines":{"deadCode":"fallow-baselines/dead-code.json"}}'
+  MOCK_CONFIG_JSON='{"baselines":{"dead_code":"fallow-baselines/dead-code.json"}}'
 assert_contains "$STALE_STDOUT" "has no baseline to judge" \
   "config baselines: a save run reads no config baseline"
 
 # The input wins over the config, as the flag wins in the CLI.
 run_stale_analyze INPUT_COMMAND="dead-code" INPUT_BASELINE="baseline.json" \
   INPUT_FAIL_ON_STALE_BASELINE="true" \
-  MOCK_CONFIG_JSON='{"baselines":{"deadCode":"fallow-baselines/dead-code.json"}}'
+  MOCK_CONFIG_JSON='{"baselines":{"dead_code":"fallow-baselines/dead-code.json"}}'
 if [ "$(read_stale_baseline_path)" = "baseline.json" ]; then
   pass "config baselines: the baseline input wins over the config"
 else
@@ -4887,7 +4887,7 @@ assert_not_contains "$STALE_ANALYSIS_LOG" "config " \
 # A config path is relative to the project root, and the output names it
 # relative to the workspace, like the input.
 run_stale_analyze INPUT_COMMAND="dead-code" INPUT_ROOT="packages/app" \
-  MOCK_CONFIG_JSON='{"baselines":{"deadCode":"fallow-baselines/dead-code.json"}}'
+  MOCK_CONFIG_JSON='{"baselines":{"dead_code":"fallow-baselines/dead-code.json"}}'
 if [ "$(read_stale_baseline_path)" = "packages/app/fallow-baselines/dead-code.json" ]; then
   pass "config baselines: baseline_path joins the root and the config path"
 else
@@ -4897,7 +4897,7 @@ fi
 # A pull-request run is scoped, so a config baseline earns the unscoped re-read.
 run_stale_analyze INPUT_COMMAND="dead-code" INPUT_CHANGED_SINCE="abc123" \
   INPUT_FAIL_ON_STALE_BASELINE="true" \
-  MOCK_CONFIG_JSON='{"baselines":{"deadCode":"fallow-baselines/dead-code.json"}}'
+  MOCK_CONFIG_JSON='{"baselines":{"dead_code":"fallow-baselines/dead-code.json"}}'
 STALE_RUN_COUNT=$(printf '%s\n' "$STALE_ANALYSIS_LOG" | grep -c '^analysis ' || true)
 if [ "$STALE_RUN_COUNT" = "2" ]; then
   pass "config baselines: a scoped run re-reads the config baseline unscoped"
@@ -4943,9 +4943,9 @@ else
 fi
 
 run_stale_analyze INPUT_COMMAND="" INPUT_FAIL_ON_STALE_BASELINE="true" \
-  MOCK_CONFIG_JSON='{"baselines":{"deadCode":"fallow-baselines/dead-code.json"}}'
+  MOCK_CONFIG_JSON='{"baselines":{"dead_code":"fallow-baselines/dead-code.json"}}'
 assert_contains "$STALE_STDOUT" "::error::Fallow baseline gate failed: 5 of 8 entries in fallow-baselines/dead-code.json" \
-  "config baselines: the bare run judges the deadCode key"
+  "config baselines: the bare run judges the dead_code key"
 
 # The CLI reads no config baseline for a skipped analysis.
 run_stale_analyze INPUT_COMMAND="" INPUT_SKIP="health" INPUT_FAIL_ON_STALE_BASELINE="true" \
@@ -4967,15 +4967,15 @@ assert_contains "$STALE_STDOUT" "has no baseline to judge" \
 # The analysis splits `args` on tabs too, so a flag after a tab counts.
 run_stale_analyze INPUT_COMMAND="dead-code" INPUT_FAIL_ON_STALE_BASELINE="true" \
   INPUT_ARGS="$(printf -- '--quiet\t--no-baseline')" \
-  MOCK_CONFIG_JSON='{"baselines":{"deadCode":"fallow-baselines/dead-code.json"}}'
+  MOCK_CONFIG_JSON='{"baselines":{"dead_code":"fallow-baselines/dead-code.json"}}'
 assert_contains "$STALE_STDOUT" "has no baseline to judge" \
   "config baselines: --no-baseline after a tab turns the config baseline off"
 
 # A config path reaches workflow commands, so a control character in it fails
 # the job before the run and never reaches a log line.
 run_stale_analyze INPUT_COMMAND="dead-code" \
-  MOCK_CONFIG_JSON='{"baselines":{"deadCode":"b.json\n::error::injected"}}'
-assert_contains "$STALE_STDOUT" "::error::baselines.deadCode in the config must not contain ASCII control characters" \
+  MOCK_CONFIG_JSON='{"baselines":{"dead_code":"b.json\n::error::injected"}}'
+assert_contains "$STALE_STDOUT" "::error::baselines.dead_code in the config must not contain ASCII control characters" \
   "config baselines: a control character in a config path is rejected"
 assert_not_contains "$STALE_STDOUT" "::error::injected" \
   "config baselines: a config path cannot start a workflow command"

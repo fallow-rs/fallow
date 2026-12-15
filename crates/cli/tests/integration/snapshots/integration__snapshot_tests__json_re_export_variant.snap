@@ -71,11 +71,12 @@ expression: "json_str.replace(&format!(\"\\\"version\\\": \\\"{}\\\"\", env!(\"C
       "reason": "verify an export is truly unused before deleting"
     }
   ],
+  "exit_code": 0,
   "findings": [
     {
       "rule": "unused-export",
       "finding_id": "f1:unused-export:8639fe78399f02f0",
-      "severity": "warn",
+      "severity": "error",
       "location": {
         "path": "src/index.ts",
         "line": 1,

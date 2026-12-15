@@ -184,6 +184,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -192,7 +197,8 @@
         "elapsed_ms",
         "summary",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "title": "fallow --format json (bare, combined)",
       "description": "Bare `fallow --format json` envelope."
@@ -427,6 +433,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -440,7 +451,8 @@
         "summary",
         "attribution",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "title": "fallow audit --format json",
       "description": "`fallow audit --format json` envelope."
@@ -524,6 +536,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -538,7 +555,8 @@
         "docs",
         "schema_version",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "title": "fallow explain <issue-type> --format json",
       "description": "Envelope emitted by `fallow explain <issue-type> --format json`.\n\nStandalone rule explanation. This command does not run project analysis\nand intentionally returns a compact object without `schema_version` /\n`version` metadata; consumers that need those should call any other\nfallow JSON-producing command."
@@ -663,6 +681,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -676,7 +699,8 @@
         "next_steps",
         "warnings",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "title": "fallow coverage setup --json",
       "description": "`fallow coverage setup --json` envelope."
@@ -991,6 +1015,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -1001,7 +1030,8 @@
         "summary",
         "findings",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "description": "Envelope emitted by `fallow dead-code --format json` (plus the `check`\nblock inside the combined and audit envelopes).\n\nThe body is the full `AnalysisResults` flattened into the envelope so\nevery issue array (`unused_files`, `unused_exports`, ...) lives at the\ntop level, matching the existing wire shape. `entry_points` lifts the\notherwise `#[serde(skip)]`'d `AnalysisResults::entry_point_summary` back\ninto the JSON output. `summary` carries the per-category counts the\nJSON layer always emits.",
       "title": "fallow dead-code --format json"
@@ -1151,6 +1181,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -1162,7 +1197,8 @@
         "groups",
         "summary",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "title": "fallow dead-code --group-by <owner|directory|package|section> --format json",
       "description": "Envelope emitted by `fallow dead-code --group-by ... --format json`.\n\nIssues are partitioned into resolver buckets (CODEOWNERS team, directory\nprefix, workspace package, or GitLab CODEOWNERS section) instead of flat\narrays. Each bucket carries the same issue-array shape as the ungrouped\n`CheckOutput` body, plus per-group `key` / `owners` / `total_issues`."
@@ -1596,6 +1632,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -1605,7 +1646,8 @@
         "summary",
         "findings",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "description": "Envelope emitted by `fallow health --format json` (plus the `health` block\ninside the combined and audit envelopes).\n\nThe body is `HealthReport` flattened into the envelope so every report\nfield (`findings`, `summary`, `vital_signs`, `hotspots`, `actions_meta`,\n...) lives at the top level. Grouped runs populate `grouped_by` +\n`groups` with per-bucket recomputed metrics. The `actions_meta`\nbreadcrumb is modeled on `HealthReport` as an `Option<HealthActionsMeta>`\nand is set at construction time by the report builder when the active\n`HealthActionContext` requests suppress-line omission, so the schema\ndocuments the field and serde populates it natively.",
       "title": "fallow health --format json"
@@ -1936,6 +1978,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -1944,7 +1991,8 @@
         "elapsed_ms",
         "runtime_coverage",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "title": "fallow coverage analyze --format json",
       "description": "Envelope emitted by `fallow coverage analyze --format json`."
@@ -3168,6 +3216,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -3184,7 +3237,8 @@
         "findings",
         "summary",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "description": "Envelope emitted by `fallow dupes --format json`.\n\n`Report` and `Group` are generic so the envelope can live in\n`fallow-output` while duplication report wrappers and grouped output\ninternals continue to migrate out of CLI/API-specific crates.",
       "title": "fallow dupes --format json"
@@ -6623,6 +6677,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -6631,7 +6690,8 @@
         "meta",
         "schema_version",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "title": "fallow --format review-github / review-gitlab",
       "description": "Envelope emitted by `fallow --format review-github` / `review-gitlab`."
@@ -6892,6 +6952,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -6910,7 +6975,8 @@
         "apply_errors",
         "schema_version",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "title": "fallow ci reconcile-review --format json",
       "description": "Envelope emitted by `fallow ci reconcile-review --format json`. Used by\nCI integrations to drive comment carry-over and stale-comment cleanup\nacross PR / MR revisions."
@@ -9683,13 +9749,19 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
         "boundaries",
         "schema_version",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "title": "fallow list --boundaries --format json",
       "description": "Envelope emitted by `fallow list --boundaries --format json`. Surfaces\nthe architecture boundary zones, rules, and the user's pre-expansion\n`autoDiscover` logical groups so consumers can render grouping intent that\nexpansion would otherwise flatten out of `zones[]`."
@@ -15318,6 +15390,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -15334,7 +15411,8 @@
         "onboarding_declined",
         "explicit_decision",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "title": "fallow impact --format json",
       "description": "The rendered impact report, derived purely from the store."
@@ -15576,6 +15654,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -15588,7 +15671,8 @@
         "findings",
         "summary",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "description": "The `fallow security --format json` envelope. `FallowOutput` discriminates it\nby the `kind: \"security\"` tag; the optional `gate` block is additive and is\nnot part of that discrimination."
     },
@@ -16163,6 +16247,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -16171,7 +16260,8 @@
         "workspace_diagnostics",
         "schema_version",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "title": "fallow workspaces --format json",
       "description": "`fallow workspaces --format json` envelope."
@@ -16925,6 +17015,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -16934,7 +17029,8 @@
         "config",
         "summary",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "description": "Compact `fallow security --summary --format json` payload. Uses the same\n`kind: \"security\"` discriminator as the full payload, but omits candidate\narrays and exposes only aggregate counts.",
       "not": {
@@ -18136,6 +18232,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -18146,7 +18247,8 @@
         "totals",
         "projects",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "title": "fallow impact --all --format json",
       "description": "The cross-repo aggregate report, `fallow impact --all --format json`."
@@ -20521,6 +20623,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -20531,7 +20638,8 @@
         "survivors",
         "needs_human_review",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "description": "The `fallow security survivors --format json` envelope."
     },
@@ -20771,6 +20879,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -20780,7 +20893,8 @@
         "summary",
         "groups",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "description": "The `fallow security blind-spots --format json` envelope."
     },
@@ -21222,6 +21336,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -21231,7 +21350,8 @@
         "warnings",
         "schema_version",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "title": "fallow inspect --format json",
       "description": "Envelope emitted by `fallow inspect --format json`."
@@ -22131,6 +22251,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -22140,7 +22265,8 @@
         "decisions",
         "signal_count",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "title": "fallow decision-surface --format json",
       "description": "The separable `decision-surface` envelope: the single call that puts taste-\ndecisions in front of a human, callable without the full pipeline (the\n`decision_surface` MCP tool's output). Carries `kind`/`schema_version` plus\nstructured `actions[]` per decision."
@@ -22509,6 +22635,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -22522,7 +22653,8 @@
         "agent_schema",
         "injection_note",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "title": "fallow audit --walkthrough-guide --format json",
       "description": "The `fallow audit --walkthrough-guide` envelope: the current digest + schema\nthe agent fetches. The tool owns this; the skill stays thin (it fetches this\nrather than embedding a frozen copy). Always emitted with exit 0."
@@ -22601,6 +22733,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -22615,7 +22752,8 @@
         "rejected_count",
         "unanchored_count",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "title": "fallow audit --walkthrough-file --format json",
       "description": "The `fallow audit --walkthrough-file` validation envelope: the result of\npost-validating the agent's judgment against the live graph. Always exit 0."
@@ -22919,6 +23057,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -22930,7 +23073,8 @@
         "reason",
         "schema_version",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "description": "The result of a symbol-level call-chain trace. Its own surface (`kind:\n\"trace\"`), NOT folded into the ranked brief."
     },
@@ -23495,6 +23639,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -23504,7 +23653,8 @@
         "feature_flags",
         "total_flags",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "title": "fallow flags --format json",
       "description": "Envelope emitted by `fallow flags --format json`."
@@ -24161,6 +24311,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -24168,7 +24323,8 @@
         "summary",
         "files",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "title": "fallow suppressions --format json",
       "description": "The `fallow suppressions --format json` envelope. `FallowOutput`\ndiscriminates it by the `kind: \"suppression-inventory\"` tag.\n\nA read-only projection over the suppression markers present in analyzed\nfiles this run: nothing here is a finding, and the command that emits it\nalways exits 0."
@@ -24607,6 +24763,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -24629,7 +24790,8 @@
         "weakening",
         "routing",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "title": "fallow audit --brief --format json",
       "description": "Complete `fallow audit --brief --format json` wire envelope.\n\nThis is distinct from [`ReviewBriefOutput`], which is the reusable review\ndigest embedded in walkthrough output. The wire envelope also carries audit\nmetadata, optional telemetry, and the subtract-style analysis subreports."
@@ -24673,7 +24835,8 @@
         },
         "exit_code": {
           "type": "integer",
-          "description": "The process exit code the CLI returns alongside this document."
+          "minimum": 0,
+          "maximum": 255
         },
         "code": {
           "type": [
@@ -25688,6 +25851,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -25703,7 +25871,8 @@
         "truncated",
         "schema_version",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "description": "Typed semantic trace attached to an existing syntactic trace."
     },
@@ -25976,6 +26145,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -25993,7 +26167,8 @@
         "confidence",
         "schema_version",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "description": "Exact-symbol impact and targeted-test recommendation."
     },
@@ -26437,6 +26612,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -26445,7 +26625,8 @@
         "available",
         "companion_protocol_version",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "title": "fallow type-aware status --format json",
       "description": "Envelope emitted by `fallow type-aware status --format json`."
@@ -26594,6 +26775,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -26607,7 +26793,8 @@
         "reason",
         "schema_version",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "description": "Result of tracing an export: why it is considered used or unused."
     },
@@ -26782,6 +26969,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -26797,7 +26989,8 @@
         "reason",
         "schema_version",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "description": "Result of tracing a class / enum / store member: the `--trace FILE:NAME`\nfallback when `NAME` is not a top-level export but a member declared on one\n(issue #1744). The trace runs on the module graph only, so it reports the\nowning export's reachability and usage (the gating precondition for\nmember-level crediting) plus a pointer to the right `--unused-*-members`\ncommand, rather than per-member crediting provenance."
     },
@@ -26888,6 +27081,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -26900,7 +27098,8 @@
         "re_exports",
         "schema_version",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "description": "Result of tracing all edges for a file."
     },
@@ -27085,6 +27284,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -27096,7 +27300,8 @@
         "import_count",
         "schema_version",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "description": "Result of tracing a dependency: where it is used."
     },
@@ -27159,6 +27364,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -27167,7 +27377,8 @@
         "clone_groups",
         "schema_version",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "description": "Result of tracing a clone: all groups containing the code at a source\nlocation or addressed by a stable clone fingerprint."
     },
@@ -27274,6 +27485,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -27282,7 +27498,8 @@
         "coordination_gap",
         "schema_version",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "description": "Result of computing the impact closure for a single file as the seed."
     },
@@ -27837,6 +28054,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -27848,7 +28070,8 @@
         "completion",
         "diagnostics",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "description": "Raw `fallow similar-code --format json` output."
     },
@@ -27915,6 +28138,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -27927,7 +28155,8 @@
         "completion",
         "diagnostics",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "description": "`fallow similar-code inspect --format json` output."
     },
@@ -28008,6 +28237,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -28020,7 +28254,8 @@
         "completion",
         "diagnostics",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "description": "`fallow similar-code review --format json` output."
     },
@@ -28126,6 +28361,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -28145,7 +28385,8 @@
         "analysis_offline",
         "integrity_verified",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "description": "Machine-readable readiness of the exact local companion and pinned model."
     },
@@ -28193,6 +28434,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -28201,7 +28447,8 @@
         "removed",
         "model_removed",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "description": "Result of explicitly clearing the derived project-namespaced vector cache."
     },
@@ -29816,6 +30063,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -29826,7 +30078,8 @@
         "summary",
         "checks",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "title": "fallow doctor --format json",
       "description": "Versioned readiness envelope emitted by `fallow doctor --format json`."
@@ -30148,6 +30401,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -30159,7 +30417,8 @@
         "path",
         "reason",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "title": "fallow trace --path",
       "description": "Result of asking how one module reaches another: the shortest import path.\n\n`reachable` is the only field that separates \"no route exists\" from \"the\nroute is empty because both ends are the same module\". Both report\n`hops: 0`, so a consumer must read `reachable`, never the hop count."
@@ -30261,6 +30520,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -30270,7 +30534,8 @@
         "counts",
         "reason",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "title": "fallow trace error",
       "description": "Result of resolving a runtime stack trace against the project graph."
@@ -31201,7 +31466,7 @@
           "description": "The finding is reported and does not fail the run."
         }
       ],
-      "description": "Gate severity of one finding after rule resolution.\n\nIt is the severity that `rules` and the matching `overrides[].rules` give\nthe finding for its path. `--fail-on-issues` raises `warn` to `error`. A\nfinding whose rule is `off` is not reported, so there is no `off` value.\nThe type is separate from the health `severity` band, which ranks a\nfinding and does not gate it.\n\nThe `fallow dead-code` findings gate fails when a finding is `error`.\nOther gates (regression, stale baseline) decide on their own inputs. Two\ncommands differ: the `fallow audit` `new-only` gate fails only on introduced\nfindings, so an inherited `error` finding does not fail the audit, and the\ncombined command (`fallow` without a subcommand) exits 0 for machine\nformats unless `--fail-on-issues` or `--ci` is set.\n\nComplexity findings carry the same type. The `complexity-cyclomatic`,\n`complexity-cognitive` and `complexity-crap` rules set it, and the\n`fallow health` findings gate and the audit verdict read it."
+      "description": "Gate severity of one finding after rule resolution.\n\nIt is the severity that `rules` and the matching `overrides[].rules` give\nthe finding for its path. `--fail-on-issues` raises `warn` to `error`. A\nfinding whose rule is `off` is not reported, so there is no `off` value.\nThe type is separate from the health `severity` band, which ranks a\nfinding and does not gate it.\n\nThe `fallow dead-code` findings gate fails when a finding is `error`.\nRegression and stale baseline gates use their own inputs. The\n`fallow audit` `new-only` gate fails only for new findings. All output\nformats use the same exit policy. Read `exit_code` for the final result.\n\nComplexity findings carry the same type. The `complexity-cyclomatic`,\n`complexity-cognitive` and `complexity-crap` rules set it, and the\n`fallow health` findings gate and the audit verdict read it."
     },
     "GateFile": {
       "type": "object",
@@ -32987,6 +33252,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -32998,7 +33268,8 @@
         "groups",
         "summary",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "title": "fallow architecture --group-by <owner|directory|package|section> --format json",
       "description": "Envelope emitted by `fallow architecture --group-by ... --format json`.\n\nEach group has a `key`, a `total_issues` count and a `findings` array. The grouping can use owners, directories, workspace packages or GitLab CODEOWNERS sections."
@@ -33199,6 +33470,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -33209,7 +33485,8 @@
         "summary",
         "findings",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "description": "Envelope emitted by `fallow architecture --format json`.\n\nThe `findings` array contains cycles, boundary violations and rule pack violations. Combined and audit reports list these findings in `architecture`.",
       "title": "fallow architecture --format json"
@@ -34954,6 +35231,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -34977,7 +35259,8 @@
         "timings",
         "files",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "description": "The envelope of `fallow mutation`."
     },
@@ -35087,6 +35370,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -35105,7 +35393,8 @@
         "unmatched_paths",
         "runner",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "description": "The envelope of `fallow mutation --plan`. It runs no user code."
     },
@@ -35352,6 +35641,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -35370,7 +35664,8 @@
         "killing_tests",
         "kill_matrix_complete",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "description": "The envelope of `fallow mutation inspect`. It runs no user code, except\nwith `--replay`."
     },
@@ -37763,6 +38058,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -37770,7 +38070,8 @@
         "profile",
         "schema_version",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "title": "fallow --format json --lean",
       "description": "Root of a `--format json --lean` document.\n\nThe body is the envelope of the same `kind`, with these changes:\n\n- Arrays that are empty are left out: at the root, in each `groups[]`\n  entry, and in each combined section (`check`, `dupes`, `health`).\n- Dead-code `summary` counts that are zero are left out (the dead-code\n  root and the combined `check` section).\n- `workspace_diagnostics` holds one entry per `kind`: the first\n  diagnostic of the kind plus `count` when the kind has more than one.\n- The health tables `hotspots`, `file_scores` and `large_functions` keep\n  their first rows (10 by default, the `--top` value when given, all rows\n  with `--full-tables`). `<table>_omitted` counts the rows left out. With\n  `fallow health --top`, the analysis cuts the tables first, so a table\n  that `--top` cut has no `<table>_omitted` count.\n- Repeated action text is in `_meta.actions`. An action without a text\n  field reads it from `_meta.actions[<type>].<field>`.\n\n`schema_version` is the version of the full envelope of the same `kind`."
@@ -38683,6 +38984,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -38692,7 +38998,8 @@
         "summary",
         "tasks",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "description": "The envelope of `fallow mutation tasks`: the open tasks of one saved\nreport, as one batch. It runs no user code."
     },
@@ -43773,6 +44080,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -43782,7 +44094,8 @@
         "summary",
         "claims",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "description": "The envelope of `fallow mutation claims`: the verdict of each claim of\none claim document. It runs the test of each claim."
     },
@@ -44389,6 +44702,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -44398,7 +44716,8 @@
         "summary",
         "laws",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "description": "The envelope of `fallow mutation laws`: the calibration and the verdict\nof each case of each law of one law document. It runs project code."
     },
@@ -44809,6 +45128,11 @@
             "enabled",
             "version"
           ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       },
       "required": [
@@ -44820,7 +45144,8 @@
         "summary",
         "test_files",
         "protocol_version",
-        "type_aware"
+        "type_aware",
+        "exit_code"
       ],
       "description": "`fallow mutation verify-tests --format json`."
     },
@@ -49815,8 +50140,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -49855,8 +50179,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -49895,8 +50218,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -49935,8 +50257,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -49975,8 +50296,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -50015,8 +50335,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -50055,8 +50374,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -50095,8 +50413,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -50135,8 +50452,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -50175,8 +50491,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -50215,8 +50530,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -50255,8 +50569,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -50295,8 +50608,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -50335,8 +50647,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -50375,8 +50686,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -50415,8 +50725,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -50455,8 +50764,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -50495,8 +50803,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -50535,8 +50842,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -50575,8 +50881,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -50615,8 +50920,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -50655,8 +50959,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -50695,8 +50998,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -50735,8 +51037,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -50775,8 +51076,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -50815,8 +51115,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -50855,8 +51154,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -50895,8 +51193,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -50935,8 +51232,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -50975,8 +51271,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -51015,8 +51310,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -51055,8 +51349,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -51095,8 +51388,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -51135,8 +51427,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -51175,8 +51466,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -51215,8 +51505,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -51255,8 +51544,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -51295,8 +51583,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -51335,8 +51622,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -51375,8 +51661,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -51415,8 +51700,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -51455,8 +51739,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -51495,8 +51778,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -51535,8 +51817,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -51575,8 +51856,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -51615,8 +51895,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -51655,8 +51934,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -51695,8 +51973,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -51735,8 +52012,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -51775,8 +52051,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -51818,8 +52093,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -51858,8 +52132,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -51898,8 +52171,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -51938,8 +52210,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -51978,8 +52249,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -52018,8 +52288,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -52058,8 +52327,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -52098,8 +52366,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",
@@ -52138,8 +52405,7 @@
               "$ref": "#/definitions/FindingLocation"
             },
             "severity": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/EffectiveSeverity"
             },
             "actions": {
               "type": "array",

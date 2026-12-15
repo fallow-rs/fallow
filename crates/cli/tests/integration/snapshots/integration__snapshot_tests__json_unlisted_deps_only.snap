@@ -64,11 +64,12 @@ expression: redact_version(&json_str)
       "unlisted-dependency": 1
     }
   },
+  "exit_code": 0,
   "findings": [
     {
       "rule": "unlisted-dependency",
       "finding_id": "f1:unlisted-dependency:481ad70d29938dfe",
-      "severity": "warn",
+      "severity": "error",
       "location": {
         "path": "src/cli.ts",
         "line": 2,

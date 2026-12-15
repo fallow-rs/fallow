@@ -403,6 +403,10 @@
             "status": "rejected",
             "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
             "command": "type-aware"
+          },
+          {
+            "status": "supported",
+            "command": "migrate v4"
           }
         ]
       }
@@ -11680,7 +11684,7 @@
           "possible_values": [],
           "default": null,
           "env": null,
-          "help": "Skip confirmation. Unattended use without --plan emits a warning",
+          "help": "Skip the interactive prompt. Unattended use requires --plan",
           "long_help": null,
           "hidden": false,
           "hidden_in_short_help": false,
@@ -13795,7 +13799,7 @@
           "aliases": [],
           "help_group": null,
           "about": "Remove baseline entries that match no current finding and tighten downgraded health severity buckets",
-          "long_about": "Remove baseline entries that match no current finding and tighten downgraded health severity buckets.\n\nReads the files configured under `baselines.deadCode`, `baselines.health`, and `baselines.dupes`, runs a full-project analysis (respecting `--production` and the config file), removes entries that match no current finding, and tightens health severity slots down to the lower severities they cover. Use `--only` to select specific baseline kinds when other configured baselines use another mode. Never adds entries; use `fallow <command> --save-baseline` to record new findings.\n\nExit codes: 0 if pruned or already clean, 1 with `--check` if stale or tightenable entries exist, and 2 if a file cannot be read or pruned. Files using an older key format or a different mode (`--production` or `--include-entry-exports`) are skipped with the command to re-run.",
+          "long_about": "Remove baseline entries that match no current finding and tighten downgraded health severity buckets.\n\nReads the files configured under `baselines.dead_code`, `baselines.health`, and `baselines.dupes`, runs a full-project analysis (respecting `--production` and the config file), removes entries that match no current finding, and tightens health severity slots down to the lower severities they cover. Use `--only` to select specific baseline kinds when other configured baselines use another mode. Never adds entries; use `fallow <command> --save-baseline` to record new findings.\n\nExit codes: 0 if pruned or already clean, 1 with `--check` if stale or tightenable entries exist, and 2 if a file cannot be read or pruned. Files using an older key format or a different mode (`--production` or `--include-entry-exports`) are skipped with the command to re-run.",
           "hidden": false,
           "usage": "fallow baselines prune [OPTIONS]",
           "always_json": false,
@@ -13844,7 +13848,7 @@
                 {
                   "name": "dead-code",
                   "aliases": [],
-                  "help": "Dead-code baseline (`baselines.deadCode`)",
+                  "help": "Dead-code baseline (`baselines.dead_code`)",
                   "hidden": false
                 },
                 {
@@ -13889,7 +13893,7 @@
               "possible_values": [],
               "default": null,
               "env": null,
-              "help": "Dead-code baseline file to prune. Overrides `baselines.deadCode`",
+              "help": "Dead-code baseline file to prune. Overrides `baselines.dead_code`",
               "long_help": null,
               "hidden": false,
               "hidden_in_short_help": false,
@@ -14033,10 +14037,10 @@
       "path": "migrate",
       "aliases": [],
       "help_group": "Setup and configuration",
-      "about": "Migrate a v3 Fallow, knip, jscpd, or stylelint config file",
+      "about": "Upgrade a Fallow config or import a knip, jscpd, or stylelint config",
       "long_about": null,
       "hidden": false,
-      "usage": "fallow migrate [OPTIONS]",
+      "usage": "fallow migrate [OPTIONS]\n       fallow migrate <COMMAND>",
       "always_json": false,
       "exit_codes": [],
       "positionals": [],
@@ -14146,7 +14150,101 @@
           "negated_by": null
         }
       ],
-      "subcommands": []
+      "subcommands": [
+        {
+          "name": "v4",
+          "path": "migrate v4",
+          "aliases": [],
+          "help_group": null,
+          "about": "Preview the v4 upgrade of the Fallow config and its baseline files",
+          "long_about": "Preview the v4 upgrade of the Fallow config and its baseline files.\n\nCheck the diff before you use --write. The new files require v4. Use --config to select a config in the project.",
+          "hidden": false,
+          "usage": "fallow migrate v4 [OPTIONS]",
+          "always_json": false,
+          "exit_codes": [],
+          "positionals": [],
+          "options": [
+            {
+              "id": "write",
+              "long": "--write",
+              "short": null,
+              "aliases": [],
+              "value_name": null,
+              "value_names": [],
+              "value_optional": false,
+              "action": "set-true",
+              "takes_value": false,
+              "multiple": false,
+              "possible_values": [],
+              "default": null,
+              "env": null,
+              "help": "Apply the changes to the config and baseline files",
+              "long_help": null,
+              "hidden": false,
+              "hidden_in_short_help": false,
+              "global": false,
+              "help_heading": null,
+              "required": false,
+              "conflicts_with": [
+                "--dry-run"
+              ],
+              "negates": null,
+              "negated_by": null
+            },
+            {
+              "id": "dry_run",
+              "long": "--dry-run",
+              "short": null,
+              "aliases": [],
+              "value_name": null,
+              "value_names": [],
+              "value_optional": false,
+              "action": "set-true",
+              "takes_value": false,
+              "multiple": false,
+              "possible_values": [],
+              "default": null,
+              "env": null,
+              "help": "Show changes without writing files (default)",
+              "long_help": null,
+              "hidden": false,
+              "hidden_in_short_help": false,
+              "global": false,
+              "help_heading": null,
+              "required": false,
+              "conflicts_with": [],
+              "negates": null,
+              "negated_by": null
+            },
+            {
+              "id": "preserve_v3_severities",
+              "long": "--preserve-v3-severities",
+              "short": null,
+              "aliases": [],
+              "value_name": null,
+              "value_names": [],
+              "value_optional": false,
+              "action": "set-true",
+              "takes_value": false,
+              "multiple": false,
+              "possible_values": [],
+              "default": null,
+              "env": null,
+              "help": "Set implicit rule severities to their v3 values",
+              "long_help": null,
+              "hidden": false,
+              "hidden_in_short_help": false,
+              "global": false,
+              "help_heading": null,
+              "required": false,
+              "conflicts_with": [],
+              "negates": null,
+              "negated_by": null
+            }
+          ],
+          "subcommands": []
+        }
+      ]
     },
     {
       "name": "config",
@@ -28296,7 +28394,7 @@
       "name": "fix_apply",
       "kind": "fix",
       "description": "Apply auto-fixes: removes unused exports, dependencies, and enum members (mutates files)",
-      "cli_command": "fallow fix --yes --format json --quiet",
+      "cli_command": "fallow fix --plan <FILE> --format json --quiet",
       "key_params": [
         "no_create_config"
       ],
@@ -28636,6 +28734,7 @@
       "template": true
     }
   ],
+  "exit_code": 0,
   "type_aware": {
     "enabled": false,
     "version": null

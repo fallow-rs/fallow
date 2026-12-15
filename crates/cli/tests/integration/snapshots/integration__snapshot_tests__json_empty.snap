@@ -62,6 +62,7 @@ expression: "json_str.replace(&format!(\"\\\"version\\\": \\\"{}\\\"\", env!(\"C
     "dynamic_segment_name_conflicts": 0,
     "by_rule": {}
   },
+  "exit_code": 0,
   "findings": [],
   "type_aware": {
     "enabled": false,

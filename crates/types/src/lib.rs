@@ -160,3 +160,7 @@ pub const ANALYSIS_DIAGNOSTIC_LOG_TARGET: &str = "fallow::analysis_diagnostic";
 
 /// Optional architecture shared-state facts and inventory.
 pub mod shared_state;
+
+/// The v4 config and baseline upgrade is available before config validation.
+pub const MIGRATE_V4_HINT: &str =
+    "Run `fallow migrate v4` to preview, then `fallow migrate v4 --write`.";

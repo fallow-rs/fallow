@@ -70,7 +70,7 @@ fn mismatches(json: &Value) -> Vec<&Value> {
 fn saved_state(dir: &TempDir) -> Value {
     let content = std::fs::read_to_string(dir.path().join("baseline.json")).expect("baseline");
     let value: Value = serde_json::from_str(&content).expect("baseline JSON");
-    value["deadCode"]["analysis_identity"]["node_modules"].clone()
+    value["dead_code"]["analysis_identity"]["node_modules"].clone()
 }
 
 #[test]
@@ -119,7 +119,7 @@ fn a_baseline_without_an_install_state_gives_no_diagnostic() {
     let path = project.path().join("baseline.json");
     let mut value: Value =
         serde_json::from_str(&std::fs::read_to_string(&path).expect("baseline")).expect("JSON");
-    value["deadCode"]["analysis_identity"]
+    value["dead_code"]["analysis_identity"]
         .as_object_mut()
         .expect("identity object")
         .remove("node_modules");

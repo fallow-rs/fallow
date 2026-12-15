@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use fallow_config::OutputFormat;
 use fallow_output::{DoctorCheckStatus, DoctorOutput, DoctorStatus};
 
+#[cfg(test)]
 use crate::exit_codes::exit_invalid_input;
 use crate::json_style::JsonStyle;
 use crate::report::{HumanStatus, human_status_line, sink::outln};
@@ -140,11 +141,7 @@ const fn check_id(id: fallow_output::DoctorCheckId) -> &'static str {
 }
 
 fn report_exit(report: &DoctorOutput) -> ExitCode {
-    if report.status == DoctorStatus::Fail {
-        exit_invalid_input()
-    } else {
-        ExitCode::SUCCESS
-    }
+    ExitCode::from(report.exit_code())
 }
 
 #[cfg(test)]

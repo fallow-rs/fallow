@@ -64,6 +64,7 @@ expression: redact_version(&json_str)
       "package-cycle": 2
     }
   },
+  "exit_code": 0,
   "findings": [
     {
       "rule": "package-cycle",

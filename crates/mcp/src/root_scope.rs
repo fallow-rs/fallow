@@ -652,13 +652,13 @@ mod tests {
         );
         std::fs::write(
             cwd.join("dead.json"),
-            serde_json::json!({"version": 4, "deadCode": dead}).to_string(),
+            serde_json::json!({"version": 4, "dead_code": dead}).to_string(),
         )
         .expect("write dead-code baseline");
         std::fs::write(cwd.join("old.json"), r#"{"clone_groups":[]}"#).unwrap();
         std::fs::write(
             cwd.join("regression.json"),
-            r#"{"schema_version":1,"fallow_version":"3.0.0","timestamp":"2026-01-01T00:00:00Z","check":{}}"#,
+            r#"{"schema_version":3,"fallow_version":"4.0.0","timestamp":"2026-01-01T00:00:00Z","dead_code":{}}"#,
         )
         .unwrap();
         assert!(refused(cwd, "save_baseline", "old.json"));

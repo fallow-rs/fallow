@@ -286,43 +286,7 @@ pub fn print_parse_error_gate_failure(files: &[GateFile]) {
     }
 }
 
-/// The number of stale `code-duplication` markers at `error` severity.
-pub fn error_severity_count(stale_markers: &[fallow_types::results::StaleSuppression]) -> usize {
-    stale_markers
-        .iter()
-        .filter(|finding| {
-            finding.effective_severity
-                == Some(fallow_types::output_dead_code::EffectiveSeverity::Error)
-        })
-        .count()
-}
-
-/// All formats use the count of errors after any warning promotion.
-pub fn error_severity_outcome(error_findings: usize, enforced: bool) -> GateOutcome {
-    error_count_outcome(error_findings, enforced)
-}
-
-/// A gate that fails on any finding at `error` severity, with the number of
-/// these findings as `observed`.
-fn error_count_outcome(error_findings: usize, enforced: bool) -> GateOutcome {
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "a finding count never approaches the f64 integer limit"
-    )]
-    let observed = error_findings as f64;
-    GateOutcome::counted(status_of(error_findings > 0), enforced, observed, "error")
-}
-
-/// The default exit rule of `health`: a complexity finding whose
-/// `complexity-*` rule is `error` fails the run.
-/// Also the verdict of the health section of the combined run.
-///
-/// `observed` is the number of findings at `error` severity, so a reader of
-/// the envelope sees how many findings fail the run.
-pub fn health_findings_outcome(blocking: usize, enforced: bool) -> GateOutcome {
-    error_count_outcome(blocking, enforced)
-}
-
+pub use fallow_output::{error_severity_count, error_severity_outcome, health_findings_outcome};
 /// What [`print_exit_reason`] needs to state why a run exits non-zero.
 pub struct ExitReason<'a> {
     /// The gates the run evaluated.
@@ -369,26 +333,7 @@ pub fn print_exit_reason(reason: &ExitReason<'_>) {
     }
 }
 
-/// The duplication threshold gate, `None` when no threshold was configured.
-pub fn duplication_threshold_outcome(
-    threshold: Option<f64>,
-    duplication_percentage: f64,
-    enforced: bool,
-) -> Option<GateOutcome> {
-    let threshold = threshold?;
-    Some(GateOutcome::measured(
-        status_of(crate::dupes::exceeds_threshold(
-            threshold,
-            duplication_percentage,
-        )),
-        // Arming, not the verdict: `enforced` answers "would a failure here
-        // fail the run", so a passing threshold gate on a command that exits
-        // on it still reports true, exactly as the stale-baseline gate does.
-        enforced,
-        duplication_percentage,
-        threshold,
-    ))
-}
+pub use fallow_output::duplication_threshold_outcome;
 
 /// The clone-group gate, `None` unless `--fail-on-issues` (or `--ci`) armed it.
 ///

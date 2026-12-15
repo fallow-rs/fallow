@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use fallow_types::MIGRATE_V4_HINT as MIGRATE;
 use fallow_types::semantic::{SemanticAnalysisIdentity, SemanticAnalysisMode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -11,16 +12,38 @@ use super::{
 };
 
 const VERSION: u32 = 4;
-const MIGRATE: &str = "Run `fallow migrate` to convert a legacy baseline.";
 
 /// Effective options that determine which identities a run can compare.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[serde(deny_unknown_fields)]
 pub struct BaselineSettings {
     mode: String,
     production: bool,
     type_aware: bool,
     thresholds: Value,
+}
+
+// Nested settings use the config spelling when serialized on their own.
+fn baseline_keys(value: Value) -> Value {
+    match value {
+        Value::Array(values) => Value::Array(values.into_iter().map(baseline_keys).collect()),
+        Value::Object(fields) => Value::Object(
+            fields
+                .into_iter()
+                .map(|(key, value)| {
+                    let mut name = String::new();
+                    for c in key.chars() {
+                        if c.is_ascii_uppercase() {
+                            name.push('_');
+                        }
+                        name.push(c.to_ascii_lowercase());
+                    }
+                    (name, baseline_keys(value))
+                })
+                .collect(),
+        ),
+        other => other,
+    }
 }
 
 impl BaselineSettings {
@@ -34,7 +57,7 @@ impl BaselineSettings {
             mode: "dead-code".into(),
             production: mode.production,
             type_aware: identity.mode == SemanticAnalysisMode::TypeAware,
-            thresholds: json!({"includeEntryExports":mode.include_entry_exports}),
+            thresholds: json!({"include_entry_exports":mode.include_entry_exports}),
         }
     }
 
@@ -48,18 +71,18 @@ impl BaselineSettings {
             },
             production,
             type_aware: false,
-            thresholds: json!({
-                "minTokens":config.min_tokens, "minLines":config.min_lines,
-                "minOccurrences":config.min_occurrences, "threshold":config.threshold,
+            thresholds: baseline_keys(json!({
+                "min_tokens":config.min_tokens, "min_lines":config.min_lines,
+                "min_occurrences":config.min_occurrences, "threshold":config.threshold,
                 "tests":config.tests,
                 "normalization":fallow_config::ResolvedNormalization::resolve(
                     config.mode, &config.normalization
                 ),
-                "ignoreImports":config.ignore_imports, "crossLanguage":config.cross_language,
-                "skipLocal":config.skip_local, "ignoreSymlinks":config.ignore_symlinks,
-                "ignoreDefaults":config.ignore_defaults, "ignore":config.ignore,
-                "ignoredClones":config.ignored_clones,
-            }),
+                "ignore_imports":config.ignore_imports, "cross_language":config.cross_language,
+                "skip_local":config.skip_local, "ignore_symlinks":config.ignore_symlinks,
+                "ignore_defaults":config.ignore_defaults, "ignore":config.ignore,
+                "ignored_clones":config.ignored_clones,
+            })),
         }
     }
 
@@ -79,16 +102,16 @@ impl BaselineSettings {
             mode: "identity".into(),
             production,
             type_aware: identity.mode == SemanticAnalysisMode::TypeAware,
-            thresholds: json!({
-                "maxCyclomatic":thresholds.max_cyclomatic.unwrap_or(config.max_cyclomatic),
-                "maxCognitive":thresholds.max_cognitive.unwrap_or(config.max_cognitive),
-                "maxCrap":thresholds.max_crap.unwrap_or(config.max_crap),
-                "maxFileLines":thresholds.max_file_lines.unwrap_or(config.max_file_lines),
-                "maxUnitSize":config.max_unit_size, "cyclomaticPolicy":config.cyclomatic_policy,
-                "thresholdOverrides":overrides, "ignore":config.ignore,
-                "crapCoverage":config.crap_coverage,
-                "inlineThresholdOverrides": config.inline_threshold_overrides,
-            }),
+            thresholds: baseline_keys(json!({
+                "max_cyclomatic":thresholds.max_cyclomatic.unwrap_or(config.max_cyclomatic),
+                "max_cognitive":thresholds.max_cognitive.unwrap_or(config.max_cognitive),
+                "max_crap":thresholds.max_crap.unwrap_or(config.max_crap),
+                "max_file_lines":thresholds.max_file_lines.unwrap_or(config.max_file_lines),
+                "max_unit_size":config.max_unit_size, "cyclomatic_policy":config.cyclomatic_policy,
+                "threshold_overrides":overrides, "ignore":config.ignore,
+                "crap_coverage":config.crap_coverage,
+                "inline_threshold_overrides": config.inline_threshold_overrides,
+            })),
         }
     }
 
@@ -101,7 +124,7 @@ impl BaselineSettings {
             fields.push("production");
         }
         if self.type_aware != run.type_aware {
-            fields.push("typeAware");
+            fields.push("type_aware");
         }
         if self.thresholds != run.thresholds {
             fields.push("thresholds");
@@ -122,7 +145,7 @@ impl BaselineSettings {
 
 /// The versioned baseline. Architecture uses the same dc1 rule keys as dead code.
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[serde(deny_unknown_fields)]
 pub struct BaselineFile {
     version: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -148,6 +171,39 @@ impl Default for BaselineFile {
 }
 
 impl BaselineFile {
+    /// Upgrade the member names in a v4 container. Only settings and section
+    /// names change. The keys of finding maps can contain case-sensitive paths.
+    pub fn migrate_keys(mut source: Value) -> Result<Option<String>, String> {
+        let root = source.as_object_mut().ok_or("Expected a baseline object")?;
+        let mut changed = if let Some(section) = root.remove("deadCode") {
+            if root.insert("dead_code".into(), section).is_some() {
+                return Err("Conflicting dead-code sections".into());
+            }
+            true
+        } else {
+            false
+        };
+        for name in ["dead_code", "dupes", "health"] {
+            if let Some(settings) = root
+                .get_mut(name)
+                .and_then(|section| section.get_mut("settings"))
+            {
+                let normalized = baseline_keys(settings.clone());
+                if *settings != normalized {
+                    *settings = normalized;
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            serde_json::to_string_pretty(&source)
+                .map(Some)
+                .map_err(|error| error.to_string())
+        } else {
+            Ok(None)
+        }
+    }
+
     /// Validate every section before a comparison or a rewrite.
     pub fn parse(content: &str) -> Result<Self, String> {
         let file: Self = serde_json::from_str(content).map_err(|error| {
@@ -194,7 +250,7 @@ impl BaselineFile {
                 .iter()
                 .any(|key| !fallow_config::is_valid_ignored_clone_key(key))
             {
-                return Err("clone keys need 16 hex digits and an instance count. Run fallow dupes --save-baseline <path> to create a new baseline".into());
+                return Err("clone keys need 16 hex digits and an instance count. For shortened keys, run `npx fallow@3 migrate v4 --write` on the original revision. To create a new baseline, run `fallow dupes --save-baseline <path>`.".into());
             }
         }
         Ok(file)

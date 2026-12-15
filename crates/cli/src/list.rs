@@ -96,6 +96,7 @@ pub fn run_list(opts: &ListOptions<'_>) -> ExitCode {
 
     match opts.output {
         OutputFormat::Json => print_list_json(&ListJsonInput {
+            gate_failed,
             opts,
             show_all: data.show_all,
             plugin_result: data.plugin_result.as_ref(),
@@ -221,6 +222,7 @@ fn benchmark_list_data_json(opts: &ListOptions<'_>) -> Result<(ListData, usize),
     let (run, config) = list_config(opts)?;
     let data = collect_list_data(opts, &config, run)?;
     let rendered = render_list_json(&ListJsonInput {
+        gate_failed: false,
         opts,
         show_all: data.show_all,
         plugin_result: data.plugin_result.as_ref(),
@@ -503,6 +505,7 @@ fn collect_inventory(
 
 /// Print list results as JSON and return the appropriate exit code.
 struct ListJsonInput<'a> {
+    gate_failed: bool,
     opts: &'a ListOptions<'a>,
     show_all: bool,
     plugin_result: Option<&'a fallow_engine::plugins::AggregatedPluginResult>,
@@ -604,10 +607,13 @@ fn render_list_json(input: &ListJsonInput<'_>) -> Result<String, String> {
         ListJsonEnvelope::Plain
     };
 
-    let output =
+    let mut output =
         fallow_api::serialize_list_json_output(build_list_json_output_input(input), envelope)
             .map_err(|err| err.to_string())?;
 
+    if input.gate_failed {
+        output["exit_code"] = fallow_output::exit_code::EXIT_GATE_FAILED.into();
+    }
     input
         .opts
         .json_style

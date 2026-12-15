@@ -78,6 +78,7 @@ next_steps:
   - Set FALLOW_API_KEY in CI before running fallow coverage upload-inventory.
 warnings:
   - No local coverage artifact was detected yet.
+exit_code: 0
 type_aware:
   enabled: false
   version: ~

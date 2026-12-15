@@ -76,7 +76,10 @@ pub fn compare_files(kind: BaselineKind, base: &str, head: &str) -> Result<Basel
     let base = base.section(kind)?;
     let head = head.section(kind)?;
     if base["settings"] != head["settings"] {
-        return Err("incompatible baseline settings at the base and head. Run `fallow migrate` and compare files with the same options.".to_owned());
+        return Err(format!(
+            "incompatible baseline settings at the base and head. Compare files with the same options. {}",
+            fallow_types::MIGRATE_V4_HINT
+        ));
     }
     Ok(baseline_growth(kind, &base, &head))
 }

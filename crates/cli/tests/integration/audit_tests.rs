@@ -3019,7 +3019,7 @@ fn decision_surface_says_the_stale_baseline_gate_stood_down() {
     fs::write(
         dir.join(".fallowrc.json"),
         format!(
-            "{{\"baselines\": {{\"deadCode\": \"{}\"}}}}",
+            "{{\"baselines\": {{\"dead_code\": \"{}\"}}}}",
             baseline_path.file_name().unwrap().to_str().unwrap()
         ),
     )

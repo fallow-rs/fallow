@@ -1,6 +1,5 @@
 ---
 source: crates/cli/tests/integration/report_mutation_tests.rs
-assertion_line: 1289
 expression: body
 ---
 {
@@ -30,6 +29,7 @@ expression: body
     "provider": "github",
     "check_conclusion": "failure"
   },
+  "exit_code": 0,
   "type_aware": {
     "enabled": false,
     "version": null

@@ -22,12 +22,11 @@ pub struct RegressionBaseline {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_sha: Option<String>,
     /// Compatibility identity for the analysis that produced these counts.
-    /// Missing values in version 1 files are interpreted as syntactic.
     #[serde(default)]
     pub analysis_identity: fallow_types::semantic::SemanticAnalysisIdentity,
     /// Dead code issue counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub check: Option<CheckCounts>,
+    pub dead_code: Option<CheckCounts>,
     /// Duplication counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dupes: Option<DupesCounts>,
@@ -84,7 +83,7 @@ impl EntryWeightCounts {
     }
 }
 
-pub const REGRESSION_SCHEMA_VERSION: u32 = 2;
+pub const REGRESSION_SCHEMA_VERSION: u32 = 3;
 
 /// Per-type issue counts for dead code analysis.
 ///
@@ -525,14 +524,14 @@ mod tests {
             timestamp: "2026-10-05T12:00:00Z".into(),
             git_sha: None,
             analysis_identity: fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
-            check: Some(counts),
+            dead_code: Some(counts),
             dupes: None,
             entry_weight: None,
             flags: None,
         };
         let saved_json = serde_json::to_string(&saved).unwrap();
         let loaded: RegressionBaseline = serde_json::from_str(&saved_json).unwrap();
-        let loaded_counts = loaded.check.unwrap();
+        let loaded_counts = loaded.dead_code.unwrap();
         assert_eq!(loaded_counts.absent_component_props, 1);
         let config_json = serde_json::to_string(&loaded_counts.to_config_baseline()).unwrap();
         let config: fallow_config::RegressionBaseline = serde_json::from_str(&config_json).unwrap();
@@ -835,10 +834,10 @@ mod tests {
     #[test]
     fn baseline_json_with_unknown_check_fields_deserializes() {
         let json = r#"{
-            "schema_version": 1,
+            "schema_version": 3,
             "fallow_version": "3.0.0",
             "timestamp": "2026-03-27T10:00:00Z",
-            "check": {
+            "dead_code": {
                 "total_issues": 10,
                 "unused_files": 2,
                 "some_future_field": 99
@@ -847,6 +846,6 @@ mod tests {
         let loaded: Result<RegressionBaseline, _> = serde_json::from_str(json);
         assert!(loaded.is_ok());
         let loaded = loaded.unwrap();
-        assert_eq!(loaded.check.as_ref().unwrap().total_issues, 10);
+        assert_eq!(loaded.dead_code.as_ref().unwrap().total_issues, 10);
     }
 }

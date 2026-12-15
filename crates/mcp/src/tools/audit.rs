@@ -961,13 +961,13 @@ mod tests {
         let project = audit_fixture();
         std::fs::write(
             project.path().join(".fallowrc.json"),
-            r#"{"baselines":{"deadCode":"dead-code-baseline.json"}}"#,
+            r#"{"baselines":{"dead_code":"dead-code-baseline.json"}}"#,
         )
         .expect("write config baseline");
         std::fs::write(
             project.path().join("dead-code-baseline.json"),
-            serde_json::json!({"version":4,"deadCode":{
-                "settings":{"mode":"dead-code","production":false,"typeAware":false,"thresholds":{"includeEntryExports":false}},
+            serde_json::json!({"version":4,"dead_code":{
+                "settings":{"mode":"dead-code","production":false,"type_aware":false,"thresholds":{"include_entry_exports":false}},
                 "analysis_identity":fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
                 "identity":"dc1","unused_files":["unused-file:src/feature.ts"],"unused_exports":[],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]
             }}).to_string(),

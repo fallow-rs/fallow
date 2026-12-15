@@ -64,11 +64,12 @@ expression: redact_version(&json_str)
       "unused-file": 1
     }
   },
+  "exit_code": 0,
   "findings": [
     {
       "rule": "unused-file",
       "finding_id": "f1:unused-file:2c1e6aafed5377fd",
-      "severity": "warn",
+      "severity": "error",
       "location": {
         "path": "src/dead.ts"
       },

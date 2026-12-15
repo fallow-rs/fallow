@@ -16,6 +16,7 @@ mod symlink_tests;
 #[cfg(test)]
 mod tests;
 mod toml_gen;
+pub mod v4;
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -521,7 +522,7 @@ fn migrate_from_file(path: &Path) -> Result<MigrationResult, String> {
         filename,
         ".fallowrc.json" | ".fallowrc.jsonc" | "fallow.toml" | ".fallow.toml"
     ) {
-        return duplication::migrate_duplication_settings(path);
+        return Err(fallow_types::MIGRATE_V4_HINT.into());
     }
     if filename.contains("knip") {
         if filename.ends_with(".ts") {

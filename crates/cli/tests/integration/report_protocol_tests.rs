@@ -22,6 +22,9 @@ fn finding_ids(report: &Value, command: &str, grouped: bool) -> Vec<Value> {
                     "{command} {key}"
                 );
             }
+            if matches!(command, "dead-code" | "architecture") {
+                assert!(matches!(row["severity"].as_str(), Some("error" | "warn")));
+            }
             assert!(row["location"]["path"].is_string());
             assert!(row["details"].is_object());
             assert!(row["actions"].is_array());
@@ -31,6 +34,19 @@ fn finding_ids(report: &Value, command: &str, grouped: bool) -> Vec<Value> {
     ids.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
     ids.dedup();
     ids
+}
+
+#[test]
+fn report_uses_the_rule_default_only_when_a_finding_has_no_override() {
+    let report = fallow_output::wire::into_report(serde_json::json!({
+        "kind": "dead-code",
+        "unused_files": [
+            {"path": "src/unreferenced.ts"},
+            {"path": "src/legacy.ts", "effective_severity": "warn"}
+        ]
+    }));
+    assert_eq!(report["findings"][0]["severity"], "error");
+    assert_eq!(report["findings"][1]["severity"], "warn");
 }
 
 #[test]
@@ -58,6 +74,7 @@ fn report_protocol_preserves_findings_and_saved_rendering() {
                 fallow_output::wire::REPORT_PROTOCOL_VERSION
             );
             assert_eq!(report["schema_version"], 1);
+            assert_eq!(report["exit_code"], run.code, "{command}");
             assert_eq!(
                 report["type_aware"],
                 serde_json::json!({"enabled":false,"version":null})
@@ -120,6 +137,7 @@ fn combined_report_cannot_lose_findings_through_legacy_fallback() {
     );
     assert!(report["architecture"]["findings"].is_array());
     assert!(report.get("check").is_none());
+    assert_eq!(report["exit_code"], output.code);
     let mut missing_header = report.clone();
     let root = missing_header.as_object_mut().expect("combined report");
     root.remove("protocol_version");

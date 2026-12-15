@@ -114,7 +114,7 @@ fn a_saved_baseline_hides_every_finding_after_a_line_shift() {
     let baseline = dir.path().join("fallow-baseline.json");
     save_baseline(dir.path(), &baseline);
     let saved: Value = serde_json::from_str(&read(dir.path(), "fallow-baseline.json")).unwrap();
-    assert_eq!(saved["deadCode"]["identity"], "dc1");
+    assert_eq!(saved["dead_code"]["identity"], "dc1");
 
     shift_every_source(dir.path());
     let before = run_json(dir.path(), &["dead-code"]);

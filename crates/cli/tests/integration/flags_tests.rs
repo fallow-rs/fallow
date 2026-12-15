@@ -861,6 +861,7 @@ fn regression_gate_fails_when_a_flag_is_added() {
     let json_out = gate_run(project.path(), &json_args);
     assert_eq!(json_out.code, 1, "stderr: {}", json_out.stderr);
     let json: serde_json::Value = serde_json::from_str(&json_out.stdout).expect("JSON");
+    assert_eq!(json["exit_code"], json_out.code);
     let regression = &json["retirement"]["regression"];
     assert_eq!(regression["status"], "exceeded", "{regression}");
     assert_eq!(regression["metrics"][0]["metric"], "distinct_flags");

@@ -38,7 +38,12 @@ fn reference(name: &str) -> Value {
     json!({"$ref":format!("#/definitions/{name}")})
 }
 
-fn variant(defs: &mut Definitions, rule: &Value, item: &Value) -> Result<Value, String> {
+fn variant(
+    defs: &mut Definitions,
+    rule: &Value,
+    item: &Value,
+    severity: &Value,
+) -> Result<Value, String> {
     let source = item["$ref"]
         .as_str()
         .and_then(|r| r.strip_prefix("#/definitions/"))
@@ -58,7 +63,7 @@ fn variant(defs: &mut Definitions, rule: &Value, item: &Value) -> Result<Value, 
             "rule":rule,
             "finding_id":{"type":"string","minLength":1},
             "location":reference("FindingLocation"),
-            "severity":{"type":"string","minLength":1},
+            "severity":severity,
             "actions":actions,
             "attribution":{"type":"object"},
             "details":reference(&name)
@@ -73,6 +78,11 @@ fn findings(
     targets: &[&str],
     keys: &[(&str, &str)],
 ) -> Result<(), String> {
+    let severity = if name == "CheckFinding" {
+        reference("EffectiveSeverity")
+    } else {
+        json!({"type":"string","minLength":1})
+    };
     let mut variants = Vec::new();
     for &(key, rule) in keys {
         let item = defs[targets[0]]["properties"][key]["items"].clone();
@@ -87,7 +97,7 @@ fn findings(
             }
             _ => json!({"const":rule}),
         };
-        variants.push(variant(defs, &tag, &item)?);
+        variants.push(variant(defs, &tag, &item, &severity)?);
     }
     defs.insert(name.into(), json!({"oneOf":variants}));
     for target in targets {
@@ -266,6 +276,11 @@ fn headers(defs: &mut Definitions) {
         );
         require(schema, "protocol_version", protocol.clone());
         require(schema, "type_aware", semantic.clone());
+        require(
+            schema,
+            "exit_code",
+            json!({"type":"integer","minimum":0,"maximum":255}),
+        );
         if let Some(key) = version_name {
             defs.insert(key, version.clone());
         }

@@ -64,6 +64,7 @@ expression: redact_version(&json_str)
       "unused-optional-dependency": 1
     }
   },
+  "exit_code": 0,
   "findings": [
     {
       "rule": "unused-optional-dependency",

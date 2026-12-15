@@ -112,7 +112,7 @@ fn a_baseline_makes_the_answer_inconclusive() {
         )
         .unwrap();
         section["unused_exports"] = serde_json::json!(["unused-export:src/a.ts:unusedA"]);
-        serde_json::json!({"version":4,"deadCode":section}).to_string()
+        serde_json::json!({"version":4,"dead_code":section}).to_string()
     })
     .unwrap();
 

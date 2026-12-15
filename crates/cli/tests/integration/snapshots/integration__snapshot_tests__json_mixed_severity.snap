@@ -97,11 +97,12 @@ expression: redact_version(&json_str)
       "reason": "verify an export is truly unused before deleting"
     }
   ],
+  "exit_code": 0,
   "findings": [
     {
       "rule": "unused-file",
       "finding_id": "f1:unused-file:2c1e6aafed5377fd",
-      "severity": "warn",
+      "severity": "error",
       "location": {
         "path": "src/dead.ts"
       },
@@ -126,7 +127,7 @@ expression: redact_version(&json_str)
     {
       "rule": "unused-export",
       "finding_id": "f1:unused-export:b587a896824acf23",
-      "severity": "warn",
+      "severity": "error",
       "location": {
         "path": "src/utils.ts",
         "line": 10,
@@ -158,7 +159,7 @@ expression: redact_version(&json_str)
     {
       "rule": "unused-type",
       "finding_id": "f1:unused-type:ba2f188cd837078a",
-      "severity": "warn",
+      "severity": "error",
       "location": {
         "path": "src/types.ts",
         "line": 5,
@@ -190,7 +191,7 @@ expression: redact_version(&json_str)
     {
       "rule": "unused-dependency",
       "finding_id": "f1:unused-dependency:f2e2feba6437448f",
-      "severity": "warn",
+      "severity": "error",
       "location": {
         "path": "package.json",
         "line": 5
@@ -408,7 +409,7 @@ expression: redact_version(&json_str)
     {
       "rule": "unlisted-dependency",
       "finding_id": "f1:unlisted-dependency:481ad70d29938dfe",
-      "severity": "warn",
+      "severity": "error",
       "location": {
         "path": "src/cli.ts",
         "line": 2,
@@ -565,7 +566,7 @@ expression: redact_version(&json_str)
     {
       "rule": "circular-dependency",
       "finding_id": "f1:circular-dependency:621be7b9437e105b",
-      "severity": "warn",
+      "severity": "error",
       "location": {
         "path": "src/a.ts",
         "line": 3,

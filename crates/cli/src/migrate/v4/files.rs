@@ -1,0 +1,164 @@
+use std::fmt::Write as _;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+
+use fallow_io::path_guard::{is_protected_link_target, outside_link};
+use fallow_io::read_guard::{DEFAULT_MAX_READ_BYTES, read_to_string_inside};
+use similar::TextDiff;
+
+pub(super) struct Edit {
+    pub path: PathBuf,
+    pub before: String,
+    pub after: String,
+}
+
+impl Edit {
+    pub(super) fn read(root: &Path, path: &Path) -> Result<Self, String> {
+        if outside_link(root, path).is_some() {
+            return Err(format!("Unsafe migration path: {}", path.display()));
+        }
+        let target = dunce::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if !target.starts_with(root) || is_protected_link_target(root, &target) {
+            return Err(format!("Protected migration path: {}", path.display()));
+        }
+        let before = read_to_string_inside(root, &target, DEFAULT_MAX_READ_BYTES)
+            .map_err(|e| e.to_string())?;
+        let path = target
+            .strip_prefix(root)
+            .map_err(|e| e.to_string())?
+            .to_owned();
+        Ok(Self {
+            path,
+            before,
+            after: String::new(),
+        })
+    }
+
+    fn check(&self, root: &Path) -> Result<(), String> {
+        let path = root.join(&self.path);
+        let same = if self.before.is_empty() {
+            !path.try_exists().map_err(|e| e.to_string())? && outside_link(root, &path).is_none()
+        } else {
+            let current = Self::read(root, &path)?;
+            current.path == self.path && current.before == self.before
+        };
+        if !same {
+            return Err(format!(
+                "{} already exists or changed. Review it before migration.",
+                self.path.display()
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(serde::Serialize)]
+pub(super) struct Change {
+    path: String,
+    pub diff: String,
+}
+
+pub(super) struct Plan {
+    pub root: PathBuf,
+    pub notes: Vec<String>,
+    edits: Vec<Edit>,
+}
+
+impl Plan {
+    pub(super) fn new(root: &Path) -> Self {
+        Self {
+            root: root.into(),
+            notes: vec!["Use v4 to read the upgraded files.".into()],
+            edits: Vec::new(),
+        }
+    }
+
+    pub(super) fn create(&mut self, path: PathBuf, after: String) -> Result<(), String> {
+        let edit = Edit {
+            path,
+            before: String::new(),
+            after,
+        };
+        edit.check(&self.root)?;
+        self.add(edit)
+    }
+
+    pub(super) fn add(&mut self, edit: Edit) -> Result<(), String> {
+        if let Some(existing) = self.edits.iter().find(|e| e.path == edit.path) {
+            // Several analyses can refer to one baseline container.
+            if existing.before == edit.before && existing.after == edit.after {
+                return Ok(());
+            }
+            return Err(format!("Multiple outputs use {}", edit.path.display()));
+        }
+        self.edits.push(edit);
+        Ok(())
+    }
+
+    pub(super) fn changes(&self) -> Vec<Change> {
+        self.edits
+            .iter()
+            .map(|edit| {
+                let path = edit.path.to_string_lossy().replace('\\', "/");
+                let diff = TextDiff::from_lines(&edit.before, &edit.after)
+                    .unified_diff()
+                    .header(&format!("v3/{path}"), &format!("v4/{path}"))
+                    .to_string();
+                Change { path, diff }
+            })
+            .collect()
+    }
+
+    pub(super) fn apply(&self) -> Result<(), String> {
+        for edit in &self.edits {
+            edit.check(&self.root)?;
+        }
+        for (index, edit) in self.edits.iter().enumerate() {
+            if let Err(error) = self.write(edit) {
+                let mut message = format!("Cannot write {}: {error}", edit.path.display());
+                for written in self.edits[..index].iter().rev() {
+                    if self.restore(written).is_err() {
+                        let _ = write!(
+                            message,
+                            ". Check {}. Rollback failed",
+                            written.path.display()
+                        );
+                    }
+                }
+                return Err(message);
+            }
+        }
+        Ok(())
+    }
+
+    fn write(&self, edit: &Edit) -> Result<(), String> {
+        edit.check(&self.root)?;
+        let path = self.root.join(&edit.path);
+        if edit.before.is_empty() {
+            let mut file =
+                tempfile::NamedTempFile::new_in(&self.root).map_err(|e| e.to_string())?;
+            file.write_all(edit.after.as_bytes())
+                .map_err(|e| e.to_string())?;
+            file.persist_noclobber(path).map_err(|e| e.to_string())?;
+        } else {
+            fallow_io::atomic_file::replace_user_file(&path, edit.after.as_bytes())
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    fn restore(&self, edit: &Edit) -> Result<(), String> {
+        let path = self.root.join(&edit.path);
+        let current = Edit::read(&self.root, &path)?;
+        let contents_changed = current.before != edit.after;
+        if current.path != edit.path || contents_changed {
+            return Err("File changed".into());
+        }
+        if edit.before.is_empty() {
+            std::fs::remove_file(path)
+        } else {
+            fallow_io::atomic_file::replace_user_file(&path, edit.before.as_bytes())
+        }
+        .map_err(|e| e.to_string())
+    }
+}

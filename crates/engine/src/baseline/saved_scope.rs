@@ -71,7 +71,7 @@ pub fn saved_finding_categories(json: &str) -> Vec<String> {
         .iter()
         .copied()
         .filter(|field| {
-            value["deadCode"]
+            value["dead_code"]
                 .get(field)
                 .and_then(serde_json::Value::as_array)
                 .is_some_and(|entries| !entries.is_empty())
@@ -89,7 +89,7 @@ pub fn saved_scope_reasons(json: &str) -> Vec<String> {
         .ok()
         .and_then(|value| {
             value
-                .get("deadCode")?
+                .get("dead_code")?
                 .get("scope_reasons")?
                 .as_array()
                 .map(|reasons| {

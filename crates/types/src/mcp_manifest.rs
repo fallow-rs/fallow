@@ -534,7 +534,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
         name: "fix_apply",
         kind: "fix",
         description: "Apply auto-fixes: removes unused exports, dependencies, and enum members (mutates files)",
-        cli_command: Some("fallow fix --yes --format json --quiet"),
+        cli_command: Some("fallow fix --plan <FILE> --format json --quiet"),
         key_params: &["no_create_config"],
         license: McpToolLicense::Free,
         license_note: None,
@@ -1402,7 +1402,7 @@ pub const CAPABILITY_PARITY: &[CapabilityParityRow] = &[
         napi_export: None,
         mcp_tool: Some("fix_apply"),
         omission_note: Some(
-            "Auto-fix apply: the only mutating tool. MCP shells out to `fallow fix --yes`; no run_* runner and no napi export (the addon has no fix surface).",
+            "MCP applies the preview with `fallow fix --plan <FILE>`. The API and Node addon have no fix runner.",
         ),
     },
     CapabilityParityRow {

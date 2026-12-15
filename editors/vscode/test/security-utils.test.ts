@@ -74,6 +74,7 @@ describe("countSecurityFindings", () => {
     const result: SecurityOutput = {
       schema_version: 1,
       protocol_version: 1,
+      exit_code: 0,
       type_aware: { enabled: false, version: null },
       version: "test",
       elapsed_ms: 0,

@@ -1,6 +1,5 @@
 ---
 source: crates/cli/tests/integration/mutation_tests.rs
-assertion_line: 58
 expression: "serde_json::to_string_pretty(&value).unwrap()"
 ---
 {
@@ -196,6 +195,7 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
     "message": "vitest is not installed; the supported range is >=4.1.0 <6.0.0",
     "help": "install vitest 4.1.0 or a later version below 6.0.0; a vitest 4.x release from 4.1.0 is in the range"
   },
+  "exit_code": 0,
   "type_aware": {
     "enabled": false,
     "version": null

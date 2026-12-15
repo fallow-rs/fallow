@@ -407,7 +407,7 @@ fn check_source_edits(
         unused_exports: &unused_exports,
         re_exports: &graph_facts.re_exports,
     });
-    withdraw_dropped_fixes((opts.root, &mut *plan), fixes, &dropped, opts.output);
+    withdraw_dropped_fixes((opts.root, &mut *plan), fixes, &dropped);
     let previews = plan.take_previews(|path, line| {
         dropped
             .iter()

@@ -467,7 +467,7 @@
       "$ref": "#/$defs/AuditConfig"
     },
     "baselines": {
-      "description": "Shared baseline file paths (`deadCode`, `health`, and `dupes`), resolved relative to the project root and read by every command that accepts that baseline without a CLI flag. A baseline flag overrides the matching key for that run, and `--no-baseline` disables all baselines for that run. Use one file for all analyses or a different path for each analysis.",
+      "description": "Shared baseline file paths (`dead_code`, `health`, and `dupes`), resolved relative to the project root and read by every command that accepts that baseline without a CLI flag. A baseline flag overrides the matching key for that run, and `--no-baseline` disables all baselines for that run. Use one file for all analyses or a different path for each analysis.",
       "$ref": "#/$defs/BaselinesConfig"
     },
     "sealed": {
@@ -5127,7 +5127,7 @@
       "description": "Baseline file paths for each analysis, used by every command that accepts a\nbaseline.",
       "type": "object",
       "properties": {
-        "deadCode": {
+        "dead_code": {
           "description": "Path to the dead-code baseline file created by\n`fallow dead-code --save-baseline <path>`, resolved relative to the\nproject root. Used by `fallow dead-code`, `fallow architecture`, bare\n`fallow`, `fallow audit`, and `fallow baselines prune` if no baseline\nflag is passed.\n\nPass `--baseline` (or `--dead-code-baseline` on `fallow audit`) to\noverride it, or `--no-baseline` to disable it for that run. A missing\nfile fails the run unless you are saving this baseline. Older fallow\nversions reject this key as unknown, so pair it with `minimumVersion`.",
           "type": [
             "string",

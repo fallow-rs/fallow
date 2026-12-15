@@ -12,7 +12,7 @@ use std::path::Path;
 
 use oxc_span::SourceType;
 
-use crate::common::{parse_json, run_fallow_raw_with_type_aware_sidecar};
+use crate::common::parse_json;
 
 const CLASSES: &str = r#"export const k = Symbol("k");
 
@@ -146,18 +146,8 @@ fn type_aware_fix_removes_members_before_a_member_that_could_join_the_line_above
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     write_project(root);
-    let root_arg = root.to_string_lossy();
-
-    let output = run_fallow_raw_with_type_aware_sidecar(&[
-        "fix",
-        "--root",
-        &root_arg,
-        "--type-aware",
-        "--yes",
-        "--format",
-        "json",
-        "--quiet",
-    ]);
+    let output =
+        crate::common::apply_fix_plan(root, &["--type-aware", "--format", "json", "--quiet"]);
     assert_eq!(
         output.code, 0,
         "stdout: {}\nstderr: {}",

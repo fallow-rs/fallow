@@ -229,13 +229,12 @@ pub fn run_flags(opts: &FlagsOptions<'_>) -> ExitCode {
         )
     });
     let mut retirement = retirement;
-    let gate_failed = match &mut retirement {
+    let failed = match &mut retirement {
         Some((report, _)) => {
-            match run_regression_gate(report, flags.len(), &scope, opts) {
-                Ok(()) => {}
-                Err(code) => return code,
+            if let Err(code) = run_regression_gate(report, flags.len(), &scope, opts) {
+                return code;
             }
-            gate_failed(report)
+            gate_failed(report) && !crate::gates::report_only()
         }
         None => {
             warn_on_ignored_regression_flag(opts);
@@ -256,6 +255,7 @@ pub fn run_flags(opts: &FlagsOptions<'_>) -> ExitCode {
     }
 
     print_flags_result(FlagsRenderInput {
+        failed,
         flags: &flags,
         config: session.config(),
         opts,
@@ -268,7 +268,7 @@ pub fn run_flags(opts: &FlagsOptions<'_>) -> ExitCode {
         print_gate_verdicts(report, opts.quiet);
     }
 
-    if gate_failed && !crate::gates::report_only() {
+    if failed {
         exit_gate_failed()
     } else {
         ExitCode::SUCCESS
@@ -659,6 +659,7 @@ fn validate_flags_output(output: OutputFormat) -> Result<(), ExitCode> {
 /// Everything the flags renderers need, kept in one struct so the run-owned
 /// diagnostics travel with the findings instead of adding a seventh parameter.
 struct FlagsRenderInput<'a> {
+    failed: bool,
     flags: &'a [FeatureFlag],
     config: &'a ResolvedConfig,
     opts: &'a FlagsOptions<'a>,
@@ -683,6 +684,7 @@ const fn is_unconfigured_detector_kind(kind: &fallow_config::WorkspaceDiagnostic
 /// Print feature flag results in the requested format.
 fn print_flags_result(input: FlagsRenderInput<'_>) {
     let FlagsRenderInput {
+        failed,
         flags,
         config,
         opts,
@@ -701,6 +703,7 @@ fn print_flags_result(input: FlagsRenderInput<'_>) {
         OutputFormat::Json => {
             print_flags_json(
                 FlagsJsonInput {
+                    failed,
                     flags,
                     config,
                     elapsed,
@@ -1360,6 +1363,7 @@ fn print_flags_codeclimate(
 
 /// Everything the JSON renderer needs.
 struct FlagsJsonInput<'a> {
+    failed: bool,
     flags: &'a [FeatureFlag],
     config: &'a ResolvedConfig,
     elapsed: std::time::Duration,
@@ -1375,6 +1379,7 @@ struct FlagsJsonInput<'a> {
 )]
 fn print_flags_json(input: FlagsJsonInput<'_>, json_style: crate::json_style::JsonStyle) {
     let FlagsJsonInput {
+        failed,
         flags,
         config,
         elapsed,
@@ -1397,11 +1402,14 @@ fn print_flags_json(input: FlagsJsonInput<'_>, json_style: crate::json_style::Js
             meta: explain.then(fallow_output::feature_flags_meta),
             retirement,
         });
-    let output = fallow_output::serialize_feature_flags_json_output(
+    let mut output = fallow_output::serialize_feature_flags_json_output(
         output,
         crate::output_runtime::telemetry_analysis_run_id().as_deref(),
     )
     .expect("JSON serialization should not fail");
+    if failed {
+        output["exit_code"] = fallow_output::exit_code::EXIT_GATE_FAILED.into();
+    }
 
     println!(
         "{}",

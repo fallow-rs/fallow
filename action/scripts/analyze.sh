@@ -357,7 +357,7 @@ bare_section_flag_in_args() {
 # The key of the `baselines` config section that a command reads.
 baseline_config_key() {
   case "$1" in
-    ""|dead-code|check|architecture) printf 'deadCode' ;;
+    ""|dead-code|check|architecture) printf 'dead_code' ;;
     health) printf 'health' ;;
     dupes) printf 'dupes' ;;
   esac

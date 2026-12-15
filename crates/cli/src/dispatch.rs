@@ -264,7 +264,7 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
             )
         }
         Command::Schema(_) => unreachable!("handled above"),
-        migrate @ Command::Migrate { .. } => dispatch_migrate_command(migrate, root),
+        migrate @ Command::Migrate { .. } => dispatch_migrate_command(migrate, dispatch),
         #[cfg(feature = "coverage")]
         Command::License { subcommand } => {
             dispatch_license_command(subcommand, output, dispatch.json_style)
@@ -807,8 +807,9 @@ fn dispatch_fix_command(command: &Command, dispatch: &DispatchContext<'_>) -> Ex
     )
 }
 
-fn dispatch_migrate_command(command: Command, root: &Path) -> ExitCode {
+fn dispatch_migrate_command(command: Command, dispatch: &DispatchContext<'_>) -> ExitCode {
     let Command::Migrate {
+        upgrade,
         toml,
         jsonc,
         dry_run,
@@ -818,7 +819,10 @@ fn dispatch_migrate_command(command: Command, root: &Path) -> ExitCode {
         unreachable!("migrate dispatcher only handles migrate commands");
     };
 
-    migrate::run_migrate(root, toml, jsonc, dry_run, from.as_deref())
+    if let Some(command) = upgrade {
+        return migrate::v4::run(dispatch, command);
+    }
+    migrate::run_migrate(dispatch.root, toml, jsonc, dry_run, from.as_deref())
 }
 
 #[cfg(feature = "coverage")]

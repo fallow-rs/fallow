@@ -101,7 +101,7 @@ pub fn save_regression_baseline_with_identity(
         timestamp: chrono_now(),
         git_sha: current_git_sha(root),
         analysis_identity: analysis_identity.clone(),
-        check: check_counts.cloned(),
+        dead_code: check_counts.cloned(),
         dupes: dupes_counts.cloned(),
         entry_weight,
         flags,
@@ -133,9 +133,9 @@ pub fn save_flags_regression_baseline(
             fallow_types::semantic::SemanticAnalysisIdentity::syntactic,
             |existing| existing.analysis_identity.clone(),
         ),
-        check: existing
+        dead_code: existing
             .as_ref()
-            .and_then(|existing| existing.check.clone()),
+            .and_then(|existing| existing.dead_code.clone()),
         dupes: existing
             .as_ref()
             .and_then(|existing| existing.dupes.clone()),
@@ -150,7 +150,7 @@ fn parse_existing_baseline(content: &str) -> Result<RegressionBaseline, String> 
     let baseline: RegressionBaseline = serde_json::from_str(content).map_err(|e| e.to_string())?;
     if !is_supported_schema_version(baseline.schema_version) {
         return Err(format!(
-            "schema_version {} is not supported by this fallow build (it reads 1 and {REGRESSION_SCHEMA_VERSION})",
+            "schema_version {} is not supported by this fallow build (it reads {REGRESSION_SCHEMA_VERSION})",
             baseline.schema_version
         ));
     }
@@ -269,7 +269,11 @@ fn format_schema_mismatch_error(
     command: BaselineCommand<'_>,
 ) -> String {
     let path_display = path.display();
-    let recovery = command.regenerate(path);
+    let recovery = if actual == 2 && path.ends_with("fallow-regression.json") {
+        fallow_types::MIGRATE_V4_HINT.to_owned()
+    } else {
+        command.regenerate(path)
+    };
     if actual == 0 {
         format!(
             "regression baseline '{path_display}' appears to predate schema versioning \
@@ -303,7 +307,7 @@ fn format_missing_schema_version_error(path: &Path, command: BaselineCommand<'_>
 
 /// The schema versions that this build reads.
 const fn is_supported_schema_version(version: u32) -> bool {
-    matches!(version, 1 | REGRESSION_SCHEMA_VERSION)
+    version == REGRESSION_SCHEMA_VERSION
 }
 
 /// Load the counts from a file with a supported schema version.
@@ -419,10 +423,10 @@ pub fn compare_check_regression_with_identity(
             opts.output,
             command,
         )?;
-        let Some(counts) = baseline.check else {
+        let Some(counts) = baseline.dead_code else {
             return Err(emit_input_error(
                 &format!(
-                    "regression baseline '{}' has no check data. {}",
+                    "regression baseline '{}' has no dead_code data. {}",
                     baseline_path.display(),
                     command.save_hint("Save the counts with", Some(baseline_path))
                 ),
@@ -445,7 +449,10 @@ pub fn compare_check_regression_with_identity(
                 "no regression baseline found.\n\
              {}\nOr provide an explicit file via --regression-baseline <PATH>.",
                 command.save_hint(
-                    "Run `fallow migrate` for embedded counts. Save a baseline file with",
+                    &format!(
+                        "{} Save a baseline file with",
+                        fallow_types::MIGRATE_V4_HINT
+                    ),
                     Some(Path::new("regression.json"))
                 )
             ),
@@ -519,7 +526,11 @@ fn ensure_regression_identity(
 
 /// ISO 8601 UTC timestamp without external dependencies.
 pub(super) fn chrono_now() -> String {
-    let duration = std::time::SystemTime::now()
+    timestamp(std::time::SystemTime::now())
+}
+
+pub(super) fn timestamp(time: std::time::SystemTime) -> String {
+    let duration = time
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
     let secs = duration.as_secs();
@@ -582,7 +593,7 @@ mod tests {
             timestamp: chrono_now(),
             git_sha: None,
             analysis_identity: fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
-            check: None,
+            dead_code: None,
             dupes: None,
             entry_weight: None,
             flags: None,
@@ -674,7 +685,7 @@ mod tests {
         let loaded = load_regression_baseline(&path, OutputFormat::Human).unwrap();
 
         assert_eq!(loaded.schema_version, REGRESSION_SCHEMA_VERSION);
-        let check = loaded.check.unwrap();
+        let check = loaded.dead_code.unwrap();
         assert_eq!(check.total_issues, 15);
         assert_eq!(check.unused_files, 3);
         assert_eq!(check.unused_exports, 5);
@@ -693,7 +704,7 @@ mod tests {
         let path = dir.path().join("regression-baseline.json");
         std::fs::write(
             &path,
-            r#"{"schema_version":2,"fallow_version":"0.0.0","timestamp":"t",
+            r#"{"schema_version":3,"fallow_version":"0.0.0","timestamp":"t",
                "entry_weight":{"entries":[{"path":"src/main.ts","eager_bytes":10,"eager_modules":1}]}}"#,
         )
         .unwrap();
@@ -707,7 +718,7 @@ mod tests {
             .unwrap();
         let loaded = load_regression_baseline(&path, OutputFormat::Human).unwrap();
 
-        assert_eq!(loaded.check.unwrap().total_issues, 1);
+        assert_eq!(loaded.dead_code.unwrap().total_issues, 1);
         let entries = loaded.entry_weight.expect("entry weights kept").entries;
         assert_eq!(entries[0].path, "src/main.ts");
     }
@@ -718,7 +729,7 @@ mod tests {
         let path = dir.path().join("regression-baseline.json");
         std::fs::write(
             &path,
-            r#"{"schema_version":2,"fallow_version":"0.0.0","timestamp":"t",
+            r#"{"schema_version":3,"fallow_version":"0.0.0","timestamp":"t",
                "entry_weight":{"entries":[{"path":"src/main.ts","eager_bytes":10,"eager_modules":1}]}}"#,
         )
         .unwrap();
@@ -745,7 +756,7 @@ mod tests {
             .unwrap();
         let loaded = load_regression_baseline(&path, OutputFormat::Human).unwrap();
 
-        assert_eq!(loaded.check.unwrap().total_issues, 1);
+        assert_eq!(loaded.dead_code.unwrap().total_issues, 1);
         assert_eq!(loaded.flags.expect("flag counts kept").distinct_flags, 2);
         assert!(loaded.entry_weight.is_some(), "entry weights kept");
 
@@ -758,12 +769,12 @@ mod tests {
         )
         .unwrap();
         let loaded = load_regression_baseline(&path, OutputFormat::Human).unwrap();
-        assert_eq!(loaded.check.expect("issue counts kept").total_issues, 1);
+        assert_eq!(loaded.dead_code.expect("issue counts kept").total_issues, 1);
         assert!(loaded.entry_weight.is_some(), "entry weights kept");
     }
 
     const CONFLICT_SEED: &str = "<<<<<<< HEAD\n{\"schema_version\":2,\"fallow_version\":\"0.0.0\",\"timestamp\":\"t\",\"check\":{\"total_issues\":1}}\n=======\n{\"schema_version\":2,\"fallow_version\":\"0.0.0\",\"timestamp\":\"t\",\"check\":{\"total_issues\":2}}\n>>>>>>> feature\n";
-    const NEWER_SCHEMA_SEED: &str = r#"{"schema_version":3,"fallow_version":"9.0.0","timestamp":"t","check":{"total_issues":4},"future_block":{"x":1}}"#;
+    const NEWER_SCHEMA_SEED: &str = r#"{"schema_version":4,"fallow_version":"9.0.0","timestamp":"t","dead_code":{"total_issues":4},"future_block":{"x":1}}"#;
 
     fn sample_flags() -> FlagsCounts {
         FlagsCounts {
@@ -825,11 +836,11 @@ mod tests {
     }
 
     #[test]
-    fn a_flags_save_merges_into_a_version_1_baseline() {
+    fn a_flags_save_merges_into_a_current_baseline() {
         let dir = tempfile::tempdir().unwrap();
         let path = seed_baseline(
             dir.path(),
-            br#"{"schema_version":1,"fallow_version":"0.0.0","timestamp":"t","check":{"total_issues":7}}"#,
+            br#"{"schema_version":3,"fallow_version":"0.0.0","timestamp":"t","dead_code":{"total_issues":7}}"#,
         );
 
         save_flags_regression_baseline(
@@ -843,7 +854,7 @@ mod tests {
         let loaded = load_regression_baseline(&path, OutputFormat::Human).unwrap();
 
         assert_eq!(loaded.schema_version, REGRESSION_SCHEMA_VERSION);
-        assert_eq!(loaded.check.expect("issue counts kept").total_issues, 7);
+        assert_eq!(loaded.dead_code.expect("issue counts kept").total_issues, 7);
         assert!(loaded.flags.is_some());
     }
 
@@ -863,7 +874,7 @@ mod tests {
         let loaded = load_regression_baseline(&path, OutputFormat::Human).unwrap();
 
         assert!(loaded.flags.is_some());
-        assert!(loaded.check.is_none());
+        assert!(loaded.dead_code.is_none());
     }
 
     #[test]
@@ -876,7 +887,7 @@ mod tests {
             .unwrap();
         let loaded = load_regression_baseline(&path, OutputFormat::Human).unwrap();
 
-        assert_eq!(loaded.check.expect("new issue counts").total_issues, 1);
+        assert_eq!(loaded.dead_code.expect("new issue counts").total_issues, 1);
     }
 
     #[test]
@@ -1145,7 +1156,7 @@ mod tests {
   "schema_version": {version},
   "fallow_version": "3.0.0",
   "timestamp": "2026-05-21T00:00:00Z",
-  "check": {{
+  "dead_code": {{
     "total_issues": 0,
     "unused_files": 0
   }}
@@ -1180,7 +1191,7 @@ mod tests {
             r#"{
   "fallow_version": "1.0.0",
   "timestamp": "2026-05-21T00:00:00Z",
-  "check": {}
+  "dead_code": {}
 }"#,
         )
         .unwrap();

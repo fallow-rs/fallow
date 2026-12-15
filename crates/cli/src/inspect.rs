@@ -134,9 +134,10 @@ pub fn run_inspect(opts: &InspectOptions<'_>) -> ExitCode {
         Err(message) => return emit_input_error(&message, opts.output),
     };
 
-    let completeness_failed = inspect_type_aware_completeness_failed(&bundle);
-    let emitted = emit_inspect_bundle(bundle, opts);
-    if !crate::gates::report_only() && emitted == ExitCode::SUCCESS && completeness_failed {
+    let completeness_failed =
+        !crate::gates::report_only() && inspect_type_aware_completeness_failed(&bundle);
+    let emitted = emit_inspect_bundle(bundle, opts, completeness_failed);
+    if emitted == ExitCode::SUCCESS && completeness_failed {
         exit_gate_failed()
     } else {
         emitted
@@ -742,10 +743,10 @@ fn build_inspect_identity(
 }
 
 /// Serialize and emit the inspect bundle in the requested output format.
-fn emit_inspect_bundle(bundle: InspectOutput, opts: &InspectOptions<'_>) -> ExitCode {
+fn emit_inspect_bundle(bundle: InspectOutput, opts: &InspectOptions<'_>, failed: bool) -> ExitCode {
     match opts.output {
         OutputFormat::Json => {
-            let value = match fallow_output::serialize_inspect_json_output(
+            let mut value = match fallow_output::serialize_inspect_json_output(
                 bundle,
                 crate::output_runtime::telemetry_analysis_run_id().as_deref(),
             ) {
@@ -757,6 +758,9 @@ fn emit_inspect_bundle(bundle: InspectOutput, opts: &InspectOptions<'_>) -> Exit
                     );
                 }
             };
+            if failed {
+                value["exit_code"] = fallow_output::exit_code::EXIT_GATE_FAILED.into();
+            }
             report::emit_report_json(&value, "inspect", opts.json_style)
         }
         OutputFormat::Human => {

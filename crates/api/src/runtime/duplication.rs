@@ -196,9 +196,25 @@ pub(super) fn run_duplication_report_with_session(
         audit_changed: audit_changed_applicable(root),
         baseline_recheck: None,
     });
+    let mut gates = fallow_output::GateOutcomes::new();
+    gates.insert_if(
+        fallow_output::GateName::DuplicationThreshold,
+        fallow_output::duplication_threshold_outcome(
+            dupes_config.threshold,
+            report.stats.duplication_percentage,
+            true,
+        ),
+    );
+    let stale = fallow_output::error_severity_count(&report.stale_suppressions);
+    if stale > 0 {
+        gates.insert(
+            fallow_output::GateName::ErrorSeverityFindings,
+            fallow_output::error_severity_outcome(stale, true),
+        );
+    }
     let mut output: DupesOutput<DupesReportPayload, DuplicationGroup> =
         build_dupes_output(DupesOutputInput {
-            gate_outcomes: None,
+            gate_outcomes: gates.into_option(),
             request_outcomes: resolved.request_outcomes(),
             schema_version: DUPES_SCHEMA_VERSION,
             version: env!("CARGO_PKG_VERSION").to_string(),
