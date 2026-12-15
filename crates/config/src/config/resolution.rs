@@ -326,7 +326,7 @@ pub struct ResolvedConfig {
     pub cache_dir: PathBuf,
     /// Worker-thread count, passed through from the CLI at resolve time.
     pub threads: usize,
-    /// Settings for this run.
+    /// Cache policy, analysis modes and requests for extracted facts.
     pub runtime: ResolvedConfigFlags,
     /// Extraction-cache size ceiling in megabytes (`None` = no ceiling), from
     /// the CLI override, `FALLOW_CACHE_MAX_SIZE`, or `cache.maxSizeMb`.

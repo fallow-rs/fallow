@@ -91,7 +91,7 @@ impl DirChain {
 
 fallow_types::flag_set! {
     /// Flags for [`ParentRules`].
-    pub(super) struct ParentRulesFlags {
+    struct ParentRulesFlags {
         /// The walk spells paths as canonical paths, so a parent rule matches
         /// the entry path as it is.
         ROOT_IS_CANONICAL,
@@ -107,7 +107,7 @@ pub(super) struct ParentRules {
     kind: WalkKind,
     root: PathBuf,
     canonical_root: PathBuf,
-    pub(super) flags: ParentRulesFlags,
+    flags: ParentRulesFlags,
     scope: PathBuf,
     reads: DirReads,
     /// The rules of each parent directory up to the top level, closest first.
