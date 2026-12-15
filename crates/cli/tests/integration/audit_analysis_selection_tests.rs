@@ -1,6 +1,6 @@
-//! `fallow audit --only` / `--skip` and the `audit.deadCode`, `audit.health`
+//! `fallow audit --only-analyses` / `--skip-analyses` and the `audit.deadCode`, `audit.health`
 //! and `audit.duplication` config keys choose the audit sub-analyses, with the bare
-//! `fallow --only` / `--skip` semantics (#3381). A skipped sub-analysis leaves
+//! `fallow --only-analyses` / `--skip-analyses` semantics (#3381). A skipped sub-analysis leaves
 //! the verdict, and the summary marks it as skipped.
 
 #![allow(
@@ -170,7 +170,7 @@ fn every_sub_analysis_runs_by_default() {
 #[test]
 fn skip_dead_code_leaves_complexity_and_duplication_to_decide() {
     let tmp = fixture(BASE_CONFIG);
-    let output = audit(tmp.path(), &["--skip", "dead-code"]);
+    let output = audit(tmp.path(), &["--skip-analyses", "dead-code"]);
     let json = report(&output);
 
     assert_eq!(output.code, 0, "a warn verdict exits 0: {json:#}");
@@ -191,7 +191,10 @@ fn config_keys_match_the_skip_flag() {
     ));
     let flag = fixture(BASE_CONFIG);
     let from_config = report(&audit(tmp.path(), &[]));
-    let from_flag = report(&audit(flag.path(), &["--skip", "health,duplication"]));
+    let from_flag = report(&audit(
+        flag.path(),
+        &["--skip-analyses", "health,duplication"],
+    ));
     for json in [&from_config, &from_flag] {
         assert_eq!(sections(json), [true, false, false], "{json:#}");
         assert_eq!(json["summary"]["complexity_findings"], 0, "{json:#}");
@@ -201,10 +204,10 @@ fn config_keys_match_the_skip_flag() {
 #[test]
 fn only_replaces_the_config_selection() {
     let tmp = fixture(&config_with_audit(r#"{"deadCode": false}"#));
-    let json = report(&audit(tmp.path(), &["--only", "dead-code"]));
+    let json = report(&audit(tmp.path(), &["--only-analyses", "dead-code"]));
     assert_eq!(sections(&json), [true, false, false], "{json:#}");
 
-    let json = report(&audit(tmp.path(), &["--only", "health"]));
+    let json = report(&audit(tmp.path(), &["--only-analyses", "health"]));
     assert_eq!(sections(&json), [false, true, false], "{json:#}");
 }
 
@@ -212,7 +215,7 @@ fn only_replaces_the_config_selection() {
 fn architecture_narrows_the_dead_code_findings() {
     let tmp = fixture(BASE_CONFIG);
 
-    let json = report(&audit(tmp.path(), &["--skip", "architecture"]));
+    let json = report(&audit(tmp.path(), &["--skip-analyses", "architecture"]));
     assert_eq!(sections(&json), [true, true, true], "{json:#}");
     assert_eq!(
         count(&json, "dead_code", "circular_dependencies"),
@@ -221,7 +224,7 @@ fn architecture_narrows_the_dead_code_findings() {
     );
     assert!(count(&json, "dead_code", "unused_files") >= 1, "{json:#}");
 
-    let json = report(&audit(tmp.path(), &["--only", "architecture"]));
+    let json = report(&audit(tmp.path(), &["--only-analyses", "architecture"]));
     assert_eq!(sections(&json), [true, false, false], "{json:#}");
     assert!(
         count(&json, "dead_code", "circular_dependencies") >= 1,
@@ -249,7 +252,10 @@ fn an_explicit_baseline_for_a_skipped_sub_analysis_is_an_error() {
         ("health", "--health-baseline"),
         ("duplication", "--duplication-baseline"),
     ] {
-        let output = audit(tmp.path(), &["--skip", skip, flag, "baseline.json"]);
+        let output = audit(
+            tmp.path(),
+            &["--skip-analyses", skip, flag, "baseline.json"],
+        );
         assert_eq!(output.code, 2, "{flag}: {}", output.stdout);
         assert!(output.stdout.contains(flag), "{}", output.stdout);
     }
@@ -258,7 +264,15 @@ fn an_explicit_baseline_for_a_skipped_sub_analysis_is_an_error() {
 #[test]
 fn only_and_skip_are_mutually_exclusive() {
     let tmp = fixture(BASE_CONFIG);
-    let output = audit(tmp.path(), &["--only", "health", "--skip", "duplication"]);
+    let output = audit(
+        tmp.path(),
+        &[
+            "--only-analyses",
+            "health",
+            "--skip-analyses",
+            "duplication",
+        ],
+    );
     assert_eq!(output.code, 2, "stdout: {}", output.stdout);
 }
 
@@ -280,7 +294,7 @@ fn review_brief_keeps_every_sub_analysis() {
         "--quiet",
         "--no-cache",
         "--no-css",
-        "--skip",
+        "--skip-analyses",
         "health",
     ]);
 
@@ -303,7 +317,12 @@ fn type_aware_require_says_it_did_not_run_without_dead_code() {
     let tmp = fixture(BASE_CONFIG);
     let output = audit(
         tmp.path(),
-        &["--skip", "dead-code", "--type-aware-require", "complete"],
+        &[
+            "--skip-analyses",
+            "dead-code",
+            "--type-aware-require",
+            "complete",
+        ],
     );
 
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
@@ -318,7 +337,7 @@ fn type_aware_require_says_it_did_not_run_without_dead_code() {
 fn bare_only_before_the_subcommand_points_at_audit() {
     let tmp = fixture(BASE_CONFIG);
     let output = run_fallow_raw(&[
-        "--skip",
+        "--skip-analyses",
         "dead-code",
         "audit",
         "--root",
@@ -333,7 +352,10 @@ fn bare_only_before_the_subcommand_points_at_audit() {
 #[test]
 fn a_selection_without_any_analysis_is_an_error() {
     let tmp = fixture(BASE_CONFIG);
-    let output = audit(tmp.path(), &["--skip", "dead-code,duplication,health"]);
+    let output = audit(
+        tmp.path(),
+        &["--skip-analyses", "dead-code,duplication,health"],
+    );
     assert_eq!(output.code, 2, "audit: {}", output.stdout);
     assert!(
         output.stdout.contains("selects no sub-analysis"),
@@ -347,7 +369,7 @@ fn a_selection_without_any_analysis_is_an_error() {
         "--format",
         "json",
         "--quiet",
-        "--skip",
+        "--skip-analyses",
         "dead-code,architecture,duplication,health",
     ]);
     assert_eq!(output.code, 2, "bare: {}", output.stdout);
@@ -361,7 +383,10 @@ fn a_selection_without_any_analysis_is_an_error() {
 #[test]
 fn health_only_flags_say_they_did_not_run_when_health_is_skipped() {
     let tmp = fixture(BASE_CONFIG);
-    let output = audit(tmp.path(), &["--skip", "health", "--max-crap", "5"]);
+    let output = audit(
+        tmp.path(),
+        &["--skip-analyses", "health", "--max-crap", "5"],
+    );
     report(&output);
     assert!(
         output
@@ -386,7 +411,7 @@ fn an_audit_without_changes_still_marks_skipped_sub_analyses() {
         "json",
         "--quiet",
         "--no-cache",
-        "--skip",
+        "--skip-analyses",
         "duplication",
     ]);
     let json = report(&output);
@@ -423,7 +448,7 @@ fn an_explicit_selection_runs_duplication_with_duplication_enabled_false() {
     assert!(count(&json, "duplication", "clone_groups") >= 1, "{json:#}");
 
     let tmp = fixture(&config_without_duplicates(None));
-    let json = report(&audit(tmp.path(), &["--only", "duplication"]));
+    let json = report(&audit(tmp.path(), &["--only-analyses", "duplication"]));
     assert_eq!(sections(&json), [false, false, true], "{json:#}");
     assert!(count(&json, "duplication", "clone_groups") >= 1, "{json:#}");
 }
@@ -480,7 +505,7 @@ fn review_brief_runs_duplication_with_duplication_enabled_false() {
 #[test]
 fn a_duplication_baseline_flag_fails_under_audit_duplication_false_only() {
     let args = [
-        "--skip",
+        "--skip-analyses",
         "dead-code",
         "--duplication-baseline",
         "baseline.json",

@@ -163,7 +163,7 @@ fn a_base_run_keeps_the_given_inputs_and_is_quiet() {
         SelectionInput::Lists {
             only: vec![PlannedAnalysis::DeadCode],
             skip: Vec::new(),
-            origin: Origin::Flag("--only"),
+            origin: Origin::Flag("--only-analyses"),
         },
     );
     inputs.root = Some(given(head));

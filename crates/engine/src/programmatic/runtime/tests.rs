@@ -333,7 +333,7 @@ fn run_combined_returns_typed_sections_before_json() {
 
 /// Issue #2366: the programmatic combined route must report the analysis-stage
 /// diagnostics its run recorded even when the dead-code section is switched
-/// off, the way the CLI's `--skip check` and `--only health` do.
+/// off, the way the CLI's `--skip-analyses dead-code` and `--only-analyses health` do.
 ///
 /// The health run captures diagnostics after its own dead-code precompute, so
 /// the section-owned lists are sufficient and the combined serializer does not

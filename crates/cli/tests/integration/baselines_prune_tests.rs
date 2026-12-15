@@ -352,7 +352,7 @@ fn only_filters_targets_repeats_flags_and_rejects_conflicting_baseline_flags() {
         &dir,
         &[
             "--check",
-            "--only",
+            "--only-analyses",
             "dead-code",
             "--dead-code-baseline",
             "baselines/dead-code.json",
@@ -376,7 +376,7 @@ fn only_filters_targets_repeats_flags_and_rejects_conflicting_baseline_flags() {
         root_arg(&dir),
         "--no-cache",
         "--check",
-        "--only",
+        "--only-analyses",
         "dead-code",
         "--dead-code-baseline",
         "baselines/dead-code.json",
@@ -400,7 +400,7 @@ fn only_filters_targets_repeats_flags_and_rejects_conflicting_baseline_flags() {
         &dir,
         &[
             "--check",
-            "--only",
+            "--only-analyses",
             "dead-code",
             "--dead-code-baseline=-prod.json",
         ],
@@ -414,7 +414,8 @@ fn only_filters_targets_repeats_flags_and_rejects_conflicting_baseline_flags() {
         "{hyphen_json}"
     );
 
-    let (multi, multi_json) = prune(&dir, &["--only", "duplication", "--only", "dead-code"]);
+    let selections = ["--only-analyses=duplication", "--only-analyses=dead-code"];
+    let (multi, multi_json) = prune(&dir, &selections);
     assert_eq!(multi.code, 0, "{}", multi.stderr);
     let kinds: Vec<&str> = multi_json["files"]
         .as_array()
@@ -426,13 +427,13 @@ fn only_filters_targets_repeats_flags_and_rejects_conflicting_baseline_flags() {
     assert_eq!(
         std::fs::read(dir.path().join("baselines/health.json")).unwrap(),
         health_before,
-        "--only must leave unselected baselines untouched"
+        "--only-analyses must leave unselected baselines untouched"
     );
 
     let (conflict, _) = prune(
         &dir,
         &[
-            "--only",
+            "--only-analyses",
             "dead-code",
             "--health-baseline",
             "baselines/health.json",
@@ -440,7 +441,8 @@ fn only_filters_targets_repeats_flags_and_rejects_conflicting_baseline_flags() {
     );
     assert_eq!(conflict.code, 2, "{}", conflict.stdout);
     assert!(
-        conflict.stdout.contains("--health-baseline") && conflict.stdout.contains("--only"),
+        conflict.stdout.contains("--health-baseline")
+            && conflict.stdout.contains("--only-analyses"),
         "{}",
         conflict.stdout
     );
@@ -450,7 +452,7 @@ fn only_filters_targets_repeats_flags_and_rejects_conflicting_baseline_flags() {
 fn only_reports_matching_missing_flags_and_misplaced_position() {
     let dir = project();
     std::fs::remove_file(dir.path().join(".fallowrc.json")).unwrap();
-    let (missing, _) = prune(&dir, &["--only", "health"]);
+    let (missing, _) = prune(&dir, &["--only-analyses", "health"]);
     assert_eq!(missing.code, 2, "{}", missing.stdout);
     assert!(
         missing.stdout.contains("baselines.health")
@@ -461,7 +463,7 @@ fn only_reports_matching_missing_flags_and_misplaced_position() {
     );
 
     let misplaced = run_fallow_raw(&[
-        "--only",
+        "--only-analyses",
         "health",
         "baselines",
         "prune",
@@ -506,7 +508,7 @@ fn type_aware_mixed_mode_project() -> TempDir {
 }
 
 /// Regression test for issue #6160: adding `baselines.health` in another mode
-/// must not change dead-code semantic identity, and `--only dead-code` prunes
+/// must not change dead-code semantic identity, and `--only-analyses dead-code` prunes
 /// only the dead-code baseline.
 #[test]
 fn prune_type_aware_dead_code_identity_ignores_configured_health_baseline() {
@@ -572,7 +574,7 @@ fn prune_type_aware_dead_code_identity_ignores_configured_health_baseline() {
         health_outcome["reason"]
             .as_str()
             .unwrap()
-            .contains("--only"),
+            .contains("--only-analyses"),
         "{without_only_json}"
     );
 
@@ -581,7 +583,7 @@ fn prune_type_aware_dead_code_identity_ignores_configured_health_baseline() {
         "prune",
         "--check",
         "--production",
-        "--only",
+        "--only-analyses",
         "dead-code",
         "--dead-code-baseline",
         "prod.json",

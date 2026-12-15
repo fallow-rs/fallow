@@ -73,7 +73,7 @@ const rustVersion = spawnSync("rustc", ["--version"], { stdio: "pipe" }).stdout?
 console.log(`\n=== Fallow vs madge/dpdm: Circular Dependency Detection ===\n`);
 printEnvironment();
 console.log(`Tools:`);
-console.log(`  fallow architecture --cycles  ${fallowVersion}`);
+console.log(`  fallow architecture --only-rules cycles  ${fallowVersion}`);
 if (hasMadge) console.log(`  madge --circular              ${madgeVersion}`);
 if (hasDpdm) console.log(`  dpdm                          ${dpdmVersion}`);
 console.log(`Config: ${RUNS} runs, ${WARMUP} warmup\n`);
@@ -200,7 +200,15 @@ function benchmarkProject(name, dir) {
   const hasTsConfig = existsSync(join(dir, "tsconfig.json"));
   console.log(`### ${name} (${files} source files)\n`);
 
-  const fallowArgs = ["architecture", "--format", "json", "--quiet", "--no-cache", "--cycles"];
+  const fallowArgs = [
+    "architecture",
+    "--format",
+    "json",
+    "--quiet",
+    "--no-cache",
+    "--only-rules",
+    "cycles",
+  ];
 
   // madge: circular detection with JSON output
   const madgeArgs = [

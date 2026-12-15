@@ -1315,7 +1315,7 @@ mod tests {
                 telemetry::Workflow::License,
             ),
             (
-                vec!["fallow", "architecture", "--cycles"],
+                vec!["fallow", "architecture", "--only-rules", "cycles"],
                 telemetry::Workflow::Architecture,
             ),
         ];
@@ -1496,31 +1496,6 @@ mod tests {
         assert_eq!(programmatic_flags, cli_flags);
     }
 
-    #[test]
-    fn dead_code_registry_filter_flags_are_exposed_by_clap() {
-        use clap::CommandFactory;
-
-        let cli = Cli::command();
-        let dead_code = cli
-            .get_subcommands()
-            .find(|command| command.get_name() == "dead-code")
-            .expect("dead-code subcommand is registered");
-        let cli_flags: std::collections::BTreeSet<String> = dead_code
-            .get_arguments()
-            .filter_map(|arg| arg.get_long().map(|long| format!("--{long}")))
-            .collect();
-
-        for flag in fallow_types::rules::RULES
-            .iter()
-            .filter_map(|row| row.hosts.cli.binding())
-        {
-            assert!(
-                cli_flags.contains(flag),
-                "registry filter flag {flag} is missing from dead-code clap args"
-            );
-        }
-    }
-
     fn help_contains_long_flag(help: &str, long: &str) -> bool {
         let flag = format!("--{long}");
         help.split(|c: char| c.is_whitespace() || c == ',' || c == '[' || c == ']')
@@ -1637,7 +1612,8 @@ mod tests {
         let cli = Cli::try_parse_from([
             "fallow",
             "dead-code",
-            "--unused-class-members",
+            "--only-rules",
+            "unused-class-member",
             "--type-aware",
             "--type-aware-project",
             "tsconfig.json",

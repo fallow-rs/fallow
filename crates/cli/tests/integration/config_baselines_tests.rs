@@ -255,7 +255,7 @@ fn the_regression_recovery_command_keeps_no_baseline() {
 #[test]
 fn a_skipped_analysis_does_not_read_its_missing_config_baseline() {
     let dir = project(r#"{"baselines":{"health":"missing-health.json"}}"#);
-    let output = run(&dir, &["--skip", "health"]);
+    let output = run(&dir, &["--skip-analyses", "health"]);
     assert_ne!(output.code, 2, "{}", output.stdout);
     let output = run(&dir, &[]);
     assert_eq!(output.code, 2, "{}", output.stdout);

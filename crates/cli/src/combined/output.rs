@@ -90,7 +90,7 @@ pub(super) fn print_combined_report(
 }
 
 /// Print the notes that only the duplication or health section states, for
-/// example the `duplication.ignore` globs of a `--only duplication` run. The
+/// example the `duplication.ignore` globs of a `--only-analyses duplication` run. The
 /// dead-code section prints its own notes, so an entry that it also states
 /// gets no second note.
 fn print_section_ignore_list_notes(
@@ -459,7 +459,7 @@ fn print_check_section(
     let Some(result) = check_result else {
         return ExitCode::SUCCESS;
     };
-    // `--only architecture` reports no dead-code finding type, so the section
+    // `--only-analyses architecture` reports no dead-code finding type, so the section
     // has no "Dead Code" heading and starts at the "Architecture" category.
     let only_architecture = opts.architecture == crate::check::ArchitectureSelection::Only;
     if show_headers && !only_architecture {

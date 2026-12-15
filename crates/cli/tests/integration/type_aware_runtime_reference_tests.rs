@@ -77,7 +77,7 @@ fn test_only_export_credits_a_runtime_reference_from_type_aware_analysis() {
     write_project(root, r#""main.ts","api.test.ts""#);
 
     assert_eq!(
-        test_only_names(root, &["--test-only-exports"]),
+        test_only_names(root, &["--only-rules=test-only-export"]),
         ["onlyTests"],
         "the filtered run keeps only the export that no production file uses"
     );
@@ -127,7 +127,7 @@ fn trace_credits_a_runtime_reference_from_type_aware_analysis() {
         "dead-code",
         "--root",
         &root_arg,
-        "--unused-exports",
+        "--only-rules=unused-export",
         "--format",
         "json",
         "--quiet",

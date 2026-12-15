@@ -52,8 +52,8 @@ fn grouped_output(root: &Path) -> String {
         &[
             "--group-by",
             "directory",
-            "--unused-files",
-            "--unused-deps",
+            "--only-rules=unused-file",
+            "--only-rules=unused-deps",
             "--quiet",
         ],
     );

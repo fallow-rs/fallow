@@ -2,33 +2,12 @@
 
 use clap::{Arg, ArgAction, ArgMatches, Args, Command, Error, FromArgMatches};
 use fallow_types::finding_filter_set::Selection;
-use fallow_types::rules::{
-    LEGACY_SELECTORS, RuleSet, RuleSurface, SelectorSurface, resolve_rule_names,
-};
+use fallow_types::rules::{RuleSet, RuleSurface, resolve_rule_names};
 
 const HEADING: &str = "Rules";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RuleSelectionArgs<const ARCHITECTURE: bool = false>(pub Selection<RuleSet>);
-
-fn legacy_flags(surface: RuleSurface) -> impl Iterator<Item = (&'static str, &'static str)> {
-    let mut seen = Vec::new();
-    LEGACY_SELECTORS.iter().filter_map(move |row| {
-        if row.surface != SelectorSurface::Registered {
-            return None;
-        }
-        let name = match (surface, row.selector.architecture_flag()) {
-            (RuleSurface::DeadCode, None) => row.flag,
-            (RuleSurface::Architecture, Some(flag)) => flag.trim_start_matches("--"),
-            _ => return None,
-        };
-        if seen.contains(&name) {
-            return None;
-        }
-        seen.push(name);
-        Some((name, row.help))
-    })
-}
 
 impl<const ARCH: bool> RuleSelectionArgs<ARCH> {
     const SURFACE: RuleSurface = if ARCH {
@@ -74,16 +53,6 @@ impl<const ARCH: bool> Args for RuleSelectionArgs<ARCH> {
                     .help_heading(HEADING),
             );
         }
-        for (name, help) in legacy_flags(Self::SURFACE) {
-            command = command.arg(
-                Arg::new(name)
-                    .long(name)
-                    .action(ArgAction::SetTrue)
-                    .conflicts_with_all(["only-rules", "skip-rules"])
-                    .help(help.trim_end_matches('.'))
-                    .help_heading(HEADING),
-            );
-        }
         command
     }
 
@@ -126,20 +95,12 @@ impl<const ARCH: bool> FromArgMatches for RuleSelectionArgs<ARCH> {
                 return Ok(());
             }
         }
-        let names = legacy_flags(Self::SURFACE)
-            .filter(|(name, _)| matches.get_flag(name))
-            .filter_map(|(name, _)| fallow_types::rules::legacy_rule_name(&format!("--{name}")));
-        let rules = resolve_rule_names(names, Self::SURFACE)
-            .map_err(|message| Error::raw(clap::error::ErrorKind::InvalidValue, message))?;
-        if !rules.is_empty() {
-            self.0 = Selection::Only(rules);
-        }
         Ok(())
     }
 }
 
 pub fn analysis_error(flag: &str, value: &str, allowed: &[String]) -> Error {
-    let rule_flag = if matches!(flag, "--only-analyses" | "--only") {
+    let rule_flag = if flag == "--only-analyses" {
         "--only-rules"
     } else {
         "--skip-rules"
@@ -166,4 +127,33 @@ pub fn analysis_error(flag: &str, value: &str, allowed: &[String]) -> Error {
         )
     };
     Error::raw(clap::error::ErrorKind::InvalidValue, message)
+}
+
+#[test]
+fn rule_options_only_accept_lists() {
+    use crate::Cli;
+    use clap::{CommandFactory, Parser};
+
+    let cli = Cli::command();
+    for (command, surface) in [
+        ("dead-code", RuleSurface::DeadCode),
+        ("architecture", RuleSurface::Architecture),
+    ] {
+        let options = cli
+            .find_subcommand(command)
+            .unwrap()
+            .get_arguments()
+            .filter(|arg| arg.get_help_heading() == Some(HEADING))
+            .filter_map(Arg::get_long)
+            .collect::<Vec<_>>();
+        assert_eq!(options, ["only-rules", "skip-rules"]);
+        let names = surface
+            .names()
+            .map(|(name, _)| name)
+            .collect::<Vec<_>>()
+            .join(",");
+        for flag in ["--only-rules", "--skip-rules"] {
+            Cli::try_parse_from(["fallow", command, flag, &names]).unwrap();
+        }
+    }
 }

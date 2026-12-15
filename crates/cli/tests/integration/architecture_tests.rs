@@ -336,7 +336,7 @@ fn architecture_filter_flags_select_one_kind() {
     let cycles = parse_json(&run(
         "architecture",
         dir.path(),
-        &["--cycles", "--format", "json", "--quiet"],
+        &["--only-rules=cycles", "--format", "json", "--quiet"],
     ));
     assert_eq!(array_len(&cycles, "circular_dependencies"), 1);
     assert_eq!(array_len(&cycles, "boundary_violations"), 0);
@@ -345,7 +345,7 @@ fn architecture_filter_flags_select_one_kind() {
     let boundaries = parse_json(&run(
         "architecture",
         dir.path(),
-        &["--boundaries", "--format", "json", "--quiet"],
+        &["--only-rules=boundaries", "--format", "json", "--quiet"],
     ));
     assert_eq!(array_len(&boundaries, "circular_dependencies"), 0);
     assert_eq!(array_len(&boundaries, "boundary_violations"), 1);
@@ -354,7 +354,12 @@ fn architecture_filter_flags_select_one_kind() {
     let policy = parse_json(&run(
         "architecture",
         dir.path(),
-        &["--policy", "--format", "json", "--quiet"],
+        &[
+            "--only-rules=policy-violation",
+            "--format",
+            "json",
+            "--quiet",
+        ],
     ));
     assert_eq!(array_len(&policy, "circular_dependencies"), 0);
     assert_eq!(array_len(&policy, "boundary_violations"), 0);
@@ -505,7 +510,7 @@ fn run_bare(root: &Path, args: &[&str]) -> CommandOutput {
 #[test]
 fn bare_dead_code_selection_is_independent_of_architecture() {
     let dir = architecture_project("");
-    for (selector, dead, architecture) in [("--only", 1, 0), ("--skip", 0, 3)] {
+    for (selector, dead, architecture) in [("--only-analyses", 1, 0), ("--skip-analyses", 0, 3)] {
         let report = parse_json(&run_bare(
             dir.path(),
             &[selector, "dead-code", "--format", "json", "--quiet"],
@@ -546,7 +551,10 @@ fn mixed_regression_counts_do_not_hide_new_dead_code() {
     ];
     let output = run("dead-code", dir.path(), &args);
     assert_eq!(output.code, 1, "{}", output.stdout);
-    let bare = run_bare(dir.path(), &[&["--only", "dead-code"][..], &args].concat());
+    let bare = run_bare(
+        dir.path(),
+        &[&["--only-analyses", "dead-code"][..], &args].concat(),
+    );
     assert_eq!(bare.code, 1, "{}", bare.stdout);
 }
 
@@ -555,7 +563,13 @@ fn bare_only_architecture_reports_the_architecture_findings() {
     let dir = architecture_project("");
     let bare = run_bare(
         dir.path(),
-        &["--only", "architecture", "--format", "json", "--quiet"],
+        &[
+            "--only-analyses",
+            "architecture",
+            "--format",
+            "json",
+            "--quiet",
+        ],
     );
     let architecture = run("architecture", dir.path(), &["--format", "json", "--quiet"]);
     let bare_json = crate::common::parse_analysis(&bare);
@@ -581,7 +595,13 @@ fn bare_skip_architecture_drops_only_the_architecture_findings() {
     let full = run_bare(dir.path(), &["--format", "json", "--quiet"]);
     let skipped = run_bare(
         dir.path(),
-        &["--skip", "architecture", "--format", "json", "--quiet"],
+        &[
+            "--skip-analyses",
+            "architecture",
+            "--format",
+            "json",
+            "--quiet",
+        ],
     );
     let full_json = crate::common::parse_analysis(&full);
     let skipped_json = crate::common::parse_analysis(&skipped);
@@ -622,7 +642,7 @@ fn shared_state_regression_recovery_keeps_the_requested_architecture_checks() {
             "--quiet",
         ];
         if cycles {
-            args.push("--cycles");
+            args.push("--only-rules=cycles");
         }
         let output = crate::common::run_fallow_raw_in_dir(project.path(), &args);
         assert_eq!(output.code, 2, "{}", output.stderr);
@@ -686,7 +706,13 @@ fn shared_state_inventory_selection_and_format_refusal() {
     let cycles = run(
         "architecture",
         dir.path(),
-        &["--shared-state", "--cycles", "--format", "json", "--quiet"],
+        &[
+            "--shared-state",
+            "--only-rules=cycles",
+            "--format",
+            "json",
+            "--quiet",
+        ],
     );
     assert!(
         !crate::common::parse_analysis(&cycles)["circular_dependencies"]
@@ -994,43 +1020,15 @@ fn prior_schema_saved_reports_preserve_strict_validation() {
 }
 
 #[test]
-fn rule_lists_match_each_legacy_flag_and_keep_commands_separate() {
-    use fallow_types::rules::{LEGACY_SELECTORS, SelectorSurface, legacy_rule_name};
+fn architecture_rule_lists_keep_commands_separate() {
     let project = architecture_project("");
     let report = |command, args: &[&str]| {
         let mut flags = vec!["--format", "json", "--quiet", "--report-only"];
         flags.extend_from_slice(args);
         let output = run(command, project.path(), &flags);
         assert_eq!(output.code, 0, "{args:?} {}", output.stdout);
-        let mut json = parse_json(&output);
-        json.as_object_mut().unwrap().remove("elapsed_ms");
-        if let Some(telemetry) = json
-            .pointer_mut("/_meta/telemetry")
-            .and_then(serde_json::Value::as_object_mut)
-        {
-            telemetry.remove("analysis_run_id");
-        }
-        json
+        parse_json(&output)
     };
-    let mut flags = std::collections::BTreeSet::new();
-    for row in LEGACY_SELECTORS
-        .iter()
-        .filter(|row| row.surface == SelectorSurface::Registered)
-    {
-        let (command, flag) = if let Some(flag) = row.selector.architecture_flag() {
-            ("architecture", flag)
-        } else {
-            ("dead-code", row.selector.filter_flag().unwrap())
-        };
-        if flags.insert(flag) {
-            let name = legacy_rule_name(flag).unwrap();
-            assert_eq!(
-                report(command, &[flag]),
-                report(command, &["--only-rules", name]),
-                "{flag}"
-            );
-        }
-    }
     let empty = report(
         "architecture",
         &[
@@ -1144,19 +1142,6 @@ fn rule_list_errors_suggest_the_correct_name_and_option() {
                 "cycles",
                 "--skip-rules",
                 "boundaries",
-            ],
-            "--skip-rules",
-        ),
-        (
-            vec!["architecture", "--cycles", "--only-rules", "cycles"],
-            "--only-rules",
-        ),
-        (
-            vec![
-                "dead-code",
-                "--unused-files",
-                "--skip-rules",
-                "unused-export",
             ],
             "--skip-rules",
         ),

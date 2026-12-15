@@ -72,7 +72,7 @@ fn audit_css_deep_ignores_vue_bound_class_expressions() {
         "HEAD",
         "--gate",
         "all",
-        "--only",
+        "--only-analyses",
         "health",
         "--css-deep",
         "--format",

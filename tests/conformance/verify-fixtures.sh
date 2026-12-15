@@ -91,7 +91,7 @@ for fixture_dir in "${FIXTURES_DIR}"/*/; do
     cd "${fixture_dir}"
     analysis=(dead-code)
     if [[ "${fixture_name}" == "circular-dependency-detection" ]]; then
-        analysis=(architecture --cycles)
+        analysis=(architecture --only-rules cycles)
     fi
     "${FALLOW_BIN}" "${analysis[@]}" --format json --quiet > "${actual_file}" 2>/dev/null || fallow_exit=$?
 

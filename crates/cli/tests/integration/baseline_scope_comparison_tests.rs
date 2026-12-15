@@ -189,10 +189,14 @@ fn assert_refused(path: &Path, before: &str, json: &Value) {
 #[test]
 fn a_same_mode_run_gates_a_production_baseline_with_the_same_filter() {
     let dir = project();
-    save(&dir, "dead-code", &["--production", "--unused-exports"]);
+    save(
+        &dir,
+        "dead-code",
+        &["--production", "--only-rules=unused-export"],
+    );
     fix_one_entry(&dir);
 
-    let (output, json) = gate(&dir, &["--production", "--unused-exports"]);
+    let (output, json) = gate(&dir, &["--production", "--only-rules=unused-export"]);
 
     assert_eq!(output.code, 1, "{}", output.stderr);
     assert!(
@@ -215,10 +219,14 @@ fn a_same_mode_run_gates_a_production_baseline_with_the_same_filter() {
 #[test]
 fn the_command_in_the_gate_failure_removes_only_the_fixed_entry() {
     let dir = project();
-    save(&dir, "dead-code", &["--production", "--unused-exports"]);
+    save(
+        &dir,
+        "dead-code",
+        &["--production", "--only-rules=unused-export"],
+    );
     fix_one_entry(&dir);
 
-    let (output, _) = gate(&dir, &["--production", "--unused-exports"]);
+    let (output, _) = gate(&dir, &["--production", "--only-rules=unused-export"]);
     let printed = output
         .stderr
         .split("Remove only the stale entries with: ")
@@ -241,7 +249,7 @@ fn the_command_in_the_gate_failure_removes_only_the_fixed_entry() {
     let removed = removed_keys(&json);
     assert_eq!(removed.len(), 1, "{json}");
     assert!(removed[0].contains(REMOVED_ENTRY), "{json}");
-    let (rerun, _) = gate(&dir, &["--production", "--unused-exports"]);
+    let (rerun, _) = gate(&dir, &["--production", "--only-rules=unused-export"]);
     assert_eq!(rerun.code, 0, "{}", rerun.stderr);
 }
 
@@ -294,9 +302,13 @@ fn production_mismatches_fail_in_both_directions() {
 #[test]
 fn a_filter_that_does_not_cover_the_file_stays_skipped() {
     let dir = project();
-    save(&dir, "dead-code", &["--production", "--unused-exports"]);
+    save(
+        &dir,
+        "dead-code",
+        &["--production", "--only-rules=unused-export"],
+    );
 
-    let (output, json) = gate(&dir, &["--production", "--unused-files"]);
+    let (output, json) = gate(&dir, &["--production", "--only-rules=unused-file"]);
 
     assert_eq!(output.code, 2, "{}", output.stderr);
     assert_eq!(scope_reasons(&json), ["rule-filter"], "{json}");
@@ -318,7 +330,7 @@ fn a_filter_only_run_gates_a_file_it_covers() {
     save(&dir, "dead-code", &[]);
     write(dir.path(), "src/lib.js", LIB_FIXED);
 
-    let (output, json) = gate(&dir, &["--unused-exports"]);
+    let (output, json) = gate(&dir, &["--only-rules=unused-export"]);
 
     assert_eq!(output.code, 1, "{}", output.stderr);
     assert!(scope_reasons(&json).is_empty(), "{json}");
@@ -453,7 +465,11 @@ fn prune_does_not_refuse_a_file_with_no_entries() {
 #[test]
 fn prune_with_production_removes_only_the_fixed_entry() {
     let dir = project();
-    let path = save(&dir, "dead-code", &["--production", "--unused-exports"]);
+    let path = save(
+        &dir,
+        "dead-code",
+        &["--production", "--only-rules=unused-export"],
+    );
     fix_one_entry(&dir);
 
     let (check, check_json) = prune_dead_code(&dir, &["--production", "--check"]);

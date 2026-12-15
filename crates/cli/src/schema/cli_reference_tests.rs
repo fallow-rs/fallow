@@ -888,7 +888,7 @@ fn current_options_and_commands_have_no_deprecation() {
             .cloned()
             .unwrap_or_else(|| panic!("{long} is an option of dead-code"))
     };
-    assert!(option("--unused-files").get("deprecated").is_none());
+    assert!(option("--only-rules").get("deprecated").is_none());
     assert!(commands["architecture"].get("deprecated").is_none());
 }
 

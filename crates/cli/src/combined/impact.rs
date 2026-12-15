@@ -32,8 +32,8 @@ pub(super) fn record_combined_cache_state(
 /// - the selection of analyses is not full by
 ///   [`AuditAnalysisSelection::records_impact`], the rule that `fallow audit`
 ///   also uses. `duplication_off_in_config` is true when
-///   `duplication.enabled: false` is in the config, whatever `--only` and
-///   `--skip` select;
+///   `duplication.enabled: false` is in the config, whatever `--only-analyses` and
+///   `--skip-analyses` select;
 /// - any scope narrowing (`--changed-since` / `--workspace` /
 ///   `--changed-workspaces`): a subset count;
 /// - a process-wide diff filter is active (`--diff-file` / `--diff-stdin`,

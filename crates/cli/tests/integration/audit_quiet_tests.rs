@@ -102,7 +102,7 @@ fn audit(dir: &Path, format: &str, quiet: bool) -> CommandOutput {
         format,
         "--no-cache",
         "--no-css",
-        "--skip",
+        "--skip-analyses",
         "duplication",
     ];
     if quiet {
@@ -288,7 +288,13 @@ fn quiet_keeps_an_insufficient_override_when_every_finding_is_inherited() {
   }
 }"#;
     let tmp = inherited_only(config);
-    let args = ["--format", "compact", "--no-css", "--skip", "duplication"];
+    let args = [
+        "--format",
+        "compact",
+        "--no-css",
+        "--skip-analyses",
+        "duplication",
+    ];
     let full = audit_args(tmp.path(), &args);
     let quiet = audit_args(tmp.path(), &[&args[..], &["--quiet"]].concat());
     assert!(full.stdout.contains(":legacy"), "{}", full.stdout);
@@ -307,7 +313,13 @@ fn quiet_keeps_an_insufficient_override_when_every_finding_is_inherited() {
 #[test]
 fn quiet_prints_one_line_when_nothing_is_actionable() {
     let tmp = inherited_only(LEGACY_CONFIG);
-    let base = ["--no-css", "--skip", "duplication", "--quiet", "--format"];
+    let base = [
+        "--no-css",
+        "--skip-analyses",
+        "duplication",
+        "--quiet",
+        "--format",
+    ];
     let compact = audit_args(tmp.path(), &[&base[..], &["compact"]].concat());
     assert_eq!(compact.stdout.trim(), "", "compact stays empty");
     for format in ["human", "markdown"] {
@@ -334,7 +346,13 @@ fn quiet_keeps_a_worsened_complexity_finding() {
             format!("{}{}", hotspot("work", 21), hotspot("legacy", 20)),
         )],
     );
-    let args = ["--format", "compact", "--no-css", "--skip", "duplication"];
+    let args = [
+        "--format",
+        "compact",
+        "--no-css",
+        "--skip-analyses",
+        "duplication",
+    ];
     let full = audit_args(tmp.path(), &args);
     let quiet = audit_args(tmp.path(), &[&args[..], &["--quiet"]].concat());
     assert!(full.stdout.contains(":legacy:"), "{}", full.stdout);
@@ -384,7 +402,7 @@ fn quiet_keeps_only_introduced_clone_groups() {
             ("src/d.js", fresh),
         ],
     );
-    let args = ["--format", "compact", "--only", "duplication"];
+    let args = ["--format", "compact", "--only-analyses", "duplication"];
     let full = audit_args(tmp.path(), &args);
     let quiet = audit_args(tmp.path(), &[&args[..], &["--quiet"]].concat());
     assert!(full.stdout.contains("src/b.js"), "{}", full.stdout);
@@ -409,7 +427,7 @@ fn quiet_keeps_only_introduced_styling_findings() {
             format!("{base}#nav .menu .item {{ color: green; }}\n"),
         )],
     );
-    let args = ["--format", "compact", "--only", "health"];
+    let args = ["--format", "compact", "--only-analyses", "health"];
     let full = audit_args(tmp.path(), &args);
     let quiet = audit_args(tmp.path(), &[&args[..], &["--quiet"]].concat());
     assert!(
@@ -442,7 +460,7 @@ fn quiet_under_gate_all_keeps_inherited_findings() {
         "--format",
         "compact",
         "--no-css",
-        "--skip",
+        "--skip-analyses",
         "duplication",
         "--gate",
         "all",

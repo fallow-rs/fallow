@@ -115,11 +115,11 @@ pub enum CommandKind {
 /// How a run selects its analyses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SelectionInput {
-    /// `--only` and `--skip` lists.
+    /// `--only-analyses` and `--skip-analyses` lists.
     Lists {
-        /// The analyses that `--only` names.
+        /// The analyses that `--only-analyses` names.
         only: Vec<PlannedAnalysis>,
-        /// The analyses that `--skip` names.
+        /// The analyses that `--skip-analyses` names.
         skip: Vec<PlannedAnalysis>,
         /// The input that carries the lists.
         origin: Origin,
@@ -204,7 +204,7 @@ pub struct RunInputs {
     pub production_health: Option<Given<bool>>,
     /// The production mode of the duplication analysis.
     pub production_duplication: Option<Given<bool>>,
-    /// The analysis flags of the run, such as `--unused-exports`, with the
+    /// The analysis flags of the run, such as `--only-rules unused-export`, with the
     /// analysis that each flag belongs to.
     pub analysis_flags: Vec<(PlannedAnalysis, Origin)>,
     /// The type-aware settings that the surface gives.

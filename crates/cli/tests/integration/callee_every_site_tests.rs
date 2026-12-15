@@ -91,7 +91,7 @@ fn lines(json: &Value, key: &str) -> Vec<u64> {
 
 /// Run the policy check and return the exit code and the finding lines.
 fn policy_run(root: &Path) -> (i32, Vec<u64>) {
-    let output = architecture(root, &["--no-cache", "--policy"]);
+    let output = architecture(root, &["--no-cache", "--only-rules=policy-violation"]);
     (
         output.code,
         lines(&parse_analysis(&output), "policy_violations"),
@@ -100,7 +100,7 @@ fn policy_run(root: &Path) -> (i32, Vec<u64>) {
 
 /// Run the boundary check and return the exit code and the finding lines.
 fn boundary_run(root: &Path) -> (i32, Vec<u64>) {
-    let output = architecture(root, &["--no-cache", "--boundaries"]);
+    let output = architecture(root, &["--no-cache", "--only-rules=boundaries"]);
     (
         output.code,
         lines(&parse_analysis(&output), "boundary_call_violations"),
@@ -122,7 +122,10 @@ fn banned_call_suppression_covers_only_the_next_site() {
 #[test]
 fn banned_call_gives_each_site_a_distinct_finding_id() {
     let dir = policy_project(THREE_CLOCK_CALLS, CLOCK_RULE);
-    let json = parse_analysis(&architecture(dir.path(), &["--no-cache", "--policy"]));
+    let json = parse_analysis(&architecture(
+        dir.path(),
+        &["--no-cache", "--only-rules=policy-violation"],
+    ));
     let mut ids: Vec<&str> = json["policy_violations"]
         .as_array()
         .expect("policy_violations")
@@ -161,7 +164,7 @@ fn forbidden_call_suppression_covers_only_the_next_site() {
 fn warm_cache_reports_each_site() {
     let dir = policy_project(THREE_CLOCK_CALLS, CLOCK_RULE);
     let run = || {
-        let output = architecture(dir.path(), &["--policy"]);
+        let output = architecture(dir.path(), &["--only-rules=policy-violation"]);
         lines(&parse_analysis(&output), "policy_violations")
     };
     assert_eq!(run(), vec![1, 2, 3], "cold cache");
@@ -192,7 +195,7 @@ fn boundary_rules_have_independent_severities_and_overrides() {
     });
     let check = |config: &Value, exit, expected: Value| {
         write(root, ".fallowrc.json", &config.to_string());
-        let output = architecture(root, &["--no-cache", "--boundaries"]);
+        let output = architecture(root, &["--no-cache", "--only-rules=boundaries"]);
         assert_eq!(output.code, exit, "{}", output.stderr);
         let report = crate::common::parse_json(&output);
         let mut levels = serde_json::json!({});

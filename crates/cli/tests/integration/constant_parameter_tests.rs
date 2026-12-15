@@ -3,7 +3,7 @@
 use super::common::{copy_fixture, run_fallow_in_root};
 
 const JSON_ARGS: &[&str] = &[
-    "--constant-parameters",
+    "--only-rules=constant-parameter",
     "--format",
     "json",
     "--quiet",
@@ -80,7 +80,7 @@ fn constant_parameters_render_in_each_format() {
     let human = run_fallow_in_root(
         "dead-code",
         root,
-        &["--constant-parameters", "--quiet", "--no-cache"],
+        &["--only-rules=constant-parameter", "--quiet", "--no-cache"],
     );
     assert_eq!(human.code, 0, "{}", human.stderr);
     assert!(
@@ -95,7 +95,7 @@ fn constant_parameters_render_in_each_format() {
         "dead-code",
         root,
         &[
-            "--constant-parameters",
+            "--only-rules=constant-parameter",
             "--format",
             "compact",
             "--quiet",
@@ -236,7 +236,12 @@ fn production_mode_drops_test_callers() {
     );
 }
 
-const CACHED_JSON_ARGS: &[&str] = &["--constant-parameters", "--format", "json", "--quiet"];
+const CACHED_JSON_ARGS: &[&str] = &[
+    "--only-rules=constant-parameter",
+    "--format",
+    "json",
+    "--quiet",
+];
 
 /// The count of `format` findings on each run, cold and then warm, after
 /// `load` is appended to `src/main.ts`.

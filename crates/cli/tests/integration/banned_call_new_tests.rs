@@ -48,7 +48,10 @@ fn architecture(root: &Path, args: &[&str]) -> CommandOutput {
 }
 
 fn policy_json(root: &Path) -> Value {
-    parse_analysis(&architecture(root, &["--policy", "--format", "json"]))
+    parse_analysis(&architecture(
+        root,
+        &["--only-rules=policy-violation", "--format", "json"],
+    ))
 }
 
 /// `(line, matched)` of each policy finding, in report order.
@@ -76,7 +79,10 @@ fn finding_repro_reports_the_new_expression() {
         "export const a = Date.now();\nexport const b = new Date();\nexport const c = Date();\n",
         CLOCK_RULE,
     );
-    let output = architecture(dir.path(), &["--policy", "--format", "json"]);
+    let output = architecture(
+        dir.path(),
+        &["--only-rules=policy-violation", "--format", "json"],
+    );
 
     assert_eq!(output.code, 1, "stderr: {}", output.stderr);
     assert_eq!(
@@ -257,7 +263,10 @@ fn one_line_with_both_forms_gives_two_findings_and_one_comment_covers_both() {
 
 /// The fingerprints of the SARIF result on `line`.
 fn sarif_fingerprints(root: &Path, line: u64) -> Value {
-    let json = parse_analysis(&architecture(root, &["--policy", "--format", "sarif"]));
+    let json = parse_analysis(&architecture(
+        root,
+        &["--only-rules=policy-violation", "--format", "sarif"],
+    ));
     json["runs"][0]["results"]
         .as_array()
         .expect("results")
@@ -271,7 +280,7 @@ fn sarif_fingerprints(root: &Path, line: u64) -> Value {
 fn codeclimate_fingerprint(root: &Path, line: u64) -> Value {
     let json = parse_analysis(&architecture(
         root,
-        &["--policy", "--format", "codeclimate"],
+        &["--only-rules=policy-violation", "--format", "codeclimate"],
     ));
     json.as_array()
         .expect("entries")
@@ -330,7 +339,13 @@ fn saved_baseline_keeps_covering_the_call_and_does_not_cover_the_new_form() {
     let baseline = baseline.to_str().expect("baseline path");
     let saved = architecture(
         root,
-        &["--policy", "--format", "json", "--save-baseline", baseline],
+        &[
+            "--only-rules=policy-violation",
+            "--format",
+            "json",
+            "--save-baseline",
+            baseline,
+        ],
     );
     assert!(
         saved.code == 0 || saved.code == 1,
@@ -341,7 +356,13 @@ fn saved_baseline_keeps_covering_the_call_and_does_not_cover_the_new_form() {
     write(root, "src/tick.js", NEW_ABOVE_CALL);
     let output = architecture(
         root,
-        &["--policy", "--format", "json", "--baseline", baseline],
+        &[
+            "--only-rules=policy-violation",
+            "--format",
+            "json",
+            "--baseline",
+            baseline,
+        ],
     );
 
     assert_eq!(output.code, 1, "stderr: {}", output.stderr);
@@ -420,7 +441,7 @@ fn boundary_project(source: &str) -> tempfile::TempDir {
 #[test]
 fn forbidden_call_reports_new_with_a_separate_callee_string() {
     let dir = boundary_project(NEW_ABOVE_CALL);
-    let output = architecture(dir.path(), &["--boundaries", "--format", "json"]);
+    let output = architecture(dir.path(), &["--only-rules=boundaries", "--format", "json"]);
     assert_eq!(output.code, 1, "stderr: {}", output.stderr);
     let json = parse_analysis(&output);
     let found: Vec<(u64, &str, &str)> = json["boundary_call_violations"]
@@ -437,7 +458,11 @@ fn forbidden_call_reports_new_with_a_separate_callee_string() {
         .collect();
     assert_eq!(found, vec![(1, "new Date", "Date"), (2, "Date", "Date")]);
 
-    let human = run_fallow_in_root("architecture", dir.path(), &["--no-cache", "--boundaries"]);
+    let human = run_fallow_in_root(
+        "architecture",
+        dir.path(),
+        &["--no-cache", "--only-rules=boundaries"],
+    );
     assert!(
         human
             .stdout
@@ -455,7 +480,7 @@ fn forbidden_call_finding_id_does_not_move_when_new_appears_above() {
         let dir = boundary_project(source);
         let json = parse_analysis(&architecture(
             dir.path(),
-            &["--boundaries", "--format", "json"],
+            &["--only-rules=boundaries", "--format", "json"],
         ));
         json["boundary_call_violations"]
             .as_array()

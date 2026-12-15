@@ -230,7 +230,7 @@ fn bare_failed_line_omits_health_when_the_baseline_hides_every_finding() {
         "--root",
         dir.path().to_str().expect("utf-8 path"),
         "--no-cache",
-        "--skip",
+        "--skip-analyses",
         "duplication",
     ]);
     assert_eq!(output.code, 1, "{}", output.stderr);

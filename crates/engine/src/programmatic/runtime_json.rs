@@ -134,8 +134,8 @@ pub(super) fn with_regression_status(mut report: serde_json::Value) -> serde_jso
 /// file sets, and each walk clears the previous walk's source-discovery
 /// entries. No single section therefore holds everything the run recorded, so
 /// the root carries the deduplicated union in section order (dead code, then
-/// health, then duplication) and a run missing a section (`--skip check`,
-/// `--only health`, `--only duplication`) still reports what its remaining analyses
+/// health, then duplication) and a run missing a section (`--skip-analyses dead-code`,
+/// `--only-analyses health`, `--only-analyses duplication`) still reports what its remaining analyses
 /// recorded.
 ///
 /// Each section carries the diagnostics owned by its run. The combined root
@@ -992,7 +992,7 @@ mod tests {
     }
 
     /// Issue #2366: a programmatic combined run without a dead-code section
-    /// (the `--skip check` / `--only health` shape) still reports the
+    /// (the `--skip-analyses dead-code` / `--only-analyses health` shape) still reports the
     /// diagnostics, taken from the section that did run.
     #[test]
     fn combined_programmatic_root_carries_workspace_diagnostics_without_a_dead_code_section() {

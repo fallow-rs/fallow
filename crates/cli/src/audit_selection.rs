@@ -13,13 +13,13 @@ fallow_types::flag_set! {
     }
 }
 
-/// The sub-analyses one audit runs, resolved from `--only`, `--skip` and the
+/// The sub-analyses one audit runs, resolved from `--only-analyses`, `--skip-analyses` and the
 /// `audit.deadCode` / `audit.health` / `audit.duplication` config keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AuditAnalysisSelection {
     pub(crate) flags: AuditAnalysisSelectionFlags,
-    /// Which dead-code findings stay in the report (`--only architecture`,
-    /// `--skip architecture`).
+    /// Which dead-code findings stay in the report (`--only-analyses architecture`,
+    /// `--skip-analyses architecture`).
     pub architecture: ArchitectureSelection,
 }
 

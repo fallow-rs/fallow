@@ -1468,7 +1468,7 @@ mod tests {
         );
     }
 
-    /// A bare run with `--only health` writes its type-aware data only at
+    /// A bare run with `--only-analyses health` writes its type-aware data only at
     /// `_meta.health.type_aware`. A saved copy of it must keep the gate.
     #[test]
     fn saved_combined_health_only_type_aware_result_keeps_the_gate() {

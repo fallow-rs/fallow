@@ -43,7 +43,7 @@ describe("buildHealthArgs", () => {
     ]);
   });
 
-  it("always requests the cheap health sections and never --skip", () => {
+  it("always requests the cheap health sections and never --skip-analyses", () => {
     const args = healthArgs();
     expect(args).toEqual([
       "health",
@@ -56,7 +56,7 @@ describe("buildHealthArgs", () => {
       "--top",
       "20",
     ]);
-    expect(args).not.toContain("--skip");
+    expect(args).not.toContain("--skip-analyses");
     expect(args).not.toContain("--hotspots");
   });
 

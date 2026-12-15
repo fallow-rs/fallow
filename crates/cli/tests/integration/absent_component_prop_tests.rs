@@ -9,7 +9,7 @@ fn absent_component_props_cli_selection_and_saved_native_formats() {
         "dead-code",
         root,
         &[
-            "--absent-component-props",
+            "--only-rules=absent-component-prop",
             "--format",
             "json",
             "--quiet",
@@ -34,7 +34,7 @@ fn absent_component_props_cli_selection_and_saved_native_formats() {
             "dead-code",
             root,
             &[
-                "--absent-component-props",
+                "--only-rules=absent-component-prop",
                 "--format",
                 format,
                 "--quiet",
@@ -109,7 +109,7 @@ fn configured_error_candidates_gate_cli_and_remain_manual_in_fix_dry_run() {
         "dead-code",
         dir.path(),
         &[
-            "--absent-component-props",
+            "--only-rules=absent-component-prop",
             "--format",
             "json",
             "--quiet",

@@ -308,13 +308,13 @@ fn an_opt_in_flag_keeps_the_override_and_reports_no_entry() {
         (
             "private-type-leak",
             "private_type_leaks",
-            "--private-type-leaks",
+            "--only-rules=private-type-leak",
             "error",
         ),
         (
             "deprecated-export-in-use",
             "deprecated_exports_in_use",
-            "--deprecated-exports-in-use",
+            "--only-rules=deprecated-export-in-use",
             "warn",
         ),
     ] {
@@ -412,9 +412,9 @@ fn a_run_without_dependency_findings_omits_the_dependency_rows() {
     ];
     assert_eq!(entries(&json_run(root, &[])), all);
     assert_eq!(entries(&json_run(root, &["--production"])), all);
-    assert_eq!(entries(&json_run(root, &["--unused-deps"])), all);
+    assert_eq!(entries(&json_run(root, &["--only-rules=unused-deps"])), all);
     assert_eq!(
-        entries(&json_run(root, &["--unused-exports"])),
+        entries(&json_run(root, &["--only-rules=unused-export"])),
         all[2..].to_vec()
     );
     assert_eq!(

@@ -6,7 +6,15 @@ use serde_json::{Value, json};
 
 use crate::common::{parse_json, run_fallow_raw};
 
-const RETIRED: &[&str] = &["dupes", "duplicates", "issue"];
+const RETIRED: &[&str] = &[
+    "dupes",
+    "duplicates",
+    "issue",
+    "select",
+    "deselect",
+    "--only",
+    "--skip",
+];
 
 fn check_name(surface: &str, name: &str) {
     let lower = name.to_ascii_lowercase();
@@ -15,6 +23,11 @@ fn check_name(surface: &str, name: &str) {
         let retired = if word.starts_with("--") {
             lower
                 .split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '-' | '_'))
+                .any(|token| token == *word)
+        } else if matches!(*word, "select" | "deselect") {
+            // Keep unrelated words such as CSS selector and reach-selection.
+            lower
+                .split(|c: char| !c.is_ascii_alphanumeric())
                 .any(|token| token == *word)
         } else {
             lower.contains(word)

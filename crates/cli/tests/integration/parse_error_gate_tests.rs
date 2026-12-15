@@ -393,7 +393,7 @@ fn commands_without_the_gate_reject_the_flag() {
         vec![
             "--root",
             root,
-            "--only",
+            "--only-analyses",
             "duplication",
             "--fail-on-parse-error",
         ],

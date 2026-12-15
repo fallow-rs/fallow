@@ -88,7 +88,7 @@ fn combined_health_args(root: &Path) -> Vec<&str> {
     vec![
         "--root",
         root.to_str().unwrap(),
-        "--only",
+        "--only-analyses",
         "health",
         "--format",
         "json",
@@ -197,7 +197,10 @@ fn health_excluded_bare_runs_ignore_a_relative_config_coverage_root() {
     );
     let root = dir.path().to_str().unwrap();
 
-    for exclusion in [["--only", "dead-code"], ["--skip", "health"]] {
+    for exclusion in [
+        ["--only-analyses", "dead-code"],
+        ["--skip-analyses", "health"],
+    ] {
         let output = run_fallow_raw(&[
             "--root",
             root,

@@ -758,7 +758,7 @@ fn a_flag_usage_error_prints_before_the_config_loads() {
         (&["dead-code", "--baseline-base", "main"], growth),
         (&["duplication", "--baseline-base", "main"], growth),
         (
-            &["--only", "duplication", "--baseline-base", "main"],
+            &["--only-analyses", "duplication", "--baseline-base", "main"],
             growth,
         ),
         (

@@ -21,7 +21,13 @@ fn package_baselines_keep_complete_cycles_touching_an_eligible_import() {
         let output = run_fallow_in_root(
             "architecture",
             root,
-            &["--cycles", "--format", "json", "--quiet", "--no-cache"],
+            &[
+                "--only-rules=cycles",
+                "--format",
+                "json",
+                "--quiet",
+                "--no-cache",
+            ],
         );
         assert_eq!(output.code, 0, "{}", output.stderr);
         crate::common::parse_analysis(&output)
@@ -476,7 +482,7 @@ fn type_aware_leaks_follow_the_package_scope() {
             "--root",
             root.to_str().expect("root path"),
             "--type-aware",
-            "--private-type-leaks",
+            "--only-rules=private-type-leak",
             "--format",
             "json",
             "--quiet",

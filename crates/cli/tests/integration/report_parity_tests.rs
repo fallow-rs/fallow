@@ -841,7 +841,11 @@ fn saved_empty_grouped_dead_code_renders_zero_findings() {
 #[test]
 fn saved_gitlab_surfaces_match_direct_type_aware_findings() {
     let root = workspace_fixture("tests/fixtures/type-aware-unused-export-refinement");
-    let extra = ["--type-aware", "--unused-exports", "--unused-types"];
+    let extra = [
+        "--type-aware",
+        "--only-rules=unused-export",
+        "--only-rules=unused-type",
+    ];
     let json = run_with_type_aware_sidecar(
         &root,
         &analysis_args(Some("dead-code"), &root, "json", &extra),
@@ -1733,7 +1737,11 @@ fn saved_type_aware_markdown_matches_or_is_refused() {
         (
             "dead-code",
             Some("dead-code"),
-            &["--type-aware", "--unused-exports", "--unused-types"][..],
+            &[
+                "--type-aware",
+                "--only-rules=unused-export",
+                "--only-rules=unused-type",
+            ][..],
         ),
         ("health", Some("health"), &["--type-aware"][..]),
         ("combined", None, &["--type-aware"][..]),
@@ -1741,7 +1749,7 @@ fn saved_type_aware_markdown_matches_or_is_refused() {
         (
             "combined-health",
             None,
-            &["--type-aware", "--only", "health"][..],
+            &["--type-aware", "--only-analyses", "health"][..],
         ),
     ] {
         let json =

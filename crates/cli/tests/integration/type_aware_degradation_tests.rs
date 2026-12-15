@@ -31,7 +31,7 @@ fn check_degrades_to_syntactic_findings_under_best_effort() {
     let output = run_with_missing_companion(&[
         "dead-code",
         "--type-aware",
-        "--unused-exports",
+        "--only-rules=unused-export",
         "--format",
         "json",
         "--quiet",
@@ -64,7 +64,7 @@ fn check_still_fails_closed_under_require_complete() {
         "--type-aware",
         "--type-aware-require",
         "complete",
-        "--unused-exports",
+        "--only-rules=unused-export",
         "--format",
         "json",
         "--quiet",
@@ -81,7 +81,8 @@ fn check_still_fails_closed_under_require_complete() {
 /// The notice is the only indication that the report has no type-aware refinement.
 #[test]
 fn human_check_states_the_degradation_once_and_claims_no_success() {
-    let output = run_with_missing_companion(&["dead-code", "--type-aware", "--unused-exports"]);
+    let output =
+        run_with_missing_companion(&["dead-code", "--type-aware", "--only-rules=unused-export"]);
     let emitted = format!("{}{}", output.stdout, output.stderr);
 
     assert_eq!(
@@ -119,7 +120,7 @@ fn quiet_json_keeps_the_degradation_out_of_stderr() {
     let output = run_with_missing_companion(&[
         "dead-code",
         "--type-aware",
-        "--unused-exports",
+        "--only-rules=unused-export",
         "--format",
         "json",
         "--quiet",
@@ -223,7 +224,7 @@ fn health_type_coupling_still_fails_closed_under_require_complete() {
 fn combined_run_degrades_under_best_effort() {
     let output = run_with_missing_companion(&[
         "--type-aware",
-        "--only",
+        "--only-analyses",
         "health",
         "--format",
         "json",
@@ -244,7 +245,7 @@ fn combined_run_still_fails_closed_under_require_complete() {
         "--type-aware",
         "--type-aware-require",
         "complete",
-        "--only",
+        "--only-analyses",
         "health",
         "--format",
         "json",
@@ -276,7 +277,7 @@ fn unknown_backend_selection_fails_before_companion_lookup() {
             "--type-aware",
             "--type-aware-require",
             "complete",
-            "--unused-exports",
+            "--only-rules=unused-export",
             "--format",
             "json",
             "--quiet",

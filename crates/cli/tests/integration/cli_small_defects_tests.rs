@@ -67,11 +67,11 @@ fn a_health_only_badge_run_without_a_score_exits_with_invalid_input() {
     write_project(dir.path());
 
     for args in [
-        &["--only", "health", "--format", "badge"][..],
+        &["--only-analyses", "health", "--format", "badge"][..],
         &[
-            "--skip",
+            "--skip-analyses",
             "dead-code,architecture",
-            "--skip",
+            "--skip-analyses",
             "duplication",
             "--format",
             "badge",

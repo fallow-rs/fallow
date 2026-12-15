@@ -893,7 +893,7 @@ pub fn workspace_diagnostics_for(root: &Path) -> Vec<WorkspaceDiagnostic> {
 /// `source-read-failure` is deliberately still read: the parse stage records
 /// it after the walk, so the registry is the only place it exists. Every
 /// non-walk kind (workspace discovery, analysis stage) is likewise still read,
-/// which is what lets `--skip check` and `--only health` report what their
+/// which is what lets `--skip-analyses dead-code` and `--only-analyses health` report what their
 /// analyses recorded after the section captured its list.
 ///
 /// The result is ordered by `(path, kind id, message)` rather than by arrival.

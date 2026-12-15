@@ -75,7 +75,13 @@ fn cycles_flag_scopes_the_report() {
     let output = run_fallow(
         "architecture",
         FIXTURE,
-        &["--cycles", "--format", "json", "--quiet", "--no-cache"],
+        &[
+            "--only-rules=cycles",
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+        ],
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
     let json = parse_analysis(&output);
@@ -185,7 +191,13 @@ fn per_file_off_keeps_the_cycle_while_another_import_keeps_each_hop() {
     let output = run_fallow_in_root(
         "architecture",
         dir.path(),
-        &["--format", "json", "--quiet", "--no-cache", "--cycles"],
+        &[
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+            "--only-rules=cycles",
+        ],
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
     let json = parse_analysis(&output);
@@ -205,7 +217,13 @@ fn inline_suppression_keeps_the_cycle_while_another_import_keeps_each_hop() {
     let output = run_fallow_in_root(
         "architecture",
         dir.path(),
-        &["--format", "json", "--quiet", "--no-cache", "--cycles"],
+        &[
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+            "--only-rules=cycles",
+        ],
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
     let json = parse_analysis(&output);
@@ -224,7 +242,7 @@ fn group_by_directory_puts_the_cycle_in_a_group_as_json() {
         "architecture",
         FIXTURE,
         &[
-            "--cycles",
+            "--only-rules=cycles",
             "--group-by",
             "directory",
             "--format",
@@ -253,7 +271,12 @@ fn group_by_directory_lists_the_cycle_in_human_output() {
     let output = run_fallow(
         "architecture",
         FIXTURE,
-        &["--cycles", "--group-by", "directory", "--no-cache"],
+        &[
+            "--only-rules=cycles",
+            "--group-by",
+            "directory",
+            "--no-cache",
+        ],
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
     assert!(
@@ -276,7 +299,7 @@ fn group_by_directory_puts_the_re_export_cycle_in_a_group_as_json() {
         "architecture",
         "re-export-cycle-2-node",
         &[
-            "--cycles",
+            "--only-rules=cycles",
             "--group-by",
             "directory",
             "--format",
@@ -326,7 +349,7 @@ fn run_with_two_imports_in_one_file(first: &str, second: &str) -> serde_json::Va
     let output = crate::common::run_fallow_raw(&[
         "--root",
         dir.path().to_str().unwrap(),
-        "--only",
+        "--only-analyses",
         "dead-code,architecture",
         "--format",
         "json",

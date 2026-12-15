@@ -19,7 +19,7 @@ fn violation_pairs(root: &Path) -> Vec<String> {
     let output = run_fallow_in_root(
         "architecture",
         root,
-        &["--boundaries", "--format", "json", "--quiet"],
+        &["--only-rules=boundaries", "--format", "json", "--quiet"],
     );
     assert_ne!(output.code, 2, "run failed: {}", output.stderr);
     let json = crate::common::parse_analysis(&output);
@@ -356,8 +356,13 @@ fn deep_modules_does_not_warn_for_its_empty_optional_zones() {
     let mut cmd = std::process::Command::new(fallow_bin());
     cmd.env_remove("RUST_LOG").env("NO_COLOR", "1");
     scrub_analysis_env(&mut cmd);
-    cmd.args(["architecture", "--boundaries", "--no-cache", "--root"])
-        .arg(root);
+    cmd.args([
+        "architecture",
+        "--only-rules=boundaries",
+        "--no-cache",
+        "--root",
+    ])
+    .arg(root);
     let stderr = String::from_utf8_lossy(&cmd.output().expect("run fallow").stderr).to_string();
     for zone in ["modules", "app", "tests"] {
         assert!(

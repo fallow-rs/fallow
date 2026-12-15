@@ -14,7 +14,7 @@ type OverrideSeverity = fn(&PartialRulesConfig) -> Option<Severity>;
 type TopLevelSeverity = fn(&RulesConfig) -> Severity;
 
 /// Each row is the canonical rule name, whether `ignoreDependencies` or
-/// `--unused-deps` concerns the rule, and the override field of the rule.
+/// `--only-rules unused-deps` concerns the rule, and the override field of the rule.
 const PROJECT_LEVEL_RULES: [(&str, bool, OverrideSeverity); 11] = [
     ("unused-dependency", true, |r| r.unused_dependencies),
     ("unused-dev-dependency", true, |r| r.unused_dev_dependencies),
@@ -145,7 +145,7 @@ impl ResolvedConfig {
     /// because a merged config has no user-visible index to tell them apart.
     ///
     /// Read this after CLI flags changed `rules`: a flag such as
-    /// `--private-type-leaks` starts the detector, and the override then works.
+    /// `--only-rules private-type-leak` starts the detector, and the override then works.
     #[must_use]
     pub fn ineffective_override_rules(&self) -> Vec<IneffectiveOverrideRule> {
         let mut entries: Vec<IneffectiveOverrideRule> = Vec::new();

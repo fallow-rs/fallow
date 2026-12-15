@@ -170,7 +170,7 @@ Environment: Apple M5 (10 cores), 32 GB RAM, macOS 26.4, Node v22.22.1, rustc 1.
 
 ### Circular dependencies
 
-Use `fallow architecture --cycles` in v4. The table counts only circular dependencies.
+Use `fallow architecture --only-rules cycles` in v4. The table counts only circular dependencies.
 
 The time covers the full pipeline: discovery, parsing, graph building, and cycle detection.
 

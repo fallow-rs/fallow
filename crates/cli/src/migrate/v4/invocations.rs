@@ -414,6 +414,10 @@ fn first_subcommand(tokens: &[Token<'_>]) -> Option<usize> {
 fn takes_value(word: &str) -> bool {
     use clap::CommandFactory as _;
     static OPTIONS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    // These v3 options take a value even when the current CLI rejects them.
+    if matches!(word, "--only" | "--skip") {
+        return true;
+    }
     if !word.starts_with('-') || word.contains('=') {
         return false;
     }

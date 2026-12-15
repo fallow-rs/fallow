@@ -861,7 +861,10 @@ fn a_missing_type_aware_project_fails_without_a_reader() {
     let project = committed_fixture();
     let missing = project.path().join("missing-project.json");
     let missing_arg = missing.to_str().expect("utf8 path");
-    for args in [&["audit", "--base", "HEAD"][..], &["--only", "duplication"]] {
+    for args in [
+        &["audit", "--base", "HEAD"][..],
+        &["--only-analyses", "duplication"],
+    ] {
         let mut cmd = Command::new(fallow_bin());
         cmd.env("RUST_LOG", "").env("NO_COLOR", "1");
         scrub_analysis_env(&mut cmd);

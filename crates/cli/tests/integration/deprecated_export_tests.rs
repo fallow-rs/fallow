@@ -124,7 +124,13 @@ fn deprecated_unused_export_carries_the_decoration() {
     let human = run_fallow(
         "dead-code",
         FIXTURE,
-        &["--unused-exports", "--top", "50", "--quiet", "--no-cache"],
+        &[
+            "--only-rules=unused-export",
+            "--top",
+            "50",
+            "--quiet",
+            "--no-cache",
+        ],
     );
     assert!(
         human.stdout.contains("deadOld (marked @deprecated)"),
@@ -236,7 +242,7 @@ fn default_warns_and_filter_reports_only_deprecated_exports() {
         "dead-code",
         root,
         &[
-            "--deprecated-exports-in-use",
+            "--only-rules=deprecated-export-in-use",
             "--format",
             "json",
             "--quiet",

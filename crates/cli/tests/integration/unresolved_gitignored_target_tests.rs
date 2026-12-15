@@ -18,7 +18,12 @@ fn unresolved_imports(root: &Path) -> Vec<(String, String)> {
 /// The unresolved-import findings of a run with the extra `args`, sorted.
 fn unresolved_imports_with(root: &Path, args: &[&str]) -> Vec<(String, String)> {
     let mut all_args = args.to_vec();
-    all_args.extend(["--format", "json", "--quiet", "--unresolved-imports"]);
+    all_args.extend([
+        "--format",
+        "json",
+        "--quiet",
+        "--only-rules=unresolved-import",
+    ]);
     let out = run_fallow_in_root("dead-code", root, &all_args);
     let json = crate::common::parse_analysis(&out);
     let mut pairs: Vec<(String, String)> = json["unresolved_imports"]

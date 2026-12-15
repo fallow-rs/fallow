@@ -234,7 +234,7 @@ fn parallel_check_and_duplication_contribute_to_the_same_run() {
     let event = inspect_event(
         dir.path(),
         &[
-            "--skip",
+            "--skip-analyses",
             "health",
             "--no-cache",
             "--format",
@@ -578,7 +578,13 @@ fn architecture_records_its_own_workflow_with_find_state() {
     for args in [
         &["architecture", "--format", "json", "--quiet"][..],
         &["architecture", "--quiet"][..],
-        &["architecture", "--cycles", "--format", "json", "--quiet"][..],
+        &[
+            "architecture",
+            "--only-rules=cycles",
+            "--format",
+            "json",
+            "--quiet",
+        ][..],
     ] {
         let event = inspect_event(dir.path(), args, &[]);
         assert_eq!(event["workflow"].as_str(), Some("architecture"), "{args:?}");
@@ -612,7 +618,7 @@ fn architecture_with_a_cycle_reports_findings_present() {
     .expect("write b");
     for args in [
         &["architecture", "--format", "json", "--quiet"][..],
-        &["architecture", "--cycles", "--quiet"][..],
+        &["architecture", "--only-rules=cycles", "--quiet"][..],
     ] {
         let event = inspect_event(dir.path(), args, &[]);
         assert_eq!(event["workflow"].as_str(), Some("architecture"), "{args:?}");
@@ -653,9 +659,9 @@ fn validation_failure_sets_failure_reason() {
     let (event, output) = inspect_event_output(
         dir.path(),
         &[
-            "--only",
+            "--only-analyses",
             "dead-code",
-            "--skip",
+            "--skip-analyses",
             "duplication",
             "--format",
             "json",

@@ -23,7 +23,7 @@ fn dependency_selectors_split_the_v3_selection() {
         let args = [flags, &["--format", "json", "--quiet"]].concat();
         parse_json(&run_fallow_in_root("dead-code", root, &args))
     };
-    let unused = run(&["--unused-deps"]);
+    let unused = run(&["--only-rules=unused-deps"]);
     assert_eq!(
         unused["summary"]["by_rule"],
         json!({
@@ -32,14 +32,14 @@ fn dependency_selectors_split_the_v3_selection() {
     );
     assert_eq!(unused["misplaced_dependencies_hidden"], 2);
     assert_eq!(unused["total_findings"], 3);
-    let misplaced = run(&["--misplaced-deps"]);
+    let misplaced = run(&["--only-rules=misplaced-deps"]);
     assert_eq!(
         misplaced["summary"]["by_rule"],
         json!({
             "test-only-dependency": 1, "dev-dependency-in-production": 1
         })
     );
-    let both = run(&["--unused-deps", "--misplaced-deps"]);
+    let both = run(&["--only-rules=unused-deps", "--only-rules=misplaced-deps"]);
     assert_eq!(both["total_findings"], 5);
     for report in [&unused, &misplaced] {
         for row in report["findings"].as_array().unwrap() {
@@ -59,7 +59,7 @@ fn unused_deps_counts_only_enabled_placement_findings_before_baselines() {
             flags,
             &[
                 "--production",
-                "--unused-deps",
+                "--only-rules=unused-deps",
                 "--format",
                 "json",
                 "--quiet",
@@ -77,7 +77,7 @@ fn unused_deps_counts_only_enabled_placement_findings_before_baselines() {
             .stderr
             .contains("--only-rules unused-deps,misplaced-deps")
     );
-    assert_eq!(run(&["--misplaced-deps"]).code, 1);
+    assert_eq!(run(&["--only-rules=misplaced-deps"]).code, 1);
     std::fs::write(
         root.join(".fallowrc.json"),
         r#"{"rules":{"type-only-dependency":"off"}}"#,

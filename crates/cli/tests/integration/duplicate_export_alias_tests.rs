@@ -73,7 +73,7 @@ fn warn_default_keeps_exit_code_zero_and_filter_flag_limits_output() {
             "json",
             "--quiet",
             "--no-cache",
-            "--duplicate-export-aliases",
+            "--only-rules=duplicate-export-alias",
         ],
     );
     assert_eq!(output.code, 0, "a warn finding does not fail the run");

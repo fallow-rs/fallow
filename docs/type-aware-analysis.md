@@ -20,7 +20,7 @@ Repository development uses the checked-in companion:
 ```bash
 npm ci --prefix tools/type-aware-sidecar
 FALLOW_TYPE_AWARE_BIN="$PWD/tools/type-aware-sidecar/fallow-type-aware.mjs" \
-  target/release/fallow dead-code --unused-class-members --type-aware \
+  target/release/fallow dead-code --only-rules unused-class-member --type-aware \
   --format json --quiet
 ```
 
@@ -30,7 +30,7 @@ it at the same version as `fallow`:
 
 ```bash
 npm install --save-dev fallow fallow-type-aware@<fallow version>
-npx fallow dead-code --unused-class-members --type-aware --format json --quiet
+npx fallow dead-code --only-rules unused-class-member --type-aware --format json --quiet
 ```
 
 The `fallow` launcher looks for the companion next to the `fallow` package
@@ -294,8 +294,8 @@ of the receiver is never nullish. The hint never changes the status. See
 Refine existing dead-code findings conservatively:
 
 ```bash
-fallow dead-code --type-aware --unused-exports --unused-types \
-  --unused-class-members --format json --quiet
+fallow dead-code --type-aware --only-rules unused-export,unused-type \
+  --only-rules unused-class-member --format json --quiet
 ```
 
 Export refinement follows the checker identity through renamed barrels,
@@ -361,7 +361,7 @@ fallow dead-code --type-aware --trace src/api.ts:Client \
 Inspect the package API surface and private type leaks:
 
 ```bash
-fallow dead-code --type-aware --private-type-leaks --format json --quiet
+fallow dead-code --type-aware --only-rules private-type-leak --format json --quiet
 ```
 
 Each API-surface entry carries a `signature_fingerprint`, the SHA-256 hash of
@@ -550,7 +550,7 @@ The opt-in `constant-parameter` rule uses the one-shot `call-evidence`
 operation when the run has type-aware mode on:
 
 ```bash
-fallow dead-code --constant-parameters --type-aware --format json --quiet
+fallow dead-code --only-rules constant-parameter --type-aware --format json --quiet
 ```
 
 The static closed-world gate selects the candidates first. The companion never
@@ -780,7 +780,7 @@ is scanned, so a member declared in one referenced package can be confirmed by
 a use in another. Paths may point to an ancestor config outside `--root`:
 
 ```bash
-fallow dead-code --root packages/app --unused-class-members --type-aware \
+fallow dead-code --root packages/app --only-rules unused-class-member --type-aware \
   --type-aware-project ../../tsconfig.json --format json --quiet
 ```
 

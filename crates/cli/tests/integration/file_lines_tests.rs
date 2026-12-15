@@ -199,7 +199,7 @@ fn audit_json(dir: &Path, extra: &[&str]) -> (i32, serde_json::Value) {
         "--quiet",
         "--no-cache",
         "--no-css",
-        "--skip",
+        "--skip-analyses",
         "duplication",
     ];
     args.extend_from_slice(extra);

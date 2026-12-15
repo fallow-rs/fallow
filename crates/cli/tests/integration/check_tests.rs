@@ -34,7 +34,7 @@ fn check_warn_severity_exits_0_without_fail_flag() {
     let output = run_fallow(
         "dead-code",
         "config-file-project",
-        &["--unused-files", "--format", "json", "--quiet"],
+        &["--only-rules=unused-file", "--format", "json", "--quiet"],
     );
     assert_eq!(
         output.code, 0,
@@ -53,7 +53,7 @@ fn check_warn_severity_exits_1_with_fail_on_findings() {
         "dead-code",
         "config-file-project",
         &[
-            "--unused-files",
+            "--only-rules=unused-file",
             "--fail-on-findings",
             "--format",
             "json",
@@ -121,7 +121,7 @@ fn boundary_violation_project(with_unrelated_override: bool) -> tempfile::TempDi
 }
 
 const BOUNDARY_FAIL_ARGS: &[&str] = &[
-    "--boundaries",
+    "--only-rules=boundaries",
     "--fail-on-findings",
     "--no-cache",
     "--format",
@@ -185,7 +185,7 @@ fn warn_rule_with_unrelated_override_exits_1_with_fail_on_findings() {
         "dead-code",
         dir.path(),
         &[
-            "--unused-exports",
+            "--only-rules=unused-export",
             "--fail-on-findings",
             "--no-cache",
             "--format",
@@ -296,7 +296,7 @@ fn empty_type_aware_candidate_set_starts_no_companion() {
             "--root",
             &root_arg,
             "--type-aware",
-            "--unused-exports",
+            "--only-rules=unused-export",
             "--format",
             "json",
             "--quiet",
@@ -359,8 +359,7 @@ fn configured_type_aware_accepts_gitlab_review_renderer() {
         &root_arg,
         "--config",
         &config_arg,
-        "--unused-exports",
-        "--unused-types",
+        "--only-rules=unused-export,unused-type",
         "--format",
         "review-gitlab",
         "--quiet",
@@ -626,7 +625,7 @@ fn type_aware_reconciliation_respects_per_path_rule_overrides() {
         "--root",
         &root_arg,
         "--type-aware",
-        "--private-type-leaks",
+        "--only-rules=private-type-leak",
         "--format",
         "json",
         "--quiet",
@@ -666,7 +665,7 @@ fn required_type_aware_review_fails_closed_when_companion_is_missing() {
             "--type-aware",
             "--type-aware-require",
             "complete",
-            "--unused-exports",
+            "--only-rules=unused-export",
             "--format",
             "review-gitlab",
             "--quiet",
@@ -789,8 +788,7 @@ fn type_aware_preserves_reachable_aliases_and_reports_actual_unused_export() {
         "--root",
         &root_arg,
         "--type-aware",
-        "--unused-exports",
-        "--unused-types",
+        "--only-rules=unused-export,unused-type",
         "--format",
         "json",
         "--quiet",
@@ -894,7 +892,7 @@ fn type_aware_framework_contract_requires_package_provenance() {
         "dead-code",
         "--root",
         &root_arg,
-        "--unused-class-members",
+        "--only-rules=unused-class-member",
         "--type-aware",
         "--format",
         "json",
@@ -1464,7 +1462,7 @@ fn duplicate_export_add_to_config_is_auto_fixable_with_explicit_config() {
         &[
             "--config",
             config_path.to_str().unwrap(),
-            "--duplicate-exports",
+            "--only-rules=duplicate-export",
             "--format",
             "json",
             "--quiet",
@@ -1487,7 +1485,7 @@ fn combined_performance_includes_duplication_stage() {
     let output = run_fallow_combined(
         "duplicate-code",
         &[
-            "--only",
+            "--only-analyses",
             "dead-code,duplication",
             "--performance",
             "--quiet",
@@ -1691,7 +1689,7 @@ fn combined_performance_json_has_a_duplication_span() {
     let output = run_fallow_combined(
         "duplicate-code",
         &[
-            "--only",
+            "--only-analyses",
             "dead-code,duplication",
             "--performance",
             "--format",
@@ -1763,7 +1761,7 @@ fn combined_parallel_output_is_deterministic() {
         let output = run_fallow_raw(&[
             "--root",
             project.path().to_str().expect("fixture path"),
-            "--only",
+            "--only-analyses",
             "dead-code,duplication",
             "--format",
             "json",
@@ -1905,11 +1903,12 @@ fn check_json_error_format() {
 #[test]
 fn dead_code_human_output_for_individual_filters() {
     let root = fixture_path("basic-project");
-    for (flag, name) in [
-        ("--unused-files", "check_human_unused_files_only"),
-        ("--unused-exports", "check_human_unused_exports_only"),
+    for (rule, name) in [
+        ("unused-file", "check_human_unused_files_only"),
+        ("unused-export", "check_human_unused_exports_only"),
     ] {
-        let output = run_fallow("dead-code", "basic-project", &[flag, "--quiet"]);
+        let args = ["--only-rules", rule, "--quiet"];
+        let output = run_fallow("dead-code", "basic-project", &args);
         insta::assert_snapshot!(name, redact_all(&output.stdout, &root));
     }
 }
@@ -1990,7 +1989,7 @@ fn ignore_findings_project(patterns: &str) -> tempfile::TempDir {
 #[test]
 fn ignore_findings_pattern_matching_nothing_prints_note() {
     let dir = ignore_findings_project(r#"["src/legacy/**", "src/legcy/**"]"#);
-    let output = run_fallow_in_root("dead-code", dir.path(), &["--unused-files"]);
+    let output = run_fallow_in_root("dead-code", dir.path(), &["--only-rules=unused-file"]);
 
     assert!(
         output
@@ -2029,7 +2028,7 @@ fn ignore_findings_pattern_matching_nothing_reaches_json_without_stderr_note() {
     let output = run_fallow_in_root(
         "dead-code",
         dir.path(),
-        &["--unused-files", "--format", "json"],
+        &["--only-rules=unused-file", "--format", "json"],
     );
 
     let json = parse_json(&output);
@@ -2157,17 +2156,17 @@ fn ignore_dependencies_glob_matching_nothing_has_parity_across_outputs() {
 fn ignore_dependencies_glob_is_not_reported_when_the_run_shows_no_dependency_findings() {
     let dir = ignore_dependencies_project(r#"["@acm/*"]"#);
 
-    for args in [&["--unused-files"][..], &["--file", "src/orphan.ts"][..]] {
+    for args in [["--only-rules", "unused-file"], ["--file", "src/orphan.ts"]] {
         let json = parse_json(&run_fallow_in_root(
             "dead-code",
             dir.path(),
-            &[args, &["--format", "json", "--quiet"]].concat(),
+            &[args.as_slice(), &["--format", "json", "--quiet"]].concat(),
         ));
         assert!(
             unmatched_config_patterns(&json).is_empty(),
             "{args:?} reports no dependency findings: {json}"
         );
-        let human = run_fallow_in_root("dead-code", dir.path(), args);
+        let human = run_fallow_in_root("dead-code", dir.path(), &args);
         assert!(
             !human.stderr.contains("ignoreDependencies"),
             "{args:?} prints no dependency note: {}",
@@ -2178,7 +2177,7 @@ fn ignore_dependencies_glob_is_not_reported_when_the_run_shows_no_dependency_fin
     let json = parse_json(&run_fallow_in_root(
         "dead-code",
         dir.path(),
-        &["--unused-deps", "--format", "json", "--quiet"],
+        &["--only-rules=unused-deps", "--format", "json", "--quiet"],
     ));
     assert_eq!(
         unmatched_config_patterns(&json),
@@ -2481,7 +2480,7 @@ fn filtered_type_aware_dead_code_keeps_unreachable_only_export_evidence() {
         &root_arg,
         "--type-aware",
         "--show-cascade",
-        "--unused-exports",
+        "--only-rules=unused-export",
         "--format",
         "json",
         "--quiet",
@@ -2658,14 +2657,14 @@ fn combined_json_root_carries_analysis_stage_workspace_diagnostics() {
 }
 
 /// Issue #2366: the carrier is unconditional, so a combined run that drops the
-/// `check` section still reports what its analyses recorded. `--skip dead-code,architecture`
-/// and `--only health` both still run a dead-code analyze pass, which is what
+/// `check` section still reports what its analyses recorded. `--skip-analyses dead-code,architecture`
+/// and `--only-analyses health` both still run a dead-code analyze pass, which is what
 /// records the analysis-stage kinds and warns on stderr.
 #[test]
 fn combined_json_carries_workspace_diagnostics_without_a_check_section() {
     for section_flags in [
-        ["--skip", "dead-code,architecture"].as_slice(),
-        ["--only", "health"].as_slice(),
+        ["--skip-analyses", "dead-code,architecture"].as_slice(),
+        ["--only-analyses", "health"].as_slice(),
     ] {
         let mut args = vec!["--format", "json", "--quiet", "--no-cache"];
         args.extend_from_slice(section_flags);
@@ -2687,7 +2686,7 @@ fn combined_json_carries_workspace_diagnostics_without_a_check_section() {
     }
 }
 
-/// Issue #2366: `--only duplication` runs no dead-code analyze pass, so it records no
+/// Issue #2366: `--only-analyses duplication` runs no dead-code analyze pass, so it records no
 /// analysis-stage kind, but the workspace-discovery diagnostics config load
 /// records still reach the combined root.
 #[test]
@@ -2715,7 +2714,7 @@ fn combined_json_only_duplication_carries_workspace_discovery_diagnostics() {
         "json",
         "--quiet",
         "--no-cache",
-        "--only",
+        "--only-analyses",
         "duplication",
     ]);
     let json = crate::common::parse_analysis(&output);
@@ -4877,7 +4876,7 @@ fn redundant_ignore_dependencies_follow_the_dependency_report_gate() {
     let json = parse_json(&run_fallow_in_root(
         "dead-code",
         dir.path(),
-        &["--unused-files", "--format", "json", "--quiet"],
+        &["--only-rules=unused-file", "--format", "json", "--quiet"],
     ));
     let kinds: Vec<String> = redundant_config_entries(&json)
         .into_iter()

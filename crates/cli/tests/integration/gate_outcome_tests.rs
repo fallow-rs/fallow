@@ -953,7 +953,7 @@ fn combined_gates_apply_with_or_without_warning_promotion() {
     let output = run(&[
         "--root",
         root_arg(&complex),
-        "--only",
+        "--only-analyses",
         "health",
         "--format",
         "json",
@@ -976,7 +976,7 @@ fn combined_gates_apply_with_or_without_warning_promotion() {
         let mut args = vec![
             "--root",
             root_arg(&cloned),
-            "--only",
+            "--only-analyses",
             "duplication",
             "--format",
             "json",
@@ -1192,7 +1192,7 @@ fn dead_code_only_reports_the_finding_filter_when_production_matches() {
         "--baseline",
         baseline_arg,
         "--production",
-        "--unused-exports",
+        "--only-rules=unused-export",
     ]));
     assert_scope_projection_agrees(&narrowed["baseline_staleness"], &["rule-filter"]);
 }
@@ -1777,7 +1777,7 @@ fn a_quiet_combined_health_section_under_fail_on_findings_names_the_flag() {
     let output = run(&[
         "--root",
         root_arg(&complex),
-        "--only",
+        "--only-analyses",
         "health",
         "--quiet",
         "--fail-on-findings",
@@ -1835,7 +1835,7 @@ fn a_quiet_json_combined_run_names_a_failed_regression_gate() {
     let output = run(&[
         "--root",
         root.to_str().expect("utf8"),
-        "--only",
+        "--only-analyses",
         "dead-code",
         "--format",
         "json",
@@ -1859,7 +1859,7 @@ fn the_error_severity_entry_counts_the_error_findings() {
         "dead-code",
         "--root",
         root_arg(&project),
-        "--unused-files",
+        "--only-rules=unused-file",
         "--format",
         "json",
         "--quiet",
@@ -1885,7 +1885,7 @@ fn a_human_combined_run_states_the_regression_outcome_once() {
     let output = run(&[
         "--root",
         root_arg(&project),
-        "--only",
+        "--only-analyses",
         "dead-code",
         "--fail-on-regression",
         "--tolerance",

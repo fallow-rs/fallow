@@ -216,7 +216,7 @@ impl ArchitectureLayout {
     /// The JSON envelope that a report in this layout writes:
     /// `architecture` for `Only`, else `dead-code`.
     ///
-    /// Bare `fallow --only architecture` also uses `Only`, but its JSON and
+    /// Bare `fallow --only-analyses architecture` also uses `Only`, but its JSON and
     /// CI formats go through the combined renderer and never reach the
     /// dead-code JSON path, so the combined shape does not change.
     pub(crate) const fn envelope(self) -> fallow_output::CheckEnvelope {

@@ -429,7 +429,7 @@ in the issue registry. It runs both commands with flat JSON and with
 - **Statement**: for the same project and the same editor settings, each
   count field of the `fallow/analysisComplete` notification of `fallow-lsp`
   equals the length of the matching array of the bare CLI run that the
-  VS Code sidebar starts (`fallow --format json --skip health`). The status
+  VS Code sidebar starts (`fallow --format json --skip-analyses health`). The status
   bar shows the first count and the sidebar shows the second, so a difference
   is a visible difference of two totals in the editor.
 - **Surfaces**: `fallow-lsp` over stdio, and the CLI.

@@ -644,7 +644,7 @@ fn skip(analyses: &[PlannedAnalysis]) -> SelectionInput {
     SelectionInput::Lists {
         only: Vec::new(),
         skip: analyses.to_vec(),
-        origin: Origin::Flag("--skip"),
+        origin: Origin::Flag("--skip-analyses"),
     }
 }
 

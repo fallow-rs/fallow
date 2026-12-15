@@ -1122,7 +1122,7 @@ pub struct AuditConfig {
 
     /// Fail the `fallow audit` verdict on a `warn` finding that the active gate counts (default: `false`; CLI override: `--fail-on-warnings` and `--no-fail-on-warnings`).
     ///
-    /// Under `gate: new-only`, the gate counts introduced findings, and worsened complexity findings under `worsened: error`. Under `gate: all`, it counts every finding in the changed files. A counted `warn` dead-code, complexity, or clone-group finding then fails the audit with exit code 1, and the JSON `verdict` is `fail`. Each finding keeps its configured severity. Diff-risk findings, worsened findings that the gate does not count, and advisory component-health warnings stay `warn`. To gate on dead code only, set `health: false` and `duplication: false`, or pass `--only dead-code`. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
+    /// Under `gate: new-only`, the gate counts introduced findings, and worsened complexity findings under `worsened: error`. Under `gate: all`, it counts every finding in the changed files. A counted `warn` dead-code, complexity, or clone-group finding then fails the audit with exit code 1, and the JSON `verdict` is `fail`. Each finding keeps its configured severity. Diff-risk findings, worsened findings that the gate does not count, and advisory component-health warnings stay `warn`. To gate on dead code only, set `health: false` and `duplication: false`, or pass `--only-analyses dead-code`. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fail_on_warnings: Option<bool>,
 
@@ -1140,19 +1140,19 @@ pub struct AuditConfig {
 
     /// Run the dead-code pass in `fallow audit` (unused files, exports, types, members, and dependencies, plus boundary violations and circular dependencies). Enabled by default when unset.
     ///
-    /// Set to `false` to omit dead-code analysis from the verdict, summary, and base-snapshot comparison. `--skip dead-code` disables it for one run, and `--only` replaces this selection. Review briefs (`--brief`) always run all passes because they need the module graph.
+    /// Set to `false` to omit dead-code analysis from the verdict, summary, and base-snapshot comparison. `--skip-analyses dead-code` disables it for one run, and `--only-analyses` replaces this selection. Review briefs (`--brief`) always run all passes because they need the module graph.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dead_code: Option<bool>,
 
     /// Run the health pass in `fallow audit` (complexity, CRAP, and styling findings). Enabled by default when unset.
     ///
-    /// Set to `false` to omit health analysis from the verdict, summary, and base-snapshot comparison. `--skip health` disables it for one run, and `--only` replaces this selection.
+    /// Set to `false` to omit health analysis from the verdict, summary, and base-snapshot comparison. `--skip-analyses health` disables it for one run, and `--only-analyses` replaces this selection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub health: Option<bool>,
 
     /// Run the duplication pass in `fallow audit`. When unset, inherits `duplication.enabled` (enabled by default).
     ///
-    /// Set to `false` to omit clone groups from the verdict, summary, and base-snapshot comparison. `--skip duplication` disables it for one run, and `--only` replaces this selection.
+    /// Set to `false` to omit clone groups from the verdict, summary, and base-snapshot comparison. `--skip-analyses duplication` disables it for one run, and `--only-analyses` replaces this selection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duplication: Option<bool>,
 

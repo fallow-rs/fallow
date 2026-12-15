@@ -19,7 +19,7 @@ fn write_keep_export_tags(root: &Path, tags: &str) {
 }
 
 fn unused_export_names(root: &Path, extra: &[&str]) -> Vec<String> {
-    let mut args = vec!["--unused-exports", "--format", "json", "--quiet"];
+    let mut args = vec!["--only-rules=unused-export", "--format", "json", "--quiet"];
     args.extend_from_slice(extra);
     let json = crate::common::parse_analysis(&run_fallow_in_root("dead-code", root, &args));
     let mut names: Vec<String> = json["unused_exports"]
@@ -154,7 +154,7 @@ fn constant_parameter_follows_the_kept_tags() {
             "dead-code",
             root,
             &[
-                "--constant-parameters",
+                "--only-rules=constant-parameter",
                 "--format",
                 "json",
                 "--quiet",

@@ -132,7 +132,7 @@ pub struct DuplicationConfig {
     /// Setting `false` skips duplication analysis whenever a command would run
     /// it automatically: bare `fallow`, `fallow audit`, and the duplication
     /// metric and penalty in the health score. Explicit requests still run it:
-    /// `fallow duplication`, `--only duplication`, `--include-duplication`, and
+    /// `fallow duplication`, `--only-analyses duplication`, `--include-duplication`, and
     /// `audit.duplication: true`.
     #[serde(default = "default_true")]
     pub enabled: bool,
