@@ -317,10 +317,46 @@ fn action_steps(lines: &[String]) -> Vec<std::ops::Range<usize>> {
 fn workflow(source: &str, notes: &mut Vec<Note>) -> String {
     let mut lines: Vec<String> = source.split_inclusive('\n').map(str::to_owned).collect();
     command_lines(&mut lines, &["run"], notes);
-    for step in action_steps(&lines) {
+    let steps = action_steps(&lines);
+    let ids: Vec<String> = steps
+        .iter()
+        .flat_map(|step| step.clone())
+        .filter_map(|index| {
+            key_line(&lines[index])
+                .filter(|key| key.key == "id")
+                .map(|key| key.value.to_owned())
+        })
+        .collect();
+    for step in steps {
         rewrite_step(&mut lines, step, notes);
     }
+    for line in &mut lines {
+        *line = renamed_outputs(line, &ids);
+    }
     lines.concat()
+}
+
+/// `steps.<id>.outputs.issues` of a Fallow Action step becomes
+/// `steps.<id>.outputs.findings`, the version 4 name of the output.
+fn renamed_outputs(line: &str, ids: &[String]) -> String {
+    let mut out = line.to_owned();
+    for id in ids {
+        let old = format!("steps.{id}.outputs.issues");
+        let mut from = 0;
+        while let Some(found) = out[from..].find(&old) {
+            let end = from + found + old.len();
+            let next = out[end..].chars().next();
+            let whole =
+                !next.is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-');
+            if whole {
+                out.replace_range(end - "issues".len()..end, "findings");
+                from = end + 2;
+            } else {
+                from = end;
+            }
+        }
+    }
+    out
 }
 
 /// Rewrite the inputs of one Fallow Action step.
@@ -357,6 +393,7 @@ fn rewrite_step(lines: &mut [String], step: std::ops::Range<usize>, notes: &mut 
 fn renamed_input(line: &str, key: &KeyLine<'_>) -> Option<String> {
     match key.key {
         "command" if key.value == "check" => Some(render(line, key, "command", "dead-code")),
+        "command" if key.value == "dupes" => Some(render(line, key, "command", "duplication")),
         "fail-on-issues" => Some(render(line, key, "fail-on-findings", key.value)),
         "only" => Some(render(
             line,
@@ -414,6 +451,9 @@ fn gitlab(source: &str, notes: &mut Vec<Note>) -> String {
         let replacement = match key.key {
             "FALLOW_COMMAND" if key.value == "check" => {
                 Some(render(&line, &key, "FALLOW_COMMAND", "dead-code"))
+            }
+            "FALLOW_COMMAND" if key.value == "dupes" => {
+                Some(render(&line, &key, "FALLOW_COMMAND", "duplication"))
             }
             "FALLOW_FAIL_ON_ISSUES" => {
                 Some(render(&line, &key, "FALLOW_FAIL_ON_FINDINGS", key.value))
@@ -631,6 +671,44 @@ jobs:
 "
         );
         assert!(notes.is_empty(), "{notes:?}");
+    }
+
+    #[test]
+    fn outputs_and_commands_of_a_fallow_step_take_the_v4_names() {
+        let source = "\
+steps:
+  - uses: fallow-rs/fallow@v3
+    id: fallow
+    with:
+      command: dupes
+      fail-on-issues: true
+  - uses: other/action@v1
+    id: other
+  - run: echo ${{ steps.fallow.outputs.issues }} ${{ steps.other.outputs.issues }} ${{ steps.fallow.outputs.issues-count }}
+  - run: npx fallow dupes --fail-on-issues
+";
+        let mut notes = Vec::new();
+        assert_eq!(
+            workflow(source, &mut notes),
+            "\
+steps:
+  - uses: fallow-rs/fallow@v3
+    id: fallow
+    with:
+      command: duplication
+      fail-on-findings: true
+  - uses: other/action@v1
+    id: other
+  - run: echo ${{ steps.fallow.outputs.findings }} ${{ steps.other.outputs.issues }} ${{ steps.fallow.outputs.issues-count }}
+  - run: npx fallow duplication --fail-on-findings
+"
+        );
+        assert!(notes.is_empty(), "{notes:?}");
+        let gitlab_source = "variables:\n  FALLOW_COMMAND: dupes\n";
+        assert_eq!(
+            gitlab(gitlab_source, &mut notes),
+            "variables:\n  FALLOW_COMMAND: duplication\n"
+        );
     }
 
     #[test]
