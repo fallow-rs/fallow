@@ -1927,27 +1927,6 @@ pub enum BaselinesCli {
     },
 }
 
-#[derive(clap::Subcommand)]
-pub enum CiTemplateCli {
-    /// Print or vendor the GitLab CI template and MR integration helpers.
-    Gitlab {
-        /// Write the template and helper scripts under `DIR/ci/` instead of
-        /// printing to stdout. Omit `DIR` to write into the current directory.
-        #[arg(long, value_name = "DIR", num_args = 0..=1, default_missing_value = ".")]
-        vendor: Option<PathBuf>,
-
-        /// Overwrite existing files that differ from the bundled template.
-        #[arg(long)]
-        force: bool,
-    },
-}
-
-#[derive(Clone, Copy, Debug, clap::ValueEnum)]
-pub enum CiProviderArg {
-    Github,
-    Gitlab,
-}
-
 #[path = "cli_args_conversions.rs"]
 mod conversions;
 #[path = "cli_args_health.rs"]
