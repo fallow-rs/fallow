@@ -10,8 +10,8 @@ use super::code_mode_envelope::error_envelope;
 /// Code Mode has no Rust route yet, so it fails closed on a Rust root instead
 /// of running the JavaScript analysis on a Cargo workspace.
 const RUST_ROOT_ERROR: &str = "Code Mode has no Rust route yet";
-const RUST_ROOT_HELP: &str = "Call the standalone MCP tools. On a Rust workspace, analyze, \
-     find_duplication, check_health, check_architecture, mutation_plan and mutation_inspect run cargo fallow.";
+const RUST_ROOT_HELP: &str = "Call analyze with kind = dead-code, duplication, health or architecture. \
+     For mutants, call mutation with action = plan or inspect.";
 
 /// The refusal of a snippet on a Rust root: the Code Mode error envelope,
 /// plus the typed `code`, `help`, `context` and `exit_code` fields.

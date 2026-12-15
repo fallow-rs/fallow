@@ -158,12 +158,12 @@ fn analyze_args_with_all_options() {
 #[test]
 fn analyze_args_suggest_the_nearest_rule() {
     let params = AnalyzeParams {
-        only_rules: Some(vec!["unused-fiel".to_owned()]),
+        only_rules: Some(vec!["unused-fil".to_owned()]),
         ..Default::default()
     };
     let err = build_analyze_args(&params).unwrap_err();
     let msg = parse_validation_message(&err);
-    assert!(msg.contains("Unknown rule 'unused-fiel'"));
+    assert!(msg.contains("Unknown rule 'unused-fil'"));
     assert!(msg.contains("unused-file"));
 }
 
@@ -2036,18 +2036,24 @@ fn audit_args_reject_an_invalid_sub_analysis_selection() {
         skip_analyses: Some(vec!["duplication".to_string()]),
         ..Default::default()
     })
-    .expect_err("only and skip are exclusive");
-    assert!(both.contains("mutually exclusive"), "{both}");
-
-    let unknown = build_audit_args(&AuditParams {
-        skip_analyses: Some(vec!["styling".to_string()]),
-        ..Default::default()
-    })
-    .expect_err("styling is not a sub-analysis");
+    .expect_err("only_analyses and skip_analyses exclude each other");
     assert!(
-        unknown.contains("Invalid sub-analysis 'styling'"),
-        "{unknown}"
+        both.contains("only_analyses") && both.contains("skip_analyses"),
+        "{both}"
     );
+
+    for (name, hint) in [
+        ("helth", "health"),
+        ("unused-export", "only_rules"),
+        ("check", "Unknown analysis"),
+    ] {
+        let unknown = build_audit_args(&AuditParams {
+            skip_analyses: Some(vec![name.to_string()]),
+            ..Default::default()
+        })
+        .expect_err("invalid analysis");
+        assert!(unknown.contains(hint), "{unknown}");
+    }
 }
 
 #[test]
@@ -2075,14 +2081,6 @@ fn audit_args_reject_a_baseline_for_a_left_out_sub_analysis() {
     })
     .expect("skipping architecture keeps the dead-code pass");
 
-    let err = build_audit_args(&AuditParams {
-        skip_analyses: Some(vec!["check".to_string()]),
-        dead_code_baseline: Some("baseline.json".to_string()),
-        ..Default::default()
-    })
-    .expect_err("check is the dead-code alias");
-    assert!(err.contains("dead_code_baseline"), "{err}");
-
     for (only, baseline) in [
         ("architecture", "dead_code_baseline"),
         ("duplication", "duplication_baseline"),
@@ -2104,7 +2102,7 @@ fn audit_args_reject_a_baseline_for_a_left_out_sub_analysis() {
         skip_analyses: Some(vec!["duplication".to_string()]),
         ..Default::default()
     })
-    .expect("an empty only is unset");
+    .expect_err("an empty list still conflicts with the other parameter");
 }
 
 #[test]

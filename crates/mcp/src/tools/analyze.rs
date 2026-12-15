@@ -544,46 +544,35 @@ mod tests {
         project
     }
 
-    /// MCP drops stderr on an envelope path, so the fact must reach the root
-    /// `warnings` array and the entry on each typed family.
+    /// The caller needs the diagnostic in the report because MCP discards stderr.
     #[tokio::test]
     async fn typed_route_reports_a_requested_rule_that_is_off() {
         let project = requested_rule_off_project();
-        let root = Some(project.path().display().to_string());
-        let cases = [(
+        let result = run_analyze(
+            "unused-binary-on-api-path",
             AnalyzeParams {
+                root: Some(project.path().display().to_string()),
                 only_rules: Some(vec!["unused-deps".to_string()]),
+                no_cache: Some(true),
                 ..AnalyzeParams::default()
             },
-            "unused-dependency",
-            "--only-rules unused-deps",
-        )];
-        for (params, rule, flag) in cases {
-            let result = run_analyze(
-                "unused-binary-on-api-path",
-                AnalyzeParams {
-                    root: root.clone(),
-                    no_cache: Some(true),
-                    ..params
-                },
-            )
-            .await
-            .expect("api result");
-            assert_eq!(result.is_error, Some(false));
-            let ContentBlock::Text(text) = &result.content[0] else {
-                panic!("expected text content");
-            };
-            let json: serde_json::Value = serde_json::from_str(&text.text).expect("json");
-            let entries: Vec<&serde_json::Value> = json["workspace_diagnostics"]
-                .as_array()
-                .expect("diagnostics")
-                .iter()
-                .filter(|entry| entry["kind"] == "requested-rule-off")
-                .collect();
-            assert_eq!(entries.len(), 1, "{rule}: {json}");
-            assert_eq!(entries[0]["rule"], rule);
-            assert_eq!(entries[0]["flag"], flag);
-        }
+        )
+        .await
+        .expect("api result");
+        assert_eq!(result.is_error, Some(false));
+        let ContentBlock::Text(text) = &result.content[0] else {
+            panic!("expected text content");
+        };
+        let json: serde_json::Value = serde_json::from_str(&text.text).expect("json");
+        let entries: Vec<_> = json["workspace_diagnostics"]
+            .as_array()
+            .expect("diagnostics")
+            .iter()
+            .filter(|entry| entry["kind"] == "requested-rule-off")
+            .collect();
+        assert_eq!(entries.len(), 1, "{json}");
+        assert_eq!(entries[0]["rule"], "unused-dependency");
+        assert_eq!(entries[0]["flag"], "--only-rules unused-deps");
     }
 
     /// `typeAware.enabled` in config makes `fallow dead-code` type-aware. The

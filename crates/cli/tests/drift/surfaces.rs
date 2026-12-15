@@ -880,7 +880,7 @@ pub fn cli_audit(root: &Path) -> Value {
     cli_audit_skipping(root, &[])
 }
 
-/// Run `fallow audit` with one `--skip` flag for each entry of `skip` against
+/// Run `fallow audit` with one `--skip-analyses` flag for each entry of `skip` against
 /// the base commit, and return its envelope.
 pub fn cli_audit_skipping(root: &Path, skip: &[&str]) -> Value {
     let mut args = vec![
@@ -889,7 +889,7 @@ pub fn cli_audit_skipping(root: &Path, skip: &[&str]) -> Value {
         AUDIT_BASE_REF.to_string(),
     ];
     for analysis in skip {
-        args.extend(["--skip".to_string(), (*analysis).to_string()]);
+        args.extend(["--skip-analyses".to_string(), (*analysis).to_string()]);
     }
     cli_envelope(&run_cli(root, &args))
 }
@@ -918,7 +918,7 @@ pub fn mcp_audit_skipping(server: &mut McpServer, root: &Path, skip: &[&str]) ->
             "root": root.display().to_string(),
             "base": AUDIT_BASE_REF,
             "no_cache": true,
-            "skip_analyses": skip.iter().map(|name| if *name=="duplication" {"duplication"}else{*name}).collect::<Vec<_>>(),
+            "skip_analyses": skip,
         }),
     )
 }
@@ -935,7 +935,7 @@ pub fn api_audit(root: &Path) -> Value {
 }
 
 /// [`api_audit`] with the `health` option set to `health`. `Some(false)`
-/// skips the health domain, as `fallow audit --skip health` does.
+/// skips the health domain, as `fallow audit --skip-analyses health` does.
 ///
 /// # Panics
 ///

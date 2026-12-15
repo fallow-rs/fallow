@@ -1116,23 +1116,11 @@ mod tests {
             (
                 Some(vec!["unused-fil".into()]),
                 None,
-                "did you mean `unused-file`",
+                "Did you mean 'unused-file'",
             ),
-            (
-                None,
-                Some(vec!["shared-state".into()]),
-                "invalid `skipRules`",
-            ),
-            (
-                Some(vec!["route-collision".into()]),
-                None,
-                "invalid `onlyRules`",
-            ),
-            (
-                None,
-                Some(vec!["--unused-files".into()]),
-                "invalid `skipRules`",
-            ),
+            (None, Some(vec!["shared-state".into()]), "Unknown rule"),
+            (Some(vec!["cycles".into()]), None, "kind = architecture"),
+            (None, Some(vec!["--unused-files".into()]), "Unknown rule"),
         ] {
             let error = to_api(DeadCodeOptions {
                 only_rules,

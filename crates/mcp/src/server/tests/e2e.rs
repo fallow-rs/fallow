@@ -258,7 +258,7 @@ fn e2e_code_execute_rejects_fix_apply() {
 }
 
 #[tokio::test]
-async fn e2e_analyze_with_rule_filter() {
+async fn e2e_analyze_with_one_rule() {
     let bin = fallow_binary();
     let root = fixture_path("basic-project");
     let params = crate::params::AnalyzeParams {
@@ -1138,13 +1138,18 @@ async fn e2e_find_duplication_ignore_symlinks_reaches_the_engine() {
     );
 }
 
-/// Run the typed `analyze` route with one set of rules and return the
-/// number of findings for one rule.
+/// Run the typed analysis and count its findings for one rule.
 async fn typed_analyze_count(fixture: &str, filters: &[&str], rule: &str) -> usize {
     let root = Some(fixture_path(fixture).to_string_lossy().to_string());
     let only_rules = Some(filters.iter().map(|t| (*t).to_string()).collect());
-    let result = if rule == "unused-export" {
-        run_analyze(
+    use fallow_types::rules::{Rule, RuleSurface};
+    let surface = Rule::from_code(rule)
+        .unwrap()
+        .descriptor()
+        .surface()
+        .unwrap();
+    let result = match surface {
+        RuleSurface::DeadCode => run_analyze(
             &fallow_binary(),
             crate::params::AnalyzeParams {
                 root,
@@ -1154,9 +1159,8 @@ async fn typed_analyze_count(fixture: &str, filters: &[&str], rule: &str) -> usi
             },
         )
         .await
-        .unwrap()
-    } else {
-        crate::tools::run_architecture(
+        .unwrap(),
+        RuleSurface::Architecture => crate::tools::run_architecture(
             &fallow_binary(),
             crate::params::ArchitectureParams {
                 root,
@@ -1166,7 +1170,7 @@ async fn typed_analyze_count(fixture: &str, filters: &[&str], rule: &str) -> usi
             },
         )
         .await
-        .unwrap()
+        .unwrap(),
     };
     assert_eq!(result.is_error, Some(false));
     let text = extract_text(&result);

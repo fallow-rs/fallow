@@ -41,12 +41,10 @@ use crate::tools::{
 #[cfg(test)]
 mod tests;
 
-/// The help of the `project_info` error on a Rust workspace.
 const PROJECT_INFO_RUST_HELP: &str =
-    "Call analyze for the dependency and visibility findings of the Rust workspace.";
+    "Call analyze with kind = dead-code for dependency and visibility findings.";
 
-const MUTATION_TASKS_RUST_HELP: &str =
-    "Call mutation_inspect for one mutant of `cargo fallow mutants` instead.";
+const MUTATION_TASKS_RUST_HELP: &str = "Call mutation with action = inspect for one mutant.";
 
 /// Result size, in characters, that a large-result tool asks the host to
 /// keep in the conversation.
@@ -496,7 +494,7 @@ impl FallowMcp {
     ) -> Result<CallToolResult, McpError> {
         if rust_manifest(params.0.root.as_deref()).is_some() {
             return Ok(CallToolResult::error(vec![ContentBlock::text(
-                unsupported_tool_body("mutation_tasks", MUTATION_TASKS_RUST_HELP),
+                unsupported_tool_body("mutation with action = tasks", MUTATION_TASKS_RUST_HELP),
             )]));
         }
         let root = params.0.root.clone();
@@ -571,7 +569,7 @@ impl FallowMcp {
     ) -> Result<CallToolResult, McpError> {
         if rust_manifest(params.0.root.as_deref()).is_some() {
             return Ok(CallToolResult::error(vec![ContentBlock::text(
-                unsupported_tool_body("project_info", PROJECT_INFO_RUST_HELP),
+                unsupported_tool_body("project with view = info", PROJECT_INFO_RUST_HELP),
             )]));
         }
         run_project_info(&self.binary, params.0).await

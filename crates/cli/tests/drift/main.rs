@@ -1025,7 +1025,7 @@ fn lsp_counts_agree_with_options(
     options: &Value,
     cli_args: &[&str],
 ) -> Result<BTreeMap<String, u64>, String> {
-    let mut args = vec!["--skip".to_string(), "health".to_string()];
+    let mut args = vec!["--skip-analyses".to_string(), "health".to_string()];
     args.extend(cli_args.iter().map(ToString::to_string));
     let cli = cli_envelope(&run_cli(&project.root, &args));
     let params = lsp::lsp_analysis_complete(&project.root, &project.scratch, options);

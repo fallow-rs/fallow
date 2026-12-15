@@ -11,12 +11,10 @@
 //! root with both files keeps the JavaScript route, and the result gets a
 //! `warnings` entry that points to `cargo fallow`.
 //!
-//! The mutation tools never compile and never run tests: `mutation_plan` runs
-//! `mutants --list` and `mutation_inspect` runs `mutants --inspect <id>
-//! --no-build`, which reads the coverage map from the cache only.
+//! The mutation tool does not compile code or run tests. The plan action
+//! lists mutants. The inspect action reads the cached coverage map.
 //!
-//! The route fails closed: a parameter that `cargo-fallow` cannot honor gives
-//! a typed error, not a silent drop.
+//! If `cargo-fallow` cannot apply a parameter, the caller gets a typed error.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -256,14 +254,13 @@ pub fn analyze_call(params: &AnalyzeParams, manifest: &Path) -> Result<RustCall,
     })
 }
 
-/// `mutation_plan` runs `cargo fallow mutants --list`, which compiles nothing
-/// and runs no test. Without `paths` or `changed_since`, the list covers the
-/// whole package.
+/// Run `cargo fallow mutants --list`. Without `paths` or `changed_since`,
+/// the list covers the whole package.
 pub fn mutation_plan_call(
     params: &MutationPlanParams,
     manifest: &Path,
 ) -> Result<RustCall, String> {
-    check_params("mutation_plan", params, MUTATION_PLAN_PARAMS)?;
+    check_params("mutation with action = plan", params, MUTATION_PLAN_PARAMS)?;
     check_package(params.package.as_deref())?;
     let scope = plan_scope(params)?;
     let mut args = base_args("mutants", manifest);
@@ -283,18 +280,21 @@ pub fn mutation_plan_call(
         MutationRunScope::All => {}
     }
     Ok(RustCall {
-        tool: "mutation_plan",
+        tool: "mutation",
         args,
     })
 }
 
-/// `mutation_inspect` runs `cargo fallow mutants --inspect <id> --no-build`,
-/// which reads the coverage map from the cache only.
+/// Read the cached coverage map with `cargo fallow mutants --inspect <id> --no-build`.
 pub fn mutation_inspect_call(
     params: &MutationInspectParams,
     manifest: &Path,
 ) -> Result<RustCall, String> {
-    check_params("mutation_inspect", params, MUTATION_INSPECT_PARAMS)?;
+    check_params(
+        "mutation with action = inspect",
+        params,
+        MUTATION_INSPECT_PARAMS,
+    )?;
     check_package(params.package.as_deref())?;
     let mutant_id = params.mutant_id.trim();
     if mutant_id.is_empty() {
@@ -308,45 +308,51 @@ pub fn mutation_inspect_call(
     );
     args.extend(["--inspect", mutant_id, "--no-build"].map(String::from));
     Ok(RustCall {
-        tool: "mutation_inspect",
+        tool: "mutation",
         args,
     })
 }
 
-/// `find_duplication` runs `cargo fallow dupes`.
+/// `analyze with kind = duplication` runs `cargo fallow dupes`.
 pub fn duplication_call(
     params: &FindDuplicationParams,
     manifest: &Path,
 ) -> Result<RustCall, String> {
-    check_params("find_duplication", params, DUPLICATION_PARAMS)?;
+    check_params(
+        "analyze with kind = duplication",
+        params,
+        DUPLICATION_PARAMS,
+    )?;
     let mut args = base_args("dupes", manifest);
     push_value(&mut args, "--mode", params.mode.as_deref());
     push_value(&mut args, "--min-tokens", params.min_tokens);
     push_value(&mut args, "--min-lines", params.min_lines);
     push_value(&mut args, "--threshold", params.threshold);
     Ok(RustCall {
-        tool: "find_duplication",
+        tool: "analyze",
         args,
     })
 }
 
-/// `check_health` runs `cargo fallow complexity`. The Rust report has the
-/// complexity findings only: no health score, no file scores and no hotspots.
+/// Run `cargo fallow complexity`. The report contains only complexity findings.
 pub fn health_call(params: &HealthParams, manifest: &Path) -> Result<RustCall, String> {
-    check_params("check_health", params, HEALTH_PARAMS)?;
+    check_params("analyze with kind = health", params, HEALTH_PARAMS)?;
     let mut args = base_args("complexity", manifest);
     push_value(&mut args, "--max-cyclomatic", params.max_cyclomatic);
     push_value(&mut args, "--max-cognitive", params.max_cognitive);
     Ok(RustCall {
-        tool: "check_health",
+        tool: "analyze",
         args,
     })
 }
 
-/// `check_architecture` runs `cargo fallow boundaries`. A Rust workspace has
-/// no import cycle check and no policy rules yet.
+/// Run `cargo fallow boundaries`. A Rust workspace supports only the boundaries group.
 pub fn architecture_call(params: &ArchitectureParams, manifest: &Path) -> Result<RustCall, String> {
-    check_params("check_architecture", params, ARCHITECTURE_PARAMS)?;
+    check_params(
+        "analyze with kind = architecture",
+        params,
+        ARCHITECTURE_PARAMS,
+    )?;
     if params
         .only_rules
         .as_ref()
@@ -357,7 +363,7 @@ pub fn architecture_call(params: &ArchitectureParams, manifest: &Path) -> Result
         ));
     }
     Ok(RustCall {
-        tool: "check_architecture",
+        tool: "analyze",
         args: base_args("boundaries", manifest),
     })
 }
@@ -510,7 +516,7 @@ mod tests {
             ..FindDuplicationParams::default()
         };
         let call = duplication_call(&params, Path::new("/repo/Cargo.toml")).expect("supported");
-        assert_eq!(call.tool, "find_duplication");
+        assert_eq!(call.tool, "analyze");
         assert_eq!(
             call.args,
             [
@@ -547,7 +553,7 @@ mod tests {
         assert_eq!(value["context"], CONTEXT);
         assert_eq!(
             value["message"],
-            "find_duplication on a Rust workspace does not support: skip_local, workspace"
+            "analyze with kind = duplication on a Rust workspace does not support: skip_local, workspace"
         );
     }
 
@@ -568,7 +574,7 @@ mod tests {
             ..HealthParams::default()
         };
         let call = health_call(&params, Path::new("Cargo.toml")).expect("supported");
-        assert_eq!(call.tool, "check_health");
+        assert_eq!(call.tool, "analyze");
         assert_eq!(
             call.args[6..],
             ["--max-cyclomatic", "25", "--max-cognitive", "18"]
@@ -579,7 +585,9 @@ mod tests {
             ..HealthParams::default()
         };
         let body = health_call(&scored, Path::new("Cargo.toml")).expect_err("unsupported");
-        assert!(body.contains("check_health on a Rust workspace does not support: score"));
+        assert!(
+            body.contains("analyze with kind = health on a Rust workspace does not support: score")
+        );
     }
 
     #[test]
@@ -715,7 +723,7 @@ mod tests {
             ..MutationPlanParams::default()
         };
         let call = mutation_plan_call(&params, Path::new("/repo/Cargo.toml")).expect("supported");
-        assert_eq!(call.tool, "mutation_plan");
+        assert_eq!(call.tool, "mutation");
         assert_eq!(call.args[0], "mutants");
         assert_eq!(
             call.args[6..],
@@ -779,7 +787,7 @@ mod tests {
             ..inspect_params(" m-12 ")
         };
         let call = mutation_inspect_call(&params, Path::new("Cargo.toml")).expect("supported");
-        assert_eq!(call.tool, "mutation_inspect");
+        assert_eq!(call.tool, "mutation");
         assert_eq!(call.args[0], "mutants");
         assert_eq!(
             call.args[6..],
@@ -796,7 +804,7 @@ mod tests {
         let body = mutation_inspect_call(&params, Path::new("Cargo.toml")).expect_err("report");
         assert_eq!(
             error_value(&body)["message"],
-            "mutation_inspect on a Rust workspace does not support: report"
+            "mutation with action = inspect on a Rust workspace does not support: report"
         );
         let body =
             mutation_inspect_call(&inspect_params("  "), Path::new("Cargo.toml")).expect_err("id");
@@ -805,13 +813,16 @@ mod tests {
 
     #[test]
     fn a_rust_only_tool_error_names_the_tool_and_the_code() {
-        let value = error_value(&unsupported_tool_body("project_info", "Call analyze."));
+        let value = error_value(&unsupported_tool_body(
+            "project with view = info",
+            "Call analyze.",
+        ));
         assert_eq!(value["code"], UNSUPPORTED_TOOL_CODE);
         assert_eq!(value["context"], CONTEXT);
         assert_eq!(value["exit_code"], 2);
         assert_eq!(
             value["message"],
-            "project_info has no route for a Rust workspace yet"
+            "project with view = info has no route for a Rust workspace yet"
         );
         assert_eq!(value["help"], "Call analyze.");
     }

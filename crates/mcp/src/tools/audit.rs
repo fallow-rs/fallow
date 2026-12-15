@@ -254,84 +254,44 @@ fn push_audit_coverage_flags(args: &mut Vec<String>, params: &AuditParams) {
     }
 }
 
-/// The values of `only` and `skip`, as bare `fallow --only` takes them.
-const AUDIT_SELECTION_VALUES: [&str; 5] = [
-    "dead-code",
-    "check",
-    "architecture",
-    "duplication",
-    "health",
-];
-
-/// Reject a selection the CLI would reject, with the MCP parameter names.
+/// A baseline needs its analysis. Architecture uses the dead-code baseline.
 fn validate_audit_selection(params: &AuditParams) -> Result<(), String> {
-    let only = params.only_analyses.as_deref().unwrap_or_default();
-    let skip = params.skip_analyses.as_deref().unwrap_or_default();
-    if !only.is_empty() && !skip.is_empty() {
-        return Err(validation_error_body(
-            "only and skip are mutually exclusive. Remove one of the two parameters.",
-        ));
-    }
-    if let Some(value) = only
-        .iter()
-        .chain(skip)
-        .find(|value| !AUDIT_SELECTION_VALUES.contains(&value.as_str()))
-    {
-        return Err(validation_error_body(format!(
-            "Invalid sub-analysis '{value}'. Valid values: dead-code, architecture, duplication, health"
-        )));
-    }
-    let left_out = |names: &[&str]| {
-        if only.is_empty() {
-            skip.iter().any(|value| names.contains(&value.as_str()))
-        } else {
-            !only.iter().any(|value| names.contains(&value.as_str()))
-        }
-    };
-    for (names, param, baseline) in [
+    let [dead_code, duplication, health] = fallow_types::mcp_manifest::analysis_selection(
+        params.only_analyses.as_deref(),
+        params.skip_analyses.as_deref(),
+        true,
+    )
+    .map_err(validation_error_body)?;
+    for (enabled, param, baseline) in [
         (
-            &["dead-code", "check", "architecture"][..],
+            dead_code,
             "dead_code_baseline",
             params.dead_code_baseline.as_deref(),
         ),
+        (health, "health_baseline", params.health_baseline.as_deref()),
         (
-            &["health"][..],
-            "health_baseline",
-            params.health_baseline.as_deref(),
-        ),
-        (
-            &["duplication"][..],
+            duplication,
             "duplication_baseline",
             params.duplication_baseline.as_deref(),
         ),
     ] {
-        // `skip: ["architecture"]` keeps the dead-code pass, so only the
-        // dead-code names count on the skip side.
-        let names = if only.is_empty() {
-            &names[..names.len().min(2)]
-        } else {
-            names
-        };
-        if filled(baseline) && left_out(names) {
+        if enabled == Some(false) && filled(baseline) {
             return Err(validation_error_body(format!(
-                "{param} has no effect: only or skip leaves that sub-analysis out. Remove one of the parameters."
+                "{param} has no effect. The analysis is outside only_analyses or in skip_analyses."
             )));
         }
     }
     Ok(())
 }
 
-/// Push `--only` or `--skip` with a comma-separated value list.
+/// Pass the selected analysis names in one comma-separated list.
 fn push_selection(args: &mut Vec<String>, flag: &str, values: Option<&[String]>) {
     if let Some(values) = values.filter(|values| !values.is_empty()) {
         args.extend([flag.to_string(), values.join(",")]);
     }
 }
 
-/// An invalid `gate` or `worsened` also takes the CLI, so the CLI reports the
-/// error. A
-/// sub-analysis selection takes the CLI too, so `only` and `skip` keep the
-/// exact bare `fallow` semantics, including `architecture`.
+/// The CLI validates the gate and applies the architecture filter.
 fn requires_cli_fallback(params: &AuditParams) -> bool {
     let gate = params.gate.as_deref().unwrap_or("new-only");
     !VALID_AUDIT_GATES.contains(&gate)
@@ -339,14 +299,8 @@ fn requires_cli_fallback(params: &AuditParams) -> bool {
             .worsened
             .as_deref()
             .is_some_and(|worsened| !VALID_AUDIT_WORSENED.contains(&worsened))
-        || params
-            .only_analyses
-            .as_ref()
-            .is_some_and(|values| !values.is_empty())
-        || params
-            .skip_analyses
-            .as_ref()
-            .is_some_and(|values| !values.is_empty())
+        || params.only_analyses.is_some()
+        || params.skip_analyses.is_some()
         || type_aware_requested(
             params.type_aware,
             params.type_aware_projects.as_deref(),

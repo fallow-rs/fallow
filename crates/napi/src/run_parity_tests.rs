@@ -276,7 +276,7 @@ fn native_dead_code_lists_select_exact_rules_and_groups() {
             }
             .to_api(EnvSnapshot::none())
             .unwrap();
-            assert_eq!(options.selection, expected, "{}", name);
+            assert_eq!(options.selection, expected, "{name}");
         }
     }
 }
