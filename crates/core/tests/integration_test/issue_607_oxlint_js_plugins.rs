@@ -205,3 +205,141 @@ fn ultracite_selected_js_plugins_credit_only_selected_dependencies() {
         );
     }
 }
+
+#[test]
+fn oxlint_script_config_credits_js_plugins() {
+    // Issue #6621: Oxlint configs passed via `--config` or `-c` in package.json
+    // scripts credit their string, object, override, and local `jsPlugins`.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+
+    std::fs::create_dir_all(root.join("src")).expect("create src");
+    std::fs::create_dir_all(root.join("plugins")).expect("create plugins");
+    std::fs::write(
+        root.join("package.json"),
+        r#"{
+            "name": "oxlint-script-config",
+            "private": true,
+            "main": "src/index.ts",
+            "scripts": {
+                "lint:oxlint": "oxlint --deny-warnings",
+                "lint:design-system": "oxlint --config .oxlintrc.design-system.jsonc",
+                "lint:custom": "oxlint -c=.oxlintrc.custom"
+            },
+            "devDependencies": {
+                "@shadcn/lint": "0.2.3",
+                "eslint-plugin-regexp": "1.0.0",
+                "eslint-plugin-override": "1.0.0",
+                "eslint-plugin-custom": "1.0.0",
+                "eslint-plugin-unused-control": "1.0.0",
+                "oxlint": "1.89.0"
+            }
+        }"#,
+    )
+    .expect("write package.json");
+    std::fs::write(root.join("src/index.ts"), "export const app = 1;\n").expect("write index");
+    std::fs::write(
+        root.join("plugins/custom-plugin.js"),
+        "export default { meta: { name: 'custom' } };\nexport const unusedHelper = 1;\n",
+    )
+    .expect("write local plugin");
+    std::fs::write(
+        root.join(".oxlintrc.design-system.jsonc"),
+        r#"{
+            // Design-system lint rules
+            "jsPlugins": ["@shadcn/lint", { "name": "regexp", "specifier": "eslint-plugin-regexp" }, "./plugins/custom-plugin.js"],
+            "overrides": [{ "files": ["*.tsx"], "jsPlugins": ["eslint-plugin-override"] }]
+        }"#,
+    )
+    .expect("write design-system config");
+    std::fs::write(
+        root.join(".oxlintrc.custom"),
+        "// Extensionless-style JSONC config\n{ \"jsPlugins\": [\"eslint-plugin-custom\"] }\n",
+    )
+    .expect("write custom config");
+
+    let mut config = create_config(root.to_path_buf());
+    config.include_entry_exports = true;
+    let results = crate::run(&config).expect("analysis should succeed");
+
+    let unused_dev: Vec<&str> = results
+        .unused_dev_dependencies
+        .iter()
+        .map(|dep| dep.dep.package_name.as_str())
+        .collect();
+    for plugin in [
+        "@shadcn/lint",
+        "eslint-plugin-regexp",
+        "eslint-plugin-override",
+        "eslint-plugin-custom",
+    ] {
+        assert!(!unused_dev.contains(&plugin), "{plugin} in {unused_dev:?}");
+    }
+    assert!(unused_dev.contains(&"eslint-plugin-unused-control"));
+
+    assert!(
+        !results
+            .unused_files
+            .iter()
+            .any(|f| f.file.path.ends_with("plugins/custom-plugin.js")),
+        "local jsPlugin from script config should be used, got {:?}",
+        results.unused_files
+    );
+
+    let plugin_exports: Vec<&str> = results
+        .unused_exports
+        .iter()
+        .filter(|e| e.export.path.ends_with("plugins/custom-plugin.js"))
+        .map(|e| e.export.export_name.as_str())
+        .collect();
+    assert_eq!(plugin_exports, vec!["unusedHelper"]);
+}
+
+#[test]
+fn vp_lint_default_config_credits_js_plugins_without_oxlint_dep() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+
+    std::fs::create_dir_all(root.join("src")).expect("create src");
+    std::fs::write(
+        root.join("package.json"),
+        r#"{
+            "name": "vp-lint-script-config",
+            "private": true,
+            "main": "src/index.ts",
+            "scripts": {
+                "lint": "vp lint --config .oxlintrc.jsonc"
+            },
+            "devDependencies": {
+                "@shadcn/lint": "0.2.3",
+                "eslint-plugin-unused-control": "1.0.0",
+                "vite-plus": "1.0.0"
+            }
+        }"#,
+    )
+    .expect("write package.json");
+    std::fs::write(root.join("src/index.ts"), "export const app = 1;\n").expect("write index");
+    std::fs::write(
+        root.join(".oxlintrc.jsonc"),
+        r#"{ "jsPlugins": ["@shadcn/lint"] }"#,
+    )
+    .expect("write oxlintrc");
+
+    let config = create_config(root.to_path_buf());
+    let results = crate::run(&config).expect("analysis should succeed");
+
+    let unused_dev_dependencies: Vec<&str> = results
+        .unused_dev_dependencies
+        .iter()
+        .map(|dep| dep.dep.package_name.as_str())
+        .collect();
+
+    assert!(
+        !unused_dev_dependencies.contains(&"@shadcn/lint"),
+        "@shadcn/lint should be credited when vp lint passes .oxlintrc.jsonc without an oxlint dep, got {unused_dev_dependencies:?}"
+    );
+    assert!(
+        unused_dev_dependencies.contains(&"eslint-plugin-unused-control"),
+        "unreferenced control devDependency must still report, got {unused_dev_dependencies:?}"
+    );
+}

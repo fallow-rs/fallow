@@ -50,25 +50,59 @@ define_plugin! {
     config_patterns: CONFIG_PATTERNS,
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
+    script_config_binaries: ENABLERS,
     resolve_config(config_path, source, root) {
-        config_parser::with_config_ast(source, config_path, |ast| {
-            let mut result = PluginResult::default();
+        resolve_oxlint_config(config_path, source, root, root)
+    },
+    resolve_config_in_project(config_path, source, root, project_root) {
+        resolve_oxlint_config(config_path, source, root, project_root)
+    },
+}
 
-            let imports = ast.imports();
-            for imp in &imports {
-                let dep = crate::resolve::extract_package_name(imp);
-                result.referenced_dependencies.push(dep);
-            }
+fn resolve_oxlint_config(
+    config_path: &Path,
+    source: &str,
+    root: &Path,
+    project_root: &Path,
+) -> PluginResult {
+    let parse_path = if is_module_config(config_path)
+        || config_path
+            .extension()
+            .is_some_and(|ext| ext == "json" || ext == "jsonc")
+    {
+        config_path
+    } else {
+        // Oxlint parses any config file without a JS/TS module extension as
+        // JSONC, including custom `--config` names such as `.oxlintrc.custom`.
+        Path::new(".oxlintrc.jsonc")
+    };
+    config_parser::with_config_ast(source, parse_path, |ast| {
+        let mut result = PluginResult::default();
 
-            credit_parsed_config(&mut result, ast, root, &[]);
-            result
-                .referenced_dependencies
-                .extend(extract_ultracite_selected_js_plugin_dependencies(ast));
+        let imports = ast.imports();
+        for imp in &imports {
+            let dep = crate::resolve::extract_package_name(imp);
+            result.referenced_dependencies.push(dep);
+        }
 
-            result
+        credit_parsed_config(&mut result, ast, config_path, root, project_root, &[]);
+        result
+            .referenced_dependencies
+            .extend(extract_ultracite_selected_js_plugin_dependencies(ast));
+
+        result
+    })
+    .unwrap_or_default()
+}
+
+fn is_module_config(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            MODULE_EXTENSIONS
+                .iter()
+                .any(|module_ext| ext.eq_ignore_ascii_case(module_ext))
         })
-        .unwrap_or_default()
-    }
 }
 
 /// Credit the plugin specifiers of an Oxlint config object: `jsPlugins`,
@@ -83,24 +117,26 @@ pub(super) fn credit_oxlint_config(
     base: &[&str],
 ) {
     config_parser::with_config_ast(source, config_path, |ast| {
-        credit_parsed_config(result, ast, root, base);
+        credit_parsed_config(result, ast, config_path, root, root, base);
     });
 }
 
 fn credit_parsed_config(
     result: &mut PluginResult,
     ast: &config_parser::ParsedConfigAst<'_, '_>,
+    config_path: &Path,
     root: &Path,
+    project_root: &Path,
     base: &[&str],
 ) {
-    let config_path = ast.path;
     let (specifiers, presets) = read_config(ast, base).unwrap_or_default();
     for specifier in specifiers {
-        credit_config_specifier(result, config_path, root, &specifier);
+        credit_config_specifier(result, config_path, root, project_root, &specifier);
     }
     let importer = absolute_config_path(config_path, root);
     let mut reader = PresetReader {
         root,
+        project_root,
         primary: ast,
         primary_path: &importer,
         visited: FxHashSet::default(),
@@ -126,6 +162,7 @@ fn read_config(
 
 struct PresetReader<'p, 'a> {
     root: &'p Path,
+    project_root: &'p Path,
     primary: &'p config_parser::ParsedConfigAst<'p, 'a>,
     primary_path: &'p Path,
     visited: FxHashSet<PathBuf>,
@@ -143,17 +180,19 @@ impl PresetReader<'_, '_> {
         depth: usize,
     ) {
         let root = self.root;
+        let project_root = self.project_root;
         if depth == 0 {
             return;
         }
         for source in sources {
-            let Some(file) = resolve_preset_file(importer, root, source) else {
+            let Some(file) = resolve_preset_file(importer, root, project_root, source) else {
                 continue;
             };
             if !self.visited.insert(file.clone()) {
                 continue;
             }
-            let Some(text) = crate::discover::project_read::read_project_file(root, &file) else {
+            let Some(text) = crate::discover::project_read::read_project_file(project_root, &file)
+            else {
                 continue;
             };
             let preset = if file == self.primary_path && text == self.primary.source {
@@ -165,10 +204,10 @@ impl PresetReader<'_, '_> {
                 continue;
             };
             // A path inside a dependency is not a file of the project.
-            let in_dependency = super::project_glob::is_in_node_modules(&file, root);
+            let in_dependency = super::project_glob::is_in_node_modules(&file, project_root);
             for specifier in specifiers {
                 if !in_dependency || is_package_specifier(&specifier) {
-                    credit_config_specifier(result, &file, root, &specifier);
+                    credit_config_specifier(result, &file, root, project_root, &specifier);
                 }
             }
             self.credit_imported_presets(result, &file, &nested, depth - 1);
@@ -220,10 +259,18 @@ fn default_import_source(program: &Program<'_>, local: &str) -> Option<String> {
 
 /// Resolve the module that an `import` in `importer` names. A package
 /// resolves through `node_modules` and the `exports` map of its manifest.
-fn resolve_preset_file(importer: &Path, root: &Path, source: &str) -> Option<PathBuf> {
+fn resolve_preset_file(
+    importer: &Path,
+    root: &Path,
+    project_root: &Path,
+    source: &str,
+) -> Option<PathBuf> {
     if is_local_specifier(source) {
-        let file =
-            resolve_local_module_file(root, resolve_config_relative_path(importer, root, source));
+        let path = resolve_config_relative_path(importer, root, source);
+        if !fallow_config::may_probe_project_path(project_root, &path) {
+            return None;
+        }
+        let file = resolve_local_module_file(project_root, path);
         return file.is_file().then_some(file);
     }
     if !is_package_specifier(source) {
@@ -231,25 +278,28 @@ fn resolve_preset_file(importer: &Path, root: &Path, source: &str) -> Option<Pat
     }
     let package_name = crate::resolve::extract_package_name(source);
     let package_dir = super::eslint::find_package_dir(importer.parent()?, &package_name)?;
-    let manifest: serde_json::Value = serde_json::from_str(
-        &crate::discover::project_read::read_project_file(root, &package_dir.join("package.json"))?,
-    )
-    .ok()?;
+    let manifest: serde_json::Value =
+        serde_json::from_str(&crate::discover::project_read::read_project_file(
+            project_root,
+            &package_dir.join("package.json"),
+        )?)
+        .ok()?;
     let subpath_key = format!(".{}", source.get(package_name.len()..).unwrap_or_default());
     let entry = super::eslint::resolve_package_entry(&manifest, &subpath_key, &package_dir)?;
     let file = resolve_local_module_file(
-        root,
+        project_root,
         config_parser::lexical_normalize(&package_dir.join(entry)),
     );
     file.is_file().then_some(file)
 }
 
 fn absolute_config_path(config_path: &Path, root: &Path) -> PathBuf {
-    if config_path.is_absolute() {
+    let joined = if config_path.is_absolute() {
         config_path.to_path_buf()
     } else {
         root.join(config_path)
-    }
+    };
+    config_parser::lexical_normalize(&joined)
 }
 
 fn oxlint_config_specifiers(config: &ObjectExpression<'_>) -> Vec<String> {
@@ -428,21 +478,27 @@ fn credit_config_specifier(
     result: &mut PluginResult,
     config_path: &Path,
     root: &Path,
+    project_root: &Path,
     specifier: &str,
 ) {
     if is_local_specifier(specifier) {
         let path = resolve_config_relative_path(config_path, root, specifier);
         // A plugin path out of the project stays as written. A probe would
         // show whether a file there exists.
-        let path = if fallow_config::may_probe_project_path(root, &path) {
-            resolve_local_module_file(root, path)
+        let path = if fallow_config::may_probe_project_path(project_root, &path) {
+            resolve_local_module_file(project_root, path)
         } else {
             path
         };
         // Oxlint loads the default export of a local plugin file (issue #3871).
         if let Ok(relative) = path.strip_prefix(root) {
             result.push_entry_export_credit(
-                config_parser::path_to_config_string(relative),
+                globset::escape(&config_parser::path_to_config_string(relative)),
+                ["default"],
+            );
+        } else if let Some(parent_relative) = config_parser::parent_relative_path(&path, root) {
+            result.push_parent_relative_entry_export_credit(
+                globset::escape(&parent_relative),
                 ["default"],
             );
         }
@@ -477,26 +533,36 @@ fn resolve_config_relative_path(config_path: &Path, root: &Path, specifier: &str
 /// maps back to its source file, the same as a package entry (issue #4034).
 /// An unresolved path stays as written.
 fn resolve_local_module_file(root: &Path, path: PathBuf) -> PathBuf {
+    if !fallow_config::may_probe_project_path(root, &path) {
+        return path;
+    }
     if path.is_file() {
         return path;
     }
-    if let Some(file) = with_module_extension(&path) {
+    if let Some(file) = with_module_extension(root, &path) {
         return file;
     }
     if !path.is_dir() {
         return path;
     }
     let main_file = package_main(root, &path).and_then(|main| {
-        if let Some(source) = crate::discover::output_entry_source_file(&path, &main) {
+        let main_path = config_parser::lexical_normalize(&path.join(&main));
+        if !fallow_config::may_probe_project_path(root, &main_path) {
+            return None;
+        }
+        if let Some(source) = crate::discover::output_entry_source_file(&path, &main)
+            && fallow_config::may_probe_project_path(root, &source)
+        {
             return Some(source);
         }
-        let main_path = config_parser::lexical_normalize(&path.join(main));
         if main_path.is_file() {
             return Some(main_path);
         }
-        with_module_extension(&main_path).or_else(|| index_file(&main_path))
+        with_module_extension(root, &main_path).or_else(|| index_file(root, &main_path))
     });
-    main_file.or_else(|| index_file(&path)).unwrap_or(path)
+    main_file
+        .or_else(|| index_file(root, &path))
+        .unwrap_or(path)
 }
 
 fn package_main(root: &Path, dir: &Path) -> Option<String> {
@@ -509,19 +575,23 @@ fn package_main(root: &Path, dir: &Path) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn with_module_extension(path: &Path) -> Option<PathBuf> {
+fn with_module_extension(root: &Path, path: &Path) -> Option<PathBuf> {
     let file_name = path.file_name()?.to_str()?;
     MODULE_EXTENSIONS
         .iter()
         .map(|extension| path.with_file_name(format!("{file_name}.{extension}")))
-        .find(|candidate| candidate.is_file())
+        .find(|candidate| {
+            fallow_config::may_probe_project_path(root, candidate) && candidate.is_file()
+        })
 }
 
-fn index_file(dir: &Path) -> Option<PathBuf> {
+fn index_file(root: &Path, dir: &Path) -> Option<PathBuf> {
     MODULE_EXTENSIONS
         .iter()
         .map(|extension| dir.join(format!("index.{extension}")))
-        .find(|candidate| candidate.is_file())
+        .find(|candidate| {
+            fallow_config::may_probe_project_path(root, candidate) && candidate.is_file()
+        })
 }
 
 #[cfg(test)]
@@ -1164,5 +1234,98 @@ mod tests {
                 root.join("plugins/local.js")
             ]
         );
+    }
+
+    #[test]
+    fn resolve_config_in_project_uses_project_root_for_workspace_script_config() {
+        let sandbox = tempfile::tempdir().expect("tempdir");
+        let project = sandbox.path().join("project");
+        let package = project.join("packages/web");
+        std::fs::create_dir_all(&package).expect("create package");
+        write_file(
+            &project.join("config/local-plugin.js"),
+            "export default {};\n",
+        );
+        write_file(
+            &project.join("shared/preset.js"),
+            "export default { jsPlugins: ['eslint-plugin-from-preset'] };\n",
+        );
+        write_file(
+            &sandbox.path().join("outside/preset.js"),
+            "export default { jsPlugins: ['eslint-plugin-outside'] };\n",
+        );
+        let config_path = package.join("../../config/oxlint.design-system.config.ts");
+        let source = r#"
+            import sharedPreset from "../shared/preset.js";
+            import outsidePreset from "../../outside/preset.js";
+            export default {
+                extends: [sharedPreset, outsidePreset],
+                jsPlugins: ["@shadcn/lint", "./local-plugin"]
+            };
+        "#;
+        write_file(
+            &project.join("config/oxlint.design-system.config.ts"),
+            source,
+        );
+
+        let result =
+            OxlintPlugin.resolve_config_in_project(&config_path, source, &package, &project);
+
+        assert!(
+            result
+                .referenced_dependencies
+                .contains(&"@shadcn/lint".to_string()),
+            "got {:?}",
+            result.referenced_dependencies
+        );
+        assert!(
+            result
+                .referenced_dependencies
+                .contains(&"eslint-plugin-from-preset".to_string()),
+            "preset inside project root should be read, got {:?}",
+            result.referenced_dependencies
+        );
+        assert!(
+            !result
+                .referenced_dependencies
+                .contains(&"eslint-plugin-outside".to_string()),
+            "preset outside project root must not be read, got {:?}",
+            result.referenced_dependencies
+        );
+        assert!(
+            result
+                .setup_files
+                .contains(&project.join("config/local-plugin.js")),
+            "local jsPlugin inside project root should resolve its extension, got {:?}",
+            result.setup_files
+        );
+        assert!(
+            result.entry_export_credits.iter().any(|rule| {
+                rule.path.pattern == "../../config/local-plugin.js"
+                    && rule.path.parent_relative
+                    && rule.exports == ["default"]
+            }),
+            "parent-relative local jsPlugin should keep its default-export credit, got {:?}",
+            result.entry_export_credits
+        );
+    }
+
+    #[test]
+    fn directory_main_escaping_project_root_is_not_probed() {
+        let sandbox = tempfile::tempdir().expect("tempdir");
+        let root = sandbox.path().join("project");
+        let plugin = root.join("plugin");
+        write_file(
+            &sandbox.path().join("outside/secret.js"),
+            "export default {};\n",
+        );
+        write_file(
+            &plugin.join("package.json"),
+            r#"{ "name": "plugin", "main": "../../outside/secret.js" }"#,
+        );
+        write_file(&plugin.join("index.js"), "export default {};\n");
+
+        let resolved = resolve_local_module_file(&root, plugin.clone());
+        assert_eq!(resolved, plugin.join("index.js"));
     }
 }
