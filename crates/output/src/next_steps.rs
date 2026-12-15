@@ -74,7 +74,7 @@ fallow_types::flag_set! {
 /// Runtime-independent inputs for standalone dead-code next steps.
 #[derive(Debug, Clone, Copy)]
 pub struct DeadCodeNextStepsInput<'a> {
-    /// Settings for this run.
+    /// Conditions for setup, audit and plugin suggestions.
     pub flags: DeadCodeNextStepsInputFlags,
     /// Analysis results the steps are derived from.
     pub results: &'a AnalysisResults,
@@ -140,7 +140,7 @@ fallow_types::flag_set! {
 /// Runtime-independent inputs for bare `fallow` combined next steps.
 #[derive(Debug, Clone)]
 pub struct CombinedNextStepsInput<'a> {
-    /// Settings for this run.
+    /// Findings and project conditions that determine the suggested commands.
     pub flags: CombinedNextStepsInputFlags,
     /// Unused-export trace target, when the caller selected one.
     pub trace_unused_export: Option<TraceUnusedExportInput>,
@@ -184,7 +184,7 @@ fallow_types::flag_set! {
 /// Runtime-independent inputs for standalone health next steps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HealthNextStepsInput<'a> {
-    /// Settings for this run.
+    /// Health findings and project conditions that determine the suggested commands.
     pub flags: HealthNextStepsInputFlags,
     /// Local impact digest counters, when a digest is available.
     pub impact_digest: Option<ImpactDigestCounts>,
