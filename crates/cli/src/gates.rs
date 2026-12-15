@@ -332,7 +332,8 @@ fn error_count_outcome(error_findings: usize, enforced: bool) -> GateOutcome {
 }
 
 /// The default exit rule of `health`: a complexity finding whose
-/// `complexity-*` rule is `error` fails the run.
+/// `complexity-*` rule is `error`, or a styling finding whose `css-*` rule is
+/// `error`, fails the run.
 /// Also the verdict of the health section of the combined run.
 ///
 /// `observed` is the number of findings at `error` severity, so a reader of
@@ -556,8 +557,9 @@ pub struct HealthGateInputs<'a> {
     pub baseline_staleness: Option<&'a fallow_output::BaselineStaleness>,
     /// `--fail-on-stale-baseline`.
     pub fail_on_stale_baseline: bool,
-    /// The number of complexity findings whose `complexity-*` rule is
-    /// `error`.
+    /// The number of health findings at `error` severity (complexity findings
+    /// whose `complexity-*` rule is `error` plus styling findings whose `css-*`
+    /// rule is `error`).
     pub blocking_findings: usize,
     /// The metadata of the type-aware coupling pass, when it ran.
     pub type_aware_meta: Option<&'a fallow_types::envelope::TypeAwareMeta>,
@@ -836,8 +838,8 @@ pub struct CombinedGateInputs<'a> {
     /// The number of findings at `error` severity in the dead-code section,
     /// when it ran.
     pub error_findings: Option<usize>,
-    /// The number of findings in the health section whose `complexity-*`
-    /// rule is `error`, when it ran.
+    /// The number of findings in the health section at `error` severity, when
+    /// it ran.
     pub health_blocking_findings: Option<usize>,
     /// The coverage-gap gate of the health section when the `coverage-gaps`
     /// rule is `error`: whether the run has gaps.

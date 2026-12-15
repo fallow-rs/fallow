@@ -108,7 +108,7 @@ pub(in crate::report) fn print_health_human(input: &PrintHealthHumanInput<'_>) {
 
     if !quiet {
         if type_coupling.is_some()
-            && report.findings.is_empty()
+            && !has_findings
             && report.coverage_gaps.is_none()
             && report.runtime_coverage.is_none()
         {

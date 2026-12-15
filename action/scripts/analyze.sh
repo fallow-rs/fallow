@@ -2069,7 +2069,7 @@ fi
 case "$INPUT_COMMAND" in
   dead-code|check|architecture) ISSUES=$(jq -r '.total_issues' "$RESULTS_FILE") ;;
   dupes)           ISSUES=$(jq -r '.stats.clone_groups' "$RESULTS_FILE") ;;
-  health)          ISSUES=$(jq -r '((.summary.baseline_staleness.remaining_findings // .summary.functions_above_threshold // 0) + ((.runtime_coverage.findings // []) | map(select(.verdict == "safe_to_delete" or .verdict == "review_required" or .verdict == "low_traffic")) | length))' "$RESULTS_FILE") ;;
+  health)          ISSUES=$(jq -r '((.summary.baseline_staleness.remaining_findings // .summary.functions_above_threshold // 0) + ((.runtime_coverage.findings // []) | map(select(.verdict == "safe_to_delete" or .verdict == "review_required" or .verdict == "low_traffic")) | length) + ((.styling_findings // []) | map(select(.effective_severity == "error")) | length))' "$RESULTS_FILE") ;;
   audit)           ISSUES=$(jq -r 'if (.attribution.gate // "new-only") == "all" then ((.summary.dead_code_issues // 0) + (.summary.complexity_findings // 0) + (.summary.duplication_clone_groups // 0) + ((.complexity.styling_findings // []) | length) + (.attribution.diff_risk_introduced // 0)) else ((.attribution.dead_code_introduced // 0) + (.attribution.complexity_introduced // 0) + (if (.attribution.worsened // "warn") == "error" then (.attribution.complexity_worsened // 0) else 0 end) + (.attribution.duplication_introduced // 0) + (.attribution.styling_introduced // 0) + (.attribution.diff_risk_introduced // 0)) end' "$RESULTS_FILE") ;;
   security)        ISSUES=$(jq -r 'if .gate then (.gate.new_count // 0) else (.summary.security_findings // ((.security_findings // []) | length)) end' "$RESULTS_FILE") ;;
   fix)             ISSUES=$(jq -r '(.fixes | length)' "$RESULTS_FILE") ;;
@@ -2160,11 +2160,13 @@ if [ "${INPUT_FAIL_ON_ISSUES:-}" = "true" ]; then
     if [ "$VERDICT" = "fail" ]; then
       GATE_FAILURES+=("Fallow audit failed (gate: ${INPUT_GATE:-new-only}, ${ISSUES} finding(s) at error severity in changed files).")
     fi
-  elif [ "$GATE_ISSUES" -gt 0 ] && [ "$(read_gate_member health-findings status)" != "skipped" ]; then
+  elif [ "$GATE_ISSUES" -gt 0 ] \
+    && [ "$(read_gate_member health-findings status)" != "skipped" ] \
+    && { [ "$INPUT_COMMAND" != "health" ] || [ "$(read_gate_member health-findings enforced)" != "false" ]; }; then
     # `--min-score` turns the CLI's findings rule off ("complexity findings
-    # become informational"), and the envelope says so with
-    # `health-findings: skipped`. Counting them here would fail a run the CLI
-    # deliberately passed, which is the inversion issue #2682 describes.
+    # become informational"), and `--report-only` keeps standalone health
+    # unenforced (`enforced: false`). Counting them here would fail a run the
+    # CLI deliberately passed, which is the inversion issue #2682 describes.
     case "$INPUT_COMMAND" in
       dead-code|check) GATE_FAILURES+=("Fallow found $(count_noun "$GATE_ISSUES" "unused code issue" "unused code issues")${GATE_ISSUES_LABEL}.") ;;
       architecture)    GATE_FAILURES+=("Fallow found $(count_noun "$GATE_ISSUES" "architecture issue" "architecture issues")${GATE_ISSUES_LABEL}.") ;;

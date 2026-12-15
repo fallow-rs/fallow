@@ -6100,6 +6100,36 @@ else
   fail "count: that run still passes" "got $GATE_EXIT: $GATE_STDOUT"
 fi
 
+# Error-level styling findings count toward health issues and fail fail-on-issues,
+# while warn-level styling findings stay advisory (#6606).
+run_gate_analyze "$(gate_envelope '{"health-findings":{"status":"fail","enforced":true,"observed":1.0,"threshold_label":"error"}}' '"summary":{"functions_above_threshold":0},"styling_findings":[{"code":"css-broken-reference","sub_kind":"undefined-keyframes","path":"app.css","line":1,"value":"missing","effective_severity":"error"},{"code":"css-token-drift","sub_kind":"tailwind-arbitrary-value","path":"app.css","line":2,"value":"w-[13px]","effective_severity":"warn"}]')" \
+  INPUT_COMMAND="health" INPUT_FAIL_ON_ISSUES="true"
+assert_contains "$GATE_OUTPUTS" "issues=1" \
+  "count: health counts error-level styling findings only"
+if [ "$GATE_EXIT" = "1" ]; then
+  pass "count: health error-level styling finding fails fail-on-issues"
+else
+  fail "count: health error-level styling finding fails fail-on-issues" "got $GATE_EXIT: $GATE_STDOUT"
+fi
+
+run_gate_analyze "$(gate_envelope '{"health-findings":{"status":"pass","enforced":true,"observed":0.0,"threshold_label":"error"}}' '"summary":{"functions_above_threshold":0},"styling_findings":[{"code":"css-broken-reference","sub_kind":"undefined-keyframes","path":"app.css","line":1,"value":"missing","effective_severity":"warn"}]')" \
+  INPUT_COMMAND="health" INPUT_FAIL_ON_ISSUES="true"
+assert_contains "$GATE_OUTPUTS" "issues=0" \
+  "count: health warn-level styling finding does not increment issues"
+if [ "$GATE_EXIT" = "0" ]; then
+  pass "count: health warn-level styling finding leaves job green"
+else
+  fail "count: health warn-level styling finding leaves job green" "got $GATE_EXIT: $GATE_STDOUT"
+fi
+
+run_gate_analyze "$(gate_envelope '{"health-findings":{"status":"fail","enforced":false,"observed":1.0,"threshold_label":"error"}}' '"summary":{"functions_above_threshold":0},"styling_findings":[{"code":"css-broken-reference","sub_kind":"undefined-keyframes","path":"app.css","line":1,"value":"missing","effective_severity":"error"}]')" \
+  INPUT_COMMAND="health" INPUT_FAIL_ON_ISSUES="true"
+if [ "$GATE_EXIT" = "0" ]; then
+  pass "count: standalone health with unenforced health-findings leaves job green"
+else
+  fail "count: standalone health with unenforced health-findings leaves job green" "got $GATE_EXIT: $GATE_STDOUT"
+fi
+
 run_gate_analyze "$(gate_envelope '{"audit-verdict":{"status":"warn","enforced":true}}' '"verdict":"warn","attribution":{"gate":"new-only","dead_code_introduced":2,"complexity_introduced":0,"duplication_introduced":0,"styling_introduced":0}')" \
   INPUT_COMMAND="audit" INPUT_FAIL_ON_ISSUES="true" INPUT_GATE="new-only"
 assert_contains "$GATE_STDOUT" "::warning::Fallow audit found 2 introduced issues in changed files" \

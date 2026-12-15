@@ -891,7 +891,7 @@ fn health_gate_outcomes(
         min_severity: options.gates.min_severity.map(|floor| {
             (
                 floor,
-                blocking_findings(result)
+                blocking_complexity_findings(result)
                     .filter(|finding| finding.severity >= floor)
                     .count(),
             )
@@ -906,7 +906,7 @@ fn health_gate_outcomes(
             .then(|| has_failing_runtime_coverage(result)),
         baseline_staleness: result.report.summary.baseline_staleness.as_ref(),
         fail_on_stale_baseline: options.gates.fail_on_stale_baseline,
-        blocking_findings: blocking_findings(result).count(),
+        blocking_findings: blocking_findings_count(result),
         type_aware_meta: result.type_aware_meta.as_ref(),
         parse_error: health_parse_error_outcome(result, options),
         stale_threshold_override: health_stale_threshold_override_outcome(result, options),
@@ -1275,24 +1275,39 @@ fn score_gate_failed(result: &HealthResult, options: HealthPrintOptions<'_>) -> 
 
 fn findings_gate_failed(result: &HealthResult, options: HealthPrintOptions<'_>) -> bool {
     if let Some(min_sev) = options.gates.min_severity {
-        blocking_findings(result).any(|f| f.severity >= min_sev)
+        blocking_complexity_findings(result).any(|f| f.severity >= min_sev)
     } else if options.gates.min_score.is_none() {
-        blocking_findings(result).next().is_some()
+        blocking_findings_count(result) > 0
     } else {
         false
     }
 }
 
-/// The findings whose `complexity-*` rule is `error`.
+/// Complexity findings whose `complexity-*` rule resolves to `error`.
 ///
 /// The rule applies first. `--min-severity` then filters these findings by
 /// band, so a `warn` finding never fails the run, whatever its band.
-fn blocking_findings(result: &HealthResult) -> impl Iterator<Item = &fallow_output::HealthFinding> {
+fn blocking_complexity_findings(
+    result: &HealthResult,
+) -> impl Iterator<Item = &fallow_output::HealthFinding> {
     result
         .report
         .findings
         .iter()
         .filter(|finding| finding.blocks())
+}
+
+/// Total blocking findings for the `health-findings` gate: complexity findings
+/// whose `complexity-*` rule resolves to `error`, plus styling findings whose
+/// `css-*` rule resolves to `error`.
+pub fn blocking_findings_count(result: &HealthResult) -> usize {
+    blocking_complexity_findings(result).count()
+        + result
+            .report
+            .styling_findings
+            .iter()
+            .filter(|finding| finding.blocks())
+            .count()
 }
 
 fn has_failing_runtime_coverage(result: &HealthResult) -> bool {
@@ -1316,7 +1331,7 @@ fn maybe_print_score_gate_note(result: &HealthResult, options: HealthPrintOption
     if options.gates.min_score.is_none()
         || options.gates.min_severity.is_some()
         || options.quiet
-        || result.report.findings.is_empty()
+        || (result.report.findings.is_empty() && result.report.styling_findings.is_empty())
         || !matches!(result.config.output, OutputFormat::Human)
     {
         return;
