@@ -588,8 +588,13 @@ $child.Id | Set-Content -NoNewline -LiteralPath $DescendantPidPath
             descendant_pid_path.to_string_lossy().into_owned(),
         ];
 
+        // Only absolute test paths select a fixture instead of a signed extension.
+        let powershell = std::path::PathBuf::from(
+            std::env::var_os("SystemRoot").expect("Windows system directory"),
+        )
+        .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
         let output = run_extension_sync(
-            "powershell.exe",
+            powershell.to_str().expect("PowerShell path"),
             "test",
             &args,
             Instant::now() + FIXTURE_COMPLETION_TIMEOUT,

@@ -656,6 +656,11 @@ jobs:
         with:
           tool: cargo-nextest
 
+      # The MCP tests sign a private installation of both executables.
+      # Building the unit test harness for a binary does not build the executable.
+      - name: Build extensions for the MCP tests
+        run: cargo build --locked --workspace --bin fallow-connect --bin fallow-coverage
+
       - name: Run tests
         # Benchmark targets exceed this job's timeout and are covered by the
         # dedicated benchmark workflows. Nextest runs each test in its own

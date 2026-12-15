@@ -4305,6 +4305,7 @@ test("the Check, Lint and contracts, and Windows jobs run each step exactly once
   const workflow = readWorkflow(".github/workflows/ci.yml");
   const jobs = {
     check: [
+      "Build extensions for the MCP tests",
       "Run tests",
       "Upload test report",
       "Run coverage producer conformance",
