@@ -2,7 +2,7 @@
 //! sites, props, and hooks, surfaced as ambient editor context (an LSP code
 //! lens above each component plus per-prop hovers).
 //!
-//! NOT a rule, finding, IssueKind, severity, or `total_issues` input. It is the
+//! NOT a rule, finding, Rule, severity, or `total_issues` input. It is the
 //! component-level sibling of the descriptive [`compute_render_fan_in`] metric:
 //! both read the already-extracted React IR (`component_functions`,
 //! `react_props`, `hook_uses`, `render_edges`) and derive per-component context

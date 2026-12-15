@@ -622,10 +622,7 @@ mod tests {
     /// brackets, so the pre-parse bracket guard does not stop it.
     const ASSIGNMENT_CHAIN_DEPTH: usize = 4_000;
 
-    // A stack overflow aborts the process, so the probe re-runs this test
-    // binary as a child without RUST_MIN_STACK (pinned to 16 MiB in
-    // .cargo/config.toml). The child test thread then has the 2 MiB default
-    // stack of an MCP blocking thread.
+    // A stack overflow aborts the process. Run the probe in a child test binary.
     #[test]
     fn decision_surface_parses_on_the_worker_stack() {
         if std::env::var_os(STACK_PROBE_ENV).is_some() {
@@ -639,7 +636,6 @@ mod tests {
             .arg(STACK_PROBE_TEST)
             .arg("--nocapture")
             .env(STACK_PROBE_ENV, "1")
-            .env_remove("RUST_MIN_STACK")
             .output()
             .expect("stack probe child should start");
 

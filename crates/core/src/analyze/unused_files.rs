@@ -1,7 +1,7 @@
 use crate::discover::FileId;
 use crate::graph::ModuleGraph;
 use crate::results::UnusedFile;
-use crate::suppress::{IssueKind, SuppressionContext};
+use crate::suppress::{Rule, SuppressionContext};
 
 use super::predicates::{is_config_file, is_html_file};
 
@@ -58,7 +58,7 @@ pub fn find_unused_file_scan(
         .filter(|m| !has_reachable_importer(m.file_id, graph))
         .filter(|m| !has_reachable_export_reference(m.file_id, graph))
         .filter(|m| m.path.exists())
-        .partition(|m| suppressions.is_file_suppressed(m.file_id, IssueKind::UnusedFile));
+        .partition(|m| suppressions.is_file_suppressed(m.file_id, Rule::UnusedFile));
     UnusedFileScan {
         files: reported
             .into_iter()
@@ -379,7 +379,7 @@ mod tests {
             .collect();
         let graph = ModuleGraph::build(&resolved_modules, &entry_points, &files);
 
-        let supps = vec![Suppression::issue(0, 1, IssueKind::UnusedFile)];
+        let supps = vec![Suppression::issue(0, 1, Rule::UnusedFile)];
         let supps_slice: &[Suppression] = &supps;
         let mut supp_map: FxHashMap<FileId, &[Suppression]> = FxHashMap::default();
         supp_map.insert(FileId(1), supps_slice);

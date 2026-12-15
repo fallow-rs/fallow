@@ -8,12 +8,10 @@
     reason = "tests use expect to keep fixture setup concise"
 )]
 
-use fallow_api::{
-    AnalysisOptions, AuditGate, AuditOptions, run_audit, serialize_audit_programmatic_json,
-};
+use fallow_api::{AnalysisOptions, AuditGate, AuditOptions, serialize_audit_programmatic_json};
 use serde_json::Value;
 
-use crate::common::{commit, git, write};
+use crate::common::{commit, git, run_audit, write};
 
 const ENTRY_INDEX_AND_EXTRA: &str = r#"{"entry": ["src/index.ts", "scripts/extra.ts"]}"#;
 const ENTRY_INDEX: &str = r#"{"entry": ["src/index.ts"]}"#;

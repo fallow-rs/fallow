@@ -41,53 +41,10 @@ pub struct DeadCodeOptions {
     pub changed_workspaces: Option<String>,
     pub explain: Option<bool>,
     pub type_aware: Option<TypeAwareOptions>,
-    pub unused_files: Option<bool>,
-    pub unused_exports: Option<bool>,
-    /// Packages that the project does not use.
-    pub unused_deps: Option<bool>,
-    /// Type-only and test-only dependencies and dev dependencies used in production.
-    pub misplaced_deps: Option<bool>,
-    pub unused_types: Option<bool>,
-    pub private_type_leaks: Option<bool>,
-    pub deprecated_exports_in_use: Option<bool>,
-    pub unused_enum_members: Option<bool>,
-    pub unused_class_members: Option<bool>,
-    pub unused_namespace_members: Option<bool>,
-    pub unused_protected_class_members: Option<bool>,
-    pub namespace_escapes: Option<bool>,
-    pub test_only_exports: Option<bool>,
-    pub low_signal_tests: Option<bool>,
-    pub unused_store_members: Option<bool>,
-    pub unprovided_injects: Option<bool>,
-    pub unrendered_components: Option<bool>,
-    pub unused_component_props: Option<bool>,
-    pub absent_component_props: Option<bool>,
-    pub constant_parameters: Option<bool>,
-    pub unused_component_emits: Option<bool>,
-    pub unused_component_inputs: Option<bool>,
-    pub unused_component_outputs: Option<bool>,
-    pub unused_svelte_events: Option<bool>,
-    pub unused_effect_layers: Option<bool>,
-    pub unused_tagged_errors: Option<bool>,
-    pub unproduced_catch_tags: Option<bool>,
-    pub unused_server_actions: Option<bool>,
-    pub unused_load_data_keys: Option<bool>,
-    pub unresolved_imports: Option<bool>,
-    pub unlisted_deps: Option<bool>,
-    pub unlisted_binaries: Option<bool>,
-    pub duplicate_exports: Option<bool>,
-    pub duplicate_export_aliases: Option<bool>,
-    pub circular_deps: Option<bool>,
-    pub re_export_cycles: Option<bool>,
-    pub package_cycles: Option<bool>,
-    pub boundary_violations: Option<bool>,
-    pub policy_violations: Option<bool>,
-    pub stale_suppressions: Option<bool>,
-    pub unused_catalog_entries: Option<bool>,
-    pub empty_catalog_groups: Option<bool>,
-    pub unresolved_catalog_references: Option<bool>,
-    pub unused_dependency_overrides: Option<bool>,
-    pub misconfigured_dependency_overrides: Option<bool>,
+    /// Report only these selector names, without the leading dashes.
+    pub only: Option<Vec<String>>,
+    /// Exclude these selector names from the default report.
+    pub skip: Option<Vec<String>>,
     pub files: Option<Vec<String>>,
     pub include_entry_exports: Option<bool>,
     pub show_cascade: Option<bool>,
@@ -447,24 +404,37 @@ fn parse_target_effort(value: Option<String>) -> napi::Result<Option<api::Target
     }
 }
 
-macro_rules! impl_node_filters {
-    (
-        registered { $($variant:ident $field:ident $selector:literal,)* }
-        inventory { $inventory:ident $inventory_field:ident $inventory_code:literal }
-        baseline { $($local:tt)* }
-    ) => {
-        impl DeadCodeOptions {
-            fn filters(&self) -> api::DeadCodeFilters {
-                api::DeadCodeFilters {
-                    $inventory_field: false,
-                    $($field: self.$field.unwrap_or(false),)*
-                }
-            }
-        }
-    };
+fn parse_selectors(field: &str, names: &[String]) -> napi::Result<api::SelectorSet> {
+    use fallow_types::rules::{SELECTORS, SelectorSurface};
+
+    let mut selected = api::SelectorSet::empty();
+    for name in names {
+        let selector = api::Selector::from_registry_selector(name).ok_or_else(|| {
+            let allowed = SELECTORS
+                .iter()
+                .filter(|row| row.surface == SelectorSurface::Registered)
+                .map(|row| row.flag)
+                .collect::<Vec<_>>();
+            invalid_enum_value(field, name, &allowed)
+        })?;
+        selected.insert(selector);
+    }
+    Ok(selected)
 }
 
-api::dead_code_filter_fields!(impl_node_filters);
+impl DeadCodeOptions {
+    fn selection(&self) -> napi::Result<api::Selection<api::SelectorSet>> {
+        match (&self.only, &self.skip) {
+            (Some(_), Some(_)) => Err(napi::Error::new(
+                Status::InvalidArg,
+                "Use either `only` or `skip` for dead-code selectors.",
+            )),
+            (Some(names), None) => Ok(api::Selection::Only(parse_selectors("only", names)?)),
+            (None, Some(names)) => Ok(api::Selection::AllExcept(parse_selectors("skip", names)?)),
+            (None, None) => Ok(api::Selection::Default),
+        }
+    }
+}
 
 impl ToApiOptions for DeadCodeOptions {
     type Api = api::DeadCodeOptions;
@@ -472,7 +442,7 @@ impl ToApiOptions for DeadCodeOptions {
     fn to_api(self, env: EnvSnapshot) -> napi::Result<api::DeadCodeOptions> {
         let value = self;
         Ok(api::DeadCodeOptions {
-            filters: value.filters(),
+            selection: value.selection()?,
             finding_ids: value.finding_ids.unwrap_or_default(),
             analysis: map_common_options(
                 CommonOptionsInput {
@@ -1029,42 +999,52 @@ mod tests {
         }
     }
 
-    fn assert_every_filter_on(filters: &api::DeadCodeFilters) {
-        use fallow_types::rules::{Selector, SelectorSurface};
-
-        let selected = filters.to_filter_set();
-        for &filter in Selector::ALL {
-            assert_eq!(
-                selected.contains(filter),
-                filter.surface() == SelectorSurface::Registered,
-                "{filter:?}"
-            );
+    #[test]
+    fn selector_lists_reject_conflicts_and_suggest_registered_names() {
+        for (only, skip, message) in [
+            (Some(vec![]), Some(vec![]), "either `only` or `skip`"),
+            (
+                Some(vec!["unused-file".into()]),
+                None,
+                "did you mean `unused-files`",
+            ),
+            (None, Some(vec!["shared-state".into()]), "invalid `skip`"),
+            (Some(vec!["route-collision".into()]), None, "invalid `only`"),
+            (None, Some(vec!["--unused-files".into()]), "invalid `skip`"),
+        ] {
+            let error = to_api(DeadCodeOptions {
+                only,
+                skip,
+                ..Default::default()
+            })
+            .unwrap_err();
+            assert_eq!(error.status, Status::InvalidArg);
+            assert!(error.reason.contains(message), "{}", error.reason);
         }
     }
 
     #[test]
-    fn absent_component_prop_opt_in_maps_without_enabling_unused_props() {
-        let options = to_api(DeadCodeOptions {
-            absent_component_props: Some(true),
-            ..DeadCodeOptions::default()
-        })
-        .expect("options");
-        assert!(options.filters.absent_component_props);
-        assert!(!options.filters.unused_component_props);
-        let defaults = to_api(DeadCodeOptions::default()).expect("defaults");
-        assert!(!defaults.filters.absent_component_props);
-    }
-
-    #[test]
-    fn constant_parameter_opt_in_maps_to_its_filter() {
-        let options = to_api(DeadCodeOptions {
-            constant_parameters: Some(true),
-            ..DeadCodeOptions::default()
-        })
-        .expect("options");
-        assert!(options.filters.constant_parameters);
-        let defaults = to_api(DeadCodeOptions::default()).expect("defaults");
-        assert!(!defaults.filters.constant_parameters);
+    fn empty_only_selects_nothing_and_skip_does_not_opt_in() {
+        let empty = api::SelectorSet::empty();
+        assert_eq!(
+            DeadCodeOptions::default().selection().unwrap(),
+            api::Selection::Default
+        );
+        let options = DeadCodeOptions {
+            only: Some(vec![]),
+            ..Default::default()
+        };
+        assert_eq!(options.selection().unwrap(), api::Selection::Only(empty));
+        let options = DeadCodeOptions {
+            skip: Some(vec!["unused-files".into()]),
+            ..Default::default()
+        };
+        let selection = options.selection().unwrap();
+        assert_eq!(
+            selection,
+            api::Selection::AllExcept(empty.with(api::Selector::UnusedFiles))
+        );
+        assert!(selection.explicit().is_empty());
     }
 
     #[test]
@@ -1088,51 +1068,8 @@ mod tests {
                 projects: Some(vec!["tsconfig.json".to_string()]),
                 require: Some("complete".to_string()),
             }),
-            unused_files: Some(true),
-            unused_exports: Some(true),
-            unused_deps: Some(true),
-            misplaced_deps: Some(true),
-            unused_types: Some(true),
-            private_type_leaks: Some(true),
-            deprecated_exports_in_use: Some(true),
-            unused_enum_members: Some(true),
-            unused_class_members: Some(true),
-            unused_namespace_members: Some(true),
-            unused_protected_class_members: Some(true),
-            namespace_escapes: Some(true),
-            test_only_exports: Some(true),
-            low_signal_tests: Some(true),
-            unused_store_members: Some(true),
-            unprovided_injects: Some(true),
-            unrendered_components: Some(true),
-            unused_component_props: Some(true),
-            absent_component_props: Some(true),
-            constant_parameters: Some(true),
-            unused_component_emits: Some(true),
-            unused_component_inputs: Some(true),
-            unused_component_outputs: Some(true),
-            unused_svelte_events: Some(true),
-            unused_effect_layers: Some(true),
-            unused_tagged_errors: Some(true),
-            unproduced_catch_tags: Some(true),
-            unused_server_actions: Some(true),
-            unused_load_data_keys: Some(true),
-            unresolved_imports: Some(true),
-            unlisted_deps: Some(true),
-            unlisted_binaries: Some(true),
-            duplicate_exports: Some(true),
-            duplicate_export_aliases: Some(true),
-            circular_deps: Some(true),
-            re_export_cycles: Some(true),
-            package_cycles: Some(true),
-            boundary_violations: Some(true),
-            policy_violations: Some(true),
-            stale_suppressions: Some(true),
-            unused_catalog_entries: Some(true),
-            empty_catalog_groups: Some(true),
-            unresolved_catalog_references: Some(true),
-            unused_dependency_overrides: Some(true),
-            misconfigured_dependency_overrides: Some(true),
+            only: Some(vec!["unused-files".into(), "unused-deps".into()]),
+            skip: None,
             files: Some(vec!["src/app.ts".to_string(), "src/lib.ts".to_string()]),
             include_entry_exports: Some(true),
             show_cascade: Some(true),
@@ -1162,7 +1099,14 @@ mod tests {
             Some(vec!["apps/web".to_string()])
         );
         assert!(options.analysis.explain);
-        assert_every_filter_on(&options.filters);
+        assert_eq!(
+            options.selection,
+            api::Selection::Only(
+                api::SelectorSet::empty()
+                    .with(api::Selector::UnusedFiles)
+                    .with(api::Selector::UnusedDeps)
+            )
+        );
         assert_eq!(
             options.files,
             vec![Path::new("src/app.ts"), Path::new("src/lib.ts")]
@@ -1430,11 +1374,9 @@ mod tests {
                 threads: Some(1),
                 ..api::AnalysisOptions::default()
             },
-            filters: api::DeadCodeFilters {
-                shared_state: false,
-                unused_exports: true,
-                ..api::DeadCodeFilters::default()
-            },
+            selection: api::Selection::Only(
+                api::SelectorSet::empty().with(api::Selector::UnusedExports),
+            ),
             ..api::DeadCodeOptions::default()
         };
         let mut task = ProgrammaticTask::new(move || {

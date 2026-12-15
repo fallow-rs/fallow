@@ -2214,7 +2214,7 @@ fn collect_component_template_units_attributes_owners_and_respects_suppression()
         .push(crate::suppress::Suppression::issue(
             1,
             0,
-            crate::suppress::IssueKind::Complexity,
+            crate::suppress::Rule::Complexity,
         ));
     let suppressed_modules = vec![suppressed_module];
     let suppressed =

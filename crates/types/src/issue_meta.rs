@@ -4,7 +4,6 @@ use std::sync::LazyLock;
 
 pub use crate::host_capabilities::{HostCapabilities, HostCapability};
 use crate::rules::{RULES, Rule, RuleDescriptor};
-use crate::suppress::IssueKind;
 #[path = "issue_meta_derived.rs"]
 mod derived;
 use derived::{
@@ -45,7 +44,7 @@ pub struct IssueResultMeta {
 mod results;
 pub use results::ISSUE_RESULT_META;
 
-/// Canonical names and aliases accepted by `IssueKind::parse`.
+/// Canonical names and aliases accepted by `Rule::parse`.
 pub static KNOWN_ISSUE_KIND_NAMES: LazyLock<Vec<&'static str>> =
     LazyLock::new(known_issue_kind_names_from_meta);
 

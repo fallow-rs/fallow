@@ -18,6 +18,7 @@ crate-type = ["cdylib"]
 doctest = false
 
 [dependencies]
+fallow-types = { workspace = true }
 fallow-api = { workspace = true, default-features = true }
 napi = { version = "3", features = ["serde-json", "tokio_rt"] }
 napi-derive = "3"
@@ -28,5 +29,4 @@ napi-build = "2"
 
 [dev-dependencies]
 fallow-api = { workspace = true, default-features = true, features = ["testing"] }
-fallow-types = { workspace = true }
 tempfile = { workspace = true }

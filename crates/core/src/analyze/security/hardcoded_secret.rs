@@ -12,7 +12,7 @@ use fallow_types::results::{
     SecurityFinding, SecurityFindingKind, SecuritySeverity, TraceHop, TraceHopRole,
 };
 use fallow_types::security_stable_id::SecurityStableIdInput;
-use fallow_types::suppress::IssueKind;
+use fallow_types::suppress::Rule;
 
 use super::tainted_sink::{TaintedSinkContext, build_actions, is_low_value_anchor};
 use super::{LineOffsetsMap, byte_offset_to_line_col};
@@ -116,7 +116,7 @@ fn collect_module_secret_candidates(
     let file_id = node.file_id;
     if ctx
         .suppressions
-        .is_file_suppressed(file_id, IssueKind::SecuritySink)
+        .is_file_suppressed(file_id, Rule::SecuritySink)
     {
         return;
     }
@@ -127,7 +127,7 @@ fn collect_module_secret_candidates(
         };
         if ctx
             .suppressions
-            .is_suppressed(file_id, finding.line, IssueKind::SecuritySink)
+            .is_suppressed(file_id, finding.line, Rule::SecuritySink)
         {
             candidates.suppressed.push(finding);
         } else {

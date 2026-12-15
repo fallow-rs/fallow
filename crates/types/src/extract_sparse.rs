@@ -349,7 +349,7 @@ sparse_group!(
 /// Suppression diagnostics and threshold overrides.
 #[derive(Debug, Clone, Default)]
 pub struct SuppressionExtras {
-    /// Suppression tokens that parse to no `IssueKind`, reported as stale (issue #449).
+    /// Suppression tokens that parse to no `Rule`, reported as stale (issue #449).
     pub unknown_suppression_kinds: Vec<crate::suppress::UnknownSuppressionKind>,
     /// Range suppression markers with a problem. They have no effect.
     pub range_marker_problems: Vec<crate::suppress::RangeMarkerProblem>,

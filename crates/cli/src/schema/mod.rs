@@ -19,7 +19,7 @@ use fallow_output::issue_output_contract_by_code;
 use fallow_types::issue_meta::{issue_is_fixable, issue_meta_by_code};
 use fallow_types::mcp_manifest::{MCP_RESOURCES, MCP_TOOLS, RUNTIME_COVERAGE_LICENSE_NOTE};
 use fallow_types::rules::RULES;
-use fallow_types::suppress::IssueKind;
+use fallow_types::suppress::Rule;
 
 #[cfg(test)]
 use crate::Cli;
@@ -210,7 +210,7 @@ struct IssueTypeMeta {
     counts_in_total: bool,
     fixable: bool,
     /// `(suppression token, file_level)` when comment-suppressible. The
-    /// token MUST round-trip through `IssueKind::parse`; a test below
+    /// token MUST round-trip through `Rule::parse`; a test below
     /// enforces it so agents never copy a no-op suppression comment.
     suppress: Option<(&'static str, bool)>,
     note: Option<&'static str>,
@@ -275,9 +275,7 @@ fn security_categories_schema() -> serde_json::Value {
 fn issue_types_schema() -> serde_json::Value {
     // A flat map of config_key -> default severity string, serialized ONCE from
     // RulesConfig::default() through the shared fallow-api accessor. It covers
-    // every rule that has a `rules.*` config field, including rules that carry
-    // no distinct IssueKind (e.g. unused-optional-dependency, whose finding
-    // folds into another kind but which is independently configurable).
+    // every rule with a config key, including rules that share a suppression.
     let default_severities = fallow_api::schemas::default_rule_severities();
     let mut rows = Vec::new();
     for rule in CHECK_RULES {
@@ -316,11 +314,11 @@ fn issue_types_schema() -> serde_json::Value {
 /// / `invalid_client_export` gate on `declared_deps.contains("next")`;
 /// `misplaced_directive` / `mixed_client_server_barrel` gate on the broader
 /// framework-agnostic RSC-directive predicate, so they stay empty.
-fn frameworks_for_kind(kind: IssueKind) -> &'static [&'static str] {
+fn frameworks_for_kind(kind: Rule) -> &'static [&'static str] {
     match kind {
-        IssueKind::RouteCollision
-        | IssueKind::DynamicSegmentNameConflict
-        | IssueKind::InvalidClientExport => &["next"],
+        Rule::RouteCollision | Rule::DynamicSegmentNameConflict | Rule::InvalidClientExport => {
+            &["next"]
+        }
         _ => &[],
     }
 }
@@ -333,7 +331,7 @@ fn issue_type_row(
     let bare_id = rule.id.split_once('/').map_or(rule.id, |(_, bare)| bare);
     let meta = issue_type_meta(bare_id, command);
     let shared = meta.registry_index.and_then(|i| RULES.get(i));
-    let kind = shared.and_then(|m| m.rule.issue_kind());
+    let kind = shared.map(|m| m.rule);
     let selection = issue_selection::issue_type_selection(command, meta.filter_flag, shared);
     // Default severity comes from the rule that GATES this finding (see
     // `fallow_api::rule_severity_key`, shared with the MCP issue-type resource).
@@ -373,7 +371,7 @@ fn issue_type_row(
         "suppressible": meta.suppress.is_some(),
         "suppress_comment": suppress_comment,
         // Zero-config default severity for this rule (error/warn/off). Null only
-        // for synthetic sub-rows that have no distinct IssueKind of their own.
+        // for synthetic sub-rows that have no severity setting.
         "default_severity": default_severity,
         // True when the rule defaults to off and detects nothing until enabled.
         // The single most load-bearing signal for avoiding a findings flood.
@@ -737,7 +735,7 @@ fn build_arg_schema(arg: &clap::Arg) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use fallow_types::results::TOTAL_ISSUE_RESULT_KEYS;
-    use fallow_types::suppress::{IssueKind, KNOWN_ISSUE_KIND_NAMES};
+    use fallow_types::suppress::{KNOWN_ISSUE_KIND_NAMES, Rule};
     use rustc_hash::FxHashSet;
 
     use super::*;
@@ -1019,41 +1017,38 @@ mod tests {
         let schema = schema();
         let rows = schema["issue_types"].as_array().unwrap();
 
-        let mut covered: FxHashSet<u8> = FxHashSet::default();
+        let mut covered: FxHashSet<Rule> = FxHashSet::default();
         for row in rows {
-            if let Some(kind) = IssueKind::parse(row["id"].as_str().unwrap()) {
-                covered.insert(kind.to_discriminant());
+            if let Some(kind) = Rule::parse(row["id"].as_str().unwrap()) {
+                covered.insert(kind);
             }
             if let Some(comment) = row["suppress_comment"].as_str() {
                 let token = comment.split_whitespace().last().unwrap();
-                if let Some(kind) = IssueKind::parse(token) {
-                    covered.insert(kind.to_discriminant());
+                if let Some(kind) = Rule::parse(token) {
+                    covered.insert(kind);
                 }
             }
         }
 
-        assert_eq!(
-            IssueKind::parse("shared-state"),
-            Some(IssueKind::SharedState)
-        );
+        assert_eq!(Rule::parse("shared-state"), Some(Rule::SharedState));
         assert!(
-            !covered.contains(&IssueKind::SharedState.to_discriminant()),
+            !covered.contains(&Rule::SharedState),
             "shared-state inventory must not appear in finding rows"
         );
         for name in KNOWN_ISSUE_KIND_NAMES.iter() {
-            let kind = IssueKind::parse(name).unwrap();
-            if kind == IssueKind::SharedState {
+            let kind = Rule::parse(name).unwrap();
+            if kind == Rule::SharedState {
                 continue;
             }
             assert!(
-                covered.contains(&kind.to_discriminant()),
-                "IssueKind for token '{name}' has no issue_types row (neither id nor suppress token)"
+                covered.contains(&kind),
+                "Rule for token '{name}' has no issue_types row (neither id nor suppress token)"
             );
         }
     }
 
     /// The highest-value guard: every emitted suppress_comment must carry a
-    /// token `IssueKind::parse` accepts, otherwise agents copy a silent
+    /// token `Rule::parse` accepts, otherwise agents copy a silent
     /// no-op suppression.
     #[test]
     fn suppress_comments_round_trip_through_issue_kind_parse() {
@@ -1076,7 +1071,7 @@ mod tests {
                 );
                 let token = comment.split_whitespace().last().unwrap();
                 assert!(
-                    IssueKind::parse(token).is_some(),
+                    Rule::parse(token).is_some(),
                     "suppress_comment token '{token}' on row {} does not parse; agents would copy a no-op suppression",
                     row["id"]
                 );

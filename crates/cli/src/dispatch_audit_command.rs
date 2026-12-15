@@ -3,8 +3,11 @@
 use super::*;
 use crate::cli_args::AuditGateRunArgs;
 
-pub(super) fn dispatch_audit_command(command: Command, dispatch: &DispatchContext<'_>) -> ExitCode {
-    let Command::Audit {
+pub(super) fn dispatch_audit_command(
+    args: crate::cli_args::AuditArgs,
+    dispatch: &DispatchContext<'_>,
+) -> ExitCode {
+    let crate::cli_args::AuditArgs {
         dead_code_baseline,
         health_baseline,
         dupes_baseline,
@@ -42,10 +45,7 @@ pub(super) fn dispatch_audit_command(command: Command, dispatch: &DispatchContex
         critical_entry,
         path,
         ..
-    } = command
-    else {
-        unreachable!("audit dispatcher only handles audit commands");
-    };
+    } = args;
 
     // The walkthrough flags imply the brief path (the guide digest + the
     // graph-snapshot pin are brief-path data).

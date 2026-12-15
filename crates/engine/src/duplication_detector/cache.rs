@@ -17,7 +17,7 @@ use xxhash_rust::xxh3::xxh3_64;
 use super::normalize::{HashedToken, NormalizationPlan};
 use super::token_stream::{PackedKind, TokenStream};
 use super::tokenize::{FileTokens, TypeStripping};
-use crate::suppress::{IssueKind, Suppression};
+use crate::suppress::{Rule, Suppression};
 use fallow_extract::cache::DUPES_CACHE_VERSION;
 
 const MAX_DUPES_CACHE_SIZE: u64 = 512 * 1024 * 1024;
@@ -438,7 +438,7 @@ impl CachedTokenFile {
             .map(|suppression| {
                 let target = if suppression.kind == 0 {
                     None
-                } else if suppression.kind == IssueKind::PolicyViolation.to_discriminant()
+                } else if suppression.kind == Rule::PolicyViolation.cache_index()
                     && !suppression.policy_pack.is_empty()
                     && !suppression.policy_rule_id.is_empty()
                 {
@@ -447,7 +447,7 @@ impl CachedTokenFile {
                         suppression.policy_rule_id.clone(),
                     )))
                 } else {
-                    IssueKind::from_discriminant(suppression.kind).map(SuppressionTarget::Issue)
+                    Rule::from_cache_index(suppression.kind).map(SuppressionTarget::Issue)
                 };
                 Suppression {
                     line: suppression.line,
@@ -497,11 +497,9 @@ const fn cached_span(span: Span) -> CachedSpan {
 fn cached_suppression(suppression: &Suppression) -> CachedSuppression {
     let (kind, policy_pack, policy_rule_id) = match &suppression.target {
         None => (0, String::new(), String::new()),
-        Some(SuppressionTarget::Issue(kind)) => {
-            (kind.to_discriminant(), String::new(), String::new())
-        }
+        Some(SuppressionTarget::Issue(kind)) => (kind.cache_index(), String::new(), String::new()),
         Some(SuppressionTarget::PolicyRule(target)) => (
-            IssueKind::PolicyViolation.to_discriminant(),
+            Rule::PolicyViolation.cache_index(),
             target.pack.clone(),
             target.rule_id.clone(),
         ),
@@ -552,7 +550,7 @@ mod tests {
                 source: source.to_owned(),
                 line_count: 1,
             },
-            suppressions: vec![Suppression::issue(2, 1, IssueKind::CodeDuplication)],
+            suppressions: vec![Suppression::issue(2, 1, Rule::CodeDuplication)],
             range_problems: Vec::new(),
         }
     }
@@ -608,7 +606,7 @@ mod tests {
         assert_eq!(hit.suppressions[0].comment_line, 1);
         assert_eq!(
             hit.suppressions[0].issue_kind_target(),
-            Some(IssueKind::CodeDuplication)
+            Some(Rule::CodeDuplication)
         );
     }
 

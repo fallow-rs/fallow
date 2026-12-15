@@ -7692,7 +7692,7 @@
             },
             "kind_known": {
               "type": "boolean",
-              "description": "Whether `issue_kind` parses to a known `IssueKind`. False when the\ntoken is a typo or refers to a kind that was renamed or removed in\na newer fallow release. JSON consumers (CI annotations, MCP agents,\nVS Code) branch on this to choose the right next-step text.\nOmitted from the wire when `true` so producers that have not yet\nadopted the field stay byte-compatible. See issue #449."
+              "description": "Whether `issue_kind` parses to a known `Rule`. False when the\ntoken is a typo or refers to a kind that was renamed or removed in\na newer fallow release. JSON consumers (CI annotations, MCP agents,\nVS Code) branch on this to choose the right next-step text.\nOmitted from the wire when `true` so producers that have not yet\nadopted the field stay byte-compatible. See issue #449."
             }
           },
           "required": [
@@ -11572,7 +11572,7 @@
         "line",
         "actions"
       ],
-      "description": "Wire-shape envelope for an [`UnusedDependency`] finding consumed under\nthe `unused_optional_dependencies` key. Same bare struct as\n[`UnusedDependencyFinding`]; the fix description points at\n`optionalDependencies`. Reuses the `unused-dependency` suppress\n`IssueKind` because there is no dedicated variant for optional deps."
+      "description": "Wire-shape envelope for an [`UnusedDependency`] finding consumed under\nthe `unused_optional_dependencies` key. Same bare struct as\n[`UnusedDependencyFinding`]; the fix description points at\n`optionalDependencies`. Reuses the `unused-dependency` suppression."
     },
     "UnusedEnumMemberFinding": {
       "type": "object",
@@ -23851,7 +23851,7 @@
       "properties": {
         "code": {
           "type": "string",
-          "description": "The kebab IssueKind code, e.g. `css-token-drift`."
+          "description": "The kebab Rule code, e.g. `css-token-drift`."
         },
         "sub_kind": {
           "type": "string",
@@ -23944,7 +23944,7 @@
         "effective_severity",
         "actions"
       ],
-      "description": "One advisory styling finding: the graduation of a descriptive css candidate\ninto a first-class, severity-aware, suppressible finding surfaced in\n`fallow audit`. The styling domain's OWN finding type (not borrowed into the\ndead-code `AnalysisResults`, and not glued in the CLI). `code` is the kebab\nIssueKind code (e.g. `css-token-drift`), so severity / inline suppression /\nSARIF / MCP all resolve via the shared `issue_meta` contract through\n`IssueKind::parse(code)`. One `Vec<StylingFinding>` carries every styling\nfamily; the `code` discriminates."
+      "description": "One advisory styling finding: the graduation of a descriptive css candidate\ninto a first-class, severity-aware, suppressible finding surfaced in\n`fallow audit`. The styling domain's OWN finding type (not borrowed into the\ndead-code `AnalysisResults`, and not glued in the CLI). `code` is the kebab\nRule code (e.g. `css-token-drift`), so severity / inline suppression /\nSARIF / MCP all resolve via the shared `issue_meta` contract through\n`Rule::parse(code)`. One `Vec<StylingFinding>` carries every styling\nfamily; the `code` discriminates."
     },
     "NearDuplicateThemeToken": {
       "type": "object",
@@ -47037,7 +47037,7 @@
         "path",
         "line"
       ],
-      "description": "Wire-shape envelope for an [`UnusedDependency`] finding consumed under\nthe `unused_optional_dependencies` key. Same bare struct as\n[`UnusedDependencyFinding`]; the fix description points at\n`optionalDependencies`. Reuses the `unused-dependency` suppress\n`IssueKind` because there is no dedicated variant for optional deps."
+      "description": "Wire-shape envelope for an [`UnusedDependency`] finding consumed under\nthe `unused_optional_dependencies` key. Same bare struct as\n[`UnusedDependencyFinding`]; the fix description points at\n`optionalDependencies`. Reuses the `unused-dependency` suppression."
     },
     "UnusedEnumMemberFindingDetails": {
       "type": "object",
@@ -52680,7 +52680,7 @@
       "properties": {
         "code": {
           "type": "string",
-          "description": "The kebab IssueKind code, e.g. `css-token-drift`."
+          "description": "The kebab Rule code, e.g. `css-token-drift`."
         },
         "sub_kind": {
           "type": "string",
@@ -52765,7 +52765,7 @@
         "value",
         "effective_severity"
       ],
-      "description": "One advisory styling finding: the graduation of a descriptive css candidate\ninto a first-class, severity-aware, suppressible finding surfaced in\n`fallow audit`. The styling domain's OWN finding type (not borrowed into the\ndead-code `AnalysisResults`, and not glued in the CLI). `code` is the kebab\nIssueKind code (e.g. `css-token-drift`), so severity / inline suppression /\nSARIF / MCP all resolve via the shared `issue_meta` contract through\n`IssueKind::parse(code)`. One `Vec<StylingFinding>` carries every styling\nfamily; the `code` discriminates."
+      "description": "One advisory styling finding: the graduation of a descriptive css candidate\ninto a first-class, severity-aware, suppressible finding surfaced in\n`fallow audit`. The styling domain's OWN finding type (not borrowed into the\ndead-code `AnalysisResults`, and not glued in the CLI). `code` is the kebab\nRule code (e.g. `css-token-drift`), so severity / inline suppression /\nSARIF / MCP all resolve via the shared `issue_meta` contract through\n`Rule::parse(code)`. One `Vec<StylingFinding>` carries every styling\nfamily; the `code` discriminates."
     },
     "HealthReportFinding": {
       "oneOf": [

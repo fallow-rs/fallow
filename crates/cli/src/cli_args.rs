@@ -24,6 +24,14 @@ pub use root_args::{Cli, TOP_LEVEL_AFTER_LONG_HELP};
 #[path = "cli_args_overrides.rs"]
 mod overrides;
 
+#[path = "cli_args_analysis.rs"]
+mod analysis;
+pub use analysis::*;
+
+#[path = "cli_args_metrics.rs"]
+mod metrics;
+pub use metrics::*;
+
 #[derive(Subcommand)]
 pub enum Command {
     #[command(external_subcommand)]
@@ -31,260 +39,13 @@ pub enum Command {
 
     /// Analyze a project for unused code and dependency hygiene.
     #[command(name = "dead-code")]
-    Check {
-        /// Only report unused files.
-        #[arg(long, help_heading = "Issue types")]
-        unused_files: bool,
-
-        /// Only report unused exports.
-        #[arg(long, help_heading = "Issue types")]
-        unused_exports: bool,
-
-        /// Report unused production, development and optional dependencies. Add --misplaced-deps for the v3 selection.
-        #[arg(long, help_heading = "Issue types")]
-        unused_deps: bool,
-
-        /// Report type-only and test-only dependencies and devDependencies used in production.
-        #[arg(long, help_heading = "Issue types")]
-        misplaced_deps: bool,
-
-        /// Only report unused type exports.
-        #[arg(long, help_heading = "Issue types")]
-        unused_types: bool,
-
-        /// Only report private type leak findings (enables this opt-in rule).
-        #[arg(long, help_heading = "Issue types")]
-        private_type_leaks: bool,
-
-        /// Only report `@deprecated` exports that are still in use.
-        #[arg(long, help_heading = "Issue types")]
-        deprecated_exports_in_use: bool,
-
-        /// Only report unused enum members.
-        #[arg(long, help_heading = "Issue types")]
-        unused_enum_members: bool,
-
-        /// Only report unused class members.
-        #[arg(long, help_heading = "Issue types")]
-        unused_class_members: bool,
-
-        /// Only report unused store members.
-        #[arg(long, help_heading = "Issue types")]
-        unused_store_members: bool,
-
-        /// Only report unused namespace members.
-        #[arg(long, help_heading = "Issue types")]
-        unused_namespace_members: bool,
-
-        /// Only report unused protected class members.
-        #[arg(long, help_heading = "Issue types")]
-        unused_protected_class_members: bool,
-
-        /// Only report namespace imports used as a whole value (enables this opt-in rule).
-        #[arg(long, help_heading = "Issue types")]
-        namespace_escapes: bool,
-
-        /// Only report exports used only by test files (enables this opt-in rule).
-        #[arg(long, help_heading = "Issue types")]
-        test_only_exports: bool,
-
-        /// Only report low-signal tests (enables this opt-in rule).
-        #[arg(long, help_heading = "Issue types")]
-        low_signal_tests: bool,
-
-        /// Only report unprovided injects.
-        #[arg(long, help_heading = "Issue types")]
-        unprovided_injects: bool,
-
-        /// Only report unrendered components.
-        #[arg(long, help_heading = "Issue types")]
-        unrendered_components: bool,
-
-        /// Only report unused component props.
-        #[arg(long, help_heading = "Issue types")]
-        unused_component_props: bool,
-
-        /// Only report optional props omitted by all reachable callers (enables this opt-in rule).
-        #[arg(long, help_heading = "Issue types")]
-        absent_component_props: bool,
-
-        /// Only report parameters that receive the same value at every visible call site (enables this opt-in rule).
-        #[arg(long, help_heading = "Issue types")]
-        constant_parameters: bool,
-
-        /// Only report unused component emits.
-        #[arg(long, help_heading = "Issue types")]
-        unused_component_emits: bool,
-
-        /// Only report unused component inputs.
-        #[arg(long, help_heading = "Issue types")]
-        unused_component_inputs: bool,
-
-        /// Only report unused component outputs.
-        #[arg(long, help_heading = "Issue types")]
-        unused_component_outputs: bool,
-
-        /// Only report unused Svelte dispatched events.
-        #[arg(long, help_heading = "Issue types")]
-        unused_svelte_events: bool,
-
-        /// Only report Effect layers composed only into unused layers.
-        #[arg(long, help_heading = "Issue types")]
-        unused_effect_layers: bool,
-
-        /// Only report Effect tagged errors that no code creates.
-        #[arg(long, help_heading = "Issue types")]
-        unused_tagged_errors: bool,
-
-        /// Only report `catchTag` handlers for tags that no code creates.
-        #[arg(long, help_heading = "Issue types")]
-        unproduced_catch_tags: bool,
-
-        /// Only report unused server actions.
-        #[arg(long, help_heading = "Issue types")]
-        unused_server_actions: bool,
-
-        /// Only report unused route load and loader data keys.
-        #[arg(long, help_heading = "Issue types")]
-        unused_load_data_keys: bool,
-
-        /// Only report unresolved imports.
-        #[arg(long, help_heading = "Issue types")]
-        unresolved_imports: bool,
-
-        /// Only report unlisted dependencies.
-        #[arg(long, help_heading = "Issue types")]
-        unlisted_deps: bool,
-
-        /// Only report binaries not provided by any installed package.
-        #[arg(long, help_heading = "Issue types")]
-        unlisted_binaries: bool,
-
-        /// Only report duplicate exports.
-        #[arg(long, help_heading = "Issue types")]
-        duplicate_exports: bool,
-
-        /// Only report bindings exported under two or more names from the same file.
-        #[arg(long, help_heading = "Issue types")]
-        duplicate_export_aliases: bool,
-
-        /// Only report stale suppression comments.
-        #[arg(long, help_heading = "Issue types")]
-        stale_suppressions: bool,
-
-        /// Only report unused pnpm or Bun catalog entries.
-        #[arg(long, help_heading = "Issue types")]
-        unused_catalog_entries: bool,
-
-        /// Only report empty pnpm or Bun catalog groups.
-        #[arg(long, help_heading = "Issue types")]
-        empty_catalog_groups: bool,
-
-        /// Only report unresolved pnpm or Bun catalog references.
-        #[arg(long, help_heading = "Issue types")]
-        unresolved_catalog_references: bool,
-
-        /// Only report unused package-manager dependency overrides.
-        #[arg(long, help_heading = "Issue types")]
-        unused_dependency_overrides: bool,
-
-        /// Only report misconfigured package-manager dependency overrides.
-        #[arg(long, help_heading = "Issue types")]
-        misconfigured_dependency_overrides: bool,
-
-        /// Also run duplication analysis and cross-reference clone groups with dead code.
-        #[arg(long, help_heading = "Issue types")]
-        include_dupes: bool,
-
-        /// Trace why an export is used or unused (format: `FILE:EXPORT_NAME`).
-        #[arg(long, value_name = "FILE:EXPORT", help_heading = "Tracing")]
-        trace: Option<String>,
-
-        /// Trace all imports, exports, and importers for a file.
-        #[arg(long, value_name = "PATH", help_heading = "Tracing")]
-        trace_file: Option<String>,
-
-        /// Trace where a package dependency is used.
-        #[arg(long, value_name = "PACKAGE", help_heading = "Tracing")]
-        trace_dependency: Option<String>,
-
-        /// Compute the impact closure for a file: transitive affected files and
-        /// coordination gaps along reverse dependencies and re-export chains.
-        /// `fallow inspect` reports the same closure.
-        #[arg(long, value_name = "PATH", help_heading = "Tracing")]
-        impact_closure: Option<String>,
-
-        /// Compute callers, affected files, and targeted tests for an exported symbol.
-        #[arg(long, value_name = "FILE:EXPORT", help_heading = "Tracing")]
-        symbol_impact: Option<String>,
-
-        /// Only report findings in the specified files (repeatable). Fallow
-        /// still builds the full project graph and filters only the reported
-        /// findings. Useful for lint-staged pre-commit hooks.
-        #[arg(long, value_name = "PATH", help_heading = "Scope")]
-        file: Vec<std::path::PathBuf>,
-
-        /// Only report findings matching these `finding_id` values (repeatable
-        /// or comma-separated). IDs remain stable across filters. JSON output
-        /// adds `finding_id_query`, where a missing ID means resolved only if
-        /// `conclusive` is true.
-        #[arg(
-            long = "finding-id",
-            value_name = "ID",
-            value_delimiter = ',',
-            help_heading = "Scope"
-        )]
-        finding_id: Vec<String>,
-
-        /// Show only the top N findings per category in human output. JSON,
-        /// SARIF, and CodeClimate outputs always include every finding because
-        /// they control exit codes and CI baselines.
-        #[arg(long, help_heading = "Output")]
-        top: Option<usize>,
-
-        /// Limit reported findings to this file or directory (default: whole project).
-        /// Fallow still builds the full project graph and narrows only the reported findings.
-        #[arg(value_name = "PATH")]
-        path: Option<std::path::PathBuf>,
-    },
+    Check(Box<CheckArgs>),
 
     /// Check import cycles, boundaries, and policy rules after editing.
     ///
     /// Run `fallow guard <files>` before editing to see which rules apply to
     /// those files.
-    Architecture {
-        /// List direct writes to imported bindings and custom global accesses.
-        #[arg(long)]
-        shared_state: bool,
-        /// Only report import cycles: circular dependencies, re-export cycles,
-        /// and package cycles.
-        #[arg(long)]
-        cycles: bool,
-
-        /// Only report boundary violations, boundary coverage, and forbidden calls.
-        #[arg(long)]
-        boundaries: bool,
-
-        /// Only report rule-pack policy violations.
-        #[arg(long)]
-        policy: bool,
-
-        /// Only report findings in the specified files (repeatable). Fallow
-        /// still builds the full project graph and filters only the reported
-        /// findings.
-        #[arg(long, value_name = "PATH")]
-        file: Vec<std::path::PathBuf>,
-
-        /// Only report findings matching these `finding_id` values (repeatable
-        /// or comma-separated).
-        #[arg(long = "finding-id", value_name = "ID", value_delimiter = ',')]
-        finding_id: Vec<String>,
-
-        /// Limit reported findings to this file or directory (default: whole project).
-        /// Fallow still builds the full project graph and narrows only the reported findings.
-        #[arg(value_name = "PATH")]
-        path: Option<std::path::PathBuf>,
-    },
+    Architecture(Box<ArchitectureArgs>),
 
     /// Watch for file changes and re-run analysis.
     Watch {
@@ -348,48 +109,11 @@ pub enum Command {
         #[command(subcommand)]
         subcommand: Option<mutation_cli::MutationSubcommand>,
         #[command(flatten)]
-        args: mutation_cli::MutationArgs,
+        args: Box<mutation_cli::MutationArgs>,
     },
 
     /// Inspect a file or exported symbol with bundled evidence.
-    Inspect {
-        /// File path to inspect.
-        #[arg(
-            long,
-            value_name = "PATH",
-            conflicts_with = "symbol",
-            required_unless_present = "symbol"
-        )]
-        file: Option<String>,
-
-        /// Exported symbol to inspect, formatted as `FILE:EXPORT`.
-        #[arg(long, value_name = "FILE:EXPORT", conflicts_with = "file")]
-        symbol: Option<String>,
-
-        /// Include a best-effort syntactic call chain (`fallow trace`) in the
-        /// `symbol_chain` section. Applies only to `--symbol` targets. Off by
-        /// default.
-        #[arg(long)]
-        symbol_chain: bool,
-
-        /// Include git churn metrics for the target file. Off by default to
-        /// avoid git-history latency.
-        #[arg(long)]
-        churn: bool,
-
-        /// Include Fallow Cloud runtime coverage for a `--file` target (calls,
-        /// errors, CPU, and unexecuted branches per function). Uses
-        /// `$FALLOW_API_KEY` or the key saved by `fallow cloud login`. A
-        /// missing key, plan limit, or unreachable API is reported in the
-        /// section status without failing the run.
-        #[arg(long, conflicts_with = "symbol")]
-        cloud: bool,
-
-        /// Fallow Cloud repository for `--cloud`. Precedence: this flag, then
-        /// `$FALLOW_REPO`, then the `origin` git remote.
-        #[arg(long, value_name = "OWNER/REPO", requires = "cloud")]
-        repo: Option<String>,
-    },
+    Inspect(Box<InspectArgs>),
 
     /// Connect this machine to Fallow Cloud.
     ///
@@ -416,100 +140,7 @@ pub enum Command {
     /// another. Type-only hops are included, and an unreachable pair reports
     /// `reachable: false` instead of failing.
     #[command(subcommand_negates_reqs = true)]
-    Trace {
-        #[command(subcommand)]
-        subcommand: Option<TraceCli>,
-
-        /// Target symbol formatted as `FILE:SYMBOL` (for example
-        /// `src/utils.ts:formatDate`). Omit if using `--path` or `--dependency`.
-        #[arg(
-            value_name = "FILE:SYMBOL",
-            required_unless_present_any = ["path", "dependency"]
-        )]
-        symbol: Option<String>,
-
-        /// Report how the codebase uses each imported name from a package: file
-        /// and call counts, one hop through local wrappers, and unresolved uses.
-        ///
-        /// Use `--sites`, `--specifier`, `--limit`, and `--cursor` to page
-        /// usage sites. Pass `--callers --depth N` to include files that import
-        /// the callers.
-        #[arg(
-            long,
-            value_name = "PACKAGE",
-            conflicts_with_all = ["symbol", "path", "callees"],
-            help_heading = "Tracing",
-        )]
-        dependency: Option<String>,
-
-        /// With `--dependency`, filter to these imported names (repeatable or
-        /// comma-separated). Enables paged usage sites.
-        #[arg(
-            long,
-            value_name = "NAME",
-            value_delimiter = ',',
-            requires = "dependency",
-            help_heading = "Scope"
-        )]
-        specifier: Vec<String>,
-
-        /// With `--dependency`, list usage sites with file, line, and column.
-        #[arg(long, requires = "dependency", help_heading = "Output")]
-        sites: bool,
-
-        /// With `--dependency`, maximum usage sites per page (1 to 500,
-        /// default: 50). Enables paged usage sites.
-        #[arg(
-            long,
-            value_name = "N",
-            requires = "dependency",
-            value_parser = clap::value_parser!(u16).range(1..=500),
-            help_heading = "Output",
-        )]
-        limit: Option<u16>,
-
-        /// With `--dependency`, pagination token from `next_cursor` of the
-        /// previous page. Enables paged usage sites.
-        #[arg(
-            long,
-            value_name = "TOKEN",
-            requires = "dependency",
-            help_heading = "Output"
-        )]
-        cursor: Option<String>,
-
-        /// Find the shortest import path between two files (for example
-        /// `--path src/app.ts src/db.ts`). Conflicts with the symbol target and
-        /// call-chain flags.
-        #[arg(
-            long,
-            num_args = 2,
-            value_names = ["FROM", "TO"],
-            conflicts_with_all = ["symbol", "callers", "callees", "depth"],
-            help_heading = "Tracing",
-        )]
-        path: Vec<String>,
-
-        /// With `--path`, follow only static value imports so the path shows
-        /// why `TO` loads before `FROM` runs. Excludes `import()`, lazy globs,
-        /// worker loads, and `import type`.
-        #[arg(long, requires = "path", help_heading = "Tracing")]
-        eager_only: bool,
-
-        /// Walk callers (modules that import the symbol). If neither
-        /// `--callers` nor `--callees` is set, walks both directions.
-        #[arg(long, help_heading = "Tracing")]
-        callers: bool,
-
-        /// Walk callees (imported symbols and unresolved call sites). If
-        /// neither `--callers` nor `--callees` is set, walks both directions.
-        #[arg(long, help_heading = "Tracing")]
-        callees: bool,
-
-        /// Maximum traversal depth in either direction (default: 2).
-        #[arg(long, value_name = "N", help_heading = "Tracing")]
-        depth: Option<u32>,
-    },
+    Trace(Box<TraceArgs>),
 
     /// Auto-fix safe findings: remove unused exports, dependencies, and enum
     /// members, and add duplicate-export rules to the config file.
@@ -521,40 +152,7 @@ pub enum Command {
     /// creation (recommended for pre-commit hooks, CI bots, and `fallow watch`).
     ///
     /// Pass `--dry-run` to preview source and config edits without writing.
-    Fix {
-        /// Preview planned edits without modifying files.
-        ///
-        /// For a fix that adds a config rule, the preview shows a unified diff
-        /// of the config file. In JSON output, the fix entry holds this diff in
-        /// `proposed_diff`.
-        #[arg(long)]
-        dry_run: bool,
-
-        /// Apply an approved JSON preview from --dry-run --format json.
-        /// Repeat the scope and policy flags. A change to the plan stops all writes.
-        #[arg(long, value_name = "FILE", conflicts_with = "dry_run")]
-        plan: Option<PathBuf>,
-
-        /// Skip the interactive prompt. Unattended use requires --plan.
-        #[arg(long, alias = "force")]
-        yes: bool,
-
-        /// Do not create a new config file if none exists. Recommended for
-        /// pre-commit hooks, CI bots, and `fallow watch`. Source-file edits
-        /// still apply.
-        ///
-        /// When no config file exists, fallow skips the duplicate-export config
-        /// rules and gives a `skip_reason`. An existing config file still gets
-        /// the rules.
-        #[arg(long)]
-        no_create_config: bool,
-
-        /// Limit planned and applied fixes to this file or directory (default:
-        /// whole project). Fallow still builds the full project graph and
-        /// narrows only the reported findings and edits.
-        #[arg(value_name = "PATH")]
-        path: Option<PathBuf>,
-    },
+    Fix(Box<FixArgs>),
 
     /// Create a fallow config file, `AGENTS.md` guide, or Git pre-commit hook.
     ///
@@ -562,29 +160,7 @@ pub enum Command {
     /// both extensions are auto-discovered). `--hooks` creates a Git pre-commit
     /// hook in `.git/hooks/` that runs fallow on changed files, equivalent to
     /// `fallow hooks install --target git`.
-    Init {
-        /// Generate `fallow.toml` instead of JSONC.
-        #[arg(long)]
-        toml: bool,
-
-        /// Create a starter `AGENTS.md` guide for coding agents.
-        ///
-        /// Fills in only the commands that fallow can read from the project,
-        /// and leaves the other lines blank. Does not overwrite an existing
-        /// `AGENTS.md`.
-        #[arg(long, conflicts_with_all = ["toml", "hooks"])]
-        agents: bool,
-
-        /// Install a Git pre-commit hook in `.git/hooks/` that runs fallow on
-        /// changed files. Alias for `fallow hooks install --target git`.
-        #[arg(long)]
-        hooks: bool,
-
-        /// Record that this project intentionally stays without a config file,
-        /// suppressing setup prompts. Writes no config file and is idempotent.
-        #[arg(long, conflicts_with_all = ["toml", "agents", "hooks"])]
-        decline: bool,
-    },
+    Init(Box<InitArgs>),
 
     /// Install or remove fallow-managed Git and coding-agent hooks.
     ///
@@ -655,79 +231,7 @@ pub enum Command {
 
     /// List discovered entry points, files, plugins, boundaries, workspaces,
     /// startup import weight, and the tests that a diff affects.
-    List {
-        /// Show discovered entry points.
-        #[arg(long, help_heading = "Sections")]
-        entry_points: bool,
-
-        /// Show all discovered files.
-        #[arg(long, help_heading = "Sections")]
-        files: bool,
-
-        /// Show active plugins.
-        #[arg(long, help_heading = "Sections")]
-        plugins: bool,
-
-        /// Show architecture boundary zones, rules, and file counts per zone.
-        #[arg(long, help_heading = "Sections")]
-        boundaries: bool,
-
-        /// Show monorepo workspaces and discovery diagnostics (malformed
-        /// `package.json`, unmatched globs, or missing `tsconfig` references).
-        #[arg(long, help_heading = "Sections")]
-        workspaces: bool,
-
-        /// Show the startup import weight of each runtime entry point in source
-        /// bytes (not bundle size).
-        ///
-        /// Reports modules and source bytes loaded eagerly before the entry
-        /// point runs, modules behind `import()` or workers, packages on the
-        /// startup path, and single imports that keep the most bytes eager.
-        /// Source bytes include types and comments; imports without the `type`
-        /// keyword count as eager even if TypeScript erases them at build time.
-        ///
-        /// With `--base <REF>`, the listing also compares the eager closure of
-        /// each runtime entry with the merge base of REF and HEAD, by module
-        /// path. Fallow then also analyzes that commit in a temporary git
-        /// worktree, which adds the time of a second analysis and of the
-        /// checkout.
-        #[arg(long, help_heading = "Sections")]
-        entry_weight: bool,
-
-        /// List the test files that reach a file changed since `--base <REF>`
-        /// through imports.
-        ///
-        /// A fast advisory subset for a local run or a pre-push check, not a
-        /// replacement for the full suite in CI. Stdout gets one test path per
-        /// line, for `vitest run`, `node --test`, or `bun test`. When the diff
-        /// touches a lockfile, a `package.json`, a runner config, a setup file
-        /// or a module that one of them imports, a `.env` file, a deleted
-        /// source file, or a source file with an unresolved or computed import,
-        /// stdout gets every test file and stderr names the reason. End-to-end specs (Playwright, Cypress, WebdriverIO) are never
-        /// listed. Requires `--base`; the other listing flags are refused.
-        ///
-        /// With `--workspace <NAME>`, stdout gets only the test files of that
-        /// package, relative to the package root, for a runner that starts in
-        /// the package directory.
-        #[arg(long, help_heading = "Sections", conflicts_with_all = ["entry_points", "files", "plugins", "boundaries", "workspaces", "entry_weight"])]
-        affected_tests: bool,
-
-        /// With `--affected-tests`, read only the commits from the merge base
-        /// of `--base` to `HEAD`.
-        ///
-        /// Changes in the working tree and untracked files do not count. Use
-        /// this flag in a pre-push hook that pushes `HEAD`: an edit that the
-        /// push does not carry then does not change the selection. Fallow
-        /// still reads the imports from the files on disk.
-        #[arg(long, help_heading = "Sections", requires = "affected_tests")]
-        committed_only: bool,
-
-        /// Limit listed files, entry points, and entry weights to this file or
-        /// directory (default: whole project). Fallow still builds the full
-        /// project graph.
-        #[arg(value_name = "PATH")]
-        path: Option<PathBuf>,
-    },
+    List(Box<ListArgs>),
 
     /// Show monorepo workspaces and discovery diagnostics.
     ///
@@ -736,99 +240,7 @@ pub enum Command {
     Workspaces,
 
     /// Find code duplication and clone groups across the project.
-    Dupes {
-        /// Match exact tokens (default), local renames (structural) or all names
-        /// and literals (loose). The v3 aliases strict, mild, weak and semantic
-        /// are deprecated.
-        #[arg(long, help_heading = "Detection")]
-        mode: Option<DupesMode>,
-
-        /// Enable function-scoped near-miss clone detection.
-        #[arg(long, help_heading = "Detection")]
-        near: bool,
-
-        /// Minimum token count for a clone group. Defaults to the config file
-        /// value, or `50` if unset.
-        #[arg(long, help_heading = "Detection")]
-        min_tokens: Option<usize>,
-
-        /// Minimum line count for a clone group. Defaults to the config file
-        /// value, or `5` if unset.
-        #[arg(long, help_heading = "Detection")]
-        min_lines: Option<usize>,
-
-        /// Minimum number of instances before reporting a clone group. Raise
-        /// this to skip pair-only clones and focus on wider duplication.
-        /// Defaults to the config file value, or `2` if unset.
-        #[arg(long, help_heading = "Detection", value_parser = parse_min_occurrences)]
-        min_occurrences: Option<usize>,
-
-        /// Report only the clone groups with instances in two or more directories.
-        #[arg(long, help_heading = "Detection")]
-        skip_local: bool,
-
-        /// Enable cross-language detection by stripping TypeScript type
-        /// annotations to match TS and JS files.
-        #[arg(long, help_heading = "Detection")]
-        cross_language: bool,
-
-        /// Exclude imports, re-exports, and top-level static `require` bindings
-        /// from clone detection (default). Pass `--no-ignore-imports` to
-        /// include them.
-        #[arg(long, help_heading = "Detection")]
-        ignore_imports: bool,
-
-        /// Include imports, re-exports and top-level static `require` bindings
-        /// in clone detection, overriding the default exclusion.
-        #[arg(long, help_heading = "Detection", conflicts_with = "ignore_imports")]
-        no_ignore_imports: bool,
-
-        /// Exclude files and directories reached through symlinks (default).
-        /// Use --no-ignore-symlinks to include them with is_symlink set to true.
-        #[arg(long, help_heading = "Detection")]
-        ignore_symlinks: bool,
-
-        /// Include symlinked clone instances, overriding
-        /// `duplicates.ignoreSymlinks: true` in the config file.
-        #[arg(long, help_heading = "Detection", conflicts_with = "ignore_symlinks")]
-        no_ignore_symlinks: bool,
-
-        /// Show only the N highest-ranked clone groups, ranked by size,
-        /// instance count, and spread. `clone_families[]` narrows to the
-        /// remaining groups while `stats` still covers the full project
-        /// (`clone_groups_shown` and `clone_groups_omitted` report the split).
-        /// Rejected with exit code 2 alongside `--group-by`, which computes
-        /// per-bucket stats over all clone groups.
-        #[arg(long, help_heading = "Output")]
-        top: Option<usize>,
-
-        /// Omit verbatim source code from clone instances in `--format json`
-        /// output. File paths and line and column ranges remain included,
-        /// cutting payload size on large reports.
-        #[arg(long, help_heading = "Output")]
-        no_fragments: bool,
-
-        /// Trace clone groups at a file location (`FILE:LINE`, such as
-        /// `src/utils.ts:42`) or by handle (`dup:<fingerprint>`, such as
-        /// `dup:ebed5872f42424e8`).
-        ///
-        /// The trace of each group adds an extract-function suggestion and the
-        /// estimated savings. A proposed function name is added when fallow can
-        /// derive one.
-        #[arg(long, help_heading = "Output")]
-        #[arg(value_name = "FILE:LINE|dup:<fingerprint>")]
-        trace: Option<String>,
-
-        /// Fail if duplication exceeds this percentage. Zero permits no duplication.
-        /// The gate is off when neither the command nor the config sets a limit.
-        #[arg(long, help_heading = "Gates")]
-        threshold: Option<f64>,
-
-        /// Limit reported findings to this file or directory (default: whole project).
-        /// Fallow still builds the full project graph and narrows only the reported findings.
-        #[arg(value_name = "PATH")]
-        path: Option<PathBuf>,
-    },
+    Dupes(Box<DupesArgs>),
 
     /// Analyze cyclomatic and cognitive complexity, maintainability, hotspots,
     /// and coverage gaps.
@@ -836,370 +248,14 @@ pub enum Command {
     /// Shows all default sections (health score, complexity findings, file
     /// scores, hotspots, and refactoring targets) unless one or more section
     /// flags are passed.
-    Health {
-        /// Maximum cyclomatic complexity threshold (overrides the config file).
-        #[arg(long, help_heading = "Detection")]
-        max_cyclomatic: Option<u16>,
-
-        /// Maximum cognitive complexity threshold (overrides the config file).
-        #[arg(long, help_heading = "Detection")]
-        max_cognitive: Option<u16>,
-
-        /// Maximum CRAP score threshold (overrides the config file; default:
-        /// 30.0). Functions at or above this score are reported with complexity
-        /// findings; pair with `--coverage` for measured scores.
-        ///
-        /// Without coverage data, fallow estimates the coverage of each
-        /// function from the test reachability in the module graph.
-        #[arg(long, help_heading = "Detection")]
-        max_crap: Option<f64>,
-
-        /// Maximum physical lines per file (overrides `health.maxFileLines`;
-        /// default: `0`, off). Longer files are reported as complexity findings
-        /// with `exceeded: "file_lines"`.
-        #[arg(long, value_name = "LINES", help_heading = "Detection")]
-        max_file_lines: Option<u32>,
-
-        /// Show only complexity findings for functions exceeding thresholds. By
-        /// default all sections are shown.
-        #[arg(long, help_heading = "Sections")]
-        complexity: bool,
-
-        /// Include per-decision-point complexity weights (`contributions[]`) on
-        /// each complexity finding in `--format json` output. Lists each
-        /// construct (`if`, `else if`, loop, boolean operator) and its
-        /// cyclomatic and cognitive weight. Used by the VS Code inline
-        /// breakdown; off by default to keep output small.
-        #[arg(long, help_heading = "Output")]
-        complexity_breakdown: bool,
-
-        /// Show only the N most complex functions. Also limits file scores,
-        /// hotspots and refactoring targets to N entries.
-        #[arg(long, help_heading = "Output")]
-        top: Option<usize>,
-
-        /// Sort complexity findings by `cyclomatic` (default), `cognitive`,
-        /// `lines`, or `severity`.
-        #[arg(long, default_value = "cyclomatic", help_heading = "Output")]
-        sort: SortBy,
-
-        /// Show only per-file health scores (fan-in, fan-out, dead-code ratio,
-        /// and maintainability index), sorted by lowest maintainability index
-        /// and highest CRAP risk first. `--sort` and `--baseline` apply to
-        /// complexity findings only, not file scores.
-        #[arg(long, help_heading = "Sections")]
-        file_scores: bool,
-
-        /// Show only static test coverage gaps: runtime files and exports with
-        /// no import path from any test entry point.
-        #[arg(long, help_heading = "Sections")]
-        coverage_gaps: bool,
-
-        /// Show only shallow directories whose public interface is as large as
-        /// their internals. Advisory only; does not affect the health score.
-        #[arg(long, help_heading = "Sections")]
-        shallow_directories: bool,
-
-        /// Show only hotspots: files that are both complex and frequently
-        /// changed in Git history. Requires a Git repository.
-        #[arg(long, help_heading = "Sections")]
-        hotspots: bool,
-
-        /// Include ownership metrics on hotspot entries: bus factor,
-        /// contributor count, CODEOWNERS owner, and ownership drift. Implies
-        /// `--hotspots` and requires a Git repository.
-        ///
-        /// In JSON output, a hotspot can get the actions `low-bus-factor`,
-        /// `unowned-hotspot` and `ownership-drift`.
-        #[arg(long, help_heading = "Sections")]
-        ownership: bool,
-
-        /// Privacy mode for author emails with `--ownership` (default:
-        /// `handle`, local part only). Use `raw` for full addresses or
-        /// `anonymized` for non-reversible pseudonyms. Implies `--ownership`.
-        ///
-        /// `hash` is an older name for `anonymized` and still works. Set the
-        /// default in `health.ownership.emailMode`.
-        #[arg(long, value_name = "MODE", value_enum, help_heading = "Sections")]
-        ownership_emails: Option<EmailModeArg>,
-
-        /// Show only ranked refactoring targets based on complexity, coupling,
-        /// churn, and dead-code signals.
-        ///
-        /// In JSON output, the `evidence` object of a target can hold
-        /// `direct_callers[]` and `clone_siblings[]`. A clone sibling has a
-        /// `dup:` fingerprint for `fallow dupes --trace`.
-        #[arg(long, help_heading = "Sections")]
-        targets: bool,
-
-        /// Show advisory public-signature type coupling between local modules.
-        /// Requires type-aware analysis and does not affect the health score.
-        #[arg(long, help_heading = "Sections")]
-        type_coupling: bool,
-
-        /// Include structural CSS metrics: specificity hotspots, `!important`
-        /// density, complex selectors, deep nesting, and cleanup candidates.
-        /// Standard CSS is parsed structurally; Sass and Less files are scanned
-        /// conservatively.
-        ///
-        /// The analysis also gives `styling_health`, an A to F grade of the
-        /// CSS. This grade is separate from the health score and never changes
-        /// the exit code.
-        #[arg(long, help_heading = "Sections")]
-        css: bool,
-
-        /// Filter refactoring targets by effort level (`low`, `medium`, or
-        /// `high`). Implies `--targets`.
-        #[arg(long, value_enum, help_heading = "Sections")]
-        effort: Option<EffortFilter>,
-
-        /// Show only the project health score (0 to 100) and letter grade (A to
-        /// F). Included by default when no section flags are set.
-        ///
-        /// Plain `--score` leaves out the hotspot penalty, so it does not read
-        /// the Git history. Add `--hotspots` or `--targets` to include the
-        /// penalty. `--save-snapshot` and `--trend` always include it.
-        #[arg(long, help_heading = "Sections")]
-        score: bool,
-
-        /// Fail if the health score is below this threshold (0 to 100). Implies
-        /// `--score` and makes complexity findings informational so the exit
-        /// code depends only on the score (and `--min-severity` if also set).
-        ///
-        /// Plain `fallow health` exits with code 1 on any complexity finding;
-        /// to gate only newly introduced complexity, use
-        /// `fallow audit --gate new-only`.
-        #[arg(long, value_name = "N", help_heading = "Gates")]
-        min_score: Option<f64>,
-
-        /// Fail only on findings at or above this severity (for example
-        /// `--min-severity critical` to ignore moderate and high findings).
-        /// Combines with `--min-score` (fails if either gate trips). Rules set
-        /// to `warn` never fail the run regardless of severity.
-        #[arg(long, value_name = "LEVEL", value_enum, help_heading = "Gates")]
-        min_severity: Option<HealthSeverityCli>,
-
-        /// Fail when a `health.thresholdOverrides` entry is out of date.
-        ///
-        /// `no-match` (the default value) fails on an entry that matches no
-        /// analyzed file or function. `stale` also fails on an entry that
-        /// changes no result for one of its threshold dimensions. Write the
-        /// value with `=`, for example `--fail-on-stale-threshold-override=stale`.
-        /// The `stale-threshold-override` entry of `gate_outcomes` reports the
-        /// result. A run that analyzes part of the project (`--changed-since`,
-        /// `--workspace`, a diff, or production mode) skips the gate. Also
-        /// configurable via `health.failOnStaleThresholdOverride`.
-        #[arg(
-            long,
-            value_enum,
-            value_name = "LEVEL",
-            num_args = 0..=1,
-            require_equals = true,
-            default_missing_value = "no-match",
-            help_heading = "Gates"
-        )]
-        fail_on_stale_threshold_override: Option<StaleThresholdOverrideLevelArg>,
-
-        /// Turn the stale-threshold-override gate off for this run, also when
-        /// the config sets `health.failOnStaleThresholdOverride`.
-        #[arg(
-            long,
-            help_heading = "Gates",
-            conflicts_with = "fail_on_stale_threshold_override"
-        )]
-        no_fail_on_stale_threshold_override: bool,
-
-        /// Import change history from a `fallow-churn/v1` file for hotspots, ownership and targets.
-        #[arg(long, value_name = "PATH", help_heading = "Detection")]
-        churn_file: Option<PathBuf>,
-
-        /// Git history for hotspots, change coupling and dispersion (default: `12m`). Accepts
-        /// durations (`6m`, `90d`, `1y`, `2w`) or ISO dates (`2025-06-01`).
-        ///
-        /// Has no effect with `--churn-file`.
-        #[arg(long, value_name = "DURATION", help_heading = "Detection")]
-        since: Option<String>,
-
-        /// Minimum number of commits for a file to appear in hotspot rankings (default: 3).
-        #[arg(long, value_name = "N", help_heading = "Detection")]
-        min_commits: Option<u32>,
-
-        /// Save a health snapshot for trend tracking. Defaults to
-        /// `.fallow/snapshots/{timestamp}.json` (adding `-2`, `-3` on
-        /// collisions), or writes to a given path inside the project root, its
-        /// Git work tree, the CI workspace, or a temp directory. Forces
-        /// file-score, hotspot, and health-score computation.
-        #[expect(
-            clippy::option_option,
-            reason = "clap pattern: None=not passed, Some(None)=flag only, Some(Some(path))=with value"
-        )]
-        #[arg(long, value_name = "PATH", num_args = 0..=1, default_missing_value = "", help_heading = "Output")]
-        save_snapshot: Option<Option<String>>,
-
-        /// Compare current metrics against the most recent saved snapshot in
-        /// `.fallow/snapshots/`. Implies `--score`.
-        #[arg(long, help_heading = "Sections")]
-        trend: bool,
-
-        /// Compare current metrics against a specific snapshot file instead of
-        /// the newest file in `.fallow/snapshots/`. Useful for restoring a
-        /// baseline from external storage in CI. With `--group-by`, compares
-        /// matching group keys if the snapshot uses the same grouping. Implies
-        /// `--trend`.
-        #[arg(long, value_name = "PATH", help_heading = "Sections")]
-        trend_from: Option<PathBuf>,
-
-        /// Path to Istanbul (`coverage-final.json` or its directory) or raw V8
-        /// coverage (`NODE_V8_COVERAGE` directory or single JSON file) for
-        /// measured per-function CRAP scores. Also configurable via
-        /// `FALLOW_COVERAGE`.
-        ///
-        /// Transpiled V8 scripts map back to source files via embedded source
-        /// maps; scripts that differ from disk without a source map keep
-        /// estimated coverage. Use `--coverage-root` if coverage was generated
-        /// in another checkout path (CI or Docker). Affects CRAP scores only,
-        /// not `--coverage-gaps`. A relative path resolves against `--root`.
-        /// Without this flag, fallow reads `FALLOW_COVERAGE`, then
-        /// `health.coverage`, then looks for coverage files in the project.
-        #[arg(long, value_name = "PATH", help_heading = "Coverage")]
-        coverage: Option<PathBuf>,
-
-        /// Absolute path prefix to strip from coverage file paths before
-        /// joining with the project root. Use this if coverage was generated in
-        /// another environment (for example
-        /// `--coverage-root /home/runner/work/myapp`).
-        #[arg(long, value_name = "PATH", help_heading = "Coverage")]
-        coverage_root: Option<PathBuf>,
-
-        /// Which coverage evidence can raise a CRAP finding when a coverage
-        /// map is loaded (overrides `health.crapCoverage`; default:
-        /// `estimate`). With `measured`, a function that the map does not
-        /// match gets no CRAP finding, and the JSON report lists it in
-        /// `crap_unmatched`. Without a coverage map, this flag has no effect.
-        #[arg(long, value_name = "MODE", value_enum, help_heading = "Coverage")]
-        crap_coverage: Option<CrapCoverageArg>,
-
-        /// Fail when the coverage map does not match a function whose
-        /// estimated CRAP score reaches `--max-crap`, or when no coverage map
-        /// is loaded. Also configurable via `health.failOnUnmatchedCoverage`.
-        #[arg(long, help_heading = "Gates")]
-        fail_on_unmatched_coverage: bool,
-
-        /// File or directory containing runtime coverage input (a V8 coverage
-        /// directory, a single V8 JSON file, or an Istanbul
-        /// `coverage-final.json`). A single local capture is free; continuous
-        /// or multi-capture monitoring requires a license (see
-        /// `fallow license`).
-        #[arg(long, value_name = "PATH", help_heading = "Coverage")]
-        runtime_coverage: Option<PathBuf>,
-
-        /// Path to a saved `fallow mutation --format json` report (such as
-        /// `.fallow/mutation/last-report.json`). Displays each complexity
-        /// finding's mutation score next to its CRAP score without changing
-        /// CRAP or the health score. Skips files modified since the mutation
-        /// run and runs no tests.
-        #[arg(long, value_name = "FILE", help_heading = "Coverage")]
-        mutation_report: Option<PathBuf>,
-
-        /// Minimum invocation count to classify a function as a hot path.
-        /// Applies only with `--runtime-coverage`.
-        #[arg(long, default_value_t = 100, help_heading = "Coverage")]
-        min_invocations_hot: u64,
-
-        /// Minimum total trace volume required before runtime coverage reports
-        /// high-confidence `safe_to_delete` or `review_required` verdicts
-        /// (default 5000). Below this volume, confidence is capped at `medium`
-        /// to avoid overconfident verdicts on low-traffic services.
-        #[arg(long, value_name = "N", help_heading = "Coverage")]
-        min_observation_volume: Option<u32>,
-
-        /// Fraction of total traces below which an invoked function is
-        /// classified as `low_traffic` instead of `active`, as a decimal
-        /// (default 0.001, or 0.1%).
-        #[arg(long, value_name = "RATIO", help_heading = "Coverage")]
-        low_traffic_threshold: Option<f64>,
-
-        /// Limit reported findings to this file or directory (default: whole project).
-        /// Fallow still builds the full project graph and narrows only the reported findings.
-        #[arg(value_name = "PATH")]
-        path: Option<PathBuf>,
-    },
+    Health(Box<HealthArgs>),
 
     /// Detect feature flag usage patterns in the codebase (opt-in).
     ///
     /// Identifies environment variable flags (`process.env.FEATURE_*`), common
     /// SDK calls, and config object patterns. Reports flag locations,
     /// confidence, and dead-code cross-references.
-    Flags {
-        /// Include a retirement report listing each flag and the reasons it can
-        /// be retired. Advisory only; modifies nothing.
-        #[arg(long, help_heading = "Sections")]
-        retirement: bool,
-
-        /// Keep only retirement rows matching this reason code (repeatable).
-        #[arg(
-            long = "reason",
-            value_name = "CODE",
-            requires = "retirement",
-            help_heading = "Sections"
-        )]
-        reasons: Vec<flags::RetirementReasonArg>,
-
-        /// Sort order for retirement rows.
-        #[arg(
-            long,
-            value_name = "KEY",
-            requires = "retirement",
-            default_value = "age",
-            help_heading = "Sections"
-        )]
-        sort: flags::RetirementSortArg,
-
-        /// How to measure flag age: `blame` (fast lower bound), `pickaxe`
-        /// (first commit adding the name, slower), or `off`.
-        #[arg(
-            long,
-            value_name = "MODE",
-            requires = "retirement",
-            default_value = "blame",
-            help_heading = "Detection"
-        )]
-        flag_age: flags::FlagAgeArg,
-
-        /// Keep only retirement rows for flags at least this many days old.
-        #[arg(
-            long,
-            value_name = "DAYS",
-            requires = "retirement",
-            help_heading = "Sections"
-        )]
-        min_age: Option<u64>,
-
-        /// Path to an offline vendor flag export JSON file, enabling
-        /// `fully-rolled-out`, `archived-in-vendor`, `missing-in-vendor`, and
-        /// `vendor-only` reasons.
-        #[arg(
-            long,
-            value_name = "FILE",
-            requires = "retirement",
-            help_heading = "Detection"
-        )]
-        flag_state: Option<std::path::PathBuf>,
-
-        /// Show only the top N flags.
-        #[arg(long, help_heading = "Output")]
-        top: Option<usize>,
-
-        /// Exit with code 1 if any flag in scope is older than this many days.
-        /// Requires flag age to be enabled.
-        #[arg(
-            long,
-            value_name = "DAYS",
-            requires = "retirement",
-            help_heading = "Gates"
-        )]
-        max_flag_age: Option<u64>,
-    },
+    Flags(Box<FlagsArgs>),
 
     /// List active `fallow-ignore` suppression markers (read-only).
     ///
@@ -1255,271 +311,7 @@ pub enum Command {
     /// Global `--baseline` and `--save-baseline` are rejected on `audit`; use
     /// `--dead-code-baseline`, `--health-baseline`, and `--dupes-baseline`
     /// instead because each analysis uses its own baseline format.
-    Audit {
-        /// Run dead-code analysis in production mode for this audit.
-        #[arg(long = "production-dead-code", help_heading = "Scope")]
-        production_dead_code: bool,
-
-        /// Run health analysis in production mode for this audit.
-        #[arg(long = "production-health", help_heading = "Scope")]
-        production_health: bool,
-
-        /// Run duplication analysis in production mode for this audit.
-        #[arg(long = "production-dupes", help_heading = "Scope")]
-        production_dupes: bool,
-
-        /// Compare dead-code findings against a saved baseline (created by
-        /// `fallow dead-code --save-baseline`).
-        ///
-        /// Dead-code findings in the baseline do not count toward the verdict.
-        #[arg(long, help_heading = "Baselines")]
-        dead_code_baseline: Option<PathBuf>,
-
-        /// Compare health findings against a saved baseline (created by
-        /// `fallow health --save-baseline`).
-        ///
-        /// Health findings in the baseline do not count toward the verdict.
-        #[arg(long, help_heading = "Baselines")]
-        health_baseline: Option<PathBuf>,
-
-        /// Compare clone groups against a saved baseline (created by
-        /// `fallow dupes --save-baseline`).
-        ///
-        /// Clone groups in the baseline do not count toward the verdict.
-        #[arg(long, help_heading = "Baselines")]
-        dupes_baseline: Option<PathBuf>,
-
-        /// Maximum CRAP score threshold (overrides the config file; default:
-        /// 30.0). Functions at or above this score fail the audit; pair with
-        /// `--coverage` for measured scores.
-        #[arg(long, help_heading = "Coverage")]
-        max_crap: Option<f64>,
-
-        /// Path to Istanbul (`coverage-final.json`) or raw V8 coverage
-        /// (`NODE_V8_COVERAGE` directory or single JSON file) for measured CRAP
-        /// scores. Also configurable via `FALLOW_COVERAGE` or
-        /// `health.coverage`.
-        ///
-        /// A relative path resolves against `--root`.
-        #[arg(long, value_name = "PATH", help_heading = "Coverage")]
-        coverage: Option<PathBuf>,
-
-        /// Absolute path prefix to strip from coverage file paths before
-        /// matching. Use this if coverage was generated under a different
-        /// checkout root in CI or Docker; also configurable via
-        /// `FALLOW_COVERAGE_ROOT` or `health.coverageRoot`.
-        #[arg(long, value_name = "PATH", help_heading = "Coverage")]
-        coverage_root: Option<PathBuf>,
-
-        /// Run only these analyses (comma-separated: `dead-code`,
-        /// `architecture`, `dupes`, `health`), replacing `audit.deadCode`,
-        /// `audit.health`, and `audit.dupes`. Review briefs (`--brief`) always run every analysis.
-        #[arg(
-            long,
-            value_delimiter = ',',
-            conflicts_with = "skip",
-            help_heading = "Scope"
-        )]
-        only: Vec<AnalysisKind>,
-
-        /// Skip these analyses (comma-separated: `dead-code`, `architecture`,
-        /// `dupes`, `health`) in addition to the `audit.*` config settings.
-        #[arg(long, value_delimiter = ',', help_heading = "Scope")]
-        skip: Vec<AnalysisKind>,
-
-        /// Disable styling analytics in `audit`.
-        #[arg(long = "no-css", help_heading = "Scope")]
-        no_css: bool,
-
-        /// Enable project-wide styling reachability narrowed to changed files
-        /// (on by default). Overrides `audit.cssDeep = false` in the config
-        /// file.
-        #[arg(long, help_heading = "Scope")]
-        css_deep: bool,
-
-        /// Disable project-wide CSS reachability while keeping local styling
-        /// analytics enabled.
-        #[arg(long = "no-css-deep", help_heading = "Scope")]
-        no_css_deep: bool,
-
-        /// Which findings affect the audit verdict: `new-only` (default, fail
-        /// only on findings introduced by this change) or `all` (fail on every
-        /// finding in changed files and skip base-snapshot comparison).
-        ///
-        /// With `new-only`, fallow also checks unused files and unused exports
-        /// outside the changed files. Such a finding gates only when the base
-        /// does not report it.
-        #[arg(long, value_enum, help_heading = "Gates")]
-        gate: Option<AuditGateArg>,
-
-        /// How a worsened complexity finding affects the audit verdict (`warn`,
-        /// `error`, or `off`). Overrides `audit.worsened` in the config file
-        /// and has no effect with `--gate all`.
-        ///
-        /// A finding is worsened if it existed in the base snapshot and its
-        /// cyclomatic, cognitive, or CRAP score increased, or its line count
-        /// (including comments and blank lines) grew by at least 5 lines.
-        /// `warn` (default) raises the verdict to at least `warn` without
-        /// failing; `error` treats it like an introduced finding; `off` warns
-        /// only when an already-exceeded metric grows.
-        #[arg(long, value_enum, help_heading = "Gates")]
-        worsened: Option<AuditWorsenedArg>,
-
-        /// Fail the audit on a `warn` finding that the gate counts. Overrides
-        /// `audit.failOnWarnings` in the config file.
-        ///
-        /// A counted `warn` dead-code, complexity or clone-group finding then
-        /// fails the verdict with exit code 1. Each finding keeps its
-        /// configured severity. Diff-risk findings and worsened findings that
-        /// the gate does not count stay `warn`. Use with `--only dead-code` to
-        /// gate on new dead code only.
-        #[arg(long, help_heading = "Gates")]
-        fail_on_warnings: bool,
-
-        /// Keep `warn` findings advisory for this run, also when the config
-        /// sets `audit.failOnWarnings`.
-        #[arg(long, help_heading = "Gates", conflicts_with = "fail_on_warnings")]
-        no_fail_on_warnings: bool,
-
-        /// Fail the audit with exit code 1 when the change weakens a
-        /// guardrail. Overrides `audit.failOnWeakening` in the config file.
-        ///
-        /// Without a value or with `all`, every kind fails the run. With a
-        /// list, only the listed kinds fail it, for example
-        /// `--fail-on-weakening=test-weakened,threshold-lowered`. The
-        /// `guardrail-weakening` entry of `gate_outcomes` reports the result.
-        /// The gate is independent of the audit verdict. The review brief
-        /// never applies it.
-        #[arg(
-            long,
-            value_enum,
-            value_name = "KINDS",
-            num_args = 0..,
-            value_delimiter = ',',
-            require_equals = true,
-            default_missing_value = "all",
-            help_heading = "Gates"
-        )]
-        fail_on_weakening: Option<Vec<WeakeningKindArg>>,
-
-        /// Turn the guardrail-weakening gate off for this run, also when the
-        /// config sets `audit.failOnWeakening`.
-        #[arg(long, help_heading = "Gates", conflicts_with = "fail_on_weakening")]
-        no_fail_on_weakening: bool,
-
-        /// Gate complexity findings in test files like findings in other
-        /// files. Overrides `audit.gateTestFiles` in the config file.
-        ///
-        /// A complexity finding in a test file then has no `gate_exemption`,
-        /// and the gate rules for findings in other files apply to it.
-        #[arg(long, help_heading = "Gates")]
-        gate_test_files: bool,
-
-        /// Keep complexity findings in test files out of the gate for this
-        /// run, also when the config sets `audit.gateTestFiles`.
-        #[arg(long, help_heading = "Gates", conflicts_with = "gate_test_files")]
-        no_gate_test_files: bool,
-
-        /// Path to runtime coverage input (a V8 directory, a single V8 JSON
-        /// file, or an Istanbul `coverage-final.json`). Adds an informational
-        /// `hot-path-touched` signal alongside audit findings without changing
-        /// the exit code. A single local capture is free; continuous or
-        /// multi-capture monitoring requires a license (see `fallow license`).
-        #[arg(long, value_name = "PATH", help_heading = "Coverage")]
-        runtime_coverage: Option<PathBuf>,
-
-        /// Minimum invocation count to classify a function as a hot path when
-        /// `--runtime-coverage` is set.
-        #[arg(long, default_value_t = 100, help_heading = "Coverage")]
-        min_invocations_hot: u64,
-
-        /// Path to a saved `fallow mutation --format json` report (such as
-        /// `.fallow/mutation/last-report.json`). Used only by the review brief
-        /// to count surviving mutants on added lines in the `mutation` focus
-        /// score. Skips files modified since the mutation run and runs no
-        /// tests.
-        #[arg(long, value_name = "FILE", help_heading = "Coverage")]
-        mutation_report: Option<PathBuf>,
-
-        #[command(flatten)]
-        gate_run: AuditGateRunArgs,
-
-        /// Render the deterministic review brief instead of the gating audit
-        /// report. The brief reports the verdict informationally and exits 0,
-        /// unless a `--type-aware-require complete` gate fails. Compatible with any `--format`.
-        #[arg(long, help_heading = "Review")]
-        brief: bool,
-
-        /// Maximum number of structural decisions shown in the review brief
-        /// (default: 4; clamped to 3..=5). Applies only to review briefs.
-        #[arg(
-            long,
-            value_name = "N",
-            default_value_t = audit_decision_surface::DEFAULT_DECISION_CAP,
-            help_heading = "Review",
-        )]
-        max_decisions: usize,
-
-        /// Emit a review walkthrough guide for a coding agent: the current
-        /// digest, review instructions, expected JSON schema, and a
-        /// graph-snapshot hash. Built strictly from the code graph (never PR
-        /// text) to resist prompt injection. Implies `--brief` and exits 0,
-        /// unless a `--type-aware-require complete` gate fails; pass the
-        /// resulting judgment JSON back via `--walkthrough-file`.
-        #[arg(long, conflicts_with_all = ["walkthrough_file", "walkthrough"], help_heading = "Review")]
-        walkthrough_guide: bool,
-
-        /// Verify a coding agent's judgment JSON against the current code
-        /// graph. Rejects unknown `signal_id` values, stale graph-snapshot
-        /// hashes, and actions outside `block`, `address`, `consider`, or
-        /// `fyi`. Implies `--brief` and exits 0, unless a
-        /// `--type-aware-require complete` gate fails; agent text and action
-        /// labels are advisory and never gate or auto-post.
-        #[arg(long, value_name = "PATH", help_heading = "Review")]
-        walkthrough_file: Option<PathBuf>,
-
-        /// Render a staged review walkthrough in the terminal (Stage 1 key
-        /// changes, Stage 2 mechanical changes), or as Markdown with
-        /// `--format markdown`. Implies `--brief` and exits 0, unless a
-        /// `--type-aware-require complete` gate fails. With
-        /// `--format json`, emits the same guide JSON as `--walkthrough-guide`.
-        #[arg(long, conflicts_with_all = ["walkthrough_guide", "walkthrough_file"], help_heading = "Review")]
-        walkthrough: bool,
-
-        /// Mark one or more changed files as viewed in
-        /// `.fallow/walkthrough-state.json` before rendering the walkthrough
-        /// (repeatable). Already-viewed unchanged files collapse into the
-        /// Cleared panel; stale entries from earlier edits are ignored on
-        /// render. Applies only with `--walkthrough`.
-        #[arg(long, value_name = "PATH", help_heading = "Review")]
-        mark_viewed: Vec<PathBuf>,
-
-        /// Expand the Cleared panel in the walkthrough output to list every
-        /// deprioritized and already-viewed file. Applies only with
-        /// `--walkthrough`.
-        #[arg(long, help_heading = "Review")]
-        show_cleared: bool,
-
-        /// Expand deprioritized files in the human focus map of the review
-        /// brief (`--brief`). JSON output always includes
-        /// the `deprioritized` list.
-        #[arg(long, help_heading = "Review")]
-        show_deprioritized: bool,
-
-        /// Compare the eager startup closure of this entry module on base and
-        /// head (repeatable). The review brief lists the project modules that
-        /// the change made eager, each with one import chain, and the modules
-        /// that left the closure. The path is relative to the project root;
-        /// a path without an extension also matches `main.ts` or `main.js`.
-        /// Needs `--brief`.
-        #[arg(long, value_name = "PATH", help_heading = "Review")]
-        critical_entry: Vec<String>,
-
-        /// Limit reported findings to this file or directory (default: whole project).
-        /// Fallow still builds the full project graph and narrows only the reported findings.
-        #[arg(value_name = "PATH")]
-        path: Option<PathBuf>,
-    },
+    Audit(Box<AuditArgs>),
 
     /// Maintain reusable audit base-snapshot caches.
     Cache {
@@ -1594,51 +386,7 @@ pub enum Command {
     /// `--changed-since`, `--file`, `--gate`, `--diff-file`, `--diff-stdin`,
     /// `--workspace`, `--changed-workspaces`, `--ci`, `--fail-on-issues`,
     /// `--sarif-file`, `--summary`, `--explain`, and `--surface`.
-    Security {
-        #[command(subcommand)]
-        subcommand: Option<SecuritySubcommand>,
-        /// Path to runtime coverage input (a V8 directory, a single V8 JSON
-        /// file, or an Istanbul `coverage-final.json`). Adds runtime execution
-        /// state to `tainted-sink` candidates as a ranking signal. A single
-        /// local capture is free; continuous or multi-capture monitoring
-        /// requires a license (see `fallow license`).
-        #[arg(long, value_name = "PATH")]
-        runtime_coverage: Option<PathBuf>,
-        /// Minimum invocation count to classify a function as a hot path when
-        /// `--runtime-coverage` is set.
-        #[arg(long, default_value_t = 100)]
-        min_invocations_hot: u64,
-        /// Only report security candidates in or reachable from the specified
-        /// files (repeatable). Fallow still builds the full project graph and
-        /// scopes output to matching anchors or trace hops.
-        #[arg(long, value_name = "PATH")]
-        file: Vec<std::path::PathBuf>,
-        /// Opt-in regression gate: exit with code 8 when the change adds a
-        /// security-sink candidate (`new`) or makes one reachable from an entry
-        /// point (`newly-reachable`).
-        ///
-        /// `new` needs a diff source (`--changed-since`, `--diff-file`, or
-        /// `--diff-stdin`) and checks changed lines only. `newly-reachable`
-        /// compares with the base tree of `--changed-since <ref>`; a diff-only
-        /// input exits with code 2.
-        ///
-        /// On a failed verdict, human output says `REVIEW REQUIRED`. JSON
-        /// output adds a `gate` block (`mode`, `verdict`, `new_count`), and
-        /// SARIF output holds the verdict in `run.properties.fallowGate`.
-        #[arg(long, value_name = "MODE")]
-        gate: Option<security::SecurityGateArg>,
-        /// Include unverified matches from all enabled categories for review.
-        #[arg(long)]
-        candidates: bool,
-        /// Include the attack-surface inventory in JSON output.
-        #[arg(long)]
-        surface: bool,
-
-        /// Limit reported findings to this file or directory (default: whole project).
-        /// Fallow still builds the full project graph and narrows only the reported findings.
-        #[arg(value_name = "PATH")]
-        path: Option<PathBuf>,
-    },
+    Security(Box<SecurityArgs>),
 
     /// Render a saved `--format json` results file in another output format
     /// without re-running analysis. Supports GitHub annotations and summary,
@@ -1689,30 +437,7 @@ pub enum Command {
 
     /// Upgrade a Fallow config or import a knip, jscpd, or stylelint config.
     #[command(args_conflicts_with_subcommands = true)]
-    Migrate {
-        #[command(subcommand)]
-        upgrade: Option<crate::migrate::v4::Upgrade>,
-
-        /// Generate `fallow.toml` instead of JSONC.
-        #[arg(long, conflicts_with = "jsonc")]
-        toml: bool,
-
-        /// Write `.fallowrc.jsonc` instead of `.fallowrc.json`. Both contain
-        /// the same JSONC with comments, while `.jsonc` helps editors enable
-        /// comment highlighting. By default, Fallow mirrors the source
-        /// extension (`knip.jsonc` writes `.fallowrc.jsonc`; `knip.json` writes
-        /// `.fallowrc.json`).
-        #[arg(long)]
-        jsonc: bool,
-
-        /// Preview the generated config file without writing it.
-        #[arg(long)]
-        dry_run: bool,
-
-        /// Source config or saved baseline. Baseline conversion prints JSON to stdout.
-        #[arg(long, value_name = "PATH")]
-        from: Option<PathBuf>,
-    },
+    Migrate(Box<MigrateArgs>),
 
     /// Manage the license for continuous or cloud runtime coverage.
     ///
@@ -1746,19 +471,113 @@ pub enum Command {
     },
 
     /// Generate an interactive HTML map of the codebase.
-    Viz {
-        /// Output file path (default: `fallow-viz.html` in the project root).
-        #[arg(long = "out", value_name = "PATH")]
-        output: Option<PathBuf>,
+    Viz(Box<VizArgs>),
+}
 
-        /// Do not open the output file in a browser.
-        #[arg(long)]
-        no_open: bool,
+#[derive(clap::Args)]
+#[group(skip)]
+pub struct FixArgs {
+    /// Preview planned edits without modifying files.
+    ///
+    /// For a fix that adds a config rule, the preview shows a unified diff
+    /// of the config file. In JSON output, the fix entry holds this diff in
+    /// `proposed_diff`.
+    #[arg(long)]
+    pub dry_run: bool,
 
-        /// Visualization output format.
-        #[arg(long = "viz-format", default_value = "html")]
-        viz_format: viz::VizFormat,
-    },
+    /// Apply an approved JSON preview from --dry-run --format json.
+    /// Repeat the scope and policy flags. A change to the plan stops all writes.
+    #[arg(long, value_name = "FILE", conflicts_with = "dry_run")]
+    pub plan: Option<PathBuf>,
+
+    /// Skip the interactive prompt. Unattended use requires --plan.
+    #[arg(long, alias = "force")]
+    pub yes: bool,
+
+    /// Do not create a new config file if none exists. Recommended for
+    /// pre-commit hooks, CI bots, and `fallow watch`. Source-file edits
+    /// still apply.
+    ///
+    /// When no config file exists, fallow skips the duplicate-export config
+    /// rules and gives a `skip_reason`. An existing config file still gets
+    /// the rules.
+    #[arg(long)]
+    pub no_create_config: bool,
+
+    /// Limit planned and applied fixes to this file or directory (default:
+    /// whole project). Fallow still builds the full project graph and
+    /// narrows only the reported findings and edits.
+    #[arg(value_name = "PATH")]
+    pub path: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+#[group(skip)]
+pub struct InitArgs {
+    /// Generate `fallow.toml` instead of JSONC.
+    #[arg(long)]
+    pub toml: bool,
+
+    /// Create a starter `AGENTS.md` guide for coding agents.
+    ///
+    /// Fills in only the commands that fallow can read from the project,
+    /// and leaves the other lines blank. Does not overwrite an existing
+    /// `AGENTS.md`.
+    #[arg(long, conflicts_with_all = ["toml", "hooks"])]
+    pub agents: bool,
+
+    /// Install a Git pre-commit hook in `.git/hooks/` that runs fallow on
+    /// changed files. Alias for `fallow hooks install --target git`.
+    #[arg(long)]
+    pub hooks: bool,
+
+    /// Record that this project intentionally stays without a config file,
+    /// suppressing setup prompts. Writes no config file and is idempotent.
+    #[arg(long, conflicts_with_all = ["toml", "agents", "hooks"])]
+    pub decline: bool,
+}
+
+#[derive(clap::Args)]
+#[group(skip)]
+pub struct MigrateArgs {
+    #[command(subcommand)]
+    pub upgrade: Option<crate::migrate::v4::Upgrade>,
+
+    /// Generate `fallow.toml` instead of JSONC.
+    #[arg(long, conflicts_with = "jsonc")]
+    pub toml: bool,
+
+    /// Write `.fallowrc.jsonc` instead of `.fallowrc.json`. Both contain
+    /// the same JSONC with comments, while `.jsonc` helps editors enable
+    /// comment highlighting. By default, Fallow mirrors the source
+    /// extension (`knip.jsonc` writes `.fallowrc.jsonc`; `knip.json` writes
+    /// `.fallowrc.json`).
+    #[arg(long)]
+    pub jsonc: bool,
+
+    /// Preview the generated config file without writing it.
+    #[arg(long)]
+    pub dry_run: bool,
+
+    /// Source config or saved baseline. Baseline conversion prints JSON to stdout.
+    #[arg(long, value_name = "PATH")]
+    pub from: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+#[group(skip)]
+pub struct VizArgs {
+    /// Output file path (default: `fallow-viz.html` in the project root).
+    #[arg(long = "out", value_name = "PATH")]
+    pub output: Option<PathBuf>,
+
+    /// Do not open the output file in a browser.
+    #[arg(long)]
+    pub no_open: bool,
+
+    /// Visualization output format.
+    #[arg(long = "viz-format", default_value = "html")]
+    pub viz_format: viz::VizFormat,
 }
 
 #[derive(Subcommand)]
@@ -1888,7 +707,7 @@ mod ci_args;
 pub use ci_args::*;
 #[path = "cli_args_coverage.rs"]
 mod coverage_args;
-pub use coverage_args::CoverageCli;
+pub use coverage_args::*;
 #[path = "cli_args_report.rs"]
 mod report_args;
 pub use report_args::*;

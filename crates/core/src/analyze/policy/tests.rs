@@ -1146,7 +1146,7 @@ fn allow_names_consumes_a_suppression_only_on_a_reported_site() {
             .push(fallow_types::suppress::Suppression::issue(
                 1,
                 1,
-                crate::suppress::IssueKind::PolicyViolation,
+                crate::suppress::Rule::PolicyViolation,
             ));
         let modules = vec![m];
         let suppressions = SuppressionContext::new(&modules);
@@ -1394,7 +1394,7 @@ fn line_and_file_suppressions_are_honored_and_consumed() {
         .push(fallow_types::suppress::Suppression::issue(
             3,
             2,
-            crate::suppress::IssueKind::PolicyViolation,
+            crate::suppress::Rule::PolicyViolation,
         ));
     line_module.line_offsets = vec![0, 10, 20, 30].into();
 
@@ -1405,7 +1405,7 @@ fn line_and_file_suppressions_are_honored_and_consumed() {
         .push(fallow_types::suppress::Suppression::issue(
             0,
             1,
-            crate::suppress::IssueKind::PolicyViolation,
+            crate::suppress::Rule::PolicyViolation,
         ));
 
     let modules = vec![line_module, file_module];
@@ -1810,7 +1810,7 @@ fn stale_policy_marker_names_no_other_kind() {
     let modules = vec![line_module];
     let suppressions = SuppressionContext::new(&modules);
 
-    assert!(!suppressions.is_suppressed(FileId(0), 3, crate::suppress::IssueKind::UnusedExport));
+    assert!(!suppressions.is_suppressed(FileId(0), 3, crate::suppress::Rule::UnusedExport));
 
     let stale = suppressions.find_stale(&graph, &config);
     assert_eq!(stale.len(), 1, "the policy marker is stale: {stale:?}");
@@ -1835,17 +1835,13 @@ fn stale_marker_does_not_name_a_kind_that_is_off() {
         .push(fallow_types::suppress::Suppression::issue(
             3,
             2,
-            crate::suppress::IssueKind::UnusedExport,
+            crate::suppress::Rule::UnusedExport,
         ));
     let modules = vec![line_module];
     let suppressions = SuppressionContext::new(&modules);
 
-    assert!(!suppressions.is_suppressed(FileId(0), 3, crate::suppress::IssueKind::UnusedType));
-    assert!(!suppressions.is_suppressed(
-        FileId(0),
-        3,
-        crate::suppress::IssueKind::UnusedEnumMember
-    ));
+    assert!(!suppressions.is_suppressed(FileId(0), 3, crate::suppress::Rule::UnusedType));
+    assert!(!suppressions.is_suppressed(FileId(0), 3, crate::suppress::Rule::UnusedEnumMember));
 
     let stale = suppressions.find_stale(&graph, &config);
     assert_eq!(stale.len(), 1, "the marker is stale: {stale:?}");

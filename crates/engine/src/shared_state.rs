@@ -5,7 +5,7 @@ use fallow_graph::graph::{ExportNamespace, ModuleGraph};
 use fallow_graph::resolve::ResolvedModule;
 use fallow_types::extract::{ImportedName, ModuleInfo, SemanticFact, byte_offset_to_line_col};
 use fallow_types::shared_state::*;
-use fallow_types::suppress::{IssueKind, is_suppressed};
+use fallow_types::suppress::{Rule, is_suppressed};
 use rustc_hash::FxHashMap;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -99,7 +99,7 @@ fn collect_sites(
             continue;
         };
         let site = site(&module.path, info, fact.span_start);
-        if is_suppressed(&info.suppressions, site.line as u32, IssueKind::SharedState)
+        if is_suppressed(&info.suppressions, site.line as u32, Rule::SharedState)
             || config
                 .ignore_findings
                 .is_ignored_path(&config.root, &module.path)

@@ -2,7 +2,6 @@
 
 use std::process::ExitCode;
 
-use crate::cli_args::Command;
 #[cfg(feature = "coverage")]
 use crate::coverage::login as cloud_login;
 use crate::error::emit_input_error;
@@ -21,18 +20,18 @@ pub(super) fn dispatch_cloud(
 }
 
 /// Run `fallow inspect`.
-pub(super) fn dispatch_inspect(dispatch: &DispatchContext<'_>, command: Command) -> ExitCode {
-    let Command::Inspect {
+pub(super) fn dispatch_inspect(
+    dispatch: &DispatchContext<'_>,
+    args: crate::cli_args::InspectArgs,
+) -> ExitCode {
+    let crate::cli_args::InspectArgs {
         file,
         symbol,
         symbol_chain,
         churn,
         cloud,
         repo,
-    } = command
-    else {
-        unreachable!("dispatch_inspect gets only Command::Inspect");
-    };
+    } = args;
     dispatch_inspect_command(
         dispatch,
         file,

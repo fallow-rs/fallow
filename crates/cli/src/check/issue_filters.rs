@@ -1,254 +1,36 @@
 //! The selection and the activation of the issue types that `--<issue-type>`
 //! flags request.
 
-use fallow_types::rules::{Selector, SelectorSet};
+use fallow_types::rules::SelectorSet;
 
 use super::*;
 
-// Baseline replay needs mutable fields for each category. Architecture selection
-// narrows the report after the baseline and does not activate a filter.
-macro_rules! define_issue_filters {
-    (
-        registered { $($variant:ident $field:ident $selector:literal,)* }
-        inventory { $inventory:ident $inventory_field:ident $inventory_code:literal }
-        baseline { $($local:ident $local_field:ident $code:literal,)* }
-    ) => {
-        #[derive(Debug, Default, Clone, PartialEq, Eq)]
-        pub struct IssueFilters {
-            pub $inventory_field: bool,
-            $(pub $field: bool,)*
-            $(pub $local_field: bool,)*
-            pub architecture_selection: ArchitectureSelection,
-        }
-
-        impl IssueFilters {
-            const fn to_filter_set(&self) -> SelectorSet {
-                let mut set = SelectorSet::empty();
-                set.insert_if(Selector::$inventory, self.$inventory_field);
-                $(set.insert_if(Selector::$variant, self.$field);)*
-                $(set.insert_if(Selector::$local, self.$local_field);)*
-                set
-            }
-
-            pub fn enable_cli_filter_flag(&mut self, flag: &str) -> bool {
-                match Selector::from_cli_flag(flag) {
-                    $(Some(Selector::$variant) => self.$field = true,)*
-                    Some(Selector::$inventory $(| Selector::$local)*) | None => return false,
-                }
-                true
-            }
-        }
-    };
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct IssueFilters {
+    pub selected: SelectorSet,
+    pub architecture_selection: ArchitectureSelection,
 }
-
-fallow_types::dead_code_filter_fields!(define_issue_filters);
 
 impl IssueFilters {
     pub const fn any_active(&self) -> bool {
-        !self.to_filter_set().is_empty()
+        !self.selected.is_empty()
     }
 
-    /// Whether the report keeps dependency findings: no filter is active, or
-    /// `--unused-deps`, `--misplaced-deps` or `--unlisted-deps` is active, and
-    /// the run does not report only the architecture findings.
-    ///
-    /// These are the issue types `ignoreDependencies` controls, so an
-    /// unmatched `ignoreDependencies` glob is reported only when this is true.
-    pub fn reports_dependency_findings(&self) -> bool {
-        self.architecture_selection != ArchitectureSelection::Only
-            && (!self.any_active() || self.unused_deps || self.misplaced_deps || self.unlisted_deps)
+    #[cfg(test)]
+    pub fn enable_cli_filter_flag(&mut self, flag: &str) -> bool {
+        let Some(selector) = Selector::from_cli_flag(flag) else {
+            return false;
+        };
+        self.selected.insert(selector);
+        true
     }
 
-    /// Enable off-by-default issue types when explicitly requested as filters.
     pub fn activate_explicit_opt_ins(&self, rules: &mut RulesConfig) {
-        if self.absent_component_props && rules.absent_component_props == Severity::Off {
-            rules.absent_component_props = Severity::Warn;
-        }
-        if self.constant_parameters && rules.constant_parameters == Severity::Off {
-            rules.constant_parameters = Severity::Warn;
-        }
-        if self.private_type_leaks && rules.private_type_leaks == Severity::Off {
-            rules.private_type_leaks = Severity::Warn;
-        }
-        if self.deprecated_exports_in_use && rules.deprecated_exports_in_use == Severity::Off {
-            rules.deprecated_exports_in_use = Severity::Warn;
-        }
-        if self.unused_protected_class_members
-            && rules.unused_protected_class_members == Severity::Off
-        {
-            rules.unused_protected_class_members = Severity::Warn;
-        }
-        if self.namespace_escapes && rules.namespace_escapes == Severity::Off {
-            rules.namespace_escapes = Severity::Warn;
-        }
-        if self.test_only_exports && rules.test_only_exports == Severity::Off {
-            rules.test_only_exports = Severity::Warn;
-        }
-        if self.low_signal_tests && rules.low_signal_tests == Severity::Off {
-            rules.low_signal_tests = Severity::Warn;
-        }
+        rules.activate_explicit_opt_ins(self.selected);
     }
 
-    /// When any filter is active, clear issue types that were NOT requested.
-    pub fn apply(&self, results: &mut fallow_types::results::AnalysisResults) {
-        let selected = self.to_filter_set();
-        if selected.is_empty() {
-            return;
-        }
-        selected.apply_shared_filters(results);
-        self.apply_core_filters(results);
-        self.apply_component_filters(results);
-        self.apply_graph_filters(results);
-        self.apply_policy_filters(results);
-        self.apply_catalog_filters(results);
-        if !self.constant_parameters {
-            results.constant_parameters.clear();
-        }
-    }
-
-    fn apply_core_filters(&self, results: &mut fallow_types::results::AnalysisResults) {
-        if !self.unused_files {
-            results.unused_files.clear();
-            results.cascade.suppressed_unused_files.clear();
-        }
-        if !self.unused_exports {
-            results.unused_exports.clear();
-        }
-        if !self.unused_types {
-            results.unused_types.clear();
-        }
-        if !self.private_type_leaks {
-            results.private_type_leaks.clear();
-        }
-        if !self.deprecated_exports_in_use {
-            results.deprecated_exports_in_use.clear();
-        }
-        if !self.unused_enum_members {
-            results.unused_enum_members.clear();
-        }
-        if !self.unused_class_members {
-            results.unused_class_members.clear();
-        }
-        if !self.unused_store_members {
-            results.unused_store_members.clear();
-        }
-        if !self.unused_namespace_members {
-            results.unused_namespace_members.clear();
-        }
-        if !self.unused_protected_class_members {
-            results.unused_protected_class_members.clear();
-        }
-        if !self.namespace_escapes {
-            results.namespace_escapes.clear();
-        }
-        if !self.test_only_exports {
-            results.test_only_exports.clear();
-        }
-        if !self.low_signal_tests {
-            results.low_signal_tests.clear();
-        }
-        if !self.unlisted_deps {
-            results.unlisted_dependencies.clear();
-        }
-        if !self.unlisted_binaries {
-            results.unlisted_binaries.clear();
-        }
-    }
-
-    fn apply_component_filters(&self, results: &mut fallow_types::results::AnalysisResults) {
-        if !self.unprovided_injects {
-            results.unprovided_injects.clear();
-        }
-        if !self.unrendered_components {
-            results.unrendered_components.clear();
-        }
-        if !self.absent_component_props {
-            results.absent_component_props.clear();
-        }
-        if !self.unused_component_props {
-            results.unused_component_props.clear();
-        }
-        if !self.unused_component_emits {
-            results.unused_component_emits.clear();
-        }
-        if !self.unused_component_inputs {
-            results.unused_component_inputs.clear();
-        }
-        if !self.unused_component_outputs {
-            results.unused_component_outputs.clear();
-        }
-        if !self.unused_svelte_events {
-            results.unused_svelte_events.clear();
-        }
-        if !self.unused_effect_layers {
-            results.unused_effect_layers.clear();
-        }
-        if !self.unused_tagged_errors {
-            results.unused_tagged_errors.clear();
-        }
-        if !self.unproduced_catch_tags {
-            results.unproduced_catch_tags.clear();
-        }
-        if !self.unused_server_actions {
-            results.unused_server_actions.clear();
-        }
-        if !self.unused_load_data_keys {
-            results.unused_load_data_keys.clear();
-        }
-        if !self.unresolved_imports {
-            results.unresolved_imports.clear();
-        }
-    }
-
-    fn apply_graph_filters(&self, results: &mut fallow_types::results::AnalysisResults) {
-        if !self.duplicate_exports {
-            results.duplicate_exports.clear();
-        }
-        if !self.duplicate_export_aliases {
-            results.duplicate_export_aliases.clear();
-        }
-        if !self.circular_deps {
-            results.circular_dependencies.clear();
-        }
-        if !self.re_export_cycles {
-            results.re_export_cycles.clear();
-        }
-        if !self.package_cycles {
-            results.package_cycles.clear();
-        }
-        if !self.boundary_violations {
-            results.boundary_violations.clear();
-            results.boundary_coverage_violations.clear();
-            results.boundary_call_violations.clear();
-        }
-    }
-
-    fn apply_policy_filters(&self, results: &mut fallow_types::results::AnalysisResults) {
-        if !self.policy_violations {
-            results.policy_violations.clear();
-        }
-        if !self.stale_suppressions {
-            results.stale_suppressions.clear();
-            results.suppressed_semantic_groups.clear();
-        }
-    }
-
-    fn apply_catalog_filters(&self, results: &mut fallow_types::results::AnalysisResults) {
-        if !self.unused_catalog_entries {
-            results.unused_catalog_entries.clear();
-        }
-        if !self.empty_catalog_groups {
-            results.empty_catalog_groups.clear();
-        }
-        if !self.unresolved_catalog_references {
-            results.unresolved_catalog_references.clear();
-        }
-        if !self.unused_dependency_overrides {
-            results.unused_dependency_overrides.clear();
-        }
-        if !self.misconfigured_dependency_overrides {
-            results.misconfigured_dependency_overrides.clear();
-        }
+    pub fn apply(&self, results: &mut AnalysisResults) {
+        fallow_api::Selection::from_flags(self.selected).apply(results);
     }
 }
 
@@ -257,17 +39,19 @@ fn dispatch_and_baseline_replay_reach_each_filter() {
     use crate::cli_args::Cli;
     use clap::Parser as _;
 
-    let mut reached =
-        crate::dispatch::architecture_issue_filters(false, false, false).to_filter_set();
+    let mut reached = crate::dispatch::architecture_issue_filters(false, false, false).selected;
     for flag in fallow_types::rules::RULES
         .iter()
         .filter_map(|row| row.hosts.cli.binding())
     {
         let cli = Cli::try_parse_from(["fallow", "dead-code", flag]).expect(flag);
-        let filters = crate::dispatch::check_issue_filters(&cli.command.expect(flag));
+        let Some(crate::cli_args::Command::Check(args)) = cli.command else {
+            panic!("{flag}");
+        };
+        let filters = crate::dispatch::check_issue_filters(&args);
         let filter = Selector::from_cli_flag(flag).expect(flag);
         assert_eq!(
-            filters.to_filter_set(),
+            filters.selected,
             SelectorSet::empty().with(filter),
             "{flag}"
         );
@@ -282,12 +66,12 @@ fn dispatch_and_baseline_replay_reach_each_filter() {
         "dynamic_segment_name_conflicts",
     ] {
         let filters = IssueFilters::for_saved_categories(&[category.to_owned()]).expect(category);
-        reached = reached.union(filters.to_filter_set());
+        reached = reached.union(filters.selected);
     }
     let inventory = IssueFilters {
-        shared_state: true,
+        selected: SelectorSet::empty().with(Selector::SharedState),
         ..IssueFilters::default()
     };
-    reached = reached.union(inventory.to_filter_set());
+    reached = reached.union(inventory.selected);
     assert!(reached.iter().eq(Selector::ALL.iter().copied()));
 }

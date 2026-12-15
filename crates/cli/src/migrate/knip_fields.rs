@@ -870,7 +870,7 @@ mod tests {
 
     #[test]
     fn suppression_suggestions_use_recognized_issue_kinds() {
-        use fallow_types::suppress::{IssueKind, parse_suppression_target};
+        use fallow_types::suppress::{Rule, parse_suppression_target};
 
         for (_, _, suggestion) in KNIP_UNMAPPABLE_FIELDS {
             let Some(suggestion) = suggestion else {
@@ -897,7 +897,7 @@ mod tests {
             .and_then(parse_suppression_target)
             .and_then(|target| target.issue_kind());
 
-        assert_eq!(unresolved_kind, Some(IssueKind::UnresolvedImport));
+        assert_eq!(unresolved_kind, Some(Rule::UnresolvedImport));
     }
 
     #[test]

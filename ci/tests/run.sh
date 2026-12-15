@@ -2770,14 +2770,14 @@ done
 
 rm -rf "$CI_API_FAIL_WORK"
 
-# --- IssueKind summary drift guard helpers ---
+# --- Rule summary drift guard helpers ---
 #
 # The GitHub Action suite runs the guard against the action/jq surfaces. The
 # GitLab scripts use the typed Rust formats, so this suite checks only the
 # helpers of the guard: the schema fallback rows and the key matcher.
 
 echo ""
-echo "=== IssueKind summary drift guard helpers ==="
+echo "=== Rule summary drift guard helpers ==="
 
 GUARD_DIR="$DIR/../../action/tests"
 # shellcheck source=action/tests/issuekind-drift-guard.sh

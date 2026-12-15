@@ -25,7 +25,7 @@ const SCHEMA_EXCLUDED_FLAGS = new Set(["--help", "--version"]);
 const ARG_FIELD = /#\[arg\(([\s\S]*?)\)\]\s*(?:#\[[\s\S]*?\]\s*)*(?:pub\s+)?([a-z0-9_]+)\s*:/g;
 
 const FLATTEN_FIELD =
-  /#\[command\(flatten\)\]\s*pub\s+[a-z0-9_]+\s*:\s*(?:crate::([a-z0-9_]+)::)?([A-Za-z0-9_]+)\s*,/g;
+  /#\[command\(flatten\)\]\s*pub\s+[a-z0-9_]+\s*:\s*(?:crate::([a-z0-9_]+)::)?([A-Za-z0-9_]+)\s*,/;
 
 /** Body of `pub struct <name>` in `source`, from the declaration to its closing brace. */
 const structBody = (source, name, file) => {
@@ -37,15 +37,26 @@ const structBody = (source, name, file) => {
 /** Long flag names declared on the root `Cli` struct, in declaration order. */
 const declaredGlobalFlags = () => {
   const source = readFileSync(CLI_SOURCE, "utf8");
-  // A flattened field adds the flags of its struct at the same place.
-  const body = structBody(source, "Cli", "crates/cli/src/cli_args_root.rs").replace(
-    FLATTEN_FIELD,
-    (_, module, name) => {
-      if (!module) return structBody(source, name, CLI_SOURCE);
-      const file = `crates/cli/src/${module}.rs`;
-      return structBody(readFileSync(join(REPO_ROOT, file), "utf8"), name, file);
-    },
-  );
+  const pending = [{ file: CLI_SOURCE, text: structBody(source, "Cli", CLI_SOURCE) }];
+  let body = "";
+  let expansions = 0;
+  while (pending.length) {
+    const { file, text } = pending.pop();
+    const match = text.match(FLATTEN_FIELD);
+    if (!match) {
+      body += text;
+      continue;
+    }
+    const [field, module, name] = match;
+    expansions += 1;
+    assert.ok(expansions <= 64, `possible flatten cycle at ${name} in ${file}`);
+    // Expand the nested struct before the rest of its parent. Unqualified types
+    // belong to the file that declares the field.
+    const target = module ? join(dirname(CLI_SOURCE), `${module}.rs`) : file;
+    body += text.slice(0, match.index);
+    pending.push({ file, text: text.slice(match.index + field.length) });
+    pending.push({ file: target, text: structBody(readFileSync(target, "utf8"), name, target) });
+  }
   const names = [];
   for (const [, attributes, field] of body.matchAll(ARG_FIELD)) {
     const explicit = attributes.match(/\blong\s*=\s*"([^"]+)"/);

@@ -12,6 +12,13 @@ use std::process::Command;
 
 pub use fallow_engine::git_fixture::fixture_git as git;
 
+/// Run nested head and base joins on this fixture's own analysis workers.
+pub fn run_audit(
+    options: &fallow_api::AuditOptions,
+) -> Result<fallow_api::AuditProgrammaticOutput, fallow_api::ProgrammaticError> {
+    fallow_engine::thread_pool::in_audit_pool(|| fallow_api::run_audit(options))
+}
+
 /// Write `content` to `path` below `root`, and create the parent directories.
 pub fn write(root: &Path, path: &str, content: &str) {
     let target = root.join(path);

@@ -62,7 +62,7 @@ pub use types::{DefaultIgnoreSkipCount, DefaultIgnoreSkips, DuplicatesConfig, Du
 
 use crate::discover::DiscoveredFile;
 use crate::results::DuplicationAnalysis;
-use crate::suppress::{self, IssueKind, Suppression};
+use crate::suppress::{self, Rule, Suppression};
 
 /// Built-in duplicates ignores for generated framework and tool output.
 ///
@@ -844,7 +844,7 @@ fn apply_line_suppressions(
         group.instances.retain(|instance| {
             if let Some(supps) = suppressions_by_file.get(&instance.file) {
                 for line in instance.start_line..=instance.end_line {
-                    if suppress::is_suppressed(supps, line as u32, IssueKind::CodeDuplication) {
+                    if suppress::is_suppressed(supps, line as u32, Rule::CodeDuplication) {
                         return false;
                     }
                 }

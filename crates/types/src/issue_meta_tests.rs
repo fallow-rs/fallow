@@ -23,19 +23,8 @@ fn known_names_round_trip_through_metadata() {
         let meta = issue_meta_for_token(name)
             .unwrap_or_else(|| panic!("known issue name {name} missing metadata row"));
         assert!(
-            meta.rule.issue_kind().is_some(),
-            "known issue name {name} maps to non-IssueKind metadata"
-        );
-    }
-}
-
-#[test]
-fn issue_kind_variants_have_metadata() {
-    for &kind in IssueKind::ALL {
-        assert_eq!(Rule::from(kind).issue_kind(), Some(kind));
-        assert!(
-            issue_meta_by_kind(kind).is_some(),
-            "IssueKind {kind:?} has no metadata row"
+            meta.rule.suppression_rule().is_some(),
+            "known issue name {name} has no suppression target"
         );
     }
 }

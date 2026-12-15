@@ -9,7 +9,7 @@
 //! parent that renders `<Button>` five times is five edit-ripple points, which
 //! distinct-parents and distinct-files both collapse to one.
 //!
-//! NOT a rule, finding, IssueKind, threshold, or severity. It extends the
+//! NOT a rule, finding, Rule, threshold, or severity. It extends the
 //! existing hotspot/coupling MACHINERY (a computed metric + a percentile,
 //! surfaced as context), mirroring `compute_coupling_concentration`.
 //!

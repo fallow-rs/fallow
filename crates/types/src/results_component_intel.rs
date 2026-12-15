@@ -132,7 +132,7 @@ pub struct ReactPropIntel {
 
 /// Per-component render + prop + hook intelligence for one React component.
 /// DESCRIPTIVE ambient editor context surfaced by the LSP (a component summary
-/// code lens plus per-prop hovers), NOT a finding, IssueKind, severity, or
+/// code lens plus per-prop hovers), NOT a finding, Rule, severity, or
 /// `total_issues` input. Carried in-process on the `#[serde(skip)]`
 /// `AnalysisResults::react_component_intel` field (like
 /// [`RenderFanInMetric`]); never serialized, so bare `fallow` / `audit` and the

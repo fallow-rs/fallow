@@ -84,9 +84,7 @@ mod tests {
         }
 
         let current_exe = std::env::current_exe().expect("current test binary should be known");
-        // Drop RUST_MIN_STACK (pinned to 16 MiB in .cargo/config.toml, and
-        // inherited by default-sized rayon workers) so the probe still fails
-        // if the pool loses its explicit stack_size.
+        // An inherited stack override could hide a missing worker stack size.
         let output = Command::new(current_exe)
             .arg("--exact")
             .arg(STACK_PROBE_TEST)

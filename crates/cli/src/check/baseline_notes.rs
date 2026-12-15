@@ -7,17 +7,18 @@ use fallow_config::ResolvedConfig;
 use fallow_output::{BaselineScopeReasons, ScopeReason};
 use fallow_types::workspace::WorkspaceDiagnostic;
 
-use super::{BaselineIo, CheckOptions, IssueFilters};
+use super::{ArchitectureSelection, BaselineIo, CheckOptions, IssueFilters};
 use crate::baseline_gate::LoadedBaselineStaleness;
+use fallow_types::issue_meta::rule_for_result_key;
 
 impl IssueFilters {
     /// Whether an active filter keeps the findings of one dead-code baseline
     /// field. Mirrors [`Self::apply`]. A field with no mapping here reads as not
     /// reported, so a new field keeps the run inert on a file that holds it.
     pub fn reports_baseline_category(&self, category: &str) -> bool {
-        self.clone()
-            .category_flag(category)
-            .is_some_and(|flag| *flag)
+        rule_for_result_key(category)
+            .and_then(|rule| rule.descriptor().selector)
+            .is_some_and(|selector| self.selected.contains(selector))
     }
 
     /// The filters that report exactly the non-empty categories of a file that
@@ -29,72 +30,11 @@ impl IssueFilters {
         }
         let mut filters = Self::default();
         for category in categories {
-            *filters.category_flag(category)? = true;
+            filters
+                .selected
+                .insert(rule_for_result_key(category)?.descriptor().selector?);
         }
         Some(filters)
-    }
-
-    /// The filter flag that keeps one dead-code baseline field.
-    fn category_flag(&mut self, category: &str) -> Option<&mut bool> {
-        Some(match category {
-            "unused_files" => &mut self.unused_files,
-            "unused_exports" => &mut self.unused_exports,
-            "unused_types" => &mut self.unused_types,
-            "private_type_leaks" => &mut self.private_type_leaks,
-            "deprecated_exports_in_use" => &mut self.deprecated_exports_in_use,
-            "unused_dependencies" | "unused_dev_dependencies" | "unused_optional_dependencies" => {
-                &mut self.unused_deps
-            }
-            "type_only_dependencies"
-            | "test_only_dependencies"
-            | "dev_dependencies_in_production" => &mut self.misplaced_deps,
-            "unused_enum_members" => &mut self.unused_enum_members,
-            "unused_class_members" => &mut self.unused_class_members,
-            "unused_namespace_members" => &mut self.unused_namespace_members,
-            "unused_protected_class_members" => &mut self.unused_protected_class_members,
-            "namespace_escapes" => &mut self.namespace_escapes,
-            "test_only_exports" => &mut self.test_only_exports,
-            "low_signal_tests" => &mut self.low_signal_tests,
-            "unused_store_members" => &mut self.unused_store_members,
-            "unlisted_dependencies" => &mut self.unlisted_deps,
-            "unlisted_binaries" => &mut self.unlisted_binaries,
-            "unprovided_injects" => &mut self.unprovided_injects,
-            "unrendered_components" => &mut self.unrendered_components,
-            "absent_component_props" => &mut self.absent_component_props,
-            "constant_parameters" => &mut self.constant_parameters,
-            "unused_component_props" => &mut self.unused_component_props,
-            "unused_component_emits" => &mut self.unused_component_emits,
-            "unused_component_inputs" => &mut self.unused_component_inputs,
-            "unused_component_outputs" => &mut self.unused_component_outputs,
-            "unused_svelte_events" => &mut self.unused_svelte_events,
-            "unused_effect_layers" => &mut self.unused_effect_layers,
-            "unused_tagged_errors" => &mut self.unused_tagged_errors,
-            "unproduced_catch_tags" => &mut self.unproduced_catch_tags,
-            "unused_server_actions" => &mut self.unused_server_actions,
-            "unused_load_data_keys" => &mut self.unused_load_data_keys,
-            "unresolved_imports" => &mut self.unresolved_imports,
-            "invalid_client_exports" => &mut self.invalid_client_exports,
-            "mixed_client_server_barrels" => &mut self.mixed_client_server_barrels,
-            "misplaced_directives" => &mut self.misplaced_directives,
-            "route_collisions" => &mut self.route_collisions,
-            "dynamic_segment_name_conflicts" => &mut self.dynamic_segment_name_conflicts,
-            "duplicate_exports" => &mut self.duplicate_exports,
-            "duplicate_export_aliases" => &mut self.duplicate_export_aliases,
-            "circular_dependencies" => &mut self.circular_deps,
-            "re_export_cycles" => &mut self.re_export_cycles,
-            "package_cycles" => &mut self.package_cycles,
-            "boundary_violations" | "boundary_coverage_violations" | "boundary_call_violations" => {
-                &mut self.boundary_violations
-            }
-            "policy_violations" => &mut self.policy_violations,
-            "stale_suppressions" => &mut self.stale_suppressions,
-            "unused_catalog_entries" => &mut self.unused_catalog_entries,
-            "empty_catalog_groups" => &mut self.empty_catalog_groups,
-            "unresolved_catalog_references" => &mut self.unresolved_catalog_references,
-            "unused_dependency_overrides" => &mut self.unused_dependency_overrides,
-            "misconfigured_dependency_overrides" => &mut self.misconfigured_dependency_overrides,
-            _ => return None,
-        })
     }
 }
 
@@ -184,7 +124,11 @@ pub(super) fn run_notes(
 ) -> Vec<WorkspaceDiagnostic> {
     // A `--file` run drops dependency findings, so it reports none, like a
     // filter without the dependency issue types.
-    let reports_dependencies = opts.filters.reports_dependency_findings() && opts.file.is_empty();
+    let reports_dependencies = opts.filters.architecture_selection != ArchitectureSelection::Only
+        && fallow_api::Selection::from_flags(opts.filters.selected)
+            .selected()
+            .reports_dependency_findings()
+        && opts.file.is_empty();
     let mut notes =
         fallow_engine::dead_code::config_pattern_diagnostics(config, reports_dependencies);
     notes.extend(
@@ -293,7 +237,8 @@ mod tests {
             ],
         );
         assert_eq!(reasons(&content, filtered, &deps), "issue-type-filter");
-        deps.misplaced_deps = true;
+        deps.selected
+            .insert(fallow_types::rules::Selector::MisplacedDeps);
         assert_eq!(reasons(&content, filtered, &deps), "");
     }
 

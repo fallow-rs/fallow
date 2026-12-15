@@ -770,7 +770,7 @@ struct AnalysisResultsMetadataMergeParts {
 }
 
 macro_rules! counted_analysis_result_fields {
-    ($callback:ident $(, $arg:expr)? ) => {
+    ($callback:ident $(, $arg:tt)? ) => {
         $callback! {
             $($arg,)?
             unused_files => "unused_files",

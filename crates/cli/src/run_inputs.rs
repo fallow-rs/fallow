@@ -121,20 +121,21 @@ fn analysis_route(command: &Command) -> Option<CommandRoute> {
     use PlannedAnalysis::{DeadCode, Duplication, Health};
     use ProductionRule::{ConfigOnly, Full};
     let route = match command {
-        Command::Check { .. } | Command::Architecture { .. } => {
+        Command::Check(_) | Command::Architecture(_) => {
             CommandRoute::single(Kind::DeadCode, DeadCode, Full)
         }
-        Command::Dupes { .. } => CommandRoute::single(Kind::Dupes, Duplication, Full),
-        Command::Health { .. } => CommandRoute::single(Kind::Health, Health, Full),
-        Command::Audit {
-            only,
-            skip,
-            brief,
-            walkthrough_guide,
-            walkthrough,
-            walkthrough_file,
-            ..
-        } => {
+        Command::Dupes(_) => CommandRoute::single(Kind::Dupes, Duplication, Full),
+        Command::Health(_) => CommandRoute::single(Kind::Health, Health, Full),
+        Command::Audit(args) => {
+            let crate::cli_args::AuditArgs {
+                only,
+                skip,
+                brief,
+                walkthrough_guide,
+                walkthrough,
+                walkthrough_file,
+                ..
+            } = args.as_ref();
             // `--brief` and the walkthrough flags name every sub-analysis.
             let selection =
                 if *brief || *walkthrough_guide || *walkthrough || walkthrough_file.is_some() {
@@ -148,7 +149,7 @@ fn analysis_route(command: &Command) -> Option<CommandRoute> {
         Command::DecisionSurface { .. } => {
             CommandRoute::new(Kind::Audit, every_analysis_named("decision-surface"), Full)
         }
-        Command::Inspect { .. } => CommandRoute::new(Kind::Inspect, all_by_default(), Full),
+        Command::Inspect(_) => CommandRoute::new(Kind::Inspect, all_by_default(), Full),
         // A baseline file names its analysis, so the run executes each
         // analysis also when the config turns it off. Prune then runs only
         // the analyses of its target files.
@@ -159,12 +160,13 @@ fn analysis_route(command: &Command) -> Option<CommandRoute> {
             every_analysis_named("baselines prune"),
             Full,
         ),
-        Command::Trace {
-            subcommand,
-            dependency,
-            path,
-            ..
-        } => {
+        Command::Trace(args) => {
+            let crate::cli_args::TraceArgs {
+                subcommand,
+                dependency,
+                path,
+                ..
+            } = args.as_ref();
             let kind = if subcommand.is_some() {
                 Kind::TraceError
             } else if dependency.is_some() {
@@ -184,8 +186,7 @@ fn analysis_route(command: &Command) -> Option<CommandRoute> {
         // These uploads send files or findings of the dead-code production
         // scope, so `--production` and `--no-production` apply.
         Command::Coverage {
-            subcommand:
-                CoverageCli::UploadInventory { .. } | CoverageCli::UploadStaticFindings { .. },
+            subcommand: CoverageCli::UploadInventory(_) | CoverageCli::UploadStaticFindings { .. },
         } => CommandRoute::single(Kind::CoverageUpload, DeadCode, Full),
         Command::Config(args) if args.resolved => config_view_route(args),
         _ => return None,
@@ -220,11 +221,11 @@ fn config_view_route(args: &crate::cli_args::ConfigArgs) -> CommandRoute {
 /// reads that mode from the flags, the variables and the config.
 const fn dead_code_kind(command: &Command) -> Option<CommandKind> {
     let kind = match command {
-        Command::List { .. } | Command::Workspaces => CommandKind::List,
-        Command::Fix { .. } => CommandKind::Fix,
+        Command::List(_) | Command::Workspaces => CommandKind::List,
+        Command::Fix(_) => CommandKind::Fix,
         Command::Watch { .. } => CommandKind::Watch,
-        Command::Viz { .. } => CommandKind::Viz,
-        Command::Flags { .. } => CommandKind::Flags,
+        Command::Viz(_) => CommandKind::Viz,
+        Command::Flags(_) => CommandKind::Flags,
         Command::Suppressions { .. } => CommandKind::Suppressions,
         _ => return None,
     };
@@ -234,12 +235,12 @@ const fn dead_code_kind(command: &Command) -> Option<CommandKind> {
 /// The dead-code command that reads production mode from the config only.
 const fn config_only_kind(command: &Command) -> Option<CommandKind> {
     let kind = match command {
-        Command::Security { .. } => CommandKind::Security,
+        Command::Security(_) => CommandKind::Security,
         Command::Coverage {
-            subcommand: CoverageCli::Analyze { .. },
+            subcommand: CoverageCli::Analyze(_),
         } => CommandKind::CoverageAnalyze,
         Command::Coverage {
-            subcommand: CoverageCli::UploadSourceMaps { .. },
+            subcommand: CoverageCli::UploadSourceMaps(_),
         } => CommandKind::CoverageUpload,
         Command::Guard { .. } => CommandKind::Guard,
         Command::RulePack {
@@ -259,11 +260,8 @@ const fn coverage_analyze_production(command: Option<&Command>) -> bool {
     matches!(
         command,
         Some(Command::Coverage {
-            subcommand: CoverageCli::Analyze {
-                production: true,
-                ..
-            },
-        })
+            subcommand: CoverageCli::Analyze(args),
+        }) if args.production
     )
 }
 
@@ -271,16 +269,15 @@ const fn coverage_analyze_production(command: Option<&Command>) -> bool {
 const fn per_analysis_flags(cli: &Cli) -> [bool; 3] {
     match &cli.command {
         None => [
-            cli.production_dead_code,
-            cli.production_health,
-            cli.production_dupes,
+            cli.global.production_dead_code,
+            cli.global.production_health,
+            cli.global.production_dupes,
         ],
-        Some(Command::Audit {
-            production_dead_code,
-            production_health,
-            production_dupes,
-            ..
-        }) => [*production_dead_code, *production_health, *production_dupes],
+        Some(Command::Audit(args)) => [
+            args.production_dead_code,
+            args.production_health,
+            args.production_dupes,
+        ],
         Some(Command::Config(args)) => [
             args.production_dead_code,
             args.production_health,
@@ -316,7 +313,7 @@ const fn flag_on(set: bool, flag: &'static str) -> Option<Given<bool>> {
 /// analyzes with the cache off, so a cache entry never decides what it
 /// removes.
 const fn writes_fix_edits(cli: &Cli) -> bool {
-    matches!(cli.command, Some(Command::Fix { dry_run: false, .. }))
+    matches!(&cli.command, Some(Command::Fix(args)) if !args.dry_run)
 }
 
 /// The run inputs of a parsed command line. `None` for a command that loads
@@ -367,11 +364,7 @@ pub fn command_run_inputs(cli: &Cli, env: EnvSnapshot) -> Option<RunInputs> {
     // `list --affected-tests` reads the test files, which production mode
     // removes, so the listing always analyzes the whole project.
     if matches!(
-        cli.command,
-        Some(Command::List {
-            affected_tests: true,
-            ..
-        })
+        &cli.command, Some(Command::List(args)) if args.affected_tests
     ) {
         inputs.production = Some(given(false, "--affected-tests"));
         inputs.production_dead_code = None;

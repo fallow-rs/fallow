@@ -240,55 +240,34 @@ fn a_translator_that_drops_an_explicit_production_off_fails() {
     );
 }
 
-/// NAPI converts each Rust field name to lower camel case.
-fn js_property(field: &str) -> String {
-    let mut parts = field.split('_');
-    let mut name = parts.next().unwrap().to_owned();
-    for part in parts {
-        let mut chars = part.chars();
-        name.push(chars.next().unwrap().to_ascii_uppercase());
-        name.push_str(chars.as_str());
-    }
-    name
-}
-
 #[test]
-fn native_dead_code_properties_match_the_host_matrix() {
-    use fallow_types::rules::{RULES, Selector};
-    use std::collections::{BTreeMap, BTreeSet};
+fn native_dead_code_lists_match_the_host_matrix() {
+    use fallow_types::rules::{RULES, Selector, SelectorSet};
 
-    macro_rules! fields {
-        (
-            registered { $($variant:ident $field:ident $selector:literal,)* }
-            inventory { $($inventory:tt)* }
-            baseline { $($local:tt)* }
-        ) => {{
-            // Name every non-selector so that a new property needs an explicit classification.
-            let DeadCodeOptions {
-                root: _, config_path: _, allow_remote_extends: _, no_cache: _, threads: _,
-                diff_file: _, production: _, changed_since: _, no_package_baselines: _,
-                no_baseline: _, workspace: _, changed_workspaces: _, explain: _, type_aware: _,
-                files: _, include_entry_exports: _, show_cascade: _, finding_ids: _,
-                $($field: _,)*
-            } = DeadCodeOptions::default();
-            BTreeMap::from([$(
-                (js_property(stringify!($field)), DeadCodeOptions {
-                    $field: Some(true),
-                    ..DeadCodeOptions::default()
-                }.to_api(EnvSnapshot::none()).unwrap().filters.to_filter_set()),
-            )*])
-        }};
-    }
-
-    let fields = api::dead_code_filter_fields!(fields);
-    let mut declared = BTreeSet::new();
     for row in &RULES {
-        if let Some(property) = row.hosts.napi.binding() {
-            declared.insert(property);
-            let flag = row.filter_flag().expect(row.code);
-            let expected = Selector::from_cli_flag(flag).expect(flag);
-            assert!(fields[property].iter().eq([expected]), "{}", row.code);
+        let Some(name) = row.hosts.napi.binding() else {
+            assert!(row.filter_flag().is_none(), "{}", row.code);
+            continue;
+        };
+        let selector = Selector::from_registry_selector(name).expect(row.code);
+        assert_eq!(row.selector, Some(selector), "{}", row.code);
+        let set = SelectorSet::empty().with(selector);
+        for (only, skip, expected) in [
+            (Some(vec![name.to_owned()]), None, api::Selection::Only(set)),
+            (
+                None,
+                Some(vec![name.to_owned()]),
+                api::Selection::AllExcept(set),
+            ),
+        ] {
+            let options = DeadCodeOptions {
+                only,
+                skip,
+                ..Default::default()
+            }
+            .to_api(EnvSnapshot::none())
+            .unwrap();
+            assert_eq!(options.selection, expected, "{}", row.code);
         }
     }
-    assert!(fields.keys().map(String::as_str).eq(declared));
 }

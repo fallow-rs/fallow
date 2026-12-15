@@ -4,8 +4,10 @@ use crate::cli_args::CoverageCli;
 use crate::coverage;
 
 #[cfg(feature = "coverage")]
-pub(super) fn map_coverage_upload_inventory(sub: &CoverageCli) -> coverage::CoverageSubcommand {
-    let CoverageCli::UploadInventory {
+pub(super) fn map_coverage_upload_inventory(
+    args: &crate::cli_args::UploadInventoryArgs,
+) -> coverage::CoverageSubcommand {
+    let crate::cli_args::UploadInventoryArgs {
         api_key,
         api_endpoint,
         project_id,
@@ -18,10 +20,7 @@ pub(super) fn map_coverage_upload_inventory(sub: &CoverageCli) -> coverage::Cove
         dry_run,
         with_callers,
         ignore_upload_errors,
-    } = sub
-    else {
-        unreachable!("coverage inventory mapper called with non-inventory variant");
-    };
+    } = args;
     coverage::CoverageSubcommand::UploadInventory(coverage::UploadInventoryArgs {
         api_key: api_key.clone(),
         api_endpoint: api_endpoint.clone(),
@@ -39,8 +38,10 @@ pub(super) fn map_coverage_upload_inventory(sub: &CoverageCli) -> coverage::Cove
 }
 
 #[cfg(feature = "coverage")]
-pub(super) fn map_coverage_upload_source_maps(sub: &CoverageCli) -> coverage::CoverageSubcommand {
-    let CoverageCli::UploadSourceMaps {
+pub(super) fn map_coverage_upload_source_maps(
+    args: &crate::cli_args::UploadSourceMapsArgs,
+) -> coverage::CoverageSubcommand {
+    let crate::cli_args::UploadSourceMapsArgs {
         dir,
         include,
         exclude,
@@ -52,10 +53,7 @@ pub(super) fn map_coverage_upload_source_maps(sub: &CoverageCli) -> coverage::Co
         dry_run,
         concurrency,
         fail_fast,
-    } = sub
-    else {
-        unreachable!("coverage source-map mapper called with non-source-map variant");
-    };
+    } = args;
     coverage::CoverageSubcommand::UploadSourceMaps(coverage::UploadSourceMapsArgs {
         dir: dir.clone(),
         include: include.clone(),
@@ -135,14 +133,17 @@ mod tests {
         let Some(crate::cli_args::Command::Coverage { subcommand }) = &cli.command else {
             panic!("coverage command");
         };
-        let crate::cli_args::CoverageCli::UploadInventory { include_paths, .. } = subcommand else {
+        let crate::cli_args::CoverageCli::UploadInventory(parsed) = subcommand else {
             panic!("upload-inventory arguments");
         };
-        assert_eq!(include_paths, &["services/api/**", "packages/shared/**"]);
+        assert_eq!(
+            parsed.include_paths,
+            &["services/api/**", "packages/shared/**"]
+        );
         #[cfg(feature = "coverage")]
         {
             let crate::coverage::CoverageSubcommand::UploadInventory(args) =
-                super::map_coverage_upload_inventory(subcommand)
+                super::map_coverage_upload_inventory(parsed)
             else {
                 panic!("upload-inventory args");
             };

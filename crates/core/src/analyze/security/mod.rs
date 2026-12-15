@@ -58,7 +58,7 @@ use fallow_types::results::{
     SecurityFindingKind, SecuritySeverity, TraceHop, TraceHopRole, TraceSecretRead,
 };
 use fallow_types::security_stable_id::SecurityStableIdInput;
-use fallow_types::suppress::IssueKind;
+use fallow_types::suppress::Rule;
 
 use super::server_only::ServerOnlyLoad;
 use super::{LineOffsetsMap, byte_offset_to_line_col};
@@ -657,12 +657,12 @@ fn suppressed_entry(
 /// reads the same fact without that mark.
 fn is_leak_cause_suppressed(scan: &LeakScanInput<'_>, file_id: FileId) -> bool {
     scan.suppressions
-        .is_file_suppressed(file_id, IssueKind::SecurityClientServerLeak)
+        .is_file_suppressed(file_id, Rule::SecurityClientServerLeak)
 }
 
 fn has_leak_cause_suppression(scan: &LeakScanInput<'_>, file_id: FileId) -> bool {
     scan.suppressions
-        .has_file_suppression(file_id, IssueKind::SecurityClientServerLeak)
+        .has_file_suppression(file_id, Rule::SecurityClientServerLeak)
 }
 
 /// The mutable state of one cone walk.
@@ -879,7 +879,7 @@ fn scan_client_file_for_leaks(
     // (otherwise a working suppression would later be flagged stale).
     if scan
         .suppressions
-        .is_file_suppressed(client_id, IssueKind::SecurityClientServerLeak)
+        .is_file_suppressed(client_id, Rule::SecurityClientServerLeak)
     {
         return;
     }

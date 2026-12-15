@@ -418,7 +418,7 @@ fn file_level_suppression_is_consumed() {
     m.suppressions.push(Suppression::issue(
         0,
         1,
-        crate::suppress::IssueKind::BoundaryViolation,
+        crate::suppress::Rule::BoundaryViolation,
     ));
     let modules = vec![m];
     let suppressions = SuppressionContext::new(&modules);
@@ -439,7 +439,7 @@ fn line_level_suppression_is_consumed() {
     m.suppressions.push(Suppression::issue(
         3,
         2,
-        crate::suppress::IssueKind::BoundaryViolation,
+        crate::suppress::Rule::BoundaryViolation,
     ));
     let modules = vec![m];
     let suppressions = SuppressionContext::new(&modules);

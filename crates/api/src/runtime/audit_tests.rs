@@ -115,7 +115,7 @@ fn audit_health_duplication_reuse_tracks_score_and_targets() {
 #[test]
 fn run_audit_default_new_only_marks_untracked_added_file_introduced() {
     let project = audit_fixture();
-    let output = run_audit(&AuditOptions {
+    let output = run_fixture_audit(&AuditOptions {
         analysis: AnalysisOptions {
             root: Some(project.path().to_path_buf()),
             no_cache: true,
@@ -153,7 +153,7 @@ fn run_audit_reports_diff_risk_findings_on_the_typed_route() {
         "// eslint-disable-next-line no-console\nconsole.log('entry');\n",
     )
     .expect("write changed entry");
-    let output = run_audit(&AuditOptions {
+    let output = run_fixture_audit(&AuditOptions {
         analysis: AnalysisOptions {
             root: Some(project.path().to_path_buf()),
             no_cache: true,
@@ -185,7 +185,7 @@ fn run_audit_warn_only_dead_code_matches_cli_verdict_semantics() {
     )
     .expect("write config");
 
-    let output = run_audit(&AuditOptions {
+    let output = run_fixture_audit(&AuditOptions {
         analysis: AnalysisOptions {
             root: Some(project.path().to_path_buf()),
             no_cache: true,
@@ -211,7 +211,7 @@ fn run_audit_styling_error_matches_cli_for_new_only_and_all_gates() {
     )
     .expect("write inherited-only change");
 
-    let all = run_audit(&AuditOptions {
+    let all = run_fixture_audit(&AuditOptions {
         analysis: AnalysisOptions {
             root: Some(root.to_path_buf()),
             no_cache: true,
@@ -224,7 +224,7 @@ fn run_audit_styling_error_matches_cli_for_new_only_and_all_gates() {
     .expect("all-gate audit");
     assert_eq!(all.verdict, AuditVerdict::Fail);
 
-    let inherited_only = run_audit(&AuditOptions {
+    let inherited_only = run_fixture_audit(&AuditOptions {
         analysis: AnalysisOptions {
             root: Some(root.to_path_buf()),
             no_cache: true,
@@ -249,7 +249,7 @@ fn run_audit_styling_error_matches_cli_for_new_only_and_all_gates() {
         "#app .legacy .title { color: red; }\n.plain { color: blue; }\n#app .introduced .title { color: green; }\n",
     )
     .expect("write introduced styling change");
-    let introduced = run_audit(&AuditOptions {
+    let introduced = run_fixture_audit(&AuditOptions {
         analysis: AnalysisOptions {
             root: Some(root.to_path_buf()),
             no_cache: true,
@@ -344,7 +344,7 @@ fn run_audit_coverage_keeps_unchanged_function_inherited() {
     )
     .expect("write coverage");
 
-    let output = run_audit(&AuditOptions {
+    let output = run_fixture_audit(&AuditOptions {
         analysis: AnalysisOptions {
             root: Some(root.to_path_buf()),
             no_cache: true,
@@ -379,7 +379,7 @@ fn audit_production_mode_branches_preserve_per_section_workspace_scope() {
 
     for mask in 0_u8..8 {
         let modes = ProductionModesMask::from(mask);
-        let output = run_audit(&AuditOptions {
+        let output = run_fixture_audit(&AuditOptions {
             production_dead_code: Some(modes.dead_code),
             production_health: Some(modes.health),
             production_dupes: Some(modes.dupes),
@@ -402,7 +402,7 @@ fn audit_config_production_modes_scope_each_section() {
             r#","production":{{"deadCode":{},"health":{},"dupes":{}}}"#,
             modes.dead_code, modes.health, modes.dupes
         ));
-        let output = run_audit(&workspace_modes_audit_options(project.path()))
+        let output = run_fixture_audit(&workspace_modes_audit_options(project.path()))
             .unwrap_or_else(|error| panic!("audit mask {mask:03b} failed: {error}"));
         assert_audit_sections_follow_modes(output, modes, mask);
     }
@@ -875,7 +875,7 @@ fn audit_never_runs_a_git_config_from_the_base_commit() {
         ..AuditOptions::default()
     };
 
-    let output = run_audit(&options).unwrap_or_else(|_| panic!("audit runs"));
+    let output = run_fixture_audit(&options).unwrap_or_else(|_| panic!("audit runs"));
 
     assert!(output.base_snapshot.is_some(), "the base pass must run");
     assert!(
@@ -950,7 +950,7 @@ fn audit_removes_snapshots_of_dead_owners_only() {
         ..AuditOptions::default()
     };
 
-    let output = run_audit(&options).unwrap_or_else(|_| panic!("audit runs"));
+    let output = run_fixture_audit(&options).unwrap_or_else(|_| panic!("audit runs"));
 
     let alive_kept = alive.is_dir();
     let _ = std::fs::remove_dir_all(&alive);

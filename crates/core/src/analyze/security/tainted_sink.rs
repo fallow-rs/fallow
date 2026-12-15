@@ -26,7 +26,7 @@ use fallow_types::results::{
     SecurityUnresolvedCalleeDiagnostic, TraceHop, TraceHopRole,
 };
 use fallow_types::security_stable_id::SecurityStableIdInput;
-use fallow_types::suppress::IssueKind;
+use fallow_types::suppress::Rule;
 
 use super::browser_only::BrowserOnly;
 use super::rank::module_input_source_kinds;
@@ -768,7 +768,7 @@ fn module_allows_tainted_sink_scan(
     }
 
     !run.suppressions
-        .is_file_suppressed(node.file_id, IssueKind::SecuritySink)
+        .is_file_suppressed(node.file_id, Rule::SecuritySink)
 }
 
 /// Whether a matcher may use a source of kind `id`. A deployment secret backs
@@ -1062,7 +1062,7 @@ fn collect_module_tainted_sinks(
         });
         if run
             .suppressions
-            .is_suppressed(file_id, line, IssueKind::SecuritySink)
+            .is_suppressed(file_id, line, Rule::SecuritySink)
         {
             if !matcher.reads_several_arguments()
                 || suppressed_multi_arg_calls.insert((sink.span_start, std::ptr::from_ref(matcher)))

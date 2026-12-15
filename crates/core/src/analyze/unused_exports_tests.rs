@@ -667,7 +667,7 @@ fn duplicate_exports_suppressed_file_wide() {
     graph.modules_mut()[2].set_reachable(true);
     graph.modules_mut()[2].exports = vec![make_export("helper", 10, 20)];
 
-    let supp = vec![Suppression::issue(0, 1, IssueKind::DuplicateExport)];
+    let supp = vec![Suppression::issue(0, 1, Rule::DuplicateExport)];
     let mut supp_map: FxHashMap<FileId, &[Suppression]> = FxHashMap::default();
     supp_map.insert(FileId(2), &supp);
     let suppressions = SuppressionContext::from_map(supp_map);

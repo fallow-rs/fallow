@@ -6,9 +6,9 @@ impl Cli {
     /// `--type-aware`, `Some(false)` for `--no-type-aware`, `None` when
     /// neither flag was passed (environment and config decide).
     pub const fn type_aware_override(&self) -> Option<bool> {
-        if self.no_type_aware {
+        if self.global.no_type_aware {
             Some(false)
-        } else if self.type_aware {
+        } else if self.global.type_aware {
             Some(true)
         } else {
             None

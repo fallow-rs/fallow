@@ -16,11 +16,11 @@ use std::path::{Path, PathBuf};
 use fallow_api::{
     AnalysisOptions, AuditOptions, CombinedOptions, ComplexityOptions, DeadCodeOptions,
     ProgrammaticError, TYPE_AWARE_CONFIG_UNSUPPORTED, TraceExportOptions, TypeAwareOptions,
-    run_audit, run_boundary_violations, run_circular_dependencies, run_combined, run_dead_code,
-    run_health, run_trace_export,
+    run_boundary_violations, run_circular_dependencies, run_combined, run_dead_code, run_health,
+    run_trace_export,
 };
 
-use crate::common::{commit, git, rerun_with_type_aware_sidecar, write};
+use crate::common::{commit, git, rerun_with_type_aware_sidecar, run_audit, write};
 
 /// A git project whose head commit changes one exported file.
 fn project(dir: &Path, config: &str) -> PathBuf {

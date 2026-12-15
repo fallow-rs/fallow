@@ -13,7 +13,7 @@ use fallow_types::workspace::WorkspaceDiagnostic;
 
 use super::ProgrammaticResult;
 use crate::analysis_context::ProgrammaticAnalysisContext;
-use crate::{DeadCodeFilters, ProgrammaticError};
+use crate::{ProgrammaticError, Selection, SelectorSet};
 
 /// What the run learned from its dead-code baseline.
 pub(super) struct LoadedDeadCodeBaseline {
@@ -111,62 +111,11 @@ pub(super) fn apply_run_dead_code_baseline(
     }))
 }
 
-/// Whether `filters` keeps the findings of one dead-code baseline field.
-/// Mirrors the filter passes of `dead_code.rs`: a field that no filter
-/// clears stays reported.
-pub(super) fn reports_baseline_category(filters: &DeadCodeFilters, category: &str) -> bool {
-    match category {
-        "unused_files" => filters.unused_files,
-        "unused_exports" => filters.unused_exports,
-        "unused_types" => filters.unused_types,
-        "private_type_leaks" => filters.private_type_leaks,
-        "deprecated_exports_in_use" => filters.deprecated_exports_in_use,
-        "unused_dependencies" | "unused_dev_dependencies" | "unused_optional_dependencies" => {
-            filters.unused_deps
-        }
-        "type_only_dependencies" | "test_only_dependencies" | "dev_dependencies_in_production" => {
-            filters.misplaced_deps
-        }
-        "unused_enum_members" => filters.unused_enum_members,
-        "unused_class_members" => filters.unused_class_members,
-        "unused_namespace_members" => filters.unused_namespace_members,
-        "unused_protected_class_members" => filters.unused_protected_class_members,
-        "namespace_escapes" => filters.namespace_escapes,
-        "test_only_exports" => filters.test_only_exports,
-        "low_signal_tests" => filters.low_signal_tests,
-        "unused_store_members" => filters.unused_store_members,
-        "unlisted_dependencies" => filters.unlisted_deps,
-        "unlisted_binaries" => filters.unlisted_binaries,
-        "unprovided_injects" => filters.unprovided_injects,
-        "unrendered_components" => filters.unrendered_components,
-        "absent_component_props" => filters.absent_component_props,
-        "constant_parameters" => filters.constant_parameters,
-        "unused_component_props" => filters.unused_component_props,
-        "unused_component_emits" => filters.unused_component_emits,
-        "unused_component_inputs" => filters.unused_component_inputs,
-        "unused_component_outputs" => filters.unused_component_outputs,
-        "unused_svelte_events" => filters.unused_svelte_events,
-        "unused_effect_layers" => filters.unused_effect_layers,
-        "unused_tagged_errors" => filters.unused_tagged_errors,
-        "unproduced_catch_tags" => filters.unproduced_catch_tags,
-        "unused_server_actions" => filters.unused_server_actions,
-        "unused_load_data_keys" => filters.unused_load_data_keys,
-        "unresolved_imports" => filters.unresolved_imports,
-        "duplicate_exports" => filters.duplicate_exports,
-        "duplicate_export_aliases" => filters.duplicate_export_aliases,
-        "circular_dependencies" => filters.circular_deps,
-        "re_export_cycles" => filters.re_export_cycles,
-        "package_cycles" => filters.package_cycles,
-        "boundary_violations" | "boundary_coverage_violations" | "boundary_call_violations" => {
-            filters.boundary_violations
-        }
-        "policy_violations" => filters.policy_violations,
-        "stale_suppressions" => filters.stale_suppressions,
-        "unused_catalog_entries" => filters.unused_catalog_entries,
-        "empty_catalog_groups" => filters.empty_catalog_groups,
-        "unresolved_catalog_references" => filters.unresolved_catalog_references,
-        "unused_dependency_overrides" => filters.unused_dependency_overrides,
-        "misconfigured_dependency_overrides" => filters.misconfigured_dependency_overrides,
-        _ => true,
-    }
+/// Use the same rule ownership as result filtering.
+pub(super) fn reports_baseline_category(
+    selection: &Selection<SelectorSet>,
+    category: &str,
+) -> bool {
+    fallow_types::issue_meta::rule_for_result_key(category)
+        .is_none_or(|rule| selection.reports(rule.descriptor().selector))
 }

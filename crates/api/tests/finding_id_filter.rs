@@ -92,6 +92,9 @@ fn finding_ids_keep_only_the_requested_findings() {
     assert_eq!(query["found"], serde_json::json!([wanted]));
     assert_eq!(query["missing"], serde_json::json!([UNKNOWN_ID]));
     assert_eq!(query["conclusive"], true);
+    let mut unfiltered = options(root, &[&wanted, UNKNOWN_ID]);
+    unfiltered.selection = fallow_api::Selection::AllExcept(fallow_api::SelectorSet::empty());
+    assert_eq!(&run(&unfiltered, None)["finding_id_query"], query);
     assert!(full.get("finding_id_query").is_none());
 }
 

@@ -16,7 +16,7 @@ use fallow_types::extract::{
     FunctionContractFacts, ImportBindingReferenceKind, ImportedName, ModuleInfo, OpaqueLoads,
     ParamFact, ParamKind, VisibilityTag,
 };
-use fallow_types::suppress::IssueKind;
+use fallow_types::suppress::Rule;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{LineOffsetsMap, byte_offset_to_line_col};
@@ -1573,9 +1573,8 @@ pub(super) fn populate(input: &mut super::PostDetectionInput<'_, '_>) {
             .collect()
     };
     let suppressions = input.suppressions;
-    let is_suppressed = |file: FileId, line: u32| {
-        suppressions.is_suppressed(file, line, IssueKind::ConstantParameter)
-    };
+    let is_suppressed =
+        |file: FileId, line: u32| suppressions.is_suppressed(file, line, Rule::ConstantParameter);
     let evaluation = find_constant_parameters(&ConstantParameterInput {
         root: &config.root,
         graph: input.graph,

@@ -439,7 +439,7 @@ mod tests {
 
 /// LSP severity drift gate.
 ///
-/// Two guards work together so that adding a new dead-code `IssueKind` (a new
+/// Two guards work together so that adding a new dead-code `Rule` (a new
 /// `AnalysisResults` field that produces a diagnostic) forces the author to
 /// declare its editor severity, AND so that an existing rule emitting the wrong
 /// level is caught:

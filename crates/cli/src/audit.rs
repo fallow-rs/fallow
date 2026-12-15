@@ -890,12 +890,13 @@ fn compute_brief_test_reach_base_exports(
     ))
 }
 
-/// Run the audit pipeline: resolve base ref, run analyses, compute verdict.
 /// Run the audit of `opts` with the run that its options resolve.
 #[cfg(test)]
 fn execute_audit(opts: &AuditOptions<'_>) -> Result<AuditResult, ExitCode> {
     let head = runs::options_run(opts)?;
-    execute_audit_for_host(opts, AuditTypeAwareOptions::default(), opts.root, &head)
+    fallow_engine::thread_pool::in_audit_pool(|| {
+        execute_audit_for_host(opts, AuditTypeAwareOptions::default(), opts.root, &head)
+    })
 }
 
 /// An empty diff skips all analysis passes. Check the requested inputs

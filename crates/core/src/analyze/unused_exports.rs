@@ -16,7 +16,7 @@ use crate::results::{
     DuplicateExport, DuplicateLocation, ExportUsage, PrivateTypeLeak, ReferenceLocation,
     StaleSuppression, SuppressionOrigin, UnusedExport,
 };
-use crate::suppress::{IssueKind, SuppressionContext};
+use crate::suppress::{Rule, SuppressionContext};
 
 use crate::plugins::{ConfigExportCredit, is_export_ignored};
 
@@ -754,9 +754,9 @@ fn unused_export_for_module(
         byte_offset_to_line_col(ctx.line_offsets_by_file, module.file_id, export.span.start);
     let is_type = export.is_type_only || is_schema;
     let issue_kind = if is_type {
-        IssueKind::UnusedType
+        Rule::UnusedType
     } else {
-        IssueKind::UnusedExport
+        Rule::UnusedExport
     };
     let is_re_export = match_ctx.re_export_names.contains(export_str);
     let rule_active = if is_type {
@@ -771,7 +771,7 @@ fn unused_export_for_module(
             module.file_id,
             line,
             issue_kind,
-            is_schema.then_some(IssueKind::UnusedExport),
+            is_schema.then_some(Rule::UnusedExport),
             || {
                 let unused = build_unused_export(
                     module,
@@ -795,7 +795,7 @@ fn unused_export_for_module(
                 && ctx.suppressions.is_suppressed_by_compat_kind(
                     module.file_id,
                     line,
-                    IssueKind::UnusedExport,
+                    Rule::UnusedExport,
                 ))
     };
     if suppressed {
@@ -1094,7 +1094,7 @@ fn collect_module_private_type_leaks(
             module_info.file_id,
             reference.span.start,
         );
-        if suppressions.is_suppressed(module_info.file_id, line, IssueKind::PrivateTypeLeak) {
+        if suppressions.is_suppressed(module_info.file_id, line, Rule::PrivateTypeLeak) {
             continue;
         }
         leaks.push(PrivateTypeLeak {
@@ -1417,7 +1417,7 @@ fn collect_module_duplicate_export_locations(
     }
     if input
         .suppressions
-        .is_file_suppressed(input.module.file_id, IssueKind::DuplicateExport)
+        .is_file_suppressed(input.module.file_id, Rule::DuplicateExport)
     {
         return;
     }

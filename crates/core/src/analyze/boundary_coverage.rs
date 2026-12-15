@@ -2,7 +2,7 @@ use fallow_config::ResolvedConfig;
 use fallow_types::results::BoundaryCoverageViolation;
 
 use crate::graph::ModuleGraph;
-use crate::suppress::{IssueKind, SuppressionContext};
+use crate::suppress::{Rule, SuppressionContext};
 
 /// Detect analyzed files that are not assigned to any architecture zone.
 ///
@@ -19,8 +19,8 @@ pub fn find_boundary_coverage_violations(
 
     let mut violations = Vec::new();
     for node in graph.modules() {
-        if suppressions.is_file_suppressed(node.file_id, IssueKind::BoundaryViolation)
-            || suppressions.is_suppressed(node.file_id, 1, IssueKind::BoundaryViolation)
+        if suppressions.is_file_suppressed(node.file_id, Rule::BoundaryViolation)
+            || suppressions.is_suppressed(node.file_id, 1, Rule::BoundaryViolation)
         {
             continue;
         }

@@ -27,10 +27,9 @@ impl CheckSurface {
     /// The selector flags that the user passed to this surface.
     pub(super) fn requested_flags(self, filters: &IssueFilters) -> Vec<&'static str> {
         match self {
-            Self::DeadCode => fallow_engine::requested_rule_off::explicit_filter_flags(|flag| {
-                let mut enabled = filters.clone();
-                enabled.enable_cli_filter_flag(flag) && enabled == *filters
-            }),
+            Self::DeadCode => {
+                fallow_engine::requested_rule_off::explicit_filter_flags(filters.selected)
+            }
             Self::Architecture(selectors) => {
                 fallow_engine::requested_rule_off::architecture_requested_flags(
                     selectors.cycles,
@@ -45,7 +44,10 @@ impl CheckSurface {
     /// `--shared-state`, which no surface lists as a rule.
     pub(super) fn replay_selectors(self, filters: &IssueFilters) -> Vec<&'static str> {
         let mut selectors = self.requested_flags(filters);
-        if filters.shared_state {
+        if filters
+            .selected
+            .contains(fallow_types::rules::Selector::SharedState)
+        {
             selectors.push("--shared-state");
         }
         selectors
@@ -64,6 +66,14 @@ mod tests {
             CheckSurface::DeadCode
                 .requested_flags(&no_filters)
                 .is_empty()
+        );
+        let all = IssueFilters {
+            selected: fallow_api::Selection::Default.selected(),
+            ..IssueFilters::default()
+        };
+        assert_eq!(
+            CheckSurface::DeadCode.requested_flags(&all),
+            *fallow_types::issue_meta::DEAD_CODE_FILTER_FLAGS
         );
         for flag in fallow_types::issue_meta::DEAD_CODE_FILTER_FLAGS
             .iter()

@@ -18,7 +18,7 @@ use super::{
     without_byte_order_mark,
 };
 use crate::results::DuplicationAnalysis;
-use crate::suppress::{self, IssueKind};
+use crate::suppress::{self, Rule};
 
 /// Slot capturing HEAD's pre-detection tokenized corpus for an in-memory base
 /// duplication delta pass.
@@ -223,7 +223,7 @@ fn tokenize_in_memory_file(
         return (!markers.is_empty())
             .then(|| TokenizeOutcome::TooSmall(file.path.clone(), markers));
     }
-    let file_suppressed = suppress::is_file_suppressed(&suppressions, IssueKind::CodeDuplication);
+    let file_suppressed = suppress::is_file_suppressed(&suppressions, Rule::CodeDuplication);
     Some(TokenizeOutcome::Tokenized(Box::new(TokenizedFile {
         path: file.path.clone(),
         hashed_tokens: std::mem::take(&mut entry.hashed_tokens),

@@ -119,7 +119,7 @@ use crate::results::{
     AnalysisResults, CircularDependency, StaleSuppression, UnusedDependency, UnusedExport,
     UnusedMember,
 };
-use crate::suppress::{IssueKind, SuppressionContext};
+use crate::suppress::{Rule, SuppressionContext};
 use unconfigured_check::record_unconfigured_check;
 
 use class_member_rules::ClassMemberRules;
@@ -222,7 +222,7 @@ fn is_circular_dependency_suppressed(
 ) -> bool {
     if cycle
         .iter()
-        .any(|&id| suppressions.is_file_suppressed(id, IssueKind::CircularDependency))
+        .any(|&id| suppressions.is_file_suppressed(id, Rule::CircularDependency))
     {
         return true;
     }
@@ -231,7 +231,7 @@ fn is_circular_dependency_suppressed(
     for edge_index in 0..cycle.len() {
         let from = cycle[edge_index];
         if let Some((line, _)) = cycle_edge_line_col(graph, line_offsets_map, cycle, edge_index)
-            && suppressions.is_suppressed(from, line, IssueKind::CircularDependency)
+            && suppressions.is_suppressed(from, line, Rule::CircularDependency)
         {
             line_suppressed = true;
         }
@@ -1066,7 +1066,7 @@ fn populate_unrendered_component_findings(input: &mut FrameworkSpecificFindingsI
     // Angular arm: a separate detection arm (selector-based) producing the SAME
     // finding kind / result type with `framework: "angular"`, appended to the
     // same vector. Gated on `@angular/core` inside the detector. Mirrors how the
-    // Vue Options-API arm extends the existing rule (no new IssueKind).
+    // Vue Options-API arm extends the existing rule (no new Rule).
     input.results.unrendered_components.extend(
         find_unrendered_angular_components(
             input.graph,
@@ -1082,7 +1082,7 @@ fn populate_unrendered_component_findings(input: &mut FrameworkSpecificFindingsI
     // Lit arm: a registered custom element (`@customElement` /
     // `customElements.define`) rendered as a tag in no `html` template. SAME
     // finding kind / result type with `framework: "lit"`, gated on a Lit
-    // dependency inside the detector. No new IssueKind.
+    // dependency inside the detector. No new Rule.
     input.results.unrendered_components.extend(
         find_unrendered_lit_elements(&LitUnrenderedInput {
             graph: input.graph,
@@ -1127,7 +1127,7 @@ fn populate_unused_component_prop_findings(input: &mut FrameworkSpecificFindings
     // them. The finding's `path` is the absolute graph node path.
     let findings = std::mem::take(&mut input.results.unused_component_props);
     input.results.unused_component_props =
-        retain_unsuppressed(input, findings, IssueKind::UnusedComponentProp, |f| {
+        retain_unsuppressed(input, findings, Rule::UnusedComponentProp, |f| {
             Some((f.prop.path.as_path(), f.prop.line))
         });
 }
@@ -1178,7 +1178,7 @@ fn populate_unused_component_emit_findings(input: &mut FrameworkSpecificFindings
         input.line_offsets_by_file,
     );
     input.results.unused_component_emits =
-        retain_unsuppressed(input, findings, IssueKind::UnusedComponentEmit, |f| {
+        retain_unsuppressed(input, findings, Rule::UnusedComponentEmit, |f| {
             Some((f.path.as_path(), f.line))
         })
         .into_iter()
@@ -1207,7 +1207,7 @@ fn populate_prop_drilling_findings(input: &mut FrameworkSpecificFindingsInput<'_
     // drilling starts.
     let findings = collect_prop_drilling_findings(input);
     input.results.prop_drilling_chains =
-        retain_unsuppressed(input, findings, IssueKind::PropDrilling, |f| {
+        retain_unsuppressed(input, findings, Rule::PropDrilling, |f| {
             f.chain
                 .hops
                 .first()
@@ -1259,7 +1259,7 @@ fn graph_file_ids_by_path(graph: &ModuleGraph) -> FxHashMap<&std::path::Path, Fi
 fn retain_unsuppressed<T>(
     input: &FrameworkSpecificFindingsInput<'_>,
     findings: Vec<T>,
-    kind: IssueKind,
+    kind: Rule,
     location: impl Fn(&T) -> Option<(&std::path::Path, u32)>,
 ) -> Vec<T> {
     if findings.is_empty() {
@@ -1281,7 +1281,7 @@ fn path_line_is_suppressed(
     suppressions: &SuppressionContext<'_>,
     path: &std::path::Path,
     line: u32,
-    kind: IssueKind,
+    kind: Rule,
 ) -> bool {
     let Some(&file_id) = path_to_id.get(path) else {
         return false;
@@ -1304,7 +1304,7 @@ fn populate_unused_component_input_findings(input: &mut FrameworkSpecificFinding
         input.line_offsets_by_file,
     );
     input.results.unused_component_inputs =
-        retain_unsuppressed(input, findings, IssueKind::UnusedComponentInput, |f| {
+        retain_unsuppressed(input, findings, Rule::UnusedComponentInput, |f| {
             Some((f.path.as_path(), f.line))
         })
         .into_iter()
@@ -1327,7 +1327,7 @@ fn populate_unused_component_output_findings(input: &mut FrameworkSpecificFindin
         input.line_offsets_by_file,
     );
     input.results.unused_component_outputs =
-        retain_unsuppressed(input, findings, IssueKind::UnusedComponentOutput, |f| {
+        retain_unsuppressed(input, findings, Rule::UnusedComponentOutput, |f| {
             Some((f.path.as_path(), f.line))
         })
         .into_iter()
@@ -1350,7 +1350,7 @@ fn populate_unused_svelte_event_findings(input: &mut FrameworkSpecificFindingsIn
         input.line_offsets_by_file,
     );
     input.results.unused_svelte_events =
-        retain_unsuppressed(input, findings, IssueKind::UnusedSvelteEvent, |f| {
+        retain_unsuppressed(input, findings, Rule::UnusedSvelteEvent, |f| {
             Some((f.path.as_path(), f.line))
         })
         .into_iter()

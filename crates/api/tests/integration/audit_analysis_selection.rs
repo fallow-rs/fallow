@@ -13,10 +13,10 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
-use fallow_api::{AnalysisOptions, AuditOptions, run_audit, serialize_audit_programmatic_json};
+use fallow_api::{AnalysisOptions, AuditOptions, serialize_audit_programmatic_json};
 use serde_json::Value;
 
-use crate::common::{commit, git, write};
+use crate::common::{commit, git, run_audit, write};
 
 fn audit(root: &Path, dead_code: Option<bool>) -> Value {
     audit_with(

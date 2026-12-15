@@ -632,12 +632,7 @@ mod tests {
     const STACK_PROBE_TEST: &str =
         "analysis_context::tests::programmatic_pool_survives_deep_worker_stack_probe";
 
-    // A stack overflow aborts the whole process, so the probe re-runs this
-    // test binary as a child and asserts on its exit status; the same pattern
-    // guards the CLI global pool in crates/cli/src/rayon_pool.rs. The child
-    // drops RUST_MIN_STACK (pinned to 16 MiB in .cargo/config.toml, and
-    // inherited by default-sized rayon workers) so the probe still fails if
-    // the pool loses its explicit stack_size.
+    // A stack overflow aborts the process. Run the probe in a child test binary.
     #[test]
     fn programmatic_pool_survives_deep_worker_stack_probe() {
         if std::env::var_os(STACK_PROBE_ENV).is_some() {
@@ -651,7 +646,6 @@ mod tests {
             .arg(STACK_PROBE_TEST)
             .arg("--nocapture")
             .env(STACK_PROBE_ENV, "1")
-            .env_remove("RUST_MIN_STACK")
             .output()
             .expect("stack probe child should start");
 

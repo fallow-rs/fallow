@@ -121,12 +121,9 @@ fn finding(kind: &str, rule: &str, row: Value) -> Value {
         .filter(|level| !is_check(kind) || matches!(*level, "error" | "warn"))
         .unwrap_or_else(|| {
             if is_check(kind)
-                && Rule::from_code(rule)
-                    .and_then(Rule::issue_kind)
-                    .is_some_and(|kind| {
-                        fallow_config::default_severity_for_kind(kind)
-                            == fallow_config::Severity::Error
-                    })
+                && Rule::from_code(rule).is_some_and(|rule| {
+                    fallow_config::default_severity_for_kind(rule) == fallow_config::Severity::Error
+                })
             {
                 "error"
             } else {

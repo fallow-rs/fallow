@@ -865,8 +865,7 @@ findings! {
     /// Wire-shape envelope for an [`UnusedDependency`] finding consumed under
     /// the `unused_optional_dependencies` key. Same bare struct as
     /// [`UnusedDependencyFinding`]; the fix description points at
-    /// `optionalDependencies`. Reuses the `unused-dependency` suppress
-    /// `IssueKind` because there is no dedicated variant for optional deps.
+    /// `optionalDependencies`. Reuses the `unused-dependency` suppression.
     UnusedOptionalDependencyFinding {
         /// The underlying dead-code entry.
         pub dep: UnusedDependency,

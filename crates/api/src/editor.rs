@@ -263,7 +263,7 @@ pub mod editor_security {
 
 /// Inline-suppression contracts re-exported for editor adapters.
 pub mod editor_suppress {
-    pub use fallow_types::suppress::{IssueKind, is_suppressed};
+    pub use fallow_types::suppress::{Rule, is_suppressed};
 }
 
 /// Editor-boundary alias for the typed dead-code analysis results.
@@ -681,7 +681,7 @@ impl EditorAnalysisSession {
     pub fn refine_type_aware_dead_code(
         &self,
         options: &crate::TypeAwareOptions,
-        filters: &crate::DeadCodeFilters,
+        filters: &crate::Selection<crate::SelectorSet>,
         output: &mut EditorDeadCodeAnalysisOutput,
     ) -> Result<Option<fallow_types::envelope::TypeAwareMeta>, crate::ProgrammaticError> {
         let meta = crate::type_aware::refine_programmatic_dead_code(
@@ -703,7 +703,7 @@ impl EditorAnalysisSession {
         semantic_session: &mut crate::TypeAwareSession,
         changes: Option<&crate::TypeAwareFileChanges>,
         options: &crate::TypeAwareOptions,
-        filters: &crate::DeadCodeFilters,
+        filters: &crate::Selection<crate::SelectorSet>,
         output: &mut EditorDeadCodeAnalysisOutput,
     ) -> Result<Option<fallow_types::envelope::TypeAwareMeta>, crate::ProgrammaticError> {
         let meta = crate::type_aware::refine_programmatic_dead_code_in_session(

@@ -172,6 +172,8 @@ pub use fallow_engine::source_edits;
 /// on the engine, so their tests take the helpers from here.
 #[cfg(all(unix, any(test, feature = "testing")))]
 pub use fallow_engine::stub_executable;
+#[cfg(any(test, feature = "testing"))]
+pub use fallow_engine::thread_pool::in_audit_pool;
 /// Stack size for threads that run analysis, and the registration that lets a
 /// bounded parse stay on such a thread.
 ///
@@ -199,9 +201,8 @@ pub use fallow_mutation_runner::{
 /// Shared JSON and editor notification row for an applied package Git ref.
 pub use fallow_output::PackageBaselineStatus;
 pub use fallow_output::{audit_output, security_output, serialize_similar_code_json_output};
-#[doc(hidden)]
-pub use fallow_types::dead_code_filter_fields;
-use fallow_types::rules::{Selector, SelectorSet};
+pub use fallow_types::issue_filter_set::Selection;
+pub use fallow_types::rules::{Selector, SelectorSet};
 pub use fallow_types::trace::{
     CloneTrace, DependencyTrace, ExportReference, ExportTrace, FileTrace, ReExportChain,
     TracedCloneGroup, TracedExport, TracedReExport,
@@ -331,164 +332,13 @@ pub const COMMON_ANALYSIS_OPTION_FLAGS: &[&str] = &[
 
 pub use fallow_engine::programmatic::{AnalysisOptions, ProgrammaticError, TypeAwareOptions};
 
-/// Issue-type filters for the dead-code analysis.
-///
-/// Each flag opts one issue type into the report. When no flag is enabled the
-/// analysis reports every issue type.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct DeadCodeFilters {
-    /// Request advisory shared-state observations and an explicit finding selection.
-    pub shared_state: bool,
-    /// Files never reached from any entry point.
-    pub unused_files: bool,
-    /// Exported symbols never imported elsewhere.
-    pub unused_exports: bool,
-    /// Declared dependencies never imported.
-    pub unused_deps: bool,
-    /// Type-only and test-only dependencies and dev dependencies used in production.
-    pub misplaced_deps: bool,
-    /// Exported types never referenced.
-    pub unused_types: bool,
-    /// Exported APIs that expose non-exported types.
-    pub private_type_leaks: bool,
-    /// Exports marked `@deprecated` that are still in use.
-    pub deprecated_exports_in_use: bool,
-    /// Enum members never read.
-    pub unused_enum_members: bool,
-    /// Class members never used outside their declaration.
-    pub unused_class_members: bool,
-    /// Members of an exported TypeScript namespace that no code reads.
-    pub unused_namespace_members: bool,
-    /// `protected` class members that neither the class nor a subclass reads.
-    pub unused_protected_class_members: bool,
-    /// Namespace bindings that the code uses as a whole value, so their
-    /// exports are not checked.
-    pub namespace_escapes: bool,
-    /// Exported values that only test-side files use.
-    pub test_only_exports: bool,
-    /// Tests with weak or noisy verification signal.
-    pub low_signal_tests: bool,
-    /// Store members (for example Pinia) never used outside the store.
-    pub unused_store_members: bool,
-    /// `inject` calls with no matching `provide`.
-    pub unprovided_injects: bool,
-    /// Components never rendered by any template or JSX.
-    pub unrendered_components: bool,
-    /// Declared component props never used.
-    pub unused_component_props: bool,
-    /// Review optional props omitted by known reachable callers.
-    pub absent_component_props: bool,
-    /// Review parameters that each visible call passes in one way.
-    pub constant_parameters: bool,
-    /// Declared component emits never used.
-    pub unused_component_emits: bool,
-    /// Declared component inputs never bound.
-    pub unused_component_inputs: bool,
-    /// Declared component outputs never listened to.
-    pub unused_component_outputs: bool,
-    /// Svelte component events never listened to.
-    pub unused_svelte_events: bool,
-    /// Effect layers composed only into unused layers.
-    pub unused_effect_layers: bool,
-    /// Effect tagged errors that no code produces.
-    pub unused_tagged_errors: bool,
-    /// `catchTag` handlers for a tag that no code produces.
-    pub unproduced_catch_tags: bool,
-    /// Server actions never invoked.
-    pub unused_server_actions: bool,
-    /// `load` data keys never read by the consuming page.
-    pub unused_load_data_keys: bool,
-    /// Imports that do not resolve to a file or package.
-    pub unresolved_imports: bool,
-    /// Imported packages missing from the dependency manifest.
-    pub unlisted_deps: bool,
-    /// Binaries that no installed or listed package provides.
-    pub unlisted_binaries: bool,
-    /// The same symbol exported more than once.
-    pub duplicate_exports: bool,
-    /// One binding that one module exports under two or more names.
-    pub duplicate_export_aliases: bool,
-    /// Circular import chains.
-    pub circular_deps: bool,
-    /// Cycles formed through re-export chains.
-    pub re_export_cycles: bool,
-    /// Dependency cycles between workspace packages.
-    pub package_cycles: bool,
-    /// Imports that cross configured architecture boundaries.
-    pub boundary_violations: bool,
-    /// Violations of configured dependency policy rules.
-    pub policy_violations: bool,
-    /// Suppression comments that no longer match a finding.
-    pub stale_suppressions: bool,
-    /// Catalog entries never referenced by a workspace package.
-    pub unused_catalog_entries: bool,
-    /// Catalog groups that contain no entries.
-    pub empty_catalog_groups: bool,
-    /// `catalog:` references without a matching catalog entry.
-    pub unresolved_catalog_references: bool,
-    /// Dependency overrides that never affect a resolved package.
-    pub unused_dependency_overrides: bool,
-    /// Dependency overrides that cannot apply as written.
-    pub misconfigured_dependency_overrides: bool,
-}
-
-macro_rules! impl_dead_code_filters {
-    (
-        registered { $($variant:ident $field:ident $selector:literal,)* }
-        inventory { $inventory:ident $inventory_field:ident $inventory_code:literal }
-        baseline { $($local:ident $local_field:ident $code:literal,)* }
-    ) => {
-        impl DeadCodeFilters {
-            /// Collect the selected families without a second copy of the input state.
-            pub const fn to_filter_set(&self) -> SelectorSet {
-                let Self { $inventory_field, $($field,)* } = *self;
-                let mut set = SelectorSet::empty();
-                set.insert_if(Selector::$inventory, $inventory_field);
-                $(set.insert_if(Selector::$variant, $field);)*
-                set
-            }
-
-            /// Enable a registry selector. Return false for an unknown name.
-            pub fn enable_registry_selector(&mut self, selector: &str) -> bool {
-                match Selector::from_registry_selector(selector) {
-                    $(Some(Selector::$variant) => self.$field = true,)*
-                    Some(Selector::$inventory $(| Selector::$local)*) | None => return false,
-                }
-                true
-            }
-        }
-    };
-}
-
-dead_code_filter_fields!(impl_dead_code_filters);
-
-impl DeadCodeFilters {
-    /// Whether the report keeps dependency findings: no filter is active, or
-    /// `unused_deps`, `misplaced_deps` or `unlisted_deps` is active.
-    pub(crate) const fn reports_dependency_findings(&self) -> bool {
-        !self.any_active() || self.unused_deps || self.misplaced_deps || self.unlisted_deps
-    }
-
-    const fn any_active(&self) -> bool {
-        !self.to_filter_set().is_empty()
-    }
-
-    /// The canonical CLI selector of each active filter.
-    pub(crate) fn requested_flags(&self) -> Vec<&'static str> {
-        let selected = self.to_filter_set();
-        fallow_engine::requested_rule_off::explicit_filter_flags(|flag| {
-            Selector::from_cli_flag(flag).is_some_and(|filter| selected.contains(filter))
-        })
-    }
-}
-
 /// Options for dead-code-oriented analyses.
 #[derive(Debug, Clone, Default)]
 pub struct DeadCodeOptions {
     /// Shared analysis options.
     pub analysis: AnalysisOptions,
-    /// Issue-type selection; everything is reported when no filter is set.
-    pub filters: DeadCodeFilters,
+    /// Select finding groups. An explicit empty inclusion list reports no findings.
+    pub selection: Selection<SelectorSet>,
     /// Restrict findings to these files when non-empty.
     pub files: Vec<PathBuf>,
     /// Also report unused exports declared in entry-point files.
@@ -527,17 +377,20 @@ pub struct ArchitectureOptions {
 impl ArchitectureOptions {
     /// The dead-code issue-type filters that the selectors stand for.
     #[must_use]
-    pub fn dead_code_filters(&self) -> DeadCodeFilters {
+    pub fn dead_code_filters(&self) -> SelectorSet {
         let all = !(self.cycles || self.boundaries || self.policy || self.shared_state);
-        DeadCodeFilters {
-            shared_state: self.shared_state,
-            circular_deps: self.cycles || all,
-            re_export_cycles: self.cycles || all,
-            package_cycles: self.cycles || all,
-            boundary_violations: self.boundaries || all,
-            policy_violations: self.policy || all,
-            ..DeadCodeFilters::default()
+        let mut selected = SelectorSet::empty();
+        selected.insert_if(Selector::SharedState, self.shared_state);
+        for &selector in Selector::ALL {
+            let enabled = match selector.architecture_flag() {
+                Some("--cycles") => self.cycles,
+                Some("--boundaries") => self.boundaries,
+                Some("--policy") => self.policy,
+                _ => continue,
+            };
+            selected.insert_if(selector, enabled || all);
         }
+        selected
     }
 
     /// The canonical CLI selector of each selector that the caller set. No
@@ -555,7 +408,7 @@ impl ArchitectureOptions {
     pub fn dead_code_options(&self) -> DeadCodeOptions {
         DeadCodeOptions {
             analysis: self.analysis.clone(),
-            filters: self.dead_code_filters(),
+            selection: Selection::Only(self.dead_code_filters()),
             files: self.files.clone(),
             include_entry_exports: false,
             show_cascade: false,
@@ -1377,25 +1230,6 @@ const fn target_effort_to_output(effort: TargetEffort) -> EffortEstimate {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn dead_code_filters_accept_shared_registry_selectors() {
-        for (selector, _) in fallow_types::issue_meta::MCP_ISSUE_TYPE_FLAGS.iter() {
-            let mut filters = DeadCodeFilters::default();
-            assert!(
-                filters.enable_registry_selector(selector),
-                "{selector} should be accepted"
-            );
-            assert!(filters.any_active());
-        }
-
-        let mut filters = DeadCodeFilters::default();
-        assert!(filters.enable_registry_selector("unused-files"));
-        assert!(filters.unused_files);
-        assert!(filters.enable_registry_selector("boundary-violations"));
-        assert!(filters.boundary_violations);
-        assert!(!filters.enable_registry_selector("not-a-real-selector"));
-    }
 
     #[test]
     fn default_complexity_options_match_programmatic_health_defaults() {

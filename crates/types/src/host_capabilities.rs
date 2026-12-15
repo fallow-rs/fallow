@@ -1,4 +1,4 @@
-//! Rule selectors on the v3 hosts. A host can report a rule without a selector.
+//! Rule selectors on each host. A host can report a rule without a selector.
 
 /// How a host accepts a rule selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,12 +28,12 @@ impl HostCapability {
 pub struct HostCapabilities {
     /// The flag on `fallow dead-code`. Architecture has a separate command.
     pub cli: HostCapability,
-    /// The Rust field on `DeadCodeFilters`, including the architecture inventory.
+    /// The Rust selector ID, including the architecture inventory.
     pub api: HostCapability,
     /// The selector in `analyze.issue_types`. Only one row owns each shared selector.
     pub mcp: HostCapability,
     /// The diagnostic code in the response to `fallow/issueTypes`.
     pub lsp: HostCapability,
-    /// The JavaScript property on the native `DeadCodeOptions` object.
+    /// The selector name in the Node `only` and `skip` lists.
     pub napi: HostCapability,
 }

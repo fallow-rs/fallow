@@ -15,8 +15,8 @@ use rustc_hash::FxHashSet;
 
 use crate::{
     AnalysisOptions, AuditAttribution, AuditOptions, AuditProgrammaticOutput, AuditSummary,
-    AuditVerdict, ComplexityOptions, DeadCodeFilters, DeadCodeOptions, DuplicationOptions,
-    ProgrammaticError,
+    AuditVerdict, ComplexityOptions, DeadCodeOptions, DuplicationOptions, ProgrammaticError,
+    Selection,
     analysis_context::{
         ProgrammaticAnalysisContext, changed_files_for_run, resolve_programmatic_analysis_context,
     },
@@ -626,7 +626,7 @@ fn audit_subanalysis_options(
         dead_code: DeadCodeOptions {
             finding_ids: Vec::new(),
             analysis: analysis.clone(),
-            filters: DeadCodeFilters::default(),
+            selection: Selection::Default,
             files: Vec::new(),
             include_entry_exports: options.include_entry_exports,
             show_cascade: options.show_cascade,
@@ -1062,6 +1062,13 @@ use config_options::options_with_audit_config;
 
 #[path = "audit_own_config.rs"]
 mod own_config;
+
+#[cfg(test)]
+pub(super) fn run_fixture_audit(
+    options: &AuditOptions,
+) -> ProgrammaticResult<AuditProgrammaticOutput> {
+    fallow_engine::thread_pool::in_audit_pool(|| run_audit(options))
+}
 
 #[cfg(test)]
 #[path = "audit_orphaned_tests.rs"]

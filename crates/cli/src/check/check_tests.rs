@@ -92,73 +92,25 @@ fn the_type_aware_decision_applies_the_private_type_leak_default() {
 
 #[test]
 fn dependency_findings_are_reported_without_filters_or_with_a_dependency_filter() {
-    assert!(no_filters().reports_dependency_findings());
+    let reports = |filters: &IssueFilters| {
+        fallow_api::Selection::from_flags(filters.selected)
+            .selected()
+            .reports_dependency_findings()
+    };
+    assert!(reports(&no_filters()));
     let mut files_only = no_filters();
-    files_only.unused_files = true;
-    assert!(!files_only.reports_dependency_findings());
+    files_only.selected.insert(Selector::UnusedFiles);
+    assert!(!reports(&files_only));
     let mut unlisted = files_only;
-    unlisted.unlisted_deps = true;
-    assert!(unlisted.reports_dependency_findings());
+    unlisted.selected.insert(Selector::UnlistedDeps);
+    assert!(reports(&unlisted));
     let mut unused = no_filters();
-    unused.unused_deps = true;
-    assert!(unused.reports_dependency_findings());
+    unused.selected.insert(Selector::UnusedDeps);
+    assert!(reports(&unused));
 }
 
 fn no_filters() -> IssueFilters {
-    IssueFilters {
-        shared_state: false,
-        unused_files: false,
-        unused_exports: false,
-        unused_deps: false,
-        misplaced_deps: false,
-        unused_types: false,
-        private_type_leaks: false,
-        deprecated_exports_in_use: false,
-        unused_enum_members: false,
-        unused_class_members: false,
-        unused_namespace_members: false,
-        unused_protected_class_members: false,
-        namespace_escapes: false,
-        test_only_exports: false,
-        low_signal_tests: false,
-        unused_store_members: false,
-        unprovided_injects: false,
-        unrendered_components: false,
-        unused_component_props: false,
-        absent_component_props: false,
-        constant_parameters: false,
-        unused_component_emits: false,
-        unused_component_inputs: false,
-        unused_component_outputs: false,
-        unused_svelte_events: false,
-        unused_effect_layers: false,
-        unused_tagged_errors: false,
-        unproduced_catch_tags: false,
-        unused_server_actions: false,
-        unused_load_data_keys: false,
-        unresolved_imports: false,
-        unlisted_deps: false,
-        duplicate_exports: false,
-        duplicate_export_aliases: false,
-        unlisted_binaries: false,
-        circular_deps: false,
-        re_export_cycles: false,
-        package_cycles: false,
-        boundary_violations: false,
-        policy_violations: false,
-        stale_suppressions: false,
-        unused_catalog_entries: false,
-        empty_catalog_groups: false,
-        unresolved_catalog_references: false,
-        unused_dependency_overrides: false,
-        misconfigured_dependency_overrides: false,
-        invalid_client_exports: false,
-        mixed_client_server_barrels: false,
-        misplaced_directives: false,
-        route_collisions: false,
-        dynamic_segment_name_conflicts: false,
-        architecture_selection: ArchitectureSelection::All,
-    }
+    IssueFilters::default()
 }
 
 #[test]
@@ -210,7 +162,7 @@ fn private_type_leaks_filter_opts_in_off_by_default_rule() {
     assert_eq!(rules.private_type_leaks, fallow_config::Severity::Off);
 
     let mut filters = no_filters();
-    filters.private_type_leaks = true;
+    filters.selected.insert(Selector::PrivateTypeLeaks);
     filters.activate_explicit_opt_ins(&mut rules);
 
     assert_eq!(rules.private_type_leaks, fallow_config::Severity::Warn);
@@ -224,7 +176,7 @@ fn deprecated_exports_filter_enables_a_disabled_rule() {
     };
 
     let mut filters = no_filters();
-    filters.deprecated_exports_in_use = true;
+    filters.selected.insert(Selector::DeprecatedExportsInUse);
     filters.activate_explicit_opt_ins(&mut rules);
 
     assert_eq!(
@@ -455,7 +407,7 @@ fn apply_no_active_filters_preserves_all_results() {
 fn apply_unused_files_filter_keeps_only_unused_files() {
     let mut results = make_results();
     let mut f = no_filters();
-    f.unused_files = true;
+    f.selected.insert(Selector::UnusedFiles);
     f.apply(&mut results);
 
     assert_eq!(results.unused_files.len(), 1);
@@ -475,7 +427,7 @@ fn apply_unused_files_filter_keeps_only_unused_files() {
 fn unused_deps_excludes_used_packages() {
     let mut results = make_results();
     let mut f = no_filters();
-    f.unused_deps = true;
+    f.selected.insert(Selector::UnusedDeps);
     f.apply(&mut results);
 
     assert_eq!(results.unused_dependencies.len(), 1);
@@ -489,8 +441,8 @@ fn unused_deps_excludes_used_packages() {
 fn apply_multiple_filters_keeps_selected_types() {
     let mut results = make_results();
     let mut f = no_filters();
-    f.unused_files = true;
-    f.unresolved_imports = true;
+    f.selected.insert(Selector::UnusedFiles);
+    f.selected.insert(Selector::UnresolvedImports);
     f.apply(&mut results);
 
     assert_eq!(results.unused_files.len(), 1);
@@ -519,7 +471,7 @@ fn apply_circular_deps_filter_keeps_only_circular_deps() {
         ),
     );
     let mut f = no_filters();
-    f.circular_deps = true;
+    f.selected.insert(Selector::CircularDeps);
     f.apply(&mut results);
 
     assert_eq!(results.circular_dependencies.len(), 1);
@@ -587,7 +539,7 @@ fn apply_boundary_violations_filter() {
         ),
     );
     let mut f = no_filters();
-    f.boundary_violations = true;
+    f.selected.insert(Selector::BoundaryViolations);
     f.apply(&mut results);
 
     assert_eq!(results.boundary_violations.len(), 1);
@@ -633,58 +585,8 @@ fn apply_all_filter_types_simultaneously() {
     );
 
     let f = IssueFilters {
-        shared_state: false,
-        unused_files: true,
-        unused_exports: true,
-        unused_deps: true,
-        misplaced_deps: true,
-        unused_types: true,
-        private_type_leaks: true,
-        deprecated_exports_in_use: true,
-        unused_enum_members: true,
-        unused_class_members: true,
-        unused_namespace_members: true,
-        unused_protected_class_members: true,
-        namespace_escapes: true,
-        test_only_exports: true,
-        low_signal_tests: true,
-        unused_store_members: true,
-        unprovided_injects: true,
-        unrendered_components: true,
-        unused_component_props: true,
-        absent_component_props: true,
-        constant_parameters: true,
-        unused_component_emits: true,
-        unused_component_inputs: true,
-        unused_component_outputs: true,
-        unused_svelte_events: true,
-        unused_effect_layers: true,
-        unused_tagged_errors: true,
-        unproduced_catch_tags: true,
-        unused_server_actions: true,
-        unused_load_data_keys: true,
-        unresolved_imports: true,
-        unlisted_deps: true,
-        duplicate_exports: true,
-        duplicate_export_aliases: true,
-        unlisted_binaries: false,
-        circular_deps: true,
-        re_export_cycles: true,
-        package_cycles: true,
-        boundary_violations: true,
-        policy_violations: true,
-        stale_suppressions: true,
-        unused_catalog_entries: true,
-        empty_catalog_groups: true,
-        unresolved_catalog_references: true,
-        unused_dependency_overrides: true,
-        misconfigured_dependency_overrides: true,
-        invalid_client_exports: true,
-        mixed_client_server_barrels: true,
-        misplaced_directives: true,
-        route_collisions: true,
-        dynamic_segment_name_conflicts: true,
-        architecture_selection: ArchitectureSelection::All,
+        selected: fallow_api::Selection::Default.selected(),
+        ..IssueFilters::default()
     };
     let total_before = results.total_issues();
     f.apply(&mut results);
@@ -718,7 +620,7 @@ fn apply_unused_deps_clears_optional_and_type_only() {
     );
 
     let mut f = no_filters();
-    f.unused_exports = true; // Only keep unused exports
+    f.selected.insert(Selector::UnusedExports); // Only keep unused exports
     f.apply(&mut results);
 
     assert!(results.unused_dependencies.is_empty());

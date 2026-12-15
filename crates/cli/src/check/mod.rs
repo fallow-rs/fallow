@@ -6,6 +6,7 @@ use fallow_config::{OutputFormat, ResolvedConfig, RulesConfig, Severity, Workspa
 use fallow_types::discover::DiscoveredFile;
 use fallow_types::extract::ModuleInfo;
 use fallow_types::results::AnalysisResults;
+use fallow_types::rules::Selector;
 
 use crate::baseline::BaselineData;
 use crate::baseline_gate::LoadedBaselineStaleness;
@@ -73,15 +74,8 @@ impl ArchitectureSelection {
         match self {
             Self::All => {}
             Self::Only => {
-                let mut only = IssueFilters::default();
-                for flag in fallow_types::rules::RULES
-                    .iter()
-                    .filter(|meta| meta.architecture_flag().is_some())
-                    .filter_map(|meta| meta.filter_flag())
-                {
-                    only.enable_cli_filter_flag(flag);
-                }
-                only.apply(results);
+                let selected = fallow_api::ArchitectureOptions::default().dead_code_filters();
+                fallow_api::Selection::Only(selected).apply(results);
             }
             Self::Exclude => results.exclude_architecture(),
         }
@@ -911,12 +905,12 @@ fn complete_check_execution(input: CheckCompletionInput<'_>) -> CheckResult {
 /// Warn about filters for test-side rules, which find nothing in production
 /// mode.
 fn warn_test_side_filters_in_production(filters: &IssueFilters) {
-    if filters.test_only_exports {
+    if filters.selected.contains(Selector::TestOnlyExports) {
         eprintln!(
             "Warning: --test-only-exports finds nothing in production mode. A production run reports these exports as unused exports."
         );
     }
-    if filters.low_signal_tests {
+    if filters.selected.contains(Selector::LowSignalTests) {
         eprintln!(
             "Warning: --low-signal-tests finds nothing in production mode because production mode skips test files."
         );
@@ -1018,11 +1012,11 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
         .then(|| fallow_api::audit_keys::dead_code_keys(&data.results, &config.root));
     let (type_aware, type_coupling, public_api_signatures) = if config.type_aware.enabled {
         let include_symbol_use = if opts.filters.any_active() {
-            opts.filters.unused_exports
-                || opts.filters.unused_types
-                || opts.filters.unused_class_members
-                || opts.filters.test_only_exports
-                || opts.filters.stale_suppressions
+            opts.filters.selected.contains(Selector::UnusedExports)
+                || opts.filters.selected.contains(Selector::UnusedTypes)
+                || opts.filters.selected.contains(Selector::UnusedClassMembers)
+                || opts.filters.selected.contains(Selector::TestOnlyExports)
+                || opts.filters.selected.contains(Selector::StaleSuppressions)
         } else {
             fallow_config::any_symbol_use_rule_active(&config.rules)
         };

@@ -83,7 +83,7 @@ pub(super) fn collect_component_template_units(
             if crate::suppress::is_suppressed(
                 &module.suppressions,
                 fc.line,
-                crate::suppress::IssueKind::Complexity,
+                crate::suppress::Rule::Complexity,
             ) {
                 continue;
             }

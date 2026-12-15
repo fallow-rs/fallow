@@ -39,7 +39,7 @@ pub(super) fn dispatch_mutation_command(
     };
     let config = if matches!(
         subcommand,
-        Some(mutation_cli::MutationSubcommand::Inspect { .. })
+        Some(mutation_cli::MutationSubcommand::Inspect(_))
     ) {
         fallow_config::MutationConfig::default()
     } else {
@@ -213,7 +213,7 @@ mod tests {
         let input = mutation_input(
             &dispatch,
             fallow_config::MutationConfig::default(),
-            args,
+            *args,
             subcommand,
         );
         assert_cli_host(input.host);

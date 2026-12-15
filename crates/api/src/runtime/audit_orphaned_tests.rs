@@ -5,7 +5,7 @@ use std::path::Path;
 
 use fallow_config::AuditGate;
 
-use super::run_audit;
+use super::run_fixture_audit;
 use crate::{AnalysisOptions, AuditOptions, AuditVerdict};
 
 use fallow_engine::git_fixture::fixture_git as git;
@@ -62,7 +62,7 @@ fn orphan_fixture() -> tempfile::TempDir {
 }
 
 fn audit(root: &Path, gate: AuditGate) -> crate::AuditProgrammaticOutput {
-    run_audit(&AuditOptions {
+    run_fixture_audit(&AuditOptions {
         analysis: AnalysisOptions {
             root: Some(root.to_path_buf()),
             no_cache: true,
@@ -244,7 +244,7 @@ fn new_only_reports_an_unreachable_file_for_a_config_path_through_a_symlink() {
     let link = link_parent.path().join("project");
     std::os::unix::fs::symlink(root, &link).expect("symlink");
 
-    let output = run_audit(&AuditOptions {
+    let output = run_fixture_audit(&AuditOptions {
         analysis: AnalysisOptions {
             root: Some(root.to_path_buf()),
             config_path: Some(link.join(".fallowrc.json")),

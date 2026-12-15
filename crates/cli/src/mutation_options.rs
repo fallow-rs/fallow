@@ -49,6 +49,45 @@ pub enum RetryScopeFlag {
     Covering,
 }
 
+#[derive(clap::Args)]
+#[group(skip)]
+pub struct InspectArgs {
+    /// The `mutant_id` from the report.
+    #[arg(value_name = "MUTANT_ID")]
+    pub mutant_id: String,
+    /// A saved `fallow mutation --format json` report or `--plan` document
+    /// (default: the report of the last run).
+    #[arg(long, value_name = "PATH")]
+    pub report: Option<PathBuf>,
+    /// Call the export of the mutated function with `--args` on the
+    /// original and on the mutant, three times each, and compare the
+    /// results. Runs project code. A difference that each call repeats is
+    /// a witness. Equal results are "no witness found", never
+    /// "equivalent".
+    #[arg(long)]
+    pub replay: bool,
+    /// The arguments of the replay call as a JSON array, for example
+    /// `[2, 3]`. Objects with a `$replay` tag give `undefined`, special
+    /// numbers, bigints, dates, regular expressions, maps, sets and
+    /// typed arrays (default: up to 3 inputs that a `fallow mutation
+    /// --record-args values` run recorded for the export).
+    #[arg(long = "args", value_name = "JSON", requires = "replay")]
+    pub replay_args: Option<String>,
+    /// The export to call (default: the export that holds the mutated
+    /// function).
+    #[arg(long = "export", value_name = "NAME", requires = "replay")]
+    pub replay_export: Option<String>,
+    /// The time limit of one replay call, for example `30s` (default:
+    /// 5s, at most 10m). A call past it is `timed_out`.
+    #[arg(long = "call-timeout", value_name = "DURATION", requires = "replay")]
+    pub call_timeout: Option<String>,
+    /// The authored mutants document of the run. The report holds no
+    /// text of an authored edit, so the code of an authored mutant needs
+    /// its entry.
+    #[arg(long = "mutants", value_name = "PATH", conflicts_with = "replay")]
+    pub authored_mutants: Option<PathBuf>,
+}
+
 #[derive(Subcommand)]
 pub enum MutationSubcommand {
     /// Show one mutant of a saved report against the current file. Runs no code.
@@ -57,42 +96,7 @@ pub enum MutationSubcommand {
     /// killing test. When the file changed after the report, the status is
     /// `stale` and no code is shown. Without `--report`, it reads the report
     /// that the last run saved in the Fallow cache.
-    Inspect {
-        /// The `mutant_id` from the report.
-        #[arg(value_name = "MUTANT_ID")]
-        mutant_id: String,
-        /// A saved `fallow mutation --format json` report or `--plan` document
-        /// (default: the report of the last run).
-        #[arg(long, value_name = "PATH")]
-        report: Option<PathBuf>,
-        /// Call the export of the mutated function with `--args` on the
-        /// original and on the mutant, three times each, and compare the
-        /// results. Runs project code. A difference that each call repeats is
-        /// a witness. Equal results are "no witness found", never
-        /// "equivalent".
-        #[arg(long)]
-        replay: bool,
-        /// The arguments of the replay call as a JSON array, for example
-        /// `[2, 3]`. Objects with a `$replay` tag give `undefined`, special
-        /// numbers, bigints, dates, regular expressions, maps, sets and
-        /// typed arrays (default: up to 3 inputs that a `fallow mutation
-        /// --record-args values` run recorded for the export).
-        #[arg(long = "args", value_name = "JSON", requires = "replay")]
-        replay_args: Option<String>,
-        /// The export to call (default: the export that holds the mutated
-        /// function).
-        #[arg(long = "export", value_name = "NAME", requires = "replay")]
-        replay_export: Option<String>,
-        /// The time limit of one replay call, for example `30s` (default:
-        /// 5s, at most 10m). A call past it is `timed_out`.
-        #[arg(long = "call-timeout", value_name = "DURATION", requires = "replay")]
-        call_timeout: Option<String>,
-        /// The authored mutants document of the run. The report holds no
-        /// text of an authored edit, so the code of an authored mutant needs
-        /// its entry.
-        #[arg(long = "mutants", value_name = "PATH", conflicts_with = "replay")]
-        authored_mutants: Option<PathBuf>,
-    },
+    Inspect(Box<InspectArgs>),
     /// List the open tasks of a saved report as one batch. Runs no code.
     ///
     /// A task is a `survived` or `no_coverage` mutant with the source lines

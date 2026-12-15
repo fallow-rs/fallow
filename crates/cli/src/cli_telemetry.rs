@@ -129,19 +129,13 @@ fn telemetry_context_for_command(
 /// other and each one implies the brief, so the brief comes last.
 fn telemetry_audit_mode_for_command(command: Option<&Command>) -> Option<telemetry::AuditMode> {
     match command? {
-        Command::Audit {
-            brief,
-            walkthrough_guide,
-            walkthrough,
-            walkthrough_file,
-            ..
-        } => Some(if walkthrough_file.is_some() {
+        Command::Audit(args) => Some(if args.walkthrough_file.is_some() {
             telemetry::AuditMode::WalkthroughValidate
-        } else if *walkthrough_guide {
+        } else if args.walkthrough_guide {
             telemetry::AuditMode::WalkthroughGuide
-        } else if *walkthrough {
+        } else if args.walkthrough {
             telemetry::AuditMode::Walkthrough
-        } else if *brief {
+        } else if args.brief {
             telemetry::AuditMode::Brief
         } else {
             telemetry::AuditMode::Gate
@@ -166,7 +160,7 @@ fn telemetry_run_scope_for_command(cli: &Cli, command: Option<&Command>) -> tele
     if cli.changed_since.is_some()
         || cli.diff_file.is_some()
         || cli.diff_stdin
-        || matches!(command, Some(Command::Audit { .. }))
+        || matches!(command, Some(Command::Audit(_)))
     {
         return telemetry::RunScope::ChangedOnly;
     }
@@ -177,29 +171,27 @@ fn telemetry_run_scope_for_command(cli: &Cli, command: Option<&Command>) -> tele
 }
 
 fn command_is_file_scoped(command: Option<&Command>) -> bool {
-    matches!(
-        command,
-        Some(
-            Command::Check { file, .. }
-                | Command::Architecture { file, .. }
-                | Command::Security { file, .. }
-                | Command::Suppressions { file, .. }
-        ) if !file.is_empty()
-    )
+    match command {
+        Some(Command::Check(args)) => !args.file.is_empty(),
+        Some(Command::Architecture(args)) => !args.file.is_empty(),
+        Some(Command::Security(args)) => !args.file.is_empty(),
+        Some(Command::Suppressions { file }) => !file.is_empty(),
+        _ => false,
+    }
 }
 
 fn command_runs_full_project_analysis(command: Option<&Command>) -> bool {
     matches!(
         command,
         None | Some(
-            Command::Check { .. }
-                | Command::Architecture { .. }
-                | Command::Dupes { .. }
-                | Command::Health { .. }
-                | Command::Flags { .. }
+            Command::Check(_)
+                | Command::Architecture(_)
+                | Command::Dupes(_)
+                | Command::Health(_)
+                | Command::Flags(_)
                 | Command::Suppressions { .. }
-                | Command::Security { .. }
-                | Command::Fix { .. }
+                | Command::Security(_)
+                | Command::Fix(_)
                 | Command::Watch { .. },
         )
     )
@@ -237,36 +229,30 @@ fn telemetry_output_destination_for_command(
 
 fn telemetry_analysis_mode_for_command(command: Option<&Command>) -> telemetry::AnalysisMode {
     match command {
-        Some(Command::Security { .. }) => telemetry::AnalysisMode::Security,
+        Some(Command::Security(_)) => telemetry::AnalysisMode::Security,
         Some(Command::SimilarCode { .. }) => telemetry::AnalysisMode::SimilarCode,
-        Some(Command::Fix { .. }) => telemetry::AnalysisMode::Fix,
-        Some(
-            Command::Health {
-                runtime_coverage: Some(_),
-                ..
-            }
-            | Command::Audit {
-                runtime_coverage: Some(_),
-                ..
-            }
-            | Command::Coverage { .. },
-        ) => telemetry::AnalysisMode::ProductionCoverage,
-        Some(
-            Command::Health {
-                coverage: Some(_), ..
-            }
-            | Command::Audit {
-                coverage: Some(_), ..
-            },
-        ) => telemetry::AnalysisMode::RuntimeCoverage,
+        Some(Command::Fix(_)) => telemetry::AnalysisMode::Fix,
+        Some(Command::Health(args)) if args.runtime_coverage.is_some() => {
+            telemetry::AnalysisMode::ProductionCoverage
+        }
+        Some(Command::Audit(args)) if args.runtime_coverage.is_some() => {
+            telemetry::AnalysisMode::ProductionCoverage
+        }
+        Some(Command::Coverage { .. }) => telemetry::AnalysisMode::ProductionCoverage,
+        Some(Command::Health(args)) if args.coverage.is_some() => {
+            telemetry::AnalysisMode::RuntimeCoverage
+        }
+        Some(Command::Audit(args)) if args.coverage.is_some() => {
+            telemetry::AnalysisMode::RuntimeCoverage
+        }
         None
         | Some(
-            Command::Check { .. }
-            | Command::Architecture { .. }
-            | Command::Dupes { .. }
-            | Command::Health { .. }
-            | Command::Audit { .. }
-            | Command::Flags { .. }
+            Command::Check(_)
+            | Command::Architecture(_)
+            | Command::Dupes(_)
+            | Command::Health(_)
+            | Command::Audit(_)
+            | Command::Flags(_)
             | Command::Suppressions { .. }
             | Command::Watch { .. },
         ) => telemetry::AnalysisMode::Static,
@@ -288,21 +274,21 @@ pub fn telemetry_workflow_for_command(
     output: OutputFormat,
 ) -> telemetry::Workflow {
     match command {
-        None | Some(Command::Flags { .. } | Command::Watch { .. }) => {
+        None | Some(Command::Flags(_) | Command::Watch { .. }) => {
             telemetry::Workflow::CodeQualityReview
         }
-        Some(Command::Check { .. }) => telemetry::Workflow::DeadCode,
-        Some(Command::Architecture { .. }) => telemetry::Workflow::Architecture,
-        Some(Command::Dupes { .. }) => telemetry::Workflow::Dupes,
-        Some(Command::Health { .. }) => telemetry::Workflow::Health,
-        Some(Command::Audit { .. } | Command::DecisionSurface { .. }) => telemetry::Workflow::Audit,
+        Some(Command::Check(_)) => telemetry::Workflow::DeadCode,
+        Some(Command::Architecture(_)) => telemetry::Workflow::Architecture,
+        Some(Command::Dupes(_)) => telemetry::Workflow::Dupes,
+        Some(Command::Health(_)) => telemetry::Workflow::Health,
+        Some(Command::Audit(_) | Command::DecisionSurface { .. }) => telemetry::Workflow::Audit,
         Some(Command::Ci { .. }) => ci_workflow(output),
         Some(Command::Coverage { .. }) => telemetry::Workflow::RuntimeCoverageSetup,
         // `report` re-renders a saved envelope for a GitHub workflow surface
         // (github-annotations / github-summary are the only accepted formats).
         Some(Command::Report { .. }) => telemetry::Workflow::GithubAction,
         Some(Command::Impact { .. }) => telemetry::Workflow::Impact,
-        Some(Command::Security { .. }) => telemetry::Workflow::Security,
+        Some(Command::Security(_)) => telemetry::Workflow::Security,
         Some(Command::SimilarCode {
             subcommand:
                 None
@@ -315,22 +301,22 @@ pub fn telemetry_workflow_for_command(
         // Mutation testing has no telemetry workflow yet; adding one changes
         // the telemetry contract.
         Some(Command::Mutation { .. } | Command::Extension(_)) => telemetry::Workflow::Unknown,
-        Some(Command::Fix { .. }) => telemetry::Workflow::Fix,
+        Some(Command::Fix(_)) => telemetry::Workflow::Fix,
         Some(Command::Explain { .. }) => telemetry::Workflow::Explain,
         Some(
-            Command::Inspect { .. }
+            Command::Inspect(_)
             | Command::Guard { .. }
-            | Command::Trace { .. }
-            | Command::List { .. }
+            | Command::Trace(_)
+            | Command::List(_)
             | Command::Workspaces
             | Command::Suppressions { .. }
             | Command::Schema(crate::schema::SchemaArgs { target: None, .. })
-            | Command::Viz { .. },
+            | Command::Viz(_),
         ) => telemetry::Workflow::ProjectInventory,
         Some(Command::License { .. } | Command::Cloud { .. }) => telemetry::Workflow::License,
         Some(
             Command::SimilarCode { .. }
-            | Command::Init { .. }
+            | Command::Init(_)
             | Command::Hooks { .. }
             | Command::Agent { .. }
             | Command::PluginCheck
@@ -338,7 +324,7 @@ pub fn telemetry_workflow_for_command(
             | Command::Config(_)
             | Command::Recommend
             | Command::CiTemplate { .. }
-            | Command::Migrate { .. }
+            | Command::Migrate(_)
             | Command::Telemetry { .. }
             | Command::Feedback(_)
             | Command::TypeAware { .. }

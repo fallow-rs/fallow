@@ -2,6 +2,18 @@
 
 Starting with v1.0, fallow follows [semantic versioning](https://semver.org/).
 
+## V4 dead-code options in Node and Rust
+
+Replace the boolean properties of `DeadCodeOptions` with one list of selector
+names. For example, replace `{ unusedFiles: true }` with
+`{ only: ["unused-files"] }`. Use the selector name without `--`.
+`only` enables the requested opt-in checks. `skip` removes checks from the
+default report. An empty `only` selects no findings. An empty `skip` keeps
+the defaults. The binding rejects unknown names and simultaneous lists.
+
+In Rust, replace `filters` with `selection`. Use `Selection::Default`,
+`Selection::Only(set)` or `Selection::AllExcept(set)` with a `SelectorSet`.
+
 ## V4 migration for dependency selectors
 
 Use `fallow dead-code --unused-deps --misplaced-deps` to keep the v3 selection.
@@ -9,10 +21,12 @@ Use `fallow dead-code --unused-deps --misplaced-deps` to keep the v3 selection.
 `--misplaced-deps` selects type-only dependencies in production mode, test-only
 dependencies outside production mode and dev dependencies used in production.
 
-Use `unused_deps` and `misplaced_deps` in Rust, or `unusedDeps` and
-`misplacedDeps` in Node. For MCP, set `issue_types` to
-`["unused-deps", "misplaced-deps"]`. For the GitHub Action and GitLab, use
-`unused-deps,misplaced-deps` in `issue-types` and `FALLOW_ISSUE_TYPES`, respectively.
+In Rust, set `DeadCodeOptions.selection` to `Selection::Only` with
+`Selector::UnusedDeps` and `Selector::MisplacedDeps` in the same `SelectorSet`.
+For Node, pass `only: ["unused-deps", "misplaced-deps"]`. For MCP, set
+`issue_types` to `["unused-deps", "misplaced-deps"]`. For the GitHub Action and
+GitLab, use `unused-deps,misplaced-deps` in `issue-types` and `FALLOW_ISSUE_TYPES`,
+respectively.
 
 When a run selects unused packages without misplaced packages, the JSON field
 `misplaced_dependencies_hidden` counts enabled placement findings in scope

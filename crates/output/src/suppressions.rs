@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use fallow_types::results::{ActiveSuppression, StaleSuppression, SuppressionOrigin};
 use fallow_types::serde_path;
-use fallow_types::suppress::{IssueKind, issue_kind_to_kebab};
+use fallow_types::suppress::{Rule, issue_kind_to_kebab};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Serialize;
 
@@ -300,7 +300,7 @@ fn extend_non_core_unchecked_kinds(
         let Some(token) = supp.kind.as_deref() else {
             continue;
         };
-        if let Some(kind) = IssueKind::parse(token)
+        if let Some(kind) = Rule::parse(token)
             && kind.is_non_core_stale_kind()
         {
             let canonical = issue_kind_to_kebab(kind);

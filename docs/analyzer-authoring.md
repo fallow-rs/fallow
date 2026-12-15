@@ -48,7 +48,7 @@ source.
 
 Use this as the default map for a new finding:
 
-- `crates/types/src/suppress.rs`: add an `IssueKind` only when the finding is suppressible or must persist in cache-facing data.
+- `crates/types/src/rules.rs`: set the suppression token and scope on the rule.
 - `crates/types/src/issue_meta.rs`: add shared code, aliases, labels, config key, filter flag, result key, count policy, MCP selector, suppression token, and LSP exposure.
 - `crates/config/src/config/rules.rs`: add the rule severity field, aliases, defaults, and unknown-key suggestions.
 - `crates/api/src/explain.rs`: add the `RuleDef`, docs path, guide text, and aliases for `fallow explain`.

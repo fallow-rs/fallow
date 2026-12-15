@@ -5,7 +5,8 @@ use std::path::Path;
 
 use fallow_config::AuditGate;
 
-use crate::{AnalysisOptions, AuditOptions, run_audit};
+use super::audit::run_fixture_audit;
+use crate::{AnalysisOptions, AuditOptions};
 
 use fallow_engine::git_fixture::fixture_git as git;
 
@@ -92,7 +93,7 @@ fn audit_json(health_only: bool) -> serde_json::Value {
     );
     write(root, "src/index.js", SPLIT);
 
-    let output = run_audit(&AuditOptions {
+    let output = run_fixture_audit(&AuditOptions {
         analysis: AnalysisOptions {
             root: Some(root.to_path_buf()),
             no_cache: true,

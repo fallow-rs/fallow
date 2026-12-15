@@ -24,7 +24,7 @@ use crate::position::PositionMapper;
 
 /// The `// fallow-ignore-file` / `// fallow-ignore-next-line` suppression token
 /// for a security finding's kind. One token per kind covers all catalogue
-/// categories (mirrors `IssueKind::SecuritySink` / `SecurityClientServerLeak`).
+/// categories (mirrors `Rule::SecuritySink` / `SecurityClientServerLeak`).
 pub fn security_token(kind: SecurityFindingKind) -> &'static str {
     match kind {
         SecurityFindingKind::TaintedSink => "security-sink",

@@ -52,6 +52,10 @@ after explicit user confirmation.
 
 Enum-like option values use lowercase CLI-style strings such as `"mild"`, `"cyclomatic"`, `"handle"`, and `"low"`.
 
+Pass `only: ["unused-files", "unused-deps"]` to `detectDeadCode` to select
+checks. Use `skip: ["unused-files"]` to omit a check from the default report.
+Use one list per call. An empty `only` list selects no findings.
+
 Shared options mirror analysis-affecting CLI globals, including `root`, `configPath`, `noCache`, `threads`, `diffFile`, `production`, `changedSince`, `workspace`, `changedWorkspaces`, and `explain`. Object-shaped JSON roots have a top-level `kind` discriminator. Branch on `kind` when reading a report. `diffFile` accepts a path to a unified diff file. Reading diffs from stdin is CLI-only.
 
 The public declarations live in `types/index.d.ts`. The package-level

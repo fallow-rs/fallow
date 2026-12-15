@@ -1539,7 +1539,7 @@ assert_contains "$OUT_ICE" '`metadata` | `"use client"` |' "ice: directive colum
 OUT_MD_SERVER=$(jq '.misplaced_directives = [{"path": "src/action.ts", "line": 3, "col": 0, "directive": "use server", "actions": []}] | .total_issues = (.total_issues + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
 assert_contains "$OUT_MD_SERVER" '`"use server"` |' "md: use-server directive renders in section row"
 
-# Vue/Next framework IssueKinds: summary row + section + annotation + filter parity.
+# Vue/Next framework rules: summary row + section + annotation + filter parity.
 OUT_USA=$(jq '.unused_server_actions = [{"path": "src/actions.ts", "line": 9, "col": 0, "action_name": "submitForm", "actions": []}] | .total_issues = (.total_issues + 1)' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/summary-check.jq" 2>&1)
 assert_contains "$OUT_USA" "Unused server actions" "usa: shows summary row and section"
 assert_contains "$OUT_USA" "submitForm" "usa: shows action name in section"
@@ -4294,9 +4294,9 @@ assert_contains "$(jq -c '[.total_issues,(.thin_wrappers|length),(.duplicate_pro
 COMPONENT_SCOPED=$(jq --argjson changed '["src/Other.tsx"]' -f "$JQ_DIR/filter-changed.jq" <<< "$COMPONENT_CHECK")
 assert_contains "$(jq -c '[.total_issues,(.thin_wrappers|length),(.duplicate_prop_shapes|length)]' <<< "$COMPONENT_SCOPED")" '[0,0,1]' "component scope: shape warnings remain visible and advisory"
 
-# --- IssueKind summary drift guard ---
+# --- Rule summary drift guard ---
 #
-# A new fallow dead-code IssueKind must be wired into every GitHub jq surface
+# A new fallow dead-code Rule must be wired into every GitHub jq surface
 # that serves every fallow version, or it vanishes silently from PR output.
 # This guard derives the canonical dead-code id set (from `fallow schema`,
 # falling back to issue_meta.rs) and asserts each one's JSON key is referenced
@@ -4317,7 +4317,7 @@ assert_contains "$(jq -c '[.total_issues,(.thin_wrappers|length),(.duplicate_pro
 # allow-list.
 
 echo ""
-echo "=== IssueKind summary drift guard ==="
+echo "=== Rule summary drift guard ==="
 
 GUARD_DIR="$DIR"
 # shellcheck source=action/tests/issuekind-drift-guard.sh
@@ -4350,7 +4350,7 @@ assert_large_vscode_drift_guard() {
 
   output="$(GUARD_DIR="$work/action/tests" FALLOW_DEAD_CODE_SCHEMA_ROWS_CACHE="$rows" \
     assert_issuekind_vscode_category_coverage "large vscode sources" "$catalog")"
-  assert_contains "$output" "✓ large vscode sources: every dead-code IssueKind appears in DIAGNOSTIC_CATEGORIES" \
+  assert_contains "$output" "✓ large vscode sources: every dead-code Rule appears in DIAGNOSTIC_CATEGORIES" \
     "vscode drift guard: large catalog and wiring pass under pipefail"
   assert_not_contains "$output" "✗" "vscode drift guard: large valid sources have no false omissions"
 

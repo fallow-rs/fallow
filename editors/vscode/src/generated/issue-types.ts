@@ -4,7 +4,7 @@
  * Generated from `fallow schema` by
  * `editors/vscode/scripts/codegen-contracts.mjs`.
  *
- * The schema rows are derived from Rust's `IssueKindMeta` registry. Update
+ * The schema rows are derived from Rust's `RuleDescriptor` registry. Update
  * `crates/types/src/issue_meta.rs`, then run
  * `pnpm --dir editors/vscode run codegen:contracts`.
  */

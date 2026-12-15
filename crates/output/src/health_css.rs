@@ -601,14 +601,14 @@ pub struct ScopedUnusedClasses {
 /// into a first-class, severity-aware, suppressible finding surfaced in
 /// `fallow audit`. The styling domain's OWN finding type (not borrowed into the
 /// dead-code `AnalysisResults`, and not glued in the CLI). `code` is the kebab
-/// IssueKind code (e.g. `css-token-drift`), so severity / inline suppression /
+/// Rule code (e.g. `css-token-drift`), so severity / inline suppression /
 /// SARIF / MCP all resolve via the shared `issue_meta` contract through
-/// `IssueKind::parse(code)`. One `Vec<StylingFinding>` carries every styling
+/// `Rule::parse(code)`. One `Vec<StylingFinding>` carries every styling
 /// family; the `code` discriminates.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct StylingFinding {
-    /// The kebab IssueKind code, e.g. `css-token-drift`.
+    /// The kebab Rule code, e.g. `css-token-drift`.
     pub code: String,
     /// The specific sub-kind within the family, e.g. `tailwind-arbitrary-value`.
     pub sub_kind: String,

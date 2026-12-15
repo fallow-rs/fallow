@@ -17,7 +17,7 @@ use super::{
     DuplicatesConfig, IgnoreSet, TokenizeOutcome, TokenizedFile, build_ignore_set, stale_markers,
     token_cache_entry, without_byte_order_mark,
 };
-use crate::suppress::{self, IssueKind};
+use crate::suppress::{self, Rule};
 
 /// Number of hash-map shards used by [`SharedParseTokens`] to avoid global
 /// mutex contention across parallel parser threads.
@@ -250,7 +250,7 @@ pub(super) fn tokenized_file_from_entry(
         return (!markers.is_empty())
             .then(|| TokenizeOutcome::TooSmall(path.to_path_buf(), markers));
     }
-    let file_suppressed = suppress::is_file_suppressed(&suppressions, IssueKind::CodeDuplication);
+    let file_suppressed = suppress::is_file_suppressed(&suppressions, Rule::CodeDuplication);
     Some(TokenizeOutcome::Tokenized(Box::new(TokenizedFile {
         path: path.to_path_buf(),
         hashed_tokens: std::mem::take(&mut entry.hashed_tokens),
