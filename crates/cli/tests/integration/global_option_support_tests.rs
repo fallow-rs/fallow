@@ -226,7 +226,15 @@ fn command_args(command: &str, project: &Path, scratch: &Path) -> Option<Vec<Str
         "agent uninstall" => vec!["agent".into(), "uninstall".into(), "--dry-run".into()],
         "fix" => vec!["fix".into(), "--dry-run".into()],
 
-        "flags" => vec!["flags".into(), "--retirement".into()],
+        "flags" => {
+            // Seed one feature flag so every supported format (including
+            // compact) writes a non-empty report to `--output-file`.
+            let index = project.join("src/index.ts");
+            let mut text = std::fs::read_to_string(&index).expect("read index");
+            text.push_str("\nif (process.env.FEATURE_SAMPLE) { console.log(1); }\n");
+            std::fs::write(&index, text).expect("write index");
+            vec!["flags".into(), "--retirement".into()]
+        }
         "init" | "recommend" | "workspaces" | "suppressions" | "plugin-check" | "config"
         | "doctor" => vec![command.to_owned()],
         // A symbol target, so that inspect runs its type-aware evidence.

@@ -12,7 +12,7 @@ use crate::cli_telemetry::{TelemetryRun, record_run_epilogue};
 use crate::exit_codes::{ErrorExitCode, INVALID_INPUT};
 use crate::{
     Cli, Command, emit_known_failure, emit_known_failure_with_style, rayon_pool, regression,
-    report, security_help_target, similar_code_help_target, telemetry,
+    report, telemetry,
 };
 
 /// Build the tracing filter for the CLI.
@@ -189,6 +189,19 @@ fn validate_input_flags(
         if let Err(e) = fallow_engine::health::validate_group_filter(patterns) {
             return Err(validation_failure(&e));
         }
+    }
+
+    if let Some(Command::Flags {
+        retirement: true,
+        flag_age,
+        min_age,
+        max_flag_age,
+        ..
+    }) = cli.command
+        && let Some(message) =
+            crate::flags::retirement_age_conflict_error(flag_age, min_age, max_flag_age)
+    {
+        return Err(validation_failure(&message));
     }
 
     if matches!(&cli.command, Some(Command::SimilarCode { .. }))
@@ -624,20 +637,55 @@ fn defers_tolerance_parse(command: Option<&Command>) -> bool {
     matches!(command, Some(Command::List { .. } | Command::Workspaces))
 }
 
+fn curated_subcommand_help(command_path: &str) -> Option<String> {
+    use crate::security_help::SecurityHelpTarget;
+    use crate::similar_code_help::SimilarCodeHelpTarget;
+
+    match command_path {
+        "similar-code" => {
+            Some(crate::render_similar_code_help(SimilarCodeHelpTarget::Discovery).to_owned())
+        }
+        "similar-code status" => {
+            Some(crate::render_similar_code_help(SimilarCodeHelpTarget::Status).to_owned())
+        }
+        "similar-code setup" => {
+            Some(crate::render_similar_code_help(SimilarCodeHelpTarget::Setup).to_owned())
+        }
+        "similar-code inspect" => {
+            Some(crate::render_similar_code_help(SimilarCodeHelpTarget::Inspect).to_owned())
+        }
+        "similar-code review" => {
+            Some(crate::render_similar_code_help(SimilarCodeHelpTarget::Review).to_owned())
+        }
+        "similar-code cache" => {
+            Some(crate::render_similar_code_help(SimilarCodeHelpTarget::Cache).to_owned())
+        }
+        "similar-code cache clear" => {
+            Some(crate::render_similar_code_help(SimilarCodeHelpTarget::CacheClear).to_owned())
+        }
+        "security survivors" => Some(crate::render_security_help(SecurityHelpTarget::Survivors)),
+        "security blind-spots" => Some(crate::render_security_help(SecurityHelpTarget::BlindSpots)),
+        _ => None,
+    }
+}
+
 fn handle_cli_parse_error(err: &clap::Error) -> ExitCode {
     let exit_code = u8::try_from(err.exit_code()).unwrap_or(INVALID_INPUT.get());
+    let mut filtered_err = None;
     if err.kind() == clap::error::ErrorKind::DisplayHelp
-        && let Some(target) = similar_code_help_target(std::env::args_os().skip(1))
+        && let Some(request) =
+            crate::subcommand_help::subcommand_help_request(std::env::args_os().skip(1))
     {
-        print!("{}", crate::render_similar_code_help(target));
-        return ExitCode::SUCCESS;
+        if let Some(curated) = curated_subcommand_help(&request.command_path) {
+            print!("{curated}");
+            return ExitCode::SUCCESS;
+        }
+        filtered_err = crate::subcommand_help::filtered_help_error(&request);
+    } else if err.kind() == clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand {
+        filtered_err =
+            crate::subcommand_help::filtered_missing_subcommand_error(std::env::args_os().skip(1));
     }
-    if err.kind() == clap::error::ErrorKind::DisplayHelp
-        && let Some(target) = security_help_target(std::env::args_os().skip(1))
-    {
-        print!("{}", crate::render_security_help(target));
-        return ExitCode::SUCCESS;
-    }
+    let err = filtered_err.as_ref().unwrap_or(err);
 
     if matches!(
         parse_error_output_format(std::env::args_os().skip(1)),

@@ -26,6 +26,7 @@ use crate::regression::{
     FlagsCounts, RegressionOpts, SaveRegressionTarget, compare_flags_regression,
     print_flags_regression, save_flags_regression_baseline,
 };
+use crate::report::sink::outln;
 
 /// Options for the `fallow flags` subcommand.
 pub struct FlagsOptions<'a> {
@@ -619,26 +620,39 @@ fn sort_and_limit_flags(flags: &mut Vec<FeatureFlag>, top: Option<usize>) {
     }
 }
 
+/// Error when `--flag-age off` is combined with an age option (`--min-age` or
+/// `--max-flag-age`).
+#[must_use]
+pub fn retirement_age_conflict_error(
+    flag_age: FlagAgeArg,
+    min_age: Option<u64>,
+    max_flag_age: Option<u64>,
+) -> Option<String> {
+    if flag_age != FlagAgeArg::Off {
+        return None;
+    }
+    let option = if min_age.is_some() {
+        "--min-age"
+    } else if max_flag_age.is_some() {
+        "--max-flag-age"
+    } else {
+        return None;
+    };
+    Some(format!(
+        "{option} needs a flag age: use --flag-age blame or pickaxe"
+    ))
+}
+
 /// `--min-age` needs an age, and `--flag-age off` measures none, so the
 /// combination would drop every row.
 fn validate_retirement_args(opts: &FlagsOptions<'_>) -> Result<(), ExitCode> {
     let Some(args) = &opts.retirement else {
         return Ok(());
     };
-    if args.flag_age == FlagAgeArg::Off {
-        let option = if args.min_age.is_some() {
-            Some("--min-age")
-        } else if args.max_flag_age.is_some() {
-            Some("--max-flag-age")
-        } else {
-            None
-        };
-        if let Some(option) = option {
-            return Err(emit_input_error(
-                &format!("{option} needs a flag age: use --flag-age blame or pickaxe"),
-                opts.output,
-            ));
-        }
+    if let Some(message) =
+        retirement_age_conflict_error(args.flag_age, args.min_age, args.max_flag_age)
+    {
+        return Err(emit_input_error(&message, opts.output));
     }
     Ok(())
 }
@@ -756,9 +770,9 @@ fn print_file_path(display: &str) {
             .file_name()
             .map_or(String::new(), |n| n.to_string_lossy().to_string());
         if parent_str.is_empty() {
-            println!("  {}", file_name.bold());
+            outln!("  {}", file_name.bold());
         } else {
-            println!(
+            outln!(
                 "  {}{}{}",
                 parent_str.dimmed(),
                 "/".dimmed(),
@@ -766,7 +780,7 @@ fn print_file_path(display: &str) {
             );
         }
     } else {
-        println!("  {}", display.bold());
+        outln!("  {}", display.bold());
     }
 }
 
@@ -886,7 +900,7 @@ fn print_dead_code_flags_section(flags: &[FeatureFlag], config: &ResolvedConfig)
     }
 
     let label = format!("Flags guarding dead code ({})", dead_code_flags.len());
-    println!("{} {}", "\u{25cf}".yellow(), label.yellow().bold());
+    outln!("{} {}", "\u{25cf}".yellow(), label.yellow().bold());
 
     for flag in &dead_code_flags {
         let relative = flag
@@ -909,7 +923,7 @@ fn print_dead_code_flags_section(flags: &[FeatureFlag], config: &ResolvedConfig)
             format!("{dead_count} dead exports in guarded block")
         };
 
-        println!(
+        outln!(
             "    {} {} {} {}",
             format!(":{}", flag.line).dimmed(),
             flag.flag_name.bold(),
@@ -917,7 +931,7 @@ fn print_dead_code_flags_section(flags: &[FeatureFlag], config: &ResolvedConfig)
             format!("({detail})").dimmed(),
         );
     }
-    println!();
+    outln!();
 }
 
 /// Print the per-file "Feature flags" listing (human format), preserving the
@@ -935,7 +949,7 @@ fn print_flags_by_file_section(flags: &[FeatureFlag], config: &ResolvedConfig) {
     }
 
     let label = format!("Feature flags ({})", flags.len());
-    println!("{} {}", "\u{25cf}".cyan(), label.cyan().bold());
+    outln!("{} {}", "\u{25cf}".cyan(), label.cyan().bold());
 
     for (file_path, file_flags) in &by_file {
         let relative = file_path.strip_prefix(&config.root).unwrap_or(file_path);
@@ -943,7 +957,7 @@ fn print_flags_by_file_section(flags: &[FeatureFlag], config: &ResolvedConfig) {
         print_file_path(&display);
 
         for flag in file_flags {
-            println!(
+            outln!(
                 "    {} {} {}",
                 format!(":{}", flag.line).dimmed(),
                 flag.flag_name.bold(),
@@ -964,7 +978,9 @@ fn print_flags_human(
     use colored::Colorize;
 
     if flags.is_empty() {
-        if !quiet {
+        if crate::report::sink::is_redirected() {
+            outln!("No feature flags detected");
+        } else if !quiet {
             eprintln!(
                 "{} No feature flags detected ({:.2}s)",
                 "\u{2713}".green().bold(),
@@ -1008,18 +1024,18 @@ fn print_retirement_section(
         candidates.len(),
         report.summary.listed_flags()
     );
-    println!();
-    println!("{} {}", "\u{25cf}".yellow(), label.yellow().bold());
+    outln!();
+    outln!("{} {}", "\u{25cf}".yellow(), label.yellow().bold());
     if candidates.is_empty() {
-        println!("  {}", retirement_empty_state(report, args).dimmed());
+        outln!("  {}", retirement_empty_state(report, args).dimmed());
         return;
     }
     let shown = &candidates[..top.map_or(candidates.len(), |top| top.min(candidates.len()))];
     for row in shown {
-        println!("  {}", retirement_line(row));
+        outln!("  {}", retirement_line(row));
     }
     if shown.len() < candidates.len() {
-        println!(
+        outln!(
             "  {}",
             format!(
                 "Showing {} of {} candidates (--top {}).",
@@ -1031,14 +1047,14 @@ fn print_retirement_section(
         );
     }
     if report.age_mode == FlagAgeMode::Blame && shown.iter().any(|row| row.age_days.is_some()) {
-        println!(
+        outln!(
             "  {}",
             "Age is a lower bound: it counts from the oldest line that still holds the flag. \
              Use --flag-age pickaxe for the first commit."
                 .dimmed()
         );
     }
-    println!(
+    outln!(
         "  {}",
         "Fallow does not remove flags. Use --format json for the evidence of each reason.".dimmed()
     );
@@ -1128,13 +1144,13 @@ fn print_flags_compact(
             FlagKind::SdkCall => "feature-flag-sdk",
             FlagKind::ConfigObject => "feature-flag-config",
         };
-        println!("{tag}:{relative}:{}:{}", flag.line, flag.flag_name);
+        outln!("{tag}:{relative}:{}:{}", flag.line, flag.flag_name);
     }
     for line in retirement
         .map(crate::flags_retirement_formats::compact_lines)
         .unwrap_or_default()
     {
-        println!("{line}");
+        outln!("{line}");
     }
 }
 
@@ -1226,7 +1242,7 @@ fn print_flags_sarif(
             "results": results,
         }]
     });
-    println!(
+    outln!(
         "{}",
         serde_json::to_string_pretty(&sarif).expect("JSON serialization should not fail")
     );
@@ -1245,21 +1261,19 @@ fn print_flags_markdown(
 ) {
     print_flags_markdown_sites(flags, config);
     if let Some(report) = retirement {
-        println!();
-        print!(
-            "{}",
-            crate::flags_retirement_formats::markdown_section(report)
-        );
+        outln!();
+        let section = crate::flags_retirement_formats::markdown_section(report);
+        outln!("{}", section.strip_suffix('\n').unwrap_or(&section));
     }
 }
 
 fn print_flags_markdown_sites(flags: &[FeatureFlag], config: &ResolvedConfig) {
     if flags.is_empty() {
-        println!("## Feature flags: no flags detected");
+        outln!("## Feature flags: no flags detected");
         return;
     }
 
-    println!("## Feature flags: {} found\n", flags.len());
+    outln!("## Feature flags: {} found\n", flags.len());
 
     let dead_flags: Vec<&FeatureFlag> = flags
         .iter()
@@ -1267,24 +1281,24 @@ fn print_flags_markdown_sites(flags: &[FeatureFlag], config: &ResolvedConfig) {
         .collect();
 
     if !dead_flags.is_empty() {
-        println!("### Flags guarding dead code ({})\n", dead_flags.len());
-        println!("| File | Line | Flag | Dead exports |");
-        println!("|------|------|------|-------------|");
+        outln!("### Flags guarding dead code ({})\n", dead_flags.len());
+        outln!("| File | Line | Flag | Dead exports |");
+        outln!("|------|------|------|-------------|");
         for f in &dead_flags {
             let path = escape_backticks(&relative_path(f, &config.root));
             let name = escape_backticks(&f.flag_name);
-            println!(
+            outln!(
                 "| `{path}` | {} | `{name}` | `{}` |",
                 f.line,
                 f.guarded_dead_exports.join("`, `")
             );
         }
-        println!();
+        outln!();
     }
 
-    println!("### Feature flags ({})\n", flags.len());
-    println!("| File | Line | Flag | Kind |");
-    println!("|------|------|------|------|");
+    outln!("### Feature flags ({})\n", flags.len());
+    outln!("| File | Line | Flag | Kind |");
+    outln!("|------|------|------|------|");
     for f in flags {
         let path = escape_backticks(&relative_path(f, &config.root));
         let name = escape_backticks(&f.flag_name);
@@ -1295,7 +1309,7 @@ fn print_flags_markdown_sites(flags: &[FeatureFlag], config: &ResolvedConfig) {
             }
             FlagKind::ConfigObject => "config".to_string(),
         };
-        println!("| `{path}` | {} | `{name}` | {kind} |", f.line);
+        outln!("| `{path}` | {} | `{name}` | {kind} |", f.line);
     }
 }
 
@@ -1358,7 +1372,7 @@ fn print_flags_codeclimate(
         issues.extend(crate::flags_retirement_formats::codeclimate_issues(report));
     }
 
-    println!(
+    outln!(
         "{}",
         serde_json::to_string_pretty(&issues).expect("JSON serialization should not fail")
     );
@@ -1409,7 +1423,7 @@ fn print_flags_json(input: FlagsJsonInput<'_>, json_style: crate::json_style::Js
     )
     .expect("JSON serialization should not fail");
 
-    println!(
+    outln!(
         "{}",
         json_style
             .serialize(&output)

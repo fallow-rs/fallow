@@ -1,17 +1,18 @@
+#[cfg(test)]
 use std::ffi::OsStr;
 
-use clap::CommandFactory;
-
-use crate::Cli;
-use crate::global_option_support::Support;
+#[cfg(test)]
+use crate::subcommand_help::{SubcommandHelpRequest, render_subcommand_help};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SecurityHelpTarget {
+    #[cfg(test)]
     Parent,
     Survivors,
     BlindSpots,
 }
 
+#[cfg(test)]
 pub fn security_help_target<I, S>(args: I) -> Option<SecurityHelpTarget>
 where
     I: IntoIterator<Item = S>,
@@ -58,30 +59,27 @@ where
     None
 }
 
+#[cfg(test)]
 fn is_security_subcommand(arg: &str) -> bool {
     matches!(arg, "survivors" | "blind-spots" | "help")
 }
 
 pub fn render_security_help(target: SecurityHelpTarget) -> String {
     match target {
+        #[cfg(test)]
         SecurityHelpTarget::Parent => render_security_parent_help(),
         SecurityHelpTarget::Survivors => render_security_survivors_help(),
         SecurityHelpTarget::BlindSpots => render_security_blind_spots_help(),
     }
 }
 
+#[cfg(test)]
 fn render_security_parent_help() -> String {
-    let mut root = Cli::command().mut_args(|arg| {
-        if arg.get_long().is_some_and(security_unsupported_global_long) {
-            arg.hide(true)
-        } else {
-            arg
-        }
-    });
-    match root.try_get_matches_from_mut(["fallow", "security", "--help"]) {
-        Ok(_) => String::new(),
-        Err(err) => err.to_string(),
-    }
+    render_subcommand_help(&SubcommandHelpRequest {
+        command_path: "security".to_owned(),
+        tokens: vec!["security".to_owned()],
+        short: false,
+    })
 }
 
 fn render_security_survivors_help() -> String {
@@ -129,11 +127,4 @@ Options:
   -h, --help                         Print help
 "
     .to_owned()
-}
-
-/// Whether `fallow security` does not use the global option `--<long>`, so
-/// its help hides the option.
-pub fn security_unsupported_global_long(long: &str) -> bool {
-    crate::global_option_support::option_support(&format!("--{long}"))
-        .is_some_and(|row| row.support_for("security") != Support::Supported)
 }
