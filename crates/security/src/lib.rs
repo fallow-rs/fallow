@@ -91,6 +91,8 @@ struct RawMatcher {
     /// Kebab-case shape string, validated into [`SinkShape`].
     sink_shape: String,
     callee_patterns: Vec<String>,
+    #[serde(default)]
+    excluded_callee_patterns: Vec<String>,
     arg_index: u32,
     /// `call`, `new`, or both. Unset means the form of `sink_shape`.
     #[serde(default)]
@@ -354,6 +356,7 @@ pub struct Matcher {
     pub effect: EffectKind,
     pub sink_shape: SinkShape,
     pub callee_patterns: Vec<CalleePattern>,
+    pub excluded_callee_patterns: Vec<CalleePattern>,
     pub arg_index: u32,
     pub forms: CallForms,
     /// A row that reads several positions reports one candidate per call.
@@ -484,7 +487,11 @@ impl Matcher {
     /// match wins, matching the deterministic declaration order.
     #[must_use]
     pub fn first_matching_pattern(&self, callee_path: &str) -> Option<&CalleePattern> {
-        self.callee_patterns.iter().find(|p| p.matches(callee_path))
+        let matched = self
+            .callee_patterns
+            .iter()
+            .find(|p| p.matches(callee_path))?;
+        (!self.is_callee_excluded(callee_path)).then_some(matched)
     }
 
     /// Whether a captured argument shape is admitted by this matcher. `None`
@@ -775,6 +782,8 @@ fn parse_catalogue(src: &str) -> Result<Catalogue, String> {
 /// arg_kinds / evidence_template, and a non-empty enabler when present.
 fn parse_matcher_entry(entry: RawMatcher) -> Result<Matcher, String> {
     let (sink_shape, callee_patterns) = validate_matcher_core(&entry)?;
+    let excluded_callee_patterns =
+        call_forms::parse_excluded_callee_patterns(&entry.id, &entry.excluded_callee_patterns)?;
     let forms = call_forms::parse_call_forms(&entry.id, sink_shape, entry.forms.as_deref())?;
     let arguments = call_forms::parse_argument_selector(&entry, sink_shape)?;
     let arg_kinds = parse_matcher_arg_kinds(&entry.id, entry.arg_kinds.as_deref())?;
@@ -787,6 +796,7 @@ fn parse_matcher_entry(entry: RawMatcher) -> Result<Matcher, String> {
         effect: entry.effect,
         sink_shape,
         callee_patterns,
+        excluded_callee_patterns,
         arg_index: entry.arg_index,
         forms,
         arguments,
@@ -1073,6 +1083,7 @@ mod tests {
         let mut seen = FxHashSet::default();
         for m in &raw.matcher {
             let pats = m.callee_patterns.join("|");
+            let excluded = m.excluded_callee_patterns.join("|");
             // Uniqueness includes the enabler: framework-scoped rows (#861) may
             // legitimately share id + shape + patterns and differ only by their
             // framework gate (e.g. one `route-send-file` row per framework).
@@ -1122,7 +1133,7 @@ mod tests {
                 .as_ref()
                 .map_or_else(String::new, |keywords| keywords.join("|"));
             let key = format!(
-                "{}::{}::{pats}::{enabler}::{import_provenance}::{}::{arg_kinds}::{literal_values}::{literal_contains}::{literal_integers}::{object_properties}::{object_missing_or_false}::{object_missing}::{options_may_enable}::{options_enabled}::{context_keywords}",
+                "{}::{}::{pats}::{excluded}::{enabler}::{import_provenance}::{}::{arg_kinds}::{literal_values}::{literal_contains}::{literal_integers}::{object_properties}::{object_missing_or_false}::{object_missing}::{options_may_enable}::{options_enabled}::{context_keywords}",
                 m.id, m.sink_shape, m.requires_source
             );
             assert!(seen.insert(key.clone()), "duplicate matcher row: {key}");

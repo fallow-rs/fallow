@@ -15,7 +15,10 @@
 #
 # callee_patterns are segment-aware (not substring): `fetch` matches `fetch`,
 # not `myfetch`. A leading `*.` segment matches any object: `*.innerHTML`
-# matches `el.innerHTML` and `this.node.innerHTML`. sink_shape is one of:
+# matches `el.innerHTML` and `this.node.innerHTML`. Optional
+# `excluded_callee_patterns` uses the same pattern grammar (plus trailing `.*`
+# prefixes, and strips leading `globalThis.` / `window.` / `self.` prefixes) to
+# keep known non-target APIs off a broad wildcard row. sink_shape is one of:
 # call | member-call | member-assign | tagged-template | jsx-attr |
 # new-expression.
 #
@@ -550,6 +553,18 @@ title = "SQL injection sink"
 effect = "database"
 sink_shape = "member-call"
 callee_patterns = ["*.query", "*.execute"]
+excluded_callee_patterns = [
+  "chrome.tabs.query",
+  "chrome.tabGroups.query",
+  "browser.tabs.query",
+  "browser.tabGroups.query",
+  "navigator.permissions.query",
+  "navigator.locks.query",
+  "webextension-polyfill.tabs.query",
+  "webextension-polyfill.tabGroups.query",
+  "wxt/browser.browser.tabs.query",
+  "wxt/browser.browser.tabGroups.query",
+]
 arg_index = 0
 arg_kinds = ["concat", "template-with-subst"]
 evidence_template = "Non-literal SQL ({callee}() called with a string concatenation or interpolated template). Candidate for verification: confirm the query uses parameterized bindings, not string building, for untrusted input."

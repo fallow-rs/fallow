@@ -2102,6 +2102,79 @@ fn behavioral_mutant_in_simpler_function_outranks_string_in_complex_function_but
     assert_eq!(diff_first[1].planned.mutant.id, simple_rel.id);
 }
 
+#[test]
+fn browser_api_queries_are_not_side_effect_sinks_while_db_queries_stay_pruned() {
+    use fallow_types::discover::FileId;
+    use fallow_types::extract::{
+        ImportInfo, ImportedName, ModuleInfo, SinkArgKind, SinkShape, SinkSite,
+    };
+    use oxc_span::Span;
+
+    let sink = |callee_path: &str| SinkSite {
+        sink_shape: SinkShape::MemberCall,
+        callee_path: callee_path.to_owned(),
+        callee_root_local: false,
+        span_start: 0,
+        span_end: 0,
+        arg_index: 0,
+        arg_is_non_literal: true,
+        arg_kind: SinkArgKind::Other,
+        arg_idents: Vec::new(),
+        arg_source_paths: Vec::new(),
+        arg_literal: None,
+        arg_reads_only_identifiers: false,
+        object_properties: Vec::new(),
+        object_property_keys: Vec::new(),
+        object_property_keys_complete: false,
+        call_options: None,
+        regex_pattern: None,
+        url_shape: None,
+        url_arg_literal: None,
+    };
+    let import = |source: &str, local_name: &str| ImportInfo {
+        source: source.to_owned(),
+        imported_name: ImportedName::Default,
+        local_name: local_name.to_owned(),
+        is_type_only: false,
+        is_type_only_star: false,
+        from_style: false,
+        span: Span::default(),
+        source_span: Span::default(),
+        statement_span: Span::default(),
+    };
+
+    let empty = ModuleInfo::empty(FileId(0));
+    assert!(!plan::is_side_effect_sink(
+        &empty,
+        &sink("chrome.tabs.query")
+    ));
+    assert!(!plan::is_side_effect_sink(
+        &empty,
+        &sink("browser.tabs.query")
+    ));
+    assert!(!plan::is_side_effect_sink(
+        &empty,
+        &sink("navigator.permissions.query")
+    ));
+    assert!(plan::is_side_effect_sink(&empty, &sink("browser.query")));
+    assert!(plan::is_side_effect_sink(&empty, &sink("db.query")));
+
+    let polyfill = ModuleInfo {
+        imports: vec![import("webextension-polyfill", "ext")],
+        ..ModuleInfo::empty(FileId(0))
+    };
+    assert!(!plan::is_side_effect_sink(
+        &polyfill,
+        &sink("ext.tabs.query")
+    ));
+
+    let pg = ModuleInfo {
+        imports: vec![import("pg", "browser")],
+        ..ModuleInfo::empty(FileId(0))
+    };
+    assert!(plan::is_side_effect_sink(&pg, &sink("browser.query")));
+}
+
 #[path = "scope_filter_tests.rs"]
 mod scope_filter_tests;
 #[path = "vitest_config_tests.rs"]
