@@ -252,7 +252,9 @@ pub fn on_run_resolved(
     if let Some(path) = given_config.or(config_file) {
         log_config_loaded(path, output, quiet);
     }
-    crate::telemetry::note_config_shape(config_shape_for(run.config(), config_file.is_some()));
+    crate::run_facts::observe(|facts| {
+        facts.note_config_shape(config_shape_for(run.config(), config_file.is_some()));
+    });
     let root = run.root().value();
     let settings = run.settings();
     crate::cache_notice::record_candidate(

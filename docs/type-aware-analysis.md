@@ -110,7 +110,7 @@ message too.
 
 After a Fallow upgrade, the installed companion stays in use while it speaks
 the same wire protocol (`wire_protocol_version` in
-`crates/api/type-aware-protocol.json`). Discovery prefers the install of the
+`crates/engine/type-aware-protocol.json`). Discovery prefers the install of the
 running Fallow version. Otherwise it takes the newest install with the same
 protocol, by semantic version precedence (a release before its prereleases),
 so the order of the directories does not change the choice. When the
@@ -144,7 +144,7 @@ steps instead of the npm project commands when two conditions are true:
 
 The companion depends on `typescript@7.0.2`, accepts any TypeScript 7 release that a package manager override selects, and uses `typescript/unstable/sync`, which
 runs the native TypeScript-Go backend. The canonical protocol manifest at
-`crates/api/type-aware-protocol.json` owns the wire version, semantic schema,
+`crates/engine/type-aware-protocol.json` owns the wire version, semantic schema,
 operations, backend identity, and session envelope. Generated Rust and
 JavaScript constants keep the native client, sidecar, corpus, and editor bundle
 on that single contract. Fallow accepts a companion of another release when

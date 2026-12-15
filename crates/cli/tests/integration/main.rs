@@ -15,7 +15,7 @@
 #[path = "../common/mod.rs"]
 mod common;
 #[path = "../common/http_stub.rs"]
-#[cfg(feature = "network")]
+#[cfg(feature = "connect")]
 mod http_stub;
 #[cfg(unix)]
 mod linked_cwd_root_tests;
@@ -91,18 +91,19 @@ mod changed_workspaces_tests;
 mod check_tests;
 mod ci_command_routing_tests;
 mod ci_format_tests;
+#[cfg(feature = "connect")]
 mod ci_input_file_tests;
-#[cfg(feature = "network")]
+#[cfg(feature = "connect")]
 mod ci_provider_auth_tests;
 mod ci_template_tests;
 mod circular_dependencies_allow_tests;
 mod circular_dependency_edge_tests;
 mod claude_code_hint_tests;
 mod cli_small_defects_tests;
-#[cfg(feature = "coverage")]
+#[cfg(feature = "connect")]
 mod cloud_login_key_type_tests;
 #[cfg(target_os = "linux")]
-#[cfg(feature = "coverage")]
+#[cfg(feature = "connect")]
 mod cloud_login_linux_keychain_tests;
 mod codeowners_tests;
 mod combined_coverage_tests;
@@ -145,7 +146,7 @@ mod entry_point_field_tests;
 mod entry_point_script_tests;
 mod exit_code_tests;
 mod export_assignment_forward_tests;
-#[cfg(feature = "network")]
+#[cfg(feature = "connect")]
 mod feedback_tests;
 mod file_lines_tests;
 mod finding_id_filter_tests;
@@ -246,7 +247,7 @@ mod production_support_entries_tests;
 mod production_workspace_tests;
 mod public_package_candidate_tests;
 mod quiet_stderr_tests;
-#[cfg(feature = "network")]
+#[cfg(feature = "connect")]
 mod reconcile_review_tests;
 mod regression_flag_scope_tests;
 mod release_publish_list;
@@ -288,7 +289,9 @@ mod stale_threshold_override_gate_tests;
 mod stdout_pipe_tests;
 mod summary_mark_tests;
 mod suppressions_tests;
+#[cfg(feature = "connect")]
 mod telemetry_record_tests;
+#[cfg(feature = "connect")]
 mod telemetry_tests;
 mod test_only_export_tests;
 mod text_output_control_characters_tests;

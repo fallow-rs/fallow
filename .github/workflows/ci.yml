@@ -160,9 +160,9 @@ jobs:
             windows-rust:
               - 'crates/graph/src/graph/types.rs'
               - 'crates/core/src/discover/walk.rs'
-              - 'crates/api/src/type_aware/setup_store.rs'
+              - 'crates/engine/src/type_aware_setup.rs'
               - 'crates/mutation-runner/src/runtime/mutation_workers.rs'
-              - 'crates/cli/src/type_aware_setup/archive.rs'
+              - 'crates/connect/src/type_aware_setup/archive.rs'
               - 'crates/core/src/plugins/manifest_entries.rs'
               - 'crates/core/src/plugins/mod.rs'
               - 'crates/core/src/plugins/tests.rs'
@@ -220,8 +220,8 @@ jobs:
               - 'crates/engine/src/health/coverage_v8/**'
               - 'crates/engine/src/trace_error.rs'
               - 'crates/cli/src/signal/**'
-              - 'crates/cli/src/coverage/credentials.rs'
-              - 'crates/cli/src/coverage/login.rs'
+              - 'crates/connect/src/cloud/credentials.rs'
+              - 'crates/connect/src/cloud/login.rs'
               - 'crates/cli/src/write_scope.rs'
               - 'crates/cli/Cargo.toml'
               - 'crates/process/src/scoped_child.rs'
@@ -254,12 +254,12 @@ jobs:
               - 'crates/cli/src/report/mutation_evidence.rs'
               - 'crates/cli/src/impact.rs'
               - 'crates/cli/src/lib.rs'
-              - 'crates/cli/src/license/mod.rs'
+              - 'crates/connect/src/license/mod.rs'
               - 'crates/cli/src/rayon_pool.rs'
               - 'crates/cli/src/setup_hooks.rs'
               - 'crates/cli/src/similar_code_cli.rs'
-              - 'crates/cli/src/telemetry.rs'
-              - 'crates/cli/src/telemetry_config_file.rs'
+              - 'crates/connect/src/telemetry.rs'
+              - 'crates/connect/src/telemetry_config_file.rs'
               - 'crates/cli/tests/audit_brief_runtime_focus_tests.rs'
               - 'crates/cli/tests/common/mod.rs'
               - 'crates/cli/tests/runtime_coverage_tests.rs'
@@ -336,7 +336,7 @@ jobs:
             vscode-host:
               - 'editors/vscode/**'
               - 'tools/type-aware-sidecar/**'
-              - 'crates/api/type-aware-protocol.json'
+              - 'crates/engine/type-aware-protocol.json'
               - 'LICENSE'
               - '.github/workflows/ci.yml'
             zed:
@@ -433,8 +433,8 @@ jobs:
             # cloud login` with a real Secret Service. The `check` job cannot
             # run them, because it has no D-Bus session and no keyring.
             linux-keychain:
-              - 'crates/cli/src/coverage/credentials.rs'
-              - 'crates/cli/src/coverage/login.rs'
+              - 'crates/connect/src/cloud/credentials.rs'
+              - 'crates/connect/src/cloud/login.rs'
               - 'crates/cli/tests/integration/cloud_login_linux_keychain_tests.rs'
               - 'crates/cli/tests/integration/inspect_cloud_tests.rs'
               - 'crates/cli/tests/integration/main.rs'
@@ -682,9 +682,16 @@ jobs:
         # the `git diff --exit-code` step at the end of this job checks.
         run: npm run check:coverage-producers
 
-      # Each partition runs one extra step: partition 1 the coverage producer
-      # check, partition 2 these tests and partition 3 the schema drift gate.
-      # Partition 1 took about 3 minutes longer when it ran all three.
+      # The producer check uses the default binary. Build the minimal CLI
+      # only after that check has finished.
+      - name: Check the minimal CLI and its optional command errors
+        if: matrix.partition == 1
+        env:
+          CARGO_BUILD_JOBS: 8
+        run: |
+          cargo check -p fallow-cli --no-default-features
+          cargo test -p fallow-cli --no-default-features --lib --test integration optional_commands_explain_how_to_rebuild_before_any_io
+
       - name: Run runtime-coverage integration tests (feature-gated stub sidecar)
         if: matrix.partition == 2
         run: cargo test -p fallow-cli --features test-sidecar-key --test runtime_coverage_tests --test audit_brief_runtime_focus_tests
@@ -907,7 +914,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: Clippy platform-specific paths
-        run: cargo clippy -p fallow-cli -p fallow-core -p fallow-engine -p fallow-lsp -p fallow-mcp -p fallow-graph -p fallow-api -p fallow-multicall -p fallow-mutation-runner -p fallow-config -p fallow-process -p fallow-output -p fallow-types -p fallow-io --all-targets -- -D warnings
+        run: cargo clippy -p fallow-cli -p fallow-connect -p fallow-core -p fallow-engine -p fallow-lsp -p fallow-mcp -p fallow-graph -p fallow-api -p fallow-multicall -p fallow-mutation-runner -p fallow-config -p fallow-process -p fallow-output -p fallow-types -p fallow-io --all-targets -- -D warnings
 
   # The drift harness runs in its own Windows job, in parallel with the job
   # above. It has the same trigger, so a change that the job above tests also

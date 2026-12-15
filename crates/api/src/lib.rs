@@ -67,7 +67,7 @@ mod next_steps;
 pub mod output_contracts;
 pub mod ownership;
 pub mod public_signature_coverage;
-mod release_signature;
+use fallow_engine::release_signature;
 pub mod released_skills;
 pub mod review_deltas;
 pub mod routing;

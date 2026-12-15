@@ -25,7 +25,7 @@ use super::analyze::{emit_cloud_error, resolve_api_key, resolve_repo};
 use super::cloud_client::{CloudError, map_http_failure, url_encode_query_value};
 use super::cloud_transport::{self, CloudAuth, CloudBody, CloudOutcome, detected_agent_source};
 use super::upload_common::url_encode_path_segment;
-use crate::api::api_url;
+use crate::ext_dispatch::http::api_url;
 
 /// Per-list limit of the review-packet scope on the cloud.
 const REVIEW_PACKET_MAX_SCOPE: usize = 1000;

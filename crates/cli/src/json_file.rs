@@ -126,7 +126,7 @@ fn render_with_run_id(render: impl FnOnce() -> ExitCode) -> (String, ExitCode) {
     let has_run_id = crate::output_runtime::telemetry_analysis_run_id().is_some();
     if !has_run_id {
         crate::output_runtime::set_telemetry_analysis_run_id(Some(
-            crate::telemetry::new_analysis_run_id(),
+            fallow_output::host::new_analysis_run_id(),
         ));
     }
     let captured = crate::report::sink::capture(render);

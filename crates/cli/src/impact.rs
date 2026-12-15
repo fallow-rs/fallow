@@ -384,7 +384,7 @@ fn impact_config_dir() -> Option<PathBuf> {
     }
     #[cfg(not(test))]
     {
-        crate::telemetry::config_dir()
+        crate::state_file::config_dir()
     }
 }
 

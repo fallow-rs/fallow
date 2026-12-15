@@ -36,6 +36,8 @@ pub use metrics::*;
 pub enum Command {
     #[command(external_subcommand)]
     Extension(Vec<OsString>),
+    #[command(flatten)]
+    Connect(crate::ext_dispatch::ConnectCommand),
 
     /// Analyze a project for unused code and dependency hygiene.
     #[command(name = "dead-code")]
@@ -115,18 +117,6 @@ pub enum Command {
     /// Inspect a file or exported symbol with bundled evidence.
     Inspect(Box<InspectArgs>),
 
-    /// Connect this machine to Fallow Cloud.
-    ///
-    /// `login` runs the device flow, shows a code and URL, and saves a
-    /// read-only API key in the OS keychain (`fallow-cloud`), or in
-    /// `~/.config/fallow/credentials` (mode 0600) if no keychain is available.
-    /// `--api-key` and `$FALLOW_API_KEY` override the stored key. `logout`
-    /// removes the stored key.
-    Cloud {
-        #[command(subcommand)]
-        subcommand: CloudCli,
-    },
-
     /// Trace a symbol's call chain or the shortest import path between two
     /// modules (best-effort, syntactic).
     ///
@@ -180,12 +170,6 @@ pub enum Command {
     Agent {
         #[command(subcommand)]
         subcommand: AgentCli,
-    },
-
-    /// Post and reconcile PR or MR comments, reviews, and check runs.
-    Ci {
-        #[command(subcommand)]
-        subcommand: CiCli,
     },
 
     /// Dry-run external plugins and report what each activates and seeds.
@@ -416,15 +400,6 @@ pub enum Command {
     /// regardless of `--format`.
     Schema(crate::schema::SchemaArgs),
 
-    /// Report a Fallow problem as a GitHub issue.
-    ///
-    /// Without `--yes`, prints a preview and a prefilled URL without sending
-    /// anything. With `--yes`, uses the GitHub CLI (`gh`) to open a public
-    /// issue on `fallow-rs/fallow` containing your text plus the Fallow version
-    /// and OS (pass `--no-diagnostics` or set `DO_NOT_TRACK=1` to omit
-    /// diagnostics).
-    Feedback(crate::feedback::FeedbackArgs),
-
     /// Print or vendor CI integration templates.
     ///
     /// Run `fallow ci-template gitlab` to print the GitLab CI template, or
@@ -447,18 +422,6 @@ pub enum Command {
     License {
         #[command(subcommand)]
         subcommand: LicenseCli,
-    },
-
-    /// Manage opt-in product telemetry.
-    ///
-    /// Off by default. Never collects repository names, paths, package names,
-    /// source code, config values, raw errors, or raw agent detection data. Run
-    /// `fallow telemetry inspect --example` to view the payload schema, or
-    /// prefix a command with `FALLOW_TELEMETRY=inspect` to print its exact
-    /// payload without sending it.
-    Telemetry {
-        #[command(subcommand)]
-        subcommand: TelemetryCli,
     },
 
     /// Set up or analyze runtime coverage.
@@ -677,34 +640,22 @@ pub enum CiTemplateCli {
     },
 }
 
-#[derive(Clone, Copy, Debug, clap::ValueEnum)]
-pub enum CiProviderArg {
-    Github,
-    Gitlab,
-}
-
 #[path = "cli_args_conversions.rs"]
 mod conversions;
 #[path = "cli_args_health.rs"]
 mod health_args;
 pub use health_args::*;
-#[path = "cli_args_telemetry.rs"]
-mod telemetry_args;
-pub use telemetry_args::TelemetryCli;
-#[path = "cli_args_cloud.rs"]
-mod cloud_args;
+#[path = "cli_args_license.rs"]
+mod license_args;
 #[path = "cli_args_rule_pack.rs"]
 mod rule_pack_args;
 
-pub use cloud_args::*;
+pub use license_args::LicenseCli;
 pub use rule_pack_args::RulePackCli;
 
 #[path = "cli_args_audit.rs"]
 mod audit_args;
 pub use audit_args::*;
-#[path = "cli_args_ci.rs"]
-mod ci_args;
-pub use ci_args::*;
 #[path = "cli_args_coverage.rs"]
 mod coverage_args;
 pub use coverage_args::*;

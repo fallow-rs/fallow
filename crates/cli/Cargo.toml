@@ -42,19 +42,14 @@ required-features = ["test-sidecar-key"]
 [features]
 # Keep the default feature sets identical in CLI and workspace builds.
 mutation = ["dep:fallow-mutation", "fallow-api/mutation", "fallow-engine/mutation"]
-default = ["mutation", "viz", "network", "coverage", "fallow-api/default", "fallow-engine/default"]
-# Match the Tokio feature of fallow-mcp in default workspace builds.
-network = [
-    "dep:ureq", "dep:rustls", "dep:http", "dep:httparse",
-    "dep:flate2", "dep:semver",
-    "fallow-engine/remote-extends", "fallow-api/remote-extends",
-    "fallow-api/release-signatures", "fallow-process/tokio",
-]
+default = ["mutation", "viz", "connect", "coverage", "fallow-api/default", "fallow-engine/default"]
+connect = ["dep:fallow-connect", "fallow-engine/remote-extends", "fallow-api/remote-extends", "fallow-api/release-signatures"]
+network = ["connect"]
 # Runtime coverage uses the network client for licenses and cloud uploads.
 coverage = [
-    "network", "fallow-api/coverage", "fallow-engine/coverage",
+    "connect", "fallow-connect/license", "fallow-api/coverage", "fallow-engine/coverage",
     "dep:fallow-v8-coverage", "dep:fallow-cov-protocol", "dep:oxc_coverage_instrument",
-    "dep:srcmap-sourcemap", "dep:ed25519-dalek", "dep:fallow-license", "dep:httpdate",
+    "dep:srcmap-sourcemap", "dep:ed25519-dalek", "dep:fallow-license",
 ]
 viz = ["fallow-viz/default"]
 # Test-only feature that swaps the sidecar binary-signing verify key and the
@@ -62,7 +57,7 @@ viz = ["fallow-viz/default"]
 # Used by the end-to-end runtime-coverage integration tests. MUST NOT be
 # enabled in release builds; a compile_error! at
 # crates/cli/src/health/coverage.rs guards against that.
-test-sidecar-key = ["coverage", "dep:ml-dsa"]
+test-sidecar-key = ["coverage", "fallow-connect/test-sidecar-key"]
 # Library feature that enables `JsonSchema` derives across the API, output, and
 # base type crates so the schema-emit binary can derive one document covering
 # the complete output contract. Non-schema builds pay zero compile cost because
@@ -79,8 +74,9 @@ schema-emit = [
 ]
 
 [dependencies]
+fallow-connect = { workspace = true, optional = true }
 fallow-api = { workspace = true, default-features = false }
-fallow-engine = { workspace = true, default-features = false }
+fallow-engine = { workspace = true, default-features = false, features = ["analysis"] }
 fallow-io = { workspace = true }
 fallow-mutation = { workspace = true, optional = true }
 fallow-config = { workspace = true }
@@ -92,7 +88,6 @@ fallow-v8-coverage = { version = "3.58.0", path = "../v8-coverage", optional = t
 fallow-cov-protocol = { version = "0.9", optional = true }
 fallow-license = { version = "3.58.0", path = "../license", optional = true }
 ed25519-dalek = { version = "3", default-features = false, features = ["alloc"], optional = true }
-ml-dsa = { workspace = true, optional = true }
 clap = { workspace = true }
 dunce = { workspace = true }
 globset = { workspace = true }
@@ -103,8 +98,6 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 toml = { workspace = true }
 toml_edit = { workspace = true }
-flate2 = { workspace = true, optional = true }
-semver = { workspace = true, optional = true }
 bitcode = { workspace = true }
 jsonc-parser = { workspace = true }
 tracing = { workspace = true }
@@ -117,10 +110,6 @@ rustc-hash = { workspace = true }
 fallow-viz = { version = "3.58.0", path = "../viz", default-features = false }
 oxc_coverage_instrument = { workspace = true, optional = true }
 srcmap-sourcemap = { version = "0.6.0", optional = true }
-httpdate = { workspace = true, optional = true }
-rustls = { workspace = true, optional = true }
-ureq = { workspace = true, optional = true }
-http = { version = "1", optional = true }
 xxhash-rust = { workspace = true }
 sha2 = { workspace = true }
 similar = { version = "3", default-features = false, features = ["text"] }
@@ -133,7 +122,6 @@ schemars = { workspace = true, optional = true }
 # feature sets, and each switch rebuilds the dependents.
 # The cargo-fallow rule `feature-unification-drift` fails when a feature is missing here.
 hashbrown = { version = "0.17", features = ["default"] }
-httparse = { version = "1", features = ["std"], optional = true }
 mimalloc = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
@@ -155,6 +143,8 @@ path = "src/lib.rs"
 doctest = false
 
 [dev-dependencies]
+# Decode captured coverage uploads in integration fixtures.
+flate2.workspace = true
 oxc_allocator = { workspace = true }
 oxc_ast = { workspace = true }
 oxc_ast_visit = { workspace = true }
@@ -172,16 +162,13 @@ proptest = { workspace = true }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 syn = { version = "3", features = ["full", "visit"] }
 base64 = "0.23"
-httpdate = { workspace = true }
 ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
-ml-dsa = { workspace = true }
 fallow-cov-protocol = "0.9"
 url = "2"
 
 [package.metadata.fallow.deps]
 ignored = [
     "hashbrown",    # feature-only dep: unifies features with a workspace build
-    "httparse",     # feature-only dep: unifies features with a workspace build
     "miette",       # feature-only dep: activates fancy rendering for fallow-config's miette::Report
 ]
 

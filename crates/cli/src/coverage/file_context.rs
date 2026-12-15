@@ -212,7 +212,7 @@ pub fn fetch_file_context(
         api_key: api_key.to_owned(),
         agent_source: detected_agent_source(),
     };
-    let url = crate::api::api_url(&format!(
+    let url = crate::ext_dispatch::http::api_url(&format!(
         "/v1/coverage/{}/file-context?path={}&maxBytes={FILE_CONTEXT_MAX_BYTES}",
         url_encode_path_segment(repo),
         url_encode_query_value(path)

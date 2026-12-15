@@ -143,7 +143,7 @@ test("only the Node platforms of the setup command get a bundle", async (t) => {
     /no bundle for win32-x64/u,
   );
   const rust = readFileSync(
-    new URL("../crates/api/src/type_aware/setup_store.rs", import.meta.url),
+    new URL("../crates/engine/src/type_aware_setup.rs", import.meta.url),
     "utf8",
   );
   for (const platform of BUNDLE_PLATFORMS) {

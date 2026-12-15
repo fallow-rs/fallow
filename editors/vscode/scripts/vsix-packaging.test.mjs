@@ -126,7 +126,7 @@ const fixture = (context) => {
     TYPE_AWARE_BACKENDS.map(({ packageName }) => [packageName, BACKEND_VERSION]),
   );
 
-  writeJson(join(repoRoot, "crates", "api", "type-aware-protocol.json"), {
+  writeJson(join(repoRoot, "crates", "engine", "type-aware-protocol.json"), {
     backend: { version: BACKEND_VERSION },
   });
   write(join(repoRoot, "tools", "type-aware-sidecar", "fallow-type-aware.mjs"));

@@ -75,7 +75,7 @@ export const verifyPackagedTypeAware = async ({
   const root = resolve(extensionRoot);
   const variant = getVsixVariant(target);
   const protocol = JSON.parse(
-    readFileSync(join(repoRoot, "crates", "api", "type-aware-protocol.json"), "utf8"),
+    readFileSync(join(repoRoot, "crates", "engine", "type-aware-protocol.json"), "utf8"),
   );
   const typeAwareRoot = join(root, "dist", "type-aware");
   const packageRoot = join(typeAwareRoot, "node_modules", "@typescript");

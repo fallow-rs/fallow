@@ -4112,7 +4112,7 @@ are not checked, so the cost grows with the number of survivors only.
 - `--plan --typecheck` exits with code 2, because a plan has no survivors.
   The config key has no effect on a plan.
 - The protocol operation is `mutant-typecheck` in
-  `crates/api/type-aware-protocol.json`. It is a one-shot request; a semantic
+  `crates/engine/type-aware-protocol.json`. It is a one-shot request; a semantic
   session refuses it.
 
 ## Constant parameter hint

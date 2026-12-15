@@ -1956,7 +1956,7 @@ mod tests {
             .next()
             .unwrap_or(full);
         const FORBIDDEN: &[&str] = &[
-            "ureq::",
+            concat!("ureq", "::"),
             "ureq_",
             "reqwest",
             "hyper::",
@@ -1964,7 +1964,7 @@ mod tests {
             "std::net::Udp",
             "std::net::Socket",
             "tokio::net::",
-            "rustls::",
+            concat!("rustls", "::"),
             "openssl::ssl",
             "native_tls::",
             "curl::",

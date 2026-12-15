@@ -23,138 +23,240 @@
     )
 )]
 
+pub mod ci_env;
+pub mod release_signature;
+pub mod saved_file;
+pub mod type_aware_setup;
+
+/// Protocol constants shared with the semantic client.
+pub mod type_aware_manifest;
+
+#[cfg(feature = "analysis")]
 use std::fmt;
-#[cfg(test)]
+#[cfg(all(test, feature = "analysis"))]
 use std::path::Path;
 
 /// Advisory test selection for a diff (`fallow list --affected-tests`).
+#[cfg(feature = "analysis")]
 pub mod affected_tests;
+#[cfg(feature = "analysis")]
 mod api_entry_points;
 /// In-memory delta base snapshot helpers for `fallow audit`.
+#[cfg(feature = "analysis")]
 pub mod audit_delta;
 /// The private directory of this user that holds the audit base snapshots.
+#[cfg(feature = "analysis")]
 pub mod audit_snapshot_dir;
 /// Finding-count and finding-identity baselines for suppressing known issues
 /// across runs.
+#[cfg(feature = "analysis")]
 pub mod baseline;
+#[cfg(feature = "analysis")]
 pub mod baseline_growth;
+#[cfg(feature = "analysis")]
 pub mod baseline_location;
 /// Read-only inspection of the persisted extraction cache, for `fallow doctor`.
+#[cfg(feature = "analysis")]
 pub mod cache_status;
+#[cfg(feature = "analysis")]
 pub mod change_coupling;
+#[cfg(feature = "analysis")]
 pub mod change_scope;
+#[cfg(feature = "analysis")]
 pub mod changed_files;
+#[cfg(feature = "analysis")]
 pub mod churn;
+#[cfg(feature = "analysis")]
 mod churn_shallow;
-/// Continuous integration detection shared by the API runtime and the CLI.
-pub mod ci_env;
+#[cfg(feature = "analysis")]
 pub mod clock;
+#[cfg(feature = "analysis")]
 pub mod code_routes;
+#[cfg(feature = "analysis")]
 pub mod codeowners;
+#[cfg(feature = "analysis")]
 mod core_backend;
 #[doc(hidden)]
+#[cfg(feature = "analysis")]
 pub use core_backend::{ProgressReporter, set_progress_factory};
+#[cfg(feature = "analysis")]
 pub mod critical_entries;
+#[cfg(feature = "analysis")]
 pub mod cross_reference;
+#[cfg(feature = "analysis")]
 pub mod dead_code;
+#[cfg(feature = "analysis")]
 mod dead_code_export_hints;
+#[cfg(feature = "analysis")]
 pub mod diff_scope;
+#[cfg(feature = "analysis")]
 pub mod diff_source;
+#[cfg(feature = "analysis")]
 pub mod discover;
+#[cfg(feature = "analysis")]
 pub mod duplicates;
+#[cfg(feature = "analysis")]
 mod effective_severity;
+#[cfg(feature = "analysis")]
 pub mod entry_weight;
+#[cfg(feature = "analysis")]
 pub mod error_severity;
+#[cfg(feature = "analysis")]
 mod feature_flags;
+#[cfg(feature = "analysis")]
 pub mod fix_plan;
+#[cfg(feature = "analysis")]
 pub mod flag_age;
+#[cfg(feature = "analysis")]
 mod flag_registry;
+#[cfg(feature = "analysis")]
 pub mod flag_report;
+#[cfg(feature = "analysis")]
 pub mod flag_retirement;
+#[cfg(feature = "analysis")]
 pub mod flag_vendor;
+#[cfg(feature = "analysis")]
 pub mod flags;
+#[cfg(feature = "analysis")]
 pub mod ignore_list_notes;
+#[cfg(feature = "analysis")]
 pub mod import_bindings;
+#[cfg(feature = "analysis")]
 pub(crate) mod graph {
     pub use fallow_graph::graph::*;
 }
+#[cfg(feature = "analysis")]
 mod base_worktree_context;
+#[cfg(feature = "analysis")]
 mod base_worktree_links;
+#[cfg(feature = "analysis")]
 mod base_worktree_orphans;
+#[cfg(feature = "analysis")]
 mod base_worktree_registration;
 #[path = "git_env.rs"]
+#[cfg(feature = "analysis")]
 mod git_env;
 /// Git commands for the test fixtures of this crate and of the crates that
 /// use it.
 #[cfg(any(test, feature = "testing"))]
+#[cfg(feature = "analysis")]
 pub mod git_fixture;
+#[cfg(feature = "analysis")]
 mod git_identity;
+#[cfg(feature = "analysis")]
 pub mod guard;
+#[cfg(feature = "analysis")]
 pub mod health;
+#[cfg(feature = "analysis")]
 pub mod list_inventory;
+#[cfg(feature = "analysis")]
 pub mod module_graph;
 /// The static half of mutation testing: mutant selection, test mapping,
 /// pruning and ranking.
 #[cfg(feature = "mutation")]
+#[cfg(feature = "analysis")]
 pub mod mutation;
+#[cfg(feature = "analysis")]
 pub mod package_baselines;
+#[cfg(feature = "analysis")]
 pub mod plugins;
+#[cfg(feature = "analysis")]
 pub mod post_edit;
+#[cfg(feature = "analysis")]
 pub mod programmatic;
+#[cfg(feature = "analysis")]
 pub mod project_analysis;
+#[cfg(feature = "analysis")]
 pub mod project_config;
+#[cfg(feature = "analysis")]
 mod public_api;
+#[cfg(feature = "analysis")]
 pub mod repo_refs;
+#[cfg(feature = "analysis")]
 mod repo_refs_fast;
+#[cfg(feature = "analysis")]
 pub mod requested_rule_off;
+#[cfg(feature = "analysis")]
 pub mod resolved_run;
+#[cfg(feature = "analysis")]
 mod result_scope;
+#[cfg(feature = "analysis")]
 mod results;
+#[cfg(feature = "analysis")]
 mod run_beside;
+#[cfg(feature = "analysis")]
 mod runner_entry;
-pub mod saved_file;
+#[cfg(feature = "analysis")]
 pub mod search_visibility;
+#[cfg(feature = "analysis")]
 mod security;
+#[cfg(feature = "analysis")]
 pub mod session;
+#[cfg(feature = "analysis")]
 mod session_graph;
+#[cfg(feature = "analysis")]
 mod session_reuse;
+#[cfg(feature = "analysis")]
 pub mod shell_quote;
+#[cfg(feature = "analysis")]
 pub mod similar_code;
+#[cfg(feature = "analysis")]
 pub mod sink_substitution;
+#[cfg(feature = "analysis")]
 pub mod source;
+#[cfg(feature = "analysis")]
 pub mod source_edits;
 /// Stub executables for the tests of this crate and of the crates that use
 /// it.
 #[cfg(all(unix, any(test, feature = "testing")))]
+#[cfg(feature = "analysis")]
 pub mod stub_executable;
+#[cfg(feature = "analysis")]
 mod suppress;
+#[cfg(feature = "analysis")]
 pub mod test_paths;
+#[cfg(feature = "analysis")]
 pub mod test_side_imports;
+#[cfg(feature = "analysis")]
 pub mod thread_pool;
+#[cfg(feature = "analysis")]
 pub mod trace;
+#[cfg(feature = "analysis")]
 pub mod trace_chain;
+#[cfg(feature = "analysis")]
 pub mod trace_error;
+#[cfg(feature = "analysis")]
 pub mod unprovable;
+#[cfg(feature = "analysis")]
 mod url_path;
 /// Input validation shared by CLI-facing entry points: git refs, root paths,
 /// and control-character rejection.
+#[cfg(feature = "analysis")]
 pub mod validate;
+#[cfg(feature = "analysis")]
 pub mod vital_signs;
+#[cfg(feature = "analysis")]
 pub mod viz;
+#[cfg(feature = "analysis")]
 pub mod warm_parse;
+#[cfg(feature = "analysis")]
 pub mod workspace_scope;
+#[cfg(feature = "analysis")]
 pub mod write_guard;
 
 /// Result alias for typed engine operations.
+#[cfg(feature = "analysis")]
 pub type EngineResult<T> = Result<T, EngineError>;
 
 /// Error type exposed by the typed engine boundary.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg(feature = "analysis")]
 pub struct EngineError {
     message: String,
     cancelled: bool,
 }
 
+#[cfg(feature = "analysis")]
 impl EngineError {
     /// Create an engine error from a user-facing message.
     #[must_use]
@@ -191,19 +293,23 @@ impl EngineError {
     }
 }
 
+#[cfg(feature = "analysis")]
 impl fmt::Display for EngineError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.message)
     }
 }
 
+#[cfg(feature = "analysis")]
 impl std::error::Error for EngineError {}
 
+#[cfg(feature = "analysis")]
 fn engine_error(err: impl fmt::Display) -> EngineError {
     EngineError::new(err.to_string())
 }
 
 #[cfg(test)]
+#[cfg(feature = "analysis")]
 mod tests {
     use super::*;
     use crate::{
@@ -1289,4 +1395,5 @@ mod tests {
     }
 }
 
+#[cfg(feature = "analysis")]
 mod shared_state;

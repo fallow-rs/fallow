@@ -385,7 +385,7 @@ fn run_head_capturing_base_delta(
     let dead_code_delta_slot = AuditDeadCodeDeltaSlot::default();
     let dupe_delta_slot = AuditDupeDeltaSlot::default();
     let css_delta_slot = AuditCssDeltaSlot::default();
-    let (head_res, ()) = rayon::join(
+    let (head_res, ()) = crate::run_facts::join(
         || {
             run_audit_head_analyses_with_delta(
                 backend.opts,
@@ -558,7 +558,7 @@ fn compute_in_memory_base_snapshot(
     let dupes_files = dupe_delta
         .is_some()
         .then(|| dead_code_delta.files().to_vec());
-    let (base_dead_code, base_dupes) = rayon::join(
+    let (base_dead_code, base_dupes) = crate::run_facts::join(
         || {
             dead_code_delta.run_base_delta(
                 base_sources,

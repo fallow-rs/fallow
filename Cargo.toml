@@ -18,6 +18,7 @@ fallow-api = { version = "3.58.0", path = "crates/api", default-features = false
 fallow-core = { version = "3.58.0", path = "crates/core" }
 fallow-config = { version = "3.58.0", path = "crates/config" }
 fallow-extract = { version = "3.58.0", path = "crates/extract" }
+fallow-connect = { version = "3.58.0", path = "crates/connect" }
 fallow-engine = { version = "3.58.0", path = "crates/engine", default-features = false }
 fallow-graph = { version = "3.58.0", path = "crates/graph" }
 fallow-io = { version = "3.58.0", path = "crates/io" }
@@ -271,6 +272,7 @@ foundation = [
     "fallow-security",
     "fallow-core",
     "fallow-engine",
+    "fallow-connect",
     "fallow-output",
     "fallow-process",
     "fallow-mutation",
@@ -336,6 +338,37 @@ deny = ["fallow-output", "fallow-api", "fallow-engine", "fallow-cli", "fallow-co
 rule = "engine-does-not-depend-on-api"
 from = ["fallow-engine"]
 deny = ["fallow-api"]
+
+[[workspace.metadata.fallow.boundaries.crates]]
+rule = "extensions-do-not-depend-on-hosts"
+message = "Extensions must use shared crates. Move host-independent code into fallow-engine, fallow-output or fallow-process."
+from = ["fallow-connect", "fallow-viz", "fallow-mutation-runner"]
+deny = ["fallow-cli", "fallow-lsp", "fallow-mcp", "fallow-node", "fallow-api"]
+
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "network-code-owned-by-connect"
+message = "{path} uses a network client directly. Move the network operation into fallow-connect."
+paths = ["crates/cli/src", "crates/api/src", "crates/output/src", "crates/lsp/src", "crates/mcp/src", "crates/napi/src"]
+deny = ["ureq::", "rustls::", "httparse::", "httpdate::", "http::HeaderMap", "http::StatusCode"]
+
+# Only ext_dispatch selects the extension. The other files gate runtime
+# coverage until that command moves to its own runner.
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "extension-features-in-ext-dispatch"
+message = "{path} selects an extension feature. Keep feature checks in crates/cli/src/ext_dispatch.rs."
+paths = ["crates/cli/src"]
+deny = ['feature = "network"', 'feature = "connect"', 'feature = "coverage"']
+allow = [
+    { path = "crates/cli/src/coverage/setup_cli.rs", max = 2 },
+    { path = "crates/cli/src/dispatch.rs", max = 9 },
+    { path = "crates/cli/src/dispatch_coverage_upload.rs", max = 6 },
+    { path = "crates/cli/src/dispatch_inspect.rs", max = 2 },
+    { path = "crates/cli/src/ext_dispatch.rs", max = 13 },
+    { path = "crates/cli/src/health/mod.rs", max = 12 },
+    { path = "crates/cli/src/inspect.rs", max = 7 },
+    { path = "crates/cli/src/lib.rs", max = 4 },
+    { path = "crates/cli/src/signal/mod.rs", max = 1 },
+]
 
 [[workspace.metadata.fallow.boundaries.reexports]]
 rule = "explicit-type-reexports"
@@ -703,6 +736,7 @@ unify-features = ["fallow-cli"]
 [workspace.metadata.fallow.visibility]
 production = [
     "fallow-cli:fallow",
+    "fallow-connect:fallow-connect",
     "fallow-mutation-runner:fallow-mutation",
     "fallow-lsp:fallow-lsp",
     "fallow-mcp:fallow-mcp",

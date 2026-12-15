@@ -12,7 +12,23 @@ fn rejection(args: &[&str]) -> Option<String> {
         .expect("the command line parses");
     let cli = Cli::from_arg_matches(&matches).expect("the command line converts");
     let output = crate::cli_format::resolve_format(&cli).output;
-    rejected_option(&root, &matches, output)
+    rejected_option(&root, &matches, output, None)
+}
+
+#[test]
+fn external_commands_reject_unsupported_host_flags_before_opening_files() {
+    let root = Cli::command();
+    for (command, flag) in [
+        ("ci", "--output-file"),
+        ("feedback", "--config"),
+        ("telemetry", "--config"),
+    ] {
+        let matches = root
+            .clone()
+            .try_get_matches_from(["fallow", flag, "existing.txt"])
+            .unwrap();
+        assert!(rejected_option(&root, &matches, OutputFormat::Human, Some(command)).is_some());
+    }
 }
 
 fn global_longs() -> Vec<String> {

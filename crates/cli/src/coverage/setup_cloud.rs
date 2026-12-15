@@ -25,8 +25,8 @@ use super::{
     CoverageSetupContext, FrameworkKind, SetupSnippet, SetupTarget, build_setup_envelope,
     detect_setup_members, display_member_path, member_path_prefix, prefixed_member_path,
 };
-use crate::api::{DEFAULT_API_URL, api_url};
 use crate::exit_codes::{WAIT_TIMEOUT_EXIT_CODE, exit_invalid_input};
+use crate::ext_dispatch::http::{DEFAULT_API_URL, api_url};
 
 /// Environment variable that holds the full API key in CI and on the server.
 const API_KEY_ENV: &str = "FALLOW_API_KEY";

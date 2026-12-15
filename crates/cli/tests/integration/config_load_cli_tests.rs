@@ -339,7 +339,7 @@ fn audit_cache_prune_ignores_a_config_that_does_not_load() {
 
 /// A config with a remote `extends` entry: no server listens on port 1, so
 /// the fetch fails at once and offline.
-#[cfg(feature = "network")]
+#[cfg(feature = "connect")]
 fn remote_extends_config(root: &Path) -> PathBuf {
     let config = root.join("remote.json");
     std::fs::write(&config, r#"{"extends":"https://127.0.0.1:1/fallow.json"}"#).unwrap();
@@ -350,7 +350,7 @@ fn remote_extends_config(root: &Path) -> PathBuf {
 /// `--allow-remote-extends`: without the flag the load refuses the remote
 /// entry, with the flag it fetches it.
 #[test]
-#[cfg(feature = "network")]
+#[cfg(feature = "connect")]
 fn report_from_a_saved_file_fetches_remote_extends_only_with_the_flag() {
     let dir = project();
     let root = canonical_root(&dir);
@@ -429,7 +429,7 @@ fn plugin_check_reads_the_explicit_config() {
 /// `plugin-check` loads the config with the trust policy of
 /// `--allow-remote-extends`.
 #[test]
-#[cfg(feature = "network")]
+#[cfg(feature = "connect")]
 fn plugin_check_fetches_remote_extends_only_with_the_flag() {
     let dir = project();
     let root = canonical_root(&dir);

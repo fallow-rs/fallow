@@ -37,7 +37,7 @@ const SIMILAR_CODE_SNAPSHOT_SCHEMA_PATH = "crates/api/similar-code-snapshot-sche
  */
 const AGENT_DOCS_TARGETS = ["npm/fallow/skills/fallow"];
 const AGENT_DOCS_SEED_RECORD_PATH = "scripts/agent-doc-curated-seeds.json";
-const TYPE_AWARE_MANIFEST_PATH = "crates/api/type-aware-protocol.json";
+const TYPE_AWARE_MANIFEST_PATH = "crates/engine/type-aware-protocol.json";
 const TYPE_AWARE_MODULE_PATH = "tools/type-aware-sidecar/src/generated-protocol.mjs";
 const MUTATION_RUNNER_MANIFEST_PATH = "crates/mutation-runner/mutation-runner-protocol.json";
 const MUTATION_RUNNER_PROTOCOL_FILE = "generated-protocol.mjs";
@@ -230,7 +230,7 @@ export const generateTypeAwareProtocol = (stagingRoot) => {
   writeStaged(
     stagingRoot,
     TYPE_AWARE_MODULE_PATH,
-    `// Generated from crates/api/type-aware-protocol.json. Do not edit.\n\
+    `// Generated from crates/engine/type-aware-protocol.json. Do not edit.\n\
 export const TYPE_AWARE_PROTOCOL = Object.freeze({\n\
   schema_version: ${manifest.schema_version},\n\
   wire_protocol_version: ${manifest.wire_protocol_version},\n\

@@ -450,7 +450,7 @@ fn run_combined_check_and_dupes(
                 *dupes_result = Some(dupes.finish()?);
             }
             CheckDupesSchedule::Concurrent => {
-                let (check_res, dupes_res) = rayon::join(
+                let (check_res, dupes_res) = crate::run_facts::join(
                     || crate::check::execute_check(check_opts),
                     || run_combined_dupes(opts, None),
                 );

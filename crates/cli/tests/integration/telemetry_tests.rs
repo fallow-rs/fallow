@@ -216,6 +216,38 @@ fn inspect_event(root: &Path, args: &[&str], extra_env: &[(&str, &str)]) -> serd
 }
 
 #[test]
+fn parallel_check_and_dupes_contribute_to_the_same_run() {
+    let dir = tempfile::tempdir().expect("project");
+    write_duplicated_project(dir.path());
+    fs::write(
+        dir.path().join("src/index.ts"),
+        "import { compute_a } from './a';\nimport { compute_b } from './b';\nconsole.log(compute_a([]), compute_b([]));\n",
+    )
+    .expect("use both copies from the entry point");
+    let check = inspect_event(
+        dir.path(),
+        &["dead-code", "--format", "json", "--quiet"],
+        &[],
+    );
+    assert_eq!(check["findings_present"], false, "{check}");
+
+    let event = inspect_event(
+        dir.path(),
+        &[
+            "--skip",
+            "health",
+            "--no-cache",
+            "--format",
+            "json",
+            "--quiet",
+        ],
+        &[],
+    );
+    assert_eq!(event["findings_present"], true, "{event}");
+    assert_eq!(event["result_count_bucket"], "1-9", "{event}");
+}
+
+#[test]
 fn json_output_analysis_run_id_can_drive_followup_telemetry() {
     let dir = tempfile::tempdir().expect("temp project");
     init_audit_repo(dir.path());

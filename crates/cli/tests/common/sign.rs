@@ -2,7 +2,7 @@
 //!
 //! The keys here are derived from deterministic seeds baked into the
 //! `test-sidecar-key` cargo feature; see the feature-gated pubkey consts in
-//! `crates/cli/src/health/coverage.rs` and `crates/cli/src/license/mod.rs`.
+//! `crates/cli/src/health/coverage.rs` and `crates/connect/src/license/mod.rs`.
 //! The `compile_error!` in `coverage.rs` prevents the feature from shipping in
 //! release builds, so exposing these seeds in test source is safe.
 
@@ -24,7 +24,7 @@ pub const TEST_SIDECAR_SEED: [u8; 32] = [0xAA; 32];
 
 /// Seed baking into the test license JWT signing keypair. Matches the pubkey
 /// hardcoded under `cfg(feature = "test-sidecar-key")` in
-/// `crates/cli/src/license/mod.rs`.
+/// `crates/connect/src/license/mod.rs`.
 pub const TEST_LICENSE_SEED: [u8; 32] = [0xBB; 32];
 
 #[must_use]

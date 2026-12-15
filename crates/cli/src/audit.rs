@@ -1073,9 +1073,9 @@ fn finish_audit_result(
         );
     }
     let summary = outcome.summary;
-    crate::telemetry::note_final_result_count(
-        summary.dead_code_issues + summary.complexity_findings + summary.duplication_clone_groups,
-    );
+    let findings =
+        summary.dead_code_issues + summary.complexity_findings + summary.duplication_clone_groups;
+    crate::run_facts::observe(|facts| facts.note_final_result_count(findings));
     let AuditShas { base_sha, head_sha } = input.shas;
     let AuditReports {
         check,
@@ -1331,7 +1331,7 @@ pub fn benchmark_audit_analyses(
     let base_focus = fallow_api::audit_run::remap_focus_files(&focus, head_root, base_root);
     let run = runs::options_run(&opts)?;
     let base_run = BaseRunInputs::resolve(&opts);
-    let (head, base) = rayon::join(
+    let (head, base) = crate::run_facts::join(
         || {
             let type_aware = AuditTypeAwareOptions::default();
             run_audit_head_analyses(&opts, &run, type_aware, None, &changed_files)

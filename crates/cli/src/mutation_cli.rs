@@ -294,7 +294,7 @@ fn run_inner(input: &MutationCliInput<'_>) -> Result<ExitCode, ProgrammaticError
         thresholds.min_coverage,
     );
     let exit = run_exit_code(&report);
-    crate::telemetry::note_result_count(report.summary.counts.survived);
+    crate::run_facts::observe(|facts| facts.note_result_count(report.summary.counts.survived));
     let value = serialize_mutation_json_output(report.clone()).map_err(|error| {
         ProgrammaticError::new(
             format!("failed to serialize the mutation report: {error}"),
@@ -586,7 +586,7 @@ fn emit_json(value: &serde_json::Value, style: JsonStyle) -> Result<(), Programm
 
 fn emit_plan(plan: MutationPlanOutput, input: &MutationCliInput<'_>) -> ExitCode {
     let (output, style) = (input.output, input.json_style);
-    crate::telemetry::note_result_count(plan.counts.planned);
+    crate::run_facts::observe(|facts| facts.note_result_count(plan.counts.planned));
     if let Some(path) = input.output_file
         && let Err(code) = crate::redirect_report_to_file(path, output)
     {
@@ -782,7 +782,7 @@ fn run_inspect(
         Ok(packet) => packet,
         Err(error) => return crate::error::emit_programmatic_error(&error, output, style),
     };
-    crate::telemetry::note_result_count(1);
+    crate::run_facts::observe(|facts| facts.note_result_count(1));
     if let Some(path) = input.output_file
         && let Err(code) = crate::redirect_report_to_file(path, output)
     {
@@ -857,7 +857,7 @@ fn run_tasks(
         Ok(batch) => batch,
         Err(error) => return crate::error::emit_programmatic_error(&error, output, style),
     };
-    crate::telemetry::note_result_count(batch.tasks.len());
+    crate::run_facts::observe(|facts| facts.note_result_count(batch.tasks.len()));
     if let Some(path) = input.output_file
         && let Err(code) = crate::redirect_report_to_file(path, output)
     {
@@ -923,13 +923,15 @@ fn run_export(input: &MutationCliInput<'_>, report: Option<&Path>) -> ExitCode {
         Ok(document) => document,
         Err(error) => return crate::error::emit_programmatic_error(&error, output, style),
     };
-    crate::telemetry::note_result_count(document["files"].as_object().map_or(0, |files| {
-        files
-            .values()
-            .filter_map(|file| file["mutants"].as_array())
-            .map(Vec::len)
-            .sum()
-    }));
+    crate::run_facts::observe(|facts| {
+        facts.note_result_count(document["files"].as_object().map_or(0, |files| {
+            files
+                .values()
+                .filter_map(|file| file["mutants"].as_array())
+                .map(Vec::len)
+                .sum()
+        }));
+    });
     if let Some(path) = input.output_file
         && let Err(code) = crate::redirect_report_to_file(path, output)
     {

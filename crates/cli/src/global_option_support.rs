@@ -702,10 +702,11 @@ pub fn rejected_option(
     root: &clap::Command,
     matches: &ArgMatches,
     output: OutputFormat,
+    external: Option<&str>,
 ) -> Option<String> {
     let (path, leaf) = command_path(matches);
     let command = if path.is_empty() {
-        BARE_RUN
+        external.unwrap_or(BARE_RUN)
     } else {
         path.as_str()
     };

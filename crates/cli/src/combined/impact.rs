@@ -10,16 +10,18 @@ pub(super) fn record_combined_cache_state(
     check_result: Option<&CheckResult>,
 ) {
     if opts.no_cache {
-        crate::telemetry::note_cache_state_unknown();
+        crate::run_facts::observe(|facts| facts.note_cache_state_unknown());
         return;
     }
 
     let Some(timings) = check_result.and_then(|check| check.timings.as_ref()) else {
-        crate::telemetry::note_cache_state_unknown();
+        crate::run_facts::observe(|facts| facts.note_cache_state_unknown());
         return;
     };
 
-    crate::telemetry::note_cache_state(timings.cache_hits, timings.cache_misses);
+    crate::run_facts::observe(|facts| {
+        facts.note_cache_state(timings.cache_hits, timings.cache_misses);
+    });
 }
 
 /// Whether this combined invocation is a true WHOLE-PROJECT run, the only shape

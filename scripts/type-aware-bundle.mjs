@@ -21,12 +21,12 @@ import { gunzipSync, gzipSync } from "node:zlib";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SIDECAR_DIR = join(ROOT, "tools", "type-aware-sidecar");
-const PROTOCOL_PATH = join(ROOT, "crates", "api", "type-aware-protocol.json");
+const PROTOCOL_PATH = join(ROOT, "crates", "engine", "type-aware-protocol.json");
 const BLOCK = 512;
 const MANIFEST_SCHEMA_VERSION = 1;
 
 /** Node platforms that get a bundle. Keep in sync with `BUNDLE_PLATFORMS` in
- * `crates/api/src/type_aware/setup_store.rs`. */
+ * `crates/engine/src/type_aware_setup.rs`. */
 export const BUNDLE_PLATFORMS = [
   { platform: "darwin", arch: "arm64" },
   { platform: "darwin", arch: "x64" },

@@ -117,7 +117,7 @@ pub(super) fn run_claims(input: &MutationCliInput<'_>, path: &Path) -> ExitCode 
         Ok(result) => result,
         Err(error) => return crate::error::emit_programmatic_error(&error, output, style),
     };
-    crate::telemetry::note_result_count(result.summary.claims);
+    crate::run_facts::observe(|facts| facts.note_result_count(result.summary.claims));
     if let Some(path) = input.output_file
         && let Err(code) = crate::redirect_report_to_file(path, output)
     {

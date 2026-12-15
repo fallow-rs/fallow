@@ -45,17 +45,17 @@ pub use upload_static_findings::UploadStaticFindingsArgs;
 
 mod analyze;
 pub mod caller_attribution;
-mod cloud_client;
+use crate::ext_dispatch::cloud::cloud_client;
 mod cloud_context_ids;
 mod cloud_join;
 mod cloud_reads;
 mod cloud_rows;
-mod cloud_transport;
-pub mod credentials;
+use crate::ext_dispatch::cloud::cloud_transport;
+pub use crate::ext_dispatch::cloud::credentials;
 pub mod file_context;
 mod generated_line_starts;
-pub mod login;
-mod partial_capture;
+
+use crate::ext_dispatch::cloud::partial_capture;
 pub mod risk_band;
 pub mod setup_cloud;
 mod setup_recipe;
@@ -65,14 +65,10 @@ mod upload_inventory;
 pub use upload_inventory::extension_supported as inventory_walks_extension;
 mod upload_source_maps;
 mod upload_static_findings;
-mod vercel_upload;
+use crate::ext_dispatch::cloud::vercel_upload;
 
 const COVERAGE_DOCS_URL: &str = "https://fallow.tools/docs/analysis/runtime-coverage/";
-pub use crate::exit_codes::{
-    COVERAGE_UPLOAD_AUTH_REJECTED_EXIT_CODE, COVERAGE_UPLOAD_PAYLOAD_TOO_LARGE_EXIT_CODE,
-    COVERAGE_UPLOAD_SERVER_ERROR_EXIT_CODE, COVERAGE_UPLOAD_VALIDATION_EXIT_CODE,
-    RUNTIME_COVERAGE_SIDECAR_EXIT_CODE as COVERAGE_SETUP_FAILED_EXIT_CODE,
-};
+pub use crate::exit_codes::RUNTIME_COVERAGE_SIDECAR_EXIT_CODE as COVERAGE_SETUP_FAILED_EXIT_CODE;
 const SETUP_STATE_SCHEMA_VERSION: u8 = 1;
 
 /// Subcommands for `fallow coverage`.
@@ -1274,7 +1270,7 @@ fn offer_trial_if_needed(root: &Path, args: SetupArgs) -> Option<ExitCode> {
         }
         Err(message) => {
             eprintln!("fallow coverage setup: {message}");
-            Some(ExitCode::from(crate::api::NETWORK_EXIT_CODE))
+            Some(ExitCode::from(crate::ext_dispatch::http::NETWORK_EXIT_CODE))
         }
     }
 }

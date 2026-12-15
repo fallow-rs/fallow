@@ -487,6 +487,7 @@ mod tests {
                     &root,
                     &matches,
                     fallow_config::OutputFormat::Human,
+                    None,
                 ),
                 Some(format!(
                     "{expected} is not valid with this `fallow similar-code` command."

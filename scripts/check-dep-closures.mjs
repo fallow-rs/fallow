@@ -21,6 +21,7 @@ const defaultRules = {
   "fallow-core": ["indicatif", "ureq", "rustls", "schemars"],
   "fallow-engine": ["colored", ...schema],
   "fallow-output": ["schemars", "ureq", "rustls"],
+  "fallow-connect": ["fallow-cli", "fallow-api", "fallow-core", "fallow-lsp", "fallow-mcp"],
   "fallow-api": schema,
   "fallow-cli": schema,
   "fallow-lsp": schema,
@@ -28,8 +29,15 @@ const defaultRules = {
 };
 
 const minimalRules = {
+  "fallow-api": ["ureq", "rustls", "ring", "ml-dsa", "fallow-connect"],
   "fallow-engine": ["ureq", "rustls", "colored", ...schema],
   "fallow-cli": [
+    "fallow-connect",
+    "semver",
+    "webpki-roots",
+    "rustls-webpki",
+    "aws-lc-rs",
+    "aws-lc-sys",
     "ureq",
     "rustls",
     "http",

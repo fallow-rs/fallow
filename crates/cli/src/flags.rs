@@ -209,7 +209,7 @@ pub fn run_flags(opts: &FlagsOptions<'_>) -> ExitCode {
     // as combined `fallow`), so without this its findings_present serialized as
     // null. Count the scope-filtered flags BEFORE `--top` truncation so the
     // bucket reflects the full set, not the displayed head.
-    crate::telemetry::note_result_count(flags.len());
+    crate::run_facts::observe(|facts| facts.note_result_count(flags.len()));
     if let Err(code) = validate_flags_output(opts.output) {
         return code;
     }

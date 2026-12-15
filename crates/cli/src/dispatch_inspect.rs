@@ -1,23 +1,9 @@
-//! Dispatch of `fallow inspect` and `fallow cloud`.
+//! Dispatch of `fallow inspect`.
 
 use std::process::ExitCode;
 
-#[cfg(feature = "coverage")]
-use crate::coverage::login as cloud_login;
 use crate::error::emit_input_error;
 use crate::{DispatchContext, inspect, selector};
-#[cfg(feature = "coverage")]
-use crate::{cli_args::CloudCli, json_style};
-
-/// Run `fallow cloud login` or `fallow cloud logout`.
-#[cfg(feature = "coverage")]
-pub(super) fn dispatch_cloud(
-    subcommand: CloudCli,
-    output: fallow_config::OutputFormat,
-    json_style: json_style::JsonStyle,
-) -> ExitCode {
-    cloud_login::run(&map_cloud_subcommand(subcommand), output, json_style)
-}
 
 /// Run `fallow inspect`.
 pub(super) fn dispatch_inspect(
@@ -51,26 +37,6 @@ struct InspectFlags {
     churn: bool,
     cloud: bool,
     repo: Option<String>,
-}
-
-#[cfg(feature = "coverage")]
-fn map_cloud_subcommand(sub: CloudCli) -> cloud_login::CloudCommand {
-    match sub {
-        CloudCli::Login {
-            machine_name,
-            key_type,
-            key_name,
-            key_out,
-            api_url,
-        } => cloud_login::CloudCommand::Login(cloud_login::LoginArgs {
-            machine_name,
-            key_type,
-            key_name,
-            key_out,
-            api_url,
-        }),
-        CloudCli::Logout { api_url } => cloud_login::CloudCommand::Logout { api_url },
-    }
 }
 
 fn dispatch_inspect_command(

@@ -10,7 +10,9 @@ pub mod colorize;
 pub mod error_emit;
 mod format_bytes;
 pub mod json_style;
+pub mod run_facts;
 pub mod sink;
+pub use run_facts::RunFacts;
 
 #[cfg(feature = "host-color")]
 pub use colorize::Colorize;
@@ -50,4 +52,30 @@ pub struct HostContext {
     pub allow_remote_extends: bool,
     /// Explicit report destination.
     pub output_file: Option<PathBuf>,
+}
+
+/// Serialize one JSON report to the active host sink.
+pub fn emit_report_json(
+    value: &serde_json::Value,
+    kind: &str,
+    style: JsonStyle,
+) -> std::process::ExitCode {
+    match style.serialize(value) {
+        Ok(json) => {
+            sink::outln!("{json}");
+            std::process::ExitCode::SUCCESS
+        }
+        Err(e) => error_emit::emit_input_error_with_style(
+            &format!("failed to serialize {kind} output: {e}"),
+            OutputFormat::Json,
+            style,
+        ),
+    }
+}
+
+/// Random local correlation handle for an analysis report.
+#[must_use]
+pub fn new_analysis_run_id() -> String {
+    use std::hash::{BuildHasher as _, Hasher as _, RandomState};
+    format!("run_{:016x}", RandomState::new().build_hasher().finish())
 }

@@ -28,7 +28,7 @@ export const packageTypeAware = ({
   const variant = getVsixVariant(target);
   const sourceRoot = join(repoRoot, "tools", "type-aware-sidecar");
   const protocol = JSON.parse(
-    readFileSync(join(repoRoot, "crates", "api", "type-aware-protocol.json"), "utf8"),
+    readFileSync(join(repoRoot, "crates", "engine", "type-aware-protocol.json"), "utf8"),
   );
   const backendVersion = protocol.backend.version;
   const typescriptSource = join(extensionRoot, "node_modules", "typescript");

@@ -22,6 +22,7 @@ Use this file for a fast architectural map before editing or reviewing.
 - `crates/report-protocol/`: language-neutral report contract (error document,
   gate outcomes, exit codes). It depends on no workspace crate.
 - `crates/api/`: workspace programmatic facade and typed run entry points.
+- `crates/connect/`: HTTP clients, cloud authentication, CI posting, telemetry, feedback, and type-aware setup.
 - `crates/cli/`: CLI commands, fixes, terminal output, and format dispatch.
 - `crates/lsp/`: diagnostics, code actions, code lens, and hover.
 - `crates/mcp/`: agent-facing MCP tools over shared APIs with explicit CLI

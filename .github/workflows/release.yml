@@ -298,7 +298,7 @@ jobs:
             done
           }
           first=1
-          for crate in fallow-report-protocol fallow-types fallow-io fallow-process fallow-config fallow-output fallow-extract fallow-graph fallow-security fallow-mutation fallow-core fallow-engine fallow-mutation-runner fallow-api fallow-license fallow-v8-coverage fallow-viz fallow-cli fallow-mcp; do
+          for crate in fallow-report-protocol fallow-types fallow-io fallow-process fallow-config fallow-output fallow-extract fallow-graph fallow-security fallow-mutation fallow-core fallow-engine fallow-mutation-runner fallow-api fallow-license fallow-v8-coverage fallow-viz fallow-connect fallow-cli fallow-mcp; do
             # Settle delay between crates so a dependent crate usually finds its
             # dependency already indexed; the retry loop is the real guarantee.
             if [ "$first" = 0 ]; then sleep 30; fi
@@ -1526,7 +1526,7 @@ jobs:
           set -euo pipefail
           mkdir smoke
           tar -xzf unsigned-type-aware/fallow-type-aware-linux-x64.tar.gz -C smoke
-          protocol="$(node -p 'require("./crates/api/type-aware-protocol.json").wire_protocol_version')"
+          protocol="$(node -p 'require("./crates/engine/type-aware-protocol.json").wire_protocol_version')"
           printf '{"protocol_version":%s,"operation":"status"}' "$protocol" \
             | smoke/fallow-type-aware > status.json
           node --input-type=module - "$protocol" <<'NODE'

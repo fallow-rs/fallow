@@ -1,0 +1,51 @@
+[package]
+name = "fallow-connect"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://fallow.tools/docs/cli/"
+keywords.workspace = true
+categories.workspace = true
+description = "Network commands and cloud services for Fallow"
+
+[features]
+license = ["dep:fallow-license", "dep:ed25519-dalek"]
+test-sidecar-key = ["license", "dep:ml-dsa"]
+
+[dependencies]
+fallow-engine = { workspace = true, default-features = false, features = ["release-signatures"] }
+fallow-output = { workspace = true, features = ["host-color"] }
+fallow-process = { workspace = true, features = ["tokio", "extension"] }
+fallow-config = { workspace = true }
+fallow-types = { workspace = true }
+fallow-io = { workspace = true }
+fallow-license = { version = "3.58.0", path = "../license", optional = true }
+ed25519-dalek = { version = "3", default-features = false, features = ["alloc"], optional = true }
+ml-dsa = { workspace = true, optional = true }
+ureq = { workspace = true }
+rustls = { workspace = true }
+http = "1"
+httparse = "1"
+httpdate = { workspace = true }
+semver = { workspace = true }
+flate2 = { workspace = true }
+clap = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tempfile = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+dunce = { workspace = true }
+ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
+ml-dsa = { workspace = true }
+
+[package.metadata.fallow.deps]
+ignored = ["httparse"]
+
+[lints]
+workspace = true

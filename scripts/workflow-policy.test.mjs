@@ -976,7 +976,7 @@ test("regular CI keeps affected checks on Ubuntu", () => {
   assert.match(windowsRustJob, /name: nextest-junit-windows-rust/);
   assert.match(
     windowsRustJob,
-    /^[ \t]+run: cargo clippy -p fallow-cli -p fallow-core -p fallow-engine -p fallow-lsp -p fallow-mcp -p fallow-graph -p fallow-api -p fallow-multicall -p fallow-mutation-runner -p fallow-config -p fallow-process -p fallow-output -p fallow-types -p fallow-io --all-targets -- -D warnings$/m,
+    /^[ \t]+run: cargo clippy -p fallow-cli -p fallow-connect -p fallow-core -p fallow-engine -p fallow-lsp -p fallow-mcp -p fallow-graph -p fallow-api -p fallow-multicall -p fallow-mutation-runner -p fallow-config -p fallow-process -p fallow-output -p fallow-types -p fallow-io --all-targets -- -D warnings$/m,
   );
   assert.match(windowsTypeAwareJob, /needs: changes/);
   assert.match(windowsTypeAwareJob, /if: "?needs\.changes\.outputs\.windows-type-aware == 'true'/);
@@ -2514,7 +2514,7 @@ test("CI runs the cloud login credential store tests with a real Secret Service"
   assert.match(script, /--ignored --exact "\$SECRET_SERVICE_TEST"/u);
   assert.match(script, /unset DBUS_SESSION_BUS_ADDRESS/u);
   for (const path of [
-    "crates/cli/src/coverage/credentials.rs",
+    "crates/connect/src/cloud/credentials.rs",
     "crates/cli/tests/integration/cloud_login_linux_keychain_tests.rs",
     "crates/cli/tests/integration/main.rs",
     "crates/cli/tests/common/**",

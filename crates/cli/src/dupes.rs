@@ -445,7 +445,7 @@ fn execute_dupes_inner(
             opts.json_style,
         );
         if code == ExitCode::SUCCESS {
-            crate::telemetry::note_result_count(report.clone_groups.len());
+            crate::run_facts::observe(|facts| facts.note_result_count(report.clone_groups.len()));
         }
         return Err(code);
     }
@@ -461,11 +461,11 @@ fn execute_dupes_inner(
 
     let elapsed = start.elapsed();
 
-    // Report result volume to telemetry from the real result, independent of
-    // the duplication threshold gate. Exact counts are bucketed before
-    // serialization.
-    crate::telemetry::note_result_count(report.clone_groups.len());
-    crate::telemetry::note_analysis_scale(Some(report.stats.total_files), None);
+    // Record volume independently of the threshold verdict.
+    crate::run_facts::observe(|facts| {
+        facts.note_result_count(report.clone_groups.len());
+        facts.note_analysis_scale(Some(report.stats.total_files), None);
+    });
 
     Ok(DupesResult {
         package_baselines: change_scope.package_baselines(),

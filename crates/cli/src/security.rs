@@ -190,14 +190,10 @@ pub fn run_survivors(opts: &SecuritySurvivorsOptions<'_>) -> ExitCode {
         Ok(output) => output,
         Err(message) => return emit_input_error(&message, opts.output),
     };
-    // Note find-state for telemetry before any exit (issue #1650): the survivors
-    // subcommand emits a `security` workflow event, and without this the
-    // process-global findings-present accumulator stays unset (-> null). The
-    // retained, non-dismissed candidates (survivors + needs-human-review) are
-    // what this run surfaced as actionable; an all-dismissed run is clean.
-    crate::telemetry::note_result_count(
-        output.summary.survivors + output.summary.needs_human_review,
-    );
+    // A clean run reports zero findings (#1650).
+    crate::run_facts::observe(|facts| {
+        facts.note_result_count(output.summary.survivors + output.summary.needs_human_review);
+    });
     if opts.require_verdict_for_each_candidate && output.summary.unverdicted > 0 {
         return emit_input_error(
             &format!(
@@ -228,11 +224,10 @@ pub fn run_blind_spots(opts: &SecurityOptions<'_>) -> ExitCode {
         Err(code) => return code,
     };
     let output = build_blind_spots_output(&security_output);
-    // Note find-state for telemetry before exit (issue #1650): the blind-spots
-    // subcommand emits a `security` workflow event; without this the
-    // findings-present accumulator stays unset (-> null). Its findings are the
-    // unresolved callee sites it surfaces; zero blind spots is a clean run.
-    crate::telemetry::note_result_count(output.summary.unresolved_callee_sites);
+    // A clean run reports zero findings (#1650).
+    crate::run_facts::observe(|facts| {
+        facts.note_result_count(output.summary.unresolved_callee_sites);
+    });
     match render_blind_spots_output(opts.output, opts.json_style, &output) {
         Ok(rendered) => {
             outln!("{rendered}");
@@ -253,7 +248,7 @@ pub fn run(opts: &SecurityOptions<'_>) -> ExitCode {
         Ok(output) => output,
         Err(code) => return code,
     };
-    crate::telemetry::note_result_count(output.security_findings.len());
+    crate::run_facts::observe(|facts| facts.note_result_count(output.security_findings.len()));
 
     if let Err(code) = maybe_write_security_sarif(opts, &output) {
         return code;

@@ -2085,9 +2085,9 @@ fn optional_commands_explain_how_to_rebuild_before_any_io() {
     let cases: &[(&str, &[&str])] = &[
         #[cfg(not(feature = "viz"))]
         ("viz", &["viz", "--no-open"]),
-        #[cfg(not(feature = "network"))]
+        #[cfg(not(feature = "connect"))]
         (
-            "network",
+            "connect",
             &[
                 "ci",
                 "post-pr-comment",
@@ -2099,16 +2099,17 @@ fn optional_commands_explain_how_to_rebuild_before_any_io() {
                 "id",
             ],
         ),
-        #[cfg(not(feature = "network"))]
-        ("network", &["feedback", "report"]),
-        #[cfg(not(feature = "network"))]
-        ("network", &["type-aware", "setup", "--yes"]),
-        #[cfg(not(feature = "network"))]
-        ("network", &["dead-code", "--allow-remote-extends"]),
-        #[cfg(not(feature = "network"))]
-        ("network", &["telemetry", "enable"]),
+        #[cfg(not(feature = "connect"))]
+        ("connect", &["feedback", "report"]),
+        #[cfg(not(feature = "connect"))]
+        ("connect", &["type-aware", "setup", "--yes"]),
+        #[cfg(not(feature = "connect"))]
+        ("connect", &["dead-code", "--allow-remote-extends"]),
+        #[cfg(not(feature = "connect"))]
+        ("connect", &["telemetry", "enable"]),
         ("coverage", &["license", "status"]),
-        ("coverage", &["cloud", "login"]),
+        #[cfg(not(feature = "connect"))]
+        ("connect", &["cloud", "login"]),
         ("coverage", &["coverage", "setup", "--json"]),
         ("coverage", &["inspect", "--cloud", "--file", "missing.ts"]),
         (

@@ -10,7 +10,7 @@
 //   node scripts/type-aware-protocol-contract.mjs --write   record a new pin
 //
 // `--write` refuses a changed contract until `wire_protocol_version` in
-// `crates/api/type-aware-protocol.json` is higher than the pinned version, and
+// `crates/engine/type-aware-protocol.json` is higher than the pinned version, and
 // it refuses a version below the pinned version. The check also compares the
 // pin with the pin of `origin/main` when that ref exists, so a hand edit of
 // the pin file cannot keep a changed contract at the base version.
@@ -28,7 +28,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-export const MANIFEST_PATH = "crates/api/type-aware-protocol.json";
+export const MANIFEST_PATH = "crates/engine/type-aware-protocol.json";
 export const PIN_PATH = "crates/api/type-aware-protocol-contract.json";
 /**
  * Version of the hash computation. Raise it when this script changes what the
@@ -50,7 +50,8 @@ const methodOf = (pin) => pin.hash_method ?? 1;
  *   this module's contract, in wire order before the request itself.
  */
 const CONTRACT_SOURCES = [
-  { path: MANIFEST_PATH, kind: "json" },
+  // The protocol pin includes this stable source name even when its crate changes.
+  { path: MANIFEST_PATH, hashPath: "crates/api/type-aware-protocol.json", kind: "json" },
   { path: "tools/type-aware-sidecar/src/protocol.mjs", kind: "module" },
   { path: "tools/type-aware-sidecar/src/cli.mjs", kind: "module" },
   { path: "tools/type-aware-sidecar/src/response-normalization.mjs", kind: "module" },
@@ -277,7 +278,7 @@ export const contractHash = (
   for (const source of sources) {
     const { text, items } = sourceText(root, source);
     contractItems.push(...items);
-    hash.update(`${source.path}\n${text}\n\0\n`);
+    hash.update(`${source.hashPath ?? source.path}\n${text}\n\0\n`);
   }
   for (const item of sharedItems(root, contractItems, sharedSources)) {
     hash.update(`${item.path}:${item.name}\n${item.text}\n\0\n`);
