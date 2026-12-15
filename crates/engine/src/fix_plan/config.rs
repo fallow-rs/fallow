@@ -17,7 +17,7 @@
 //! existing "skip and warn" behavior. The user must either run `fallow init`
 //! at the workspace root or invoke `fallow fix` from there.
 //!
-//! `--no-create-config` (FixOptions::no_create_config) is the escape hatch
+//! `--no-create-config` is the escape hatch
 //! for pre-commit hooks, `fallow watch`, and CI bots that must NOT
 //! materialize new top-level files.
 //!
@@ -27,8 +27,7 @@
 //!   `+`-prefix renderer for the create case; `similar::TextDiff::from_lines`
 //!   for the edit case).
 //! - **JSON mode**: the entry carries a `proposed_diff` field so agents
-//!   piping `--format json` can validate the proposed write before passing
-//!   `--yes`.
+//!   can review the proposed write before applying the approved plan.
 
 use std::ffi::OsString;
 use std::fmt::Write as _;

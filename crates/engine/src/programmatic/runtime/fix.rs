@@ -27,15 +27,15 @@ use commit::{commit_fix_plan, strip_target_sidechannel};
 pub enum FixMode<'a> {
     /// Return proposed edits without writing.
     Preview,
+    /// Return a bound plan with the host's preview messages for confirmation.
+    PreviewForApproval,
     /// Compare a saved approval with the current plan before writing.
     Apply(&'a FixApproval),
-    /// Apply at an interactive terminal.
-    Interactive,
 }
 
 impl FixMode<'_> {
     const fn is_preview(&self) -> bool {
-        matches!(self, Self::Preview)
+        matches!(self, Self::Preview | Self::PreviewForApproval)
     }
     const fn is_approved(&self) -> bool {
         matches!(self, Self::Apply(_))
@@ -205,7 +205,7 @@ fn plan_edits(
             diff: approval::render_unified_diff,
         }),
         config_target: config_target.as_ref(),
-        dry_run: opts.mode.is_preview() || opts.mode.is_approved(),
+        dry_run: true,
         output: if opts.mode.is_approved() {
             OutputFormat::Json
         } else {
@@ -222,13 +222,18 @@ fn plan_edits(
 /// Returns an error for an invalid approval, an analysis failure or an
 /// incomplete recheck. Per-file failures remain in the returned report.
 pub fn run(opts: &FixRequest<'_>) -> Result<FixOutput, ProgrammaticError> {
+    if opts.mode.is_approved() && !*opts.run.run().settings().no_cache.value() {
+        return Err(ProgrammaticError::new(
+            "Applying fixes requires an analysis with the cache disabled.",
+            2,
+        ));
+    }
     let config = opts.config;
     let run = opts.run;
     let mut project = run_analyze(opts, run, config, config.quiet())?;
     approval::narrow_to_report(opts, config, &project.workspaces, &mut project.results)?;
     let has_findings = project.results.total_findings() != 0;
-    let bound = opts.mode.is_approved()
-        || (opts.mode.is_preview() && matches!(opts.output, OutputFormat::Json));
+    let bound = !matches!(opts.mode, FixMode::Preview) || matches!(opts.output, OutputFormat::Json);
     let (reader, mut edits) = plan_edits(opts, &project)?;
     let mut failed = edits.had_error;
     let catalog = std::mem::take(&mut edits.catalog);

@@ -226,21 +226,23 @@ fn fix_plan_preserves_inputs_when_output_redirect_would_truncate_them() {
         let target = root.join(path);
         let before = fs::read(&target).unwrap();
         let plan = root.join("plan.json");
-        let result = run_fallow_in_root(
-            "fix",
-            root,
-            &[
-                "--plan",
-                plan.to_str().unwrap(),
+        for approval in [&["--plan", plan.to_str().unwrap()][..], &["--yes"]] {
+            let args = [
                 "--format",
                 "github-summary",
                 "--output-file",
                 target.to_str().unwrap(),
-            ],
-        );
-        assert!(result.stderr.contains("--output-file"), "{}", result.stderr);
-        assert_eq!(result.code, 2);
-        assert_eq!(fs::read(target).unwrap(), before);
+            ];
+            let result = run_fallow_in_root("fix", root, &[approval, &args].concat());
+            assert_eq!(result.code, 2, "{}", result.stderr);
+            let expected = if approval[0] == "--plan" {
+                "--output-file"
+            } else {
+                "fallow fix --dry-run --format json > plan.json"
+            };
+            assert!(result.stderr.contains(expected), "{}", result.stderr);
+            assert_eq!(fs::read(&target).unwrap(), before);
+        }
     }
 }
 
@@ -285,4 +287,95 @@ fn fix_plan_rejects_a_config_link_to_an_identical_file() {
     std::os::unix::fs::symlink("second.json", &link).unwrap();
     reject(root, &[]);
     assert_eq!(fs::read_to_string(root.join("second.json")).unwrap(), "{}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_terminal_requires_a_plan_for_yes_and_an_answer_for_interactive_fixes() {
+    use rustix::pty::{OpenptFlags, ioctl_tiocgptpeer, openpt, unlockpt};
+    use std::io::{IsTerminal, Write};
+
+    let dir = project();
+    let root = dir.path();
+    let run = |args: &[&str], answer: &[u8]| {
+        let flags = OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC;
+        let mut master = fs::File::from(openpt(flags).unwrap());
+        unlockpt(&master).unwrap();
+        let terminal = fs::File::from(ioctl_tiocgptpeer(&master, flags).unwrap());
+        assert!(terminal.is_terminal());
+        master.write_all(answer).unwrap();
+        crate::common::fallow_command()
+            .current_dir(root)
+            .args(["fix", "--format", "json", "--quiet"])
+            .args(args)
+            .stdin(terminal)
+            .output()
+            .unwrap()
+    };
+    for args in [&["--yes"][..], &["--force"], &["--yes", "--dry-run"]] {
+        let output = run(args, b"y\n");
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["code"], "FALLOW_FIX_CONFIRMATION_REQUIRED");
+        assert!(
+            report["help"]
+                .as_str()
+                .unwrap()
+                .contains("fallow fix --dry-run --format json > plan.json")
+        );
+    }
+    let declined = run(&[], b"n\n");
+    assert_eq!(declined.status.code(), Some(2));
+    let prompt = String::from_utf8_lossy(&declined.stderr);
+    let (preview, _) = prompt.split_once("[y/N]").expect("confirmation prompt");
+    assert!(preview.contains("Would remove `unused-pkg`"), "{preview}");
+    assert!(
+        preview.contains("Would remove export from lib.js:2 `spare`"),
+        "{preview}"
+    );
+    assert_eq!(fs::read_to_string(root.join("lib.js")).unwrap(), LIB);
+    assert_eq!(
+        fs::read_to_string(root.join("package.json")).unwrap(),
+        PACKAGE
+    );
+    let accepted = run(&[], b"y\n");
+    assert!(accepted.status.success(), "{accepted:?}");
+    let report: Value = serde_json::from_slice(&accepted.stdout).unwrap();
+    assert_eq!(report["total_fixed"], 2);
+}
+
+#[test]
+fn a_plan_on_standard_input_has_the_same_drift_checks_as_a_file() {
+    let dir = project();
+    let root = dir.path();
+    let doc = preview(root);
+    let run = |flags: &[&str]| {
+        crate::common::fallow_command()
+            .current_dir(root)
+            .args(["fix", "--yes", "--plan", "-", "--format", "json", "--quiet"])
+            .args(flags)
+            .stdin(fs::File::open(root.join("plan.json")).unwrap())
+            .output()
+            .unwrap()
+    };
+    for flags in [&["--diff-stdin"][..], &["--diff-file", "-"]] {
+        let rejected = run(flags);
+        assert_eq!(rejected.status.code(), Some(2));
+        let error: Value = serde_json::from_slice(&rejected.stdout).unwrap();
+        assert!(error["message"].as_str().unwrap().contains("--plan -"));
+    }
+    let source = root.join("lib.js");
+    fs::write(&source, format!("{LIB}// updated\n")).unwrap();
+    let rejected = run(&[]);
+    assert_eq!(rejected.status.code(), Some(2));
+    assert_eq!(
+        fs::read_to_string(root.join("package.json")).unwrap(),
+        PACKAGE
+    );
+    fs::write(source, LIB).unwrap();
+    let result = run(&[]);
+    assert!(result.status.success(), "{result:?}");
+    let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["recheck"]["absent"], doc["plan"]["finding_ids"]);
+    assert_eq!(report["total_fixed"], 2);
 }

@@ -226,7 +226,7 @@ fallow fix --dry-run --format json --quiet > plan.json
 fallow fix --plan plan.json --format json --quiet
 ```
 
-If the plan is stale, exit code 2 means that Fallow refused it. Obtain a new preview and approval. Never retry a rejected plan with `--yes`.
+Use `fallow fix --plan - --format json --quiet < plan.json` to read the approved preview from standard input. Both `--yes` and `--force` require `--plan`, even in a pseudo-terminal. A stale plan exits with code 2. Obtain a new preview and approval.
 
 ### Discover project structure
 ```bash

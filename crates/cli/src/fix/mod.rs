@@ -5,7 +5,9 @@ use std::process::ExitCode;
 use fallow_config::OutputFormat;
 pub use fallow_engine::fix_plan::confidence::FixScope;
 use fallow_engine::fix_plan::{SkipReason, confidence::is_incomplete_analysis_skip};
-use fallow_engine::programmatic::{self, FixMode, FixOutput, FixRequest, ProgrammaticError};
+use fallow_engine::programmatic::{
+    self, FixApproval, FixMode, FixOutput, FixRequest, ProgrammaticError,
+};
 use fallow_output::{FixJsonOutput, IncompleteAnalysisDiagnostic};
 mod approval;
 use crate::exit_codes::exit_invalid_input;
@@ -17,7 +19,6 @@ fallow_types::flag_set! {
         QUIET,
         EMIT_OUTPUT,
         DRY_RUN,
-        YES,
         /// Refuse to create a new fallow config file when none exists. The
         /// duplicate-export config-add path is skipped with an explanatory
         /// entry; source-file fixes proceed normally. Honored by
@@ -56,34 +57,45 @@ pub fn run_fix(opts: &FixOptions<'_>) -> ExitCode {
 
 pub fn run_fix_with_count(opts: &FixOptions<'_>) -> (ExitCode, usize) {
     let mut fix_count = 0;
-    let exit_code = run_fix_impl(opts, &mut fix_count);
+    let exit_code = match execute(opts, &mut fix_count) {
+        Ok(code) | Err(code) => code,
+    };
     (exit_code, fix_count)
 }
 
-fn run_fix_impl(opts: &FixOptions<'_>, fix_count: &mut usize) -> ExitCode {
-    let unattended = !opts.flags.contains(FixFlags::DRY_RUN)
-        && opts.plan.is_none()
-        && !std::io::stdin().is_terminal();
-    if unattended {
-        let msg = if opts.flags.contains(FixFlags::YES) {
-            "Unattended fixes require --plan <FILE>. The --yes and --force flags cannot approve edits."
+/// Check approval before a diff can consume stdin or a report can truncate a target.
+pub fn validate_inputs(
+    cli: &crate::Cli,
+    args: &crate::cli_args::FixArgs,
+) -> Result<(), ProgrammaticError> {
+    let stdin_diff = cli.diff_stdin || cli.diff_file.as_deref() == Some(Path::new("-"));
+    if args.plan.is_none()
+        && (args.yes || (!args.dry_run && (stdin_diff || !std::io::stdin().is_terminal())))
+    {
+        let message = if args.dry_run {
+            "Remove --yes or --force from the dry run. These flags require an approved plan."
+        } else if args.yes {
+            "The --yes and --force flags require --plan <FILE> or --plan -."
         } else {
             "Unattended fixes require --plan <FILE>."
         };
-        return crate::error::emit_programmatic_error(
-            &fallow_output::ProgrammaticError::new(msg, 2)
-                .with_code("FALLOW_FIX_CONFIRMATION_REQUIRED")
-                .with_help(
-                    "Save `fallow fix --dry-run --format json`, review the preview, then run `fallow fix --plan <FILE>` with the same options.",
-                ),
-            opts.output,
-            crate::error::requested_json_style(),
-        );
+        return Err(ProgrammaticError::new(message, 2)
+            .with_code("FALLOW_FIX_CONFIRMATION_REQUIRED")
+            .with_help("Save `fallow fix --dry-run --format json > plan.json`, review the edits, then run `fallow fix --plan plan.json` with the same options."));
     }
-
-    match execute(opts, fix_count) {
-        Ok(code) | Err(code) => code,
+    if stdin_diff && args.plan.as_deref() == Some(Path::new("-")) {
+        return Err(ProgrammaticError::new(
+            "Cannot use --plan - and a diff from standard input together. Use --diff-file <FILE> or --plan <FILE>.",
+            2,
+        ));
     }
+    if !args.dry_run && cli.output_file.is_some() {
+        return Err(ProgrammaticError::new(
+            "Cannot use --output-file when applying fixes. Read the report from stdout so the output file cannot overwrite an input before approval.",
+            2,
+        ));
+    }
+    Ok(())
 }
 
 fn execute(opts: &FixOptions<'_>, fix_count: &mut usize) -> Result<ExitCode, ExitCode> {
@@ -107,13 +119,6 @@ fn execute(opts: &FixOptions<'_>, fix_count: &mut usize) -> Result<ExitCode, Exi
             opts.output,
         ));
     }
-    let mode = if let Some(approval) = &approved {
-        FixMode::Apply(approval)
-    } else if opts.flags.contains(FixFlags::DRY_RUN) {
-        FixMode::Preview
-    } else {
-        FixMode::Interactive
-    };
     let reload = || {
         let refreshed = opts
             .run
@@ -126,11 +131,11 @@ fn execute(opts: &FixOptions<'_>, fix_count: &mut usize) -> Result<ExitCode, Exi
         .map_err(|_| ProgrammaticError::new("Cannot resolve the edited config.", 2))?;
         Ok((refreshed, config))
     };
-    let result = programmatic::fix::run(&FixRequest {
+    let request = FixRequest {
         run,
         config: &config,
         config_path: opts.config_path.as_ref(),
-        mode,
+        mode: approved.as_ref().map_or(FixMode::Preview, FixMode::Apply),
         output: opts.output,
         scope: &opts.scope,
         workspace,
@@ -143,7 +148,12 @@ fn execute(opts: &FixOptions<'_>, fix_count: &mut usize) -> Result<ExitCode, Exi
         seed: approval::config_seed,
         refine: approval::refine,
         reload: &reload,
-    })
+    };
+    let result = if approved.is_none() && !opts.flags.contains(FixFlags::DRY_RUN) {
+        confirm_and_apply(request)
+    } else {
+        programmatic::fix::run(&request)
+    }
     .map_err(|error| crate::error::emit_programmatic_error(&error, opts.output, opts.json_style))?;
     *fix_count = result.fixes.len();
     for message in &result.messages {
@@ -164,6 +174,52 @@ fn execute(opts: &FixOptions<'_>, fix_count: &mut usize) -> Result<ExitCode, Exi
         emit_fix_output(opts, &result)?;
     }
     Ok(ExitCode::from(result.exit_code))
+}
+
+/// A terminal approves the same bound edits as a saved JSON preview. A change
+/// during the prompt invalidates the plan before the first write.
+fn confirm_and_apply(mut request: FixRequest<'_>) -> Result<FixOutput, ProgrammaticError> {
+    let output = request.output;
+    request.output = OutputFormat::Human;
+    request.mode = FixMode::PreviewForApproval;
+    let preview = programmatic::fix::run(&request)?;
+    for message in &preview.messages {
+        eprintln!("{message}");
+    }
+    let Some(plan) = preview.plan else {
+        return Err(ProgrammaticError::new(
+            "Cannot confirm fixes without a preview.",
+            2,
+        ));
+    };
+    if preview.exit_code != 0 {
+        return Err(ProgrammaticError::new(
+            "Cannot apply an incomplete preview. Resolve the skipped edits or narrow the scope and try again.",
+            2,
+        ));
+    }
+    if !plan.files.is_empty() {
+        eprint!("Apply the proposed fixes? [y/N] ");
+        let mut answer = String::new();
+        if std::io::stdin().read_line(&mut answer).is_err()
+            || !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+        {
+            return Err(ProgrammaticError::new(
+                "Fixes cancelled. No files were modified.",
+                2,
+            ));
+        }
+    }
+    let approved = FixApproval::Preview {
+        dry_run: true,
+        fixes: preview.fixes,
+        plan,
+    };
+    programmatic::fix::run(&FixRequest {
+        mode: FixMode::Apply(&approved),
+        output,
+        ..request
+    })
 }
 
 fn emit_fix_output(opts: &FixOptions<'_>, result: &FixOutput) -> Result<(), ExitCode> {

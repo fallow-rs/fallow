@@ -13,8 +13,9 @@ inventory.
 - `crates/cli/src/check/`, `audit.rs`, `duplication.rs`, `health/`, `security.rs`,
   and `coverage/` translate CLI options into engine or API calls.
 - `crates/cli/src/report/` owns terminal rendering and CLI format dispatch.
-- `crates/cli/src/fix/` owns fix previews, approvals, and verified file writes.
-  Edit planning lives in `crates/engine/src/fix_plan/`.
+- `crates/cli/src/fix/` reads the approval, prompts at a terminal and renders
+  the report. `fallow_engine::programmatic::fix::run` runs the edit planner
+  in `crates/engine/src/fix_plan/`, validates the plan and verifies each write.
 - `fallow_engine::programmatic` runs typed analyses. `crates/output/` builds the reports.
 - `crates/engine/` owns analysis, duplication, health, discovery, and
   command-neutral project state.
@@ -261,8 +262,8 @@ incomparable scopes. A valid empty diff passes.
 - `crates/cli/src/check/`: dead-code filters, severities, workspaces, and
   baselines.
 - `crates/cli/src/report/`: human and machine-readable rendering.
-- `crates/cli/src/fix/`: dry-run previews, approval hashes, and confirmed file
-  writes for plans from `crates/engine/src/fix_plan/`.
+- `crates/engine/src/programmatic/runtime/fix.rs` runs the preview, approval
+  checks, writes and finding recheck for `fallow fix`.
 - `crates/cli/src/agent_install/`: one-pass agent onboarding (`fallow agent`),
   composed over `setup_hooks.rs` and `init.rs`; `build.rs` embeds the shipped
   skill for installs without `node_modules/fallow`.
@@ -686,7 +687,10 @@ incomparable scopes. A valid empty diff passes.
   before staging any file on disk. Only the local planner supplies writes.
   The SHA-256 policy hash includes the merged config and scope. The analysis
   fingerprint also covers the effective analysis settings and resolver inputs.
-  Unattended `fix` without a plan exits with code 2, including with `--yes` or `--force`.
+  `--plan -` reads the same JSON from standard input. The CLI rejects
+  `--yes` and `--force` without a plan before it opens a report file or
+  reads a diff. At a terminal, the prompt binds consent to the in-memory
+  preview. Apply recomputes the plan after confirmation.
 - After writes, `recheck` compares the original finding ids with the raw
   analysis of the edited files and the scoped report. When a fix writes a
   config, the raw analysis uses the original policy and the report uses the
@@ -695,7 +699,7 @@ incomparable scopes. A valid empty diff passes.
   enum members) reads a file through `read_source_snapshot`
   (`crates/engine/src/fix_plan/snapshot_input.rs`) and gets the text that the
   analysis read, also after another fixer queued edits for the file. The fixer
-  queues byte edits against that text, and `crates/cli/src/fix/commit.rs`
+  queues byte edits against that text, and `crates/engine/src/programmatic/runtime/fix_commit.rs`
   applies the planned edits of a file one time. An edit that overlaps a queued
   edit is not applied and gets no fix record. The fixers of `package.json`,
   `pnpm-workspace.yaml` and the config file still stage whole files.

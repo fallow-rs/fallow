@@ -1,5 +1,5 @@
 //! CLI config and semantic companion adapters for the fix runner.
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -8,10 +8,22 @@ use fallow_engine::programmatic::{FixApproval, ProgrammaticError};
 use fallow_types::results::AnalysisResults;
 
 use super::{FixFlags, FixOptions, FixScope};
+
 pub(super) fn read(path: &Path) -> io::Result<FixApproval> {
     const MAX_PLAN_BYTES: u64 = 64 * 1024 * 1024;
-    let bytes = fallow_io::read_guard::read_bytes_bounded(path, MAX_PLAN_BYTES)
-        .map_err(io::Error::other)?;
+    let bytes = if path == Path::new("-") {
+        let mut bytes = Vec::new();
+        std::io::stdin()
+            .lock()
+            .take(MAX_PLAN_BYTES + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > MAX_PLAN_BYTES {
+            return Err(io::Error::other("The fix plan exceeds 64 MiB"));
+        }
+        bytes
+    } else {
+        fallow_io::read_guard::read_bytes_bounded(path, MAX_PLAN_BYTES).map_err(io::Error::other)?
+    };
     Ok(serde_json::from_slice(&bytes)?)
 }
 
@@ -35,6 +47,7 @@ impl<'a> From<&'a crate::cli_args::Cli> for FixScope<'a> {
         }
     }
 }
+
 /// Compose the hard error for a `fix` run whose type-aware pass could not run.
 ///
 /// `fix` is the one surface that still stops here, so it is also the one place
@@ -151,9 +164,11 @@ pub(super) fn configured_run<'a>(
 pub(super) fn config_seed(root: &Path) -> String {
     crate::init::build_json_config(&crate::init::detect_project(root))
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn type_aware_failure_names_both_ways_forward() {
         let message = type_aware_failure_message("sidecar timed out after 120s");

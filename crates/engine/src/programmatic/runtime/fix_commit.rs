@@ -406,15 +406,6 @@ fn ensure_within_root(canonical_root: &Path, target: &Path) -> std::io::Result<(
 }
 
 impl CommitOutcome {
-    /// Sentinel used by the orchestrator on the dry-run path to avoid
-    /// touching disk while still satisfying the post-commit code shape.
-    fn empty_for_dry_run() -> Self {
-        Self {
-            written: rustc_hash::FxHashSet::default(),
-            failed: Vec::new(),
-        }
-    }
-
     pub(super) fn had_failures(&self) -> bool {
         !self.failed.is_empty()
     }
@@ -426,12 +417,10 @@ pub(super) fn commit_fix_plan(
     fixes: &mut [serde_json::Value],
 ) -> CommitOutcome {
     if opts.mode.is_preview() {
-        return CommitOutcome::empty_for_dry_run();
+        return CommitOutcome::empty();
     }
     let outcome = plan.commit();
-    if opts.mode.is_approved() {
-        approval::record_writes(opts.root(), fixes, &outcome);
-    }
+    approval::record_writes(opts.root(), fixes, &outcome);
     let batch_aborted = outcome.written.is_empty() && !outcome.failed.is_empty();
     patch_applied_field_on_failure(fixes, &outcome.failed, batch_aborted);
     outcome

@@ -14,7 +14,7 @@ fallow fix --dry-run --format json --quiet > plan.json
 fallow fix --plan plan.json --format json --quiet
 ```
 
-A stale plan exits with code 2. Get a new preview and approval. The `--yes` flag alone applies the current edits without checking the preview.
+A stale plan exits with code 2. Get a new preview and approval. Both `--yes` and `--force` require `--plan <FILE>` or `--plan -`, even in a pseudo-terminal.
 
 ---
 
