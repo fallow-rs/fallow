@@ -20,7 +20,7 @@ fn fixable_codes_are_canonical_finding_codes() {
 #[test]
 fn known_names_round_trip_through_metadata() {
     for name in KNOWN_FINDING_KIND_NAMES.iter() {
-        let meta = finding_meta_for_token(name)
+        let meta = finding_meta_by_code(name)
             .unwrap_or_else(|| panic!("known finding name {name} missing metadata row"));
         assert_eq!(Rule::parse(name), Some(meta.rule));
     }
@@ -29,7 +29,10 @@ fn known_names_round_trip_through_metadata() {
 #[test]
 fn dead_code_filter_flags_match_metadata() {
     let from_constants: BTreeSet<&str> = DEAD_CODE_FILTER_FLAGS.iter().copied().collect();
-    let from_meta: BTreeSet<&str> = RULES.iter().filter_map(|meta| meta.filter_flag()).collect();
+    let from_meta: BTreeSet<&str> = RULES
+        .iter()
+        .filter_map(|meta| meta.selector.and_then(crate::rules::Selector::filter_flag))
+        .collect();
     assert_eq!(from_constants, from_meta);
 }
 
@@ -74,8 +77,8 @@ fn mcp_pair_returns_selector_and_flag_only_when_both_exist() {
 fn lsp_exposes_only_actual_diagnostic_codes() {
     let codes: BTreeSet<&str> = diagnostic_finding_metas().map(|meta| meta.code).collect();
     assert!(codes.contains("boundary-violation"));
-    assert!(!codes.contains("boundary-coverage"));
-    assert!(!codes.contains("boundary-call-violation"));
+    assert!(codes.contains("boundary-coverage"));
+    assert!(codes.contains("boundary-call-violation"));
 }
 
 #[test]
@@ -91,40 +94,26 @@ fn finding_codes_are_unique() {
     miri,
     ignore = "too slow under Miri: loops over every rule in safe code"
 )]
-fn contract_tokens_resolve_through_metadata() {
-    for meta in &RULES {
-        assert_eq!(
-            finding_meta_for_contract_token(meta.code).map(|resolved| resolved.code),
-            Some(meta.code),
-            "canonical rule {} should resolve through contract token lookup",
-            meta.code
-        );
-        for token in meta.aliases {
-            assert!(
-                finding_meta_matches_contract_token(meta, token),
-                "alias {token} should match {}",
-                meta.code
-            );
+fn rule_codes_are_the_only_public_names() {
+    for row in &RULES {
+        assert_eq!(finding_meta_by_code(row.code), Some(row));
+        if let Some(token) = row.suppress_token() {
+            assert_eq!(token, row.code);
         }
-        for token in [
-            meta.config_key,
-            meta.hosts.mcp.binding(),
-            meta.suppress_token(),
-            meta.filter_flag(),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            assert!(
-                finding_meta_for_contract_token(token).is_some(),
-                "contract token {token} should resolve through metadata"
-            );
-            assert!(
-                finding_meta_matches_contract_token(meta, token),
-                "contract token {token} should match {}",
-                meta.code
-            );
-        }
+    }
+    for old in [
+        "unused-exports",
+        "coverage-gaps",
+        "weakened-tests",
+        "require-suppression-reason",
+        "--unused-files",
+        "unused_deps",
+    ] {
+        assert_eq!(finding_meta_by_code(old), None);
+    }
+    for (name, members) in crate::rules::RULE_GROUPS {
+        assert_eq!(finding_meta_by_code(name), None);
+        assert!(members.iter().count() > 1);
     }
 }
 
@@ -269,20 +258,26 @@ fn host_bindings_match_selectors_and_diagnostics() {
         let hosts = row.hosts;
         assert_eq!(
             hosts.cli.binding(),
-            row.filter_flag()
+            row.selector
+                .and_then(crate::rules::Selector::filter_flag)
                 .filter(|_| row.architecture_flag().is_none()),
             "{}",
             row.code
         );
         assert_eq!(
             hosts.api.binding().is_some(),
-            row.filter_flag().is_some() || row.rule == Rule::SharedState,
+            row.selector
+                .and_then(crate::rules::Selector::filter_flag)
+                .is_some()
+                || row.rule == Rule::SharedState,
             "{}",
             row.code
         );
         assert_eq!(
             hosts.napi.binding().is_some(),
-            row.filter_flag().is_some(),
+            row.selector
+                .and_then(crate::rules::Selector::filter_flag)
+                .is_some(),
             "{}",
             row.code
         );

@@ -9,6 +9,46 @@ Run `fallow dead-code` for unused files, exports, dependencies, types and member
 |---|---|---|---|
 | `--only-rules` | `string` | - | Report only these rules or groups (comma-separated, repeatable). An empty list reports nothing. Use a report rule code or a group. Valid names: unused-deps, misplaced-deps, suppressions, unused-file, unused-export, unused-type, private-type-leak, deprecated-export-in-use, unused-dependency, unused-dev-dependency, unused-optional-dependency, unused-enum-member, unused-class-member, unused-protected-class-member, namespace-escape, test-only-export, low-signal-test, unused-namespace-member, unused-store-member, unresolved-import, unlisted-dependency, unlisted-binary, duplicate-export, duplicate-export-alias, type-only-dependency, test-only-dependency, dev-dependency-in-production, invalid-client-export, mixed-client-server-barrel, misplaced-directive, unprovided-inject, unrendered-component, unused-component-prop, absent-component-prop, constant-parameter, unused-component-emit, unused-component-input, unused-component-output, unused-svelte-event, unused-server-action, unused-load-data-key, unused-effect-layer, unused-tagged-error, unproduced-catch-tag, route-collision, dynamic-segment-name-conflict, stale-suppression, missing-suppression-reason, unused-catalog-entry, empty-catalog-group, unresolved-catalog-reference, unused-dependency-override, misconfigured-dependency-override, prop-drilling, thin-wrapper, duplicate-prop-shape. |
 | `--skip-rules` | `string` | - | Exclude these rules or groups (comma-separated, repeatable). Use a report rule code or a group. Valid names: unused-deps, misplaced-deps, suppressions, unused-file, unused-export, unused-type, private-type-leak, deprecated-export-in-use, unused-dependency, unused-dev-dependency, unused-optional-dependency, unused-enum-member, unused-class-member, unused-protected-class-member, namespace-escape, test-only-export, low-signal-test, unused-namespace-member, unused-store-member, unresolved-import, unlisted-dependency, unlisted-binary, duplicate-export, duplicate-export-alias, type-only-dependency, test-only-dependency, dev-dependency-in-production, invalid-client-export, mixed-client-server-barrel, misplaced-directive, unprovided-inject, unrendered-component, unused-component-prop, absent-component-prop, constant-parameter, unused-component-emit, unused-component-input, unused-component-output, unused-svelte-event, unused-server-action, unused-load-data-key, unused-effect-layer, unused-tagged-error, unproduced-catch-tag, route-collision, dynamic-segment-name-conflict, stale-suppression, missing-suppression-reason, unused-catalog-entry, empty-catalog-group, unresolved-catalog-reference, unused-dependency-override, misconfigured-dependency-override, prop-drilling, thin-wrapper, duplicate-prop-shape. |
+| `--unused-files` | `bool` | `false` | Only report unused files |
+| `--unused-exports` | `bool` | `false` | Only report unused exports |
+| `--unused-deps` | `bool` | `false` | Report unused production, development and optional dependencies. Use --only-rules unused-deps,misplaced-deps for the v3 selection |
+| `--misplaced-deps` | `bool` | `false` | Report type-only and test-only dependencies and devDependencies used in production |
+| `--unused-types` | `bool` | `false` | Only report unused type exports |
+| `--private-type-leaks` | `bool` | `false` | Only report private type leak findings (enables this opt-in rule) |
+| `--deprecated-exports-in-use` | `bool` | `false` | Only report `@deprecated` exports that are still in use |
+| `--unused-enum-members` | `bool` | `false` | Only report unused enum members |
+| `--unused-class-members` | `bool` | `false` | Only report unused class members |
+| `--unused-store-members` | `bool` | `false` | Only report unused store members |
+| `--unused-namespace-members` | `bool` | `false` | Only report unused namespace members |
+| `--unused-protected-class-members` | `bool` | `false` | Only report unused protected class members |
+| `--namespace-escapes` | `bool` | `false` | Only report namespace imports used as a whole value (enables this opt-in rule) |
+| `--test-only-exports` | `bool` | `false` | Only report exports used only by test files (enables this opt-in rule) |
+| `--low-signal-tests` | `bool` | `false` | Only report low-signal tests (enables this opt-in rule) |
+| `--unprovided-injects` | `bool` | `false` | Only report unprovided injects |
+| `--unrendered-components` | `bool` | `false` | Only report unrendered components |
+| `--unused-component-props` | `bool` | `false` | Only report unused component props |
+| `--absent-component-props` | `bool` | `false` | Only report optional props omitted by all reachable callers (enables this opt-in rule) |
+| `--constant-parameters` | `bool` | `false` | Only report parameters that receive the same value at every visible call site (enables this opt-in rule) |
+| `--unused-component-emits` | `bool` | `false` | Only report unused component emits |
+| `--unused-component-inputs` | `bool` | `false` | Only report unused component inputs |
+| `--unused-component-outputs` | `bool` | `false` | Only report unused component outputs |
+| `--unused-svelte-events` | `bool` | `false` | Only report unused Svelte dispatched events |
+| `--unused-effect-layers` | `bool` | `false` | Only report Effect layers composed only into unused layers |
+| `--unused-tagged-errors` | `bool` | `false` | Only report Effect tagged errors that no code creates |
+| `--unproduced-catch-tags` | `bool` | `false` | Only report `catchTag` handlers for tags that no code creates |
+| `--unused-server-actions` | `bool` | `false` | Only report unused server actions |
+| `--unused-load-data-keys` | `bool` | `false` | Only report unused route load and loader data keys |
+| `--unresolved-imports` | `bool` | `false` | Only report unresolved imports |
+| `--unlisted-deps` | `bool` | `false` | Only report unlisted dependencies |
+| `--unlisted-binaries` | `bool` | `false` | Only report binaries not provided by any installed package |
+| `--duplicate-exports` | `bool` | `false` | Only report duplicate exports |
+| `--duplicate-export-aliases` | `bool` | `false` | Only report bindings exported under two or more names from the same file |
+| `--stale-suppressions` | `bool` | `false` | Only report stale suppression comments |
+| `--unused-catalog-entries` | `bool` | `false` | Only report unused pnpm or Bun catalog entries |
+| `--empty-catalog-groups` | `bool` | `false` | Only report empty pnpm or Bun catalog groups |
+| `--unresolved-catalog-references` | `bool` | `false` | Only report unresolved pnpm or Bun catalog references |
+| `--unused-dependency-overrides` | `bool` | `false` | Only report unused package-manager dependency overrides |
+| `--misconfigured-dependency-overrides` | `bool` | `false` | Only report misconfigured package-manager dependency overrides |
 | `--include-duplication` | `bool` | `false` | Also run duplication analysis and cross-reference clone groups with dead code |
 | `--trace` | `string` | - | Trace why an export is used or unused (format: `FILE:EXPORT_NAME`) |
 | `--trace-file` | `string` | - | Trace all imports, exports, and importers for a file |

@@ -21,14 +21,10 @@ pub struct RuleDescriptor {
     pub number: u16,
     /// Canonical rule.
     pub code: &'static str,
-    /// Accepted names for config, suppression or migration compatibility.
-    pub aliases: &'static [&'static str],
     /// User-facing label for editors and capability lists.
     pub label: &'static str,
     /// Selection group, including inventory and baseline-only groups.
     pub selector: Option<Selector>,
-    /// Canonical key in the rules section of the config.
-    pub config_key: Option<&'static str>,
     /// Inline suppression syntax, if the rule accepts it.
     pub suppress: Option<SuppressToken>,
     /// Selection and diagnostic support for each host.
@@ -38,14 +34,6 @@ pub struct RuleDescriptor {
 }
 
 impl RuleDescriptor {
-    /// Internal filter key, including architecture selectors.
-    pub const fn filter_flag(&self) -> Option<&'static str> {
-        match self.selector {
-            Some(selector) => selector.filter_flag(),
-            None => None,
-        }
-    }
-
     /// The token to emit in a suppression comment.
     pub const fn suppress_token(&self) -> Option<&'static str> {
         match self.suppress {
@@ -128,8 +116,9 @@ macro_rules! selectors {
             }
         }
 
-        /// All selectors in bit order.
-        pub const SELECTORS: [SelectorDescriptor; Selector::COUNT] = [
+        /// Adapter names for legacy flags, inventories and saved baselines.
+        /// Public rule selection uses the report codes in `RULES` and `RULE_GROUPS`.
+        pub const LEGACY_SELECTORS: [SelectorDescriptor; Selector::COUNT] = [
             $(SelectorDescriptor {
                 selector: Selector::$variant, id: stringify!($field), flag: $flag,
                 surface: SelectorSurface::Registered, opt_in: $opt, help: $help,
@@ -255,7 +244,7 @@ selectors! {
 impl Selector {
     /// Metadata for this selection group.
     pub const fn descriptor(self) -> &'static SelectorDescriptor {
-        &SELECTORS[self as usize]
+        &LEGACY_SELECTORS[self as usize]
     }
 
     /// Which adapters support this selector.
@@ -265,7 +254,7 @@ impl Selector {
 
     /// Look up the bare flag or baseline code.
     pub fn from_flag(flag: &str) -> Option<Self> {
-        SELECTORS
+        LEGACY_SELECTORS
             .iter()
             .find(|row| row.flag == flag)
             .map(|row| row.selector)
@@ -273,7 +262,7 @@ impl Selector {
 
     /// Look up a Rust field name.
     pub fn from_id(id: &str) -> Option<Self> {
-        SELECTORS
+        LEGACY_SELECTORS
             .iter()
             .find(|row| row.id == id)
             .map(|row| row.selector)
@@ -293,7 +282,7 @@ impl Selector {
     }
 
     const fn registered(name: &[u8]) -> Option<Self> {
-        let mut rows = SELECTORS.as_slice();
+        let mut rows = LEGACY_SELECTORS.as_slice();
         while let [row, rest @ ..] = rows {
             if matches!(row.surface, SelectorSurface::Registered)
                 && equal(name, row.flag.as_bytes())
@@ -391,12 +380,10 @@ const fn hosts(
 macro_rules! rules {
     (@suppress None, $code:literal) => { None };
     (@suppress $scope:ident, $code:literal) => { Some(SuppressToken::$scope($code)) };
-    (@suppress $scope:ident $token:literal, $code:literal) => { Some(SuppressToken::$scope($token)) };
     ($(
         $variant:ident = $number:literal, $code:literal, $label:literal, $category:literal {
-            aliases: $aliases:expr, config_key: $key:expr,
             selector: $selector:expr, shared_mcp: $shared:literal, lsp: $lsp:literal,
-            suppress: $scope:ident $($token:literal)?,
+            suppress: $scope:ident,
         }
     )*) => {
         /// Dense index into the rule table. Use [`Rule::number`] for stable identity.
@@ -418,8 +405,8 @@ macro_rules! rules {
         pub const RULES: [RuleDescriptor; Rule::COUNT] = [
             $(RuleDescriptor {
                 rule: Rule::$variant, number: $number, code: $code, label: $label,
-                aliases: $aliases, docs_category: $category, config_key: $key,
-                selector: $selector, suppress: rules!(@suppress $scope $($token)?, $code),
+                docs_category: $category,
+                selector: $selector, suppress: rules!(@suppress $scope, $code),
                 hosts: hosts($selector, $code, $lsp, $shared),
             },)*
         ];
@@ -434,387 +421,310 @@ macro_rules! rules {
 
 rules! {
     CodeDuplication = 300, "code-duplication", "Code Duplication", "duplication" {
-        aliases: &[], config_key: None,
         selector: None, shared_mcp: false, lsp: true,
         suppress: Line,
     }
     UnusedFile = 100, "unused-file", "Unused Files", "source" {
-        aliases: &[], config_key: Some("unused-files"),
         selector: Some(Selector::UnusedFiles), shared_mcp: false, lsp: true,
         suppress: File,
     }
     UnusedExport = 101, "unused-export", "Unused Exports", "source" {
-        aliases: &[], config_key: Some("unused-exports"),
         selector: Some(Selector::UnusedExports), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     UnusedType = 102, "unused-type", "Unused Types", "source" {
-        aliases: &[], config_key: Some("unused-types"),
         selector: Some(Selector::UnusedTypes), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     PrivateTypeLeak = 103, "private-type-leak", "Private Type Leaks", "source" {
-        aliases: &[], config_key: Some("private-type-leaks"),
         selector: Some(Selector::PrivateTypeLeaks), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     DeprecatedExportInUse = 104, "deprecated-export-in-use", "Deprecated Exports in Use", "source" {
-        aliases: &[], config_key: Some("deprecated-exports-in-use"),
         selector: Some(Selector::DeprecatedExportsInUse), shared_mcp: false, lsp: false,
         suppress: Line,
     }
     UnusedDependency = 105, "unused-dependency", "Unused Dependencies", "dependency" {
-        aliases: &[], config_key: Some("unused-dependencies"),
         selector: Some(Selector::UnusedDeps), shared_mcp: false, lsp: true,
         suppress: None,
     }
     UnusedDevDependency = 106, "unused-dev-dependency", "Unused Dev Dependencies", "dependency" {
-        aliases: &["unused-dev-deps", "unused-dev-dependencies"], config_key: Some("unused-dev-dependencies"),
         selector: Some(Selector::UnusedDeps), shared_mcp: true, lsp: true,
         suppress: None,
     }
     UnusedOptionalDependency = 107, "unused-optional-dependency", "Unused Optional Dependencies", "dependency" {
-        aliases: &["unused-optional-deps", "unused-optional-dependencies"], config_key: Some("unused-optional-dependencies"),
         selector: Some(Selector::UnusedDeps), shared_mcp: true, lsp: true,
         suppress: None,
     }
     UnusedEnumMember = 108, "unused-enum-member", "Unused Enum Members", "source" {
-        aliases: &[], config_key: Some("unused-enum-members"),
         selector: Some(Selector::UnusedEnumMembers), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     UnusedClassMember = 109, "unused-class-member", "Unused Class Members", "source" {
-        aliases: &[], config_key: Some("unused-class-members"),
         selector: Some(Selector::UnusedClassMembers), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     UnusedProtectedClassMember = 110, "unused-protected-class-member", "Unused Protected Class Members", "source" {
-        aliases: &["unused-protected-class-members"], config_key: Some("unused-protected-class-members"),
         selector: Some(Selector::UnusedProtectedClassMembers), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     NamespaceEscape = 111, "namespace-escape", "Namespace Escapes", "source" {
-        aliases: &["namespace-escapes"], config_key: Some("namespace-escapes"),
         selector: Some(Selector::NamespaceEscapes), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     TestOnlyExport = 112, "test-only-export", "Test-Only Exports", "source" {
-        aliases: &["test-only-exports"], config_key: Some("test-only-exports"),
         selector: Some(Selector::TestOnlyExports), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     LowSignalTest = 113, "low-signal-test", "Low-Signal Tests", "source" {
-        aliases: &["low-signal-tests"], config_key: Some("low-signal-tests"),
         selector: Some(Selector::LowSignalTests), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     UnusedNamespaceMember = 114, "unused-namespace-member", "Unused Namespace Members", "source" {
-        aliases: &["unused-namespace-members"], config_key: Some("unused-namespace-members"),
         selector: Some(Selector::UnusedNamespaceMembers), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     UnusedStoreMember = 115, "unused-store-member", "Unused Store Members", "framework" {
-        aliases: &["unused-store-members"], config_key: Some("unused-store-members"),
         selector: Some(Selector::UnusedStoreMembers), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     UnresolvedImport = 116, "unresolved-import", "Unresolved Imports", "dependency" {
-        aliases: &[], config_key: Some("unresolved-imports"),
         selector: Some(Selector::UnresolvedImports), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     UnlistedDependency = 117, "unlisted-dependency", "Unlisted Dependencies", "dependency" {
-        aliases: &[], config_key: Some("unlisted-dependencies"),
         selector: Some(Selector::UnlistedDeps), shared_mcp: false, lsp: true,
         suppress: None,
     }
     UnlistedBinary = 118, "unlisted-binary", "Unlisted Binaries", "dependency" {
-        aliases: &[], config_key: Some("unlisted-binaries"),
         selector: Some(Selector::UnlistedBinaries), shared_mcp: false, lsp: true,
         suppress: None,
     }
     DuplicateExport = 119, "duplicate-export", "Duplicate Exports", "source" {
-        aliases: &[], config_key: Some("duplicate-exports"),
         selector: Some(Selector::DuplicateExports), shared_mcp: false, lsp: true,
         suppress: File,
     }
     DuplicateExportAlias = 120, "duplicate-export-alias", "Duplicate Export Aliases", "source" {
-        aliases: &["duplicate-export-aliases"], config_key: Some("duplicate-export-aliases"),
         selector: Some(Selector::DuplicateExportAliases), shared_mcp: false, lsp: true,
         suppress: File,
     }
     TypeOnlyDependency = 121, "type-only-dependency", "Type-Only Dependencies", "dependency" {
-        aliases: &[], config_key: Some("type-only-dependencies"),
         selector: Some(Selector::MisplacedDeps), shared_mcp: false, lsp: true,
         suppress: None,
     }
     TestOnlyDependency = 122, "test-only-dependency", "Test-Only Dependencies", "dependency" {
-        aliases: &[], config_key: Some("test-only-dependencies"),
         selector: Some(Selector::MisplacedDeps), shared_mcp: true, lsp: true,
         suppress: None,
     }
     DevDependencyInProduction = 123, "dev-dependency-in-production", "Dev Dependencies Used in Production", "dependency" {
-        aliases: &[], config_key: Some("dev-dependencies-in-production"),
         selector: Some(Selector::MisplacedDeps), shared_mcp: true, lsp: true,
         suppress: None,
     }
     CircularDependency = 200, "circular-dependency", "Circular Dependencies", "architecture" {
-        aliases: &["circular-dependencies"], config_key: Some("circular-dependencies"),
         selector: Some(Selector::CircularDeps), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     ReExportCycle = 201, "re-export-cycle", "Re-Export Cycles", "architecture" {
-        aliases: &["re-export-cycles", "reexport-cycle", "reexport-cycles"], config_key: Some("re-export-cycle"),
         selector: Some(Selector::ReExportCycles), shared_mcp: false, lsp: true,
         suppress: File,
     }
     PackageCycle = 202, "package-cycle", "Package Cycles", "architecture" {
-        aliases: &["package-cycles"], config_key: Some("package-cycle"),
         selector: Some(Selector::PackageCycles), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     BoundaryViolation = 203, "boundary-violation", "Boundary Violations", "architecture" {
-        aliases: &[], config_key: Some("boundary-violation"),
         selector: Some(Selector::BoundaryViolations), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     BoundaryCoverage = 204, "boundary-coverage", "Boundary Coverage", "architecture" {
-        aliases: &["boundary-coverage-violations"], config_key: Some("boundary-violation"),
-        selector: Some(Selector::BoundaryViolations), shared_mcp: true, lsp: false,
-        suppress: File "boundary-violation",
+        selector: Some(Selector::BoundaryViolations), shared_mcp: true, lsp: true,
+        suppress: File,
     }
     BoundaryCallViolation = 205, "boundary-call-violation", "Boundary Call Violations", "architecture" {
-        aliases: &["boundary-calls", "boundary-call-violations"], config_key: Some("boundary-violation"),
-        selector: Some(Selector::BoundaryViolations), shared_mcp: true, lsp: false,
+        selector: Some(Selector::BoundaryViolations), shared_mcp: true, lsp: true,
         suppress: Line,
     }
     PolicyViolation = 206, "policy-violation", "Policy Violations", "architecture" {
-        aliases: &["policy-violations"], config_key: Some("policy-violation"),
         selector: Some(Selector::PolicyViolations), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     InvalidClientExport = 124, "invalid-client-export", "Invalid Client Exports", "framework" {
-        aliases: &["invalid-client-exports"], config_key: Some("invalid-client-export"),
         selector: Some(Selector::InvalidClientExports), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     MixedClientServerBarrel = 125, "mixed-client-server-barrel", "Mixed Client/Server Barrels", "framework" {
-        aliases: &["mixed-client-server-barrels"], config_key: Some("mixed-client-server-barrel"),
         selector: Some(Selector::MixedClientServerBarrels), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     MisplacedDirective = 126, "misplaced-directive", "Misplaced Directives", "framework" {
-        aliases: &["misplaced-directives"], config_key: Some("misplaced-directive"),
         selector: Some(Selector::MisplacedDirectives), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     UnprovidedInject = 127, "unprovided-inject", "Unprovided Injects", "framework" {
-        aliases: &["unprovided-injects"], config_key: Some("unprovided-injects"),
         selector: Some(Selector::UnprovidedInjects), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     UnrenderedComponent = 128, "unrendered-component", "Unrendered Components", "framework" {
-        aliases: &["unrendered-components"], config_key: Some("unrendered-components"),
         selector: Some(Selector::UnrenderedComponents), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     UnusedComponentProp = 129, "unused-component-prop", "Unused Component Props", "framework" {
-        aliases: &["unused-component-props"], config_key: Some("unused-component-props"),
         selector: Some(Selector::UnusedComponentProps), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     AbsentComponentProp = 130, "absent-component-prop", "Absent Optional Component Props", "framework" {
-        aliases: &["absent-component-props"], config_key: Some("absent-component-props"),
         selector: Some(Selector::AbsentComponentProps), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     ConstantParameter = 131, "constant-parameter", "Constant Parameters", "source" {
-        aliases: &["constant-parameters"], config_key: Some("constant-parameters"),
         selector: Some(Selector::ConstantParameters), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     UnusedComponentEmit = 132, "unused-component-emit", "Unused Component Emits", "framework" {
-        aliases: &["unused-component-emits"], config_key: Some("unused-component-emits"),
         selector: Some(Selector::UnusedComponentEmits), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     UnusedComponentInput = 133, "unused-component-input", "Unused Component Inputs", "framework" {
-        aliases: &["unused-component-inputs"], config_key: Some("unused-component-inputs"),
         selector: Some(Selector::UnusedComponentInputs), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     UnusedComponentOutput = 134, "unused-component-output", "Unused Component Outputs", "framework" {
-        aliases: &["unused-component-outputs"], config_key: Some("unused-component-outputs"),
         selector: Some(Selector::UnusedComponentOutputs), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     UnusedSvelteEvent = 135, "unused-svelte-event", "Unused Svelte Events", "framework" {
-        aliases: &["unused-svelte-events"], config_key: Some("unused-svelte-events"),
         selector: Some(Selector::UnusedSvelteEvents), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     UnusedServerAction = 136, "unused-server-action", "Unused Server Actions", "framework" {
-        aliases: &["unused-server-actions"], config_key: Some("unused-server-actions"),
         selector: Some(Selector::UnusedServerActions), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     UnusedLoadDataKey = 137, "unused-load-data-key", "Unused Load Data Keys", "framework" {
-        aliases: &["unused-load-data-keys"], config_key: Some("unused-load-data-keys"),
         selector: Some(Selector::UnusedLoadDataKeys), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     UnusedEffectLayer = 138, "unused-effect-layer", "Unused Effect Layers", "framework" {
-        aliases: &["unused-effect-layers"], config_key: Some("unused-effect-layers"),
         selector: Some(Selector::UnusedEffectLayers), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     UnusedTaggedError = 139, "unused-tagged-error", "Unused Tagged Errors", "framework" {
-        aliases: &["unused-tagged-errors"], config_key: Some("unused-tagged-errors"),
         selector: Some(Selector::UnusedTaggedErrors), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     UnproducedCatchTag = 140, "unproduced-catch-tag", "Unproduced Catch Tags", "framework" {
-        aliases: &["unproduced-catch-tags"], config_key: Some("unproduced-catch-tags"),
         selector: Some(Selector::UnproducedCatchTags), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     RouteCollision = 141, "route-collision", "Route Collisions", "framework" {
-        aliases: &["route-collisions"], config_key: Some("route-collision"),
         selector: Some(Selector::RouteCollisions), shared_mcp: false, lsp: true,
         suppress: File,
     }
     DynamicSegmentNameConflict = 142, "dynamic-segment-name-conflict", "Dynamic Segment Conflicts", "framework" {
-        aliases: &["dynamic-segment-name-conflicts"], config_key: Some("dynamic-segment-name-conflict"),
         selector: Some(Selector::DynamicSegmentNameConflicts), shared_mcp: false, lsp: true,
         suppress: File,
     }
     StaleSuppression = 143, "stale-suppression", "Stale Suppressions", "source" {
-        aliases: &[], config_key: Some("stale-suppressions"),
         selector: Some(Selector::StaleSuppressions), shared_mcp: false, lsp: true,
         suppress: None,
     }
     MissingSuppressionReason = 144, "missing-suppression-reason", "Missing Suppression Reasons", "source" {
-        aliases: &["missing-suppression-reasons"], config_key: Some("require-suppression-reason"),
         selector: Some(Selector::StaleSuppressions), shared_mcp: true, lsp: false,
         suppress: None,
     }
     UnusedCatalogEntry = 145, "unused-catalog-entry", "Unused Catalog Entries", "dependency" {
-        aliases: &["catalog", "unused-catalog-entries"], config_key: Some("unused-catalog-entries"),
         selector: Some(Selector::UnusedCatalogEntries), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     EmptyCatalogGroup = 146, "empty-catalog-group", "Empty Catalog Groups", "dependency" {
-        aliases: &["empty-catalog", "empty-catalog-groups"], config_key: Some("empty-catalog-groups"),
         selector: Some(Selector::EmptyCatalogGroups), shared_mcp: false, lsp: true,
         suppress: None,
     }
     UnresolvedCatalogReference = 147, "unresolved-catalog-reference", "Unresolved Catalog References", "dependency" {
-        aliases: &["unresolved-catalog", "unresolved-catalog-references"], config_key: Some("unresolved-catalog-references"),
         selector: Some(Selector::UnresolvedCatalogReferences), shared_mcp: false, lsp: true,
         suppress: None,
     }
     UnusedDependencyOverride = 148, "unused-dependency-override", "Unused Dependency Overrides", "dependency" {
-        aliases: &["unused-dependency-overrides", "unused-override", "unused-overrides"], config_key: Some("unused-dependency-overrides"),
         selector: Some(Selector::UnusedDependencyOverrides), shared_mcp: false, lsp: true,
         suppress: None,
     }
     MisconfiguredDependencyOverride = 149, "misconfigured-dependency-override", "Misconfigured Dependency Overrides", "dependency" {
-        aliases: &["misconfigured-dependency-overrides", "misconfigured-override", "misconfigured-overrides"], config_key: Some("misconfigured-dependency-overrides"),
         selector: Some(Selector::MisconfiguredDependencyOverrides), shared_mcp: false, lsp: true,
         suppress: None,
     }
     SecuritySink = 500, "security-sink", "Security Sink Candidates", "security" {
-        aliases: &[], config_key: Some("security-sink"),
         selector: None, shared_mcp: false, lsp: true,
         suppress: Line,
     }
     SecurityClientServerLeak = 501, "security-client-server-leak", "Security Client-Server Leaks", "security" {
-        aliases: &[], config_key: Some("security-client-server-leak"),
         selector: None, shared_mcp: false, lsp: true,
         suppress: File,
     }
-    CoverageGaps = 301, "coverage-gaps", "Coverage Gaps", "health" {
-        aliases: &[], config_key: Some("coverage-gaps"),
+    CoverageGap = 301, "coverage-gap", "Coverage Gaps", "health" {
         selector: None, shared_mcp: false, lsp: false,
         suppress: File,
     }
     FeatureFlag = 400, "feature-flag", "Feature Flags", "flags" {
-        aliases: &[], config_key: Some("feature-flags"),
         selector: None, shared_mcp: false, lsp: false,
         suppress: Line,
     }
     Complexity = 302, "complexity", "Complexity", "health" {
-        aliases: &[], config_key: None,
         selector: None, shared_mcp: false, lsp: false,
         suppress: Line,
     }
     PropDrilling = 150, "prop-drilling", "Prop Drilling", "source" {
-        aliases: &[], config_key: Some("prop-drilling"),
         selector: None, shared_mcp: false, lsp: true,
         suppress: Line,
     }
     ThinWrapper = 151, "thin-wrapper", "Thin Wrappers", "source" {
-        aliases: &["thin-wrappers"], config_key: Some("thin-wrapper"),
         selector: None, shared_mcp: false, lsp: true,
         suppress: Line,
     }
     DuplicatePropShape = 152, "duplicate-prop-shape", "Duplicate Prop Shapes", "source" {
-        aliases: &["duplicate-prop-shapes"], config_key: Some("duplicate-prop-shape"),
         selector: None, shared_mcp: false, lsp: true,
         suppress: Line,
     }
     CssTokenDrift = 303, "css-token-drift", "CSS Token Drift", "health" {
-        aliases: &[], config_key: Some("css-token-drift"),
         selector: None, shared_mcp: false, lsp: false,
         suppress: Line,
     }
     CssDuplicateBlock = 304, "css-duplicate-block", "CSS Duplicate Block", "health" {
-        aliases: &[], config_key: Some("css-duplicate-block"),
         selector: None, shared_mcp: false, lsp: false,
         suppress: Line,
     }
     CssSelectorComplexity = 305, "css-selector-complexity", "CSS Selector Complexity", "health" {
-        aliases: &[], config_key: Some("css-selector-complexity"),
         selector: None, shared_mcp: false, lsp: false,
         suppress: Line,
     }
     CssDeadSurface = 306, "css-dead-surface", "CSS Dead Surface", "health" {
-        aliases: &[], config_key: Some("css-dead-surface"),
         selector: None, shared_mcp: false, lsp: false,
         suppress: Line,
     }
     CssBrokenReference = 307, "css-broken-reference", "CSS Broken Reference", "health" {
-        aliases: &[], config_key: Some("css-broken-reference"),
         selector: None, shared_mcp: false, lsp: false,
         suppress: Line,
     }
-    WeakenedTests = 600, "weakened-tests", "Weakened Tests", "audit" {
-        aliases: &[], config_key: Some("weakened-tests"),
+    WeakenedTest = 600, "weakened-test", "Weakened Tests", "audit" {
         selector: None, shared_mcp: false, lsp: false,
         suppress: Line,
     }
     AddedSuppression = 601, "added-suppression", "Added Suppressions", "audit" {
-        aliases: &[], config_key: Some("added-suppression"),
         selector: None, shared_mcp: false, lsp: false,
         suppress: Line,
     }
     TestOnlyBranch = 602, "test-only-branch", "Test-Only Branches", "audit" {
-        aliases: &[], config_key: Some("test-only-branch"),
         selector: None, shared_mcp: false, lsp: false,
         suppress: Line,
     }
     DivergedCloneSibling = 603, "diverged-clone-sibling", "Diverged Clone Siblings", "audit" {
-        aliases: &[], config_key: Some("diverged-clone-sibling"),
         selector: None, shared_mcp: false, lsp: false,
         suppress: Line,
     }
     AddedDependency = 604, "added-dependency", "Added Dependencies", "audit" {
-        aliases: &[], config_key: Some("added-dependency"),
         selector: None, shared_mcp: false, lsp: false,
         suppress: None,
     }
     SharedState = 207, "shared-state", "Shared-state inventory", "architecture" {
-        aliases: &[], config_key: None,
         selector: Some(Selector::SharedState), shared_mcp: false, lsp: false,
         suppress: Line,
     }
@@ -836,14 +746,6 @@ impl Rule {
         RULES
             .iter()
             .find(|row| row.code == code)
-            .map(|row| row.rule)
-    }
-
-    /// Resolve a canonical code or an accepted alias.
-    pub fn from_token(token: &str) -> Option<Self> {
-        RULES
-            .iter()
-            .find(|row| row.code == token || row.aliases.contains(&token))
             .map(|row| row.rule)
     }
 
@@ -1000,7 +902,7 @@ const fn validate_rules(rules: &[RuleDescriptor], selectors: &[SelectorDescripto
     }
 }
 
-const _: () = validate_rules(&RULES, &SELECTORS);
+const _: () = validate_rules(&RULES, &LEGACY_SELECTORS);
 
 /// Commands that accept rule names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -418,13 +418,13 @@ fn parse_selectors(
     field: &str,
     names: &[String],
 ) -> napi::Result<fallow_types::rules::SelectorSet> {
-    use fallow_types::rules::{SELECTORS, SelectorSurface};
+    use fallow_types::rules::{LEGACY_SELECTORS, SelectorSurface};
 
     let mut selected = fallow_types::rules::SelectorSet::empty();
     for name in names {
         let selector =
             fallow_types::rules::Selector::from_registry_selector(name).ok_or_else(|| {
-                let allowed = SELECTORS
+                let allowed = LEGACY_SELECTORS
                     .iter()
                     .filter(|row| row.surface == SelectorSurface::Registered)
                     .map(|row| row.flag)

@@ -5,18 +5,16 @@
 pub enum HostCapability {
     /// The host accepts this flag, field, selector or diagnostic code.
     Supported(&'static str),
-    /// The host accepts this deprecated alias.
-    LegacyAlias(&'static str),
     /// The host has no separate selector for this rule. The value identifies the reason.
     Unavailable(&'static str),
 }
 
 impl HostCapability {
-    /// Return the accepted name, including a deprecated alias.
+    /// Return the accepted name.
     #[must_use]
     pub const fn binding(self) -> Option<&'static str> {
         match self {
-            Self::Supported(name) | Self::LegacyAlias(name) => Some(name),
+            Self::Supported(name) => Some(name),
             Self::Unavailable(_) => None,
         }
     }

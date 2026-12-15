@@ -23,13 +23,23 @@ fn check_name(surface: &str, name: &str) {
     }
 }
 
-fn check_rule_names(manifest: &Value) {
+fn check_rule_names(manifest: &Value, results: &Value) {
     let rows = manifest["rules"].as_array().expect("manifest rules");
     assert!(!rows.is_empty());
     let mut codes = FxHashSet::default();
     for row in rows {
         let code = row["id"].as_str().expect("report code");
         let rule_id = row["rule_id"].as_str().expect("namespaced rule ID");
+        for field in ["aliases", "config_key", "filter_flag", "select"] {
+            assert!(row.get(field).is_none(), "rule {code} exposes {field}");
+        }
+        if !row["result_key"].is_null() {
+            let key = row["result_key"].as_str().expect("result member name");
+            assert!(
+                results.get(key).is_some(),
+                "rule {code} has no result member {key}"
+            );
+        }
         assert!(
             !code.is_empty() && codes.insert(code),
             "invalid or repeated rule code {code:?}"
@@ -79,10 +89,17 @@ fn public_names_use_the_current_vocabulary() {
     let read =
         |path: &str| serde_json::from_slice(&std::fs::read(root.join(path)).unwrap()).unwrap();
     let manifest = read("npm/fallow/capabilities.json");
-    check_rule_names(&manifest);
+    let output_schema: Value = read("docs/output-schema.json");
+    let results = &output_schema["definitions"]["AnalysisResults"]["properties"];
+    assert!(results.is_object());
+    check_rule_names(&cli, results);
+    check_rule_names(&manifest, results);
+    check_rule_names(&read("npm/fallow/rule-registry.json"), results);
     check_json("capabilities", &manifest);
-    for path in ["docs/output-schema.json", "schema.json"] {
-        let mut schema: Value = read(path);
+    for (path, mut schema) in [
+        ("docs/output-schema.json", output_schema),
+        ("schema.json", read("schema.json")),
+    ] {
         // Code Climate specifies the literal type of a finding.
         if path == "docs/output-schema.json" {
             let kind = &mut schema["definitions"]["CodeClimateFindingKind"]["oneOf"][0]["const"];

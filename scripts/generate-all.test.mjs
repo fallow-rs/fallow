@@ -127,7 +127,7 @@ test("ruleRegistry orders rules by registry index, then by id", () => {
   const text = ruleRegistry(schema);
   assert.ok(text.endsWith("}\n"));
   const parsed = JSON.parse(text);
-  assert.equal(parsed.schema_version, 1);
+  assert.equal(parsed.schema_version, 2);
   assert.equal(parsed.source, "fallow schema rules");
   assert.deepEqual(
     parsed.rules.map(({ id }) => id),

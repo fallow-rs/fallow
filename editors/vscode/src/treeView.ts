@@ -67,6 +67,8 @@ const CATEGORY_ICONS: Record<FindingCategory, string> = {
   "re-export-cycles": "sync-ignored",
   "package-cycles": "sync",
   "boundary-violation": "symbol-namespace",
+  "boundary-coverage": "symbol-namespace",
+  "boundary-call-violation": "symbol-namespace",
   "policy-violations": "symbol-namespace",
   "stale-suppressions": "trash",
   "unused-catalog-entries": "package",
@@ -787,8 +789,9 @@ export class DeadCodeTreeProvider implements vscode.TreeDataProvider<DeadCodeIte
       );
     }
 
-    const boundaryItems = [
-      ...(this.result.boundary_violations?.map(
+    addCategory(
+      "boundary-violation",
+      (this.result.boundary_violations ?? []).map(
         (v) =>
           new FindingItem(
             `${v.from_zone} -> ${v.to_zone}`,
@@ -797,19 +800,28 @@ export class DeadCodeTreeProvider implements vscode.TreeDataProvider<DeadCodeIte
             v.col,
             "boundary-violation",
           ),
-      ) ?? []),
-      ...(this.result.boundary_coverage_violations?.map(
+      ),
+    );
+    addCategory(
+      "boundary-coverage",
+      (this.result.boundary_coverage_violations ?? []).map(
         (v) =>
-          new FindingItem("Unmatched boundary zone", v.path, v.line, v.col, "boundary-violation"),
-      ) ?? []),
-      ...(this.result.boundary_call_violations?.map(
+          new FindingItem("Unmatched boundary zone", v.path, v.line, v.col, "boundary-coverage"),
+      ),
+    );
+    addCategory(
+      "boundary-call-violation",
+      (this.result.boundary_call_violations ?? []).map(
         (v) =>
-          new FindingItem(`${v.zone}: ${v.callee}`, v.path, v.line, v.col, "boundary-violation"),
-      ) ?? []),
-    ];
-    if (boundaryItems.length > 0) {
-      addCategory("boundary-violation", boundaryItems);
-    }
+          new FindingItem(
+            `${v.zone}: ${v.callee}`,
+            v.path,
+            v.line,
+            v.col,
+            "boundary-call-violation",
+          ),
+      ),
+    );
 
     if (this.result.policy_violations) {
       addCategory(

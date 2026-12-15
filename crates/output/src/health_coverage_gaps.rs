@@ -67,7 +67,7 @@ impl UntestedFileFinding {
                 auto_fixable: false,
                 description: format!("Suppress coverage gap reporting for `{display_path}`"),
                 note: None,
-                comment: Some("// fallow-ignore-file coverage-gaps".to_string()),
+                comment: Some("// fallow-ignore-file coverage-gap".to_string()),
             },
         ];
         Self { file, actions }
@@ -119,7 +119,7 @@ impl UntestedExportFinding {
                 auto_fixable: false,
                 description: format!("Suppress coverage gap reporting for `{display_path}`"),
                 note: None,
-                comment: Some("// fallow-ignore-file coverage-gaps".to_string()),
+                comment: Some("// fallow-ignore-file coverage-gap".to_string()),
             },
         ];
         Self { export, actions }
@@ -184,7 +184,7 @@ impl MockedSeamFinding {
                 auto_fixable: false,
                 description: format!("Suppress coverage gap reporting for `{importer}`"),
                 note: None,
-                comment: Some("// fallow-ignore-file coverage-gaps".to_string()),
+                comment: Some("// fallow-ignore-file coverage-gap".to_string()),
             },
         ];
         Self { seam, actions }

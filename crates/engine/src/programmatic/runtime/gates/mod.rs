@@ -754,7 +754,7 @@ pub struct CombinedGateInputs<'a> {
     /// The number of findings in the health section whose `complexity-*`
     /// rule is `error`, when it ran.
     pub health_blocking_findings: Option<usize>,
-    /// The coverage-gap gate of the health section when the `coverage-gaps`
+    /// The coverage-gap gate of the health section when the `coverage-gap`
     /// rule is `error`: whether the run has gaps.
     pub health_coverage_gaps: Option<bool>,
     /// The `parse-error` gate, when it is armed. The combined run applies it

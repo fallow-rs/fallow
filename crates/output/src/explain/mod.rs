@@ -522,22 +522,50 @@ pub const CHECK_RULES: &[RuleDef] = &[
     },
 ];
 
+/// Report codes for detectors with more specific finding descriptions.
+const FAMILY_RULES: &[RuleDef] = &[
+    RuleDef {
+        id: "fallow/coverage-gap",
+        category: "Health",
+        name: "Coverage gap",
+        short: "Tests do not reach a file or export that production code uses",
+        full: "A file or export is reachable from a production entry point. Fallow found no path to it from a test. Review the untested files and exports before you change the code.",
+        docs_path: "rules/coverage-gap",
+    },
+    RuleDef {
+        id: "fallow/complexity",
+        category: "Health",
+        name: "Complexity",
+        short: "A function exceeds a configured complexity limit",
+        full: "Review the measured complexity and the applicable threshold. Extract a branch or simplify a condition to reduce the number of paths through the function.",
+        docs_path: "rules/complexity",
+    },
+    RuleDef {
+        id: "security/security-sink",
+        category: "Security",
+        name: "Security sink",
+        short: "A value reaches a sensitive operation",
+        full: "The finding identifies a candidate for review. Its category describes the operation. Check where the value comes from and how the application validates it.",
+        docs_path: "rules/security-sink",
+    },
+    RuleDef {
+        id: "security/security-client-server-leak",
+        category: "Security",
+        name: "Client-server leak",
+        short: "Client code can reach a server-only value",
+        full: "Check the reported import path and keep server-only values outside modules that run in the browser.",
+        docs_path: "rules/security-client-server-leak",
+    },
+];
+
 /// Look up a rule definition by its SARIF rule ID across all rule sets.
 #[must_use]
 pub fn rule_by_id(id: &str) -> Option<&'static RuleDef> {
-    CHECK_RULES
-        .iter()
-        .chain(HEALTH_RULES.iter())
-        .chain(DUPLICATION_RULES.iter())
-        .chain(FLAGS_RULES.iter())
-        .chain(SECURITY_RULES.iter())
-        .chain(AUDIT_RULES.iter())
-        .chain(MUTATION_RULES.iter())
-        .find(|r| r.id == id)
+    all_rules().find(|rule| rule.id == id)
 }
 
 /// Every registered rule in registry order: dead-code, health, duplication,
-/// flags, security, audit, then mutation. The order is the `fallow schema`
+/// flags, security, audit, mutation and shared detectors. The order is the `fallow schema`
 /// `rules` order and the `fallow://rules` resource order.
 pub fn all_rules() -> impl Iterator<Item = &'static RuleDef> {
     CHECK_RULES
@@ -548,6 +576,7 @@ pub fn all_rules() -> impl Iterator<Item = &'static RuleDef> {
         .chain(SECURITY_RULES.iter())
         .chain(AUDIT_RULES.iter())
         .chain(MUTATION_RULES.iter())
+        .chain(FAMILY_RULES.iter())
 }
 
 /// The command that reports the rule. Architecture rules share the
@@ -555,7 +584,13 @@ pub fn all_rules() -> impl Iterator<Item = &'static RuleDef> {
 #[must_use]
 pub fn rule_command(rule: &RuleDef) -> &'static str {
     let owns = |rules: &[RuleDef]| rules.iter().any(|candidate| candidate.id == rule.id);
-    if owns(HEALTH_RULES) {
+    if owns(FAMILY_RULES) {
+        if rule.id.starts_with("security/") {
+            "security"
+        } else {
+            "health"
+        }
+    } else if owns(HEALTH_RULES) {
         "health"
     } else if owns(DUPLICATION_RULES) {
         "duplication"
@@ -583,57 +618,30 @@ pub fn bare_rule_id(rule: &RuleDef) -> &'static str {
     rule.id.split_once('/').map_or(rule.id, |(_, bare)| bare)
 }
 
-/// The `rules.*` key of `rule` alone: the `config_key` of its finding kind, or
-/// for a complexity or file-length finding the `complexity-*` rule that
-/// decides if the finding fails the run. `None` when no key belongs to this
-/// rule only. `high-complexity` has none: it takes the most severe of the
-/// cyclomatic and cognitive rules.
-#[must_use]
-pub fn rule_config_key(rule: &RuleDef) -> Option<&'static str> {
-    let bare = bare_rule_id(rule);
-    fallow_types::finding_meta::finding_meta_by_code(bare)
-        .and_then(|meta| meta.config_key.map(|_| meta.code))
-        .or(match bare {
-            "high-cyclomatic-complexity" => Some("complexity-cyclomatic"),
-            "high-cognitive-complexity" => Some("complexity-cognitive"),
-            "high-crap-score" => Some("complexity-crap"),
-            "long-file" => Some("complexity-file-lines"),
-            _ => None,
-        })
-}
-
-/// The `rules.*` config key whose default severity gates findings of `rule`:
-/// the key of [`rule_config_key`], else the key of the shared rule its
-/// suppression token names (every tainted-sink catalogue category is gated
-/// by `security-sink`, coverage findings by `coverage-gaps`). `None` for
-/// findings with no `rules.*` gate at all (combined complexity, duplication
-/// metrics, refactoring targets, runtime-coverage verdicts); a suppression
-/// token that is not a `rules.*` key (`code-duplication`, `feature-flag`)
-/// yields `None` too, so every returned key resolves in
-/// [`default_rule_severities`].
-///
-/// Shared by `fallow schema` and the `fallow://rules` MCP resource so
-/// the two never disagree on which default severity a finding inherits.
+/// The severity that gates this finding. Some detectors report more than
+/// one kind of finding under the same severity.
 #[must_use]
 pub fn rule_severity_key(rule: &RuleDef) -> Option<&'static str> {
-    let bare = bare_rule_id(rule);
-    let candidate = rule_config_key(rule)
-        .or_else(|| {
-            fallow_types::finding_meta::finding_meta_by_code(bare)
-                .and_then(|meta| meta.suppress_token())
-        })
-        .or_else(|| match rule_command(rule) {
-            "security" => Some(if bare == "client-server-leak" {
-                "security-client-server-leak"
-            } else {
-                "security-sink"
-            }),
-            "health" if matches!(bare, "untested-file" | "untested-export") => {
-                Some("coverage-gaps")
-            }
-            _ => None,
-        })?;
-    is_rule_severity_key(candidate).then_some(candidate)
+    let code = bare_rule_id(rule);
+    let key = match code {
+        "high-cyclomatic-complexity" => "complexity-cyclomatic",
+        "high-cognitive-complexity" => "complexity-cognitive",
+        "high-crap-score" => "complexity-crap",
+        "long-file" => "complexity-file-lines",
+        "untested-file" | "untested-export" => "coverage-gap",
+        "client-server-leak" | "security-client-server-leak" => "security-client-server-leak",
+        _ if rule_command(rule) == "security" => "security-sink",
+        _ => code,
+    };
+    is_rule_severity_key(key).then_some(key)
+}
+
+/// Explain a shared setting only when the finding has a more specific name.
+#[must_use]
+pub fn shared_severity_note(rule: &RuleDef) -> Option<String> {
+    rule_severity_key(rule)
+        .filter(|key| *key != bare_rule_id(rule))
+        .map(|code| format!("Set rules.{code} to configure the severity of this finding."))
 }
 
 /// Build the docs URL for a rule.
@@ -669,137 +677,10 @@ pub struct RuleGuide {
     pub how_to_fix: &'static str,
 }
 
-/// Look up a rule from a user-facing token.
-///
-/// Accepts canonical SARIF ids (`fallow/unused-export`), finding tokens
-/// (`unused-export`), and common CLI filter spellings (`unused-exports`).
+/// Resolve an exact report code or its namespaced SARIF ID.
 #[must_use]
 pub fn rule_by_token(token: &str) -> Option<&'static RuleDef> {
-    let trimmed = token.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    if let Some(rule) = rule_by_id(trimmed) {
-        return Some(rule);
-    }
-    let normalized = trimmed
-        .strip_prefix("fallow/")
-        .unwrap_or(trimmed)
-        .trim_start_matches("--")
-        .replace('_', "-")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join("-");
-    if let Some(rule) = dead_code_registry_rule(&normalized) {
-        return Some(rule);
-    }
-    if let Some(rule) = rule_by_id(&format!("fallow/{normalized}")) {
-        return Some(rule);
-    }
-    let alias = health_alias_id(&normalized)
-        .or_else(|| security_alias_id(&normalized))
-        .or_else(|| policy_alias_id(&normalized));
-    if let Some(id) = alias
-        && let Some(rule) = rule_by_id(id)
-    {
-        return Some(rule);
-    }
-    let security_token = normalized.strip_prefix("security-").unwrap_or(&normalized);
-    let security_id = format!("security/{security_token}");
-    if let Some(rule) = rule_by_id(&security_id) {
-        return Some(rule);
-    }
-    let singular = normalized
-        .strip_suffix('s')
-        .filter(|_| normalized != "unused-class")
-        .unwrap_or(&normalized);
-    let singular_security_token = singular.strip_prefix("security-").unwrap_or(singular);
-    let singular_security_id = format!("security/{singular_security_token}");
-    if let Some(rule) = rule_by_id(&singular_security_id) {
-        return Some(rule);
-    }
-    let id = format!("fallow/{singular}");
-    rule_by_id(&id).or_else(|| {
-        CHECK_RULES
-            .iter()
-            .chain(HEALTH_RULES.iter())
-            .chain(DUPLICATION_RULES.iter())
-            .chain(FLAGS_RULES.iter())
-            .chain(SECURITY_RULES.iter())
-            .chain(AUDIT_RULES.iter())
-            .chain(MUTATION_RULES.iter())
-            .find(|rule| {
-                rule.docs_path.ends_with(&normalized)
-                    || rule.docs_path.ends_with(singular)
-                    || rule_result_meta(rule).is_some_and(|meta| {
-                        meta.meta_docs_path.ends_with(&normalized)
-                            || meta.meta_docs_path.ends_with(singular)
-                            || meta.meta_name.eq_ignore_ascii_case(trimmed)
-                    })
-                    || rule.name.eq_ignore_ascii_case(trimmed)
-            })
-    })
-}
-
-fn dead_code_registry_rule(normalized: &str) -> Option<&'static RuleDef> {
-    let meta = fallow_types::finding_meta::finding_meta_for_contract_token(normalized)?;
-    CHECK_RULES
-        .iter()
-        .find(|rule| rule.id.strip_prefix("fallow/") == Some(meta.code))
-}
-
-fn policy_alias_id(normalized: &str) -> Option<&'static str> {
-    match normalized.to_ascii_lowercase().as_str() {
-        "banned-dependency" | "banned-dependencies" | "banneddependencies" => {
-            Some("fallow/policy-violation")
-        }
-        _ => None,
-    }
-}
-
-fn health_alias_id(normalized: &str) -> Option<&'static str> {
-    match normalized {
-        "complexity" | "high-complexity" => Some("fallow/high-complexity"),
-        "cyclomatic" | "high-cyclomatic" | "high-cyclomatic-complexity" => {
-            Some("fallow/high-cyclomatic-complexity")
-        }
-        "cognitive" | "high-cognitive" | "high-cognitive-complexity" => {
-            Some("fallow/high-cognitive-complexity")
-        }
-        "crap" | "high-crap" | "high-crap-score" => Some("fallow/high-crap-score"),
-        "long-file" | "file-lines" | "max-file-lines" | "complexity-file-lines" => {
-            Some("fallow/long-file")
-        }
-        "duplication"
-        | "code-duplication"
-        | "introduced-clone-group"
-        | "introduced-clone-groups" => Some("fallow/code-duplication"),
-        "feature-flag" | "feature-flags" | "flags" => Some("fallow/feature-flag"),
-        "flag-retirement" | "flag-retirement-candidate" | "retirement" => {
-            Some("fallow/flag-retirement-candidate")
-        }
-        _ => None,
-    }
-}
-
-fn security_alias_id(normalized: &str) -> Option<&'static str> {
-    match normalized {
-        "security"
-        | "security-candidate"
-        | "security-candidates"
-        | "tainted-sink"
-        | "tainted-sinks"
-        | "security-sink"
-        | "security-sinks" => Some("security/tainted-sink"),
-        "client-server-leak"
-        | "client-server-leaks"
-        | "security-client-server-leak"
-        | "security-client-server-leaks" => Some("security/client-server-leak"),
-        "hardcoded-secret" | "hardcoded-secrets" | "hard-coded-secret" | "hard-coded-secrets" => {
-            Some("security/hardcoded-secret")
-        }
-        _ => None,
-    }
+    all_rules().find(|rule| rule.id == token || bare_rule_id(rule) == token)
 }
 
 /// The "Why it matters" text of `rule`: what goes wrong when the finding
@@ -852,9 +733,9 @@ fn flags_rule_guide(id: &str) -> Option<RuleGuide> {
 
 fn audit_rule_guide(id: &str) -> Option<RuleGuide> {
     Some(match id {
-        "fallow/weakened-tests" => RuleGuide {
+        "fallow/weakened-test" => RuleGuide {
             example: "A change turns `it('charges tax', ...)` into `it.skip('charges tax', ...)`, or lowers `coverage.thresholds.lines` from 90 to 70.",
-            how_to_fix: "Check whether weakening the test or threshold is intentional. If so, suppress the finding with `// fallow-ignore-next-line weakened-tests` (or `fallow-ignore-file` for file-level changes), or disable the rule for that path in `overrides`.",
+            how_to_fix: "Check whether weakening the test or threshold is intentional. If so, suppress the finding with `// fallow-ignore-next-line weakened-test` (or `fallow-ignore-file` for file-level changes), or disable the rule for that path in `overrides`.",
         },
         "fallow/added-suppression" => RuleGuide {
             example: "A change adds `// @ts-expect-error` above a call instead of fixing the underlying type error.",
@@ -1140,7 +1021,7 @@ fn health_runtime_rule_guide(id: &str) -> Option<RuleGuide> {
             example: "`applyDiscount` puts an `if` inside a `for` inside another `if`, with a `continue` and a `&&` chain in the inner block. Each nesting level adds to the score, which reaches 21 while `health.maxCognitive` is 15.",
             how_to_fix: COMPLEXITY_FIX,
         },
-        "fallow/high-complexity" => RuleGuide {
+        "fallow/complexity" | "fallow/high-complexity" => RuleGuide {
             example: "`parseRow` has a cyclomatic complexity of 24 and a cognitive complexity of 31, exceeding both thresholds with many deeply nested paths.",
             how_to_fix: COMPLEXITY_FIX,
         },
@@ -1160,7 +1041,7 @@ fn health_runtime_rule_guide(id: &str) -> Option<RuleGuide> {
             example: "`src/utils` contains 10 functions across 2 files: `src/main.ts` and `src/report.ts` import 8 of them through its barrel file, leaving only 2 internal helpers.",
             how_to_fix: "Group functions by caller domain into smaller modules with focused APIs, or colocate single-caller helpers next to their caller. If a wide helper directory is intentional, add it to `health.shallowDirectories.ignore`.",
         },
-        "fallow/untested-file" => RuleGuide {
+        "fallow/coverage-gap" | "fallow/untested-file" => RuleGuide {
             example: "`src/routes/checkout.ts` imports `src/billing/invoice.ts`, and no test file imports either module directly or transitively.",
             how_to_fix: UNTESTED_FIX,
         },
@@ -1190,11 +1071,11 @@ fn duplication_rule_guide(id: &str) -> Option<RuleGuide> {
 
 fn security_rule_guide(id: &str) -> Option<RuleGuide> {
     Some(match id {
-        "security/tainted-sink" => RuleGuide {
+        "security/security-sink" | "security/tainted-sink" => RuleGuide {
             example: "A non-literal request field reaches a sink such as `security/sql-injection` or `security/dangerous-html`. The finding is an unverified candidate that needs trace review.",
             how_to_fix: "Trace the source, sink, sanitization, and runtime context. Fix confirmed vulnerabilities with parameterization, escaping, validation, or safer APIs, and suppress reviewed false positives with a reason.",
         },
-        "security/client-server-leak" => RuleGuide {
+        "security/security-client-server-leak" | "security/client-server-leak" => RuleGuide {
             example: "A `\"use client\"` module imports code that statically reads a non-public `process.env` or `import.meta.env` variable.",
             how_to_fix: "Keep non-public environment reads on the server, expose needed values through an API boundary, or rename intentionally public variables with your framework's public prefix. For `server-only-import` findings in a React Router `.server` module, move the call into `loader`, `action`, `middleware`, or `headers`, or move client-needed code out of the `.server` module. In Next.js, keep server-only imports out of the `\"use client\"` import graph (`next/dynamic(..., { ssr: false })`-only loads are excluded automatically, though wrappers fallow does not model may still need suppression).",
         },
@@ -1320,7 +1201,7 @@ pub fn serialize_explain_programmatic_json(
         .map(crate::wire::into_report)
 }
 
-/// Structured error for an unrecognized `fallow explain` rule, with
+/// Structured error for an unrecognized `fallow explain` rule code, with
 /// suggestions matched to whether the token looks security-related.
 #[must_use]
 pub fn unknown_explain_error(rule: &str) -> crate::ProgrammaticError {
@@ -1338,7 +1219,7 @@ pub fn unknown_explain_error(rule: &str) -> crate::ProgrammaticError {
         )
     } else {
         format!(
-            "unknown rule '{rule}'. Try values like unused files, unused-export, high complexity, or code duplication"
+            "unknown rule '{rule}'. Try values like unused-file, unused-export, high-complexity, or code-duplication"
         )
     };
     crate::ProgrammaticError::new(message, 2).with_code("unknown_rule")
@@ -1576,12 +1457,12 @@ pub const DUPLICATION_RULES: &[RuleDef] = &[RuleDef {
 /// Rule definitions for the diff-risk rules of `fallow audit`.
 pub const AUDIT_RULES: &[RuleDef] = &[
     RuleDef {
-        id: "fallow/weakened-tests",
+        id: "fallow/weakened-test",
         category: "Audit",
         name: "Weakened Tests",
         short: "The change weakens tests or a coverage threshold",
-        full: "`fallow audit` compares the base and head versions of each changed file and reports how tests or gates were weakened in `kind`: `skip-only` (a new `.skip`, `.only`, `xit`, or `fit`), `removed-tests` (fewer test cases in a file when the total across changed test files also dropped), `assertion-drop` (fewer `expect`, `assert`, or `should` calls in a test file with no test case removed), `coverage-threshold` (a looser coverage or quality threshold), `rule-severity` (a weaker rule severity in the fallow config file, such as `error` to `off`, a removed rule with a weaker default, or a new `overrides` entry disabling a rule for some paths), or `ignore-pattern` (a new or broader ignore entry, or a removed `!` negation in `ignorePatterns` or `ignoreFindings`). Tracked config keys are `ignorePatterns`, `ignoreFindings`, `production.ignore`, `health.ignore`, `duplication.ignore`, `duplication.ignoredClones`, `entry`, `supportEntry`, `dynamicallyLoaded`, `publicPackages`, `usedClassMembers`, `ignoreDependencies`, `ignoreBinaries`, `ignoreUnresolvedImports`, `ignoreExports`, `ignoreCatalogReferences`, `ignoreDependencyOverrides`, and `boundaries.coverage.allowUnmatched`. Entries already covered by the base config file or built-in defaults are skipped. Config checks follow relative `extends` files (skipping `npm:` packages and `https://` URLs that cannot be read at the base commit). For `rule-severity` and `ignore-pattern`, fallow applies the stricter of the base and head `weakened-tests` severities and ignores suppression comments in the head config file, so disabling the rule in the same diff still triggers it. Removed tests or assertions are skipped when the deleted lines reference symbols or fixture directories removed in the same diff (excluding names still defined in changed files, names only imported by deleted files, existing directories, and reserved words like `import`). An assertion drop triggers only when assertions make up at least half of the removed code lines, avoiding noise when setup moves into a helper. Defaults to `warn`.",
-        docs_path: "rules/weakened-tests",
+        full: "`fallow audit` compares the base and head versions of each changed file and reports how tests or gates were weakened in `kind`: `skip-only` (a new `.skip`, `.only`, `xit`, or `fit`), `removed-tests` (fewer test cases in a file when the total across changed test files also dropped), `assertion-drop` (fewer `expect`, `assert`, or `should` calls in a test file with no test case removed), `coverage-threshold` (a looser coverage or quality threshold), `rule-severity` (a weaker rule severity in the fallow config file, such as `error` to `off`, a removed rule with a weaker default, or a new `overrides` entry disabling a rule for some paths), or `ignore-pattern` (a new or broader ignore entry, or a removed `!` negation in `ignorePatterns` or `ignoreFindings`). Tracked config keys are `ignorePatterns`, `ignoreFindings`, `production.ignore`, `health.ignore`, `duplication.ignore`, `duplication.ignoredClones`, `entry`, `supportEntry`, `dynamicallyLoaded`, `publicPackages`, `usedClassMembers`, `ignoreDependencies`, `ignoreBinaries`, `ignoreUnresolvedImports`, `ignoreExports`, `ignoreCatalogReferences`, `ignoreDependencyOverrides`, and `boundaries.coverage.allowUnmatched`. Entries already covered by the base config file or built-in defaults are skipped. Config checks follow relative `extends` files (skipping `npm:` packages and `https://` URLs that cannot be read at the base commit). For `rule-severity` and `ignore-pattern`, fallow applies the stricter of the base and head `weakened-test` severities and ignores suppression comments in the head config file, so disabling the rule in the same diff still triggers it. Removed tests or assertions are skipped when the deleted lines reference symbols or fixture directories removed in the same diff (excluding names still defined in changed files, names only imported by deleted files, existing directories, and reserved words like `import`). An assertion drop triggers only when assertions make up at least half of the removed code lines, avoiding noise when setup moves into a helper. Defaults to `warn`.",
+        docs_path: "rules/weakened-test",
     },
     RuleDef {
         id: "fallow/added-suppression",

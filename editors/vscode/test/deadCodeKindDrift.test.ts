@@ -32,13 +32,13 @@ import type { TestTreeItem } from "./vscodeTreeMock.js";
  *   `DuplicationTreeProvider` (clone families), not the dead-code tree. There is
  *   no `FallowCheckResult` field for it (it lives in `DuplicationOutput`).
  *
- * Security (`security-sink`, `security-client-server-leak`), coverage-gap, and
- * feature-flag codes are not present in `DIAGNOSTIC_CATEGORIES` (the bundled
- * fallback list) at all, so they need no explicit exclusion entry; the runtime
- * completeness assertion below tolerates their absence by only requiring that
- * every code PRESENT in `DIAGNOSTIC_CATEGORIES` is either mapped or excluded.
+ * - The security tree owns the sink and client-server leak diagnostics.
  */
-const NON_DEAD_CODE_CODES = new Set<string>(["code-duplication"]);
+const NON_DEAD_CODE_CODES = new Set<string>([
+  "code-duplication",
+  "security-sink",
+  "security-client-server-leak",
+]);
 
 /**
  * Dead-code codes that the sidebar renders but does not count. The opt-in
@@ -266,7 +266,13 @@ const DEAD_CODE_WIRING = {
   "unused-effect-layer": {
     field: "unused_effect_layers",
     category: "unused-effect-layer",
-    finding: { ...loc, name: "CacheLive", kind: "top_level", dead_consumers: ["OrphanLive"], actions: [] },
+    finding: {
+      ...loc,
+      name: "CacheLive",
+      kind: "top_level",
+      dead_consumers: ["OrphanLive"],
+      actions: [],
+    },
   },
   "unused-tagged-error": {
     field: "unused_tagged_errors",
@@ -433,14 +439,12 @@ const DEAD_CODE_WIRING = {
   },
   "boundary-coverage": {
     field: "boundary_coverage_violations",
-    category: "boundary-violation",
-    diagnosticCode: "boundary-violation",
+    category: "boundary-coverage",
     finding: { ...loc, actions: [] },
   },
   "boundary-call-violation": {
     field: "boundary_call_violations",
-    category: "boundary-violation",
-    diagnosticCode: "boundary-violation",
+    category: "boundary-call-violation",
     finding: { ...loc, zone: "ui", callee: "cp.exec", pattern: "child_process.*", actions: [] },
   },
   "policy-violation": {

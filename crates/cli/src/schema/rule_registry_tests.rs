@@ -45,60 +45,34 @@ fn unused_catalog_entry_row_gives_the_yaml_suppression_comment() {
     );
 }
 
-/// Filter flags in the manifest must exist on the live clap command,
-/// and the shared dead-code filter-flag list must be fully represented.
 #[test]
-fn filter_flags_exist_on_live_clap_commands() {
+fn manifest_names_select_exactly_one_rule() {
+    use fallow_types::rules::{RuleSet, resolve_rule_names};
     let schema = schema();
+    assert!(schema.get("issue_types").is_none());
     let rows = schema["rules"].as_array().unwrap();
-    let dead_code_flags = subcommand_flags("dead-code");
-    let health_flags = subcommand_flags("health");
-    let architecture_flags = subcommand_flags("architecture");
-
-    let registered: FxHashSet<_> = RULES
-        .iter()
-        .filter_map(|row| row.hosts.cli.binding())
-        .collect();
-    let mut seen_dead_code_filters: FxHashSet<&str> = FxHashSet::default();
+    let dead_code = subcommand_flags("dead-code");
+    let architecture = subcommand_flags("architecture");
+    for flags in [&dead_code, &architecture] {
+        assert!(flags.contains("--only-rules") && flags.contains("--skip-rules"));
+    }
     for row in rows {
-        let Some(flag) = row["filter_flag"].as_str() else {
-            continue;
-        };
-        match row["command"].as_str().unwrap() {
-            "architecture" => {
-                assert!(
-                    architecture_flags.contains(flag),
-                    "row {} filter_flag {flag} does not exist on the architecture subcommand",
-                    row["id"]
-                );
-            }
-            "dead-code" => {
-                assert!(
-                    registered.contains(flag),
-                    "row {} filter_flag {flag} is not in the shared DEAD_CODE_FILTER_FLAGS list",
-                    row["id"]
-                );
-                assert!(
-                    dead_code_flags.contains(flag),
-                    "row {} filter_flag {flag} does not exist on the dead-code subcommand",
-                    row["id"]
-                );
-                seen_dead_code_filters.insert(flag);
-            }
-            "health" => {
-                assert!(
-                    health_flags.contains(flag),
-                    "row {} filter_flag {flag} does not exist on the health subcommand",
-                    row["id"]
-                );
-            }
-            other => panic!("unexpected filter_flag on command {other}"),
+        for removed in ["aliases", "config_key", "filter_flag", "select"] {
+            assert!(row.get(removed).is_none(), "{removed} in {row}");
         }
     }
-    for flag in &registered {
-        assert!(
-            seen_dead_code_filters.contains(flag),
-            "shared filter flag {flag} is not represented by any rules row"
+    for rule in &RULES {
+        let Some(surface) = rule.surface() else {
+            continue;
+        };
+        let row = rows
+            .iter()
+            .find(|row| row["id"] == rule.code)
+            .expect(rule.code);
+        assert_eq!(row["only_rules"], rule.code);
+        assert_eq!(
+            resolve_rule_names([rule.code], surface).unwrap(),
+            RuleSet::empty().with(rule.rule)
         );
     }
 }

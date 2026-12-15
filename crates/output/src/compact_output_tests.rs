@@ -8,7 +8,7 @@ use super::*;
 
 fn diff_risk_finding(
     rule: crate::DiffRiskRule,
-    kind: Option<crate::WeakenedTestsKind>,
+    kind: Option<crate::WeakenedTestKind>,
     path: &str,
     line: Option<u32>,
     evidence: &str,
@@ -34,16 +34,16 @@ fn diff_risk_compact_lines_follow_the_tag_path_line_subject_grammar() {
     let report = crate::DiffRiskReport {
         findings: vec![
             diff_risk_finding(
-                crate::DiffRiskRule::WeakenedTests,
-                Some(crate::WeakenedTestsKind::SkipOnly),
+                crate::DiffRiskRule::WeakenedTest,
+                Some(crate::WeakenedTestKind::SkipOnly),
                 "src/a.test.ts",
                 Some(4),
                 "it.skip",
                 crate::DiffRiskSeverity::Warn,
             ),
             diff_risk_finding(
-                crate::DiffRiskRule::WeakenedTests,
-                Some(crate::WeakenedTestsKind::RemovedTests),
+                crate::DiffRiskRule::WeakenedTest,
+                Some(crate::WeakenedTestKind::RemovedTests),
                 "src/b.test.ts",
                 None,
                 "test cases: 3 -> 1",
@@ -63,8 +63,8 @@ fn diff_risk_compact_lines_follow_the_tag_path_line_subject_grammar() {
     assert_eq!(
         build_diff_risk_compact_lines(&report),
         vec![
-            "weakened-tests:src/a.test.ts:4:it.skip,severity=warn,kind=skip-only".to_owned(),
-            "weakened-tests:src/b.test.ts:0:test cases 3 -> 1,severity=error,kind=removed-tests"
+            "weakened-test:src/a.test.ts:4:it.skip,severity=warn,kind=skip-only".to_owned(),
+            "weakened-test:src/b.test.ts:0:test cases 3 -> 1,severity=error,kind=removed-tests"
                 .to_owned(),
             "added-dependency:package.json:7:left-pad@^1.3.0 (dependencies),severity=warn"
                 .to_owned(),

@@ -246,7 +246,7 @@ fn commands_without_a_report_reject_the_output_and_gate_options() {
         &["init", "--ci"][..],
         &["schema", "--output-file", "x.json"],
         &["schema", "config", "--fail-on-findings"],
-        &["explain", "unused-files", "--sarif-file", "x.sarif"],
+        &["explain", "unused-file", "--sarif-file", "x.sarif"],
     ] {
         assert_eq!(rejection(args).as_deref(), Some(message), "{args:?}");
     }
@@ -582,7 +582,7 @@ fn a_command_that_does_not_read_a_file_option_rejects_it() {
         format!("`fallow {command}` does not read `{option}`, so the option has no effect.")
     };
     assert_eq!(
-        rejection(&["explain", "unused-files", "--config", "f.json"]),
+        rejection(&["explain", "unused-file", "--config", "f.json"]),
         Some(not_read("explain", "--config"))
     );
     assert_eq!(rejection(&["schema", "--root", "."]), None);

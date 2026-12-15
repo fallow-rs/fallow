@@ -718,7 +718,7 @@ fn build_health_opts<'a>(opts: &'a CombinedOptions<'a>) -> HealthOptions<'a> {
                 .contains(CombinedFlags::HEALTH_BASELINE_MODE_EXPLICIT),
             COMPLEXITY: true,
             FILE_SCORES: true,
-            // Bare `fallow` includes health, so an enabled `coverage-gaps` rule
+            // Bare `fallow` includes health, so an enabled `coverage-gap` rule
             // reports and gates here exactly as it does on `fallow health`.
             CONFIG_ACTIVATES_COVERAGE_GAPS: true,
             HOTSPOTS: true,

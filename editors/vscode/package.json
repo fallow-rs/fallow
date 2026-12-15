@@ -327,6 +327,8 @@
             "re-export-cycle": true,
             "package-cycle": true,
             "boundary-violation": true,
+            "boundary-coverage": true,
+            "boundary-call-violation": true,
             "policy-violation": true,
             "invalid-client-export": true,
             "mixed-client-server-barrel": true,
@@ -353,6 +355,8 @@
             "unresolved-catalog-reference": true,
             "unused-dependency-override": true,
             "misconfigured-dependency-override": true,
+            "security-sink": true,
+            "security-client-server-leak": true,
             "prop-drilling": true,
             "thin-wrapper": true,
             "duplicate-prop-shape": true
@@ -440,6 +444,12 @@
             "boundary-violation": {
               "type": "boolean"
             },
+            "boundary-coverage": {
+              "type": "boolean"
+            },
+            "boundary-call-violation": {
+              "type": "boolean"
+            },
             "policy-violation": {
               "type": "boolean"
             },
@@ -516,6 +526,12 @@
               "type": "boolean"
             },
             "misconfigured-dependency-override": {
+              "type": "boolean"
+            },
+            "security-sink": {
+              "type": "boolean"
+            },
+            "security-client-server-leak": {
               "type": "boolean"
             },
             "prop-drilling": {

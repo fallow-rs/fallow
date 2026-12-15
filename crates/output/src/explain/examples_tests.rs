@@ -346,7 +346,7 @@ fn explain_output_carries_the_visible_files_only() {
     assert!(!paths.contains(&"package.json"), "package.json is hidden");
     assert!(output.example_base_files.is_empty());
 
-    let change = crate::explain::explain_rule("weakened-tests").expect("a known rule");
+    let change = crate::explain::explain_rule("weakened-test").expect("a known rule");
     assert_eq!(change.example_base_files.len(), 1);
     assert_eq!(change.example_base_files[0].path, "test/tax.test.ts");
     assert!(change.example_files[0].code.contains("it.skip"));

@@ -2,7 +2,9 @@
 
 use clap::{Arg, ArgAction, ArgMatches, Args, Command, Error, FromArgMatches};
 use fallow_types::finding_filter_set::Selection;
-use fallow_types::rules::{RuleSet, RuleSurface, SELECTORS, SelectorSurface, resolve_rule_names};
+use fallow_types::rules::{
+    LEGACY_SELECTORS, RuleSet, RuleSurface, SelectorSurface, resolve_rule_names,
+};
 
 const HEADING: &str = "Rules";
 
@@ -11,7 +13,7 @@ pub struct RuleSelectionArgs<const ARCHITECTURE: bool = false>(pub Selection<Rul
 
 fn legacy_flags(surface: RuleSurface) -> impl Iterator<Item = (&'static str, &'static str)> {
     let mut seen = Vec::new();
-    SELECTORS.iter().filter_map(move |row| {
+    LEGACY_SELECTORS.iter().filter_map(move |row| {
         if row.surface != SelectorSurface::Registered {
             return None;
         }

@@ -105,7 +105,7 @@ pub const NON_CORE_KINDS: &[Rule] = &[
     Rule::UnusedOptionalDependency,
     Rule::SharedState,
     Rule::Complexity,
-    Rule::CoverageGaps,
+    Rule::CoverageGap,
     Rule::FeatureFlag,
     Rule::CodeDuplication,
     Rule::CssTokenDrift,
@@ -128,7 +128,7 @@ pub const NON_CORE_KINDS: &[Rule] = &[
     Rule::StaleSuppression,
     // Diff-risk rules: `fallow audit` consumes these tokens from the head
     // text of changed files, so no core detector checks them.
-    Rule::WeakenedTests,
+    Rule::WeakenedTest,
     Rule::AddedSuppression,
     Rule::TestOnlyBranch,
     Rule::DivergedCloneSibling,
@@ -682,7 +682,7 @@ mod tests {
     #[test]
     fn finding_kind_parse_accepts_diff_risk_tokens() {
         let cases = [
-            ("weakened-tests", Rule::WeakenedTests),
+            ("weakened-test", Rule::WeakenedTest),
             ("added-suppression", Rule::AddedSuppression),
             ("test-only-branch", Rule::TestOnlyBranch),
             ("diverged-clone-sibling", Rule::DivergedCloneSibling),

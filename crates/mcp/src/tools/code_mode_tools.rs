@@ -1005,7 +1005,7 @@ mod tests {
         assert_eq!(file_finding["details"]["max_file_lines"], 3);
     }
 
-    /// An enabled `coverage-gaps` rule reports coverage gaps on the
+    /// An enabled `coverage-gap` rule reports coverage gaps on the
     /// in-process route, as it does on bare `fallow`. Without the rule the
     /// section stays out.
     #[test]
@@ -1020,7 +1020,7 @@ mod tests {
             .expect("write source");
         std::fs::write(
             project.path().join(".fallowrc.json"),
-            r#"{"rules":{"coverage-gaps":"error"}}"#,
+            r#"{"rules":{"coverage-gap":"error"}}"#,
         )
         .expect("write config");
         let params = CombinedParams {

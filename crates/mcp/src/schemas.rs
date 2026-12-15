@@ -71,7 +71,7 @@ mod tests {
             defaults.get("unused_exports").is_none(),
             "keys are kebab-case"
         );
-        assert!(is_rule_severity_key("coverage-gaps"));
+        assert!(is_rule_severity_key("coverage-gap"));
         assert!(!is_rule_severity_key("code-duplication"));
     }
 }

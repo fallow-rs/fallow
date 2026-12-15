@@ -46,7 +46,7 @@ expression: redact_version(&json_str)
             "type": "suppress-file",
             "auto_fixable": false,
             "description": "Suppress coverage gap reporting for `src/untested-one.ts`",
-            "comment": "// fallow-ignore-file coverage-gaps"
+            "comment": "// fallow-ignore-file coverage-gap"
           }
         ]
       },
@@ -64,7 +64,7 @@ expression: redact_version(&json_str)
             "type": "suppress-file",
             "auto_fixable": false,
             "description": "Suppress coverage gap reporting for `src/untested-two.ts`",
-            "comment": "// fallow-ignore-file coverage-gaps"
+            "comment": "// fallow-ignore-file coverage-gap"
           }
         ]
       }
@@ -86,7 +86,7 @@ expression: redact_version(&json_str)
             "type": "suppress-file",
             "auto_fixable": false,
             "description": "Suppress coverage gap reporting for `src/partial.ts`",
-            "comment": "// fallow-ignore-file coverage-gaps"
+            "comment": "// fallow-ignore-file coverage-gap"
           }
         ]
       }

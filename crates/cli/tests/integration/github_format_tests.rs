@@ -2167,7 +2167,7 @@ fn audit_diff_risk_envelope() -> Value {
         "diff_risk": {
             "findings": [
                 {
-                    "rule": "weakened-tests", "kind": "skip-only",
+                    "rule": "weakened-test", "kind": "skip-only",
                     "path": "src/a.test.ts", "line": 4,
                     "message": "The change skips a test.", "evidence": "it.skip",
                     "severity": "error", "introduced": true, "actions": []
@@ -2194,7 +2194,7 @@ fn annotations_render_audit_diff_risk_findings_at_their_severity() {
     );
     assert!(
         rendered.contains(
-            "::error file=src/a.test.ts,line=4,title=fallow/weakened-tests::The change skips a test. (it.skip)"
+            "::error file=src/a.test.ts,line=4,title=fallow/weakened-test::The change skips a test. (it.skip)"
         ),
         "{rendered}"
     );
@@ -2216,7 +2216,7 @@ fn audit_summary_lists_diff_risk_findings() {
     );
     assert!(rendered.contains("### Diff Risk"), "{rendered}");
     assert!(
-        rendered.contains("| `weakened-tests` | `src/a.test.ts:4` | `it.skip` | error |"),
+        rendered.contains("| `weakened-test` | `src/a.test.ts:4` | `it.skip` | error |"),
         "{rendered}"
     );
     assert!(

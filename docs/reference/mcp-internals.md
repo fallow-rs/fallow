@@ -883,7 +883,7 @@ compares the argv of the CLI route with the `cli.argv` of the case.
 
 `fallow_engine::programmatic::run_combined` sets
 `ComplexityOptions::config_activates_coverage_gaps` on its health section, so
-an enabled `coverage-gaps` rule reports coverage gaps on the Code Mode
+an enabled `coverage-gap` rule reports coverage gaps on the Code Mode
 `combined` typed route, as on bare `fallow`. The typed combined envelope has
 no `gate_outcomes`: the CLI builds that member. A tool with
 both routes has a parity test (`tools/route_parity.rs`) that builds the argv

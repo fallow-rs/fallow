@@ -255,7 +255,13 @@ fn native_dead_code_lists_match_the_host_matrix() {
 
     for row in &RULES {
         let Some(name) = row.hosts.napi.binding() else {
-            assert!(row.filter_flag().is_none(), "{}", row.code);
+            assert!(
+                row.selector
+                    .and_then(fallow_types::rules::Selector::filter_flag)
+                    .is_none(),
+                "{}",
+                row.code
+            );
             continue;
         };
         let selector = Selector::from_registry_selector(name).expect(row.code);

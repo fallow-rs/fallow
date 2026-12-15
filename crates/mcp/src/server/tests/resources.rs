@@ -4,10 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use fallow_output::explain::{
-    AUDIT_RULES, CHECK_RULES, DUPLICATION_RULES, FLAGS_RULES, HEALTH_RULES, MUTATION_RULES,
-    SECURITY_RULES, bare_rule_id,
-};
+use fallow_output::explain::{all_rules, bare_rule_id};
 use fallow_types::mcp_manifest::MCP_RESOURCES;
 use rmcp::model::{ErrorCode, ResourceContents, Role};
 
@@ -163,19 +160,18 @@ fn tools_resource_mirrors_the_shared_manifest() {
 fn rules_resource_carries_severity_fixable_and_explain_uri() {
     let json = read_json("fallow://rules");
     let rows = json["rules"].as_array().expect("rules array");
-    let expected: usize = [
-        CHECK_RULES,
-        HEALTH_RULES,
-        DUPLICATION_RULES,
-        FLAGS_RULES,
-        SECURITY_RULES,
-        AUDIT_RULES,
-        MUTATION_RULES,
-    ]
-    .iter()
-    .map(|rules| rules.len())
-    .sum();
-    assert_eq!(rows.len(), expected);
+    let codes: Vec<_> = rows.iter().map(|row| row["id"].as_str().unwrap()).collect();
+    assert_eq!(codes, all_rules().map(bare_rule_id).collect::<Vec<_>>());
+    let untested = rows
+        .iter()
+        .find(|row| row["id"] == "untested-file")
+        .unwrap();
+    assert!(
+        untested["note"]
+            .as_str()
+            .unwrap()
+            .contains("rules.coverage-gap")
+    );
     for row in rows {
         for key in [
             "id",
@@ -184,7 +180,6 @@ fn rules_resource_carries_severity_fixable_and_explain_uri() {
             "category",
             "name",
             "summary",
-            "config_key",
             "default_severity",
             "opt_in",
             "fixable",
@@ -210,7 +205,6 @@ fn rules_resource_carries_severity_fixable_and_explain_uri() {
         .find(|r| r["id"] == "unused-export")
         .expect("unused-export row");
     assert_eq!(unused_export["command"], "dead-code");
-    assert_eq!(unused_export["config_key"], "unused-export");
     assert_eq!(unused_export["default_severity"], "error");
     assert_eq!(unused_export["opt_in"], false);
     assert_eq!(unused_export["fixable"], true);
@@ -230,7 +224,6 @@ fn rules_resource_carries_severity_fixable_and_explain_uri() {
         .iter()
         .find(|r| r["id"] == "high-cyclomatic-complexity")
         .expect("complexity row");
-    assert_eq!(complexity["config_key"], "complexity-cyclomatic");
     assert_eq!(complexity["default_severity"], "warn");
     assert_eq!(complexity["opt_in"], false);
     let combined = rows
@@ -250,7 +243,7 @@ fn explain_index_lists_every_rule_with_its_template_uri() {
     );
     let rows = json["rules"].as_array().expect("rules array");
     let listed: BTreeSet<&str> = rows.iter().filter_map(|r| r["uri"].as_str()).collect();
-    for rule in fallow_output::explain::all_rules() {
+    for rule in all_rules() {
         let uri = format!("fallow://explain/{}", bare_rule_id(rule));
         assert!(listed.contains(uri.as_str()), "index missing {uri}");
     }
@@ -376,7 +369,7 @@ fn audit_guide_serves_the_prose_kept_out_of_tools_list() {
     };
     let diff_risk = detail("diff_risk");
     for rule in [
-        "weakened-tests",
+        "weakened-test",
         "added-suppression",
         "test-only-branch",
         "diverged-clone-sibling",
@@ -533,7 +526,7 @@ fn a_typo_and_an_undocumented_tool_are_distinguishable() {
 
 #[test]
 fn every_registered_rule_resolves_through_the_explain_template() {
-    for rule in fallow_output::explain::all_rules() {
+    for rule in all_rules() {
         for token in [bare_rule_id(rule), rule.id] {
             let uri = format!("fallow://explain/{token}");
             let json = read_json(&uri);

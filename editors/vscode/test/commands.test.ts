@@ -636,10 +636,9 @@ describe("runAnalysis retry backoff", () => {
       ["circular-dependency", ["circular_dependencies"]],
       ["re-export-cycle", ["re_export_cycles"]],
       ["package-cycle", ["package_cycles"]],
-      [
-        "boundary-violation",
-        ["boundary_violations", "boundary_coverage_violations", "boundary_call_violations"],
-      ],
+      ["boundary-violation", ["boundary_violations"]],
+      ["boundary-coverage", ["boundary_coverage_violations"]],
+      ["boundary-call-violation", ["boundary_call_violations"]],
       ["policy-violation", ["policy_violations"]],
       ["stale-suppression", ["stale_suppressions"]],
       ["unused-catalog-entry", ["unused_catalog_entries"]],
@@ -938,9 +937,7 @@ describe("runAnalysis retry backoff", () => {
     try {
       await writeFile(
         script,
-        ["#!/usr/bin/env node", 'process.stderr.write("boom\\n");', "process.exit(2);"].join(
-          "\n",
-        ),
+        ["#!/usr/bin/env node", 'process.stderr.write("boom\\n");', "process.exit(2);"].join("\n"),
         "utf8",
       );
       await chmod(script, 0o755);
@@ -1477,7 +1474,6 @@ describe("runHealthAnalysis no-workspace gate (#902)", () => {
     expect(mockWindow.showWarningMessage).toHaveBeenCalledTimes(1);
     expect(mockWindow.showWarningMessage).toHaveBeenCalledWith("Fallow: no workspace folder open.");
   });
-
 });
 
 describe("runInspectActiveFile", () => {

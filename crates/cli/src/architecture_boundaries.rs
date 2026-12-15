@@ -754,7 +754,7 @@ fn explain_dead_code_aliases_route_through_rule_registry() {
     let source = read_source_without_line_comments("crates/output/src/explain/mod.rs")
         .expect("read explain source");
     assert!(
-        source.contains("finding_meta_for_contract_token"),
+        source.contains("finding_meta_by_code"),
         "fallow explain must resolve dead-code tokens through RuleDescriptor"
     );
     assert!(

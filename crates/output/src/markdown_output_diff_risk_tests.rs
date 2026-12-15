@@ -1,9 +1,9 @@
 use super::build_diff_risk_markdown;
-use crate::{DiffRiskFinding, DiffRiskReport, DiffRiskRule, DiffRiskSeverity, WeakenedTestsKind};
+use crate::{DiffRiskFinding, DiffRiskReport, DiffRiskRule, DiffRiskSeverity, WeakenedTestKind};
 
 fn finding(
     rule: DiffRiskRule,
-    kind: Option<WeakenedTestsKind>,
+    kind: Option<WeakenedTestKind>,
     location: (&str, u32),
     evidence: &str,
     severity: DiffRiskSeverity,
@@ -33,8 +33,8 @@ fn diff_risk_markdown_lists_each_finding_in_a_table() {
     let report = DiffRiskReport {
         findings: vec![
             finding(
-                DiffRiskRule::WeakenedTests,
-                Some(WeakenedTestsKind::SkipOnly),
+                DiffRiskRule::WeakenedTest,
+                Some(WeakenedTestKind::SkipOnly),
                 ("src/a.test.ts", 4),
                 "it.skip",
                 DiffRiskSeverity::Warn,
@@ -54,7 +54,7 @@ fn diff_risk_markdown_lists_each_finding_in_a_table() {
         "## Fallow: 2 diff-risk findings\n\n\
          | Location | Rule | Severity | Evidence |\n\
          |:---------|:-----|:---------|:---------|\n\
-         | `src/a.test.ts:4` | `weakened-tests` / `skip-only` | warn | `it.skip` |\n\
+         | `src/a.test.ts:4` | `weakened-test` / `skip-only` | warn | `it.skip` |\n\
          | `src/b.ts:9` | `added-suppression` | error | `eslint-disable \\| x` |\n"
     );
 }

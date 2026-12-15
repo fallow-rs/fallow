@@ -568,17 +568,16 @@ fn every_rule_has_a_sentence_case_display_label() {
 }
 
 #[test]
-fn complexity_rows_name_their_rules_key() {
+fn complexity_rows_have_their_default_severity() {
     let doc = reference();
     let rows = doc["rules"].as_array().unwrap();
-    for (id, key) in [
-        ("high-cyclomatic-complexity", "complexity-cyclomatic"),
-        ("high-cognitive-complexity", "complexity-cognitive"),
-        ("high-crap-score", "complexity-crap"),
-        ("long-file", "complexity-file-lines"),
+    for id in [
+        "high-cyclomatic-complexity",
+        "high-cognitive-complexity",
+        "high-crap-score",
+        "long-file",
     ] {
         let row = rows.iter().find(|row| row["id"] == id).unwrap();
-        assert_eq!(row["config_key"], key, "{id}");
         assert_eq!(row["default_severity"], "warn", "{id}");
         assert_eq!(row["opt_in"], false, "{id}");
     }
@@ -850,26 +849,18 @@ fn architecture_rules_name_the_architecture_command() {
         .iter()
         .map(|row| (row["id"].as_str().expect("id"), row))
         .collect();
-    for (id, flag, deprecated) in [
-        ("circular-dependency", "--cycles", "--circular-deps"),
-        ("re-export-cycle", "--cycles", "--re-export-cycles"),
-        ("package-cycle", "--cycles", "--package-cycles"),
-        (
-            "boundary-violation",
-            "--boundaries",
-            "--boundary-violations",
-        ),
-        ("boundary-coverage", "--boundaries", "--boundary-violations"),
-        (
-            "boundary-call-violation",
-            "--boundaries",
-            "--boundary-violations",
-        ),
-        ("policy-violation", "--policy", "--policy-violations"),
+    for (id, deprecated) in [
+        ("circular-dependency", "--circular-deps"),
+        ("re-export-cycle", "--re-export-cycles"),
+        ("package-cycle", "--package-cycles"),
+        ("boundary-violation", "--boundary-violations"),
+        ("boundary-coverage", "--boundary-violations"),
+        ("boundary-call-violation", "--boundary-violations"),
+        ("policy-violation", "--policy-violations"),
     ] {
         let row = rows[id];
         assert_eq!(row["command"], "architecture", "{id}");
-        assert_eq!(row["filter_flag"], flag, "{id}");
+        assert_eq!(row["only_rules"], id, "{id}");
         assert!(row.get("deprecated_filter_flag").is_none());
         assert!(
             !commands_by_path(&doc)["dead-code"]["options"]

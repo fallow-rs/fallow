@@ -6,7 +6,10 @@ impl RuleDescriptor {
     /// Return the filter flag as an MCP selector pair.
     #[must_use]
     pub const fn mcp_pair(self) -> Option<(&'static str, &'static str)> {
-        match (self.hosts.mcp.binding(), self.filter_flag()) {
+        let Some(selector) = self.selector else {
+            return None;
+        };
+        match (self.hosts.mcp.binding(), selector.filter_flag()) {
             (Some(rule), Some(flag)) => Some((rule, flag)),
             _ => None,
         }

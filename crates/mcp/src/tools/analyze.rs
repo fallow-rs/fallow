@@ -295,7 +295,7 @@ fn push_analyze_rule_flags(args: &mut Vec<String>, params: &AnalyzeParams) -> Re
     if architecture {
         if (any_cycles && cycles.contains(&false))
             || types.iter().any(|name| {
-                fallow_types::finding_meta::finding_meta_for_contract_token(name)
+                Selector::from_registry_selector(name)
                     .and_then(|row| row.architecture_flag())
                     .is_none()
             })

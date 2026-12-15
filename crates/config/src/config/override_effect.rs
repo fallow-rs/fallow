@@ -87,7 +87,7 @@ const BASE_GATED_RULES: [(&str, OverrideSeverity, TopLevelSeverity); 18] = [
         |r| r.boundary_call_violation,
         |r| r.boundary_call_violation,
     ),
-    ("coverage-gaps", |r| r.coverage_gaps, |r| r.coverage_gaps),
+    ("coverage-gap", |r| r.coverage_gaps, |r| r.coverage_gaps),
     (
         "css-token-drift",
         |r| r.css_token_drift,

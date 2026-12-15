@@ -995,7 +995,7 @@ fn prior_schema_saved_reports_preserve_strict_validation() {
 
 #[test]
 fn rule_lists_match_each_legacy_flag_and_keep_commands_separate() {
-    use fallow_types::rules::{SELECTORS, SelectorSurface, legacy_rule_name};
+    use fallow_types::rules::{LEGACY_SELECTORS, SelectorSurface, legacy_rule_name};
     let project = architecture_project("");
     let report = |command, args: &[&str]| {
         let mut flags = vec!["--format", "json", "--quiet", "--report-only"];
@@ -1013,7 +1013,7 @@ fn rule_lists_match_each_legacy_flag_and_keep_commands_separate() {
         json
     };
     let mut flags = std::collections::BTreeSet::new();
-    for row in SELECTORS
+    for row in LEGACY_SELECTORS
         .iter()
         .filter(|row| row.surface == SelectorSurface::Registered)
     {

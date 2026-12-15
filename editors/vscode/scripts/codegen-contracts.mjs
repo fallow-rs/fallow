@@ -318,11 +318,11 @@ function registryIndex(issue) {
 }
 
 function ruleRow(issue) {
-  if (issue.lsp !== true || typeof issue.config_key !== "string") {
+  if (issue.lsp !== true || typeof issue.id !== "string" || issue.default_severity == null) {
     return null;
   }
   return {
-    key: issue.config_key,
+    key: issue.id,
     registryIndex: registryIndex(issue),
   };
 }
@@ -380,7 +380,7 @@ function publicDiagnosticCategories(diagnosticCategories) {
 
 function assertFindingRegistryHasRows(ruleDefaults, diagnosticCategories) {
   if (Object.keys(ruleDefaults).length === 0) {
-    throw new Error("No RuleDescriptor-derived config keys found in fallow schema");
+    throw new Error("No configurable diagnostic codes found in fallow schema");
   }
   if (diagnosticCategories.length === 0) {
     throw new Error("No RuleDescriptor-derived LSP diagnostic categories found in fallow schema");
@@ -403,9 +403,7 @@ function renderRulesTs(schema) {
   const { ruleDefaults, diagnosticCategories } = ruleRegistryFromCapabilitySchema(schema);
 
   const resultKeys = Object.fromEntries(
-    schema.rules
-      .filter((issue) => issue.result_key)
-      .map((issue) => [issue.id, issue.result_key]),
+    schema.rules.filter((issue) => issue.result_key).map((issue) => [issue.id, issue.result_key]),
   );
   return `${RULES_BANNER}
 export const RESULT_KEYS = ${JSON.stringify(resultKeys, null, 2)} as const;

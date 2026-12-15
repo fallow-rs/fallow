@@ -53,6 +53,8 @@ const CATEGORY_TO_REGISTRY_CODE = {
   "re-export-cycles": "re-export-cycle",
   "package-cycles": "package-cycle",
   "boundary-violation": "boundary-violation",
+  "boundary-coverage": "boundary-coverage",
+  "boundary-call-violation": "boundary-call-violation",
   "policy-violations": "policy-violation",
   "stale-suppressions": "stale-suppression",
   "unused-catalog-entries": "unused-catalog-entry",

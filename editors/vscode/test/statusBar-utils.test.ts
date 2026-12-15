@@ -16,45 +16,48 @@ import type { FallowCheckResult, FallowDuplicationResult } from "../src/types.js
 import { emptyCheck } from "./checkFixtures.js";
 import { RULE_DEFAULTS } from "../src/generated/rules.js";
 
-const baseParams = (
-  overrides: Partial<AnalysisCompleteParams> = {}
-): AnalysisCompleteParams => Object.assign({
-  totalFindings: 0,
-  unusedFiles: 0,
-  unusedExports: 0,
-  unusedTypes: 0,
-  privateTypeLeaks: 0,
-  unusedDependencies: 0,
-  unusedDevDependencies: 0,
-  unusedOptionalDependencies: 0,
-  unusedEnumMembers: 0,
-  unusedClassMembers: 0,
-  unresolvedImports: 0,
-  unlistedDependencies: 0,
-  unlistedBinaries: 0,
-  duplicateExports: 0,
-  typeOnlyDependencies: 0,
-  testOnlyDependencies: 0,
-  devDependenciesInProduction: 0,
-  circularDependencies: 0,
-  reExportCycles: 0,
-  packageCycles: 0,
-  boundaryViolations: 0,
-  staleSuppressions: 0,
-  unusedCatalogEntries: 0,
-  unresolvedCatalogReferences: 0,
-  unusedDependencyOverrides: 0,
-  misconfiguredDependencyOverrides: 0,
-  duplicationPercentage: 0,
-  cloneGroups: 0,
-}, overrides);
+const baseParams = (overrides: Partial<AnalysisCompleteParams> = {}): AnalysisCompleteParams =>
+  Object.assign(
+    {
+      totalFindings: 0,
+      unusedFiles: 0,
+      unusedExports: 0,
+      unusedTypes: 0,
+      privateTypeLeaks: 0,
+      unusedDependencies: 0,
+      unusedDevDependencies: 0,
+      unusedOptionalDependencies: 0,
+      unusedEnumMembers: 0,
+      unusedClassMembers: 0,
+      unresolvedImports: 0,
+      unlistedDependencies: 0,
+      unlistedBinaries: 0,
+      duplicateExports: 0,
+      typeOnlyDependencies: 0,
+      testOnlyDependencies: 0,
+      devDependenciesInProduction: 0,
+      circularDependencies: 0,
+      reExportCycles: 0,
+      packageCycles: 0,
+      boundaryViolations: 0,
+      boundaryCoverageViolations: 0,
+      boundaryCallViolations: 0,
+      staleSuppressions: 0,
+      unusedCatalogEntries: 0,
+      unresolvedCatalogReferences: 0,
+      unusedDependencyOverrides: 0,
+      misconfiguredDependencyOverrides: 0,
+      duplicationPercentage: 0,
+      cloneGroups: 0,
+    },
+    overrides,
+  );
 
 describe("getDuplicationPercentage", () => {
   it("clamps non-finite values to zero", () => {
     expect(getDuplicationPercentage(Number.NaN)).toBe(0);
     expect(getDuplicationPercentage(Number.POSITIVE_INFINITY)).toBe(0);
   });
-
 });
 
 const summary = (params: AnalysisCompleteParams, changedSinceRef?: string): string =>
@@ -69,7 +72,7 @@ describe("buildAnalysisSummaryLines", () => {
         unresolvedImports: 2,
         cloneGroups: 1,
         duplicationPercentage: 3.25,
-      })
+      }),
     );
 
     expect(markdown).toContain("$(error) 2 unresolved imports");
@@ -108,10 +111,10 @@ describe("buildAnalysisSummaryLines", () => {
     const params = baseParams({
       packageBaselines: [{ workspace_root: "packages/web", reference: "main" }],
     });
-    expect(summary(params, "new-global-ref"))
-      .toContain("packages/web: main");
-    expect(renderStatusBarText("$(search) Fallow", "new-global-ref", undefined, params.packageBaselines))
-      .toBe("$(search) Fallow (package baselines)");
+    expect(summary(params, "new-global-ref")).toContain("packages/web: main");
+    expect(
+      renderStatusBarText("$(search) Fallow", "new-global-ref", undefined, params.packageBaselines),
+    ).toBe("$(search) Fallow (package baselines)");
   });
 
   it("uses the server-applied changedSince scope when present", () => {
@@ -148,27 +151,21 @@ describe("buildAnalysisSummaryLines", () => {
   });
 
   it("escapes changedSince markdown in trusted tooltip text", () => {
-    const markdown = summary(
-      baseParams(),
-      "base` [open](command:workbench.action.openSettings)"
-    );
-    expect(markdown).toContain(
-      "base\\` \\[open\\]\\(command:workbench\\.action\\.openSettings\\)"
-    );
+    const markdown = summary(baseParams(), "base` [open](command:workbench.action.openSettings)");
+    expect(markdown).toContain("base\\` \\[open\\]\\(command:workbench\\.action\\.openSettings\\)");
   });
-
 });
 
 describe("formatChangedSinceRefForStatusBar", () => {
   it("normalizes whitespace for the compact status bar label", () => {
     expect(formatChangedSinceRefForStatusBar(" feature\nbranch\tname ")).toBe(
-      "feature branch name"
+      "feature branch name",
     );
   });
 
   it("truncates long refs for the compact status bar label", () => {
     const formatted = formatChangedSinceRefForStatusBar(
-      "feature/some-extremely-long-baseline-branch-name-that-would-crowd-the-status-bar"
+      "feature/some-extremely-long-baseline-branch-name-that-would-crowd-the-status-bar",
     );
     expect(formatted.length).toBeLessThanOrEqual(48);
     expect(formatted).toMatch(/\.\.\.$/);
@@ -177,27 +174,25 @@ describe("formatChangedSinceRefForStatusBar", () => {
 
 describe("renderStatusBarText", () => {
   it("returns the base label unchanged when no changedSince is set", () => {
-    expect(renderStatusBarText("$(search) Fallow", null)).toBe(
-      "$(search) Fallow"
-    );
+    expect(renderStatusBarText("$(search) Fallow", null)).toBe("$(search) Fallow");
     expect(renderStatusBarText("$(search) Fallow: 5 findings", null)).toBe(
-      "$(search) Fallow: 5 findings"
+      "$(search) Fallow: 5 findings",
     );
   });
 
   it("appends `(since <ref>)` to every state when changedSince is active", () => {
     const ref = "fallow-baseline";
     expect(renderStatusBarText("$(search) Fallow", ref)).toBe(
-      "$(search) Fallow (since fallow-baseline)"
+      "$(search) Fallow (since fallow-baseline)",
     );
-    expect(
-      renderStatusBarText("$(loading~spin) Fallow: Analyzing...", ref)
-    ).toBe("$(loading~spin) Fallow: Analyzing... (since fallow-baseline)");
+    expect(renderStatusBarText("$(loading~spin) Fallow: Analyzing...", ref)).toBe(
+      "$(loading~spin) Fallow: Analyzing... (since fallow-baseline)",
+    );
     expect(renderStatusBarText("$(error) Fallow: Error", ref)).toBe(
-      "$(error) Fallow: Error (since fallow-baseline)"
+      "$(error) Fallow: Error (since fallow-baseline)",
     );
     expect(renderStatusBarText("$(search) Fallow: 3 findings", ref)).toBe(
-      "$(search) Fallow: 3 findings (since fallow-baseline)"
+      "$(search) Fallow: 3 findings (since fallow-baseline)",
     );
   });
 
@@ -218,12 +213,17 @@ describe("renderStatusBarText", () => {
     expect(renderStatusBarText("$(search) Fallow", "HEAD", undefined, packages)).toBe(
       "$(search) Fallow (package baselines)",
     );
-    expect(renderStatusBarText("$(search) Fallow", "HEAD", {
-      requestedRef: "HEAD",
-      state: "applied",
-    }, packages)).toBe(
-      "$(search) Fallow (since HEAD)",
-    );
+    expect(
+      renderStatusBarText(
+        "$(search) Fallow",
+        "HEAD",
+        {
+          requestedRef: "HEAD",
+          state: "applied",
+        },
+        packages,
+      ),
+    ).toBe("$(search) Fallow (since HEAD)");
   });
 
   it("marks dropped scope without claiming the filter is active", () => {
@@ -235,7 +235,6 @@ describe("renderStatusBarText", () => {
       }),
     ).toBe("$(search) Fallow: 3 findings (since missing-ref: scope dropped)");
   });
-
 });
 
 describe("buildParamsFromCli", () => {
@@ -244,7 +243,12 @@ describe("buildParamsFromCli", () => {
       package_baselines: [{ workspace_root: "packages/web", reference: "main" }],
     });
     expect(
-      renderStatusBarText("$(search) Fallow", null, params.changedSinceScope, params.packageBaselines),
+      renderStatusBarText(
+        "$(search) Fallow",
+        null,
+        params.changedSinceScope,
+        params.packageBaselines,
+      ),
     ).toBe("$(search) Fallow (package baselines)");
     expect(summary(params)).toContain("packages/web: main");
 
@@ -259,10 +263,10 @@ describe("buildParamsFromCli", () => {
         },
       },
     });
-    expect(renderStatusBarText("$(search) Fallow", "missing-ref", dropped.changedSinceScope))
-      .toBe("$(search) Fallow (since missing-ref: scope dropped)");
-    expect(summary(dropped, "missing-ref"))
-      .toContain("The Git ref was not found\\.");
+    expect(renderStatusBarText("$(search) Fallow", "missing-ref", dropped.changedSinceScope)).toBe(
+      "$(search) Fallow (since missing-ref: scope dropped)",
+    );
+    expect(summary(dropped, "missing-ref")).toContain("The Git ref was not found\\.");
   });
 
   it("propagates duplication stats from the duplication result so the tooltip matches the status bar text", () => {
@@ -292,15 +296,11 @@ describe("buildParamsFromCli", () => {
 
   it("treats missing optional check fields as zero counts", () => {
     const check = emptyCheck();
-    delete (check as { type_only_dependencies?: unknown })
-      .type_only_dependencies;
-    delete (check as { circular_dependencies?: unknown })
-      .circular_dependencies;
-    delete (check as { unused_optional_dependencies?: unknown })
-      .unused_optional_dependencies;
+    delete (check as { type_only_dependencies?: unknown }).type_only_dependencies;
+    delete (check as { circular_dependencies?: unknown }).circular_dependencies;
+    delete (check as { unused_optional_dependencies?: unknown }).unused_optional_dependencies;
     delete (check as { private_type_leaks?: unknown }).private_type_leaks;
-    delete (check as { test_only_dependencies?: unknown })
-      .test_only_dependencies;
+    delete (check as { test_only_dependencies?: unknown }).test_only_dependencies;
     delete (check as { boundary_violations?: unknown }).boundary_violations;
     delete (check as { stale_suppressions?: unknown }).stale_suppressions;
 
@@ -352,13 +352,19 @@ describe("alignWithSidebarCount", () => {
     expect(alignWithSidebarCount(params, RULE_DEFAULTS).totalFindings).toBe(9);
   });
 
-  it("removes the boundary count once for the three boundary arrays", () => {
-    const params = lspParams({ totalFindings: 9, boundaryViolations: 5, unusedFiles: 4 });
+  it("counts the two boundary rules that stay enabled", () => {
+    const params = lspParams({
+      totalFindings: 10,
+      boundaryViolations: 2,
+      boundaryCoverageViolations: 1,
+      boundaryCallViolations: 3,
+      unusedFiles: 4,
+    });
     const aligned = alignWithSidebarCount(params, {
       ...RULE_DEFAULTS,
       "boundary-violation": false,
     });
-    expect(aligned.totalFindings).toBe(4);
+    expect(aligned.totalFindings).toBe(8);
   });
 
   it("subtracts from the total of an older LSP that sends fewer fields", () => {
@@ -412,7 +418,7 @@ describe("category coverage of the status bar", () => {
     ) as unknown as FallowCheckResult;
     const params = buildParamsFromCli(check, null, null) as unknown as Record<string, number>;
     for (const field of countedFields) {
-      const expected = field === "boundaryViolations" ? 3 : field.startsWith("enforced") ? 0 : 1;
+      const expected = field.startsWith("enforced") ? 0 : 1;
       expect({ field, count: params[field] }).toEqual({ field, count: expected });
     }
     expect(params.totalFindings).toBe(COUNTED_FINDING_KEYS.length);
@@ -455,5 +461,4 @@ describe("enforced component health findings", () => {
       true,
     );
   });
-
 });

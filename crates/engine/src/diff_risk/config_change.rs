@@ -18,7 +18,7 @@ use std::path::{Component, Path, PathBuf};
 
 use fallow_config::PathMatcher;
 use fallow_config::Severity;
-use fallow_output::WeakenedTestsKind;
+use fallow_output::WeakenedTestKind;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Map, Value};
 
@@ -33,7 +33,7 @@ const SAMPLE_SEGMENT: &str = "__fallow_sample__";
 
 /// One change of the config that makes the analysis less strict.
 pub struct Weakening {
-    pub kind: WeakenedTestsKind,
+    pub kind: WeakenedTestKind,
     pub evidence: String,
     /// The message of the finding.
     pub message: String,
@@ -61,7 +61,7 @@ pub enum LineMatch {
 
 /// One weakening with its location.
 pub struct ConfigHit {
-    pub kind: WeakenedTestsKind,
+    pub kind: WeakenedTestKind,
     /// Path relative to the analysis root.
     pub path: String,
     pub line: Option<u32>,
@@ -458,7 +458,7 @@ fn ignore_weakenings(base: &ConfigChain, head: &ConfigChain) -> Vec<Weakening> {
             list_changes(key.name, defaults, &base_list, &head_list)
                 .into_iter()
                 .map(|(evidence, line_match)| Weakening {
-                    kind: WeakenedTestsKind::IgnorePattern,
+                    kind: WeakenedTestKind::IgnorePattern,
                     message: key.effect.message(&evidence),
                     evidence,
                     head_file: head_file.clone(),

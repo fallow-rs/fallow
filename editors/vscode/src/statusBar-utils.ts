@@ -47,6 +47,8 @@ export interface AnalysisCompleteParams {
   reExportCycles: number;
   packageCycles: number;
   boundaryViolations: number;
+  boundaryCoverageViolations: number;
+  boundaryCallViolations: number;
   staleSuppressions: number;
   unusedCatalogEntries: number;
   unresolvedCatalogReferences: number;
@@ -107,13 +109,6 @@ const changedSinceScopeFromCli = (
 const toParamsField = (key: string): string =>
   key.replace(/_([a-z])/g, (_match: string, letter: string) => letter.toUpperCase());
 
-/** The CLI arrays that the LSP counts in its one `boundaryViolations` field. */
-const BOUNDARY_ARRAYS: ReadonlySet<string> = new Set([
-  "boundary_violations",
-  "boundary_coverage_violations",
-  "boundary_call_violations",
-]);
-
 const ENFORCED_ONLY_ARRAYS: ReadonlySet<string> = new Set(ENFORCED_ONLY_FINDING_KEYS);
 
 /**
@@ -122,9 +117,6 @@ const ENFORCED_ONLY_ARRAYS: ReadonlySet<string> = new Set(ENFORCED_ONLY_FINDING_
  * findings at `error` severity.
  */
 const paramsFieldOf = (key: string): string => {
-  if (BOUNDARY_ARRAYS.has(key)) {
-    return "boundaryViolations";
-  }
   const field = toParamsField(key);
   return ENFORCED_ONLY_ARRAYS.has(key)
     ? `enforced${field.charAt(0).toUpperCase()}${field.slice(1)}`
@@ -174,8 +166,7 @@ export const buildParamsFromCli = (
  * `fallow.rules` turns off and findings that the sidebar does not count.
  * Without this, each LSP run set the status bar to a higher count than the
  * sidebar showed (#5278). The function sets each disabled category to zero and
- * sums the categories of {@link COUNTED_FINDING_KEYS}. The LSP sends one
- * `boundaryViolations` count for the three boundary arrays. An older LSP that
+ * sums the categories of {@link COUNTED_FINDING_KEYS}. An older LSP that
  * does not send each counted field keeps its total, less the disabled fields.
  */
 export const alignWithSidebarCount = (
@@ -295,6 +286,16 @@ const BREAKDOWN_LINES: ReadonlyArray<BreakdownLine> = [
     count: "boundaryViolations",
     icon: "$(warning)",
     label: "boundary violations",
+  },
+  {
+    count: "boundaryCoverageViolations",
+    icon: "$(warning)",
+    label: "unmatched boundary zones",
+  },
+  {
+    count: "boundaryCallViolations",
+    icon: "$(warning)",
+    label: "boundary call violations",
   },
   {
     count: "staleSuppressions",

@@ -11,6 +11,29 @@ use std::path::{Path, PathBuf};
 use syn::spanned::Spanned;
 
 #[test]
+fn cli_reference_preserves_the_rule_schema_version() {
+    for args in [
+        &["schema", "--cli-reference"][..],
+        &["schema", "--cli-reference", "--pretty"],
+    ] {
+        let output = run_fallow_raw(args);
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        let doc = parse_json(&output);
+        assert_eq!(
+            doc["protocol_version"],
+            fallow_output::wire::REPORT_PROTOCOL_VERSION
+        );
+        assert_eq!(doc["schema_version"], 2);
+        assert_eq!(
+            doc["type_aware"],
+            serde_json::json!({"enabled": false, "version": null})
+        );
+        assert!(doc["rules"].is_array());
+        assert!(doc.get("issue_types").is_none());
+    }
+}
+
+#[test]
 fn unknown_extension_suggests_the_closest_command() {
     let output = run_fallow_raw(&["chekc"]);
     assert_eq!(output.code, 2);
@@ -149,7 +172,7 @@ fn schema_has_commands_array() {
 
 #[test]
 fn explain_outputs_rule_guidance_as_json() {
-    let output = run_fallow_raw(&["explain", "unused-exports", "--format", "json", "--quiet"]);
+    let output = run_fallow_raw(&["explain", "unused-export", "--format", "json", "--quiet"]);
     assert_eq!(output.code, 0, "explain should exit 0: {}", output.stderr);
     let json = parse_json(&output);
     assert_eq!(json["id"].as_str(), Some("fallow/unused-export"));
@@ -188,22 +211,26 @@ fn explain_mirrored_directory_in_each_supported_format() {
 }
 
 #[test]
-fn explain_accepts_finding_labels_with_spaces() {
-    let output = run_fallow_raw(&["explain", "unused", "files", "--format", "json", "--quiet"]);
-    assert_eq!(output.code, 0, "explain should exit 0: {}", output.stderr);
-    let json = parse_json(&output);
-    assert_eq!(json["id"].as_str(), Some("fallow/unused-file"));
+fn explain_suggests_report_codes_for_retired_names() {
+    for (old, code) in [
+        ("unused-files", "unused-file"),
+        ("weakened-tests", "weakened-test"),
+        ("coverage-gaps", "coverage-gap"),
+    ] {
+        let output = run_fallow_raw(&["explain", old, "--format", "json", "--quiet"]);
+        assert_eq!(output.code, 2, "{old}");
+        assert!(
+            output.stdout.contains(&format!("Did you mean '{code}'?")),
+            "{} {}",
+            output.stdout,
+            output.stderr
+        );
+    }
 }
 
 #[test]
 fn explain_compact_is_single_line() {
-    let output = run_fallow_raw(&[
-        "explain",
-        "unused-exports",
-        "--format",
-        "compact",
-        "--quiet",
-    ]);
+    let output = run_fallow_raw(&["explain", "unused-export", "--format", "compact", "--quiet"]);
     assert_eq!(output.code, 0, "explain should exit 0: {}", output.stderr);
     assert_eq!(
         output.stdout.trim(),
@@ -215,7 +242,7 @@ fn explain_compact_is_single_line() {
 fn explain_markdown_is_markdown() {
     let output = run_fallow_raw(&[
         "explain",
-        "unused-exports",
+        "unused-export",
         "--format",
         "markdown",
         "--quiet",

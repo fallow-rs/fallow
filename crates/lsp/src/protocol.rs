@@ -93,6 +93,8 @@ pub struct AnalysisCompleteParams {
     pub re_export_cycles: usize,
     pub package_cycles: usize,
     pub boundary_violations: usize,
+    pub boundary_coverage_violations: usize,
+    pub boundary_call_violations: usize,
     pub stale_suppressions: usize,
     pub unused_catalog_entries: usize,
     pub empty_catalog_groups: usize,
@@ -163,9 +165,6 @@ pub fn analysis_complete_params(input: AnalysisCompleteInput<'_>) -> AnalysisCom
         changed_since_scope,
         package_baselines,
     } = input;
-    let boundary_violations = results.boundary_violations.len()
-        + results.boundary_coverage_violations.len()
-        + results.boundary_call_violations.len();
     AnalysisCompleteParams {
         total_findings: results.total_findings(),
         unused_files: results.unused_files.len(),
@@ -208,7 +207,9 @@ pub fn analysis_complete_params(input: AnalysisCompleteInput<'_>) -> AnalysisCom
         circular_dependencies: results.circular_dependencies.len(),
         re_export_cycles: results.re_export_cycles.len(),
         package_cycles: results.package_cycles.len(),
-        boundary_violations,
+        boundary_violations: results.boundary_violations.len(),
+        boundary_coverage_violations: results.boundary_coverage_violations.len(),
+        boundary_call_violations: results.boundary_call_violations.len(),
         stale_suppressions: results.stale_suppressions.len(),
         unused_catalog_entries: results.unused_catalog_entries.len(),
         empty_catalog_groups: results.empty_catalog_groups.len(),

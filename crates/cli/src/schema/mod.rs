@@ -3,7 +3,6 @@ pub mod deprecations;
 mod environment;
 mod exit_code_table;
 mod finding_labels;
-mod finding_selection;
 #[cfg(test)]
 mod global_flags_tests;
 #[cfg(test)]
@@ -25,10 +24,8 @@ use fallow_types::suppress::Rule;
 use crate::Cli;
 use crate::cli_format::Format;
 use crate::exit_codes::exit_invalid_input;
-use crate::explain::{
-    AUDIT_RULES, CHECK_RULES, DUPLICATION_RULES, FLAGS_RULES, HEALTH_RULES, MUTATION_RULES,
-    RuleDef, SECURITY_RULES, rule_docs_url, rule_severity_key,
-};
+use crate::explain::{RuleDef, rule_docs_url, rule_severity_key};
+use fallow_output::explain::{all_rules, rule_command, shared_severity_note};
 
 pub use cli_reference::SchemaArgs;
 
@@ -126,10 +123,10 @@ pub fn build_cli_schema(cmd: &clap::Command) -> serde_json::Value {
         "environment_variables": environment_variables_schema(),
         "severity_levels": ["error", "warn", "off"],
         "field_notes": {
+            "id": "When default_severity has a value, set rules.<id> unless note names a shared setting. Groups are only for rule selection.",
             "default_severity": "The rule's severity under zero config (error/warn/off). null means the finding is not gated by a rules.* severity (a metric or command-driven finding, or a security-catalogue row).",
             "opt_in": "true when the rule defaults to off and reports nothing until enabled. Enabling an opt_in rule blindly is the most common way to flood a repo with findings, so treat true as a deliberate decision.",
             "frameworks": "Non-empty ONLY when the rule's DETECTOR self-gates on that framework (it does nothing unless the framework is declared). An EMPTY array does NOT mean the rule is framework-agnostic: many rules are framework-relevant (see the description) yet fire on any matching syntax, so never disable a rule solely because frameworks is empty.",
-            "config_key": "Set rules.<config_key> to change the severity. Use the exact key. Selection groups and aliases are invalid. A null value means this finding has no severity key of its own."
         },
         "related_schemas": {
             "note": "This manifest lists RULES, capabilities, presets, and the taste catalog. To author a config FILE you also need its shape, which is a separate schema.",
@@ -207,11 +204,8 @@ fallow_types::flag_set! {
 #[derive(Default)]
 struct RuleMeta {
     label: Option<&'static str>,
-    config_key: Option<&'static str>,
     registry_index: Option<usize>,
-    aliases: &'static [&'static str],
     flags: RuleMetaFlags,
-    filter_flag: Option<&'static str>,
     result_key: Option<&'static str>,
     summary_label: Option<&'static str>,
     summary_docs_anchor: Option<&'static str>,
@@ -233,13 +227,10 @@ impl RuleMeta {
         };
         if let Some(shared) = finding_meta_by_code(bare_id) {
             meta.label = Some(shared.label);
-            meta.config_key = shared.config_key;
             meta.registry_index = Some(shared.rule as usize);
-            meta.aliases = shared.aliases;
             meta.flags = meta
                 .flags
                 .with_value(RuleMetaFlags::LSP, shared.hosts.lsp.binding().is_some());
-            meta.filter_flag = shared.filter_flag();
             if let Some(token) = shared.suppress_token() {
                 meta.suppress = Some((token, shared.suppress_file_level()));
             }
@@ -285,32 +276,13 @@ fn security_categories_schema() -> serde_json::Value {
 }
 
 fn rules_schema() -> serde_json::Value {
-    // A flat map of config_key -> default severity string, serialized ONCE from
+    // A flat map of rule code -> default severity string, serialized ONCE from
     // RulesConfig::default() through the shared fallow-output accessor. It covers
     // every rule with a config key, including rules that share a suppression.
     let default_severities = fallow_output::explain::default_rule_severities();
-    let mut rows = Vec::new();
-    for rule in CHECK_RULES {
-        rows.push(rule_row(rule, "dead-code", &default_severities));
-    }
-    for rule in HEALTH_RULES {
-        rows.push(rule_row(rule, "health", &default_severities));
-    }
-    for rule in DUPLICATION_RULES {
-        rows.push(rule_row(rule, "duplication", &default_severities));
-    }
-    for rule in FLAGS_RULES {
-        rows.push(rule_row(rule, "flags", &default_severities));
-    }
-    for rule in SECURITY_RULES {
-        rows.push(rule_row(rule, "security", &default_severities));
-    }
-    for rule in AUDIT_RULES {
-        rows.push(rule_row(rule, "audit", &default_severities));
-    }
-    for rule in MUTATION_RULES {
-        rows.push(rule_row(rule, "mutation", &default_severities));
-    }
+    let rows = all_rules()
+        .map(|rule| rule_row(rule, rule_command(rule), &default_severities))
+        .collect();
     serde_json::Value::Array(rows)
 }
 
@@ -344,13 +316,7 @@ fn rule_row(
     let meta = rule_meta(bare_id, command);
     let shared = meta.registry_index.and_then(|i| RULES.get(i));
     let kind = shared.map(|m| m.rule);
-    let selection = finding_selection::rule_selection(command, meta.filter_flag, shared);
-    // Default severity comes from the rule that GATES this finding (see
-    // `fallow_output::explain::rule_severity_key`, shared with the MCP rule resource).
-    // This lets opt-in command families (security, coverage) expose
-    // default_severity/opt_in like any other rule instead of reading as null.
-    // Stays null only for findings with no `rules.*` gate at all (complexity,
-    // duplication metrics).
+    let surface = shared.and_then(|row| row.surface());
     let severity_key = rule_severity_key(rule);
     let default_severity = severity_key
         .and_then(|key| default_severities.get(key))
@@ -364,16 +330,13 @@ fn rule_row(
     serde_json::json!({
         "id": bare_id,
         "rule_id": rule.id,
-        "command": selection.command,
+        "command": command,
         "category": rule.category,
         "description": rule.short,
         "label": meta.label,
-        "config_key": fallow_output::explain::rule_config_key(rule),
         "registry_index": meta.registry_index,
-        "aliases": meta.aliases,
         "lsp": meta.flags.contains(RuleMetaFlags::LSP),
-        "filter_flag": selection.filter_flag,
-        "only_rules": selection.only_rules,
+        "only_rules": surface.map(|_| bare_id),
         "result_key": meta.result_key,
         "summary_label": meta.summary_label,
         "summary_docs_anchor": meta.summary_docs_anchor,
@@ -393,7 +356,10 @@ fn rule_row(
         // framework-agnostic majority). "detector self-gates on X", NOT
         // "commonly relevant to X"; see frameworks_for_kind.
         "frameworks": frameworks,
-        "note": meta.note,
+        "note": match (meta.note, shared_severity_note(rule)) {
+            (Some(note), Some(setting)) => Some(format!("{note}. {setting}")),
+            (note, setting) => setting.or_else(|| note.map(str::to_owned)),
+        },
         "license": if meta.flags.contains(RuleMetaFlags::FREEMIUM) { "freemium" } else { "free" },
         "license_note": meta.flags.contains(RuleMetaFlags::FREEMIUM).then_some(RUNTIME_COVERAGE_LICENSE_NOTE),
         "docs_url": rule_docs_url(rule),
@@ -424,7 +390,7 @@ fn suppress_comment(bare_id: &str, token: &str, file_level: bool) -> String {
 fn rule_meta(bare_id: &str, command: &str) -> RuleMeta {
     let mut meta = RuleMeta::from_shared(bare_id);
     match command {
-        "dead-code" => apply_dead_code_finding_meta(bare_id, &mut meta),
+        "dead-code" | "architecture" => apply_dead_code_finding_meta(bare_id, &mut meta),
         "health" => apply_health_finding_meta(bare_id, &mut meta),
         "security" => apply_security_finding_meta(bare_id, &mut meta),
         _ => apply_standalone_finding_meta(bare_id, &mut meta),
@@ -581,19 +547,13 @@ fn apply_health_finding_meta(bare_id: &str, m: &mut RuleMeta) {
         | "high-cognitive-complexity"
         | "high-complexity"
         | "high-crap-score" => {
-            m.filter_flag = Some("--complexity");
             m.suppress = Some(("complexity", false));
         }
         "long-file" => {
-            m.filter_flag = Some("--complexity");
             m.suppress = Some(("complexity", true));
         }
-        "refactoring-target" => {
-            m.filter_flag = Some("--targets");
-        }
         "untested-file" | "untested-export" => {
-            m.filter_flag = Some("--coverage-gaps");
-            m.suppress = Some(("coverage-gaps", true));
+            m.suppress = Some(("coverage-gap", true));
         }
         "runtime-safe-to-delete"
         | "runtime-review-required"
@@ -631,6 +591,7 @@ fn apply_standalone_finding_meta(bare_id: &str, m: &mut RuleMeta) {
 
 fn apply_security_finding_meta(bare_id: &str, m: &mut RuleMeta) {
     match bare_id {
+        "security-sink" | "security-client-server-leak" => {}
         "client-server-leak" => {
             m.suppress = Some(("security-client-server-leak", true));
         }
@@ -989,29 +950,13 @@ mod tests {
     fn rules_cover_every_explain_rule() {
         let schema = schema();
         let rows = schema["rules"].as_array().unwrap();
-        let expected = CHECK_RULES.len()
-            + HEALTH_RULES.len()
-            + DUPLICATION_RULES.len()
-            + FLAGS_RULES.len()
-            + SECURITY_RULES.len()
-            + AUDIT_RULES.len()
-            + MUTATION_RULES.len();
-        assert_eq!(rows.len(), expected, "one rules row per explain rule");
-
+        assert_eq!(rows.len(), all_rules().count(), "one row per explain rule");
         let row_rule_ids: FxHashSet<&str> = rows
             .iter()
             .map(|r| r["rule_id"].as_str().unwrap())
             .collect();
         assert_eq!(row_rule_ids.len(), rows.len(), "duplicate rule_id in rules");
-        for rule in CHECK_RULES
-            .iter()
-            .chain(HEALTH_RULES)
-            .chain(DUPLICATION_RULES)
-            .chain(FLAGS_RULES)
-            .chain(SECURITY_RULES)
-            .chain(AUDIT_RULES)
-            .chain(MUTATION_RULES)
-        {
+        for rule in all_rules() {
             assert!(
                 row_rule_ids.contains(rule.id),
                 "explain rule {} has no rules row",
@@ -1112,14 +1057,6 @@ mod tests {
                 row["only_rules"].as_str(),
                 shared.surface().map(|_| shared.code)
             );
-            let filter_flag = shared.architecture_flag().or_else(|| shared.filter_flag());
-            assert_eq!(
-                row["filter_flag"].as_str(),
-                filter_flag,
-                "dead-code row {id} must derive filter_flag from RuleDescriptor"
-            );
-            assert!(row.get("deprecated_filter_flag").is_none());
-
             let expected_comment = shared
                 .suppress_token()
                 .map(|token| suppress_comment(id, token, shared.suppress_file_level()));
@@ -1146,20 +1083,9 @@ mod tests {
                     row["label"].is_null(),
                     "unregistered row {id} must not invent a label"
                 );
-                let rule = crate::explain::rule_by_token(id).unwrap();
-                assert_eq!(
-                    row["config_key"].as_str(),
-                    fallow_output::explain::rule_config_key(rule),
-                    "unregistered row {id} must not invent a config key"
-                );
                 assert!(
                     row["registry_index"].is_null(),
                     "unregistered row {id} must not invent a registry index"
-                );
-                assert_eq!(
-                    row["aliases"].as_array().map(Vec::len),
-                    Some(0),
-                    "unregistered row {id} must not invent aliases"
                 );
                 assert_eq!(
                     row["lsp"].as_bool(),
@@ -1174,24 +1100,9 @@ mod tests {
                 Some(shared.label),
                 "row {id} must derive label from RuleDescriptor"
             );
-            assert_eq!(
-                row["config_key"].as_str(),
-                shared.config_key.map(|_| shared.code),
-                "row {id} must derive config_key from RuleDescriptor"
-            );
             assert!(
                 row["registry_index"].as_u64().is_some(),
                 "row {id} must derive registry_index from RuleDescriptor"
-            );
-            let aliases: Vec<&str> = row["aliases"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|alias| alias.as_str().unwrap())
-                .collect();
-            assert_eq!(
-                aliases, shared.aliases,
-                "row {id} must derive aliases from RuleDescriptor"
             );
             assert_eq!(
                 row["lsp"].as_bool(),
@@ -1201,24 +1112,34 @@ mod tests {
         }
     }
 
-    /// `default_severity` / `opt_in` are derived from the rule that GATES a
-    /// finding via the SINGLE serialized `RulesConfig::default()` (no second copy
-    /// of the default table): the row's own `config_key` for a 1:1 rule, else the
-    /// rule named by its suppression token for a shared-gate finding (every
-    /// tainted-sink category is gated by `security-sink`, coverage findings by
-    /// `coverage-gaps`). Null only for findings with no `rules.*` gate at all
-    /// (complexity, duplication metrics).
+    /// The severity of a report row follows its rule or its shared detector.
     #[test]
     fn rule_default_severity_and_opt_in_track_the_gating_rule() {
         let defaults = serde_json::to_value(fallow_config::RulesConfig::default()).unwrap();
         let schema = schema();
         for row in schema["rules"].as_array().unwrap() {
             let id = row["id"].as_str().unwrap();
-            // The gating rule: own config_key, else the suppression token's rule.
-            let suppress_rule = row["suppress_comment"]
-                .as_str()
-                .and_then(|comment| comment.rsplit(' ').next());
-            let severity_key = row["config_key"].as_str().or(suppress_rule);
+            let severity_key = match id {
+                "high-cyclomatic-complexity" => Some("complexity-cyclomatic"),
+                "high-cognitive-complexity" => Some("complexity-cognitive"),
+                "high-crap-score" => Some("complexity-crap"),
+                "long-file" => Some("complexity-file-lines"),
+                _ if defaults.get(id).is_some() => Some(id),
+                _ => row["suppress_comment"]
+                    .as_str()
+                    .and_then(|comment| comment.split_whitespace().last()),
+            };
+            if let Some(key) = severity_key
+                && key != id
+                && defaults.get(key).is_some()
+            {
+                assert!(
+                    row["note"]
+                        .as_str()
+                        .is_some_and(|note| note.contains(&format!("rules.{key}"))),
+                    "{id} needs its shared setting"
+                );
+            }
             let expected = severity_key
                 .and_then(|key| defaults.get(key))
                 .and_then(serde_json::Value::as_str);
@@ -1362,7 +1283,7 @@ mod tests {
         for row in schema["rules"].as_array().unwrap() {
             let obj = row.as_object().unwrap();
             for key in [
-                "filter_flag",
+                "only_rules",
                 "result_key",
                 "summary_label",
                 "summary_docs_anchor",
@@ -1378,9 +1299,7 @@ mod tests {
                 "command",
                 "category",
                 "label",
-                "config_key",
                 "registry_index",
-                "aliases",
                 "lsp",
                 "counts_in_total",
                 "fixable",
@@ -1544,37 +1463,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn dependency_selectors_cover_distinct_kinds() {
-        let schema = schema();
-        let rows = schema["rules"].as_array().unwrap();
-        let kinds = |flag: &str| {
-            let mut ids = rows
-                .iter()
-                .filter(|row| row["filter_flag"] == flag)
-                .map(|row| row["id"].as_str().unwrap())
-                .collect::<Vec<_>>();
-            ids.sort_unstable();
-            ids
-        };
-        assert_eq!(
-            kinds("--unused-deps"),
-            [
-                "unused-dependency",
-                "unused-dev-dependency",
-                "unused-optional-dependency"
-            ]
-        );
-        assert_eq!(
-            kinds("--misplaced-deps"),
-            [
-                "dev-dependency-in-production",
-                "test-only-dependency",
-                "type-only-dependency"
-            ]
-        );
     }
 
     #[test]

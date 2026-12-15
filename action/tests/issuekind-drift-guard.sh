@@ -25,7 +25,7 @@
 # is unavailable or too old to expose result metadata, the fallback derives the
 # same row contract from crates/types/src/finding_meta_results.rs `FINDING_RESULT_META`.
 #
-# Non-dead-code kinds (security-*, code-duplication, complexity, coverage-gaps,
+# Non-dead-code kinds (security-*, code-duplication, complexity, coverage-gap,
 # feature-flag) are NOT summarised by these dead-code surfaces: they belong to
 # the duplication / health / flags / security surfaces. They have no mapping entry
 # and are reported as deliberate skips rather than failures.
@@ -374,7 +374,7 @@ assert_issuekind_summary_coverage() {
       # Native Rust reports and LSP diagnostics cover these opt-in families;
       # frozen jq adapters do not acquire newer renderer contracts.
       case "$id" in
-        security-*|code-duplication|complexity|coverage-gaps|feature-flag|prop-drilling|thin-wrapper|duplicate-prop-shape)
+        security-*|code-duplication|complexity|coverage-gap|feature-flag|prop-drilling|thin-wrapper|duplicate-prop-shape)
           skipped+=("$id") ;;
         *)
           # A dead-code id with no mapping is a guard gap: the mapping table
@@ -457,9 +457,9 @@ assert_issuekind_vscode_category_coverage() {
       # prop-drilling / thin-wrapper / duplicate-prop-shape are dead-code-tagged
       # but CLI/JSON-only advisory health signals the LSP does not emit, so they
       # carry no diagnostic CODE in DIAGNOSTIC_CATEGORIES (same treatment as the
-      # complexity / coverage-gaps non-catalog kinds).
+      # complexity / coverage-gap non-catalog kinds).
       case "$id" in
-        security-* | code-duplication | complexity | coverage-gaps | feature-flag | prop-drilling | thin-wrapper | duplicate-prop-shape)
+        security-* | code-duplication | complexity | coverage-gap | feature-flag | prop-drilling | thin-wrapper | duplicate-prop-shape)
           skipped+=("$id") ;;
         *) unmapped+=("$id") ;;
       esac

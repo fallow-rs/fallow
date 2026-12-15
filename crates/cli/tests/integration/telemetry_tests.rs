@@ -150,7 +150,7 @@ fn telemetry_inspect_reports_safe_followup_fields() {
         .env("NO_COLOR", "1")
         .arg("--parent-run")
         .arg("tmp_8x7p4k")
-        .args(["--format", "json", "--quiet", "explain", "unused-exports"]);
+        .args(["--format", "json", "--quiet", "explain", "unused-export"]);
     let raw = cmd.output().expect("failed to run fallow binary");
     let output = crate::common::CommandOutput::from_process(raw);
 
@@ -1156,7 +1156,7 @@ fn admin_command_emits_no_findings_present_key() {
         .expect("write package.json");
     // `explain` runs no analysis, so the findings-present accumulator stays
     // unset and the key is absent (distinguishable from a clean false).
-    let event = inspect_event(dir.path(), &["explain", "unused-exports"], &[]);
+    let event = inspect_event(dir.path(), &["explain", "unused-export"], &[]);
     assert_eq!(event["workflow"].as_str(), Some("explain"));
     assert!(
         event.get("findings_present").is_none(),

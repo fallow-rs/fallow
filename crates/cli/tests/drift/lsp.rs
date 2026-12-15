@@ -1,7 +1,7 @@
 //! The language server surface of the drift harness.
 //!
 //! The VS Code extension shows two counts of one project: the sidebar counts
-//! the arrays of a bare CLI run (`fallow --format json --skip health`), and
+//! the arrays of a bare CLI run (`fallow --format json --skip-analyses health`), and
 //! the status bar counts the fields of the `fallow/analysisComplete`
 //! notification of `fallow-lsp`. Invariant I15 checks that both give the
 //! same count for each category.
@@ -38,19 +38,8 @@ const NOT_SENT_ARRAYS: &[&str] = &["deprecated_exports_in_use"];
 /// them.
 const ENFORCED_PREFIX: &str = "enforced";
 
-/// The CLI arrays that one notification field counts. The notification sends
-/// one count for the three boundary arrays; each other field counts the array
-/// of the same name in snake case.
-fn cli_arrays(field: &str) -> Vec<String> {
-    if field == "boundaryViolations" {
-        return [
-            "boundary_violations",
-            "boundary_coverage_violations",
-            "boundary_call_violations",
-        ]
-        .map(str::to_string)
-        .to_vec();
-    }
+/// Each notification field counts the CLI array with the same name in snake case.
+fn cli_array(field: &str) -> String {
     let mut snake = String::new();
     for ch in field.chars() {
         if ch.is_ascii_uppercase() {
@@ -60,7 +49,7 @@ fn cli_arrays(field: &str) -> Vec<String> {
             snake.push(ch);
         }
     }
-    vec![snake]
+    snake
 }
 
 /// The `fallow-lsp` binary next to the `fallow` binary under test.
@@ -111,7 +100,7 @@ pub fn cli_category_counts(
                 .next()
                 .unwrap_or_else(|| panic!("{field} names no component array"));
             let lowered = format!("{}{}", first.to_ascii_lowercase(), chars.as_str());
-            let array = cli_arrays(&lowered).remove(0);
+            let array = cli_array(&lowered);
             let enforced = check[array.as_str()].as_array().map_or(0, |findings| {
                 findings
                     .iter()
@@ -121,9 +110,9 @@ pub fn cli_category_counts(
             counted.push(array);
             enforced
         } else {
-            let arrays = cli_arrays(field);
-            let count = arrays.iter().map(|array| length(array)).sum();
-            counted.extend(arrays);
+            let array = cli_array(field);
+            let count = length(&array);
+            counted.push(array);
             count
         };
         counts.insert(field.clone(), count);

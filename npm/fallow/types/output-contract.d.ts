@@ -2016,11 +2016,11 @@ details: StaleSuppressionDetails
 /**
  * The rule that owns a diff-risk finding.
  */
-export type DiffRiskRule = ("weakened-tests" | "added-suppression" | "test-only-branch" | "diverged-clone-sibling" | "added-dependency")
+export type DiffRiskRule = ("weakened-test" | "added-suppression" | "test-only-branch" | "diverged-clone-sibling" | "added-dependency")
 /**
- * How a `weakened-tests` finding weakened the tests.
+ * How a `weakened-test` finding weakened the tests.
  */
-export type WeakenedTestsKind = ("skip-only" | "removed-tests" | "assertion-drop" | "coverage-threshold" | "rule-severity" | "ignore-pattern")
+export type WeakenedTestKind = ("skip-only" | "removed-tests" | "assertion-drop" | "coverage-threshold" | "rule-severity" | "ignore-pattern")
 /**
  * The severity of a diff-risk finding, from its rule.
  */
@@ -9339,9 +9339,9 @@ findings: DiffRiskFinding[]
 export interface DiffRiskFinding {
 rule: DiffRiskRule
 /**
- * How the tests were weakened. Present only on `weakened-tests`.
+ * How the tests were weakened. Present only on `weakened-test`.
  */
-kind?: (WeakenedTestsKind | null)
+kind?: (WeakenedTestKind | null)
 /**
  * Root-relative path of the changed file, with forward slashes. A
  * finding on a Fallow config file in a parent directory of the root has
@@ -10716,7 +10716,7 @@ actions: UntestedFileAction[]
  * `build_untested_file_actions` emits a two-entry array on every
  * untested-file item: an `add-tests` primary action (scaffold tests for
  * the runtime file) and a `suppress-file` action
- * (`// fallow-ignore-file coverage-gaps`). Both variants share the same
+ * (`// fallow-ignore-file coverage-gap`). Both variants share the same
  * struct shape; the field that is populated (`note` for `add-tests`,
  * `comment` for `suppress-file`) depends on the `kind`.
  *
@@ -10740,7 +10740,7 @@ description: string
 note?: (string | null)
 /**
  * The file-level comment to insert. Present on `suppress-file`
- * (`// fallow-ignore-file coverage-gaps`). Absent on `add-tests`.
+ * (`// fallow-ignore-file coverage-gap`). Absent on `add-tests`.
  */
 comment?: (string | null)
 }
@@ -10779,7 +10779,7 @@ actions: UntestedExportAction[]
  * `build_untested_export_actions` emits a two-entry array on every
  * untested-export item: an `add-test-import` primary action (import the
  * export from a test-reachable module) and a `suppress-file` action
- * (`// fallow-ignore-file coverage-gaps`). The export-specific variant
+ * (`// fallow-ignore-file coverage-gap`). The export-specific variant
  * `add-test-import` reflects that a test-reachable reference chain, not
  * just any test coverage, is what closes the gap.
  *
@@ -10804,7 +10804,7 @@ description: string
 note?: (string | null)
 /**
  * The file-level comment to insert. Present on `suppress-file`
- * (`// fallow-ignore-file coverage-gaps`). Absent on
+ * (`// fallow-ignore-file coverage-gap`). Absent on
  * `add-test-import`.
  */
 comment?: (string | null)
@@ -10845,7 +10845,7 @@ actions: MockedSeamAction[]
  * Suggested action attached to a mocked-seam coverage-gap entry.
  *
  * Each entry has two actions: an `add-integration-test` primary action and
- * a `suppress-file` action (`// fallow-ignore-file coverage-gaps` in the
+ * a `suppress-file` action (`// fallow-ignore-file coverage-gap` in the
  * importer). The `note` field is set on `add-integration-test`, and the
  * `comment` field is set on `suppress-file`.
  */
@@ -19964,7 +19964,7 @@ elapsed_ms: ElapsedMs
 /**
  * The verdict of every gate this run evaluated, keyed by name. The CLI
  * always emits it, with the default exit rule of each section that ran
- * (`error-severity-findings`, `health-findings`). A `coverage-gaps` rule
+ * (`error-severity-findings`, `health-findings`). A `coverage-gap` rule
  * at `error` adds `health-coverage-gaps`. Every format exits 1 if any
  * enforced gate fails. `--fail-on-findings` and `--ci` promote warnings
  * and add `duplication-findings` for clone groups. `--report-only`

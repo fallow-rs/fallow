@@ -112,7 +112,7 @@ export const ruleRegistry = (capabilitySchema) => {
   return ensureTrailingNewline(
     JSON.stringify(
       {
-        schema_version: 1,
+        schema_version: 2,
         source: "fallow schema rules",
         rules: rules,
       },

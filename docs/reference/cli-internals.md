@@ -460,7 +460,7 @@ incomparable scopes. A valid empty diff passes.
   attributes as inherited once the base function also exceeds the threshold,
   and test deletions cannot surface as `introduced` complexity findings (the
   base is scored with the post-deletion map); coverage regressions belong to
-  `rules.coverage-gaps` and health trends. The auto-detected map's content
+  `rules.coverage-gap` and health trends. The auto-detected map's content
   participates in the base-snapshot cache key exactly like `--coverage`.
 - New-only estimated CRAP: under `--gate new-only`, `audit_run::attribute`
   calls `demote_estimated_crap_gates` (`crates/engine/src/audit/audit_complexity.rs`)
@@ -828,7 +828,7 @@ incomparable scopes. A valid empty diff passes.
   reads the same counted groups and also fails a run where the rule is
   `off`. The rule adds no suppression token; `code-duplication` suppresses a
   clone instance before attribution.
-- Audit diff-risk rules: `crates/engine/src/diff_risk/` computes `weakened-tests`,
+- Audit diff-risk rules: `crates/engine/src/diff_risk/` computes `weakened-test`,
   `added-suppression`, `test-only-branch`, `diverged-clone-sibling` and
   `added-dependency` inside `audit_run::run`, so the CLI, the MCP `audit` tool
   and `run_audit` share one result. The pass reads base text at the merge
@@ -1820,7 +1820,7 @@ fails when the file is stale.
 
 The document has these top-level fields:
 
-- `schema_version`: the version of the document shape. A change that removes
+- `schema_version`: version 2 of the document shape. A change that removes
   or renames a field raises it. A new field does not.
 - `version`, `name`, `about`, `usage`: the binary and its root usage line.
 - `root_command`: the positionals and the options of bare `fallow` that are
@@ -1848,13 +1848,22 @@ The document has these top-level fields:
 - `environment_variables[]`: the registry of `fallow schema`, as `name` and
   `description` pairs.
 - `output_formats[]`: the values of `--format` with their aliases and help.
-- `rules[]`: the rule rows of `fallow schema`, each with an
+- `rules[]`: the rule rows of `fallow schema`. Each row has an
   `explanation` object that holds the text of
   `fallow explain <id> --format json`. `example` and `how_to_fix` are null
   for a rule that has no guide of its own. `example_files` and
   `example_base_files` hold the visible files of the example project in
   `crates/output/rule-examples/<id>/`, and are empty for a rule that
   has none.
+
+The `id` of each rule is its report code. The `rule_id` adds the SARIF
+namespace. If `only_rules` is present and non-null, it equals `id` and
+the listed command accepts it in `--only-rules` and `--skip-rules`.
+A selection group expands to several rules. A group cannot set a severity
+or suppress a finding. The `result_key` names a member of the typed
+`AnalysisResults` report. The CLI uses `findings[].rule` for individual
+findings and `summary.by_rule` for their counts. Some summary fields combine
+more than one result member.
 
 Each option has `id`, `long`, `short`, `aliases[]` (each with `visible`),
 `value_name`, `action`, `takes_value`, `multiple`, `possible_values[]` (each

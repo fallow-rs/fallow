@@ -906,7 +906,7 @@
       "section": "mcp-tools",
       "row": "audit",
       "column": "Description",
-      "seed": "Run a changed-code check covering dead code, complexity, duplication, styling, and diff risk with a pass, warn, or fail verdict. Diff-risk rules: weakened-tests, added-suppression, test-only-branch, diverged-clone-sibling, and added-dependency"
+      "seed": "Run a changed-code check covering dead code, complexity, duplication, styling, and diff risk with a pass, warn, or fail verdict. Diff-risk rules: weakened-test, added-suppression, test-only-branch, diverged-clone-sibling, and added-dependency"
     },
     {
       "section": "mcp-tools",
@@ -1212,7 +1212,7 @@
       "section": "rules",
       "row": "client-server-leak",
       "column": "Description",
-      "seed": "Client-bound code reaches a non-public env read"
+      "seed": "Client-bound code reaches a non-public env read; Set rules.security-client-server-leak to configure the severity of this finding."
     },
     {
       "section": "rules",
@@ -1222,9 +1222,21 @@
     },
     {
       "section": "rules",
+      "row": "complexity",
+      "column": "Description",
+      "seed": "A function exceeds a configured complexity limit"
+    },
+    {
+      "section": "rules",
       "row": "constant-parameter",
       "column": "Description",
       "seed": "Each visible call passes a function parameter in the same way; Opt-in manual review candidate; defaults to off. Inspect the calls and the intent of the parameter before changing the function. No automatic fix."
+    },
+    {
+      "section": "rules",
+      "row": "coverage-gap",
+      "column": "Description",
+      "seed": "Tests do not reach a file or export that production code uses"
     },
     {
       "section": "rules",
@@ -1320,13 +1332,13 @@
       "section": "rules",
       "row": "hardcoded-secret",
       "column": "Description",
-      "seed": "Provider-prefixed or contextual secret literals require verification; Include-required category: enable via security.categories.include"
+      "seed": "Provider-prefixed or contextual secret literals require verification; Include-required category: enable via security.categories.include. Set rules.security-sink to configure the severity of this finding."
     },
     {
       "section": "rules",
       "row": "high-cognitive-complexity",
       "column": "Description",
-      "seed": "Function has high cognitive complexity"
+      "seed": "Function has high cognitive complexity; Set rules.complexity-cognitive to configure the severity of this finding."
     },
     {
       "section": "rules",
@@ -1338,13 +1350,13 @@
       "section": "rules",
       "row": "high-crap-score",
       "column": "Description",
-      "seed": "Function has a high CRAP score (complexity combined with low coverage)"
+      "seed": "Function has a high CRAP score (complexity combined with low coverage); Set rules.complexity-crap to configure the severity of this finding."
     },
     {
       "section": "rules",
       "row": "high-cyclomatic-complexity",
       "column": "Description",
-      "seed": "Function has high cyclomatic complexity"
+      "seed": "Function has high cyclomatic complexity; Set rules.complexity-cyclomatic to configure the severity of this finding."
     },
     {
       "section": "rules",
@@ -1356,7 +1368,7 @@
       "section": "rules",
       "row": "long-file",
       "column": "Description",
-      "seed": "File has more lines than the file-length threshold"
+      "seed": "File has more lines than the file-length threshold; Set rules.complexity-file-lines to configure the severity of this finding."
     },
     {
       "section": "rules",
@@ -1444,6 +1456,18 @@
     },
     {
       "section": "rules",
+      "row": "security-client-server-leak",
+      "column": "Description",
+      "seed": "Client code can reach a server-only value"
+    },
+    {
+      "section": "rules",
+      "row": "security-sink",
+      "column": "Description",
+      "seed": "A value reaches a sensitive operation"
+    },
+    {
+      "section": "rules",
       "row": "shallow-directory",
       "column": "Description",
       "seed": "Directory shows as many interface items as it hides"
@@ -1458,7 +1482,7 @@
       "section": "rules",
       "row": "tainted-sink",
       "column": "Description",
-      "seed": "Syntactic security sink candidates require verification"
+      "seed": "Syntactic security sink candidates require verification; Set rules.security-sink to configure the severity of this finding."
     },
     {
       "section": "rules",
@@ -1536,13 +1560,13 @@
       "section": "rules",
       "row": "untested-export",
       "column": "Description",
-      "seed": "Runtime-reachable export has no test dependency path"
+      "seed": "Runtime-reachable export has no test dependency path; Set rules.coverage-gap to configure the severity of this finding."
     },
     {
       "section": "rules",
       "row": "untested-file",
       "column": "Description",
-      "seed": "Runtime-reachable file has no test dependency path"
+      "seed": "Runtime-reachable file has no test dependency path; Set rules.coverage-gap to configure the severity of this finding."
     },
     {
       "section": "rules",
@@ -1678,7 +1702,7 @@
     },
     {
       "section": "rules",
-      "row": "weakened-tests",
+      "row": "weakened-test",
       "column": "Description",
       "seed": "The change weakens tests or a coverage threshold"
     }

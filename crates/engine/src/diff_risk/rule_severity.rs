@@ -14,13 +14,13 @@ use serde_json::{Map, Value};
 
 use super::config_chain::{ConfigChain, Lookup};
 use super::config_change::{LineMatch, Weakening};
-use fallow_output::WeakenedTestsKind;
+use fallow_output::WeakenedTestKind;
 
-/// The `weakened-tests` severity of the base chain, or `None` when an opaque
+/// The `weakened-test` severity of the base chain, or `None` when an opaque
 /// source can set it.
 #[must_use]
 pub(crate) fn weakened_tests_severity(chain: &ConfigChain) -> Option<Severity> {
-    match rule_lookup(chain, "weakened-tests") {
+    match rule_lookup(chain, "weakened-test") {
         Resolved::Known(severity, _) => Some(severity),
         Resolved::Unknown => None,
     }
@@ -79,7 +79,7 @@ fn top_level_changes(base: &ConfigChain, head: &ConfigChain) -> Vec<Weakening> {
         };
         if strictness(head_severity) < strictness(base_severity) {
             changes.push(Weakening {
-                kind: WeakenedTestsKind::RuleSeverity,
+                kind: WeakenedTestKind::RuleSeverity,
                 message: rule_message(&format!("{key}: {base_severity} -> {head_severity}")),
                 evidence: format!("{key}: {base_severity} -> {head_severity}"),
                 head_file,
@@ -138,7 +138,7 @@ fn override_changes(base: &ConfigChain, head: &ConfigChain) -> Vec<Weakening> {
                     entry.files.join(", ")
                 );
                 changes.push(Weakening {
-                    kind: WeakenedTestsKind::RuleSeverity,
+                    kind: WeakenedTestKind::RuleSeverity,
                     message: rule_message(&evidence),
                     evidence,
                     head_file: head_file.clone(),
@@ -246,28 +246,28 @@ mod tests {
 
     #[test]
     fn a_lower_top_level_severity_reports_on_its_line() {
-        let base = "{\n  \"rules\": {\n    \"weakened-tests\": \"error\"\n  }\n}\n";
-        let head = "{\n  \"rules\": {\n    \"weakened-tests\": \"off\"\n  }\n}\n";
+        let base = "{\n  \"rules\": {\n    \"weakened-test\": \"error\"\n  }\n}\n";
+        let head = "{\n  \"rules\": {\n    \"weakened-test\": \"off\"\n  }\n}\n";
         assert_eq!(
             evidence(base, head),
-            vec![(3, "weakened-tests: error -> off".to_owned())]
+            vec![(3, "weakened-test: error -> off".to_owned())]
         );
     }
 
     #[test]
     fn a_removed_rule_reports_when_its_default_is_weaker() {
-        let base = r#"{"rules": {"weakened-tests": "error", "unused-file": "error"}}"#;
+        let base = r#"{"rules": {"weakened-test": "error", "unused-file": "error"}}"#;
         let head = r#"{"rules": {}}"#;
         assert_eq!(
             evidence(base, head),
-            vec![(0, "weakened-tests: error -> warn".to_owned())]
+            vec![(0, "weakened-test: error -> warn".to_owned())]
         );
     }
 
     #[test]
     fn a_stricter_or_equal_severity_does_not_report() {
         let base = r#"{"rules": {"unused-export": "warn"}}"#;
-        let head = r#"{"rules": {"unused-export": "error", "weakened-tests": "warn"}}"#;
+        let head = r#"{"rules": {"unused-export": "error", "weakened-test": "warn"}}"#;
         assert!(evidence(base, head).is_empty());
     }
 
@@ -283,11 +283,11 @@ mod tests {
 
     #[test]
     fn a_new_override_entry_compares_with_the_base_top_level() {
-        let base = "{\"rules\": {\"weakened-tests\": \"error\"}}\n";
-        let head = "{\n\"rules\": {\"weakened-tests\": \"error\"},\n\"overrides\": [{\"files\": [\"src/**\"], \"rules\": {\n\"weakened-tests\": \"off\"\n}}]\n}\n";
+        let base = "{\"rules\": {\"weakened-test\": \"error\"}}\n";
+        let head = "{\n\"rules\": {\"weakened-test\": \"error\"},\n\"overrides\": [{\"files\": [\"src/**\"], \"rules\": {\n\"weakened-test\": \"off\"\n}}]\n}\n";
         assert_eq!(
             evidence(base, head),
-            vec![(4, "weakened-tests: error -> off for src/**".to_owned())]
+            vec![(4, "weakened-test: error -> off for src/**".to_owned())]
         );
     }
 
@@ -323,19 +323,19 @@ mod tests {
     #[test]
     fn a_new_or_emptied_config_compares_with_the_defaults() {
         assert_eq!(
-            evidence("", r#"{"rules": {"weakened-tests": "off"}}"#),
-            vec![(1, "weakened-tests: warn -> off".to_owned())]
+            evidence("", r#"{"rules": {"weakened-test": "off"}}"#),
+            vec![(1, "weakened-test: warn -> off".to_owned())]
         );
         assert_eq!(
             evidence(
-                r#"{"rules": {"unused-file": "error", "weakened-tests": "error"}}"#,
+                r#"{"rules": {"unused-file": "error", "weakened-test": "error"}}"#,
                 "// no rules\n"
             ),
-            vec![(0, "weakened-tests: error -> warn".to_owned())]
+            vec![(0, "weakened-test: error -> warn".to_owned())]
         );
         let chain = ConfigChain::from_text(
             std::path::Path::new("/r/.fallowrc.json"),
-            "\u{feff}{\"rules\": {\"weakened-tests\": \"error\"}}",
+            "\u{feff}{\"rules\": {\"weakened-test\": \"error\"}}",
         )
         .expect("chain");
         assert_eq!(weakened_tests_severity(&chain), Some(Severity::Error));

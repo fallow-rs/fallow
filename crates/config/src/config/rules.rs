@@ -486,7 +486,7 @@ pub struct RulesConfig {
     pub boundary_call_violation: Severity,
     /// Runtime files or exports not imported (directly or transitively) by any
     /// test file. Opt-in; defaults to `off`.
-    #[serde(default = "Severity::default_off", rename = "coverage-gaps")]
+    #[serde(default = "Severity::default_off", rename = "coverage-gap")]
     pub coverage_gaps: Severity,
     /// Feature-flag patterns detected in source files (configured under
     /// `flags`). Opt-in; defaults to `off`.
@@ -594,7 +594,7 @@ pub struct RulesConfig {
     /// removed test cases, fewer assertions, lowered coverage thresholds,
     /// weakened fallow rule severities, or broadened ignore entries. Applies to
     /// `fallow audit` only. Defaults to `warn`.
-    #[serde(default = "Severity::default_warn", rename = "weakened-tests")]
+    #[serde(default = "Severity::default_warn", rename = "weakened-test")]
     pub weakened_tests: Severity,
     /// Changes that add a lint, type-check, coverage, or fallow suppression
     /// comment. Applies to `fallow audit` only. Defaults to `warn`.
@@ -791,7 +791,7 @@ rule_severities! {
     Rule::BoundaryViolation => boundary_violation,
     Rule::BoundaryCallViolation => boundary_call_violation,
     Rule::BoundaryCoverage => boundary_coverage,
-    Rule::CoverageGaps => coverage_gaps,
+    Rule::CoverageGap => coverage_gaps,
     Rule::FeatureFlag => feature_flags,
     Rule::StaleSuppression => stale_suppressions,
     Rule::UnusedCatalogEntry => unused_catalog_entries,
@@ -828,7 +828,7 @@ rule_severities! {
     Rule::CssSelectorComplexity => css_selector_complexity,
     Rule::CssDeadSurface => css_dead_surface,
     Rule::CssBrokenReference => css_broken_reference,
-    Rule::WeakenedTests => weakened_tests,
+    Rule::WeakenedTest => weakened_tests,
     Rule::AddedSuppression => added_suppression,
     Rule::TestOnlyBranch => test_only_branch,
     Rule::DivergedCloneSibling => diverged_clone_sibling,
@@ -1437,11 +1437,11 @@ pub struct PartialRulesConfig {
     /// Override `boundary-call-violation` for matching files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boundary_call_violation: Option<Severity>,
-    /// Override severity for `coverage-gaps` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `coverage-gap` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        rename = "coverage-gaps"
+        rename = "coverage-gap"
     )]
     pub coverage_gaps: Option<Severity>,
     /// Override severity for `feature-flag` on matching files. Omit to inherit from top-level `rules`.
@@ -1524,11 +1524,11 @@ pub struct PartialRulesConfig {
     /// Override severity for `dynamic-segment-name-conflict` on matching files. Omit to inherit from top-level `rules`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dynamic_segment_name_conflict: Option<Severity>,
-    /// Override severity for `weakened-tests` on matching files. Omit to inherit from top-level `rules`.
+    /// Override severity for `weakened-test` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        rename = "weakened-tests"
+        rename = "weakened-test"
     )]
     pub weakened_tests: Option<Severity>,
     /// Override severity for `added-suppression` on matching files. Omit to inherit from top-level `rules`.
@@ -1562,7 +1562,7 @@ pub const KNOWN_RULE_NAMES: &[&str] = &[
     "complexity-cyclomatic",
     "complexity-file-lines",
     "constant-parameter",
-    "coverage-gaps",
+    "coverage-gap",
     "css-broken-reference",
     "css-dead-surface",
     "css-duplicate-block",
@@ -1628,11 +1628,13 @@ pub const KNOWN_RULE_NAMES: &[&str] = &[
     "unused-svelte-event",
     "unused-tagged-error",
     "unused-type",
-    "weakened-tests",
+    "weakened-test",
 ];
 
 /// Retired config spellings. Only diagnostics and migration use this table.
 pub const RETIRED_RULE_KEYS: &[(&str, &str)] = &[
+    ("coverage-gaps", "coverage-gap"),
+    ("weakened-tests", "weakened-test"),
     ("absent-component-props", "absent-component-prop"),
     ("added-dependencies", "added-dependency"),
     ("added-suppressions", "added-suppression"),
