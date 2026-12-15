@@ -707,9 +707,9 @@ jobs:
         env:
           CARGO_BUILD_JOBS: 8
         run: |
-          cargo build --locked --workspace --bin fallow-mutation
+          cargo build --locked -p fallow-mutation-runner --bin fallow-mutation
           cargo build --locked -p fallow-cli --no-default-features --example mutation-extension-host
-          cargo nextest run --locked --workspace --test integration --run-ignored only --no-tests fail signed_mutation_extension_matches_builtin_plan
+          cargo nextest run --locked -p fallow-cli --test integration --run-ignored only --no-tests fail signed_mutation_extension_matches_builtin_plan
           cargo check -p fallow-cli --no-default-features
           cargo check -p fallow-coverage-runner --no-default-features --bin fallow-coverage
           cargo test -p fallow-cli --no-default-features --lib --test integration optional_commands_explain_how_to_rebuild_before_any_io
