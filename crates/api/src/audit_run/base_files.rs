@@ -457,6 +457,9 @@ impl BaseFileReader {
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null());
+        // The child waits for requests while other threads run git, so it
+        // must not hold a pipe that it inherited from them (issue #6461).
+        fallow_process::close_inherited_descriptors(&mut command);
         let mut child = fallow_process::ScopedChild::spawn(&mut command).ok()?;
         let stdin = child.take_stdin()?;
         let stdout = child.take_stdout()?;
