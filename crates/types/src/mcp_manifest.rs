@@ -670,7 +670,7 @@ pub const MCP_RESOURCES: &[McpResourceInfo] = &[
         uri: "fallow://schema/similar-code-snapshot",
         name: "schema-similar-code-snapshot",
         title: "Similar-code snapshot JSON Schema",
-        description: "JSON Schema for the inspect_similar_code snapshot object returned by find_similar_code and passed back unchanged",
+        description: "Schema for the similar_code snapshot. Pass the snapshot from action = find unchanged to action = inspect.",
         mime_type: "application/json",
         template: false,
     },
@@ -944,7 +944,7 @@ pub const CAPABILITY_PARITY: &[CapabilityParityRow] = &[
         napi_export: None,
         mcp_tool: None,
         omission_note: Some(
-            "Mutation testing runs the project's own tests, so it is available through the CLI (`fallow mutation`) and the Rust api only. A test run is a host permission decision: no napi export, and no MCP run tool in version 1. The read-only plan, inspect and tasks views are the mutation_plan, mutation_inspect and mutation_tasks MCP tools.",
+            "Use the CLI or Rust API to run the project tests. The MCP mutation tool has three read-only actions. Use plan, inspect or tasks.",
         ),
     },
     CapabilityParityRow {

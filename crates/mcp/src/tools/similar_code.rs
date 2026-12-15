@@ -18,7 +18,7 @@ const MAX_CANDIDATE_SNAPSHOT_BYTES: usize = 16 * 1024 * 1024;
 /// not inline the whole snapshot shape, so the shape check happens here and
 /// must name itself rather than leaking a serde parser message.
 const INVALID_SNAPSHOT_CODE: &str = "FALLOW_MCP_INVALID_CANDIDATE_SNAPSHOT";
-const INVALID_SNAPSHOT_HELP: &str = "pass the candidate snapshot from find_similar_code unchanged; read fallow://schema/similar-code-snapshot for the object shape";
+const INVALID_SNAPSHOT_HELP: &str = "Pass the snapshot from similar_code with action = find unchanged. See fallow://schema/similar-code-snapshot.";
 
 fn similar_code_timeout() -> Duration {
     timeout_duration_with_default(SIMILAR_CODE_TIMEOUT_SECS)
@@ -33,7 +33,7 @@ pub async fn run_find_similar_code(
         Ok(args) => {
             run_tool_with_timeout(
                 binary,
-                "find_similar_code",
+                "similar_code",
                 &args,
                 similar_code_timeout(),
                 params.max_output_bytes,
@@ -74,7 +74,7 @@ pub async fn run_inspect_similar_code(
             }
             run_tool_with_stdin_timeout(
                 binary,
-                "inspect_similar_code",
+                "similar_code",
                 &args,
                 snapshot,
                 similar_code_timeout(),
@@ -104,12 +104,12 @@ pub fn parse_candidate_snapshot(
             )
             .with_code(INVALID_SNAPSHOT_CODE)
             .with_help(INVALID_SNAPSHOT_HELP)
-            .with_context("inspect_similar_code.snapshot"),
+            .with_context("similar_code.snapshot"),
         )
     })
 }
 
-/// Build CLI arguments for `inspect_similar_code`.
+/// Build CLI arguments for `similar_code` with `action = inspect`.
 pub fn build_inspect_similar_code_args(
     params: &InspectSimilarCodeParams,
     snapshot: &fallow_output::output_contracts::SimilarCodeCandidateSnapshot,
@@ -144,7 +144,7 @@ pub fn build_inspect_similar_code_args(
     Ok(args)
 }
 
-/// Build CLI arguments for `find_similar_code`.
+/// Build CLI arguments for `similar_code` with `action = find`.
 pub fn build_find_similar_code_args(params: &FindSimilarCodeParams) -> Result<Vec<String>, String> {
     if has_value(params.workspace.as_deref()) && has_value(params.changed_workspaces.as_deref()) {
         return Err(validation_error_body(

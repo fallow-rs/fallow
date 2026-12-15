@@ -56,7 +56,7 @@ const CHECK_HEALTH_SECTIONS: &[ToolGuideSection] = &[
     ToolGuideSection {
         topic: "top",
         summary: "Which lists `top` cuts, and how large a bounded result is.",
-        detail: r"`top` keeps the first N rows of `findings`, `file_scores`, `hotspots`, `large_functions` and `targets`, in the project report and in each group. With runtime coverage, it also cuts `runtime_coverage.findings`, `hot_paths`, `blast_radius` and `importance`. `large_functions_omitted` counts the large functions that the cut removed. The opt-in sections `coverage_gaps`, `prop_drilling_chains` and the CSS styling findings have no cut. Without `top`, the runtime-coverage tools return the full report, which is millions of characters on a mid-size project and over the server cap. On excalidraw, `check_runtime_coverage` with `top: 20` returns about 140,000 characters.",
+        detail: r"`top` keeps the first N rows of `findings`, `file_scores`, `hotspots`, `large_functions` and `targets`, in the project report and in each group. With runtime coverage, it also cuts `runtime_coverage.findings`, `hot_paths`, `blast_radius` and `importance`. `large_functions_omitted` counts the large functions that the cut removed. The opt-in sections `coverage_gaps`, `prop_drilling_chains` and the CSS styling findings have no cut. Without `top`, the runtime-coverage tools return the full report, which is millions of characters on a mid-size project and over the server cap. Set `top: 20` on `coverage` with `view = summary` to limit the response.",
     },
     ToolGuideSection {
         topic: "group_by",
@@ -207,7 +207,7 @@ const GET_CLOUD_RUNTIME_CONTEXT_SECTIONS: &[ToolGuideSection] = &[
         summary: "Where the key comes from and what an absent one returns.",
         detail: r#"The key never travels in a tool call. The CLI that the tool runs reads `FALLOW_API_KEY` in the MCP server process environment, else the key that `fallow cloud login` stored on the machine. A whitespace-only key counts as absent. Restart the server after exporting a new value. The server does not inherit later changes to its launch environment.
 
-A call without a key stops before the analysis starts. It returns `isError` and a body carrying `error: true`, `exit_code: 2`, `code: "cloud_api_key_missing"`, and the same remediation sentence the CLI prints for `coverage analyze --cloud`. This refusal does not justify retrying with different parameters: the tool cannot answer without a key. Use the local `check_runtime_coverage` with a `coverage` path as the alternative."#,
+A call without a key stops before the analysis starts. It returns `isError` and a body carrying `error: true`, `exit_code: 2`, `code: "cloud_api_key_missing"`, and the same remediation sentence the CLI prints for `coverage analyze --cloud`. This refusal does not justify retrying with different parameters: the tool cannot answer without a key. For a local report, call `coverage` with `view = summary` and a `coverage` path."#,
     },
     ToolGuideSection {
         topic: "root",
@@ -248,7 +248,7 @@ const GET_CLOUD_REVIEW_PACKET_SECTIONS: &[ToolGuideSection] = &[
     },
 ];
 
-/// The literal-search fields shared by `inspect` and `impact_closure`.
+/// The literal-search fields for the impact closure in `inspect`.
 const SEARCH_VISIBILITY_DETAIL: &str = r"`search_visibility` says whether a whole-word text search for the export name (`grep -w`) finds the consumer. `found`: the consumer source contains the name and uses it under that name. `renamed`: the source contains the name, but the uses go by another local name. `missed`: the source does not contain the name. `reason` names the cause: `import-alias` (`import { foo as bar }`), `default-import` (a default import under another name), `re-export-alias` (a barrel renames the export), `namespace-use` (`import * as ns` with no `ns.foo`), or `dynamic-import`. A file that only forwards the export is `found` with `reason` `pass-through`: a barrel (`export * from`, `export { foo } from`) with no import of it, or a file that imports the export and only exports it again (`import { foo } from`, then `export { foo }`). It needs no edit when the export changes, and the files that import through it are checked on their own. A file that also uses the binding stays a consumer. A file that forwards with `export default foo` or `export = foo` stays a consumer, because its importers are not listed under the export. `import * as ns` with `ns.foo` is `found`. `search_as` is the name to search for in that consumer instead. The check reads the consumer source when the tool runs. A match in a comment or a string counts as found, because a text search finds it too. The fields are absent when no check applies, for example when the consumer source cannot be read. A class member trace (`FILE:MEMBER`) carries the same fields on `owner_direct_references[]`. There the check uses the owner export name, because a search for the class name finds the users of the class.";
 
 const TRACE_EXPORT_SECTIONS: &[ToolGuideSection] = &[ToolGuideSection {

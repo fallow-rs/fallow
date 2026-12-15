@@ -876,7 +876,7 @@
       "section": "mcp-resources",
       "row": "fallow://schema/similar-code-snapshot",
       "column": "Description",
-      "seed": "JSON Schema for the inspect_similar_code snapshot object returned by find_similar_code and passed back unchanged"
+      "seed": "Schema for the similar_code snapshot. Pass the snapshot from action = find unchanged to action = inspect."
     },
     {
       "section": "mcp-resources",

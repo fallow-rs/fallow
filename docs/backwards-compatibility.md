@@ -35,6 +35,8 @@ Replace the architecture options `cycles`, `boundaries` and `policy` with
 `only_rules`. Use the group `cycles`, the group `boundaries` or the rule
 `policy-violation`. Use `onlyRules` for the same change in Node.
 To look up a rule, replace `issue_type` with `rule` on `explain`.
+For `FALLOW_MCP_INVALID_CANDIDATE_SNAPSHOT`, check the error context
+`similar_code.snapshot`. It replaces `inspect_similar_code.snapshot`.
 
 Use the CLI to save a baseline, a regression baseline or a snapshot.
 The server rejects `save_baseline`, `save_regression_baseline` and

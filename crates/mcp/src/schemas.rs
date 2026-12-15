@@ -34,8 +34,8 @@ static SIMILAR_CODE_SNAPSHOT_SCHEMA: LazyLock<serde_json::Value> = LazyLock::new
         .unwrap_or_else(|_| serde_json::Value::Object(serde_json::Map::new()))
 });
 
-/// JSON Schema of the `inspect_similar_code` candidate snapshot handoff, the
-/// object `find_similar_code` hands back and `inspect` reads from stdin.
+/// Schema for the snapshot that the `find` and `inspect` actions of
+/// `similar_code` share.
 #[must_use]
 pub fn similar_code_snapshot_schema() -> serde_json::Value {
     SIMILAR_CODE_SNAPSHOT_SCHEMA.clone()

@@ -54,7 +54,7 @@ Read `fallow://explain/{rule}` when you need only the reference document. `expla
 | `fallow://schema/config` | `schema-config` | static | `application/json` | JSON Schema of the fallow config file (same document as fallow schema config) |
 | `fallow://schema/plugin` | `schema-plugin` | static | `application/json` | JSON Schema of a user-authored external plugin (same document as fallow schema plugin) |
 | `fallow://schema/rule-pack` | `schema-rule-pack` | static | `application/json` | JSON Schema of a declarative rule pack (same document as fallow schema rule-pack) |
-| `fallow://schema/similar-code-snapshot` | `schema-similar-code-snapshot` | static | `application/json` | JSON Schema of the inspect_similar_code `snapshot` object: the bounded candidate handoff find_similar_code returns, passed back unchanged |
+| `fallow://schema/similar-code-snapshot` | `schema-similar-code-snapshot` | static | `application/json` | Schema for the `similar_code` snapshot. Pass the snapshot from `action = find` unchanged to `action = inspect`. |
 | `fallow://tools/{name}` | `tool-guide` | template | `application/json` | Per-flag detail for one MCP tool (payload shapes, unit vocabularies, suppression placements) kept out of its tools/list description; name is the wire tool name. Not every tool has a guide |
 | `fallow://explain/{rule}` | `explain-rule` | template | `application/json` | Explain document for one rule (same payload as fallow explain <rule> --format json): name, summary, rationale, example, fix guidance, docs URL |
 <!-- generated:mcp-resources:end -->

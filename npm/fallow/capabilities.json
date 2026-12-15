@@ -10308,7 +10308,7 @@
         "uri": "fallow://schema/similar-code-snapshot",
         "name": "schema-similar-code-snapshot",
         "title": "Similar-code snapshot JSON Schema",
-        "description": "JSON Schema for the inspect_similar_code snapshot object returned by find_similar_code and passed back unchanged",
+        "description": "Schema for the similar_code snapshot. Pass the snapshot from action = find unchanged to action = inspect.",
         "mime_type": "application/json",
         "template": false
       },

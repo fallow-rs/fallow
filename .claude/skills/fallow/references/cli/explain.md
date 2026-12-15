@@ -38,4 +38,4 @@ fallow explain fallow/code-duplication --format json --quiet
 
 `example_files` holds the files of a small project that makes the rule report a finding (the sample shows one of two files). `example_base_files` holds the files before the change, for a rule of `fallow audit`. Both are empty for a rule with no example project.
 
-MCP equivalent: `fallow_explain` with required `rule`.
+In MCP, call `explain` with the rule code in `rule`.

@@ -452,11 +452,12 @@ fn inspect_similar_code_names_a_malformed_snapshot_refusal() {
 
     assert_eq!(body["code"], "FALLOW_MCP_INVALID_CANDIDATE_SNAPSHOT");
     assert_eq!(body["exit_code"], 2);
-    assert_eq!(body["context"], "inspect_similar_code.snapshot");
+    assert_eq!(body["context"], "similar_code.snapshot");
     assert!(
         body["help"]
             .as_str()
-            .is_some_and(|help| help.contains("fallow://schema/similar-code-snapshot")),
+            .is_some_and(|help| help.contains("action = find")
+                && help.contains("fallow://schema/similar-code-snapshot")),
         "{body}"
     );
 }

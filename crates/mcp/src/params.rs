@@ -411,7 +411,7 @@ pub struct FindSimilarCodeParams {
 /// bounded source-grounded evidence packet.
 #[derive(Deserialize, JsonSchema)]
 pub struct InspectSimilarCodeParams {
-    /// Snapshot-stable candidate identity returned by `find_similar_code`.
+    /// Candidate ID from `similar_code` with `action = find`.
     pub candidate_id: String,
 
     /// Bounded exact-candidate snapshot object selected from the original
