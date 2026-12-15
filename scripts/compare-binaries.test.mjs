@@ -12,6 +12,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import * as compare from "./compare-binaries.mjs";
+import { makeTempDir } from "./lib/temp-dir.mjs";
 import { commandArgs, normalize, parseArgs, parseUserCpu, verdict } from "./compare-binaries.mjs";
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
@@ -310,4 +312,186 @@ test("parseArgs reads inline values and repeated options", () => {
   const opts = parseArgs(["--base=a", "--head=b", "--command", "dupes", "--command=health"]);
   assert.deepEqual(opts.commands, ["dupes", "health"]);
   assert.equal(opts.base, resolve("a"));
+});
+
+// A fake fallow binary with a parse cache. With the cache on, it reads
+// `cache.bin` from FALLOW_CACHE_DIR, or from `<root>/.fallow` without it. A
+// cache of the same `version` replays the cached `fact`; the binary then
+// writes its own `fact`. `--performance` prints the cache counts on stderr.
+const cacheBin = (dir, name, { version, fact, writeCache = true, counts = true }) => {
+  const path = join(dir, name);
+  writeFileSync(
+    path,
+    `#!${process.execPath}
+const fs = require("node:fs");
+const path = require("node:path");
+const args = process.argv.slice(2);
+const root = args[args.indexOf("--root") + 1];
+const dir = args.includes("--no-cache") ? null : (process.env.FALLOW_CACHE_DIR ?? path.join(root, ".fallow"));
+const file = dir && path.join(dir, "cache.bin");
+const cached = file && fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : null;
+const reused = cached !== null && cached.version === ${version};
+if (${counts} && args.includes("--performance")) {
+  const rejection = cached === null ? "absent" : reused ? null : "version-mismatch";
+  const doc = { cache_hits: reused ? 1 : 0, cache_misses: reused ? 0 : 1 };
+  if (rejection) doc.cache_rejection = { reason: rejection };
+  process.stderr.write(JSON.stringify(doc) + "\\n");
+}
+if (file && ${writeCache}) {
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ version: ${version}, fact: ${JSON.stringify(fact)} }));
+}
+process.stdout.write(JSON.stringify({ kind: "dead-code", facts: [reused ? cached.fact : ${JSON.stringify(fact)}] }));
+`,
+  );
+  chmodSync(path, 0o755);
+  return path;
+};
+
+const replay = (base, head) => {
+  const { dir, project, outDir } = fixture();
+  const result = runScript([
+    "--cache-replay",
+    "--base",
+    cacheBin(dir, "base", base),
+    "--head",
+    cacheBin(dir, "head", head),
+    "--project",
+    project,
+    "--command",
+    "bare",
+    "--out-dir",
+    outDir,
+  ]);
+  return { ...result, project, artifacts: join(outDir, "proj") };
+};
+
+test("cache replay reports STALE when the candidate replays facts of the baseline", () => {
+  const result = replay({ version: 1, fact: "old" }, { version: 1, fact: "new" });
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /^STALE\s+proj\s+bare\s+exit 0\/0\s+reuse 1 cached 0 parsed/m);
+  const diff = readFileSync(join(result.artifacts, "bare.diff"), "utf8");
+  assert.match(diff, /^-\s+"new"/m);
+  assert.match(diff, /^\+\s+"old"/m);
+  const summaryPath = join(result.artifacts, "bare.replay-summary.json");
+  const summary = JSON.parse(readFileSync(summaryPath, "utf8"));
+  assert.deepEqual(summary.exits, { seed: 0, replay: 0, reference: 0, probe: 0 });
+  for (const run of ["seed", "replay", "reference", "probe"]) {
+    assert.ok(existsSync(join(result.artifacts, `bare.${run}.stderr.txt`)), run);
+  }
+});
+
+test("cache replay reports NOT_REUSED when the candidate refuses the cache version", () => {
+  const result = replay({ version: 1, fact: "old" }, { version: 2, fact: "new" });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /^NOT_REUSED\s+proj\s+bare.*reuse refused: version-mismatch/m);
+});
+
+test("cache replay reports IDENTICAL and leaves the project cache alone", () => {
+  const result = replay({ version: 1, fact: "same" }, { version: 1, fact: "same" });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /^IDENTICAL\s+proj\s+bare/m);
+  assert.equal(existsSync(join(result.project, ".fallow")), false);
+});
+
+test("cache replay reports ERROR when the replay can show no cache reuse", () => {
+  const same = { version: 1, fact: "same" };
+  for (const [base, head, note] of [
+    [{ ...same, writeCache: false }, same, /seed: the baseline wrote no cache/],
+    [same, { ...same, counts: false }, /probe: the replay reused no cache \(reuse unknown\)/],
+  ]) {
+    const result = replay(base, head);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stdout, /^ERROR\s+proj\s+bare/m);
+    assert.match(result.stderr, note);
+  }
+});
+
+test("replayVerdict needs proof of reuse before it trusts a match", () => {
+  const ok = { normalized: "{}\n", error: null };
+  const runs = { seed: ok, replay: ok, reference: ok };
+  const reuse = (hits, rejection = null) => ({ hits, misses: 0, rejection });
+  assert.equal(compare.replayVerdict({ ...runs, reuse: reuse(2) }), "IDENTICAL");
+  assert.equal(compare.replayVerdict({ ...runs, reuse: reuse(0) }), "ERROR");
+  assert.equal(
+    compare.replayVerdict({ ...runs, reuse: reuse(0, "config-hash-mismatch") }),
+    "ERROR",
+  );
+  assert.equal(compare.replayVerdict({ ...runs, reuse: null }), "ERROR");
+  assert.equal(
+    compare.replayVerdict({ ...runs, reuse: reuse(0, "version-mismatch") }),
+    "NOT_REUSED",
+  );
+  const changed = { ...runs, replay: { normalized: "[]\n", error: null } };
+  assert.equal(compare.replayVerdict({ ...changed, reuse: reuse(0, "version-mismatch") }), "STALE");
+  const failed = { ...runs, seed: { normalized: null, error: "invalid report" } };
+  assert.equal(compare.replayVerdict({ ...failed, reuse: reuse(2) }), "ERROR");
+});
+
+test("parseCacheUse reads one-line and multi-line performance JSON", () => {
+  const doc = { cache_hits: 2, cache_misses: 1, cache_rejection: { reason: "absent" } };
+  const expected = { hits: 2, misses: 1, rejection: "absent" };
+  assert.deepEqual(compare.parseCacheUse(`noise\n${JSON.stringify(doc)}\n`), expected);
+  assert.deepEqual(compare.parseCacheUse(`${JSON.stringify(doc, null, 2)}\n`), expected);
+  assert.equal(compare.parseCacheUse('{"total_ms":1}\nwarning\n'), null);
+});
+
+test("parseArgs plans a working tree build for the candidate of a base ref", () => {
+  const opts = parseArgs(["--base-ref", "main", "--cache-replay", "--project", "p"]);
+  assert.deepEqual(opts.builds, [
+    { side: "base", ref: "main" },
+    { side: "head", ref: null },
+  ]);
+  assert.deepEqual(opts.commands, ["bare", "security", "health"]);
+  const refs = parseArgs(["--base-ref", "a", "--head-ref", "b"]);
+  assert.deepEqual(refs.builds, [
+    { side: "base", ref: "a" },
+    { side: "head", ref: "b" },
+  ]);
+  assert.deepEqual(parseArgs(["--base", "x", "--head", "y"]).builds, []);
+  assert.throws(() => parseArgs(["--base", "x", "--base-ref", "y"]), /not both/);
+  assert.throws(() => parseArgs(["--base-ref", " "]), /--base-ref must not be empty/);
+});
+
+const gitIn = (cwd, args) => {
+  const result = spawnSync("git", args, { cwd, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+};
+
+const worktreeCount = (repo) =>
+  gitIn(repo, ["worktree", "list", "--porcelain"]).match(/^worktree /gm).length;
+
+test("buildBinary builds a ref in a removed worktree and the working tree in place", () => {
+  const repo = makeTempDir("compare-binaries-repo-");
+  gitIn(repo, ["init", "--quiet"]);
+  gitIn(repo, ["config", "user.email", "test@example.com"]);
+  gitIn(repo, ["config", "user.name", "Test"]);
+  gitIn(repo, ["config", "commit.gpgsign", "false"]);
+  for (const content of ["one", "two"]) {
+    writeFileSync(join(repo, "version.txt"), content);
+    gitIn(repo, ["add", "version.txt"]);
+    gitIn(repo, ["commit", "--quiet", "-m", content]);
+  }
+  writeFileSync(join(repo, "version.txt"), "dirty");
+  const target = makeTempDir("compare-binaries-target-");
+  const outDir = makeTempDir("compare-binaries-out-");
+  const copy =
+    'mkdir -p "$CARGO_TARGET_DIR/debug" && cp version.txt "$CARGO_TARGET_DIR/debug/fallow"';
+  const options = {
+    source: repo,
+    outDir,
+    build: ["sh", ["-c", copy]],
+    env: { ...process.env, CARGO_TARGET_DIR: target },
+  };
+  const base = compare.buildBinary({ ...options, side: "base", ref: "HEAD~1" });
+  const head = compare.buildBinary({ ...options, side: "head", ref: null });
+  assert.equal(readFileSync(base, "utf8"), "one");
+  assert.equal(readFileSync(head, "utf8"), "dirty");
+  assert.equal(worktreeCount(repo), 1);
+  assert.ok(existsSync(join(target, "compare-binaries", "debug", "fallow")));
+  assert.ok(existsSync(join(outDir, "build", "base.log")));
+  const failing = { ...options, side: "base", ref: "HEAD", build: ["sh", ["-c", "exit 3"]] };
+  assert.throws(() => compare.buildBinary(failing), /build of the base HEAD failed; log: /);
+  assert.equal(worktreeCount(repo), 1);
 });

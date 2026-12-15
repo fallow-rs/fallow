@@ -22,7 +22,10 @@ description: Diagnose and fix a Fallow false positive or false negative through 
 7. Run the fixed binary on a real consumer project with a cleared `.fallow/`
    cache and compare old versus new output. A debug build
    (`cargo build -p fallow-cli`) is enough for this comparison. A release
-   build adds a slow LTO link and gives the same findings.
+   build adds a slow LTO link and gives the same findings. When the fix
+   changes extracted or graph facts, also run
+   `node scripts/compare-binaries.mjs --cache-replay --base-ref origin/main --project <dir>`.
+   A `STALE` line means the fix needs a new cache version.
 8. Run `review` with the affected surface reviewers.
 
 Do not tune expected output around one fixture when the semantic model requires

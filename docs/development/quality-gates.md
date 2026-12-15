@@ -961,6 +961,39 @@ bare `fallow`, `security`, `health` and `dupes`. When a change touches facts
 that other commands read, add each command with `--command`, for example
 `--command flags` or `--command "dupes --mode semantic"`.
 
+`--base-ref <ref>` and `--head-ref <ref>` replace `--base` and `--head`. The
+script builds a debug binary of each ref in a temporary worktree. Without
+`--head` and `--head-ref`, the script builds the working tree as the candidate.
+
+The comparison above uses `--no-cache`, so it does not see a stale cache. A
+change to extraction or graph facts must change the cache version. Without a
+new version, a warm run of the new binary reads the facts that the old binary
+wrote. `--cache-replay` checks this case:
+
+```bash
+node scripts/compare-binaries.mjs --cache-replay --base-ref origin/main
+```
+
+For each project and command, the script gives the runs a new cache directory
+through an absolute `FALLOW_CACHE_DIR`. The project and its `.fallow/` stay as
+they are. The base binary seeds the cache. The head binary then reads that
+cache (the replay) and also runs with `--no-cache` (the reference). A probe run
+of `fallow dead-code --performance` on a copy of the seeded cache gives the
+parse cache counts of the head binary. Each pair gives one line:
+
+- `IDENTICAL`: the replay reused the cache and equals the reference.
+- `STALE`: the replay differs from the reference. The script writes the diff.
+- `NOT_REUSED`: the head binary refused the cache for its version. This is the
+  result of a correct version change.
+- `ERROR`: a run failed, the seed wrote no cache, or the probe shows no reuse.
+
+The script exits 1 on `STALE`, `ERROR` or an exit-code mismatch between the
+replay and the reference. The default command set is bare `fallow`,
+`security` and `health`. `dupes` writes its token cache only for a large
+corpus, so a replay of `dupes` alone often has no cache. The probe reads the
+parse cache counts only. A `NOT_REUSED` line does not show that other caches,
+such as the graph cache or the duplication token cache, were refused.
+
 For documentation and agent discovery, validate a clean Git-visible tree,
 classified root and maintainer documents, local links, repository source paths,
 portable references, adapter drift, cross-repository contracts, the docs index,
