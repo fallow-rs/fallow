@@ -1189,3 +1189,417 @@ fn tanstack_router_invalid_ignore_pattern_returns_config_error() {
         "error: {rendered}"
     );
 }
+
+#[test]
+fn tanstack_start_custom_src_directory_credits_convention_files_and_routes() {
+    let temp = tempdir().expect("create temp dir");
+    let root = temp.path();
+
+    write_project_file(
+        root,
+        "package.json",
+        r#"{
+  "dependencies": {
+    "@tanstack/react-start": "1.0.0",
+    "@tanstack/react-router": "1.0.0",
+    "react": "19.0.0",
+    "react-dom": "19.0.0"
+  },
+  "devDependencies": {
+    "vite": "6.0.0"
+  }
+}"#,
+    );
+    write_project_file(
+        root,
+        "vite.config.ts",
+        r#"import { defineConfig } from "vite";
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+
+export default defineConfig({
+  plugins: [tanstackStart({ srcDirectory: "app", router: { routesDirectory: "routes" } })],
+});
+"#,
+    );
+    write_project_file(
+        root,
+        "app/client.tsx",
+        r#"import { StrictMode, startTransition } from "react";
+import { hydrateRoot } from "react-dom/client";
+import { StartClient } from "@tanstack/react-start/client";
+
+startTransition(() => {
+  hydrateRoot(document, <StrictMode><StartClient /></StrictMode>);
+});
+"#,
+    );
+    write_project_file(
+        root,
+        "app/router.tsx",
+        r#"import { createRouter } from "@tanstack/react-router";
+
+export function getRouter() {
+  return createRouter({ routeTree: {} as never });
+}
+"#,
+    );
+    write_project_file(
+        root,
+        "app/server.ts",
+        r#"export default { fetch() { return new Response("ok"); } };"#,
+    );
+    write_project_file(root, "app/start.ts", "export const startInstance = {};\n");
+    write_project_file(
+        root,
+        "app/routeTree.gen.ts",
+        "export const routeTree = {};\n",
+    );
+    write_project_file(
+        root,
+        "app/routes/index.tsx",
+        "export const Route = {};\nexport const unusedRouteHelper = 1;\n",
+    );
+    write_project_file(root, "app/unused.ts", "export const unused = 1;\n");
+    write_project_file(root, "src/client.tsx", "export const legacyClient = 1;\n");
+    write_project_file(root, "src/routes/legacy.tsx", "export const Route = {};\n");
+
+    let config = create_config(root.to_path_buf());
+    let results = crate::run(&config).expect("analysis should succeed");
+    let unused_files = collect_unused_files(root, &results);
+
+    for path in [
+        "app/client.tsx",
+        "app/router.tsx",
+        "app/server.ts",
+        "app/start.ts",
+        "app/routeTree.gen.ts",
+        "app/routes/index.tsx",
+    ] {
+        assert!(
+            !unused_files.iter().any(|unused| unused == path),
+            "{path} should be credited under srcDirectory \"app\", unused files: {unused_files:?}"
+        );
+    }
+
+    for path in ["app/unused.ts", "src/client.tsx", "src/routes/legacy.tsx"] {
+        assert!(
+            unused_files.iter().any(|unused| unused == path),
+            "{path} should stay reported as unused, unused files: {unused_files:?}"
+        );
+    }
+
+    let unused_exports = collect_unused_exports(root, &results);
+    assert!(
+        !has_unused_export(&unused_exports, "app/routes/index.tsx", "Route"),
+        "Route export in app/routes/index.tsx should be framework-used, found: {unused_exports:?}"
+    );
+    assert!(
+        has_unused_export(&unused_exports, "app/routes/index.tsx", "unusedRouteHelper"),
+        "non-framework export in app/routes/index.tsx should be reported, found: {unused_exports:?}"
+    );
+}
+
+#[test]
+fn tanstack_start_custom_entry_paths_replace_defaults() {
+    let custom = tempdir().expect("create temp dir");
+    let custom_root = custom.path();
+    write_project_file(
+        custom_root,
+        "package.json",
+        r#"{
+  "dependencies": {
+    "@tanstack/react-start": "1.0.0"
+  },
+  "devDependencies": {
+    "vite": "6.0.0"
+  }
+}"#,
+    );
+    write_project_file(
+        custom_root,
+        "vite.config.ts",
+        r#"import { defineConfig } from "vite";
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+
+export default defineConfig({
+  plugins: [
+    tanstackStart({
+      srcDirectory: "./app/",
+      client: { entry: "entry-client.tsx" },
+      server: { entry: "entry-server" },
+      router: { entry: "custom-router", routesDirectory: "pages" },
+      start: { entry: "custom-start.ts" },
+    }),
+  ],
+});
+"#,
+    );
+    write_project_file(custom_root, "app/entry-client.tsx", "export const c = 1;\n");
+    write_project_file(custom_root, "app/entry-server.mts", "export const s = 1;\n");
+    write_project_file(
+        custom_root,
+        "app/custom-router.tsx",
+        "export const r = 1;\n",
+    );
+    write_project_file(custom_root, "app/custom-start.ts", "export const st = 1;\n");
+    write_project_file(
+        custom_root,
+        "app/pages/index.tsx",
+        "export const Route = {};\n",
+    );
+    write_project_file(custom_root, "app/client.tsx", "export const stale = 1;\n");
+
+    let results = crate::run(&create_config(custom_root.to_path_buf())).expect("analysis");
+    let unused_files = collect_unused_files(custom_root, &results);
+    for path in [
+        "app/entry-client.tsx",
+        "app/entry-server.mts",
+        "app/custom-router.tsx",
+        "app/custom-start.ts",
+        "app/pages/index.tsx",
+    ] {
+        assert!(
+            !unused_files.iter().any(|unused| unused == path),
+            "{path} should be credited via custom Start config, unused files: {unused_files:?}"
+        );
+    }
+    assert!(
+        unused_files.iter().any(|unused| unused == "app/client.tsx"),
+        "replaced default app/client.tsx should be reported as unused, unused files: {unused_files:?}"
+    );
+}
+
+#[test]
+fn tanstack_start_omitted_src_directory_keeps_default_src_entries() {
+    let default_dir = tempdir().expect("create temp dir");
+    let default_root = default_dir.path();
+    write_project_file(
+        default_root,
+        "package.json",
+        r#"{
+  "dependencies": {
+    "@tanstack/react-start": "1.0.0"
+  },
+  "devDependencies": {
+    "vite": "6.0.0"
+  }
+}"#,
+    );
+    write_project_file(
+        default_root,
+        "vite.config.ts",
+        r#"import { defineConfig } from "vite";
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+
+export default defineConfig({
+  plugins: [tanstackStart()],
+});
+"#,
+    );
+    write_project_file(default_root, "src/client.tsx", "export const c = 1;\n");
+    write_project_file(default_root, "src/router.tsx", "export const r = 1;\n");
+    write_project_file(default_root, "src/server.ts", "export const s = 1;\n");
+    write_project_file(
+        default_root,
+        "src/routes/index.tsx",
+        "export const Route = {};\n",
+    );
+    write_project_file(default_root, "src/unused.ts", "export const u = 1;\n");
+
+    let default_results = crate::run(&create_config(default_root.to_path_buf())).expect("analysis");
+    let default_unused = collect_unused_files(default_root, &default_results);
+    for path in [
+        "src/client.tsx",
+        "src/router.tsx",
+        "src/server.ts",
+        "src/routes/index.tsx",
+    ] {
+        assert!(
+            !default_unused.iter().any(|unused| unused == path),
+            "default {path} should stay credited, unused files: {default_unused:?}"
+        );
+    }
+    assert!(
+        default_unused
+            .iter()
+            .any(|unused| unused == "src/unused.ts"),
+        "src/unused.ts should remain unused, unused files: {default_unused:?}"
+    );
+}
+
+#[test]
+fn tanstack_start_nested_non_workspace_config_preserves_root_entries() {
+    let temp = tempdir().expect("create temp dir");
+    let root = temp.path();
+
+    write_project_file(
+        root,
+        "package.json",
+        r#"{
+  "dependencies": {
+    "@tanstack/react-start": "1.0.0"
+  },
+  "devDependencies": {
+    "vite": "6.0.0"
+  }
+}"#,
+    );
+    write_project_file(
+        root,
+        "vite.config.ts",
+        r#"import { defineConfig } from "vite";
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+
+export default defineConfig({
+  plugins: [tanstackStart()],
+});
+"#,
+    );
+    write_project_file(root, "src/client.tsx", "export const rootClient = 1;\n");
+    write_project_file(root, "src/routes/index.tsx", "export const Route = {};\n");
+    write_project_file(
+        root,
+        "examples/demo/vite.config.ts",
+        r#"import { defineConfig } from "vite";
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+
+export default defineConfig({
+  plugins: [tanstackStart({ srcDirectory: "app" })],
+});
+"#,
+    );
+    write_project_file(
+        root,
+        "examples/demo/app/client.tsx",
+        "export const demoClient = 1;\n",
+    );
+    write_project_file(
+        root,
+        "examples/demo/app/routes/index.tsx",
+        "export const Route = {};\n",
+    );
+    write_project_file(
+        root,
+        "examples/demo/app/unused.ts",
+        "export const demoUnused = 1;\n",
+    );
+
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis");
+    let unused_files = collect_unused_files(root, &results);
+    for path in [
+        "src/client.tsx",
+        "src/routes/index.tsx",
+        "examples/demo/app/client.tsx",
+        "examples/demo/app/routes/index.tsx",
+    ] {
+        assert!(
+            !unused_files.iter().any(|unused| unused == path),
+            "{path} should stay live when a nested non-workspace config sets srcDirectory, unused files: {unused_files:?}"
+        );
+    }
+    assert!(
+        unused_files
+            .iter()
+            .any(|unused| unused == "examples/demo/app/unused.ts"),
+        "unused file in nested demo should still be reported, unused files: {unused_files:?}"
+    );
+
+    let unused_exports = collect_unused_exports(root, &results);
+    assert!(
+        !has_unused_export(&unused_exports, "src/routes/index.tsx", "Route"),
+        "root route export should remain framework-used, found: {unused_exports:?}"
+    );
+    assert!(
+        !has_unused_export(
+            &unused_exports,
+            "examples/demo/app/routes/index.tsx",
+            "Route"
+        ),
+        "nested demo route export should be framework-used, found: {unused_exports:?}"
+    );
+}
+
+#[test]
+fn tanstack_start_workspace_package_replaces_its_own_src_defaults() {
+    let temp = tempdir().expect("create temp dir");
+    let root = temp.path();
+
+    write_project_file(
+        root,
+        "package.json",
+        r#"{
+  "name": "monorepo",
+  "private": true,
+  "workspaces": ["packages/*"]
+}"#,
+    );
+    write_project_file(
+        root,
+        "packages/web/package.json",
+        r#"{
+  "name": "@repo/web",
+  "dependencies": {
+    "@tanstack/react-start": "1.0.0"
+  },
+  "devDependencies": {
+    "vite": "6.0.0"
+  }
+}"#,
+    );
+    write_project_file(
+        root,
+        "packages/web/vite.config.ts",
+        r#"import { defineConfig } from "vite";
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+
+export default defineConfig({
+  plugins: [tanstackStart({ srcDirectory: "app", router: { routesDirectory: "routes" } })],
+});
+"#,
+    );
+    write_project_file(
+        root,
+        "packages/web/app/client.tsx",
+        "export const webClient = 1;\n",
+    );
+    write_project_file(
+        root,
+        "packages/web/app/router.tsx",
+        "export const webRouter = 1;\n",
+    );
+    write_project_file(
+        root,
+        "packages/web/app/server.ts",
+        "export const webServer = 1;\n",
+    );
+    write_project_file(
+        root,
+        "packages/web/app/routes/index.tsx",
+        "export const Route = {};\n",
+    );
+    write_project_file(
+        root,
+        "packages/web/src/client.tsx",
+        "export const staleClient = 1;\n",
+    );
+
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis");
+    let unused_files = collect_unused_files(root, &results);
+    for path in [
+        "packages/web/app/client.tsx",
+        "packages/web/app/router.tsx",
+        "packages/web/app/server.ts",
+        "packages/web/app/routes/index.tsx",
+    ] {
+        assert!(
+            !unused_files.iter().any(|unused| unused == path),
+            "{path} should be credited in workspace package, unused files: {unused_files:?}"
+        );
+    }
+    assert!(
+        unused_files
+            .iter()
+            .any(|unused| unused == "packages/web/src/client.tsx"),
+        "stale packages/web/src/client.tsx should be reported unused, unused files: {unused_files:?}"
+    );
+}

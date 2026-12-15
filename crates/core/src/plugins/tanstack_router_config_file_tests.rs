@@ -16,7 +16,7 @@ fn a_virtual_route_config_that_links_out_of_the_project_is_not_read() {
     std::fs::write(outside.join("routes.ts"), "import { rootRoute } from \"@tanstack/virtual-file-routes\";\nexport default rootRoute(\"root.tsx\", []);\n").expect("write");
     std::os::unix::fs::symlink(outside.join("routes.ts"), root.join("routes.ts")).expect("link");
     let mut config = VirtualRouteConfig::default();
-    add_virtual_route_config_file(&mut config, &root, "routes.ts");
+    add_virtual_route_config_file(&mut config, &root, "routes.ts", None);
     assert!(config.route_files.is_empty());
 }
 
@@ -38,7 +38,7 @@ export default rootRoute("root.tsx", [index("index.tsx")]);"#
     .expect("write");
 
     let mut config = VirtualRouteConfig::default();
-    add_virtual_route_config_file(&mut config, root, config_file);
+    add_virtual_route_config_file(&mut config, root, config_file, None);
 
     assert!(
         config.config_files.contains(&config_file.to_string()),
@@ -67,7 +67,7 @@ fn add_virtual_route_config_file_returns_early_when_file_missing() {
     let root = tmp.path();
     let mut config = VirtualRouteConfig::default();
     // File does not exist on disk; should record config_file but not panic.
-    add_virtual_route_config_file(&mut config, root, "nonexistent/routes.ts");
+    add_virtual_route_config_file(&mut config, root, "nonexistent/routes.ts", None);
     assert!(
         config
             .config_files

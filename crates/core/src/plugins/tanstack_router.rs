@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use super::{PathRule, Plugin, PluginResult, UsedExportRule, config_parser};
+use fallow_config::glob_validation::literal_dir_glob;
 use fallow_extract::JsText;
 use oxc_ast::ast::{
     Argument, BindingPattern, CallExpression, Expression, ImportDeclaration, ObjectExpression,
@@ -128,6 +129,9 @@ const LAZY_ROUTE_EXPORTS: &[&str] = &[
 ];
 const DEFAULT_ROUTE_FILE_IGNORE_PREFIX: &str = "-";
 const ROUTE_FILE_EXTENSIONS: &str = "{ts,tsx,js,jsx}";
+const START_ENTRY_EXTENSIONS: &str = "{ts,tsx,js,jsx,mts,mjs}";
+const START_KNOWN_EXTENSIONS: &[&str] =
+    &[".ts", ".tsx", ".js", ".jsx", ".mts", ".mjs", ".cts", ".cjs"];
 
 pub struct TanstackRouterPlugin;
 
@@ -239,8 +243,9 @@ fn resolve_tsr_config(ast: &config_parser::ParsedConfigAst<'_, '_>, root: &Path)
         .as_deref()
         .and_then(|raw| config_parser::normalize_config_path(raw, config_path, root))
         .unwrap_or_else(|| "src/routes".to_string());
+    let disable_types = ast.truthy_bool_or_object(&["disableTypes"]);
 
-    resolve_route_options(RouteOptions {
+    let options = RouteOptions {
         route_dir: route_dir.clone(),
         route_file_prefix: ast.string(&["routeFilePrefix"]).unwrap_or_default(),
         route_file_ignore_prefix: ast
@@ -250,21 +255,29 @@ fn resolve_tsr_config(ast: &config_parser::ParsedConfigAst<'_, '_>, root: &Path)
         generated_route_tree: ast
             .string(&["generatedRouteTree"])
             .as_deref()
-            .and_then(|raw| config_parser::normalize_config_path(raw, config_path, root)),
+            .and_then(|raw| config_parser::normalize_config_path(raw, config_path, root))
+            .map(|path| apply_disable_types_extension(path, disable_types)),
+        default_generated_route_trees: None,
+        supporting_entry_patterns: None,
         virtual_route_config: resolve_virtual_route_config(ast, root, &route_dir),
-    })
+    };
+    resolve_route_options(vec![options], is_config_at_root(config_path, root))
 }
 
 fn resolve_bundler_config(config_path: &Path, source: &str, root: &Path) -> Option<PluginResult> {
-    config_parser::with_literal_config_ast(source, config_path, |ast| {
+    config_parser::with_config_ast(source, config_path, |ast| {
         ast.read(|program| {
-            collect_router_plugin_route_options(program, config_path, root)
-                .into_iter()
-                .next()
-                .map(resolve_route_options)
+            let options_list = collect_router_plugin_route_options(program, config_path, root);
+            (!options_list.is_empty())
+                .then(|| resolve_route_options(options_list, is_config_at_root(config_path, root)))
         })
     })
     .flatten()
+}
+
+fn is_config_at_root(config_path: &Path, root: &Path) -> bool {
+    let config_dir = config_path.parent().unwrap_or(root);
+    config_parser::lexical_normalize(config_dir) == config_parser::lexical_normalize(root)
 }
 
 #[derive(Debug, Default)]
@@ -274,19 +287,30 @@ struct RouteOptions {
     route_file_ignore_prefix: String,
     route_file_ignore_pattern: Option<String>,
     generated_route_tree: Option<String>,
+    default_generated_route_trees: Option<Vec<String>>,
+    supporting_entry_patterns: Option<Vec<String>>,
     virtual_route_config: VirtualRouteConfig,
 }
 
-fn resolve_route_options(options: RouteOptions) -> PluginResult {
+fn resolve_route_options(options_list: Vec<RouteOptions>, is_root_config: bool) -> PluginResult {
     let mut result = PluginResult {
-        replace_entry_patterns: true,
-        replace_used_export_rules: true,
+        replace_entry_patterns: is_root_config,
+        replace_used_export_rules: is_root_config,
+        accumulate_config_entry_patterns: true,
         ..PluginResult::default()
     };
 
+    for options in options_list {
+        apply_route_options(&mut result, options);
+    }
+
+    result
+}
+
+fn apply_route_options(result: &mut PluginResult, options: RouteOptions) {
     if options.virtual_route_config.is_empty() {
         add_route_dir_patterns(
-            &mut result,
+            result,
             &options.route_dir,
             &options.route_file_prefix,
             &options.route_file_ignore_prefix,
@@ -294,7 +318,7 @@ fn resolve_route_options(options: RouteOptions) -> PluginResult {
         );
     } else {
         apply_virtual_route_config(
-            &mut result,
+            result,
             options.virtual_route_config,
             &options.route_file_prefix,
             &options.route_file_ignore_prefix,
@@ -304,12 +328,17 @@ fn resolve_route_options(options: RouteOptions) -> PluginResult {
 
     if let Some(route_tree) = options.generated_route_tree {
         result.push_entry_pattern(route_tree);
+    } else if let Some(defaults) = options.default_generated_route_trees {
+        result.extend_entry_patterns(defaults);
     } else {
         result.extend_entry_patterns(DEFAULT_GENERATED_ROUTE_TREE_PATTERNS.iter().copied());
     }
-    result.extend_entry_patterns(SUPPORTING_ENTRY_PATTERNS.iter().copied());
 
-    result
+    if let Some(supporting) = options.supporting_entry_patterns {
+        result.extend_entry_patterns(supporting);
+    } else {
+        result.extend_entry_patterns(SUPPORTING_ENTRY_PATTERNS.iter().copied());
+    }
 }
 
 fn is_tsr_config(path: &Path) -> bool {
@@ -343,7 +372,7 @@ fn resolve_virtual_route_config(
         .as_deref()
         .and_then(|raw| config_parser::normalize_config_path(raw, config_path, root))
     {
-        add_virtual_route_config_file(&mut config, root, &config_file);
+        add_virtual_route_config_file(&mut config, root, &config_file, None);
     }
 
     for file in collect_inline_virtual_route_files(ast.source) {
@@ -365,6 +394,7 @@ fn resolve_bundler_route_options(
         .as_deref()
         .and_then(|raw| config_parser::normalize_config_path(raw, config_path, root))
         .unwrap_or_else(|| "src/routes".to_string());
+    let disable_types = extract_option_bool(options, "disableTypes").unwrap_or(false);
 
     RouteOptions {
         route_dir: route_dir.clone(),
@@ -374,21 +404,269 @@ fn resolve_bundler_route_options(
         route_file_ignore_pattern: extract_option_string(options, "routeFileIgnorePattern"),
         generated_route_tree: extract_option_string(options, "generatedRouteTree")
             .as_deref()
-            .and_then(|raw| config_parser::normalize_config_path(raw, config_path, root)),
+            .and_then(|raw| config_parser::normalize_config_path(raw, config_path, root))
+            .map(|path| apply_disable_types_extension(path, disable_types)),
+        default_generated_route_trees: None,
+        supporting_entry_patterns: None,
         virtual_route_config: resolve_bundler_virtual_route_config(
             program,
             options,
             &route_dir,
+            None,
             config_path,
             root,
         ),
     }
 }
 
+/// Resolve options for a `tanstackStart({ ... })` bundler plugin call.
+///
+/// Mirrors `@tanstack/start-plugin-core`: `srcDirectory` defaults to `"src"`,
+/// `router.routesDirectory` and `router.generatedRouteTree` resolve relative
+/// to `srcDirectory`, and the Start entry points (`server`, `client`, `router`,
+/// `start`) resolve relative to `srcDirectory` with optional `*.entry` overrides.
+fn resolve_start_route_options(
+    program: &Program,
+    start_options: &ObjectExpression,
+    config_path: &Path,
+    root: &Path,
+) -> Option<RouteOptions> {
+    let src_dir_prop = config_parser::find_property(start_options, "srcDirectory");
+    let raw_src_dir =
+        src_dir_prop.and_then(|prop| config_parser::expression_to_string(&prop.value));
+    if src_dir_prop.is_some() && raw_src_dir.is_none() {
+        return None;
+    }
+
+    let router_options = config_parser::property_object(start_options, START_ROUTER_OPTION_KEY);
+    let server_entry = extract_nested_entry(start_options, "server");
+    let client_entry = extract_nested_entry(start_options, "client");
+    let router_entry = router_options
+        .and_then(|opts| extract_option_string(opts, "entry"))
+        .filter(|s| !s.is_empty());
+    let start_entry = extract_nested_entry(start_options, "start");
+
+    let has_relevant_option = raw_src_dir.is_some()
+        || router_options.is_some()
+        || server_entry.is_some()
+        || client_entry.is_some()
+        || start_entry.is_some();
+    if !has_relevant_option {
+        return None;
+    }
+
+    let config_dir = config_path.parent().unwrap_or(root);
+    let (src_dir_abs, src_dir_rel) =
+        resolve_path_within_root(raw_src_dir.as_deref().unwrap_or("src"), config_dir, root)?;
+
+    let default_route_dir = join_relative(&src_dir_rel, "routes");
+    let route_dir = router_options
+        .and_then(|opts| extract_option_string(opts, "routesDirectory"))
+        .as_deref()
+        .and_then(|raw| resolve_path_within_root(raw, &src_dir_abs, root))
+        .map_or(default_route_dir, |(_, rel)| rel);
+
+    let disable_types = router_options
+        .and_then(|opts| extract_option_bool(opts, "disableTypes"))
+        .unwrap_or(false);
+    let generated_route_tree = router_options
+        .and_then(|opts| extract_option_string(opts, "generatedRouteTree"))
+        .as_deref()
+        .and_then(|raw| resolve_file_within_root(raw, &src_dir_abs, root))
+        .map(|rel| globset::escape(&apply_disable_types_extension(rel, disable_types)));
+
+    let default_generated_route_trees = Some(vec![
+        literal_dir_glob(&src_dir_rel, "routeTree.gen.ts"),
+        literal_dir_glob(&src_dir_rel, "routeTree.gen.js"),
+    ]);
+
+    let supporting_entry_patterns = Some(build_start_supporting_entries(
+        &src_dir_abs,
+        &src_dir_rel,
+        root,
+        [
+            ("server", server_entry.as_deref()),
+            ("client", client_entry.as_deref()),
+            ("router", router_entry.as_deref()),
+            ("start", start_entry.as_deref()),
+        ],
+    ));
+
+    let (
+        route_file_prefix,
+        route_file_ignore_prefix,
+        route_file_ignore_pattern,
+        virtual_route_config,
+    ) = if let Some(opts) = router_options {
+        (
+            extract_option_string(opts, "routeFilePrefix").unwrap_or_default(),
+            extract_option_string(opts, "routeFileIgnorePrefix")
+                .unwrap_or_else(|| DEFAULT_ROUTE_FILE_IGNORE_PREFIX.to_string()),
+            extract_option_string(opts, "routeFileIgnorePattern"),
+            resolve_bundler_virtual_route_config(
+                program,
+                opts,
+                &route_dir,
+                Some(&route_dir),
+                config_path,
+                root,
+            ),
+        )
+    } else {
+        (
+            String::new(),
+            DEFAULT_ROUTE_FILE_IGNORE_PREFIX.to_string(),
+            None,
+            VirtualRouteConfig::default(),
+        )
+    };
+
+    Some(RouteOptions {
+        route_dir,
+        route_file_prefix,
+        route_file_ignore_prefix,
+        route_file_ignore_pattern,
+        generated_route_tree,
+        default_generated_route_trees,
+        supporting_entry_patterns,
+        virtual_route_config,
+    })
+}
+
+fn extract_nested_entry(options: &ObjectExpression, section: &str) -> Option<String> {
+    config_parser::property_object(options, section)
+        .and_then(|obj| extract_option_string(obj, "entry"))
+        .filter(|s| !s.is_empty())
+}
+
+fn extract_option_bool(options: &ObjectExpression, key: &str) -> Option<bool> {
+    let prop = config_parser::find_property(options, key)?;
+    match prop.value.get_inner_expression() {
+        Expression::BooleanLiteral(boolean) => Some(boolean.value),
+        _ => None,
+    }
+}
+
+fn apply_disable_types_extension(path: String, disable_types: bool) -> String {
+    if !disable_types {
+        return path;
+    }
+    if let Some(stem) = path
+        .strip_suffix(".tsx")
+        .or_else(|| path.strip_suffix(".ts"))
+    {
+        format!("{stem}.js")
+    } else {
+        path
+    }
+}
+
+fn build_start_supporting_entries(
+    src_dir_abs: &Path,
+    src_dir_rel: &str,
+    root: &Path,
+    entries: [(&str, Option<&str>); 4],
+) -> Vec<String> {
+    let mut patterns = Vec::with_capacity(entries.len());
+    for (default_name, custom_entry) in entries {
+        if let Some(raw_entry) = custom_entry {
+            if let Some(rel) = resolve_start_entry_within_root(raw_entry, src_dir_abs, root) {
+                patterns.push(start_entry_pattern(&rel));
+            }
+        } else {
+            patterns.push(literal_dir_glob(
+                src_dir_rel,
+                &format!("{default_name}.{START_ENTRY_EXTENSIONS}"),
+            ));
+        }
+    }
+    patterns
+}
+
+fn start_entry_pattern(rel: &str) -> String {
+    let escaped = globset::escape(rel);
+    if START_KNOWN_EXTENSIONS.iter().any(|ext| rel.ends_with(ext)) {
+        escaped
+    } else {
+        format!("{escaped}.{START_ENTRY_EXTENSIONS}")
+    }
+}
+
+/// Resolve a TanStack Start `*.entry` value relative to `src_dir_abs` inside `root`.
+///
+/// Mirrors `@tanstack/start-plugin-core`'s `resolveModule`, which prepends `./`
+/// before calling `exsolve`, so a leading `/` resolves under `srcDirectory`
+/// instead of the filesystem root.
+fn resolve_start_entry_within_root(raw: &str, src_dir_abs: &Path, root: &Path) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains("://") || trimmed.contains('\0') {
+        return None;
+    }
+
+    let normalized_raw = trimmed.replace('\\', "/");
+    if has_windows_drive_prefix(&normalized_raw) {
+        return None;
+    }
+
+    let relative_spec = if normalized_raw.starts_with("./") {
+        normalized_raw
+    } else {
+        format!("./{normalized_raw}")
+    };
+    let candidate = config_parser::lexical_normalize(&src_dir_abs.join(&relative_spec));
+    let normalized_root = config_parser::lexical_normalize(root);
+    let relative = candidate.strip_prefix(&normalized_root).ok()?;
+    let rel_str = config_parser::path_to_config_string(relative);
+    (!rel_str.is_empty()).then_some(rel_str)
+}
+
+fn join_relative(dir: &str, child: &str) -> String {
+    let dir = dir.trim_end_matches('/');
+    if dir.is_empty() {
+        child.to_string()
+    } else {
+        format!("{dir}/{child}")
+    }
+}
+
+fn resolve_path_within_root(raw: &str, base: &Path, root: &Path) -> Option<(PathBuf, String)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains("://") || trimmed.contains('\0') {
+        return None;
+    }
+
+    let normalized_raw = trimmed.replace('\\', "/");
+    let raw_path = Path::new(&normalized_raw);
+    let candidate = if raw_path.is_absolute()
+        || normalized_raw.starts_with('/')
+        || has_windows_drive_prefix(&normalized_raw)
+    {
+        config_parser::lexical_normalize(raw_path)
+    } else {
+        config_parser::lexical_normalize(&base.join(raw_path))
+    };
+
+    let normalized_root = config_parser::lexical_normalize(root);
+    let relative = candidate.strip_prefix(&normalized_root).ok()?;
+    let rel_str = config_parser::path_to_config_string(relative);
+    Some((candidate, rel_str))
+}
+
+fn resolve_file_within_root(raw: &str, base: &Path, root: &Path) -> Option<String> {
+    let (_, rel) = resolve_path_within_root(raw, base, root)?;
+    (!rel.is_empty()).then_some(rel)
+}
+
+fn has_windows_drive_prefix(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+}
+
 fn resolve_bundler_virtual_route_config(
     program: &Program,
     options: &ObjectExpression,
     route_dir: &str,
+    virtual_file_base_dir: Option<&str>,
     config_path: &Path,
     root: &Path,
 ) -> VirtualRouteConfig {
@@ -399,9 +677,16 @@ fn resolve_bundler_virtual_route_config(
 
     if let Some(config_file) = config_parser::expression_to_string(&prop.value)
         .as_deref()
-        .and_then(|raw| config_parser::normalize_config_path(raw, config_path, root))
+        .and_then(|raw| {
+            if virtual_file_base_dir.is_some() {
+                let config_dir = config_path.parent().unwrap_or(root);
+                resolve_file_within_root(raw, config_dir, root)
+            } else {
+                config_parser::normalize_config_path(raw, config_path, root)
+            }
+        })
     {
-        add_virtual_route_config_file(&mut config, root, &config_file);
+        add_virtual_route_config_file(&mut config, root, &config_file, virtual_file_base_dir);
         return config;
     }
 
@@ -416,20 +701,31 @@ fn resolve_bundler_virtual_route_config(
     config
 }
 
-fn add_virtual_route_config_file(config: &mut VirtualRouteConfig, root: &Path, config_file: &str) {
+fn add_virtual_route_config_file(
+    config: &mut VirtualRouteConfig,
+    root: &Path,
+    config_file: &str,
+    route_base_dir: Option<&str>,
+) {
     push_unique(&mut config.config_files, config_file.to_string());
 
     let file_path = root.join(config_file);
     let Some(source) = crate::discover::project_read::read_project_file(root, &file_path) else {
         return;
     };
-    let base_dir = Path::new(config_file)
-        .parent()
-        .map_or_else(String::new, |parent| {
-            parent.to_string_lossy().replace('\\', "/")
-        });
+    let config_parent;
+    let base_dir = if let Some(dir) = route_base_dir {
+        dir
+    } else {
+        config_parent = Path::new(config_file)
+            .parent()
+            .map_or_else(String::new, |parent| {
+                parent.to_string_lossy().replace('\\', "/")
+            });
+        &config_parent
+    };
     let refs = collect_virtual_route_call_refs(&source, &file_path);
-    add_virtual_route_refs(config, refs, &base_dir);
+    add_virtual_route_refs(config, refs, base_dir);
 }
 
 fn add_virtual_route_refs(config: &mut VirtualRouteConfig, refs: VirtualRouteRefs, base_dir: &str) {
@@ -453,13 +749,14 @@ fn apply_virtual_route_config(
     route_file_ignore_pattern: Option<&str>,
 ) {
     for config_file in config.config_files {
-        result.push_entry_pattern(config_file);
+        result.push_entry_pattern(globset::escape(&config_file));
     }
     for route_file in config.route_files {
-        result.push_entry_pattern(route_file.clone());
+        let escaped = globset::escape(&route_file);
+        result.push_entry_pattern(escaped.clone());
         result
             .used_exports
-            .push(virtual_route_used_export_rule(&route_file));
+            .push(virtual_route_used_export_rule(&route_file, escaped));
     }
     for dir in config.physical_dirs {
         result.entry_patterns.push(route_dir_rule(
@@ -491,13 +788,13 @@ fn apply_virtual_route_config(
     }
 }
 
-fn virtual_route_used_export_rule(path: &str) -> UsedExportRule {
-    let exports = if path.contains(".lazy.") {
+fn virtual_route_used_export_rule(raw_path: &str, escaped_pattern: String) -> UsedExportRule {
+    let exports = if raw_path.contains(".lazy.") {
         LAZY_ROUTE_EXPORTS
     } else {
         ROUTE_EXPORTS
     };
-    UsedExportRule::new(path.to_string(), exports.iter().copied())
+    UsedExportRule::new(escaped_pattern, exports.iter().copied())
 }
 
 fn collect_inline_virtual_route_files(source: &str) -> Vec<String> {
@@ -659,14 +956,22 @@ impl<'a> Visit<'a> for RouterPluginCallCollector<'a> {
 
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
         if let Some(kind) = self.router_plugin_call_kind(call)
-            && let Some(options) = call_route_options(kind, call)
+            && let Some(options) = call_options_object(call)
         {
-            self.route_options.push(resolve_bundler_route_options(
-                self.program,
-                options,
-                self.config_path,
-                self.root,
-            ));
+            let resolved = match kind {
+                PluginKind::Router => Some(resolve_bundler_route_options(
+                    self.program,
+                    options,
+                    self.config_path,
+                    self.root,
+                )),
+                PluginKind::Start => {
+                    resolve_start_route_options(self.program, options, self.config_path, self.root)
+                }
+            };
+            if let Some(route_options) = resolved {
+                self.route_options.push(route_options);
+            }
         }
 
         walk::walk_call_expression(self, call);
@@ -734,24 +1039,14 @@ impl RouterPluginCallCollector<'_> {
     }
 }
 
-/// Extract the object expression carrying route options for a plugin call.
+/// Extract the top-level options object argument of a plugin call.
 ///
-/// Router calls pass the options object directly; Start calls nest it under
-/// the `router` key, so the same downstream resolution applies to both.
-fn call_route_options<'b>(
-    kind: PluginKind,
-    call: &'b CallExpression<'b>,
-) -> Option<&'b ObjectExpression<'b>> {
-    let Some(Expression::ObjectExpression(options)) =
-        call.arguments.first().and_then(Argument::as_expression)
-    else {
-        return None;
-    };
-
-    match kind {
-        PluginKind::Router => Some(options),
-        PluginKind::Start => config_parser::property_object(options, START_ROUTER_OPTION_KEY),
-    }
+/// Stable same-file `const` bindings are already expanded by `with_config_ast`.
+fn call_options_object<'a>(call: &'a CallExpression<'a>) -> Option<&'a ObjectExpression<'a>> {
+    call.arguments
+        .first()
+        .and_then(Argument::as_expression)
+        .and_then(config_parser::object_expression)
 }
 
 fn import_plugin_kind(source: &str) -> Option<PluginKind> {
@@ -953,23 +1248,44 @@ fn require_source(expr: &Expression<'_>) -> Option<String> {
 
 fn normalize_project_relative(base_dir: &str, raw: &str) -> Option<String> {
     let raw = raw.trim();
-    if raw.is_empty() || raw.starts_with('/') || raw.contains("://") {
+    if raw.is_empty()
+        || raw.starts_with('/')
+        || raw.contains("://")
+        || raw.contains('\0')
+        || has_windows_drive_prefix(raw)
+    {
         return None;
     }
 
-    let path = Path::new(raw);
-    let joined = if path.is_absolute() {
-        PathBuf::from(path)
-    } else if base_dir.is_empty() {
-        path.to_path_buf()
+    let normalized_raw = raw.replace('\\', "/");
+    let raw_path = Path::new(&normalized_raw);
+    if raw_path.is_absolute() {
+        return None;
+    }
+
+    let joined = if base_dir.is_empty() {
+        raw_path.to_path_buf()
     } else {
-        Path::new(base_dir).join(path)
+        Path::new(base_dir).join(raw_path)
     };
 
-    let normalized = config_parser::lexical_normalize(&joined)
-        .to_string_lossy()
-        .replace('\\', "/");
-    (!normalized.is_empty()).then_some(normalized)
+    let mut segments = Vec::new();
+    for component in joined.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                segments.pop()?;
+            }
+            std::path::Component::Normal(segment) => segments.push(segment),
+            _ => return None,
+        }
+    }
+
+    if segments.is_empty() {
+        return None;
+    }
+    let normalized = segments.into_iter().collect::<PathBuf>();
+    Some(config_parser::path_to_config_string(&normalized))
 }
 
 fn push_unique(values: &mut Vec<String>, value: String) {
@@ -1094,12 +1410,15 @@ fn route_dir_exclusions(
     let mut exclusions = RouteDirExclusions::default();
 
     if !route_file_ignore_prefix.is_empty() {
-        exclusions
-            .globs
-            .push(format!("{route_dir}/**/{route_file_ignore_prefix}*"));
-        exclusions
-            .globs
-            .push(format!("{route_dir}/**/{route_file_ignore_prefix}*/**/*"));
+        let escaped_ignore = globset::escape(route_file_ignore_prefix);
+        exclusions.globs.push(literal_dir_glob(
+            route_dir,
+            &format!("**/{escaped_ignore}*"),
+        ));
+        exclusions.globs.push(literal_dir_glob(
+            route_dir,
+            &format!("**/{escaped_ignore}*/**/*"),
+        ));
     }
 
     if let Some(pattern) = route_file_ignore_pattern {
@@ -1114,13 +1433,16 @@ fn route_file_pattern(
     route_file_prefix: &str,
     file_kind: RouteFileKind,
 ) -> String {
+    let escaped_prefix = globset::escape(route_file_prefix);
     match file_kind {
-        RouteFileKind::Standard => {
-            format!("{route_dir}/**/{route_file_prefix}*.{ROUTE_FILE_EXTENSIONS}")
-        }
-        RouteFileKind::Lazy => {
-            format!("{route_dir}/**/{route_file_prefix}*.lazy.{ROUTE_FILE_EXTENSIONS}")
-        }
+        RouteFileKind::Standard => literal_dir_glob(
+            route_dir,
+            &format!("**/{escaped_prefix}*.{ROUTE_FILE_EXTENSIONS}"),
+        ),
+        RouteFileKind::Lazy => literal_dir_glob(
+            route_dir,
+            &format!("**/{escaped_prefix}*.lazy.{ROUTE_FILE_EXTENSIONS}"),
+        ),
     }
 }
 
@@ -1139,968 +1461,5 @@ fn used_export_rule_from_path_rule(
 mod config_file_tests;
 
 #[cfg(test)]
-mod tests {
-    use std::io::Write as _;
-
-    use super::*;
-
-    // ---------------------------------------------------------------------------
-    // Plugin trait accessors (lines 169-178, 178-193)
-    // ---------------------------------------------------------------------------
-
-    #[test]
-    fn used_exports_returns_both_route_dirs_and_lazy_variants() {
-        let plugin = TanstackRouterPlugin;
-        let rules = plugin.used_exports();
-        assert!(
-            rules
-                .iter()
-                .any(|(pat, _)| *pat == "src/routes/**/*.{ts,tsx,js,jsx}"),
-            "expected src/routes standard pattern"
-        );
-        assert!(
-            rules
-                .iter()
-                .any(|(pat, _)| *pat == "app/routes/**/*.{ts,tsx,js,jsx}"),
-            "expected app/routes standard pattern"
-        );
-        assert!(
-            rules
-                .iter()
-                .any(|(pat, _)| *pat == "src/routes/**/*.lazy.{ts,tsx,js,jsx}"),
-            "expected lazy pattern"
-        );
-        // lazy variants carry only the subset of exports
-        let lazy_exports = rules
-            .iter()
-            .find(|(pat, _)| *pat == "src/routes/**/*.lazy.{ts,tsx,js,jsx}")
-            .map_or(&[][..], |(_, exports)| *exports);
-        assert!(
-            lazy_exports.contains(&"component"),
-            "lazy exports missing component"
-        );
-        assert!(
-            !lazy_exports.contains(&"loader"),
-            "lazy exports must not include loader"
-        );
-    }
-
-    #[test]
-    fn used_export_rules_covers_both_default_route_dirs() {
-        let plugin = TanstackRouterPlugin;
-        let rules = plugin.used_export_rules();
-        assert!(
-            rules
-                .iter()
-                .any(|r| r.path.pattern == "src/routes/**/*.{ts,tsx,js,jsx}"),
-            "expected src/routes rule"
-        );
-        assert!(
-            rules
-                .iter()
-                .any(|r| r.path.pattern == "app/routes/**/*.{ts,tsx,js,jsx}"),
-            "expected app/routes rule"
-        );
-    }
-
-    // ---------------------------------------------------------------------------
-    // resolve_config: non-tsr-config path falls back to bundler config (197-201)
-    // ---------------------------------------------------------------------------
-
-    #[test]
-    fn resolve_config_on_unknown_bundler_config_returns_default() {
-        let plugin = TanstackRouterPlugin;
-        // vite.config.ts without a tanstackRouter() call -> empty PluginResult
-        let result = plugin.resolve_config(
-            Path::new("/project/vite.config.ts"),
-            "export default {};",
-            Path::new("/project"),
-        );
-        assert!(result.entry_patterns.is_empty());
-    }
-
-    #[test]
-    fn resolve_config_on_bundler_config_with_tanstack_router_call_extracts_routes_dir() {
-        let plugin = TanstackRouterPlugin;
-        let source = r#"
-import { tanstackRouter } from "@tanstack/router-plugin/vite";
-export default {
-  plugins: [tanstackRouter({ routesDirectory: "./custom/routes" })],
-};
-"#;
-        let result = plugin.resolve_config(
-            Path::new("/project/vite.config.ts"),
-            source,
-            Path::new("/project"),
-        );
-        assert!(
-            result.replace_entry_patterns,
-            "should replace entry patterns"
-        );
-        assert!(
-            result
-                .entry_patterns
-                .iter()
-                .any(|r| r.pattern == "custom/routes/**/*.{ts,tsx,js,jsx}"),
-            "custom routes dir pattern missing: {:?}",
-            result.entry_patterns,
-        );
-    }
-
-    // ---------------------------------------------------------------------------
-    // tsr.config.json: virtualRouteConfig as inline JSON object (lines 330-336,
-    // 477-503)
-    // ---------------------------------------------------------------------------
-
-    #[test]
-    fn tsr_config_with_inline_virtual_route_config_extracts_file_entries() {
-        let plugin = TanstackRouterPlugin;
-        let source = r#"{
-            "routesDirectory": "./src/routes",
-            "virtualRouteConfig": {
-                "type": "rootRoute",
-                "file": "root.tsx",
-                "children": [
-                    { "type": "route", "path": "/about", "file": "about.tsx" }
-                ]
-            }
-        }"#;
-        let result = plugin.resolve_config(
-            Path::new("/project/tsr.config.json"),
-            source,
-            Path::new("/project"),
-        );
-        assert!(
-            result.replace_entry_patterns,
-            "should replace entry patterns"
-        );
-        let patterns: Vec<&str> = result
-            .entry_patterns
-            .iter()
-            .map(|r| r.pattern.as_str())
-            .collect();
-        assert!(
-            patterns.iter().any(|p| p.contains("root.tsx")),
-            "root.tsx missing from entry patterns: {patterns:?}"
-        );
-        assert!(
-            patterns.iter().any(|p| p.contains("about.tsx")),
-            "about.tsx missing from entry patterns: {patterns:?}"
-        );
-    }
-
-    #[test]
-    fn collect_json_file_properties_traverses_array_children() {
-        let source = r#"{
-            "routesDirectory": "./src/routes",
-            "virtualRouteConfig": [
-                { "file": "a.tsx" },
-                { "file": "b.tsx" }
-            ]
-        }"#;
-        let files = collect_inline_virtual_route_files(source);
-        assert!(
-            files.contains(&"a.tsx".to_string()),
-            "a.tsx missing: {files:?}"
-        );
-        assert!(
-            files.contains(&"b.tsx".to_string()),
-            "b.tsx missing: {files:?}"
-        );
-    }
-
-    #[test]
-    fn collect_json_file_properties_ignores_non_file_leaves() {
-        // A scalar at the top level (not object/array) should yield nothing.
-        let source = r#"{ "virtualRouteConfig": "not-an-object" }"#;
-        let files = collect_inline_virtual_route_files(source);
-        assert!(files.is_empty(), "expected no files: {files:?}");
-    }
-
-    #[test]
-    fn collect_inline_virtual_route_files_returns_empty_on_invalid_json() {
-        let files = collect_inline_virtual_route_files("not json at all");
-        assert!(files.is_empty());
-    }
-
-    // ---------------------------------------------------------------------------
-    // resolve_bundler_virtual_route_config: inline object expression (line 394)
-    // ---------------------------------------------------------------------------
-
-    #[test]
-    fn bundler_config_virtual_route_config_as_inline_object_with_route_calls() {
-        let plugin = TanstackRouterPlugin;
-        let source = r#"
-import { tanstackRouter } from "@tanstack/router-plugin/vite";
-import { rootRoute, route } from "@tanstack/virtual-file-routes";
-export default {
-  plugins: [tanstackRouter({
-    virtualRouteConfig: rootRoute("root.tsx", [
-      route("/about", "about.tsx"),
-    ]),
-  })],
-};
-"#;
-        let result = plugin.resolve_config(
-            Path::new("/project/vite.config.ts"),
-            source,
-            Path::new("/project"),
-        );
-        let patterns: Vec<&str> = result
-            .entry_patterns
-            .iter()
-            .map(|r| r.pattern.as_str())
-            .collect();
-        assert!(
-            patterns.iter().any(|p| p.contains("root.tsx")),
-            "root.tsx not found: {patterns:?}"
-        );
-        assert!(
-            patterns.iter().any(|p| p.contains("about.tsx")),
-            "about.tsx not found: {patterns:?}"
-        );
-    }
-
-    #[test]
-    fn bundler_config_virtual_route_config_as_variable_reference() {
-        let plugin = TanstackRouterPlugin;
-        let source = r#"
-import { tanstackRouter } from "@tanstack/router-plugin/vite";
-import { rootRoute, index } from "@tanstack/virtual-file-routes";
-const routes = rootRoute("root.tsx", [index("index.tsx")]);
-export default {
-  plugins: [tanstackRouter({ virtualRouteConfig: routes })],
-};
-"#;
-        let result = plugin.resolve_config(
-            Path::new("/project/vite.config.ts"),
-            source,
-            Path::new("/project"),
-        );
-        let patterns: Vec<&str> = result
-            .entry_patterns
-            .iter()
-            .map(|r| r.pattern.as_str())
-            .collect();
-        assert!(
-            patterns.iter().any(|p| p.contains("root.tsx")),
-            "root.tsx missing: {patterns:?}"
-        );
-        assert!(
-            patterns.iter().any(|p| p.contains("index.tsx")),
-            "index.tsx missing: {patterns:?}"
-        );
-    }
-
-    // ---------------------------------------------------------------------------
-    // find_variable_init_expression: identifier not found (line 573-577)
-    // ---------------------------------------------------------------------------
-
-    #[test]
-    fn bundler_config_virtual_route_config_unknown_variable_yields_no_routes() {
-        let plugin = TanstackRouterPlugin;
-        // virtualRouteConfig references an identifier that is never declared.
-        let source = r#"
-import { tanstackRouter } from "@tanstack/router-plugin/vite";
-export default {
-  plugins: [tanstackRouter({ virtualRouteConfig: undeclaredVariable })],
-};
-"#;
-        let result = plugin.resolve_config(
-            Path::new("/project/vite.config.ts"),
-            source,
-            Path::new("/project"),
-        );
-        // Should not panic; virtual route config should be empty so standard
-        // route patterns are produced instead.
-        assert!(result.replace_entry_patterns);
-    }
-
-    // ---------------------------------------------------------------------------
-    // RouterPluginCallCollector: namespace import + require forms (606-680)
-    // ---------------------------------------------------------------------------
-
-    #[test]
-    fn bundler_config_router_plugin_via_namespace_import() {
-        let plugin = TanstackRouterPlugin;
-        let source = r#"
-import * as tsr from "@tanstack/router-plugin/vite";
-export default {
-  plugins: [tsr.tanstackRouter({ routesDirectory: "./pages" })],
-};
-"#;
-        let result = plugin.resolve_config(
-            Path::new("/project/vite.config.ts"),
-            source,
-            Path::new("/project"),
-        );
-        assert!(result.replace_entry_patterns);
-        assert!(
-            result
-                .entry_patterns
-                .iter()
-                .any(|r| r.pattern == "pages/**/*.{ts,tsx,js,jsx}"),
-            "namespace import route dir missing: {:?}",
-            result.entry_patterns
-        );
-    }
-
-    #[test]
-    fn bundler_config_legacy_tanstack_router_vite_alias_honors_ignore_prefix() {
-        let plugin = TanstackRouterPlugin;
-        let source = r#"
-import { TanStackRouterVite } from "@tanstack/router-plugin/vite";
-export default {
-  plugins: [TanStackRouterVite({ routeFileIgnorePrefix: "__excluded__" })],
-};
-"#;
-        let result = plugin.resolve_config(
-            Path::new("/project/vite.config.ts"),
-            source,
-            Path::new("/project"),
-        );
-        assert!(result.replace_entry_patterns);
-        let standard = result
-            .entry_patterns
-            .iter()
-            .find(|r| r.pattern == "src/routes/**/*.{ts,tsx,js,jsx}")
-            .expect("standard route pattern missing");
-        assert!(
-            standard
-                .exclude_globs
-                .iter()
-                .any(|g| g == "src/routes/**/__excluded__*"),
-            "legacy alias should exclude the configured prefix, got: {:?}",
-            standard.exclude_globs
-        );
-        assert!(
-            !standard
-                .exclude_globs
-                .iter()
-                .any(|g| g == "src/routes/**/-*"),
-            "legacy alias override should not keep the default dash exclusion, got: {:?}",
-            standard.exclude_globs
-        );
-    }
-
-    #[test]
-    fn bundler_config_tanstack_start_nested_router_honors_ignore_prefix() {
-        let plugin = TanstackRouterPlugin;
-        let source = r#"
-import { defineConfig } from "vite";
-import { tanstackStart } from "@tanstack/react-start/plugin/vite";
-export default defineConfig({
-  plugins: [
-    tanstackStart({ router: { routeFileIgnorePrefix: "__excluded__" } }),
-  ],
-});
-"#;
-        let result = plugin.resolve_config(
-            Path::new("/project/vite.config.ts"),
-            source,
-            Path::new("/project"),
-        );
-        assert!(result.replace_entry_patterns);
-        let standard = result
-            .entry_patterns
-            .iter()
-            .find(|r| r.pattern == "src/routes/**/*.{ts,tsx,js,jsx}")
-            .expect("standard route pattern missing");
-        assert!(
-            standard
-                .exclude_globs
-                .iter()
-                .any(|g| g == "src/routes/**/__excluded__*"),
-            "tanstackStart nested router prefix should be honored, got: {:?}",
-            standard.exclude_globs
-        );
-        assert!(
-            !standard
-                .exclude_globs
-                .iter()
-                .any(|g| g == "src/routes/**/-*"),
-            "tanstackStart override should drop the default dash exclusion, got: {:?}",
-            standard.exclude_globs
-        );
-    }
-
-    #[test]
-    fn bundler_config_tanstack_start_without_router_option_yields_no_route_options() {
-        let plugin = TanstackRouterPlugin;
-        // A plain tanstackStart() with no router override must not produce a
-        // bundler PluginResult, so the static default-prefix rules remain.
-        let source = r#"
-import { defineConfig } from "vite";
-import { tanstackStart } from "@tanstack/react-start/plugin/vite";
-export default defineConfig({
-  plugins: [tanstackStart({ server: { build: {} } })],
-});
-"#;
-        let result = plugin.resolve_config(
-            Path::new("/project/vite.config.ts"),
-            source,
-            Path::new("/project"),
-        );
-        assert!(
-            result.entry_patterns.is_empty(),
-            "plain tanstackStart should fall back to default static rules: {:?}",
-            result.entry_patterns
-        );
-    }
-
-    #[test]
-    fn bundler_config_tanstack_start_empty_ignore_prefix_disables_exclusion() {
-        let plugin = TanstackRouterPlugin;
-        // routeFileIgnorePrefix: "" is TanStack's documented way to disable the
-        // default dash ignore. The nested Start path must thread the empty
-        // override through and emit no prefix exclusion glob, not fall back to
-        // the default dash.
-        let source = r#"
-import { defineConfig } from "vite";
-import { tanstackStart } from "@tanstack/react-start/plugin/vite";
-export default defineConfig({
-  plugins: [
-    tanstackStart({ router: { routeFileIgnorePrefix: "" } }),
-  ],
-});
-"#;
-        let result = plugin.resolve_config(
-            Path::new("/project/vite.config.ts"),
-            source,
-            Path::new("/project"),
-        );
-        assert!(result.replace_entry_patterns);
-        let standard = result
-            .entry_patterns
-            .iter()
-            .find(|r| r.pattern == "src/routes/**/*.{ts,tsx,js,jsx}")
-            .expect("standard route pattern missing");
-        assert!(
-            !standard
-                .exclude_globs
-                .iter()
-                .any(|g| g == "src/routes/**/-*"),
-            "empty prefix override must not keep the default dash exclusion, got: {:?}",
-            standard.exclude_globs
-        );
-        assert!(
-            !standard.exclude_globs.iter().any(|g| g.ends_with("/**/*")),
-            "empty prefix override must emit no prefix exclusion glob, got: {:?}",
-            standard.exclude_globs
-        );
-    }
-
-    #[test]
-    fn bundler_config_router_plugin_via_destructured_require() {
-        let plugin = TanstackRouterPlugin;
-        let source = r#"
-const { tanstackRouter } = require("@tanstack/router-plugin/vite");
-module.exports = {
-  plugins: [tanstackRouter({ routesDirectory: "./pages" })],
-};
-"#;
-        let result = plugin.resolve_config(
-            Path::new("/project/webpack.config.js"),
-            source,
-            Path::new("/project"),
-        );
-        assert!(result.replace_entry_patterns);
-        assert!(
-            result
-                .entry_patterns
-                .iter()
-                .any(|r| r.pattern == "pages/**/*.{ts,tsx,js,jsx}"),
-            "require destructure route dir missing: {:?}",
-            result.entry_patterns
-        );
-    }
-
-    // ---------------------------------------------------------------------------
-    // VirtualRouteCallCollector: require-based virtual file routes (719-798)
-    // ---------------------------------------------------------------------------
-
-    #[test]
-    fn virtual_route_collector_via_destructured_require() {
-        let source = r#"
-const { rootRoute, route } = require("@tanstack/virtual-file-routes");
-module.exports = rootRoute("root.tsx", [route("/about", "about.tsx")]);
-"#;
-        let path = Path::new("virtual.routes.js");
-        let refs = collect_virtual_route_call_refs(source, path);
-        assert!(
-            refs.route_files.contains(&"root.tsx".to_string()),
-            "root.tsx missing: {:?}",
-            refs.route_files
-        );
-        assert!(
-            refs.route_files.contains(&"about.tsx".to_string()),
-            "about.tsx missing: {:?}",
-            refs.route_files
-        );
-    }
-
-    #[test]
-    fn virtual_route_collector_via_namespace_require() {
-        let source = r#"
-const vfr = require("@tanstack/virtual-file-routes");
-module.exports = vfr.rootRoute("root.tsx", [vfr.physical("routes/admin", "admin")]);
-"#;
-        let path = Path::new("virtual.routes.js");
-        let refs = collect_virtual_route_call_refs(source, path);
-        assert!(
-            refs.route_files.contains(&"root.tsx".to_string()),
-            "root.tsx missing: {:?}",
-            refs.route_files
-        );
-        assert!(
-            refs.physical_dirs.contains(&"admin".to_string()),
-            "admin dir missing: {:?}",
-            refs.physical_dirs
-        );
-    }
-
-    #[test]
-    fn virtual_route_collector_ignores_non_virtual_file_routes_require() {
-        let source = r#"
-const { rootRoute } = require("@tanstack/some-other-package");
-module.exports = rootRoute("root.tsx");
-"#;
-        let path = Path::new("virtual.routes.js");
-        let refs = collect_virtual_route_call_refs(source, path);
-        // The helper binding should not have been registered, so no files.
-        assert!(refs.route_files.is_empty());
-    }
-
-    // ---------------------------------------------------------------------------
-    // VirtualRouteCallCollector: namespace member call (lines 804-817)
-    // ---------------------------------------------------------------------------
-
-    #[test]
-    fn virtual_route_helper_via_namespace_member_call() {
-        let source = r#"
-import * as vfr from "@tanstack/virtual-file-routes";
-export default vfr.rootRoute("root.tsx", [
-  vfr.index("index.tsx"),
-  vfr.layout("layout.tsx", [vfr.route("/about", "about.tsx")]),
-  vfr.physical("./physical-routes", "phys"),
-]);
-"#;
-        let path = Path::new("routes.ts");
-        let refs = collect_virtual_route_call_refs(source, path);
-        assert!(
-            refs.route_files.contains(&"root.tsx".to_string()),
-            "root.tsx missing: {:?}",
-            refs.route_files
-        );
-        assert!(
-            refs.route_files.contains(&"index.tsx".to_string()),
-            "index.tsx missing: {:?}",
-            refs.route_files
-        );
-        assert!(
-            refs.route_files.contains(&"layout.tsx".to_string()),
-            "layout.tsx missing: {:?}",
-            refs.route_files
-        );
-        assert!(
-            refs.route_files.contains(&"about.tsx".to_string()),
-            "about.tsx missing: {:?}",
-            refs.route_files
-        );
-        assert!(
-            refs.physical_dirs.contains(&"phys".to_string()),
-            "phys dir missing: {:?}",
-            refs.physical_dirs
-        );
-    }
-
-    // ---------------------------------------------------------------------------
-    // string_arg: template literal form (lines 839-841)
-    // ---------------------------------------------------------------------------
-
-    #[test]
-    fn virtual_route_call_with_template_literal_string_argument() {
-        // rootRoute accepts a template literal with no expressions as a file arg.
-        let source = r#"
-import { rootRoute } from "@tanstack/virtual-file-routes";
-export default rootRoute(`root.tsx`);
-"#;
-        let path = Path::new("routes.ts");
-        let refs = collect_virtual_route_call_refs(source, path);
-        assert!(
-            refs.route_files.contains(&"root.tsx".to_string()),
-            "template literal arg not captured: {:?}",
-            refs.route_files
-        );
-    }
-
-    // ---------------------------------------------------------------------------
-    // require_source: non-call-expression fast path (line 847-848)
-    // ---------------------------------------------------------------------------
-
-    #[test]
-    fn virtual_route_collector_skips_non_call_expression_init() {
-        // Declarator initialised with a literal, not a call expression.
-        let source = r#"
-const { rootRoute } = "@tanstack/virtual-file-routes";
-"#;
-        let path = Path::new("routes.ts");
-        // Should not panic; no bindings recorded so no files.
-        let refs = collect_virtual_route_call_refs(source, path);
-        assert!(refs.route_files.is_empty());
-    }
-
-    // ---------------------------------------------------------------------------
-    // route_dir_exclusions: ignore pattern branch (lines 1019-1021)
-    // ---------------------------------------------------------------------------
-
-    #[test]
-    fn route_rules_with_empty_ignore_prefix_produce_no_prefix_exclusion_glob() {
-        let rule = route_dir_rule("src/routes", "", "", None, RouteFileKind::Standard);
-        // Empty ignore prefix: no exclusion globs for the prefix pattern.
-        assert!(
-            !rule.exclude_globs.iter().any(|g| g.ends_with("/**/*")),
-            "unexpected exclusion glob: {:?}",
-            rule.exclude_globs
-        );
-    }
-
-    #[test]
-    fn route_dir_exclusions_appends_segment_regex_when_ignore_pattern_set() {
-        let exclusions =
-            route_dir_exclusions("src/routes", DEFAULT_ROUTE_FILE_IGNORE_PREFIX, Some("^__"));
-        assert!(
-            exclusions.segment_regexes.contains(&"^__".to_string()),
-            "segment regex not added: {:?}",
-            exclusions.segment_regexes
-        );
-    }
-
-    #[test]
-    fn route_dir_exclusions_empty_ignore_pattern_skips_segment_regex() {
-        let exclusions = route_dir_exclusions("src/routes", DEFAULT_ROUTE_FILE_IGNORE_PREFIX, None);
-        assert!(exclusions.segment_regexes.is_empty());
-    }
-
-    // ---------------------------------------------------------------------------
-    // apply_virtual_route_config: lazy route used-export rule (lines 466-472)
-    // ---------------------------------------------------------------------------
-
-    #[test]
-    fn virtual_route_file_ending_in_lazy_gets_lazy_exports() {
-        let rule = virtual_route_used_export_rule("src/routes/about.lazy.tsx");
-        assert!(
-            rule.exports.contains(&"component".to_string()),
-            "lazy exports missing component: {:?}",
-            rule.exports
-        );
-        assert!(
-            !rule.exports.contains(&"loader".to_string()),
-            "lazy export rule should not include loader: {:?}",
-            rule.exports
-        );
-    }
-
-    #[test]
-    fn virtual_route_file_not_lazy_gets_full_route_exports() {
-        let rule = virtual_route_used_export_rule("src/routes/about.tsx");
-        assert!(
-            rule.exports.contains(&"loader".to_string()),
-            "standard route missing loader: {:?}",
-            rule.exports
-        );
-        assert!(
-            rule.exports.contains(&"default".to_string()),
-            "standard route missing default: {:?}",
-            rule.exports
-        );
-    }
-
-    // ---------------------------------------------------------------------------
-    // add_virtual_route_refs: normalizes paths relative to base dir (416-427)
-    // ---------------------------------------------------------------------------
-
-    #[test]
-    fn add_virtual_route_refs_normalizes_route_file_relative_to_base_dir() {
-        let mut config = VirtualRouteConfig::default();
-        let refs = VirtualRouteRefs {
-            route_files: vec!["./about.tsx".to_string()],
-            physical_dirs: vec!["./admin".to_string()],
-        };
-        add_virtual_route_refs(&mut config, refs, "src/routes");
-        assert_eq!(config.route_files, vec!["src/routes/about.tsx".to_string()]);
-        assert_eq!(config.physical_dirs, vec!["src/routes/admin".to_string()]);
-    }
-
-    #[test]
-    fn add_virtual_route_refs_skips_absolute_paths() {
-        let mut config = VirtualRouteConfig::default();
-        let refs = VirtualRouteRefs {
-            route_files: vec!["/absolute/root.tsx".to_string()],
-            physical_dirs: vec![],
-        };
-        add_virtual_route_refs(&mut config, refs, "src/routes");
-        assert!(
-            config.route_files.is_empty(),
-            "absolute paths should be skipped: {:?}",
-            config.route_files
-        );
-    }
-
-    // ---------------------------------------------------------------------------
-    // tsr.config.json: virtualRouteConfig as file path string (lines 320-328)
-    // ---------------------------------------------------------------------------
-
-    #[cfg_attr(miri, ignore)]
-    #[test]
-    fn tsr_config_virtual_route_config_as_file_path_string() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let root = tmp.path();
-        let routes_dir = root.join("src");
-        std::fs::create_dir_all(&routes_dir).expect("create dir");
-        let virtual_path = routes_dir.join("routes.ts");
-        let mut f = std::fs::File::create(&virtual_path).expect("create file");
-        writeln!(
-            f,
-            r#"import {{ rootRoute }} from "@tanstack/virtual-file-routes";
-export default rootRoute("root.tsx");"#
-        )
-        .expect("write");
-
-        let plugin = TanstackRouterPlugin;
-        let source = r#"{ "virtualRouteConfig": "./src/routes.ts" }"#;
-        let result = plugin.resolve_config(&root.join("tsr.config.json"), source, root);
-        let patterns: Vec<String> = result
-            .entry_patterns
-            .iter()
-            .map(|r| r.pattern.replace('\\', "/"))
-            .collect();
-        assert!(
-            patterns.iter().any(|p| p.contains("routes.ts")),
-            "virtual config file not in entry patterns: {patterns:?}"
-        );
-        assert!(
-            patterns.iter().any(|p| p.contains("root.tsx")),
-            "root.tsx from virtual config file not in entry patterns: {patterns:?}"
-        );
-    }
-
-    // ---------------------------------------------------------------------------
-    // layout helper: file as first arg when no path segment provided (lines 746-749)
-    // ---------------------------------------------------------------------------
-
-    #[test]
-    fn virtual_route_layout_with_file_as_first_arg() {
-        let source = r#"
-import { rootRoute, layout } from "@tanstack/virtual-file-routes";
-export default rootRoute("root.tsx", [layout("layout.tsx")]);
-"#;
-        let path = Path::new("routes.ts");
-        let refs = collect_virtual_route_call_refs(source, path);
-        assert!(
-            refs.route_files.contains(&"layout.tsx".to_string()),
-            "layout.tsx missing from first-arg form: {:?}",
-            refs.route_files
-        );
-    }
-
-    #[test]
-    fn virtual_route_layout_with_path_segment_and_file_as_second_arg() {
-        let source = r#"
-import { rootRoute, layout } from "@tanstack/virtual-file-routes";
-export default rootRoute("root.tsx", [layout("/dashboard", "dashboard-layout.tsx")]);
-"#;
-        let path = Path::new("routes.ts");
-        let refs = collect_virtual_route_call_refs(source, path);
-        assert!(
-            refs.route_files
-                .contains(&"dashboard-layout.tsx".to_string()),
-            "dashboard-layout.tsx missing from second-arg form: {:?}",
-            refs.route_files
-        );
-    }
-
-    // ---------------------------------------------------------------------------
-    // physical helper: dir as first arg when no prefix is provided (lines 750-753)
-    // ---------------------------------------------------------------------------
-
-    #[test]
-    fn virtual_route_physical_with_dir_as_first_arg() {
-        let source = r#"
-import { rootRoute, physical } from "@tanstack/virtual-file-routes";
-export default rootRoute("root.tsx", [physical("admin")]);
-"#;
-        let path = Path::new("routes.ts");
-        let refs = collect_virtual_route_call_refs(source, path);
-        assert!(
-            refs.physical_dirs.contains(&"admin".to_string()),
-            "admin dir missing from first-arg form: {:?}",
-            refs.physical_dirs
-        );
-    }
-
-    // ---------------------------------------------------------------------------
-    // normalize_project_relative edge cases (856-875)
-    // ---------------------------------------------------------------------------
-
-    #[test]
-    fn normalize_project_relative_rejects_empty_string() {
-        assert!(normalize_project_relative("src/routes", "").is_none());
-    }
-
-    #[test]
-    fn normalize_project_relative_rejects_url_with_scheme() {
-        assert!(normalize_project_relative("src/routes", "https://example.com/foo").is_none());
-    }
-
-    #[test]
-    fn normalize_project_relative_resolves_dotdot_components() {
-        let result = normalize_project_relative("src/routes/sub", "../sibling.tsx");
-        assert_eq!(
-            result.as_deref().map(|s| s.replace('\\', "/")),
-            Some("src/routes/sibling.tsx".to_string())
-        );
-    }
-
-    #[test]
-    fn normalize_project_relative_with_empty_base_dir() {
-        let result = normalize_project_relative("", "pages/home.tsx");
-        assert_eq!(
-            result.as_deref().map(|s| s.replace('\\', "/")),
-            Some("pages/home.tsx".to_string())
-        );
-    }
-
-    // ---------------------------------------------------------------------------
-    // Existing tests (unchanged)
-    // ---------------------------------------------------------------------------
-
-    #[test]
-    fn used_exports_cover_lazy_routes_without_inheriting_non_lazy_exports() {
-        let lazy_rule = lazy_route_rule("src/routes", "", DEFAULT_ROUTE_FILE_IGNORE_PREFIX, None);
-        let broad_rule =
-            route_dir_used_export_rule("src/routes", "", DEFAULT_ROUTE_FILE_IGNORE_PREFIX, None);
-
-        assert_eq!(
-            lazy_rule.path.pattern,
-            "src/routes/**/*.lazy.{ts,tsx,js,jsx}"
-        );
-        assert!(lazy_rule.exports.contains(&"Route".to_string()));
-        assert!(lazy_rule.exports.contains(&"component".to_string()));
-        assert!(
-            broad_rule
-                .path
-                .exclude_globs
-                .contains(&"src/routes/**/*.lazy.{ts,tsx,js,jsx}".to_string())
-        );
-    }
-
-    #[test]
-    fn resolve_config_uses_custom_routes_directory() {
-        let plugin = TanstackRouterPlugin;
-        let result = plugin.resolve_config(
-            Path::new("/project/tsr.config.json"),
-            r#"{
-                "routesDirectory": "./app/pages",
-                "generatedRouteTree": "./app/routeTree.gen.ts",
-                "routeFileIgnorePrefix": "-"
-            }"#,
-            Path::new("/project"),
-        );
-
-        assert!(result.replace_entry_patterns);
-        assert!(
-            result
-                .entry_patterns
-                .iter()
-                .any(|rule| rule.pattern == "app/pages/**/*.{ts,tsx,js,jsx}"),
-            "entry patterns: {:?}",
-            result.entry_patterns
-        );
-        assert!(
-            result
-                .entry_patterns
-                .iter()
-                .any(|rule| rule.pattern == "app/routeTree.gen.ts")
-        );
-        assert!(
-            result
-                .entry_patterns
-                .iter()
-                .any(|rule| rule.pattern == "src/router.{ts,tsx,js,jsx}")
-        );
-    }
-
-    #[test]
-    fn resolve_config_keeps_default_supporting_entries_with_custom_route_dir() {
-        let plugin = TanstackRouterPlugin;
-        let result = plugin.resolve_config(
-            Path::new("/project/tsr.config.json"),
-            r#"{
-                "routesDirectory": "./app/pages"
-            }"#,
-            Path::new("/project"),
-        );
-
-        for expected in [
-            "app/pages/**/*.{ts,tsx,js,jsx}",
-            "src/routeTree.gen.ts",
-            "src/routeTree.gen.js",
-            "src/server.{ts,tsx,js,jsx}",
-            "src/client.{ts,tsx,js,jsx}",
-            "src/router.{ts,tsx,js,jsx}",
-        ] {
-            assert!(
-                result
-                    .entry_patterns
-                    .iter()
-                    .any(|rule| rule.pattern == expected),
-                "missing supporting entry pattern {expected}: {:?}",
-                result.entry_patterns
-            );
-        }
-    }
-
-    #[test]
-    fn route_rules_honor_route_file_prefix() {
-        let route_rule = route_dir_used_export_rule(
-            "app/pages",
-            "route-",
-            DEFAULT_ROUTE_FILE_IGNORE_PREFIX,
-            None,
-        );
-
-        assert_eq!(
-            route_rule.path.pattern,
-            "app/pages/**/route-*.{ts,tsx,js,jsx}"
-        );
-        assert!(
-            route_rule
-                .path
-                .exclude_globs
-                .contains(&"app/pages/**/route-*.lazy.{ts,tsx,js,jsx}".to_string())
-        );
-    }
-
-    #[test]
-    fn route_rules_preserve_segment_ignore_regexes() {
-        let route_rule = route_dir_used_export_rule(
-            "app/pages",
-            "",
-            DEFAULT_ROUTE_FILE_IGNORE_PREFIX,
-            Some("^ignored\\."),
-        );
-
-        assert!(
-            route_rule
-                .path
-                .exclude_globs
-                .contains(&"app/pages/**/-*".to_string())
-        );
-        assert_eq!(
-            route_rule.path.exclude_segment_regexes,
-            vec!["^ignored\\.".to_string()]
-        );
-        assert!(route_rule.path.exclude_regexes.is_empty());
-    }
-}
+#[path = "tanstack_router_tests.rs"]
+mod tests;
