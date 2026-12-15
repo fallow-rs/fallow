@@ -21,6 +21,7 @@
     )
 )]
 
+use fallow_types::extract::ModuleFlags;
 pub mod alchemy;
 mod asset_url;
 pub mod astro;
@@ -416,8 +417,11 @@ pub fn parse_all_files_observed(
                     file_id: module.file_id,
                     path: file.path.clone(),
                     error_count: module.parse_error_count,
-                    panicked: module.parse_panicked,
-                    nesting_limit: module.parse_nesting_too_deep.then_some(MAX_NESTING_DEPTH),
+                    panicked: module.module_flags.contains(ModuleFlags::PARSE_PANICKED),
+                    nesting_limit: module
+                        .module_flags
+                        .contains(ModuleFlags::PARSE_NESTING_TOO_DEEP)
+                        .then_some(MAX_NESTING_DEPTH),
                 });
             }
             modules.push(module);

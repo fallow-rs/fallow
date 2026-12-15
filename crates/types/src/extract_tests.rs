@@ -302,7 +302,7 @@ fn release_resolution_payload_drops_copied_vectors_only() {
             ..Default::default()
         }
         .into_option(),
-        module_flags: ModuleFlags::default(),
+
         file_id: FileId(7),
         exports: vec![ExportInfo::new(
             ExportName::Named("kept".to_string()),
@@ -362,12 +362,10 @@ fn release_resolution_payload_drops_copied_vectors_only() {
         .into(),
         semantic_facts: std::sync::Arc::default(),
         whole_object_uses: vec!["Status".to_string()].into(),
-        has_cjs_exports: true,
-        has_angular_component_template_url: true,
+        module_flags: crate::extract::ModuleFlags::HAS_CJS_EXPORTS
+            .with(crate::extract::ModuleFlags::HAS_ANGULAR_COMPONENT_TEMPLATE_URL),
         content_hash: 42,
         parse_error_count: 0,
-        parse_panicked: false,
-        parse_nesting_too_deep: false,
         suppressions: Vec::new(),
         unused_import_bindings: vec!["unused".to_string()],
         type_referenced_import_bindings: vec!["TypeOnly".to_string()],
@@ -453,7 +451,6 @@ fn release_resolution_payload_drops_copied_vectors_only() {
         imported_call_sites: Arc::default(),
         import_binding_references: Arc::default(),
         proof_facts: None,
-        has_global_declarations: false,
         triple_slash_reference_paths: Box::default(),
         referenced_import_bindings: Vec::new(),
         component_contracts: None,

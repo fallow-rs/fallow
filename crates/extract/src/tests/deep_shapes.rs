@@ -131,7 +131,7 @@ fn run_deep_shapes() {
         .spawn(|| {
             for (shape, path, source) in deep_shapes() {
                 let info = parse_source_to_module(FileId(0), Path::new(path), &source, 0, true);
-                assert!(!info.parse_panicked, "{shape}: the file must parse");
+                assert!(!info.parse_panicked(), "{shape}: the file must parse");
                 assert_eq!(info.exports.len(), 1, "{shape}: the export must be found");
             }
         })

@@ -8,6 +8,7 @@
 /// it buys is honesty about the case where a file failed to parse and its
 /// imports therefore never credited anything, which otherwise surfaces as a
 /// confident `unused-file` finding on the file that was in fact imported.
+use fallow_types::extract::ModuleFlags;
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ParseDegradation {
     pub error_count: u32,
@@ -22,7 +23,9 @@ impl ParseDegradation {
 
     pub fn apply_to(self, module: &mut fallow_types::extract::ModuleInfo) {
         module.parse_error_count = module.parse_error_count.saturating_add(self.error_count);
-        module.parse_panicked |= self.panicked;
+        if self.panicked {
+            module.module_flags.insert(ModuleFlags::PARSE_PANICKED);
+        }
     }
 
     pub fn from_parser(parser_return: &oxc_parser::ParserReturn<'_>) -> Self {

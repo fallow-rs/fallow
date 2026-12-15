@@ -506,7 +506,7 @@ fn find_absent_component_props(input: &AbsentPropInput<'_>) -> Vec<AbsentCompone
         if !node.is_runtime_reachable() {
             continue;
         }
-        if module.parse_error_count > 0 || module.parse_panicked {
+        if module.parse_error_count > 0 || module.parse_panicked() {
             blocked.extend(index.declarations.keys().cloned());
         }
         let Some(facts) = &module.component_contracts else {

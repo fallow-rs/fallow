@@ -5,6 +5,7 @@
 //! can reuse a previously-built `ModuleGraph`; stable-key resolver hits can
 //! reuse resolver output and rebuild the graph with current `FileId`s.
 
+use fallow_types::extract::ModuleFlags;
 use std::sync::Arc;
 
 use std::path::{Path, PathBuf};
@@ -722,8 +723,10 @@ fn restore_cached_resolved_module(
         member_accesses: Arc::clone(&module.member_accesses),
         semantic_facts: Arc::clone(&module.semantic_facts),
         whole_object_uses: Arc::clone(&module.whole_object_uses),
-        has_cjs_exports: module.has_cjs_exports,
-        has_angular_component_template_url: module.has_angular_component_template_url,
+        has_cjs_exports: module.module_flags.contains(ModuleFlags::HAS_CJS_EXPORTS),
+        has_angular_component_template_url: module
+            .module_flags
+            .contains(ModuleFlags::HAS_ANGULAR_COMPONENT_TEMPLATE_URL),
         unused_import_bindings: module.unused_import_bindings.iter().cloned().collect(),
         type_referenced_import_bindings: module.type_referenced_import_bindings.clone(),
         value_referenced_import_bindings: module.value_referenced_import_bindings.clone(),

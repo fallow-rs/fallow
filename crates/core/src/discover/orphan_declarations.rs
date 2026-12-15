@@ -93,7 +93,7 @@ pub fn find_orphan_module_declaration_files(
 
 /// A cleanly parsed module file without global declarations.
 fn is_plain_module_declaration(module: &ModuleInfo) -> bool {
-    !module.has_global_declarations && module.parse_error_count == 0 && !module.parse_panicked
+    !module.has_global_declarations() && module.parse_error_count == 0 && !module.parse_panicked()
 }
 
 /// Every path a `/// <reference path="..." />` directive in the project can
@@ -533,10 +533,14 @@ fn normalize_lexically(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fallow_types::extract::ModuleFlags;
 
     fn module(id: u32, has_global_declarations: bool, references: &[&str]) -> ModuleInfo {
         ModuleInfo {
-            has_global_declarations,
+            module_flags: ModuleFlags::empty().with_value(
+                ModuleFlags::HAS_GLOBAL_DECLARATIONS,
+                has_global_declarations,
+            ),
             triple_slash_reference_paths: references.iter().map(|r| (*r).to_string()).collect(),
             ..ModuleInfo::empty(FileId(id))
         }

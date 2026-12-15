@@ -1583,7 +1583,10 @@ fn framework_regions(
         })
         .map(|export| export.span.start)
         .collect();
-    let commonjs_default = config_file && module.has_cjs_exports;
+    let commonjs_default = config_file
+        && module
+            .module_flags
+            .contains(fallow_types::extract::ModuleFlags::HAS_CJS_EXPORTS);
     if starts.is_empty() && !commonjs_default {
         return Vec::new();
     }

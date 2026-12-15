@@ -156,6 +156,10 @@ pub struct AuditTypeAwareFingerprint {
 
 /// Typed payload hashed to address an audit base-snapshot cache entry.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The cache format stores each field separately"
+)]
 pub struct AuditCacheKeyPayload {
     /// Audit base snapshot cache schema version.
     pub cache_version: u8,

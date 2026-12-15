@@ -1,5 +1,6 @@
 //! Tests for the incremental parse cache.
 
+use fallow_types::extract::ModuleFlags;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -561,7 +562,9 @@ fn module_to_cached_roundtrip_dynamic_imports() {
             }),
         ]
         .into(),
-        has_cjs_exports: true,
+        module_flags: ModuleInfo::empty(FileId(0))
+            .module_flags
+            .with(ModuleFlags::HAS_CJS_EXPORTS),
         class_heritage: vec![ClassHeritageInfo {
             export_name: "Service".to_string(),
             super_class: Some("BaseService".to_string()),
@@ -667,7 +670,7 @@ fn module_to_cached_roundtrip_dynamic_imports() {
         ][..]
     );
     assert_eq!(restored.class_heritage, module.class_heritage);
-    assert!(restored.has_cjs_exports);
+    assert!(restored.module_flags.contains(ModuleFlags::HAS_CJS_EXPORTS));
 }
 
 #[test]

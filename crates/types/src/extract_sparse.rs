@@ -181,6 +181,10 @@ sparse_group!(
 
 /// Component declarations, injection keys and Svelte events.
 #[derive(Debug, Clone, Default, bitcode::Encode, bitcode::Decode)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The cache format stores each field separately"
+)]
 pub struct SfcComponentFacts {
     /// Props from Vue `defineProps` or Svelte `$props()`. Each entry records script
     /// and template use separately.
@@ -417,29 +421,17 @@ impl ModuleInfo {
     }
 }
 
-/// Compact module properties and derived loader access flags.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct ModuleFlags(u16);
-
-impl ModuleFlags {
-    const JSX_CONFIG: u16 = 1;
-    const PAGE_STORE: u16 = 1 << 1;
-    const ROUTE_LOADER: u16 = 1 << 2;
-
+impl super::ModuleFlags {
     /// Record properties from the script before resolution.
     #[must_use]
-    pub fn from_script(jsx_config: bool) -> Self {
-        Self(u16::from(jsx_config) * Self::JSX_CONFIG)
+    pub const fn from_script(jsx_config: bool) -> Self {
+        Self::empty().with_value(Self::JSX_CONFIG, jsx_config)
     }
 
     pub(super) fn set_loader_uses(&mut self, page_store: bool, route_loader: bool) {
-        self.0 &= !(Self::PAGE_STORE | Self::ROUTE_LOADER);
-        if page_store {
-            self.0 |= Self::PAGE_STORE;
-        }
-        if route_loader {
-            self.0 |= Self::ROUTE_LOADER;
-        }
+        *self = self
+            .with_value(Self::PAGE_STORE, page_store)
+            .with_value(Self::ROUTE_LOADER, route_loader);
     }
 }
 
@@ -448,7 +440,7 @@ impl ModuleInfo {
     /// pragma. A plugin rule can select the automatic runtime.
     #[must_use]
     pub const fn jsx_runtime_from_config(&self) -> bool {
-        self.module_flags.0 & ModuleFlags::JSX_CONFIG != 0
+        self.module_flags.contains(super::ModuleFlags::JSX_CONFIG)
     }
 
     /// The script uses the complete `page.data` or `$page.data` object. The
@@ -456,13 +448,13 @@ impl ModuleInfo {
     /// from `whole_object_uses` before it releases the vector.
     #[must_use]
     pub const fn has_page_data_store_whole_use(&self) -> bool {
-        self.module_flags.0 & ModuleFlags::PAGE_STORE != 0
+        self.module_flags.contains(super::ModuleFlags::PAGE_STORE)
     }
 
     /// A React Router or Remix route uses the complete `useLoaderData()` result. Each
     /// run derives the flag from the route marker in `whole_object_uses`.
     #[must_use]
     pub const fn has_route_loader_data_whole_use(&self) -> bool {
-        self.module_flags.0 & ModuleFlags::ROUTE_LOADER != 0
+        self.module_flags.contains(super::ModuleFlags::ROUTE_LOADER)
     }
 }

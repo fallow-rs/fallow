@@ -43,8 +43,8 @@ pub fn inventory(
         version: 1,
         complete: modules.iter().all(|module| {
             module.parse_error_count == 0
-                && !module.parse_panicked
-                && !module.parse_nesting_too_deep
+                && !module.parse_panicked()
+                && !module.parse_nesting_too_deep()
         }),
         truncated: false,
         imported_writes: Vec::new(),

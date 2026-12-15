@@ -1,5 +1,6 @@
 //! Programmatic orchestration for local advisory similar-code discovery.
 
+use fallow_types::similar_code::ExtractedSimilarCodeFunctionFlags;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -955,10 +956,26 @@ fn inspect_side(
     Ok(SimilarCodeSideEvidence {
         source_window: Some(bound_source_window(&function.source)),
         parameter_count: Some(function.param_count),
-        is_async: Some(function.is_async),
-        is_generator: Some(function.is_generator),
-        has_await: Some(function.has_await),
-        has_throw: Some(function.has_throw),
+        is_async: Some(
+            function
+                .flags
+                .contains(ExtractedSimilarCodeFunctionFlags::IS_ASYNC),
+        ),
+        is_generator: Some(
+            function
+                .flags
+                .contains(ExtractedSimilarCodeFunctionFlags::IS_GENERATOR),
+        ),
+        has_await: Some(
+            function
+                .flags
+                .contains(ExtractedSimilarCodeFunctionFlags::HAS_AWAIT),
+        ),
+        has_throw: Some(
+            function
+                .flags
+                .contains(ExtractedSimilarCodeFunctionFlags::HAS_THROW),
+        ),
         side_effect_hint: Some(match function.side_effect_hint {
             fallow_engine::source::similar_code::SimilarCodeSideEffectHint::PureLooking => {
                 SimilarCodeSideEffectHint::PureLooking

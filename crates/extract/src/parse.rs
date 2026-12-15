@@ -440,7 +440,10 @@ fn assemble_module_info(input: ModuleAssemblyInput) -> ModuleInfo {
     }
     info.effect_facts = semantic_usage.effect_facts;
     info.parse_error_count = degradation.error_count;
-    info.parse_panicked = degradation.panicked;
+    info.module_flags = info.module_flags.with_value(
+        fallow_types::extract::ModuleFlags::PARSE_PANICKED,
+        degradation.panicked,
+    );
     info.unused_import_bindings = semantic_usage.import_binding_usage.unused;
     info.type_referenced_import_bindings = semantic_usage.import_binding_usage.type_referenced;
     info.value_referenced_import_bindings = semantic_usage.import_binding_usage.value_referenced;

@@ -1149,7 +1149,7 @@ fn merge_into_extends_semantic_facts() {
 #[test]
 fn merge_into_ors_cjs_flag() {
     let mut base = parse("export const x = 1;");
-    assert!(!base.has_cjs_exports);
+    assert!(!base.has_cjs_exports());
 
     let allocator = oxc_allocator::Allocator::default();
     let source_type = oxc_span::SourceType::from_path(Path::new("cjs.ts")).unwrap_or_default();
@@ -1159,7 +1159,7 @@ fn merge_into_ors_cjs_flag() {
     oxc_ast_visit::Visit::visit_program(&mut extractor, &parser_return.program);
     extractor.merge_into(&mut base);
 
-    assert!(base.has_cjs_exports, "merge_into should OR the cjs flag");
+    assert!(base.has_cjs_exports(), "merge_into should OR the cjs flag");
 }
 
 #[test]
@@ -7864,7 +7864,7 @@ fn record_with_non_identifier_key_no_whole_object_use() {
 #[test]
 fn cjs_module_exports_object_keys() {
     let info = parse("module.exports = { foo: 1, bar: 2, baz: 3 };");
-    assert!(info.has_cjs_exports);
+    assert!(info.has_cjs_exports());
     assert_eq!(info.exports.len(), 3);
     assert!(
         info.semantic_facts
@@ -7913,7 +7913,7 @@ fn cjs_object_map_provenance_fails_closed_for_ambiguous_forms() {
 #[test]
 fn cjs_module_exports_non_object() {
     let info = parse("module.exports = someValue;");
-    assert!(info.has_cjs_exports);
+    assert!(info.has_cjs_exports());
     assert!(info.exports.is_empty());
 }
 
@@ -9906,7 +9906,7 @@ fn empty_source_produces_no_results() {
     assert!(info.re_exports.is_empty());
     assert!(info.dynamic_imports.is_empty());
     assert!(info.require_calls.is_empty());
-    assert!(!info.has_cjs_exports);
+    assert!(!info.has_cjs_exports());
 }
 
 #[test]
@@ -9924,7 +9924,7 @@ fn mixed_esm_and_cjs_in_same_file() {
             .iter()
             .any(|e| matches!(&e.name, ExportName::Named(n) if n == "y"))
     );
-    assert!(info.has_cjs_exports);
+    assert!(info.has_cjs_exports());
 }
 
 #[test]
@@ -10004,7 +10004,7 @@ fn export_default_of_default_import_is_re_export_of_default() {
     assert_eq!(info.re_exports[0].imported_name, "default");
     assert_eq!(info.re_exports[0].exported_name, "default");
     assert!(!info.re_exports[0].is_type_only);
-    assert!(!info.has_cjs_exports);
+    assert!(!info.has_cjs_exports());
 }
 
 #[test]
@@ -10045,21 +10045,21 @@ fn export_assignment_of_import_is_re_export_of_default() {
     assert_eq!(info.re_exports[0].source, "./a");
     assert_eq!(info.re_exports[0].imported_name, "default");
     assert_eq!(info.re_exports[0].exported_name, "default");
-    assert!(info.has_cjs_exports);
+    assert!(info.has_cjs_exports());
 }
 
 #[test]
 fn export_assignment_of_local_binding_records_nothing() {
     let info = parse("const Thing = 1;\nexport = Thing;");
     assert_eq!(info.re_exports.len(), 0);
-    assert!(!info.has_cjs_exports);
+    assert!(!info.has_cjs_exports());
 }
 
 #[test]
 fn export_assignment_inside_ambient_module_is_not_a_file_forward() {
     let info = parse("import Thing from './a';\ndeclare module 'pkg' {\n  export = Thing;\n}");
     assert_eq!(info.re_exports.len(), 0);
-    assert!(!info.has_cjs_exports);
+    assert!(!info.has_cjs_exports());
 }
 
 #[test]

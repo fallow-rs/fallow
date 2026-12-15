@@ -1,5 +1,6 @@
 //! On-demand, bounded JS and TS function extraction for similar-code providers.
 
+use fallow_types::similar_code::ExtractedSimilarCodeFunctionFlags;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -502,10 +503,23 @@ impl<'a> ExtractionBuilder<'a> {
             source_sha256,
             source: source.to_string(),
             param_count: metadata.param_count,
-            is_async: metadata.is_async,
-            is_generator: metadata.is_generator,
-            has_await: metadata.has_await,
-            has_throw: metadata.has_throw,
+            flags: ExtractedSimilarCodeFunctionFlags::empty()
+                .with_value(
+                    ExtractedSimilarCodeFunctionFlags::IS_ASYNC,
+                    metadata.is_async,
+                )
+                .with_value(
+                    ExtractedSimilarCodeFunctionFlags::IS_GENERATOR,
+                    metadata.is_generator,
+                )
+                .with_value(
+                    ExtractedSimilarCodeFunctionFlags::HAS_AWAIT,
+                    metadata.has_await,
+                )
+                .with_value(
+                    ExtractedSimilarCodeFunctionFlags::HAS_THROW,
+                    metadata.has_throw,
+                ),
             side_effect_hint: metadata.side_effect_hint,
         });
     }
@@ -704,6 +718,7 @@ fn build_result(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fallow_types::similar_code::ExtractedSimilarCodeFunctionFlags;
 
     fn extract(file: &str, source: &str) -> SimilarCodeExtraction {
         extract_similar_code_functions(
@@ -854,17 +869,34 @@ function wrapper() {
 
         let load = find("load");
         assert_eq!(load.param_count, 2);
-        assert!(load.is_async);
-        assert!(!load.is_generator);
-        assert!(load.has_await);
-        assert!(load.has_throw);
+        assert!(
+            load.flags
+                .contains(ExtractedSimilarCodeFunctionFlags::IS_ASYNC)
+        );
+        assert!(
+            !load
+                .flags
+                .contains(ExtractedSimilarCodeFunctionFlags::IS_GENERATOR)
+        );
+        assert!(
+            load.flags
+                .contains(ExtractedSimilarCodeFunctionFlags::HAS_AWAIT)
+        );
+        assert!(
+            load.flags
+                .contains(ExtractedSimilarCodeFunctionFlags::HAS_THROW)
+        );
         assert_eq!(
             load.side_effect_hint,
             SimilarCodeSideEffectHint::MayHaveSideEffects
         );
 
         let generate = find("generate");
-        assert!(generate.is_generator);
+        assert!(
+            generate
+                .flags
+                .contains(ExtractedSimilarCodeFunctionFlags::IS_GENERATOR)
+        );
         assert_eq!(
             generate.side_effect_hint,
             SimilarCodeSideEffectHint::MayHaveSideEffects
@@ -878,8 +910,16 @@ function wrapper() {
         );
 
         let wrapper = find("wrapper");
-        assert!(!wrapper.has_await);
-        assert!(!wrapper.has_throw);
+        assert!(
+            !wrapper
+                .flags
+                .contains(ExtractedSimilarCodeFunctionFlags::HAS_AWAIT)
+        );
+        assert!(
+            !wrapper
+                .flags
+                .contains(ExtractedSimilarCodeFunctionFlags::HAS_THROW)
+        );
         assert_eq!(
             wrapper.side_effect_hint,
             SimilarCodeSideEffectHint::PureLooking

@@ -7,6 +7,7 @@
 //! from their base text, avoiding base worktree creation and duplicate full-repo
 //! parsing.
 
+use fallow_types::extract::ModuleFlags;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -117,7 +118,11 @@ impl AuditDeadCodeDeltaState {
         );
         if changed_indices.iter().any(|&idx| {
             let module = &base_modules[idx];
-            module.parse_error_count > 0 || module.parse_panicked || module.parse_nesting_too_deep
+            module.parse_error_count > 0
+                || module.module_flags.contains(ModuleFlags::PARSE_PANICKED)
+                || module
+                    .module_flags
+                    .contains(ModuleFlags::PARSE_NESTING_TOO_DEEP)
         }) {
             return None;
         }

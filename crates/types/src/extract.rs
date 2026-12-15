@@ -21,6 +21,35 @@ use playwright_facts::{
 mod sparse;
 pub use sparse::*;
 
+crate::flag_set! {
+    /// Flags for [`ModuleInfo`].
+    pub struct ModuleFlags {
+        /// Use the configured JSX runtime.
+        JSX_CONFIG,
+        /// Read the complete page store.
+        PAGE_STORE,
+        /// Read the complete route loader result.
+        ROUTE_LOADER,
+        /// Whether this module uses CommonJS exports.
+        HAS_CJS_EXPORTS,
+        /// Whether this module declares an Angular component `templateUrl`.
+        HAS_ANGULAR_COMPONENT_TEMPLATE_URL,
+        /// `true` when the parser abandoned the file instead of recovering. The
+        /// extracted module is then a fragment of the real one at best.
+        PARSE_PANICKED,
+        /// `true` when the file nests too deep to parse, so it was not parsed.
+        PARSE_NESTING_TOO_DEEP,
+        /// `true` when TypeScript reads this file as adding to the global scope:
+        /// a script file (no top-level import or export), or a module file with a
+        /// top-level `declare global` block or string-named `declare module`
+        /// block. Read only for declaration files (`.d.ts`, `.d.mts`, `.d.cts`):
+        /// a declaration file without global declarations is seeded as an entry
+        /// point only when something points to it. Captured only by JS/TS
+        /// extraction; `false` for every other module.
+        HAS_GLOBAL_DECLARATIONS,
+    }
+}
+
 /// Extracted module information from a single file.
 ///
 /// The `Arc<[T]>` fields are immutable after extraction and are shared by
@@ -48,10 +77,7 @@ pub struct ModuleInfo {
     pub semantic_facts: Arc<[SemanticFact]>,
     /// Identifiers used in whole-object access patterns.
     pub whole_object_uses: Arc<[String]>,
-    /// Whether this module uses CommonJS exports.
-    pub has_cjs_exports: bool,
-    /// Whether this module declares an Angular component `templateUrl`.
-    pub has_angular_component_template_url: bool,
+
     /// xxh3 hash of the file content for incremental caching.
     pub content_hash: u64,
     /// Number of parser diagnostics the parse of this file produced. Non-zero
@@ -59,11 +85,6 @@ pub struct ModuleInfo {
     /// missing (`source-parse-degraded`, which never withholds a finding).
     /// Zero for non-JS extraction paths, which do not run the oxc parser.
     pub parse_error_count: u32,
-    /// `true` when the parser abandoned the file instead of recovering. The
-    /// extracted module is then a fragment of the real one at best.
-    pub parse_panicked: bool,
-    /// `true` when the file nests too deep to parse, so it was not parsed.
-    pub parse_nesting_too_deep: bool,
     /// Inline suppression directives parsed from comments.
     pub suppressions: Vec<Suppression>,
     /// Local names of import bindings that are never referenced in this file.
@@ -130,14 +151,6 @@ pub struct ModuleInfo {
     /// references that can forge a proof. Read by proof producer rules.
     /// `None` when the module has none of these facts.
     pub proof_facts: Option<Box<ProofFacts>>,
-    /// `true` when TypeScript reads this file as adding to the global scope:
-    /// a script file (no top-level import or export), or a module file with a
-    /// top-level `declare global` block or string-named `declare module`
-    /// block. Read only for declaration files (`.d.ts`, `.d.mts`, `.d.cts`):
-    /// a declaration file without global declarations is seeded as an entry
-    /// point only when something points to it. Captured only by JS/TS
-    /// extraction; `false` for every other module.
-    pub has_global_declarations: bool,
     /// Raw `path` values of `/// <reference path="..." />` directives in this
     /// file, in source order. A declaration file named by one stays an entry
     /// point. Captured only by JS/TS extraction.
@@ -186,6 +199,39 @@ pub struct ModuleInfo {
 }
 
 impl ModuleInfo {
+    /// Whether the module uses CommonJS exports.
+    #[must_use]
+    pub const fn has_cjs_exports(&self) -> bool {
+        self.module_flags.contains(ModuleFlags::HAS_CJS_EXPORTS)
+    }
+
+    /// Whether an Angular component declares a template URL.
+    #[must_use]
+    pub const fn has_angular_component_template_url(&self) -> bool {
+        self.module_flags
+            .contains(ModuleFlags::HAS_ANGULAR_COMPONENT_TEMPLATE_URL)
+    }
+
+    /// Whether a declaration file adds names to global scope.
+    #[must_use]
+    pub const fn has_global_declarations(&self) -> bool {
+        self.module_flags
+            .contains(ModuleFlags::HAS_GLOBAL_DECLARATIONS)
+    }
+
+    /// Whether the parser stopped before it could finish the file.
+    #[must_use]
+    pub const fn parse_panicked(&self) -> bool {
+        self.module_flags.contains(ModuleFlags::PARSE_PANICKED)
+    }
+
+    /// Whether the nesting limit prevented parsing.
+    #[must_use]
+    pub const fn parse_nesting_too_deep(&self) -> bool {
+        self.module_flags
+            .contains(ModuleFlags::PARSE_NESTING_TOO_DEEP)
+    }
+
     /// A fully-zeroed `ModuleInfo` for the given file.
     ///
     /// Fixture builders and non-JS extraction paths start from this and set
@@ -204,12 +250,9 @@ impl ModuleInfo {
             member_accesses: Arc::default(),
             semantic_facts: Arc::default(),
             whole_object_uses: Arc::default(),
-            has_cjs_exports: false,
-            has_angular_component_template_url: false,
+
             content_hash: 0,
             parse_error_count: 0,
-            parse_panicked: false,
-            parse_nesting_too_deep: false,
             suppressions: Vec::new(),
             unused_import_bindings: Vec::new(),
             type_referenced_import_bindings: Vec::new(),
@@ -240,7 +283,6 @@ impl ModuleInfo {
             imported_call_sites: Arc::default(),
             import_binding_references: Arc::default(),
             proof_facts: None,
-            has_global_declarations: false,
             triple_slash_reference_paths: Box::default(),
             referenced_import_bindings: Vec::new(),
             component_contracts: None,
@@ -585,6 +627,10 @@ pub struct PublicSignatureTypeReference {
 
 /// A member of an enum, class, or namespace.
 #[derive(Debug, Clone, serde::Serialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The JSON format defines separate fields for these values"
+)]
 pub struct MemberInfo {
     /// Member name.
     pub name: String,

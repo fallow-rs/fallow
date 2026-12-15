@@ -36,6 +36,7 @@
 //! [`fragment_within_limits`], because the scan of the whole file reads it in
 //! another context.
 
+use fallow_types::extract::ModuleFlags;
 use std::cell::Cell;
 use std::path::Path;
 
@@ -168,8 +169,8 @@ pub fn too_deep_module(file_id: FileId, source: &str, content_hash: u64) -> Modu
         crate::suppress::ParsedSuppressions::default(),
     );
     info.parse_error_count = 1;
-    info.parse_panicked = true;
-    info.parse_nesting_too_deep = true;
+    info.module_flags = info.module_flags.with(ModuleFlags::PARSE_PANICKED);
+    info.module_flags = info.module_flags.with(ModuleFlags::PARSE_NESTING_TOO_DEEP);
     info.line_offsets = fallow_types::extract::compute_line_offsets(source).into();
     info
 }

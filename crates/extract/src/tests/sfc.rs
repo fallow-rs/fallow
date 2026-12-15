@@ -1,3 +1,4 @@
+use fallow_types::extract::ModuleFlags;
 use std::path::Path;
 
 use fallow_types::discover::FileId;
@@ -2242,7 +2243,11 @@ fn a_vue_class_component_decorator_is_not_an_angular_component() {
                   template:`<x-b/>`}) export default class A {}</script>";
     let info = parse_sfc_with_complexity(source, "App.vue");
     assert_eq!(info.exports.len(), 1);
-    assert!(!info.has_angular_component_template_url);
+    assert!(
+        !info
+            .module_flags
+            .contains(ModuleFlags::HAS_ANGULAR_COMPONENT_TEMPLATE_URL)
+    );
     assert!(
         !info
             .imports
@@ -2277,7 +2282,10 @@ fn a_gt_in_a_brace_attribute_of_a_svelte_markup_script_does_not_end_the_tag() {
         );
         let info = parse_sfc(&source, "A.svelte");
         assert_eq!(info.parse_error_count, 0, "{markup}");
-        assert!(!info.parse_panicked, "{markup}");
+        assert!(
+            !info.module_flags.contains(ModuleFlags::PARSE_PANICKED),
+            "{markup}"
+        );
         assert!(
             info.imports.iter().any(|import| import.source == "./used"),
             "{markup}"

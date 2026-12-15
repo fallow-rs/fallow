@@ -176,6 +176,10 @@ pub struct FunctionContract {
 
 /// One formal parameter of a [`FunctionContract`].
 #[derive(Debug, Clone, PartialEq, Eq, bitcode::Encode, bitcode::Decode)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The cache format stores each field separately"
+)]
 pub struct ParamFact {
     /// The parameter name. `None` for an object or array pattern.
     pub name: Option<Box<str>>,

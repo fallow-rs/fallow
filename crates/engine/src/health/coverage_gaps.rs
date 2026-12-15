@@ -73,7 +73,7 @@ fn declares_only_types(graph: &ModuleGraph, node: &ModuleNode, module: &ModuleIn
             .re_exports
             .iter()
             .all(|re_export| re_export.is_type_only || !re_export.exports_star())
-        && !module.has_cjs_exports
+        && !module.has_cjs_exports()
         && !module
             .semantic_facts
             .contains(&SemanticFact::TopLevelRuntimeStatement)

@@ -1,6 +1,7 @@
 //! Share immutable facts across cache hits. Keep the base facts in memory
 //! and decode the optional blocks that each pass requests.
 
+use fallow_types::extract::ModuleFlags;
 use std::cell::RefCell;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -58,7 +59,7 @@ impl<T: Encode> Encode for Borrowed<'_, T> {
 // Only the lists and sparse groups that ModuleInfo owns need separate
 // storage. The cache and all readers share the immutable slices.
 macro_rules! payload {
-    (scalars { $($scalar:ident: $value:ty),* $(,)? }
+    (scalars { $($scalar:ident: $value:ty $(=> $flag:ident)?),* $(,)? }
      lists { $($list:ident: $item:ty),* $(,)? }
      facts { $($field:ident: $ty:ty),* $(,)? }) => {
         #[derive(Debug, Clone, Encode, Decode)]
@@ -74,7 +75,7 @@ macro_rules! payload {
             fn from(module: &crate::ModuleInfo) -> Self {
                 Self {
                     rows: Rows::from(module),
-                    $($scalar: module.$scalar,)*
+                    $($scalar: payload!(@read module, $scalar $(, $flag)?),)*
                     $($list: module.$list.as_slice().into(),)*
                     $($field: Clone::clone(&module.$field),)*
                     jsx_runtime_from_config: module.jsx_runtime_from_config(),
@@ -82,16 +83,20 @@ macro_rules! payload {
             }
         }
     };
+    (@read $module:ident, $field:ident) => { $module.$field };
+    (@read $module:ident, $field:ident, $flag:ident) => {
+        $module.module_flags.contains(ModuleFlags::$flag)
+    };
 }
 
 payload! {
     scalars {
-        has_cjs_exports: bool,
-        has_angular_component_template_url: bool,
+        has_cjs_exports: bool => HAS_CJS_EXPORTS,
+        has_angular_component_template_url: bool => HAS_ANGULAR_COMPONENT_TEMPLATE_URL,
         parse_error_count: u32,
-        parse_panicked: bool,
-        parse_nesting_too_deep: bool,
-        has_global_declarations: bool,
+        parse_panicked: bool => PARSE_PANICKED,
+        parse_nesting_too_deep: bool => PARSE_NESTING_TOO_DEEP,
+        has_global_declarations: bool => HAS_GLOBAL_DECLARATIONS,
     }
     lists {
         unused_import_bindings: String,
@@ -266,18 +271,28 @@ fn restore(
         security_facts,
         component_contracts,
         function_contracts,
-        has_cjs_exports: payload.has_cjs_exports,
-        has_angular_component_template_url: payload.has_angular_component_template_url,
+        module_flags: ModuleFlags::from_script(payload.jsx_runtime_from_config)
+            .with_value(ModuleFlags::HAS_CJS_EXPORTS, payload.has_cjs_exports)
+            .with_value(
+                ModuleFlags::HAS_ANGULAR_COMPONENT_TEMPLATE_URL,
+                payload.has_angular_component_template_url,
+            )
+            .with_value(ModuleFlags::PARSE_PANICKED, payload.parse_panicked)
+            .with_value(
+                ModuleFlags::PARSE_NESTING_TOO_DEEP,
+                payload.parse_nesting_too_deep,
+            )
+            .with_value(
+                ModuleFlags::HAS_GLOBAL_DECLARATIONS,
+                payload.has_global_declarations,
+            ),
         parse_error_count: payload.parse_error_count,
-        parse_panicked: payload.parse_panicked,
-        parse_nesting_too_deep: payload.parse_nesting_too_deep,
         unused_import_bindings: payload.unused_import_bindings.into_vec(),
         type_referenced_import_bindings: payload.type_referenced_import_bindings.into_vec(),
         value_referenced_import_bindings: payload.value_referenced_import_bindings.into_vec(),
         class_heritage: payload.class_heritage.into_vec(),
         callee_uses: payload.callee_uses.into_vec(),
         proof_facts: payload.proof_facts,
-        has_global_declarations: payload.has_global_declarations,
         triple_slash_reference_paths: payload.triple_slash_reference_paths,
         effect_facts: payload.effect_facts,
         boundary_facts: payload.boundary_facts,
@@ -288,9 +303,7 @@ fn restore(
         react_facts: payload.react_facts,
         resolver_facts: payload.resolver_facts,
         package_facts: payload.package_facts,
-        module_flags: fallow_types::extract::ModuleFlags::from_script(
-            payload.jsx_runtime_from_config,
-        ),
+
         line_offsets: Arc::clone(&cached.line_offsets),
         member_accesses: Arc::clone(&cached.member_accesses),
         semantic_facts: shared_or_empty(cached.semantic_facts.as_ref()),

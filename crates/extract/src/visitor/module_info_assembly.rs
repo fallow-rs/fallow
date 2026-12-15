@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::parse::AdditionalModuleFacts;
+use fallow_types::extract::ModuleFlags;
 
 impl ModuleInfoExtractor {
     /// Run every finalize/resolve pass shared by `into_module_info` and
@@ -275,9 +276,7 @@ impl ModuleInfoExtractor {
                 command_invocations: self.command_invocations,
             }
             .into_option(),
-            module_flags: fallow_types::extract::ModuleFlags::from_script(
-                self.jsx_runtime_from_config,
-            ),
+
             file_id,
             exports: self.exports.into(),
             imports: self.imports,
@@ -288,12 +287,18 @@ impl ModuleInfoExtractor {
             member_accesses: self.member_accesses.into(),
             semantic_facts: self.semantic_facts.into(),
             whole_object_uses: self.whole_object_uses.into(),
-            has_cjs_exports: self.has_cjs_exports,
-            has_angular_component_template_url: self.has_angular_component_template_url,
+            module_flags: ModuleFlags::from_script(self.jsx_runtime_from_config)
+                .with_value(ModuleFlags::HAS_CJS_EXPORTS, self.has_cjs_exports)
+                .with_value(
+                    ModuleFlags::HAS_ANGULAR_COMPONENT_TEMPLATE_URL,
+                    self.has_angular_component_template_url,
+                )
+                .with_value(
+                    ModuleFlags::HAS_GLOBAL_DECLARATIONS,
+                    self.has_global_declarations,
+                ),
             content_hash,
-            parse_error_count: 0, // Set by the parse layer, like the two below.
-            parse_panicked: false,
-            parse_nesting_too_deep: false,
+            parse_error_count: 0, // Set by the parse layer.
             suppressions,
             unused_import_bindings: Vec::new(),
             type_referenced_import_bindings: Vec::new(),
@@ -313,7 +318,6 @@ impl ModuleInfoExtractor {
             imported_call_sites: self.imported_call_sites.into(),
             import_binding_references: self.import_binding_references.into(),
             proof_facts: proof_sites::module_facts(self.proof_facts),
-            has_global_declarations: self.has_global_declarations,
             triple_slash_reference_paths: self.triple_slash_reference_paths.into_boxed_slice(),
             // Populated in `release_resolution_payload`; empty at construction.
             referenced_import_bindings: Vec::new(),
@@ -405,8 +409,16 @@ impl ModuleInfoExtractor {
             crate::shared_state::bound_merged_facts(&mut semantic_facts);
             info.semantic_facts = semantic_facts.into();
         }
-        info.has_cjs_exports |= self.has_cjs_exports;
-        info.has_angular_component_template_url |= self.has_angular_component_template_url;
+        info.module_flags = info.module_flags.with_value(
+            ModuleFlags::HAS_CJS_EXPORTS,
+            info.module_flags.contains(ModuleFlags::HAS_CJS_EXPORTS) | (self.has_cjs_exports),
+        );
+        info.module_flags = info.module_flags.with_value(
+            ModuleFlags::HAS_ANGULAR_COMPONENT_TEMPLATE_URL,
+            info.module_flags
+                .contains(ModuleFlags::HAS_ANGULAR_COMPONENT_TEMPLATE_URL)
+                | (self.has_angular_component_template_url),
+        );
         info.class_heritage.append(&mut self.class_heritage);
         if !exported_factory_returns.is_empty() {
             let mut merged = std::mem::take(&mut info.exported_factory_returns).to_vec();
