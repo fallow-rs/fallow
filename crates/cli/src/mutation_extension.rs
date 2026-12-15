@@ -48,7 +48,8 @@ fn invoke(
         },
     )
     .map_err(extension_error)?;
-    serde_json::from_slice(&bytes).map_err(extension_error)
+    serde_json::from_slice::<Result<Response, ProgrammaticError>>(&bytes)
+        .map_err(extension_error)?
 }
 
 fn operation(input: &MutationCliInput<'_>) -> Result<Operation, ProgrammaticError> {
