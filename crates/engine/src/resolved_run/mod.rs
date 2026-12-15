@@ -417,7 +417,8 @@ impl<'run> Runnable<'run> {
         walked: WalkedFiles,
     ) -> AnalysisSession {
         let reusable = Arc::ptr_eq(&walked.origin, &self.run.walk_origin)
-            && walked.production == self.config().production;
+            && walked.production == self.config().production
+            && !(self.config().production && adjustments.rule_packs.is_some());
         self.session_from_walk(adjustments, reusable.then_some(walked.discovery))
     }
 

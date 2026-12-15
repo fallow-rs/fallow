@@ -17,8 +17,8 @@ use super::bin_scripts::BinScripts;
 use super::hidden_dir_scope::HiddenDirScope;
 use super::legacy_glob::should_emit_note_once;
 use super::source_partition::{
-    SizedFile, excluded_zone_file, excluded_zone_probe, is_declaration_file, partition_by_size,
-    partition_minified_generated_js, record_excluded_zones,
+    ProductionExcludeProbe, SizedFile, is_declaration_file, partition_by_size,
+    partition_minified_generated_js,
 };
 use super::walk_types::{walk_file_types, walk_skips_file};
 use super::{ALLOWED_HIDDEN_DIRS, SCRIPT_SCOPE_DENYLIST};
@@ -771,10 +771,10 @@ struct FileVisitor<'a> {
     config_local: Vec<std::path::PathBuf>,
     excluded_local: ExclusionTally,
     match_buf: Vec<usize>,
-    /// The boundaries whose zones a production-excluded file is recorded for.
-    zone_probe: Option<&'a fallow_config::ResolvedBoundaryConfig>,
-    zone_shared: &'a Mutex<Vec<SizedFile>>,
-    zone_local: Vec<SizedFile>,
+    /// Probe for production-excluded files matched by boundary zones or policy globs.
+    prod_probe: Option<&'a ProductionExcludeProbe<'a>>,
+    prod_shared: &'a Mutex<Vec<SizedFile>>,
+    prod_local: Vec<SizedFile>,
 }
 
 impl FileVisitor<'_> {
@@ -847,7 +847,7 @@ impl ignore::ParallelVisitor for FileVisitor<'_> {
             .production_excludes
             .as_ref()
             .is_some_and(|excludes| excludes.is_match(relative));
-        if production_excluded && self.zone_probe.is_none() {
+        if production_excluded && self.prod_probe.is_none() {
             return ignore::WalkState::Continue;
         }
         if self.ignore_patterns.has_exceptions()
@@ -877,12 +877,11 @@ impl ignore::ParallelVisitor for FileVisitor<'_> {
             None
         };
         if production_excluded {
-            self.zone_local.extend(excluded_zone_file(
-                self.zone_probe,
-                &entry,
-                relative,
-                symlink_info.map(|(_, size)| size),
-            ));
+            if let Some(probe) = self.prod_probe {
+                let size = symlink_info.map(|(_, size)| size);
+                self.prod_local
+                    .extend(probe.collect(&entry, relative, self.bin_scripts, size));
+            }
             return ignore::WalkState::Continue;
         }
         if has_source_extension(entry.path()) || self.bin_scripts.admits(relative) {
@@ -920,9 +919,9 @@ impl Drop for FileVisitor<'_> {
                 .expect("config lock")
                 .append(&mut self.config_local);
         }
-        if !self.zone_local.is_empty() {
-            let mut shared = self.zone_shared.lock().expect("zone lock");
-            shared.append(&mut self.zone_local);
+        if !self.prod_local.is_empty() {
+            let mut shared = self.prod_shared.lock().expect("prod lock");
+            shared.append(&mut self.prod_local);
         }
         if !self.excluded_local.is_empty() {
             let mut shared = self.excluded_shared.lock().expect("exclusion lock");
@@ -946,8 +945,8 @@ struct FileVisitorBuilder<'a> {
     shared: &'a WalkCollector,
     config_shared: Option<&'a Mutex<Vec<std::path::PathBuf>>>,
     excluded_shared: &'a Mutex<ExclusionTally>,
-    zone_probe: Option<&'a fallow_config::ResolvedBoundaryConfig>,
-    zone_shared: &'a Mutex<Vec<SizedFile>>,
+    prod_probe: Option<&'a ProductionExcludeProbe<'a>>,
+    prod_shared: &'a Mutex<Vec<SizedFile>>,
 }
 
 impl<'s> ignore::ParallelVisitorBuilder<'s> for FileVisitorBuilder<'s> {
@@ -969,9 +968,9 @@ impl<'s> ignore::ParallelVisitorBuilder<'s> for FileVisitorBuilder<'s> {
             config_local: Vec::new(),
             excluded_local: ExclusionTally::default(),
             match_buf: Vec::new(),
-            zone_probe: self.zone_probe,
-            zone_shared: self.zone_shared,
-            zone_local: Vec::new(),
+            prod_probe: self.prod_probe,
+            prod_shared: self.prod_shared,
+            prod_local: Vec::new(),
         })
     }
 }
@@ -1226,8 +1225,8 @@ pub fn discover_files_config_candidates_and_diagnostics(
     let collected = Mutex::new((Vec::new(), DiscoveredSymlinks::empty_known()));
     let config_collected: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
     let excluded_collected: Mutex<ExclusionTally> = Mutex::new(ExclusionTally::default());
-    let zone_collected: Mutex<Vec<SizedFile>> = Mutex::new(Vec::new());
-    let zone_probe = excluded_zone_probe(config);
+    let prod_collected: Mutex<Vec<SizedFile>> = Mutex::new(Vec::new());
+    let prod_probe = ProductionExcludeProbe::new(config);
     let mut visitor_builder = FileVisitorBuilder {
         root: &config.root,
         canonical_root: canonical_root.as_deref(),
@@ -1240,14 +1239,14 @@ pub fn discover_files_config_candidates_and_diagnostics(
         shared: &collected,
         config_shared: capture_config.then_some(&config_collected),
         excluded_shared: &excluded_collected,
-        zone_probe,
-        zone_shared: &zone_collected,
+        prod_probe: prod_probe.as_ref(),
+        prod_shared: &prod_collected,
     };
     walk_builder.build_parallel().visit(&mut visitor_builder);
     config.ignore_patterns.mark_walked();
-    if let Some(boundaries) = zone_probe {
-        let candidates = zone_collected.into_inner().expect("zone lock poisoned");
-        record_excluded_zones(config, boundaries, candidates);
+    if let Some(probe) = prod_probe {
+        let candidates = prod_collected.into_inner().expect("prod lock poisoned");
+        probe.record(config, candidates);
     }
 
     let (mut raw, mut symlinks) = collected

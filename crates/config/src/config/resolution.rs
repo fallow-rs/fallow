@@ -393,6 +393,9 @@ pub struct ResolvedConfig {
     /// The `production.ignore` globs: project-root-relative paths that
     /// discovery drops only when [`Self::production`] is set.
     pub production_ignore: Vec<String>,
+    /// Source files dropped only by production exclusions that matched a
+    /// policy `files` glob, recorded by source discovery.
+    pub production_excluded_files: super::ProductionExcludedFiles,
     /// Quiet mode from the CLI: suppress non-essential progress and warning
     /// output.
     pub quiet: bool,
@@ -990,6 +993,7 @@ struct ResolvedCacheSettings {
 
 struct ResolvedProductionRules {
     production: bool,
+    ignore: Vec<String>,
     rules: RulesConfig,
 }
 
@@ -1000,6 +1004,7 @@ fn resolve_production_rules(
     let production = production_config.global();
     ResolvedProductionRules {
         production,
+        ignore: production_config.ignore().to_vec(),
         rules: resolve_rules_for_production(rules, production),
     }
 }
@@ -1168,7 +1173,6 @@ impl FallowConfig {
         let compiled_ignores = compile_ignore_settings(&self);
         let config_json = detection_config_json(&self);
 
-        let production_ignore = self.production.ignore().to_vec();
         let production_rules = resolve_production_rules(&self.production, self.rules);
 
         let plugins = resolve_plugin_settings(
@@ -1241,7 +1245,8 @@ impl FallowConfig {
             rule_pack_sources: plugins.rule_pack_sources,
             banned_dependencies: self.banned_dependencies,
             production: production_rules.production,
-            production_ignore,
+            production_ignore: production_rules.ignore,
+            production_excluded_files: super::ProductionExcludedFiles::default(),
             quiet,
             external_plugins: plugins.external_plugins,
             dynamically_loaded: self.dynamically_loaded,

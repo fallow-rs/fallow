@@ -109,7 +109,7 @@ pub use parsing::{
     config_file_name, extends_timeout_from_env_value, remote_config_display,
 };
 pub use plugin_entry_filter::{PluginEntryFilter, PluginEntryScope};
-pub use production_excluded_zones::ProductionExcludedZones;
+pub use production_excluded_zones::{ProductionExcludedFiles, ProductionExcludedZones};
 pub use resolution::{
     AnalysisSnapshot, CACHE_DIR_ENV, CACHE_MAX_SIZE_ENV, CompiledIgnoreCatalogReferenceRule,
     CompiledIgnoreDependencyOverrideRule, CompiledIgnoreExportRule, ConfigOverride,

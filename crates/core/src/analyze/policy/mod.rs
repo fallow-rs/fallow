@@ -211,18 +211,83 @@ pub(super) fn find_policy_violations(input: PolicyAnalysisInput<'_>) -> Vec<Poli
         &mut violations,
     );
 
-    for (index, rule) in rules.iter().enumerate() {
-        if !rule.rule.files.is_empty() && scoped_file_counts[index] == 0 {
-            tracing::warn!(
-                "rule pack '{}': rule '{}' has `files` globs that matched no analyzed file; the \
-                 rule currently enforces nothing",
+    warn_unmatched_rule_files(config, &rules, &scoped_file_counts);
+
+    violations
+}
+
+/// Visit each production-excluded source file whose `policy-violation`
+/// severity is not `off`, yielding `(abs_path, root_relative_slash_path, zone)`.
+fn visit_production_excluded_policy_files(
+    config: &ResolvedConfig,
+    mut visit: impl FnMut(&std::path::Path, &str, Option<&str>),
+) {
+    if !config.production {
+        return;
+    }
+    config.production_excluded_files.for_each(|path| {
+        if config.resolve_rules_for_path(path).policy_violation == Severity::Off {
+            return;
+        }
+        let Ok(relative) = path.strip_prefix(&config.root) else {
+            return;
+        };
+        let relative = relative.to_string_lossy().replace('\\', "/");
+        let zone = config.boundaries.classify_zone(&relative);
+        visit(path, &relative, zone);
+    });
+}
+
+/// Warn for each `files`-scoped rule that matched zero analyzed files, unless
+/// production mode dropped a matching source file (issue #6608). Production
+/// mode drops excluded files before parsing, so excluded-file matches check
+/// discovery and rule scopes rather than reachability; default runs still
+/// enforce reachability.
+fn warn_unmatched_rule_files(
+    config: &ResolvedConfig,
+    rules: &[CompiledRule<'_>],
+    scoped_file_counts: &[usize],
+) {
+    let unmatched: Vec<usize> = rules
+        .iter()
+        .enumerate()
+        .filter(|(index, rule)| !rule.rule.files.is_empty() && scoped_file_counts[*index] == 0)
+        .map(|(index, _)| index)
+        .collect();
+    if unmatched.is_empty() {
+        return;
+    }
+    let mut production_matched = vec![false; unmatched.len()];
+    visit_production_excluded_policy_files(config, |_path, relative, zone| {
+        for (matched, &rule_index) in production_matched.iter_mut().zip(&unmatched) {
+            if !*matched
+                && let Some(rule) = rules.get(rule_index)
+                && rule.applies_to(relative, zone)
+            {
+                *matched = true;
+            }
+        }
+    });
+    for (matched, &rule_index) in production_matched.into_iter().zip(&unmatched) {
+        let Some(rule) = rules.get(rule_index) else {
+            continue;
+        };
+        if matched {
+            tracing::debug!(
+                "rule pack '{}': rule '{}' matched 0 analyzed files because production mode \
+                 excludes its files",
                 rule.pack,
                 rule.rule.id
             );
+            continue;
         }
+        tracing::warn!(
+            "rule pack '{}': rule '{}' has `files` globs that matched no analyzed file; the \
+             rule currently enforces nothing",
+            rule.pack,
+            rule.rule.id
+        );
     }
-
-    violations
 }
 
 /// The proof producer state that the per-file scan reads.

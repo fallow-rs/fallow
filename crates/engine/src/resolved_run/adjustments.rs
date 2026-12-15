@@ -71,6 +71,7 @@ impl SessionAdjustments {
         if let Some((packs, sources)) = self.rule_packs {
             config.rule_packs = packs;
             config.rule_pack_sources = sources;
+            config.production_excluded_files = fallow_config::ProductionExcludedFiles::default();
         }
         if let Some(snapshot) = self.analysis_snapshot {
             config.analysis_snapshot = snapshot;
