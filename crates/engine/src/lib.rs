@@ -135,9 +135,14 @@ mod base_worktree_links;
 mod base_worktree_orphans;
 #[cfg(feature = "analysis")]
 mod base_worktree_registration;
-mod git_env;
+#[path = "git_env.rs"]
+mod git_process;
 mod git_snapshot;
-pub use git_env::git_command as git_command_in;
+/// Git commands with repository hooks disabled, also available without analysis.
+pub mod git_env {
+    pub use super::git_process::git_command;
+}
+
 /// Git commands for the test fixtures of this crate and of the crates that
 /// use it.
 #[cfg(any(test, feature = "testing"))]

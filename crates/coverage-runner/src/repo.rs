@@ -1,5 +1,7 @@
 use fallow_connect::cloud::cloud_client::CloudError;
+use fallow_engine::git_env::git_command as git_command_in;
 use std::path::Path;
+
 pub fn resolve_repo(explicit: Option<&str>, root: &Path) -> Result<String, CloudError> {
     if let Some(value) = explicit.map(str::trim).filter(|value| !value.is_empty()) {
         return checked_repo(value, "--repo");
@@ -31,7 +33,7 @@ fn checked_repo(repo: &str, source: &str) -> Result<String, CloudError> {
 }
 
 fn git_origin_project_id(root: &Path) -> Option<String> {
-    let output = fallow_engine::git_command_in(root)
+    let output = git_command_in(root)
         .args(["remote", "get-url", "origin"])
         .output()
         .ok()?;
