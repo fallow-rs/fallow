@@ -156,6 +156,7 @@ pub(super) fn retarget(result: &ResolveResult, sibling: FileId) -> Option<Resolv
         ResolveResult::ExternalFile(_)
         | ResolveResult::NpmPackage(_)
         | ResolveResult::CommonJsNpmPackage(_)
+        | ResolveResult::BuildTimeNpmPackage(_)
         | ResolveResult::Unresolvable(_) => None,
     }
 }
