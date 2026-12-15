@@ -7,7 +7,9 @@
 use std::path::{Component, Path, PathBuf};
 
 use fallow_config::{JsxImportSourceRule, PackageJson};
-use oxc_ast::ast::{Expression, ObjectExpression, ObjectPropertyKind};
+use oxc_ast::ast::{
+    ArrayExpressionElement, Expression, ObjectExpression, ObjectPropertyKind, Program,
+};
 
 use super::config_parser;
 use super::test_alias;
@@ -484,26 +486,25 @@ fn add_inline_project_includes(
         return false;
     }
     let Some((scopes, base_root, all_inline)) = ast.read(|program| {
-        let config = config_parser::find_config_object(program)?;
-        let projects = config_parser::property_object(config, "test")
-            .and_then(|test| config_parser::property_expr(test, "projects"))
-            .and_then(config_parser::array_expression)?;
-        let all_inline = !projects.elements.is_empty()
-            && projects.elements.iter().all(|element| {
+        let configs = config_parser::find_merged_config_objects(program);
+        let projects = declared_projects(&configs)?;
+        let all_inline = !projects.is_empty()
+            && projects.iter().all(|element| {
                 element
                     .as_expression()
                     .and_then(config_parser::object_expression)
                     .is_some()
             });
-        let scopes = collect_project_scopes(config, config_path, project_root, jsx).0;
-        Some((scopes, ProjectScope::read(config).root, all_inline))
+        let base_root = merged_scope(&configs).and_then(|scope| scope.root().map(str::to_owned));
+        let scopes = collect_project_scopes(program, &configs, config_path, project_root, jsx).0;
+        Some((scopes, base_root, all_inline))
     }) else {
         return false;
     };
     let mut covers_run = all_inline;
     for scope in scopes {
         covers_run &= scope.complete;
-        let base = if scope.root == base_root {
+        let base = if scope.root() == base_root.as_deref() {
             run_dir
         } else {
             vitest_root
@@ -736,6 +737,11 @@ struct JsxTransform {
     /// config is silent.
     automatic: Option<bool>,
     import_source: Option<String>,
+    /// The config sets `oxc: false`.
+    disabled: bool,
+    /// The config sets `oxc` to an object. Vite `mergeConfig` then replaces
+    /// an earlier `oxc: false`.
+    sets_options: bool,
 }
 
 /// The runtime that the JSX transform of one test project imports.
@@ -758,18 +764,25 @@ impl JsxTransform {
                 // is added.
                 return Self {
                     automatic: Some(false),
-                    import_source: None,
+                    disabled: true,
+                    ..Self::default()
                 };
             }
-            return config_parser::object_expression(oxc)
+            let options = config_parser::object_expression(oxc);
+            let transform = options
                 .and_then(|oxc| config_parser::property_expr(oxc, "jsx"))
                 .map_or_else(Self::default, Self::read_oxc_jsx);
+            return Self {
+                sets_options: options.is_some(),
+                ..transform
+            };
         }
         config_parser::property_object(config, "esbuild").map_or_else(Self::default, |esbuild| {
             Self {
                 automatic: config_parser::property_string(esbuild, "jsx")
                     .map(|mode| mode == "automatic"),
                 import_source: config_parser::property_string(esbuild, "jsxImportSource"),
+                ..Self::default()
             }
         })
     }
@@ -779,22 +792,28 @@ impl JsxTransform {
             // `jsx: 'preserve'` keeps the JSX, so no runtime import is added.
             return Self {
                 automatic: config_parser::expression_to_string(jsx).map(|_| false),
-                import_source: None,
+                ..Self::default()
             };
         };
         Self {
             automatic: config_parser::property_string(jsx, "runtime")
                 .map(|runtime| runtime != "classic"),
             import_source: config_parser::property_string(jsx, "importSource"),
+            ..Self::default()
         }
     }
 
     /// Apply `self` over `base`, as Vite merges a project config over the
     /// config that it extends.
     fn over(self, base: &Self) -> Self {
+        if self.disabled || (self.sets_options && base.disabled) {
+            return self;
+        }
         Self {
             automatic: self.automatic.or(base.automatic),
             import_source: self.import_source.or_else(|| base.import_source.clone()),
+            disabled: base.disabled,
+            sets_options: self.sets_options || base.sets_options,
         }
     }
 
@@ -821,8 +840,11 @@ struct ProjectScope {
     /// The `test.exclude` patterns as written. Empty when the config sets
     /// none.
     exclude: Vec<String>,
-    /// `test.root`, else the Vite `root`.
-    root: Option<String>,
+    /// `test.root`. It wins over `vite_root`, also when a later merged
+    /// config sets `vite_root`.
+    test_root: Option<String>,
+    /// The Vite `root`.
+    vite_root: Option<String>,
     /// `test.dir`, relative to the root.
     dir: Option<String>,
     /// The `test.typecheck` values that decide the type tests.
@@ -845,9 +867,8 @@ impl ProjectScope {
             jsx: JsxTransform::read(config),
             include: patterns("include"),
             exclude: patterns("exclude"),
-            root: test
-                .and_then(|test| config_parser::property_string(test, "root"))
-                .or_else(|| config_parser::property_string(config, "root")),
+            test_root: test.and_then(|test| config_parser::property_string(test, "root")),
+            vite_root: config_parser::property_string(config, "root"),
             dir: test.and_then(|test| config_parser::property_string(test, "dir")),
             typecheck: typecheck::ProjectTypecheck::read(test),
             complete,
@@ -867,11 +888,17 @@ impl ProjectScope {
             jsx: self.jsx.over(&base.jsx),
             include: concat(&base.include, self.include),
             exclude: concat(&base.exclude, self.exclude),
-            root: self.root.or_else(|| base.root.clone()),
+            test_root: self.test_root.or_else(|| base.test_root.clone()),
+            vite_root: self.vite_root.or_else(|| base.vite_root.clone()),
             dir: self.dir.or_else(|| base.dir.clone()),
             typecheck: self.typecheck.over(&base.typecheck),
             complete: self.complete && base.complete,
         }
+    }
+
+    /// `test.root`, else the Vite `root`.
+    fn root(&self) -> Option<&str> {
+        self.test_root.as_deref().or(self.vite_root.as_deref())
     }
 
     /// The include and exclude globs, relative to `config_dir`, of the files
@@ -905,7 +932,7 @@ impl ProjectScope {
     /// `test.dir` below the root of the project, relative to `config_dir`.
     /// `None` when that directory is outside `config_dir`.
     fn include_dir(&self, config_dir: &Path) -> Option<String> {
-        let mut base = lexical_join(config_dir, self.root.as_deref().unwrap_or("."));
+        let mut base = lexical_join(config_dir, self.root().unwrap_or("."));
         if let Some(dir) = &self.dir {
             base = lexical_join(&base, dir);
         }
@@ -1100,29 +1127,45 @@ fn project_base(
 /// that the project merges instead. A string entry names a project config
 /// file, which the plugin reads on its own. An extended file outside
 /// `project_root` is not read, so the project keeps only its own values.
-fn collect_project_scopes(
-    root: &ObjectExpression<'_>,
+fn collect_project_scopes<'a>(
+    program: &'a Program<'a>,
+    configs: &[&'a ObjectExpression<'a>],
     config_path: &Path,
     project_root: &Path,
     jsx: JsxContext,
 ) -> (Vec<ProjectScope>, Vec<PathBuf>) {
-    let root_scope = ProjectScope::read(root);
-    let projects = config_parser::property_object(root, "test")
-        .and_then(|test| config_parser::property_expr(test, "projects"))
-        .and_then(config_parser::array_expression);
-    let Some(projects) = projects else {
+    let Some(root_scope) = merged_scope(configs) else {
+        return (Vec::new(), Vec::new());
+    };
+    let Some(projects) = declared_projects(configs) else {
         return (vec![root_scope], Vec::new());
     };
     let mut scopes = Vec::new();
     let mut extended_files = Vec::new();
-    for project in projects
-        .elements
-        .iter()
+    for element in projects
+        .into_iter()
         .filter_map(|element| element.as_expression())
-        .filter_map(config_parser::object_expression)
     {
-        let own = ProjectScope::read(project);
-        let scope = match project_base(project, config_path, jsx) {
+        let Some((objects, merged)) = config_parser::array_element_objects(program, element) else {
+            continue;
+        };
+        // A merged project can name an imported or computed base that the
+        // plugin cannot read, so its scope is never complete.
+        let Some(own) = merged_scope(&objects).map(|own| ProjectScope {
+            complete: own.complete && !merged,
+            ..own
+        }) else {
+            continue;
+        };
+        let extends_from = objects
+            .iter()
+            .rev()
+            .find(|object| config_parser::property_expr(object, "extends").is_some())
+            .or_else(|| objects.last());
+        let Some(extends_from) = extends_from else {
+            continue;
+        };
+        let scope = match project_base(extends_from, config_path, jsx) {
             ProjectBase::DeclaringConfig => own.over(&root_scope),
             ProjectBase::None => own,
             ProjectBase::File(path) if !config_parser::is_inside_root(&path, project_root) => {
@@ -1145,6 +1188,35 @@ fn collect_project_scopes(
         scopes.push(scope);
     }
     (scopes, extended_files)
+}
+
+/// The scope of the configs that Vite merges, in merge order: each config
+/// applies over the configs before it. `None` when `configs` is empty.
+fn merged_scope(configs: &[&ObjectExpression<'_>]) -> Option<ProjectScope> {
+    configs
+        .iter()
+        .map(|config| ProjectScope::read(config))
+        .reduce(|base, next| next.over(&base))
+}
+
+/// The elements of `test.projects` across the configs that Vite merges.
+/// Vite concatenates the lists. `None` when no config sets the list.
+fn declared_projects<'a>(
+    configs: &[&'a ObjectExpression<'a>],
+) -> Option<Vec<&'a ArrayExpressionElement<'a>>> {
+    let mut found = false;
+    let mut elements = Vec::new();
+    for config in configs {
+        let Some(projects) = config_parser::property_object(config, "test")
+            .and_then(|test| config_parser::property_expr(test, "projects"))
+            .and_then(config_parser::array_expression)
+        else {
+            continue;
+        };
+        found = true;
+        elements.extend(projects.elements.iter());
+    }
+    found.then_some(elements)
 }
 
 /// Read the scope of the config file that an inline project extends. A Vite
@@ -1174,8 +1246,9 @@ fn add_vitest_jsx_import_sources(
         return;
     };
     let Some((scopes, extended_files)) = ast.read(|program| {
-        config_parser::find_config_object(program)
-            .map(|config| collect_project_scopes(config, config_path, project_root, jsx))
+        let configs = config_parser::find_merged_config_objects(program);
+        (!configs.is_empty())
+            .then(|| collect_project_scopes(program, &configs, config_path, project_root, jsx))
     }) else {
         return;
     };
@@ -1387,10 +1460,18 @@ fn vitest_extglob(pattern: &str) -> String {
 }
 
 /// Resolve an inline project's Vitest root (`test.root`, else `root`) against
-/// the declaring config's Vitest root.
-fn inline_project_root(project: &ObjectExpression<'_>, vitest_root: &Path) -> PathBuf {
-    config_parser::object_nested_string(project, &["test", "root"])
-        .or_else(|| config_parser::object_nested_string(project, &["root"]))
+/// the declaring config's Vitest root. A project from `mergeConfig(...)` has
+/// one object for each argument. The last object that sets the key wins, as
+/// in Vite `mergeConfig`.
+fn inline_project_root(project: &[&ObjectExpression<'_>], vitest_root: &Path) -> PathBuf {
+    let read = |path: &[&str]| {
+        project
+            .iter()
+            .rev()
+            .find_map(|object| config_parser::object_nested_string(object, path))
+    };
+    read(&["test", "root"])
+        .or_else(|| read(&["root"]))
         .map_or_else(
             || vitest_root.to_path_buf(),
             |dir| lexical_join(vitest_root, &dir),
@@ -1415,13 +1496,41 @@ fn extract_root_and_project_entries(
     if ast.source.contains("projects") {
         ast.visit_config_array_objects(&["test", "projects"], |project, program| {
             let project_root = inline_project_root(project, vitest_root);
-            for f in config_parser::object_nested_string_or_array(project, &["test", key], program)
-            {
-                entries.push(lexical_join(&project_root, &f));
-            }
+            let files = merged_project_list(project, &["test", key], program);
+            entries.extend(files.iter().map(|f| lexical_join(&project_root, f)));
         });
     }
     entries
+}
+
+/// The values at `path` across the objects of one project, as Vite
+/// `mergeConfig` merges them. A list on either side concatenates. A later
+/// single string replaces an earlier single string. A value that the plugin
+/// cannot read counts as a list, so no earlier value is dropped.
+fn merged_project_list(
+    project: &[&ObjectExpression<'_>],
+    path: &[&str],
+    program: &Program<'_>,
+) -> Vec<String> {
+    let mut values = Vec::new();
+    let mut is_list = false;
+    for object in project {
+        let Some(value) = config_parser::get_nested_expression(object, path) else {
+            continue;
+        };
+        let single = matches!(
+            value.get_inner_expression(),
+            Expression::StringLiteral(_) | Expression::TemplateLiteral(_)
+        );
+        if single && !is_list {
+            values.clear();
+        }
+        is_list |= !single;
+        values.extend(config_parser::object_nested_string_or_array(
+            object, path, program,
+        ));
+    }
+    values
 }
 
 /// Extract `test.setupFiles` and inline `test.projects[*].test.setupFiles`
@@ -1445,19 +1554,30 @@ fn extract_global_setup_entries(
 /// Emit the Vite env file paths for one config or inline project object when
 /// its `envDir` differs from `run_dir` or its `mode` differs from `"test"`.
 fn collect_object_env_files(
-    obj: &ObjectExpression<'_>,
+    objects: &[&ObjectExpression<'_>],
     project_root: &Path,
     run_dir: &Path,
     out: &mut Vec<PathBuf>,
 ) {
-    if config_parser::object_nested_is_disabled(obj, &["envDir"]) {
+    // Vite `mergeConfig` takes each single value from the last object that
+    // sets it.
+    let last = |key: &str| {
+        objects
+            .iter()
+            .rev()
+            .find(|obj| config_parser::property_expr(obj, key).is_some())
+    };
+    let env_dir_obj = last("envDir");
+    if env_dir_obj.is_some_and(|obj| config_parser::object_nested_is_disabled(obj, &["envDir"])) {
         return;
     }
-    let env_dir = config_parser::object_nested_string(obj, &["envDir"]).map_or_else(
-        || project_root.to_path_buf(),
-        |dir| lexical_join(project_root, &dir),
-    );
-    let mode = config_parser::object_nested_string(obj, &["mode"]);
+    let env_dir = env_dir_obj
+        .and_then(|obj| config_parser::object_nested_string(obj, &["envDir"]))
+        .map_or_else(
+            || project_root.to_path_buf(),
+            |dir| lexical_join(project_root, &dir),
+        );
+    let mode = last("mode").and_then(|obj| config_parser::object_nested_string(obj, &["mode"]));
     let custom_mode = mode.as_deref().filter(|m| !m.is_empty() && *m != "test");
     if env_dir == run_dir && custom_mode.is_none() {
         return;
@@ -1522,7 +1642,7 @@ pub fn extract_vitest_env_files(source: &str, config_path: &Path, run_dir: &Path
         let dirs = VitestDirs::read(ast, run_dir);
         let mut files = Vec::new();
         ast.visit_config_objects(|obj, _| {
-            collect_object_env_files(obj, &dirs.root, run_dir, &mut files);
+            collect_object_env_files(&[obj], &dirs.root, run_dir, &mut files);
         });
         if ast.source.contains("projects") {
             ast.visit_config_array_objects(&["test", "projects"], |project, _| {

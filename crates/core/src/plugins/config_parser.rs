@@ -37,8 +37,8 @@ use alias_resolve::{AliasResolveState, resolve_alias_pairs_kinded};
 #[path = "config_parser_visitors.rs"]
 mod visitors;
 pub(crate) use visitors::{
-    extract_config_array_nested_string_or_array, object_nested_is_disabled, object_nested_string,
-    object_nested_string_or_array,
+    array_element_objects, extract_config_array_nested_string_or_array, find_merged_config_objects,
+    object_nested_is_disabled, object_nested_string, object_nested_string_or_array,
 };
 #[path = "config_parser_parent_relative.rs"]
 mod parent_relative;
