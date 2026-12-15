@@ -924,18 +924,31 @@ fn collect_bin_scripts(
     root_pkg: Option<&PackageJson>,
     workspaces: &[WorkspaceInfo],
 ) -> crate::core_backend::BinScripts {
-    let workspace_pkgs: Vec<(&Path, PackageJson)> = workspaces
+    let mut scripts = crate::core_backend::BinScripts::default();
+    if let Some(pkg) = root_pkg {
+        scripts.add_package(&config.root, &config.root, pkg);
+    }
+    for ws in workspaces {
+        if let Some(pkg) = fallow_config::load_dir_package_json(&ws.root) {
+            scripts.add_package(&config.root, &ws.root, &pkg);
+        }
+    }
+    scripts
+}
+
+/// The declared extensionless `bin` targets of the root package and of each
+/// workspace package, as absolute paths, whether the files exist or not. A
+/// change to one of these files can change the discovered source files.
+#[must_use]
+pub fn declared_bin_script_paths(config: &ResolvedConfig) -> Vec<PathBuf> {
+    let root_pkg = fallow_config::load_dir_package_json(&config.root);
+    let workspaces =
+        fallow_config::discover_workspaces_with_patterns(&config.root, &config.workspace_patterns);
+    collect_bin_scripts(config, root_pkg.as_ref(), &workspaces)
+        .declared_paths()
         .iter()
-        .filter_map(|ws| {
-            fallow_config::load_dir_package_json(&ws.root).map(|pkg| (ws.root.as_path(), pkg))
-        })
-        .collect();
-    let root = root_pkg.map(|pkg| (config.root.as_path(), pkg));
-    crate::core_backend::BinScripts::collect(
-        &config.root,
-        root.into_iter()
-            .chain(workspace_pkgs.iter().map(|(dir, pkg)| (*dir, pkg))),
-    )
+        .map(|relative| config.root.join(relative))
+        .collect()
 }
 
 /// Discover the configured and inferred entry points of the root package and

@@ -62,6 +62,22 @@ fn extensionless_node_bin_scripts_reach_their_imports() {
         "export function run() {}\nexport const unused = 1;\n",
     );
 
+    let listed = run_fallow_in_root("list", root, &["--files", "--format", "json", "--quiet"]);
+    let listed = parse_json(&listed);
+    let files: Vec<&str> = listed["files"]
+        .as_array()
+        .expect("files array")
+        .iter()
+        .map(|file| file.as_str().expect("file path"))
+        .collect();
+    assert!(files.contains(&"bin/app"), "files: {files:?}");
+    assert!(
+        files.contains(&"packages/tool/bin/tool"),
+        "files: {files:?}"
+    );
+    // A shell script is not JavaScript, so discovery leaves it out.
+    assert!(!files.contains(&"bin/shell"), "files: {files:?}");
+
     let output = run_fallow_in_root("dead-code", root, &["--format", "json", "--quiet"]);
     let json = parse_json(&output);
     let unused_files: Vec<&str> = json["unused_files"]
@@ -70,7 +86,7 @@ fn extensionless_node_bin_scripts_reach_their_imports() {
         .iter()
         .map(|file| file["path"].as_str().expect("path"))
         .collect();
-    // A shell script is not JavaScript, so its sibling stays unused.
+    // Nothing parses the shell script, so its sibling stays unused.
     assert_eq!(unused_files, ["bin/shell-impl.js"]);
     let unused_exports: Vec<&str> = json["unused_exports"]
         .as_array()

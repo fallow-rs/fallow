@@ -9,53 +9,63 @@
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
-use fallow_config::{PackageEntryField, PackageJson};
+use fallow_config::PackageJson;
 use rustc_hash::FxHashSet;
 
 /// The number of bytes that hold the shebang line of a script.
 const SHEBANG_PROBE_BYTES: usize = 256;
 
-/// Files without an extension that a package `bin` field names and that
-/// start with a Node.js shebang. Source discovery admits them as JavaScript.
+/// The extensionless targets of the package `bin` fields of a project.
 #[derive(Debug, Clone, Default)]
 pub struct BinScripts {
-    /// Paths relative to the project root.
-    relative_paths: FxHashSet<PathBuf>,
+    /// Targets that start with a Node.js shebang, relative to the project
+    /// root. Source discovery admits them as JavaScript.
+    node_scripts: FxHashSet<PathBuf>,
+    /// Every declared extensionless target, relative to the project root,
+    /// whether the file exists or not.
+    declared: Vec<PathBuf>,
 }
 
 impl BinScripts {
-    /// Collect the extensionless `bin` scripts of the packages under `root`.
-    /// Each package is its directory and its parsed `package.json`.
-    #[must_use]
-    pub fn collect<'a>(
-        root: &Path,
-        packages: impl IntoIterator<Item = (&'a Path, &'a PackageJson)>,
-    ) -> Self {
-        let mut relative_paths = FxHashSet::default();
-        for (dir, pkg) in packages {
-            let Some(package_dir) = relative_package_dir(root, dir) else {
+    /// Add the extensionless `bin` targets of the package in `dir`, a
+    /// directory under the project root `root`.
+    pub fn add_package(&mut self, root: &Path, dir: &Path, pkg: &PackageJson) {
+        let Some(bin) = &pkg.bin else {
+            return;
+        };
+        let Some(package_dir) = relative_package_dir(root, dir) else {
+            return;
+        };
+        let targets: Vec<&str> = match bin {
+            serde_json::Value::String(target) => vec![target.as_str()],
+            serde_json::Value::Object(map) => {
+                map.values().filter_map(serde_json::Value::as_str).collect()
+            }
+            _ => Vec::new(),
+        };
+        for target in targets {
+            let Some(relative) = plain_extensionless_path(&package_dir, target) else {
                 continue;
             };
-            for (field, entry) in pkg.entry_points_by_field() {
-                if field != PackageEntryField::Bin {
-                    continue;
-                }
-                let Some(relative) = plain_extensionless_path(&package_dir, &entry) else {
-                    continue;
-                };
-                if starts_with_node_shebang(&root.join(&relative)) {
-                    relative_paths.insert(relative);
-                }
+            if starts_with_node_shebang(root, &relative) {
+                self.node_scripts.insert(relative.clone());
             }
+            self.declared.push(relative);
         }
-        Self { relative_paths }
+    }
+
+    /// Every declared extensionless `bin` target, relative to the project
+    /// root. A watcher reruns the analysis when one of these paths changes.
+    #[must_use]
+    pub fn declared_paths(&self) -> &[PathBuf] {
+        &self.declared
     }
 
     /// Whether the walk admits `relative`, a path relative to the project root.
     pub(super) fn admits(&self, relative: &Path) -> bool {
-        !self.relative_paths.is_empty()
+        !self.node_scripts.is_empty()
             && relative.extension().is_none()
-            && self.relative_paths.contains(relative)
+            && self.node_scripts.contains(relative)
     }
 }
 
@@ -87,15 +97,25 @@ fn plain_extensionless_path(package_dir: &Path, entry: &str) -> Option<PathBuf> 
     (relative.extension().is_none() && relative != package_dir).then_some(relative)
 }
 
-/// Whether the file at `path` starts with a shebang that runs Node.js, for
-/// example `#!/usr/bin/env node` or `#!/usr/local/bin/node`.
-fn starts_with_node_shebang(path: &Path) -> bool {
-    let Ok(file) = std::fs::File::open(path) else {
-        return false;
-    };
-    if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
+/// Whether the file at `relative` starts with a shebang that runs Node.js,
+/// for example `#!/usr/bin/env node` or `#!/usr/local/bin/node`.
+///
+/// The probe reads only a regular file inside the project. A FIFO or a
+/// device is not opened, because an open of a FIFO blocks until a writer
+/// appears. A symlink is not followed: Node.js resolves the imports of a
+/// linked script from the directory of its target, and the module graph
+/// resolves them from the directory of the link.
+fn starts_with_node_shebang(root: &Path, relative: &Path) -> bool {
+    if !fallow_config::may_probe_project_path(root, relative) {
         return false;
     }
+    let path = root.join(relative);
+    if !std::fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_file()) {
+        return false;
+    }
+    let Ok(file) = std::fs::File::open(&path) else {
+        return false;
+    };
     let mut head = Vec::with_capacity(SHEBANG_PROBE_BYTES);
     if file
         .take(SHEBANG_PROBE_BYTES as u64)
@@ -107,13 +127,33 @@ fn starts_with_node_shebang(path: &Path) -> bool {
     is_node_shebang(&head)
 }
 
+/// Whether `head` starts with a shebang whose interpreter is `node` or
+/// `nodejs`. For `env`, the interpreter is the first word that is not an
+/// option (`-S`) or a variable (`NODE_ENV=production`).
 fn is_node_shebang(head: &[u8]) -> bool {
     let Some(rest) = head.strip_prefix(b"#!") else {
         return false;
     };
     let line = rest.split(|byte| *byte == b'\n').next().unwrap_or_default();
-    line.split(|byte| byte.is_ascii_whitespace() || *byte == b'/')
-        .any(|word| word == b"node" || word == b"nodejs")
+    let mut words = line
+        .split(u8::is_ascii_whitespace)
+        .filter(|word| !word.is_empty());
+    let Some(program) = words.next().map(file_name) else {
+        return false;
+    };
+    let interpreter = if program == b"env" {
+        words
+            .find(|word| !word.starts_with(b"-") && !word.contains(&b'='))
+            .map(file_name)
+    } else {
+        Some(program)
+    };
+    interpreter.is_some_and(|name| name == b"node" || name == b"nodejs")
+}
+
+/// The last `/`-separated part of a shebang word.
+fn file_name(word: &[u8]) -> &[u8] {
+    word.rsplit(|byte| *byte == b'/').next().unwrap_or(word)
 }
 
 #[cfg(test)]
@@ -123,11 +163,18 @@ mod tests {
     #[test]
     fn node_shebangs_are_recognized() {
         assert!(is_node_shebang(b"#!/usr/bin/env node\nrequire('x');"));
+        assert!(is_node_shebang(b"#! /usr/bin/env node\n"));
         assert!(is_node_shebang(b"#!/usr/local/bin/node"));
         assert!(is_node_shebang(b"#!/usr/bin/env -S node --no-warnings\n"));
+        assert!(is_node_shebang(
+            b"#!/usr/bin/env -S NODE_ENV=production node\n"
+        ));
         assert!(is_node_shebang(b"#!/usr/bin/nodejs\r\n"));
         assert!(!is_node_shebang(b"#!/bin/sh\nexec node cli.js"));
         assert!(!is_node_shebang(b"#!/usr/bin/env nodemon"));
+        assert!(!is_node_shebang(b"#!/usr/bin/env -S python3 -X node\n"));
+        assert!(!is_node_shebang(b"#!/usr/bin/python3 node\n"));
+        assert!(!is_node_shebang(b"#!\n"));
         assert!(!is_node_shebang(b"require('./main.js');"));
     }
 
