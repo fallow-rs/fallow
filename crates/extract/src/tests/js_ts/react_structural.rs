@@ -1016,6 +1016,59 @@ fn use_callback_dep_array_arity_is_captured() {
 }
 
 #[test]
+fn builtin_react_hooks_are_not_classified_as_custom() {
+    let info = parse_tsx(
+        "import { useContext, useId, useLayoutEffect, useReducer, useRef } from 'react';\n\
+         import { useFormState } from 'react-dom';\n\
+         import { useErrorBoundary } from 'preact/hooks';\n\
+         export const App = () => {\n\
+           const [state] = useReducer(reducer, 0);\n\
+           const ref = useRef(null);\n\
+           const ctx = useContext(ThemeContext);\n\
+           const id = useId();\n\
+           const [formState] = useFormState(action, null);\n\
+           const [err] = useErrorBoundary();\n\
+           useLayoutEffect(() => {}, [state, ctx]);\n\
+           const custom = useCustomData();\n\
+           return <div ref={ref} id={id}>{custom}{formState}{err}</div>;\n\
+         };",
+    );
+    let kinds = hook_kinds(&info);
+    assert_eq!(
+        kinds
+            .iter()
+            .filter(|&&k| k == HookUseKind::UseState)
+            .count(),
+        1,
+        "useReducer counts as state: {kinds:?}"
+    );
+    assert_eq!(
+        kinds
+            .iter()
+            .filter(|&&k| k == HookUseKind::UseEffect)
+            .count(),
+        1,
+        "useLayoutEffect counts as effect: {kinds:?}"
+    );
+    assert_eq!(
+        kinds.iter().filter(|&&k| k == HookUseKind::Builtin).count(),
+        5,
+        "useRef, useContext, useId, useFormState, useErrorBoundary count as builtin: {kinds:?}"
+    );
+    assert_eq!(
+        kinds.iter().filter(|&&k| k == HookUseKind::Custom).count(),
+        1,
+        "only useCustomData counts as custom: {kinds:?}"
+    );
+    let effect = info
+        .hook_uses()
+        .iter()
+        .find(|h| h.kind == HookUseKind::UseEffect)
+        .expect("useLayoutEffect");
+    assert_eq!(effect.dep_array_arity, Some(2));
+}
+
+#[test]
 fn custom_hook_has_no_dep_array_arity() {
     // `hook_dep_array_arity` returns None for `HookUseKind::Custom`.
     let info = parse_tsx(

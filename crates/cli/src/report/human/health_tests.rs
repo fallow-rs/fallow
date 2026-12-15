@@ -2968,7 +2968,7 @@ fn react_finding(
 #[test]
 fn react_context_renders_hook_breakdown_and_max_effect_deps() {
     let finding = react_finding(
-        9,
+        10,
         14,
         7,
         Some(fallow_output::ReactHookProfile {
@@ -2976,6 +2976,7 @@ fn react_context_renders_hook_breakdown_and_max_effect_deps() {
             effect: 4,
             memo: 2,
             callback: 0,
+            builtin: 1,
             custom: 0,
             max_effect_dep_arity: Some(5),
         }),
@@ -2984,7 +2985,7 @@ fn react_context_renders_hook_breakdown_and_max_effect_deps() {
     let plain_line = strip_ansi(&line);
     assert!(
         plain_line.contains(
-            "react: 14 props, 9 hooks (3 state, 4 effect, 2 memo), max effect deps 5, JSX depth 7"
+            "react: 14 props, 10 hooks (3 state, 4 effect, 2 memo, 1 builtin), max effect deps 5, JSX depth 7"
         ),
         "breakdown line: {plain_line}"
     );
@@ -3017,6 +3018,7 @@ fn react_context_omits_max_effect_deps_when_arity_absent() {
             effect: 1,
             memo: 0,
             callback: 0,
+            builtin: 0,
             custom: 0,
             max_effect_dep_arity: None,
         }),
@@ -3051,6 +3053,7 @@ fn react_context_uses_singular_for_one_prop_and_one_hook() {
             effect: 0,
             memo: 0,
             callback: 0,
+            builtin: 0,
             custom: 0,
             max_effect_dep_arity: None,
         }),

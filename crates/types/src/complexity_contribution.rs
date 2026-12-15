@@ -85,14 +85,13 @@ pub enum ComplexityContributionKind {
     /// extraction records JSX nesting as descriptive `react_jsx_max_depth`
     /// context and does not emit this kind for layout depth.
     JsxDepth,
-    /// React hook density (cognitive only). One contribution per hook call in a
-    /// component body (`useState` / `useEffect` / `useMemo` / `useCallback` /
-    /// custom `use*`); a hook-heavy component accrues cognitive load the same way
-    /// branching does.
+    /// Legacy React hook-density contribution kind kept for schema compatibility.
+    /// Current extraction records hook calls as descriptive `react_hook_count`
+    /// context and does not emit this kind.
     HookDensity,
-    /// React prop count past the comfortable floor (cognitive only). A component
-    /// destructuring many props is doing many things; the props beyond the floor
-    /// fold into cognitive so a wide-interface component surfaces as a hotspot.
+    /// Legacy React prop-count contribution kind kept for schema compatibility.
+    /// Current extraction records destructured props as descriptive
+    /// `react_prop_count` context and does not emit this kind.
     PropCount,
     /// A Svelte `{#await}` block.
     Await,

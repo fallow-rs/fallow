@@ -109,7 +109,10 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// could reuse a stale base snapshot.
 /// Version 35 stores the eager closure of each `--critical-entry` selector
 /// (#6140).
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 35;
+/// Version 36 removes React hook-density and prop-count weight from cognitive
+/// complexity (#6653). A version-35 snapshot holds the old React cognitive
+/// scores for base complexity findings.
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 36;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a

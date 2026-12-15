@@ -332,6 +332,7 @@ fn summarize_hooks(component_name: &str, module: &ModuleInfo) -> ReactHookSummar
             HookUseKind::UseEffect => summary.effect = summary.effect.saturating_add(1),
             HookUseKind::UseMemo => summary.memo = summary.memo.saturating_add(1),
             HookUseKind::UseCallback => summary.callback = summary.callback.saturating_add(1),
+            HookUseKind::Builtin => summary.builtin = summary.builtin.saturating_add(1),
             HookUseKind::Custom => summary.custom = summary.custom.saturating_add(1),
         }
     }
