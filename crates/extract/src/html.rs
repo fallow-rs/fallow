@@ -151,42 +151,53 @@ struct InlineScriptFacts {
 /// With `collect_literal_spans`, the same parse also gives the spans of the
 /// string and template literals, so a suppression marker inside a literal
 /// has no effect.
+/// Parse one inline `<script>` section into a [`ModuleInfoExtractor`] and
+/// optional string/template literal spans.
+fn parse_inline_script_section(
+    section: &ScriptSection,
+    collect_literal_spans: bool,
+) -> Option<(ModuleInfoExtractor, Vec<(u32, u32)>)> {
+    let body_text = section.extraction.body.as_str();
+    // The whole-file nesting scan reads the page as script, so quotes in
+    // the HTML text can hide the brackets of a script body. Each body
+    // therefore gets its own bounded parse. A too-deep body adds no facts
+    // and no literal spans, so its markers keep their effect.
+    let (mut extractor, literal_spans) = crate::parse_bounded(body_text, || {
+        let allocator = Allocator::default();
+        let parsed = Parser::new(&allocator, body_text, section.source_type).parse();
+        let literal_spans = if collect_literal_spans {
+            program_literal_spans(&parsed.program, &section.extraction)
+        } else {
+            Vec::new()
+        };
+        let mut extractor = ModuleInfoExtractor::new();
+        extractor.visit_program(&parsed.program);
+        extractor.remap_spans_with(|span| section.extraction.remap_span(span));
+        (extractor, literal_spans)
+    })?;
+    // A classic script with an `import` declaration is a syntax error in
+    // the browser, so only a module script gives static imports.
+    // A server template can put a placeholder such as `{{ STATIC_URL }}`
+    // in a specifier. The `src` and `href` values skip these, so the
+    // script specifiers skip them too.
+    extractor.retain_import_specifiers(section.source_type.is_module(), |specifier| {
+        !is_template_placeholder(specifier)
+    });
+    // A page has no exports, and a top-level declaration of a classic
+    // script is a global of the page, not an export.
+    extractor.clear_script_only_facts();
+    Some((extractor, literal_spans))
+}
+
 fn collect_inline_script_facts(source: &str, collect_literal_spans: bool) -> InlineScriptFacts {
     let mut found = InlineScriptFacts::default();
     for section in page_script_sections(source) {
-        let body_text = section.extraction.body.as_str();
-        // The whole-file nesting scan reads the page as script, so quotes in
-        // the HTML text can hide the brackets of a script body. Each body
-        // therefore gets its own bounded parse. A too-deep body adds no facts
-        // and no literal spans, so its markers keep their effect.
-        let Some((extractor, literal_spans)) = crate::parse_bounded(body_text, || {
-            let allocator = Allocator::default();
-            let parsed = Parser::new(&allocator, body_text, section.source_type).parse();
-            let literal_spans = if collect_literal_spans {
-                program_literal_spans(&parsed.program, &section.extraction)
-            } else {
-                Vec::new()
-            };
-            let mut extractor = ModuleInfoExtractor::new();
-            extractor.visit_program(&parsed.program);
-            extractor.remap_spans_with(|span| section.extraction.remap_span(span));
-            (extractor, literal_spans)
-        }) else {
+        let Some((extractor, literal_spans)) =
+            parse_inline_script_section(&section, collect_literal_spans)
+        else {
             continue;
         };
         found.literal_spans.extend(literal_spans);
-        let mut extractor = extractor;
-        // A classic script with an `import` declaration is a syntax error in
-        // the browser, so only a module script gives static imports.
-        // A server template can put a placeholder such as `{{ STATIC_URL }}`
-        // in a specifier. The `src` and `href` values skip these, so the
-        // script specifiers skip them too.
-        extractor.retain_import_specifiers(section.source_type.is_module(), |specifier| {
-            !is_template_placeholder(specifier)
-        });
-        // A page has no exports, and a top-level declaration of a classic
-        // script is a global of the page, not an export.
-        extractor.clear_script_only_facts();
         found.extractors.push(extractor);
     }
     found
@@ -347,6 +358,25 @@ pub fn collect_asset_ref_spans(source: &str) -> Vec<AssetRef> {
         push(cap.get(1), AssetRefKind::from_link_rel(cap.get(2)));
     }
     refs
+}
+
+/// Whether an HTML page references at least one local script, stylesheet, or
+/// module.
+///
+/// Checks `<script src>`, `<link rel="stylesheet|modulepreload">`, and inline
+/// `<script>` blocks that import modules or create workers. Remote URLs,
+/// template placeholders, comments, and plain markup return `false`.
+#[must_use]
+pub fn html_has_local_references(source: &str) -> bool {
+    if !collect_asset_ref_spans(source).is_empty() {
+        return true;
+    }
+    page_script_sections(source).iter().any(|section| {
+        let body = section.extraction.body.as_str();
+        (body.contains("import") || body.contains("Worker"))
+            && parse_inline_script_section(section, false)
+                .is_some_and(|(extractor, _)| extractor.has_html_inline_module_references())
+    })
 }
 
 /// Replace a byte range with spaces and keep its line breaks, so the byte
@@ -1205,5 +1235,38 @@ mod tests {
                <script type="module">import "/shared.css";</script>"#,
         );
         assert_eq!(urls, ["/only-linked.css"]);
+    }
+
+    #[test]
+    fn html_has_local_references_detects_local_assets_and_inline_imports() {
+        for source in [
+            r#"<script type="module" src="./app.js"></script>"#,
+            r#"<script src="./classic.js"></script>"#,
+            r#"<link rel="stylesheet" href="./style.css">"#,
+            r#"<link rel="modulepreload" href="./chunk.js">"#,
+            r#"<script type="module">import './app.js';</script>"#,
+            r"<script>import('./lazy.js');</script>",
+            r"<script>new Worker('./worker.js');</script>",
+        ] {
+            assert!(
+                html_has_local_references(source),
+                "expected local reference in: {source}"
+            );
+        }
+
+        for source in [
+            "<div>{{ user.name }}</div>",
+            r#"<script src="https://cdn.example.com/lib.js"></script>"#,
+            r#"<link rel="stylesheet" href="https://cdn.example.com/app.css">"#,
+            r#"<script src="{{rootURL}}app.js"></script>"#,
+            r#"<!-- <script type="module" src="./dead.js"></script> -->"#,
+            r#"<script>const html = '<script src="./fake.js"></' + 'script>';</script>"#,
+            r#"<script type="module">import 'https://cdn.example.com/pkg.js';</script>"#,
+        ] {
+            assert!(
+                !html_has_local_references(source),
+                "did not expect local reference in: {source}"
+            );
+        }
     }
 }
