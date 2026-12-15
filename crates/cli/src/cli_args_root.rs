@@ -598,18 +598,30 @@ pub struct Cli {
 
     /// Run only the specified analyses in bare combined mode (comma-separated).
     ///
-    /// Values: `dead-code` (alias `check`), `dupes`, `health`, `architecture`.
-    /// `--only architecture` runs the dead-code analysis and reports only
-    /// import cycles, boundary violations and policy violations.
-    #[arg(long, value_delimiter = ',', help_heading = "Scope")]
+    /// Values: `dead-code` (alias `check`), `dupes` (alias `duplication`),
+    /// `health`, `architecture`. `--only architecture` runs the dead-code
+    /// analysis and reports only import cycles, boundary violations and policy
+    /// violations. `--only-analyses` is the version 4 name of this option.
+    #[arg(
+        long,
+        visible_alias = "only-analyses",
+        value_delimiter = ',',
+        help_heading = "Scope"
+    )]
     pub only: Vec<AnalysisKind>,
 
     /// Skip the specified analyses in bare combined mode (comma-separated).
     ///
-    /// Values: `dead-code` (alias `check`), `dupes`, `health`, `architecture`.
-    /// `--skip architecture` removes import cycles, boundary violations and
-    /// policy violations from the dead-code section.
-    #[arg(long, value_delimiter = ',', help_heading = "Scope")]
+    /// Values: `dead-code` (alias `check`), `dupes` (alias `duplication`),
+    /// `health`, `architecture`. `--skip architecture` removes import cycles,
+    /// boundary violations and policy violations from the dead-code section.
+    /// `--skip-analyses` is the version 4 name of this option.
+    #[arg(
+        long,
+        visible_alias = "skip-analyses",
+        value_delimiter = ',',
+        help_heading = "Scope"
+    )]
     pub skip: Vec<AnalysisKind>,
 
     /// Override duplication detection mode in combined mode.

@@ -32,6 +32,8 @@ pub enum Command {
     /// Analyze a project for unused code and dependency hygiene.
     #[command(name = "dead-code", alias = "check")]
     Check {
+        #[command(flatten)]
+        rules: DeadCodeRules,
         /// Only report unused files.
         #[arg(long, help_heading = "Issue types")]
         unused_files: bool,
@@ -275,30 +277,37 @@ pub enum Command {
     /// those files.
     Architecture {
         /// List direct writes to imported bindings and custom global accesses.
-        #[arg(long)]
+        #[arg(long, help_heading = "Sections")]
         shared_state: bool,
         /// Only report import cycles: circular dependencies, re-export cycles,
         /// and package cycles.
-        #[arg(long)]
+        #[arg(long, help_heading = "Issue types")]
         cycles: bool,
 
         /// Only report boundary violations, boundary coverage, and forbidden calls.
-        #[arg(long)]
+        #[arg(long, help_heading = "Issue types")]
         boundaries: bool,
 
         /// Only report rule-pack policy violations.
-        #[arg(long)]
+        #[arg(long, help_heading = "Issue types")]
         policy: bool,
 
+        #[command(flatten)]
+        rules: ArchitectureRules,
         /// Only report findings in the specified files (repeatable). Fallow
         /// still builds the full project graph and filters only the reported
         /// findings.
-        #[arg(long, value_name = "PATH")]
+        #[arg(long, value_name = "PATH", help_heading = "Scope")]
         file: Vec<std::path::PathBuf>,
 
         /// Only report findings matching these `finding_id` values (repeatable
         /// or comma-separated).
-        #[arg(long = "finding-id", value_name = "ID", value_delimiter = ',')]
+        #[arg(
+            long = "finding-id",
+            value_name = "ID",
+            value_delimiter = ',',
+            help_heading = "Scope"
+        )]
         finding_id: Vec<String>,
 
         /// Limit reported findings to this file or directory (default: whole project).
@@ -1927,29 +1936,11 @@ pub enum BaselinesCli {
     },
 }
 
-#[derive(clap::Subcommand)]
-pub enum CiTemplateCli {
-    /// Print or vendor the GitLab CI template and MR integration helpers.
-    Gitlab {
-        /// Write the template and helper scripts under `DIR/ci/` instead of
-        /// printing to stdout. Omit `DIR` to write into the current directory.
-        #[arg(long, value_name = "DIR", num_args = 0..=1, default_missing_value = ".")]
-        vendor: Option<PathBuf>,
-
-        /// Overwrite existing files that differ from the bundled template.
-        #[arg(long)]
-        force: bool,
-    },
-}
-
-#[derive(Clone, Copy, Debug, clap::ValueEnum)]
-pub enum CiProviderArg {
-    Github,
-    Gitlab,
-}
-
 #[path = "cli_args_conversions.rs"]
 mod conversions;
+#[path = "cli_args_rules.rs"]
+mod rules_args;
+pub use rules_args::{ArchitectureRules, DeadCodeRules};
 #[path = "cli_args_health.rs"]
 mod health_args;
 pub use health_args::*;

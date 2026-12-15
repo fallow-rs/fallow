@@ -18,7 +18,7 @@
       "section": "commands",
       "row": "architecture",
       "column": "Key Flags",
-      "seed": "`--shared-state`, `--cycles`, `--boundaries`, `--policy`, `--file`, `--finding-id`, `path`"
+      "seed": "`--shared-state`, `--cycles`, `--boundaries`, `--policy`, `--only-rules`, `--skip-rules`, `--file`, `--finding-id`"
     },
     {
       "section": "commands",
@@ -138,7 +138,7 @@
       "section": "commands",
       "row": "dead-code",
       "column": "Key Flags",
-      "seed": "`--unused-files`, `--unused-exports`, `--unused-deps`, `--unused-types`, `--private-type-leaks`, `--deprecated-exports-in-use`, `--unused-enum-members`, `--unused-class-members`"
+      "seed": "`--only-rules`, `--skip-rules`, `--unused-files`, `--unused-exports`, `--unused-deps`, `--unused-types`, `--private-type-leaks`, `--deprecated-exports-in-use`"
     },
     {
       "section": "commands",

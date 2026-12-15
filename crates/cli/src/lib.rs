@@ -111,6 +111,7 @@ mod regression;
 pub mod report;
 mod requests;
 mod rule_pack;
+mod rule_selection;
 mod run_inputs;
 mod runtime_support;
 mod schema;

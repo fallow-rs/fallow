@@ -73,6 +73,59 @@ normalize_changed_path() {
 # gate's unscoped re-run can remove exactly what the action put in.
 ISSUE_TYPE_FLAGS=()
 
+# Version 4 input names. `only-analyses` and `skip-analyses` replace `only` and
+# `skip`, and `fail-on-findings` replaces `fail-on-issues`. The action passes
+# `dupes` for the version 4 name `duplication`, so every v3 binary accepts it.
+v4_analyses() {
+  local name out="" names
+  IFS=',' read -ra names <<< "$1"
+  for name in "${names[@]}"; do
+    name="$(echo "$name" | xargs)"
+    [ "$name" = "duplication" ] && name="dupes"
+    out="${out:+${out},}${name}"
+  done
+  printf '%s' "$out"
+}
+if [ -n "${INPUT_ONLY_ANALYSES:-}" ]; then
+  if [ -n "${INPUT_ONLY:-}" ]; then
+    printf '%s\n' "::error::Set only-analyses or only, not both. only-analyses is the version 4 name of only."
+    exit 2
+  fi
+  INPUT_ONLY=$(v4_analyses "$INPUT_ONLY_ANALYSES")
+fi
+if [ -n "${INPUT_SKIP_ANALYSES:-}" ]; then
+  if [ -n "${INPUT_SKIP:-}" ]; then
+    printf '%s\n' "::error::Set skip-analyses or skip, not both. skip-analyses is the version 4 name of skip."
+    exit 2
+  fi
+  INPUT_SKIP=$(v4_analyses "$INPUT_SKIP_ANALYSES")
+fi
+if [ -n "${INPUT_FAIL_ON_FINDINGS:-}" ]; then
+  INPUT_FAIL_ON_ISSUES="$INPUT_FAIL_ON_FINDINGS"
+fi
+
+# Add `--only-rules` or `--skip-rules` for the dead-code and architecture
+# commands. The value goes in one argument so that the stale-baseline gate can
+# drop it as one issue-type filter.
+add_rule_list_args() {
+  local only=${INPUT_ONLY_RULES:-} skip=${INPUT_SKIP_RULES:-}
+  only=${only// /}
+  skip=${skip// /}
+  [ -z "$only$skip" ] && return 0
+  if [ -n "$only" ] && [ -n "$skip" ]; then
+    printf '%s\n' "::error::Set only-rules or skip-rules, not both."
+    exit 2
+  fi
+  if [ -n "${INPUT_ISSUE_TYPES:-}" ]; then
+    printf '%s\n' "::error::Set only-rules or skip-rules instead of issue-types, not together. Version 4 removes issue-types."
+    exit 2
+  fi
+  local flag
+  if [ -n "$only" ]; then flag="--only-rules=${only}"; else flag="--skip-rules=${skip}"; fi
+  ARGS+=("$flag")
+  ISSUE_TYPE_FLAGS+=("$flag")
+}
+
 build_common_args() {
   local format=${1:-json}
 
@@ -136,6 +189,7 @@ build_command_args() {
           ISSUE_TYPE_FLAGS+=("--${t}")
         done
       fi
+      add_rule_list_args
       [ "${INPUT_INCLUDE_ENTRY_EXPORTS:-}" = "true" ] && ARGS+=(--include-entry-exports)
       [ "${INPUT_FAIL_ON_REGRESSION:-}" = "true" ] && ARGS+=(--fail-on-regression)
       [ -n "${INPUT_TOLERANCE:-}" ] && [ "${INPUT_TOLERANCE:-}" != "0" ] && ARGS+=(--tolerance "$INPUT_TOLERANCE")
@@ -165,6 +219,7 @@ build_command_args() {
           ISSUE_TYPE_FLAGS+=("--${t}")
         done
       fi
+      add_rule_list_args
       [ "${INPUT_FAIL_ON_REGRESSION:-}" = "true" ] && ARGS+=(--fail-on-regression)
       [ -n "${INPUT_TOLERANCE:-}" ] && [ "${INPUT_TOLERANCE:-}" != "0" ] && ARGS+=(--tolerance "$INPUT_TOLERANCE")
       [ -n "${INPUT_REGRESSION_BASELINE:-}" ] && ARGS+=(--regression-baseline "$INPUT_REGRESSION_BASELINE")

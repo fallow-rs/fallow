@@ -16,7 +16,7 @@ pub struct RegressionArgs<'a> {
     cli: Option<&'a Cli>,
     pub retirement: Option<&'a RetirementArgs>,
     pub production: Option<bool>,
-    pub selectors: &'a [&'static str],
+    pub selectors: &'a [String],
     pub syntactic_fallback: bool,
 }
 

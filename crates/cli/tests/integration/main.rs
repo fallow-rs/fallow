@@ -258,6 +258,7 @@ mod requested_rule_off_tests;
 mod rule_example_tests;
 mod rule_pack_gdp_tests;
 mod rule_pack_tests;
+mod rule_selection_tests;
 mod run_notice_tests;
 mod sarif_run_category_tests;
 mod saved_file_read_tests;

@@ -157,6 +157,7 @@ fn no_filters() -> IssueFilters {
         route_collisions: false,
         dynamic_segment_name_conflicts: false,
         architecture_selection: ArchitectureSelection::All,
+        rule_selection: crate::rule_selection::RuleSelection::Flags,
     }
 }
 
@@ -686,6 +687,7 @@ fn apply_all_filter_types_simultaneously() {
         route_collisions: true,
         dynamic_segment_name_conflicts: true,
         architecture_selection: ArchitectureSelection::All,
+        rule_selection: crate::rule_selection::RuleSelection::Flags,
     };
     let total_before = results.total_issues();
     f.apply(&mut results);

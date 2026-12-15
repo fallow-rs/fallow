@@ -19,6 +19,7 @@ macro_rules! define_issue_filters {
             $(pub $field: bool,)*
             $(pub $local_field: bool,)*
             pub architecture_selection: ArchitectureSelection,
+            pub rule_selection: crate::rule_selection::RuleSelection,
         }
 
         impl IssueFilters {
@@ -44,8 +45,28 @@ macro_rules! define_issue_filters {
 fallow_types::dead_code_filter_fields!(define_issue_filters);
 
 impl IssueFilters {
+    /// Whether `--only-rules` or `--skip-rules` selects the run.
+    pub const fn has_rule_list(&self) -> bool {
+        !matches!(
+            self.rule_selection,
+            crate::rule_selection::RuleSelection::Flags
+        )
+    }
+
+    /// Whether `--skip-rules` selects the run.
+    pub const fn skips_rules(&self) -> bool {
+        matches!(
+            self.rule_selection,
+            crate::rule_selection::RuleSelection::Skip(_)
+        )
+    }
+
     pub const fn any_active(&self) -> bool {
         !self.to_filter_set().is_empty()
+            || !matches!(
+                self.rule_selection,
+                crate::rule_selection::RuleSelection::Flags
+            )
     }
 
     /// Whether the report keeps dependency findings: no filter is active, or
@@ -61,6 +82,12 @@ impl IssueFilters {
 
     /// Enable off-by-default issue types when explicitly requested as filters.
     pub fn activate_explicit_opt_ins(&self, rules: &mut RulesConfig) {
+        if matches!(
+            self.rule_selection,
+            crate::rule_selection::RuleSelection::Skip(_)
+        ) {
+            return;
+        }
         if self.absent_component_props && rules.absent_component_props == Severity::Off {
             rules.absent_component_props = Severity::Warn;
         }
@@ -101,6 +128,19 @@ impl IssueFilters {
         self.apply_catalog_filters(results);
         if !self.constant_parameters {
             results.constant_parameters.clear();
+        }
+        match &self.rule_selection {
+            crate::rule_selection::RuleSelection::Only(list)
+            | crate::rule_selection::RuleSelection::Skip(list) => {
+                crate::rule_selection::clear_codes_not_kept(&list.kept, results);
+            }
+            // No issue-type flag selects these React findings, so a run that
+            // a flag narrows reports none of them.
+            crate::rule_selection::RuleSelection::Flags => {
+                results.prop_drilling_chains.clear();
+                results.thin_wrappers.clear();
+                results.duplicate_prop_shapes.clear();
+            }
         }
     }
 

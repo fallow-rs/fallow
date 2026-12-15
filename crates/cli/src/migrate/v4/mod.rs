@@ -1,5 +1,8 @@
 mod config;
 mod files;
+mod invocation_files;
+pub mod invocations;
+mod yaml_commands;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -170,6 +173,7 @@ fn plan(root: &Path, explicit: Option<&Path>, preserve: bool) -> Result<Plan, St
         );
     }
     add_baselines(&mut plan, &settings, &after, &mut clones)?;
+    invocation_files::add(&mut plan)?;
     if before != after {
         file.after = render_config_edits(
             &file.before,

@@ -1,7 +1,9 @@
 //! The selector flags of a run, for the `requested-rule-off` note (issue
 //! #4067).
 
-use super::{CheckSurface, IssueFilters};
+use super::CheckSurface;
+use super::IssueFilters;
+use crate::rule_selection::RuleSelection;
 
 /// The selector flags that the user passed to `fallow architecture`. The issue
 /// filters cannot tell this: no selector sets every architecture filter, and so
@@ -24,8 +26,12 @@ impl CheckSurface {
         })
     }
 
-    /// The selector flags that the user passed to this surface.
+    /// The selector flags that the user passed to this surface. A
+    /// `--skip-rules` run requests no rule by name.
     pub(super) fn requested_flags(self, filters: &IssueFilters) -> Vec<&'static str> {
+        if matches!(filters.rule_selection, RuleSelection::Skip(_)) {
+            return Vec::new();
+        }
         match self {
             Self::DeadCode => fallow_engine::requested_rule_off::explicit_filter_flags(|flag| {
                 let mut enabled = filters.clone();
@@ -41,12 +47,19 @@ impl CheckSurface {
         }
     }
 
-    /// The selector flags that reproduce this run: the requested flags, plus
-    /// `--shared-state`, which no surface lists as a rule.
-    pub(super) fn replay_selectors(self, filters: &IssueFilters) -> Vec<&'static str> {
-        let mut selectors = self.requested_flags(filters);
+    /// The command-line tokens that reproduce this run, in the syntax that the
+    /// user picked, plus `--shared-state`, which no surface lists as a rule.
+    pub(super) fn replay_selectors(self, filters: &IssueFilters) -> Vec<String> {
+        let mut selectors = match filters.rule_selection {
+            RuleSelection::Flags => self
+                .requested_flags(filters)
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            _ => crate::rule_selection::replay_tokens(&filters.rule_selection),
+        };
         if filters.shared_state {
-            selectors.push("--shared-state");
+            selectors.push("--shared-state".to_owned());
         }
         selectors
     }

@@ -13,12 +13,30 @@ pub(super) fn dispatch_architecture_command(
         cycles,
         boundaries,
         policy,
+        rules,
         file,
         finding_id,
         path,
     } = command
     else {
         unreachable!("architecture dispatcher only handles architecture commands");
+    };
+    let passed_flags: Vec<&str> = [
+        ("--cycles", cycles),
+        ("--boundaries", boundaries),
+        ("--policy", policy),
+    ]
+    .into_iter()
+    .filter_map(|(flag, passed)| passed.then_some(flag))
+    .collect();
+    let rule_filters = match crate::rule_selection::rule_filters(
+        crate::rule_selection::RuleCommand::Architecture,
+        rules.only_rules.as_deref(),
+        rules.skip_rules.as_deref(),
+        &passed_flags,
+    ) {
+        Ok(filters) => filters,
+        Err(message) => return emit_input_error(&message, dispatch.output),
     };
 
     if shared_state && (!finding_id.is_empty() || dispatch.cli.group_by.is_some()) {
@@ -62,7 +80,13 @@ pub(super) fn dispatch_architecture_command(
     dispatch_check(
         dispatch,
         &CheckDispatchArgs {
-            filters: architecture_inventory_filters(cycles, boundaries, policy, shared_state),
+            filters: match rule_filters.clone() {
+                Some(filters) => IssueFilters {
+                    shared_state,
+                    ..filters
+                },
+                None => architecture_inventory_filters(cycles, boundaries, policy, shared_state),
+            },
             trace_opts: TraceOptions {
                 trace_export: None,
                 trace_file: None,
@@ -79,7 +103,7 @@ pub(super) fn dispatch_architecture_command(
             file,
             scope,
             finding_ids,
-            surface: check::CheckSurface::architecture(cycles, boundaries, policy),
+            surface: requested_groups(rule_filters.as_ref(), [cycles, boundaries, policy]),
         },
     )
 }
@@ -116,4 +140,26 @@ fn architecture_inventory_filters(
         enable_check_filter(&mut filters, flag, selected || all);
     }
     filters
+}
+
+/// The architecture surface with the groups that the user asked for: the
+/// boolean flags, or the groups of the report codes in `--only-rules`.
+fn requested_groups(filters: Option<&IssueFilters>, flags: [bool; 3]) -> check::CheckSurface {
+    let [cycles, boundaries, policy] = match filters.map(|filters| &filters.rule_selection) {
+        Some(crate::rule_selection::RuleSelection::Only(list)) => {
+            let any = |codes: &[&str]| codes.iter().any(|code| list.kept.contains(code));
+            [
+                any(&["circular-dependency", "re-export-cycle", "package-cycle"]),
+                any(&[
+                    "boundary-violation",
+                    "boundary-coverage",
+                    "boundary-call-violation",
+                ]),
+                any(&["policy-violation"]),
+            ]
+        }
+        Some(_) => [false; 3],
+        None => flags,
+    };
+    check::CheckSurface::architecture(cycles, boundaries, policy)
 }

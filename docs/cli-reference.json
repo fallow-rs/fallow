@@ -129,7 +129,12 @@
         "id": "only",
         "long": "--only",
         "short": null,
-        "aliases": [],
+        "aliases": [
+          {
+            "name": "--only-analyses",
+            "visible": true
+          }
+        ],
         "value_name": "ONLY",
         "value_names": [
           "ONLY"
@@ -149,7 +154,9 @@
           },
           {
             "name": "dupes",
-            "aliases": [],
+            "aliases": [
+              "duplication"
+            ],
             "help": null,
             "hidden": false
           },
@@ -169,7 +176,7 @@
         "default": null,
         "env": null,
         "help": "Run only the specified analyses in bare combined mode (comma-separated)",
-        "long_help": "Run only the specified analyses in bare combined mode (comma-separated).\n\nValues: `dead-code` (alias `check`), `dupes`, `health`, `architecture`. `--only architecture` runs the dead-code analysis and reports only import cycles, boundary violations and policy violations.",
+        "long_help": "Run only the specified analyses in bare combined mode (comma-separated).\n\nValues: `dead-code` (alias `check`), `dupes` (alias `duplication`), `health`, `architecture`. `--only architecture` runs the dead-code analysis and reports only import cycles, boundary violations and policy violations. `--only-analyses` is the version 4 name of this option.",
         "hidden": false,
         "hidden_in_short_help": false,
         "global": false,
@@ -183,7 +190,12 @@
         "id": "skip",
         "long": "--skip",
         "short": null,
-        "aliases": [],
+        "aliases": [
+          {
+            "name": "--skip-analyses",
+            "visible": true
+          }
+        ],
         "value_name": "SKIP",
         "value_names": [
           "SKIP"
@@ -203,7 +215,9 @@
           },
           {
             "name": "dupes",
-            "aliases": [],
+            "aliases": [
+              "duplication"
+            ],
             "help": null,
             "hidden": false
           },
@@ -223,7 +237,7 @@
         "default": null,
         "env": null,
         "help": "Skip the specified analyses in bare combined mode (comma-separated)",
-        "long_help": "Skip the specified analyses in bare combined mode (comma-separated).\n\nValues: `dead-code` (alias `check`), `dupes`, `health`, `architecture`. `--skip architecture` removes import cycles, boundary violations and policy violations from the dead-code section.",
+        "long_help": "Skip the specified analyses in bare combined mode (comma-separated).\n\nValues: `dead-code` (alias `check`), `dupes` (alias `duplication`), `health`, `architecture`. `--skip architecture` removes import cycles, boundary violations and policy violations from the dead-code section. `--skip-analyses` is the version 4 name of this option.",
         "hidden": false,
         "hidden_in_short_help": false,
         "global": false,
@@ -4699,6 +4713,736 @@
       ],
       "options": [
         {
+          "id": "only_rules",
+          "long": "--only-rules",
+          "short": null,
+          "aliases": [],
+          "value_name": "RULES",
+          "value_names": [
+            "RULES"
+          ],
+          "value_optional": false,
+          "action": "append",
+          "takes_value": true,
+          "multiple": true,
+          "possible_values": [
+            {
+              "name": "unused-file",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-export",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-type",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "private-type-leak",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "deprecated-export-in-use",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-dependency",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-dev-dependency",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-optional-dependency",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-enum-member",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-class-member",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-protected-class-member",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "namespace-escape",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "test-only-export",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "low-signal-test",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-namespace-member",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-store-member",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unresolved-import",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unlisted-dependency",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unlisted-binary",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "duplicate-export",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "duplicate-export-alias",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "type-only-dependency",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "test-only-dependency",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "dev-dependency-in-production",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "invalid-client-export",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "mixed-client-server-barrel",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "misplaced-directive",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unprovided-inject",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unrendered-component",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-component-prop",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "absent-component-prop",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "constant-parameter",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-component-emit",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-component-input",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-component-output",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-svelte-event",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-server-action",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-load-data-key",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-effect-layer",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-tagged-error",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unproduced-catch-tag",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "route-collision",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "dynamic-segment-name-conflict",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "stale-suppression",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "missing-suppression-reason",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-catalog-entry",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "empty-catalog-group",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unresolved-catalog-reference",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-dependency-override",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "misconfigured-dependency-override",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "prop-drilling",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "thin-wrapper",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "duplicate-prop-shape",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-deps",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "misplaced-deps",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "suppressions",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            }
+          ],
+          "default": null,
+          "env": null,
+          "help": "Report only these rules. A name is a report code (the `rule` of a finding, for example `unused-export`) or a group: `unused-deps`, `misplaced-deps`, `suppressions`. Comma-separated or repeated. An empty list reports nothing. Version 4 removes the issue-type flags below; use this option instead. Architecture rules belong to `fallow architecture --only-rules`",
+          "long_help": null,
+          "hidden": false,
+          "hidden_in_short_help": false,
+          "global": false,
+          "help_heading": "Rule selection",
+          "required": false,
+          "conflicts_with": [],
+          "negates": null,
+          "negated_by": null
+        },
+        {
+          "id": "skip_rules",
+          "long": "--skip-rules",
+          "short": null,
+          "aliases": [],
+          "value_name": "RULES",
+          "value_names": [
+            "RULES"
+          ],
+          "value_optional": false,
+          "action": "append",
+          "takes_value": true,
+          "multiple": true,
+          "possible_values": [
+            {
+              "name": "unused-file",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-export",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-type",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "private-type-leak",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "deprecated-export-in-use",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-dependency",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-dev-dependency",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-optional-dependency",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-enum-member",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-class-member",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-protected-class-member",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "namespace-escape",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "test-only-export",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "low-signal-test",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-namespace-member",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-store-member",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unresolved-import",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unlisted-dependency",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unlisted-binary",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "duplicate-export",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "duplicate-export-alias",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "type-only-dependency",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "test-only-dependency",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "dev-dependency-in-production",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "invalid-client-export",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "mixed-client-server-barrel",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "misplaced-directive",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unprovided-inject",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unrendered-component",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-component-prop",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "absent-component-prop",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "constant-parameter",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-component-emit",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-component-input",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-component-output",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-svelte-event",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-server-action",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-load-data-key",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-effect-layer",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-tagged-error",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unproduced-catch-tag",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "route-collision",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "dynamic-segment-name-conflict",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "stale-suppression",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "missing-suppression-reason",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-catalog-entry",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "empty-catalog-group",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unresolved-catalog-reference",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-dependency-override",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "misconfigured-dependency-override",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "prop-drilling",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "thin-wrapper",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "duplicate-prop-shape",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "unused-deps",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "misplaced-deps",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "suppressions",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            }
+          ],
+          "default": null,
+          "env": null,
+          "help": "Report every dead-code rule except these. Takes the same names as `--only-rules`. An opt-in rule keeps its configured severity",
+          "long_help": null,
+          "hidden": false,
+          "hidden_in_short_help": false,
+          "global": false,
+          "help_heading": "Rule selection",
+          "required": false,
+          "conflicts_with": [
+            "--only-rules"
+          ],
+          "negates": null,
+          "negated_by": null
+        },
+        {
           "id": "unused_files",
           "long": "--unused-files",
           "short": null,
@@ -6130,7 +6874,7 @@
           "hidden": false,
           "hidden_in_short_help": false,
           "global": false,
-          "help_heading": null,
+          "help_heading": "Sections",
           "required": false,
           "conflicts_with": [],
           "negates": null,
@@ -6155,7 +6899,7 @@
           "hidden": false,
           "hidden_in_short_help": false,
           "global": false,
-          "help_heading": null,
+          "help_heading": "Issue types",
           "required": false,
           "conflicts_with": [],
           "negates": null,
@@ -6180,7 +6924,7 @@
           "hidden": false,
           "hidden_in_short_help": false,
           "global": false,
-          "help_heading": null,
+          "help_heading": "Issue types",
           "required": false,
           "conflicts_with": [],
           "negates": null,
@@ -6205,9 +6949,175 @@
           "hidden": false,
           "hidden_in_short_help": false,
           "global": false,
-          "help_heading": null,
+          "help_heading": "Issue types",
           "required": false,
           "conflicts_with": [],
+          "negates": null,
+          "negated_by": null
+        },
+        {
+          "id": "only_rules",
+          "long": "--only-rules",
+          "short": null,
+          "aliases": [],
+          "value_name": "RULES",
+          "value_names": [
+            "RULES"
+          ],
+          "value_optional": false,
+          "action": "append",
+          "takes_value": true,
+          "multiple": true,
+          "possible_values": [
+            {
+              "name": "circular-dependency",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "re-export-cycle",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "package-cycle",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "boundary-violation",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "boundary-coverage",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "boundary-call-violation",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "policy-violation",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "cycles",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "boundaries",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            }
+          ],
+          "default": null,
+          "env": null,
+          "help": "Report only these rules. A name is a report code (for example `circular-dependency`, `policy-violation`) or a group: `cycles`, `boundaries`. Comma-separated or repeated. An empty list reports nothing. Version 4 removes `--cycles`, `--boundaries` and `--policy`; use this option instead",
+          "long_help": null,
+          "hidden": false,
+          "hidden_in_short_help": false,
+          "global": false,
+          "help_heading": "Rule selection",
+          "required": false,
+          "conflicts_with": [],
+          "negates": null,
+          "negated_by": null
+        },
+        {
+          "id": "skip_rules",
+          "long": "--skip-rules",
+          "short": null,
+          "aliases": [],
+          "value_name": "RULES",
+          "value_names": [
+            "RULES"
+          ],
+          "value_optional": false,
+          "action": "append",
+          "takes_value": true,
+          "multiple": true,
+          "possible_values": [
+            {
+              "name": "circular-dependency",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "re-export-cycle",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "package-cycle",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "boundary-violation",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "boundary-coverage",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "boundary-call-violation",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "policy-violation",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "cycles",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "boundaries",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            }
+          ],
+          "default": null,
+          "env": null,
+          "help": "Report every architecture rule except these. Takes the same names as `--only-rules`",
+          "long_help": null,
+          "hidden": false,
+          "hidden_in_short_help": false,
+          "global": false,
+          "help_heading": "Rule selection",
+          "required": false,
+          "conflicts_with": [
+            "--only-rules"
+          ],
           "negates": null,
           "negated_by": null
         },
@@ -6232,7 +7142,7 @@
           "hidden": false,
           "hidden_in_short_help": false,
           "global": false,
-          "help_heading": null,
+          "help_heading": "Scope",
           "required": false,
           "conflicts_with": [],
           "negates": null,
@@ -6259,7 +7169,7 @@
           "hidden": false,
           "hidden_in_short_help": false,
           "global": false,
-          "help_heading": null,
+          "help_heading": "Scope",
           "required": false,
           "conflicts_with": [],
           "negates": null,
@@ -11791,7 +12701,9 @@
             },
             {
               "name": "dupes",
-              "aliases": [],
+              "aliases": [
+                "duplication"
+              ],
               "help": null,
               "hidden": false
             },
@@ -11847,7 +12759,9 @@
             },
             {
               "name": "dupes",
-              "aliases": [],
+              "aliases": [
+                "duplication"
+              ],
               "help": null,
               "hidden": false
             },
@@ -15447,7 +16361,9 @@
             },
             {
               "name": "dupes",
-              "aliases": [],
+              "aliases": [
+                "duplication"
+              ],
               "help": null,
               "hidden": false
             },
@@ -15501,7 +16417,9 @@
             },
             {
               "name": "dupes",
-              "aliases": [],
+              "aliases": [
+                "duplication"
+              ],
               "help": null,
               "hidden": false
             },
