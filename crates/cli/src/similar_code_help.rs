@@ -1,3 +1,4 @@
+#[cfg(test)]
 use std::ffi::OsStr;
 
 use crate::similar_code_cli::{SimilarCodeCacheSubcommand, SimilarCodeSubcommand};
@@ -146,7 +147,8 @@ pub fn first_bare_run_option(cli: &Cli) -> Option<&'static str> {
     .find_map(|(used, flag)| used.then_some(flag))
 }
 
-pub fn similar_code_help_target<I, S>(args: I) -> Option<SimilarCodeHelpTarget>
+#[cfg(test)]
+fn similar_code_help_target<I, S>(args: I) -> Option<SimilarCodeHelpTarget>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
@@ -185,6 +187,7 @@ where
     Some(target_from_path(&path))
 }
 
+#[cfg(test)]
 fn target_from_path(args: &[&str]) -> SimilarCodeHelpTarget {
     let first_subcommand = args
         .iter()
@@ -200,6 +203,7 @@ fn target_from_path(args: &[&str]) -> SimilarCodeHelpTarget {
     }
 }
 
+#[cfg(test)]
 fn command_tokens(args: &[String]) -> Vec<(usize, &str)> {
     let mut tokens = Vec::new();
     let mut skip_value = false;
@@ -220,6 +224,7 @@ fn command_tokens(args: &[String]) -> Vec<(usize, &str)> {
     tokens
 }
 
+#[cfg(test)]
 fn option_consumes_next(arg: &str) -> bool {
     if arg.contains('=') {
         return false;

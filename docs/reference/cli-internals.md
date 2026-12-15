@@ -1705,7 +1705,7 @@ the request.
   format stays the same with and without the option.
 - `cli_startup` rejects a trace option with `--json-file`, because the trace
   replaces the report. `write_scope` rejects a file that is also an input of
-  the run, such as `--baseline` or `--runtime-coverage`, for `--json-file`
+  the run, such as `--baseline`, `--runtime-coverage` or `--flag-state`, for `--json-file`
   and `--output-file`. It also rejects a file inside an input folder, such
   as a folder of runtime coverage captures, because the run would read the
   report as one more capture.
@@ -1751,13 +1751,19 @@ missing project in silence. A command that prints its output to
 stdout, such as `recommend` or `impact`, rejects `--output-file`. A command
 that writes the file only with some output formats has the status
 `supported_with_formats`: `agent` and `rule-pack list` with `--format json`,
-and `fix` with `--format github-summary`, and `coverage analyze` with
-`--format json` or `--format human`. With another format, the command line
-fails with exit 2 before the file opens. The other `coverage` subcommands
-reject `--output-file`.
+`fix` with `--format github-summary`, `coverage analyze` with `--format json`
+or `--format human`, and `flags` with `--format human`, `--format json`,
+`--format compact`, `--format sarif`, `--format markdown` or
+`--format codeclimate`. With another format, the command line fails with
+exit 2 before the file opens. The other `coverage` subcommands reject
+`--output-file`.
 
-The help of `fallow security` hides each global option that the table does
-not mark as supported for `security`. `fallow schema --cli-reference` exports
+Subcommand help (`<command> --help`, `<command> -h`, `help <command>`, and
+missing-subcommand help) hides each global option that the table marks as
+`rejected` or `ignored` for that command path (`crates/cli/src/subcommand_help.rs`).
+Commands with curated help surfaces (`doctor`, `similar-code`,
+`security survivors`, and `security blind-spots`) keep their own help text.
+`fallow schema --cli-reference` exports
 the table as `command_support` on each `global_options` entry. `fallow schema`
 exports the same `command_support` field on `global_flags`, with `null` for
 positional and bare-run-only root arguments.

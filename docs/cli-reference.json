@@ -2162,11 +2162,6 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
-            "command": "flags"
-          },
-          {
-            "status": "rejected",
-            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
             "command": "migrate"
           },
           {
@@ -2198,6 +2193,11 @@
             "status": "rejected",
             "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
             "command": "audit-cache"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow flags`. Use `--ci` and `--fail-on-issues` with dead-code, architecture, dupes, health, security, or bare invocation.",
+            "command": "flags"
           },
           {
             "status": "rejected",
@@ -2329,11 +2329,6 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
-            "command": "flags"
-          },
-          {
-            "status": "rejected",
-            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
             "command": "migrate"
           },
           {
@@ -2365,6 +2360,11 @@
             "status": "rejected",
             "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
             "command": "audit-cache"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow flags`. Use `--ci` and `--fail-on-issues` with dead-code, architecture, dupes, health, security, or bare invocation.",
+            "command": "flags"
           },
           {
             "status": "rejected",
@@ -2525,11 +2525,6 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
-            "command": "flags"
-          },
-          {
-            "status": "rejected",
-            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
             "command": "migrate"
           },
           {
@@ -2561,6 +2556,11 @@
             "status": "rejected",
             "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
             "command": "audit-cache"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not write a SARIF file, so `--sarif-file` has no effect. Use `--format sarif` with `--output-file`, or use `--sarif-file` with bare `fallow`, `fallow dead-code`, `fallow architecture` or `fallow security`.",
+            "command": "flags"
           },
           {
             "status": "rejected",
@@ -2757,11 +2757,6 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
-            "command": "flags"
-          },
-          {
-            "status": "rejected",
-            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
             "command": "migrate"
           },
           {
@@ -2852,6 +2847,19 @@
             "status": "rejected",
             "message": "--output-file is not valid with `fallow doctor`; doctor is read-only and writes its report to stdout",
             "command": "doctor"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json",
+              "compact",
+              "sarif",
+              "markdown",
+              "codeclimate"
+            ],
+            "message": "`fallow flags` writes the file of `--output-file` only with <formats>.",
+            "command": "flags"
           },
           {
             "status": "supported_with_formats",

@@ -1138,3 +1138,283 @@ fn unconfirmed_calls_with_different_default_providers_share_one_row() {
     let unique: rustc_hash::FxHashSet<&str> = fingerprints.iter().copied().collect();
     assert_eq!(unique.len(), fingerprints.len(), "{}", codeclimate.stdout);
 }
+
+#[test]
+fn flags_help_hides_rejected_globals_and_lists_output_file() {
+    let long = crate::common::run_fallow_raw(&["flags", "--help"]);
+    assert_eq!(long.code, 0, "stderr: {}", long.stderr);
+    let help_sub = crate::common::run_fallow_raw(&["help", "flags"]);
+    assert_eq!(help_sub.code, 0, "stderr: {}", help_sub.stderr);
+    let short = crate::common::run_fallow_raw(&["flags", "-h"]);
+    assert_eq!(short.code, 0, "stderr: {}", short.stderr);
+
+    for (label, text) in [
+        ("flags --help", &long.stdout),
+        ("help flags", &help_sub.stdout),
+        ("flags -h", &short.stdout),
+    ] {
+        assert!(
+            text.contains("--output-file"),
+            "{label} must advertise --output-file:\n{text}"
+        );
+        for rejected in [
+            "--ci",
+            "--fail-on-issues",
+            "--sarif-file",
+            "--json-file",
+            "--baseline",
+            "--save-baseline",
+            "--no-baseline",
+            "--fail-on-baseline-growth",
+            "--baseline-base",
+            "--lean",
+            "--full-tables",
+            "--group",
+            "--churn-file",
+            "--type-aware-project",
+            "--dupes-mode",
+        ] {
+            let found = text
+                .split(|c: char| c.is_whitespace() || c == ',' || c == '[' || c == ']')
+                .any(|token| token == rejected);
+            assert!(
+                !found,
+                "{label} must hide rejected option {rejected}:\n{text}"
+            );
+        }
+    }
+    assert!(
+        short
+            .stdout
+            .contains("supported formats: human, json, compact, sarif, markdown, codeclimate"),
+        "flags -h must list the formats supported by --output-file:\n{}",
+        short.stdout
+    );
+    assert!(
+        long.stdout.contains("--fail-on-regression"),
+        "flags --help must keep supported regression flags:\n{}",
+        long.stdout
+    );
+
+    // Optional-value and require-equals options must not swallow `--help`/`-h`,
+    // and `--format json --help` keeps its structured JSON envelope while still
+    // hiding rejected options.
+    for args in [
+        &["flags", "--save-regression-baseline", "--help"][..],
+        &["flags", "--save-regression-baseline", "-h"][..],
+        &[
+            "flags",
+            "--retirement",
+            "--flag-state",
+            "similar-code",
+            "--help",
+        ][..],
+    ] {
+        let out = crate::common::run_fallow_raw(args);
+        assert_eq!(out.code, 0, "{args:?} stderr: {}", out.stderr);
+        assert!(
+            out.stdout.contains("Usage: fallow flags"),
+            "{args:?} must render flags help:\n{}",
+            out.stdout
+        );
+        assert!(
+            !out.stdout.contains("--fail-on-issues"),
+            "{args:?} must hide --fail-on-issues:\n{}",
+            out.stdout
+        );
+    }
+
+    let json_help = crate::common::run_fallow_raw(&["flags", "--format", "json", "--help"]);
+    assert_eq!(json_help.code, 0, "stderr: {}", json_help.stderr);
+    let envelope: serde_json::Value =
+        serde_json::from_str(&json_help.stdout).expect("flags --format json --help emits JSON");
+    assert_eq!(envelope["exit_code"], 0);
+    let msg = envelope["message"].as_str().expect("message string");
+    assert!(msg.contains("--output-file"), "JSON help:\n{msg}");
+    assert!(!msg.contains("--fail-on-issues"), "JSON help:\n{msg}");
+
+    for args in [
+        &["similar-code", "help", "status"][..],
+        &["similar-code", "status", "-qh"][..],
+    ] {
+        let out = crate::common::run_fallow_raw(args);
+        assert_eq!(out.code, 0, "{args:?} stderr: {}", out.stderr);
+        assert!(
+            !out.stdout.contains("--output-file"),
+            "{args:?} must use curated status help without --output-file:\n{}",
+            out.stdout
+        );
+    }
+}
+
+#[test]
+fn flags_writes_all_supported_formats_to_output_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    for (format, file_name) in [
+        ("human", "flags.txt"),
+        ("json", "flags.json"),
+        ("compact", "flags.compact"),
+        ("sarif", "flags.sarif"),
+        ("markdown", "flags.md"),
+        ("codeclimate", "flags-cc.json"),
+    ] {
+        let out = dir.path().join(file_name);
+        let result = run_fallow(
+            "flags",
+            "feature-flag-suppression",
+            &[
+                "--no-cache",
+                "--format",
+                format,
+                "-o",
+                out.to_str().expect("utf8 path"),
+            ],
+        );
+        assert_eq!(result.code, 0, "{format} stderr: {}", result.stderr);
+        assert!(
+            result.stdout.is_empty(),
+            "{format} stdout must stay empty when -o is set, got: {}",
+            result.stdout
+        );
+        assert!(
+            result.stderr.contains("Report written to"),
+            "{format} stderr must confirm the written file, got: {}",
+            result.stderr
+        );
+        let written = std::fs::read_to_string(&out).expect("output file should exist");
+        assert!(
+            !written.is_empty(),
+            "{format} output file must contain the report"
+        );
+        assert!(
+            !written.contains('\u{1b}'),
+            "{format} output file must contain no ANSI escape codes"
+        );
+        assert!(
+            written.contains("FEATURE_NEW_CHECKOUT"),
+            "{format} output file must include the detected flag:\n{written}"
+        );
+        if matches!(format, "json" | "sarif" | "codeclimate") {
+            serde_json::from_str::<serde_json::Value>(&written)
+                .unwrap_or_else(|err| panic!("{format} file must be valid JSON: {err}\n{written}"));
+        }
+    }
+}
+
+#[test]
+fn flags_output_file_handles_empty_and_invalid_invocations() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let empty_out = dir.path().join("empty-human.txt");
+    let empty_result = run_fallow(
+        "flags",
+        "flags-none-default",
+        &[
+            "--no-cache",
+            "--quiet",
+            "-o",
+            empty_out.to_str().expect("utf8 path"),
+        ],
+    );
+    assert_eq!(empty_result.code, 0, "stderr: {}", empty_result.stderr);
+    assert!(empty_result.stdout.is_empty());
+    assert!(
+        !empty_result.stderr.contains("Report written to"),
+        "--quiet must suppress the confirmation"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&empty_out).expect("empty report file"),
+        "No feature flags detected\n"
+    );
+
+    let bad_out = dir.path().join("unsupported.txt");
+    let bad_result = run_fallow(
+        "flags",
+        "feature-flag-suppression",
+        &[
+            "--no-cache",
+            "--format",
+            "badge",
+            "-o",
+            bad_out.to_str().expect("utf8 path"),
+        ],
+    );
+    assert_eq!(bad_result.code, 2, "stderr: {}", bad_result.stderr);
+    assert!(
+        !bad_out.exists(),
+        "unsupported format must fail before creating the output file"
+    );
+    let existing = dir.path().join("keep.json");
+    std::fs::write(&existing, "keep-me").expect("write existing file");
+    let conflict_result = run_fallow(
+        "flags",
+        "flags-retirement",
+        &[
+            "--no-cache",
+            "--retirement",
+            "--flag-age",
+            "off",
+            "--min-age",
+            "1",
+            "-o",
+            existing.to_str().expect("utf8 path"),
+        ],
+    );
+    assert_eq!(
+        conflict_result.code, 2,
+        "stderr: {}",
+        conflict_result.stderr
+    );
+    assert_eq!(
+        std::fs::read_to_string(&existing).expect("existing file intact"),
+        "keep-me",
+        "invalid retirement options must fail before truncating --output-file"
+    );
+}
+
+#[test]
+fn flags_retirement_markdown_and_compact_match_stdout_when_written_to_output_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    for (format, file_name) in [
+        ("markdown", "retirement.md"),
+        ("compact", "retirement.compact"),
+    ] {
+        let stdout_run = run_fallow(
+            "flags",
+            "flags-retirement",
+            &[
+                "--no-cache",
+                "--quiet",
+                "--retirement",
+                "--flag-age",
+                "off",
+                "--format",
+                format,
+            ],
+        );
+        assert_eq!(stdout_run.code, 0, "stderr: {}", stdout_run.stderr);
+
+        let out = dir.path().join(file_name);
+        let file_run = run_fallow(
+            "flags",
+            "flags-retirement",
+            &[
+                "--no-cache",
+                "--quiet",
+                "--retirement",
+                "--flag-age",
+                "off",
+                "--format",
+                format,
+                "--output-file",
+                out.to_str().expect("utf8 path"),
+            ],
+        );
+        assert_eq!(file_run.code, 0, "stderr: {}", file_run.stderr);
+        assert!(file_run.stdout.is_empty());
+        assert_eq!(
+            std::fs::read_to_string(&out).expect("read retirement output file"),
+            stdout_run.stdout,
+            "{format} file output must match stdout byte for byte"
+        );
+    }
+}
