@@ -522,7 +522,7 @@ pub const fn mcp_supports(analysis: Analysis, scope: &Scope) -> bool {
 }
 
 /// Make an empty baseline with the production setting of the request.
-fn fallback_baseline(analysis: Analysis, scratch: &Path, production: bool) -> Value {
+pub fn fallback_baseline(analysis: Analysis, scratch: &Path, production: bool) -> PathBuf {
     let dir = tempfile::tempdir_in(scratch).expect("baseline project");
     std::fs::write(dir.path().join("package.json"), r#"{"name":"empty"}"#).expect("package");
     let file = scratch.join(format!(
@@ -540,7 +540,7 @@ fn fallback_baseline(analysis: Analysis, scratch: &Path, production: bool) -> Va
         }
         cli_envelope(&run_cli(dir.path(), &args));
     }
-    json!(file)
+    file
 }
 
 /// Run one analysis through the MCP server and return its envelope.
@@ -578,7 +578,7 @@ pub fn mcp_envelope(
         arguments["no_package_baselines"] = json!(true);
     }
     if path == McpPath::CliFallback {
-        arguments["baseline"] = fallback_baseline(analysis, scratch, scope.production);
+        arguments["baseline"] = json!(fallback_baseline(analysis, scratch, scope.production));
     }
     let envelope = server.call_tool("analyze", &arguments);
     // The test reader restores the health baseline to the summary. A
@@ -810,10 +810,7 @@ pub fn cli_finding_id_query(root: &Path, ids: &[String], baseline_dir: Option<&P
     let mut args = vec!["dead-code".to_string()];
     if let Some(dir) = baseline_dir {
         let file = fallback_baseline(Analysis::DeadCode, dir, false);
-        args.extend([
-            "--baseline".to_string(),
-            file.as_str().expect("baseline path").to_owned(),
-        ]);
+        args.extend(["--baseline".to_string(), file.display().to_string()]);
     }
     for id in ids {
         args.extend(["--finding-id".to_string(), id.clone()]);
@@ -864,7 +861,7 @@ pub fn mcp_finding_id_query(
         "finding_ids": ids,
     });
     if path == McpPath::CliFallback {
-        arguments["baseline"] = fallback_baseline(Analysis::DeadCode, scratch, false);
+        arguments["baseline"] = json!(fallback_baseline(Analysis::DeadCode, scratch, false));
     }
     let envelope = server.call_tool("analyze", &arguments);
     assert_eq!(

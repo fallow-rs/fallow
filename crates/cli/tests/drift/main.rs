@@ -2459,25 +2459,20 @@ fn every_verdict_command_row_has_an_i7_case() {
     }
 }
 
-/// First parallel I7 shard: standalone analysis commands and MCP CLI-fallback
-/// verdict parity, reusing the CLI JSON envelopes without initializing git.
+/// Compare the standalone gates and the MCP subprocess verdicts without Git.
 #[test]
 #[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]
 fn i7_standalone_and_mcp_verdicts_agree() {
     run_invariant("I7 (standalone/MCP)", |model| {
         let project = Project::new_without_git(model, true);
-        let mut cli_envelopes: BTreeMap<&str, Value> = BTreeMap::new();
         for command in VERDICT_COMMANDS
             .iter()
             .filter(|command| command.shard == VerdictShard::Standalone)
         {
             let runs = verdict_runs(&project, command, &[]);
-            if let Some(cmd) = command.args.first().copied() {
-                cli_envelopes.insert(cmd, runs.machine[0].1.clone());
-            }
             project.explain(invariants::i7_verdicts_agree(&runs))?;
         }
-        project.explain(mcp_verdicts_agree(&project, &cli_envelopes))
+        project.explain(mcp_verdicts_agree(&project))
     });
 }
 
@@ -2597,16 +2592,14 @@ fn verdict_runs(
     }
 }
 
-/// The MCP tools that wrap the CLI envelope state the verdict of the CLI run.
-/// The typed path runs `fallow_engine`, which runs no CLI gate and publishes no
-/// `gate_outcomes`, so only the CLI-fallback path is compared.
-fn mcp_verdicts_agree(project: &Project, cli_envelopes: &BTreeMap<&str, Value>) -> Verdict {
+/// The baseline that selects the subprocess route also adds a gate.
+/// Give both commands the same file to compare all gate outcomes.
+fn mcp_verdicts_agree(project: &Project) -> Verdict {
     let unscoped = Scope::default();
     let mut problems = Vec::new();
     for analysis in Analysis::ALL {
-        let cli = cli_envelopes
-            .get(analysis.cli_command())
-            .expect("standalone shard ran every analysis CLI command");
+        let file = surfaces::fallback_baseline(analysis, &project.scratch, false);
+        let cli = cli_analysis_envelope(analysis, &project.root, &unscoped, Some(&file));
         let mcp = with_server(|server| {
             mcp_envelope(
                 server,
@@ -2618,10 +2611,10 @@ fn mcp_verdicts_agree(project: &Project, cli_envelopes: &BTreeMap<&str, Value>) 
             )
         });
         let (cli_verdict, mcp_verdict) = (
-            invariants::stated_verdict(cli),
+            invariants::stated_verdict(&cli),
             invariants::stated_verdict(&mcp),
         );
-        if cli_verdict != mcp_verdict {
+        if cli_verdict != mcp_verdict || cli["gate_outcomes"] != mcp["gate_outcomes"] {
             problems.push(format!(
                 "{analysis:?}: CLI states {cli_verdict:?} ({}), MCP CliFallback states \
                  {mcp_verdict:?} ({})",
