@@ -252,9 +252,9 @@ gets the skill of the same version as the tools, with no separate install.
   It runs on every route that returns an envelope, the subprocess one in
   `captured_output_result`, Code Mode in `normalize_output`, and the typed one
   in `api_runtime::json_success`. The annotation is therefore route-complete;
-  the envelopes are not. `fallow_api` publishes no `gate_outcomes` from
+  the envelopes are not. `fallow_engine::programmatic` publishes no `gate_outcomes` from
   `serialize_audit_programmatic_json`, `serialize_combined_programmatic_json` or
-  `serialize_health_programmatic_json` (`crates/api/src/runtime_json.rs`), so a
+  `serialize_health_programmatic_json` (`crates/engine/src/programmatic/runtime_json.rs`), so a
   typed `audit` restates its diagnostics and its baseline and has no gate object
   to read. A tool whose gate the programmatic route cannot evaluate takes the
   CLI instead: `min_score` in the `health.rs` `requires_cli_fallback`, and
@@ -309,14 +309,14 @@ gets the skill of the same version as the tools, with no separate install.
   unknown and not resolved. Drift invariant I10 checks the ids on both
   paths.
 - `check_architecture` is the MCP surface of `fallow architecture`. It runs
-  `fallow_api::run_architecture` and returns the `kind: "architecture"`
+  `fallow_engine::programmatic::run_architecture` and returns the `kind: "architecture"`
   envelope. A `baseline` or `group_by` call runs `fallow architecture` as a
   subprocess, because the typed runner takes no baseline path and does not
   group. The typed runner applies the `baselines.dead_code` config key.
   Code Mode exposes it as `checkArchitecture` on the subprocess path, like
   `analyze`. The `analyze` tool keeps the architecture findings in its
   `kind: "dead-code"` result. Drift invariant I2 compares the CLI,
-  `fallow_api` and both MCP paths for this command.
+  `fallow_engine::programmatic` and both MCP paths for this command.
 - `mutation_plan` and `mutation_inspect` are the read-only halves of
   `fallow mutation`. `mutation_plan` calls `fallow_mutation_runner::plan_mutation` in
   process and serializes with
@@ -399,7 +399,7 @@ gets the skill of the same version as the tools, with no separate install.
 - Each Code Mode host call has exactly one backing, `CodeModeBacking::Api` or
   `CodeModeBacking::Subprocess`, derived from the single `api_route` match that
   also performs the dispatch, so no tool can be listed as in-process without a
-  route. `fallow-api` cancellation is cooperative: a deadline or a client cancel sets the call's
+  route. `fallow-engine` cancellation is cooperative: a deadline or a client cancel sets the call's
   token and the analysis stops at its next pipeline stage boundary, or inside
   the per-file parse loop, which is the one place work stops per item. That has
   no upper bound, because duplication detection and the dead-code detectors
@@ -451,7 +451,7 @@ gets the skill of the same version as the tools, with no separate install.
   than charging on arrival is what keeps the outcome independent of which worker
   reported first. Subprocess-backed elements overlap on a worker pool capped at
   `MAX_BATCH_CONCURRENCY`; in-process elements run one at a time on the calling
-  thread, because `fallow-api` stops only cooperatively and two concurrent
+  thread, because `fallow-engine` stops only cooperatively and two concurrent
   in-process analyses would be exactly the pile-up the abandoned-call
   accounting exists to prevent.
 - `max_output_bytes` bounds two independent things: the total fallow JSON read
@@ -485,13 +485,13 @@ gets the skill of the same version as the tools, with no separate install.
   concern, handled by `max_recorded_calls` above.
 - Keep tool ordering deterministic.
 - The `audit` and `check_health` typed routes resolve Istanbul coverage
-  through `fallow_api::coverage::resolve_coverage_inputs` with the CLI's
+  through `fallow_engine::programmatic::coverage::resolve_coverage_inputs` with the CLI's
   precedence (tool parameter, then `FALLOW_COVERAGE` / `FALLOW_COVERAGE_ROOT`,
   then `health.coverage` / `health.coverageRoot`). `tools/api_runtime.rs`
   reads the env vars once at the adapter boundary
   (`resolve_typed_coverage_inputs` takes the layer as `None` on every
   production call and injects it only in tests) and loads the config's
-  `health` section through `fallow_api::load_health_config` only when a higher
+  `health` section through `fallow_engine::programmatic::load_health_config` only when a higher
   layer leaves an input unset, so a typed call and its CLI fallback score CRAP
   from the same map (#2368). Three known costs of that boundary: the lazy load
   parses the project config once more than the analysis context does (a second
@@ -512,7 +512,7 @@ gets the skill of the same version as the tools, with no separate install.
   in the same way. An invalid `worsened` value takes the CLI route, so the CLI
   reports the error, as for `gate`. `css: false` turns
   styling off, as `--no-css` does, but `css: true` cannot override
-  `audit.css: false`, because the CLI has no flag for that. `fallow_api::run_audit` resolves the
+  `audit.css: false`, because the CLI has no flag for that. `fallow_engine::programmatic::run_audit` resolves the
   section after it loads the config, so an unset `AuditOptions` field means
   "use the config". The typed runners apply the baseline keys as the CLI
   does. `fallow_engine::baseline::effective_baseline` picks each file with the
@@ -532,7 +532,7 @@ gets the skill of the same version as the tools, with no separate install.
 - The typed routes run type-aware analysis only when the caller sets
   `AnalysisOptions.type_aware`. The CLI also turns it on from
   `FALLOW_TYPE_AWARE`, `audit.typeAware` (audit only) and
-  `typeAware.enabled`, with that precedence. `fallow_api` therefore refuses a
+  `typeAware.enabled`, with that precedence. `fallow_engine::programmatic` therefore refuses a
   run that these layers make type-aware with
   `FALLOW_TYPE_AWARE_CONFIG_UNSUPPORTED`: `run_dead_code`,
   `run_circular_dependencies`, `run_boundary_violations`, `run_audit`,
@@ -625,10 +625,10 @@ JSON-RPC.
 ## Finding-id queries
 
 - `analyze` accepts `finding_ids`. The typed path passes them to
-  `fallow_api::run_dead_code`; the CLI fallback passes one `--finding-id` per
+  `fallow_engine::programmatic::run_dead_code`; the CLI fallback passes one `--finding-id` per
   id. A query always runs the full dead-code family: `analyze_family` never
   routes it to the circular-dependency or boundary runner, because a missing id
-  there says nothing about the other families. `fallow_api` refuses
+  there says nothing about the other families. `fallow_engine::programmatic` refuses
   `finding_ids` on those runners with `FALLOW_UNSUPPORTED_OPTION`.
 - The response carries `finding_id_query`. Read the contract in
   [CLI internals](cli-internals.md): a missing id is resolved only when
@@ -805,7 +805,7 @@ The server advertises the tasks extension (`io.modelcontextprotocol/tasks`).
   runs type-aware analysis when a parameter asks for it (`type_aware: true`,
   `type_aware_projects` or `type_aware_require`), or when `FALLOW_TYPE_AWARE`
   or `typeAware.enabled` turns it on and the parameters leave the choice
-  open. `fallow_api::layers_turn_on_type_aware` decides the second case with
+  open. `fallow_engine::programmatic::layers_turn_on_type_aware` decides the second case with
   the precedence of the typed runners, which refuse that run and fall back
   to the type-aware CLI. It can read the config file, so the server calls it
   on a blocking thread. The check never fetches a remote `extends`, so a
@@ -865,7 +865,7 @@ CLI route uses the same order. Only when the audit detects no base does the
 typed route use `FALLOW_CHANGED_SINCE`; the CLI route then fails.
 
 The `production` parameter goes into `production_override` as it is. The
-resolver of `fallow-api` decides the production mode of each analysis: the
+resolver of `fallow-engine` decides the production mode of each analysis: the
 parameter, then the `FALLOW_PRODUCTION*` variable of the analysis, then
 `FALLOW_PRODUCTION`, then the config. The env policy of the engine
 (`crates/engine/src/resolved_run/env_policy.rs`) decides for each command
@@ -881,7 +881,7 @@ The parity matrix (`tests/fixtures/run-parity/cases/`) has two MCP rows in
 the options builder of the tool and resolves the run. The CLI route row
 compares the argv of the CLI route with the `cli.argv` of the case.
 
-`fallow_api::run_combined` sets
+`fallow_engine::programmatic::run_combined` sets
 `ComplexityOptions::config_activates_coverage_gaps` on its health section, so
 an enabled `coverage-gaps` rule reports coverage gaps on the Code Mode
 `combined` typed route, as on bare `fallow`. The typed combined envelope has

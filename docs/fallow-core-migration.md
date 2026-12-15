@@ -4,12 +4,12 @@
 top-level `fallow_core::analyze*` entry points plus the detector helpers under
 `fallow_core::analyze::*` emit deprecation warnings. `fallow-core` is published
 only because `fallow-engine` uses it as a private detector backend. Within the
-workspace, use the `fallow-api` runners or the typed `fallow-engine` layer
+workspace, use the typed `fallow_engine::programmatic` runners
 instead. These Rust crate APIs are integration seams for Fallow's own adapters,
 not semver-stable external consumer surfaces.
 
 Import options and results from their owning crates. Product adapters should
-call the typed `run_*` functions (`run_dead_code`, `run_duplication`,
+call the typed `run_*` functions (`run_dead_code`, `run_dupes`,
 `run_feature_flags`, `run_health`, `run_circular_dependencies`,
 `run_boundary_violations`) and serialize only at their own protocol boundary
 via the matching `serialize_*_programmatic_json` function.
@@ -25,7 +25,7 @@ For the contributor-facing crate rules, IO boundaries, contract rules, and
 final ownership policy, see [`architecture-invariants.md`](architecture-invariants.md).
 
 Fallow is a deterministic repo-intelligence engine. New analysis flows should
-start in `fallow-engine`, provide typed runs in `fallow-api`, and serialize
+start in `fallow_engine::programmatic` and serialize
 only at CLI, LSP, MCP, NAPI, CI, or other protocol boundaries.
 
 Use these boundaries when adding new product flows:
@@ -58,30 +58,33 @@ Use these boundaries when adding new product flows:
 
 | Deprecated `fallow_core` function | Replacement |
 | --- | --- |
-| `fallow_core::analyze`, `analyze_with_usages`, `analyze_with_trace`, `analyze_retaining_modules` | `fallow_api::run_dead_code` for typed output before serialization, or `fallow_engine` for lower-level in-process analysis |
-| Removed top-level wrappers such as `analyze_with_parse_result` and `analyze_project` | Use `fallow_engine::AnalysisSession` internally, or `fallow_api` for workspace programmatic flows |
-| `fallow_core::analyze::find_dead_code_full` | `fallow_api::run_dead_code` |
-| `find_unused_files` | `fallow_api::run_dead_code` |
-| `find_unused_exports` | `fallow_api::run_dead_code` |
-| `find_duplicate_exports` | `fallow_api::run_dead_code` |
-| `find_unused_dependencies` | `fallow_api::run_dead_code` |
-| `find_unused_members` | `fallow_api::run_dead_code` |
-| Catalog and dependency-override finders | `fallow_api::run_dead_code` |
-| `find_boundary_violations` | `fallow_api::run_boundary_violations` |
-| Removed `collect_feature_flags` and `correlate_with_dead_code` | `fallow_api::run_feature_flags` for typed output before serialization. The `guarded_dead_exports` field on each flag carries the dead-code correlation. |
+| `fallow_core::analyze`, `analyze_with_usages`, `analyze_with_trace`, `analyze_retaining_modules` | `fallow_engine::programmatic::run_dead_code` for typed output before serialization, or `fallow_engine` for lower-level in-process analysis |
+| Removed top-level wrappers such as `analyze_with_parse_result` and `analyze_project` | Use `fallow_engine::programmatic::AnalysisSession` internally, or `fallow_engine::programmatic` for workspace programmatic flows |
+| `fallow_core::analyze::find_dead_code_full` | `fallow_engine::programmatic::run_dead_code` |
+| `find_unused_files` | `fallow_engine::programmatic::run_dead_code` |
+| `find_unused_exports` | `fallow_engine::programmatic::run_dead_code` |
+| `find_duplicate_exports` | `fallow_engine::programmatic::run_dead_code` |
+| `find_unused_dependencies` | `fallow_engine::programmatic::run_dead_code` |
+| `find_unused_members` | `fallow_engine::programmatic::run_dead_code` |
+| Catalog and dependency-override finders | `fallow_engine::programmatic::run_dead_code` |
+| `find_boundary_violations` | `fallow_engine::programmatic::run_boundary_violations` |
+| Removed `collect_feature_flags` and `correlate_with_dead_code` | `fallow_engine::programmatic::run_feature_flags` for typed output before serialization. The `guarded_dead_exports` field on each flag carries the dead-code correlation. |
 
 For duplication clone detection, use
-`fallow_api::run_duplication`. For health, complexity, hotspots, targets, and
-coverage-gap output, use `fallow_api::run_health` or
-`fallow_api::run_health_with_runner` for typed output. If a Rust embedder needs
+`fallow_engine::programmatic::run_dupes`. For health, complexity, hotspots, targets, and
+coverage-gap output, use `fallow_engine::programmatic::run_health` or
+`fallow_engine::programmatic::run_health_with_runner` for typed output. If a Rust embedder needs
 JSON, call the matching `serialize_*_programmatic_json` function at its
 protocol boundary.
+
+For type-aware dead-code analysis, set `AnalysisOptions::semantic_refinement`
+to `Some(fallow_api::refine_programmatic_dead_code)` and select type-aware
+analysis in the request. The companion client stays in `fallow-api`.
 
 ## Minimal example
 
 ```rust
-use fallow_api::{DeadCodeOptions, run_dead_code};
-use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::{AnalysisOptions, DeadCodeOptions, run_dead_code};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let options = DeadCodeOptions {

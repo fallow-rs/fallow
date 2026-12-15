@@ -511,6 +511,18 @@ allow = [
 rule = "miri-build-compiles"
 builds = [["test"], ["test", "miri"]]
 
+# The engine is the one place that runs an analysis. A host maps arguments and renders.
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "analysis-runs-through-programmatic"
+paths = ["crates/cli/src", "crates/coverage-runner/src", "crates/lsp/src", "crates/mcp/src", "crates/napi/src"]
+deny = [
+    "fallow_engine::session::", "fallow_engine::dead_code::analyze", "fallow_engine::project_analysis::",
+    "fallow_api::runtime", "execute_health_inner",
+]
+scope = "production"
+message = "{path} runs an analysis stage directly. Call a run function of fallow_engine::programmatic"
+allow = []
+
 # No host may plan source edits. An empty allow list permits zero matches.
 [[workspace.metadata.fallow.boundaries.sources]]
 rule = "edits-planned-by-engine"

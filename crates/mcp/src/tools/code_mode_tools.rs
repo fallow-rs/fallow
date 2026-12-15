@@ -232,14 +232,14 @@ impl CodeModeTool {
 
 /// How Code Mode executes one host call.
 ///
-/// Standalone MCP tools always prefer `fallow-api`. Code Mode is stricter,
+/// Standalone MCP tools always prefer `fallow-engine`. Code Mode is stricter,
 /// because `timeout_ms` has to mean something inside a sandbox capped at 30
-/// seconds, and `fallow-api` cancellation is cooperative: the deadline asks an
+/// seconds, and `fallow-engine` cancellation is cooperative: the deadline asks an
 /// in-process analysis to stop, and it stops at its next stage boundary rather
 /// than immediately.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CodeModeBacking {
-    /// Runs in this process through `fallow-api`. The deadline both answers the
+    /// Runs in this process through `fallow-engine`. The deadline both answers the
     /// caller and sets the call's cancellation token.
     ///
     /// What that buys differs per route, and the difference is the reason this
@@ -260,7 +260,7 @@ pub(super) enum CodeModeBacking {
     /// replaced by cancellation.
     Api,
     /// Runs as a child `fallow` process that is killed when `timeout_ms`
-    /// expires. Either `fallow-api` has no programmatic route for the tool, or
+    /// expires. Either `fallow-engine` has no programmatic route for the tool, or
     /// the route exists and Code Mode trades its speed for a stop that is
     /// bounded rather than cooperative.
     Subprocess,
@@ -317,7 +317,7 @@ fn api_route(tool: CodeModeTool) -> Option<ApiRoute> {
             let params: ListBoundariesParams = parse_params(params)?;
             run_list_boundaries_api_value(&params, cancellation)
         }),
-        // `fallow-api` can run the first four and `check_architecture` (their
+        // `fallow-engine` can run the first four and `check_architecture` (their
         // standalone MCP tools do).
         // They stay on the subprocess because killing the child is the only
         // stop with an upper bound: cooperative cancellation unwinds at the
@@ -326,7 +326,7 @@ fn api_route(tool: CodeModeTool) -> Option<ApiRoute> {
         // additionally builds its own session below the API options, and
         // `audit` runs a second analysis in a temporary base worktree whose
         // cleanup under cancellation is unexamined. The rest have no
-        // `fallow-api` route at all.
+        // `fallow-engine` route at all.
         CodeModeTool::Analyze
         | CodeModeTool::CheckArchitecture
         | CodeModeTool::FindDupes
@@ -868,7 +868,7 @@ mod tests {
         );
     }
 
-    /// `fallow-api` can run these four, and their standalone MCP tools do.
+    /// `fallow-engine` can run these four, and their standalone MCP tools do.
     /// Code Mode does not, because it has to be able to stop them.
     #[test]
     fn whole_project_analyses_keep_the_killable_subprocess_path() {

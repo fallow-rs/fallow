@@ -21,7 +21,7 @@ Use this file for a fast architectural map before editing or reviewing.
   helpers.
 - `crates/report-protocol/`: language-neutral report contract (error document,
   gate outcomes, exit codes). It depends on no workspace crate.
-- `crates/api/`: typed programmatic runs and semantic companion support.
+- `crates/api/`: TypeScript and similar-code companion clients.
 - `crates/connect/`: HTTP clients, cloud authentication, CI posting, telemetry, feedback, and type-aware setup.
 - `crates/cli/`: CLI commands, fixes, terminal output, and format dispatch.
 - `crates/lsp/`: diagnostics, code actions, code lens, and hover.
@@ -97,7 +97,7 @@ Find the first incorrect stage before editing:
   its source. `env_policy.rs` is the table of the environment variables that
   each surface and command reads. `parity.rs` is the harness of the run
   parity matrix (`tests/fixtures/run-parity/cases/`). Each surface row wires
-  its real translator: `crates/api/src/run_parity_tests.rs`,
+  its real translator: `crates/engine/src/programmatic/run_parity_tests.rs`,
   `crates/napi/src/run_parity_tests.rs`, `crates/lsp/src/run_parity_tests.rs`,
   `crates/mcp/src/tools/run_parity_tests.rs` (the typed MCP row and the MCP
   CLI route row) and `editors/vscode/test/run-parity.test.ts`, which compares
@@ -107,7 +107,7 @@ Find the first incorrect stage before editing:
   orchestration and detection.
 - `crates/engine/src/similar_code.rs`: provider-neutral semantic candidate
   admission, vector validation, comparison, ranking, and stable identities.
-- `crates/api/src/similar_code/` and `runtime/similar_code.rs`: verified local
+- `crates/api/src/similar_code/` and its `runtime.rs`: verified local
   provider transport, vector cache, orchestration, inspect evidence, and verdict
   joining.
 - `crates/engine/src/health/`: scoring, hotspots, targets, and coverage gaps.
@@ -118,7 +118,7 @@ Find the first incorrect stage before editing:
   Hotspots, the human check split, orientation, and the audit branching split
   use it. Do not add a private copy. A caller that must also skip other paths
   adds them on top.
-- `crates/api/src/runtime/`: typed programmatic run entry points.
+- `crates/engine/src/programmatic/runtime/`: typed programmatic run entry points.
 - `crates/output/src/explain/` contains rule descriptions and examples.
 - `crates/output/src/released_skills.rs` reads the skills that
   `crates/output/build/embed_skills.rs` embeds for the CLI and MCP.

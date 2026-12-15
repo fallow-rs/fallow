@@ -22,7 +22,7 @@ use super::cancellation::{
 ///
 /// `cancellation` must be the token in the call's `AnalysisOptions`. When the
 /// deadline passes or the client cancels the request, this sets the token, so
-/// the analysis stops at its next `fallow-api` stage boundary, and returns a
+/// the analysis stops at its next `fallow-engine` stage boundary, and returns a
 /// structured error at once. That stop is cooperative: the call is counted in
 /// [`ABANDONED_API_CALLS`] until the worker ends, the same total Code Mode
 /// reads before it starts in-process work.

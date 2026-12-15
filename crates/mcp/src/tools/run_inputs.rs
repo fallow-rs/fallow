@@ -3,7 +3,7 @@
 //! [`typed_call`] is the one place that builds the shared analysis options of
 //! a typed tool: the environment scope of the tool, the production parameter,
 //! the MCP surface and the environment snapshot of the call. The resolver of
-//! `fallow-api` then decides the production mode of each analysis from the
+//! `fallow-engine` then decides the production mode of each analysis from the
 //! tool parameters, the `FALLOW_PRODUCTION*` variables that the MCP surface
 //! reads for the command, and the config. In test builds, `TypedTool::entry`
 //! names the programmatic entry of each tool for the parity rows. Each
@@ -19,7 +19,7 @@ use fallow_engine::programmatic::run::{EnvSnapshot, HostInputs, Surface};
 
 use super::api_runtime::{EnvScope, SharedParams, shared_analysis_options};
 
-/// A tool that runs in process through `fallow-api`.
+/// A tool that runs in process through `fallow-engine`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum TypedTool {
     Analyze,
@@ -99,7 +99,7 @@ impl TypedTool {
         Self::ALL.into_iter().find(|tool| tool.name() == name)
     }
 
-    /// The entry that the `fallow-api` runner of the tool uses, with the
+    /// The entry that the `fallow-engine` runner of the tool uses, with the
     /// production parameters of an audit or a combined call. The parity rows
     /// resolve the run of a call with this entry. Each runner names its own
     /// entry, so this table does not decide the production mode of a tool
@@ -227,7 +227,7 @@ pub(super) struct AuditProduction {
 /// The API call of one typed tool.
 #[derive(Debug)]
 pub(super) struct TypedCall {
-    /// The runner of `fallow-api` that the tool calls.
+    /// The runner of `fallow-engine` that the tool calls.
     #[cfg(test)]
     pub entry: ProgrammaticEntry,
     /// The analysis options of the call. A tool sets its own fields on top

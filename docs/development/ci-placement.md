@@ -175,7 +175,7 @@ A fifth job runs the seed sweep of the surface differential in
 `crates/mcp/tests/integration/surface_differential`. The oracle generates a
 monorepo and runs each surface on its real path: the `fallow` binary, the
 `fallow-mcp` binary over stdio (typed route and CLI route), the `fallow-lsp`
-binary over the Language Server Protocol, the `fallow_api` calls of the Node
+binary over the Language Server Protocol, the `fallow_engine::programmatic` calls of the Node
 bindings, and the built Node bindings when `FALLOW_SURFACE_NODE_ADDON` names
 the `crates/napi` directory. It compares normalized facts, not wire formats:
 

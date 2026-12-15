@@ -1,6 +1,6 @@
 //! Applies a saved duplication baseline to a report.
 //!
-//! The CLI and the typed runners of `fallow_api` share this step. Each caller
+//! The CLI and the typed runners of `fallow_engine::programmatic` share this step. Each caller
 //! reads the file and reports the result in its own way.
 
 use std::path::Path;

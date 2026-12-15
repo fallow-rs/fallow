@@ -3,7 +3,7 @@
 //! Precedence: a baseline flag, then `--no-baseline`, then the `baselines`
 //! section.
 //!
-//! The CLI and the typed runners of `fallow_api` share these rules, so both
+//! The CLI and the typed runners of `fallow_engine::programmatic` share these rules, so both
 //! load the same file for the same config.
 
 use std::path::{Path, PathBuf};

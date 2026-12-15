@@ -27,7 +27,7 @@ has attached attribution and converted paths to project-relative paths.
 report to the same renderers as a live analysis.
 
 `fallow-output` builds the check, duplication, combined, audit and list
-documents and their groups. The adapters in `crates/api/src/runtime_json.rs`
+documents and their groups. The adapters in `crates/engine/src/programmatic/runtime_json.rs`
 supply engine data, such as clone fingerprints and the audit base snapshot.
 Keep those dependencies in the API. CLI, MCP and Node consumers use the
 same projection at the JSON boundary.

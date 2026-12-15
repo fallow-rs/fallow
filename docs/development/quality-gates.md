@@ -284,7 +284,7 @@ Focused integration checks:
   extraction or analysis changes that must not change the output. See
   [No-change evidence](#no-change-evidence-for-extraction-and-analysis-changes).
 - `cargo test -p fallow-cli --test drift -- --include-ignored` for changes to a finding that the
-  CLI, MCP, and `fallow_api` all report. Build `fallow-mcp` first; see the
+  CLI, MCP, and `fallow_engine::programmatic` all report. Build `fallow-mcp` first; see the
   [drift contract](drift-contract.md).
 - `cargo test -p fallow-cli --lib architecture_boundaries` for Rust changes
   that add a `fallow_core::` call to an engine adapter, an `env!` macro, or a
@@ -693,8 +693,10 @@ Each gate fails the run:
   - `hosts-use-engine` rejects dependencies on the CLI and core from LSP,
     MCP and Node. `no-facade-reexports` checks all of `crates/api/src/` for
     public imports from upstream crates, including absolute and grouped
-    imports. `no-facade-type-aliases` permits one local alias in each of
-    `audit_complexity.rs` and `audit_run/mod.rs`.
+    imports. `no-facade-type-aliases` rejects public type aliases there.
+  - `analysis-runs-through-programmatic` checks production code in the CLI,
+    LSP, MCP and Node. Call the run functions in `fallow_engine::programmatic`
+    to start analysis and to select the artifacts that a host needs.
   - `explicit-type-reexports` rejects a glob re-export of the internal type
     modules from `fallow-engine` and `fallow-api`.
   - `miri-build-compiles` finds a path from `cfg(test)` code to an item that
