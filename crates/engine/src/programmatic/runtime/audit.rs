@@ -165,7 +165,7 @@ fn audit_in_context(
         ));
     }
 
-    if analysis.semantic_refinement.is_none() {
+    if !type_aware_config::resolves_refinement(&analysis) {
         type_aware_config::reject_config_type_aware(
             &options.analysis.type_aware,
             &run,

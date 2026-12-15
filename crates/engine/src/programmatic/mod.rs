@@ -43,7 +43,7 @@ pub use list_runtime::{
 };
 pub use runtime::gates::{
     self, AnalysisKind, AnalysisSelection, ArchitectureSelection, BaselinePaths, GateOptions,
-    RegressionOptions, SkippedFiles,
+    RegressionOptions, SkippedFiles, TypeAwarePolicy,
     health::{HealthReportOptions, HealthRequest},
 };
 pub use runtime::{AuditComparisonRun, AuditRequest, PreparedAudit};

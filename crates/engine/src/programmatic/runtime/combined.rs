@@ -327,7 +327,7 @@ fn run_typed_combined(
         // health from config. The shared-session paths below do not pass
         // through the checks of `run_dead_code` and `run_health`, so the
         // check runs here.
-        let run = if options.analysis.semantic_refinement.is_none()
+        let run = if !super::type_aware_config::resolves_refinement(&options.analysis)
             && (options.flags.contains(CombinedFlags::DEAD_CODE)
                 || options.flags.contains(CombinedFlags::HEALTH))
         {

@@ -286,7 +286,7 @@ fn resolve_check<'a>(
     options: &'a DeadCodeOptions,
     resolved: &ProgrammaticAnalysisContext,
 ) -> ProgrammaticResult<(ResolvedRun, std::borrow::Cow<'a, DeadCodeOptions>)> {
-    if options.analysis.semantic_refinement.is_some() {
+    if super::type_aware_config::resolves_refinement(&options.analysis) {
         let run = resolve_dead_code_run(options, &ProgrammaticEntry::DeadCode)?;
         let mut effective = options.clone();
         super::type_aware_config::resolve_for_host(&mut effective.analysis, &run)?;

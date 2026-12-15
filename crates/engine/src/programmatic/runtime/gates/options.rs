@@ -62,6 +62,17 @@ pub enum SkippedFiles {
     Explain,
 }
 
+/// Which layers can request the semantic companion for a graph analysis.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TypeAwarePolicy {
+    /// The host handles implicit requests. Explicit options still apply.
+    #[default]
+    Explicit,
+    /// Resolve options, environment and project configuration in the runner.
+    Configured,
+}
+
 /// Inputs shared by standalone reports and the sections of a combined run.
 #[derive(Clone, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(default, deny_unknown_fields)]
@@ -72,6 +83,8 @@ pub struct GateOptions {
     pub skip_analyses: Vec<super::AnalysisKind>,
     /// Select the architecture findings of a combined run or audit.
     pub architecture: ArchitectureSelection,
+    /// Select how the host handles implicit type-aware requests.
+    pub type_aware_policy: TypeAwarePolicy,
     /// Explicit files for each analysis.
     pub baselines: BaselinePaths,
     /// Compare against these saved counts when present.

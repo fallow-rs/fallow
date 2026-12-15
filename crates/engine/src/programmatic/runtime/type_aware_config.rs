@@ -38,11 +38,19 @@ pub(super) fn resolved_options(run: &ResolvedRun) -> ProgrammaticResult<TypeAwar
     })
 }
 
+/// A host may supply the callback for explicit requests and handle
+/// configuration requests itself. Only the host can select this policy.
+pub(super) fn resolves_refinement(analysis: &AnalysisOptions) -> bool {
+    analysis.semantic_refinement.is_some()
+        && (analysis.type_aware.enabled.is_some()
+            || analysis.gates.type_aware_policy == super::gates::TypeAwarePolicy::Configured)
+}
+
 pub(super) fn resolve_for_host(
     analysis: &mut AnalysisOptions,
     run: &ResolvedRun,
 ) -> ProgrammaticResult<()> {
-    if analysis.semantic_refinement.is_some() {
+    if resolves_refinement(analysis) {
         analysis.type_aware = resolved_options(run)?;
     }
     Ok(())
@@ -159,11 +167,11 @@ impl<'a> ConfigLocation<'a> {
     }
 }
 
-/// Return true when a config or environment request would need a companion
-/// that the caller did not supply. An explicit choice takes precedence.
+/// Return true if the environment or project settings request type-aware
+/// analysis and the caller did not set an explicit option.
 #[must_use]
 pub fn layers_turn_on_type_aware(analysis: &AnalysisOptions) -> bool {
-    if analysis.type_aware.enabled.is_some() || analysis.semantic_refinement.is_some() {
+    if analysis.type_aware.enabled.is_some() {
         return false;
     }
     let Ok(root) = crate::programmatic::context::resolve_analysis_root(analysis.root.as_deref())

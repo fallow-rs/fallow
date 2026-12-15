@@ -185,6 +185,39 @@ fn missing_companion_records_a_fallback_but_a_failed_query_keeps_the_rules() {
 }
 
 #[test]
+fn configured_refinement_requires_a_host_opt_in() {
+    let (dir, mut analysis) = project();
+    fs::write(
+        dir.path().join(".fallowrc.json"),
+        r#"{"typeAware":{"enabled":true}}"#,
+    )
+    .expect("config");
+    analysis.semantic_refinement = Some(|_, _, _, _| {
+        Err(fallow_output::ProgrammaticError::new("missing", 2)
+            .with_code(super::semantic::SIDECAR_NOT_FOUND))
+    });
+    let mut options = DeadCodeOptions {
+        analysis,
+        ..Default::default()
+    };
+    assert!(super::super::type_aware_config::layers_turn_on_type_aware(
+        &options.analysis
+    ));
+    let error = crate::programmatic::run_dead_code(&options).expect_err("host handles config");
+    assert_eq!(
+        error.code.as_deref(),
+        Some(crate::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED)
+    );
+    options.analysis.gates.type_aware_policy = super::TypeAwarePolicy::Configured;
+    let run = crate::programmatic::run_dead_code(&options).expect("configured request");
+    let report = crate::programmatic::serialize_dead_code_programmatic_json(run).expect("report");
+    assert_eq!(
+        report["gate_outcomes"]["type-aware-fallback"]["status"],
+        "skipped"
+    );
+}
+
+#[test]
 fn gate_options_round_trip_and_keep_omitted_defaults() {
     let json = serde_json::json!({
         "group_by": "directory",

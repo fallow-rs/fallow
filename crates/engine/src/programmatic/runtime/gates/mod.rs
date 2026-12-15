@@ -8,6 +8,7 @@ pub mod health;
 mod options;
 pub use options::{
     ArchitectureSelection, BaselinePaths, GateOptions, RegressionOptions, SkippedFiles,
+    TypeAwarePolicy,
 };
 mod selection;
 pub use selection::{AnalysisKind, AnalysisSelection};
