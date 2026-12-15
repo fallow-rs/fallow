@@ -21,6 +21,10 @@ name = "fallow-schema-emit"
 path = "src/bin/schema_emit.rs"
 required-features = ["schema-emit"]
 
+[[example]]
+name = "mutation-extension-host"
+path = "tests/common/mutation_extension_host.rs"
+
 [features]
 # Keep the default feature sets identical in CLI and workspace builds.
 mutation = ["dep:fallow-mutation-runner", "dep:fallow-mutation", "fallow-type-aware/mutation", "fallow-engine/mutation"]
@@ -117,6 +121,7 @@ path = "src/lib.rs"
 doctest = false
 
 [dev-dependencies]
+ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
 # Decode captured coverage uploads in integration fixtures.
 flate2.workspace = true
 semver = { workspace = true }

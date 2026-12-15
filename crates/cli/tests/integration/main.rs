@@ -223,6 +223,8 @@ mod migrate_tests;
 mod monorepo_report_paths_tests;
 mod mutation_cause_tests;
 mod mutation_explicit_diff_tests;
+#[cfg(feature = "mutation")]
+mod mutation_extension_tests;
 mod mutation_laws_cli_tests;
 mod mutation_runner_check_tests;
 #[cfg(unix)]
