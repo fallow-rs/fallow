@@ -2,16 +2,18 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use fallow_config::{OutputFormat, ResolvedConfig};
-use fallow_engine::change_scope::{ChangeScope, ChangeScopeOwner, ChangeScopeRequest};
+use fallow_engine::{
+    change_scope::{ChangeScope, ChangeScopeOwner, ChangeScopeRequest},
+    duplicates::apply_top,
+    workspace_scope::WorkspaceScope,
+};
 use fallow_types::duplicates::{DefaultIgnoreSkips, DuplicationReport};
 
 use self::baseline_file::apply_duplication_baseline;
-use crate::baseline::DuplicationBaselineData;
-use crate::check::resolve_workspace_scope;
-use crate::report;
-use crate::{error::emit_input_error, exit_codes::INVALID_INPUT};
-use fallow_engine::duplicates::apply_top;
-use fallow_engine::workspace_scope::WorkspaceScope;
+use crate::{
+    baseline::DuplicationBaselineData, check::resolve_workspace_scope, error::emit_input_error,
+    exit_codes::INVALID_INPUT, report,
+};
 
 #[derive(Clone, Copy, clap::ValueEnum)]
 pub enum DupesMode {
@@ -328,14 +330,17 @@ fn filter_dupes_report(
         None if opts.use_shared_diff_index => crate::report::ci::diff_filter::shared_diff_index(),
         None => None,
     };
-    let ws_roots = resolve_workspace_scope(
-        opts.root,
-        opts.workspace,
-        opts.changed_workspaces,
-        &config.workspace_patterns,
-        opts.output,
-    )?;
-    let ws_roots = WorkspaceScope::with_root(ws_roots, opts.scope.as_ref());
+    let ws_roots = WorkspaceScope::with_root(
+        resolve_workspace_scope(
+            opts.root,
+            opts.workspace,
+            opts.changed_workspaces,
+            &config.workspace_patterns,
+            &config.ignore_workspaces,
+            opts.output,
+        )?,
+        opts.scope.as_ref(),
+    );
     fallow_engine::duplicates::apply_scope(
         report,
         &fallow_engine::duplicates::DuplicationScope {
@@ -679,46 +684,31 @@ pub fn run_dupes(opts: &DupesOptions<'_>) -> ExitCode {
     ) {
         return code;
     }
-    let _probes =
-        crate::combined::report_probes::begin(&crate::combined::report_probes::ProbeRequest {
-            root: opts.root,
-            next_steps: if matches!(opts.output, OutputFormat::Json)
-                && crate::report::suggestions::suggestions_enabled()
-                && opts.trace.is_none()
-            {
-                crate::combined::report_probes::NextStepsProbes::Dupes
-            } else {
-                crate::combined::report_probes::NextStepsProbes::None
-            },
-            head: false,
-            snapshot_impact: false,
-        });
-    let result = match execute_dupes(opts) {
-        Ok(r) => r,
-        Err(code) => return code,
-    };
-    analysis::print_run_notes(&result, opts);
-    let resolver = match crate::build_ownership_resolver(
-        opts.group_by,
-        opts.root,
-        result.config.codeowners.as_deref(),
-        &result.config.workspace_patterns,
-        opts.output,
-    ) {
-        Ok(r) => r,
-        Err(code) => return code,
-    };
-    print_dupes_result_with_grouping(DupesResultGroupingInput {
-        result: &result,
-        quiet: opts.quiet,
-        opt_out_scope: DupesOptOutScope::Subcommand,
-        explain: opts.explain,
-        group_by: resolver,
-        summary: opts.summary,
-        summary_heading: true,
-        show_explain_tip: true,
-        json_style: opts.json_style,
-    })
+    let _probes = crate::combined::report_probes::begin(&analysis::dupes_probe_request(opts));
+    execute_dupes(opts)
+        .and_then(|result| {
+            analysis::print_run_notes(&result, opts);
+            let group_by = crate::build_ownership_resolver(
+                opts.group_by,
+                opts.root,
+                result.config.codeowners.as_deref(),
+                &result.config.workspace_patterns,
+                &result.config.ignore_workspaces,
+                opts.output,
+            )?;
+            Ok(print_dupes_result_with_grouping(DupesResultGroupingInput {
+                result: &result,
+                quiet: opts.quiet,
+                opt_out_scope: DupesOptOutScope::Subcommand,
+                explain: opts.explain,
+                group_by,
+                summary: opts.summary,
+                summary_heading: true,
+                show_explain_tip: true,
+                json_style: opts.json_style,
+            }))
+        })
+        .unwrap_or_else(|code| code)
 }
 
 /// Emit a stderr timing panel for `fallow dupes --performance`. Stays out of

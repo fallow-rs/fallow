@@ -313,6 +313,7 @@ pub fn process_external_plugins(
     all_deps: &[String],
     root: &Path,
     discovered_files: &[PathBuf],
+    ignored_workspaces: Option<(&Path, &fallow_config::BoundIgnoreWorkspacesSnapshot)>,
     result: &mut AggregatedPluginResult,
 ) {
     for ext in external_plugins {
@@ -329,9 +330,13 @@ pub fn process_external_plugins(
             );
             if !ext.manifest_entries.is_empty() {
                 result.entry_patterns.extend(
-                    crate::plugins::manifest_entries::evaluate_manifest_entries(ext, root)
-                        .into_iter()
-                        .map(|rule| (rule, ext.name.clone())),
+                    crate::plugins::manifest_entries::evaluate_manifest_entries(
+                        ext,
+                        root,
+                        ignored_workspaces,
+                    )
+                    .into_iter()
+                    .map(|rule| (rule, ext.name.clone())),
                 );
             }
             result.config_patterns.extend(ext.config_patterns.clone());

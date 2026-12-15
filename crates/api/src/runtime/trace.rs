@@ -319,7 +319,7 @@ pub fn run_trace_clone(
             &ProgrammaticEntry::Duplication,
         )?;
         let session = duplication::load_duplication_session(&options.duplication, &resolved, &run)?;
-        validate_workspace_selection(&resolved, session.workspaces())?;
+        validate_workspace_selection(&resolved, &session)?;
         resolved.ensure_not_cancelled("duplication detection")?;
         let dupes_config =
             duplication::build_dupes_config(&options.duplication, &session.config().duplicates);
@@ -569,7 +569,7 @@ fn load_trace_session(
         resolved,
         run,
     )?;
-    validate_workspace_selection(resolved, session.workspaces())?;
+    validate_workspace_selection(resolved, &session)?;
     Ok(session)
 }
 

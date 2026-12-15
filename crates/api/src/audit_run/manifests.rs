@@ -70,7 +70,11 @@ impl AuditManifestDeltas {
     pub fn read(
         input: &ManifestReadInput<'_>,
         workspace_patterns: impl FnOnce() -> Vec<String>,
-        workspace_scope: impl FnOnce(&[WorkspaceInfo]) -> Option<WorkspaceScope>,
+        ignore_workspaces: impl FnOnce() -> fallow_config::IgnoreWorkspacesMatcher,
+        workspace_scope: impl FnOnce(
+            &[WorkspaceInfo],
+            &fallow_config::IgnoreWorkspacesMatcher,
+        ) -> Option<WorkspaceScope>,
     ) -> Self {
         let root = input.root;
         let mut manifests: Vec<(String, &PathBuf)> = input
@@ -85,11 +89,16 @@ impl AuditManifestDeltas {
         if manifests.is_empty() {
             return Self::default();
         }
-        let workspaces = fallow_engine::discover::discover_workspace_packages_with_patterns(
+        let ignore_workspaces = ignore_workspaces();
+        let workspaces = fallow_engine::discover::discover_workspace_packages_with_ignores(
             root,
             &workspace_patterns(),
+            &ignore_workspaces,
         );
-        if let Some(scope) = workspace_scope(&workspaces) {
+        if !ignore_workspaces.is_empty() {
+            manifests.retain(|(_, abs)| !ignore_workspaces.is_ignored_path(root, abs));
+        }
+        if let Some(scope) = workspace_scope(&workspaces, &ignore_workspaces) {
             manifests.retain(|(_, abs)| scope.contains(abs));
         }
         if manifests.is_empty() {
@@ -319,5 +328,77 @@ rename to nested/packages/web/package.json
         let manifest = root.path().join("package.json");
         std::os::unix::fs::symlink(&target, &manifest).expect("symlink");
         assert_eq!(read_head(root.path(), &manifest), None);
+    }
+
+    #[test]
+    fn ignored_workspace_manifest_is_excluded_and_dep_on_ignored_workspace_is_external() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root_buf = dunce::canonicalize(dir.path()).expect("canonical temp dir");
+        let root = root_buf.as_path();
+        let git = |args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .args(args)
+                .current_dir(root)
+                .status()
+                .expect("git");
+            assert!(status.success(), "git {args:?} failed");
+        };
+        git(&["init", "-b", "main"]);
+        git(&["config", "user.email", "test@example.com"]);
+        git(&["config", "user.name", "Test"]);
+        std::fs::create_dir_all(root.join("apps/web")).expect("create apps/web");
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"name":"root","private":true,"workspaces":["apps/*","services/*"]}"#,
+        )
+        .expect("write root package.json");
+        std::fs::write(
+            root.join("apps/web/package.json"),
+            r#"{"name":"@app/web","dependencies":{}}"#,
+        )
+        .expect("write web package.json");
+        git(&["add", "."]);
+        git(&["commit", "-m", "base"]);
+
+        // Add ignored services/api and add a semver dependency on it from apps/web.
+        std::fs::create_dir_all(root.join("services/api")).expect("create services/api");
+        std::fs::write(
+            root.join("services/api/package.json"),
+            r#"{"name":"@app/api","dependencies":{"lodash":"^4.17.21"}}"#,
+        )
+        .expect("write api package.json");
+        std::fs::write(
+            root.join("apps/web/package.json"),
+            r#"{"name":"@app/web","dependencies":{"@app/api":"^1.0.0"}}"#,
+        )
+        .expect("update web package.json");
+
+        let mut changed = FxHashSet::default();
+        changed.insert(root.join("services/api/package.json"));
+        changed.insert(root.join("apps/web/package.json"));
+        let input = ManifestReadInput {
+            root,
+            base_ref: "main",
+            changed_files: &changed,
+            renames: &[],
+            shared_diff: None,
+        };
+        let matcher = fallow_config::IgnoreWorkspacesMatcher::compile(&["services/*".to_owned()]);
+        let deltas = AuditManifestDeltas::read(&input, Vec::new, || matcher.clone(), |_, _| None);
+        assert!(
+            deltas.workspace_packages_added().is_empty(),
+            "new ignored workspace must not appear in workspace_packages_added: {:?}",
+            deltas.workspace_packages_added()
+        );
+        let anchors = deltas.dependency_anchors(None);
+        assert_eq!(anchors.len(), 1);
+        assert_eq!(anchors[0].manifest, "apps/web/package.json");
+        assert_eq!(
+            anchors[0].kind,
+            crate::decision_surface::DependencyChangeKind::Added,
+            "semver dependency on ignored workspace must classify as external Added, matching diff_risk"
+        );
+        assert_eq!(anchors[0].entries.len(), 1);
+        assert_eq!(anchors[0].entries[0].name, "@app/api");
     }
 }

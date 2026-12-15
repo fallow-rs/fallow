@@ -207,9 +207,10 @@ impl DependencyClasses {
             match workspaces.filter(|_| config.ignore_patterns.user_pattern_count() == 0) {
                 Some(ws) => ws,
                 None => {
-                    owned_workspaces = fallow_config::discover_workspaces_with_patterns(
+                    owned_workspaces = fallow_config::discover_workspaces_for_patterns_and_ignores(
                         &config.root,
                         &config.workspace_patterns,
+                        &config.ignore_workspaces,
                     );
                     &owned_workspaces
                 }

@@ -139,6 +139,7 @@ fn build_health_group_resolver(
         opts.root,
         config.codeowners.as_deref(),
         &config.workspace_patterns,
+        &config.ignore_workspaces,
         opts.output,
     )
 }
@@ -227,6 +228,7 @@ fn build_health_scope_inputs<'a>(
         opts.workspace,
         opts.changed_workspaces,
         &config.workspace_patterns,
+        &config.ignore_workspaces,
         opts.output,
     )?;
     let ws_roots =

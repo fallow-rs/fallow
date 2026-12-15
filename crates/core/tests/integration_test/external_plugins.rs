@@ -13,6 +13,7 @@ fn external_plugin_config(root: &std::path::Path) -> fallow_config::ResolvedConf
         entry: vec![],
         support_entry: vec![],
         ignore_patterns: vec![],
+        ignore_workspaces: vec![],
         ignore_findings: vec![],
         framework: vec![],
         workspaces: None,

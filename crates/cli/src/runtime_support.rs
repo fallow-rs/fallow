@@ -150,6 +150,7 @@ pub fn build_ownership_resolver(
     root: &Path,
     codeowners_path: Option<&str>,
     workspace_patterns: &[String],
+    ignore_workspaces: &fallow_config::IgnoreWorkspacesMatcher,
     output: OutputFormat,
 ) -> Result<Option<crate::report::OwnershipResolver>, ExitCode> {
     build_ownership_resolver_for_mode(
@@ -157,6 +158,7 @@ pub fn build_ownership_resolver(
         root,
         codeowners_path,
         workspace_patterns,
+        ignore_workspaces,
         output,
     )
 }
@@ -167,6 +169,7 @@ pub fn build_ownership_resolver_for_mode(
     root: &Path,
     codeowners_path: Option<&str>,
     workspace_patterns: &[String],
+    ignore_workspaces: &fallow_config::IgnoreWorkspacesMatcher,
     output: OutputFormat,
 ) -> Result<Option<crate::report::OwnershipResolver>, ExitCode> {
     let Some(mode) = group_by else {
@@ -194,9 +197,10 @@ pub fn build_ownership_resolver_for_mode(
         },
         GroupByMode::Directory => Ok(Some(crate::report::OwnershipResolver::Directory)),
         GroupByMode::Package => {
-            let workspaces = fallow_engine::discover::discover_workspace_packages_with_patterns(
+            let workspaces = fallow_engine::discover::discover_workspace_packages_with_ignores(
                 root,
                 workspace_patterns,
+                ignore_workspaces,
             );
             if workspaces.is_empty() {
                 Err(crate::error::emit_input_error(

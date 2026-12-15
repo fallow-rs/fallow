@@ -738,7 +738,7 @@ fn finish_dead_code_results(
     let change_scope =
         resolved.change_scope(global_files, session.config(), session.workspaces())?;
     let unscoped_keys = if capture_unscoped_keys {
-        let workspace_roots = workspace_roots_for_session(resolved, session.workspaces())?;
+        let workspace_roots = workspace_roots_for_session(resolved, session)?;
         if workspace_roots.is_some() {
             fallow_engine::dead_code::apply_scope(
                 results,
@@ -1131,7 +1131,7 @@ fn apply_dead_code_scope(
     change_scope: Option<&ChangeScope>,
     results: &mut AnalysisResults,
 ) -> ProgrammaticResult<()> {
-    let workspace_roots = workspace_roots_for_session(resolved, session.workspaces())?;
+    let workspace_roots = workspace_roots_for_session(resolved, session)?;
     let files = file_scope(options, session.root());
     fallow_engine::dead_code::apply_scope(
         results,

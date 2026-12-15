@@ -24,8 +24,8 @@ use crate::external_plugin::{ExternalPluginDef, resolve_external_plugins};
 
 use super::{
     BoundaryConfig, CacheConfig, FallowConfig, FindingIgnoreMatcher, IgnoreDependencyMatcher,
-    IgnoreExportsUsedInFileConfig, IgnorePatternSet, ProductionConfig, SecurityConfig,
-    TypeAwareConfig, UnusedComponentPropsConfig,
+    IgnoreExportsUsedInFileConfig, IgnorePatternSet, IgnoreWorkspacesMatcher, ProductionConfig,
+    SecurityConfig, TypeAwareConfig, UnusedComponentPropsConfig,
 };
 
 /// Rule for ignoring specific exports in matching files.
@@ -247,6 +247,10 @@ pub struct ResolvedConfig {
     /// are excluded from discovery entirely, unless a `!` entry in
     /// `ignorePatterns` lifts them (issue #2940).
     pub ignore_patterns: IgnorePatternSet,
+    /// Compiled `ignoreWorkspaces` matcher and bound ignored-workspace root
+    /// index; matching workspaces are left out of workspace discovery, file
+    /// discovery, and the module graph.
+    pub ignore_workspaces: IgnoreWorkspacesMatcher,
     /// How many globs at the FRONT of [`Self::ignore_patterns`] came from the
     /// user's `ignorePatterns` (the `!` exceptions are not globs of this
     /// union and do not count). The rest, in order, are
@@ -905,6 +909,7 @@ fn compile_ignore_dependency_override_rules(
 struct CompiledIgnoreSettings {
     patterns: IgnorePatternSet,
     user_pattern_count: usize,
+    workspaces: IgnoreWorkspacesMatcher,
     findings: FindingIgnoreMatcher,
     unresolved_imports: Vec<PathMatcher>,
     exports: Vec<CompiledIgnoreExportRule>,
@@ -917,6 +922,7 @@ fn compile_ignore_settings(config: &FallowConfig) -> CompiledIgnoreSettings {
     CompiledIgnoreSettings {
         patterns,
         user_pattern_count,
+        workspaces: IgnoreWorkspacesMatcher::compile(&config.ignore_workspaces),
         findings: FindingIgnoreMatcher::compile(&config.ignore_findings),
         unresolved_imports: compile_ignore_unresolved_imports(&config.ignore_unresolved_imports),
         exports: compile_ignore_export_rules(&config.ignore_exports),
@@ -1186,6 +1192,7 @@ impl FallowConfig {
             entry_patterns: self.entry,
             support_entry_patterns: self.support_entry,
             ignore_patterns: compiled_ignores.patterns,
+            ignore_workspaces: compiled_ignores.workspaces,
             user_ignore_pattern_count: compiled_ignores.user_pattern_count,
             entry_pattern_effect: EntryEffectRecord::default(),
             circular_dependencies_allow_effect: EntryEffectRecord::default(),
@@ -1430,6 +1437,16 @@ impl ResolvedConfig {
 mod tests;
 
 impl ResolvedConfig {
+    /// Whether `relative` (a project-root-relative path) is excluded from
+    /// analysis by `ignorePatterns` or by `ignoreWorkspaces`.
+    #[must_use]
+    pub fn is_path_ignored(&self, relative: &Path) -> bool {
+        self.ignore_patterns.is_match(relative)
+            || self
+                .ignore_workspaces
+                .is_ignored_relative_for(&self.root, relative)
+    }
+
     /// Whether the run reads the call facts of the modules: the
     /// `constant-parameter` rule is on, globally or in an override, a
     /// `proof-producer` rule names a `module` factory, or a section set

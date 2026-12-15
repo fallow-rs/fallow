@@ -563,6 +563,7 @@ mod tests {
             circular_dependencies_allow_effect: fallow_config::EntryEffectRecord::default(),
             ignore_list_effect: fallow_config::IgnoreListEffect::default(),
             ignore_patterns: fallow_config::IgnorePatternSet::empty(),
+            ignore_workspaces: fallow_config::IgnoreWorkspacesMatcher::empty(),
             user_ignore_pattern_count: 0,
             ignore_findings: fallow_config::FindingIgnoreMatcher::default(),
             output: OutputFormat::Json,

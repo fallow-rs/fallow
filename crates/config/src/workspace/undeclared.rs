@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 
 use super::{
     WorkspaceDiagnostic, WorkspaceDiagnosticKind, WorkspaceInfo, collect_declared_patterns,
-    deno_json::manifest_declares_package, dir_has_package_manifest, negation::NegatedPatterns,
+    deno_json::{load_member_package_manifest, manifest_declares_package},
+    dir_has_package_manifest,
+    negation::NegatedPatterns,
     nested_project::is_nested_project,
 };
 
@@ -35,6 +37,24 @@ pub fn find_undeclared_workspaces_with_ignores(
     root: &Path,
     declared: &[WorkspaceInfo],
     ignore_patterns: &crate::IgnorePatternSet,
+) -> Vec<WorkspaceDiagnostic> {
+    find_undeclared_workspaces_with_workspace_ignores(
+        root,
+        declared,
+        ignore_patterns,
+        &crate::IgnoreWorkspacesMatcher::empty(),
+    )
+}
+
+/// Like [`find_undeclared_workspaces_with_ignores`], also skipping directories
+/// excluded by `ignoreWorkspaces` so ignored workspaces never surface as
+/// undeclared-workspace diagnostics.
+#[must_use]
+pub fn find_undeclared_workspaces_with_workspace_ignores(
+    root: &Path,
+    declared: &[WorkspaceInfo],
+    ignore_patterns: &crate::IgnorePatternSet,
+    ignore_workspaces: &crate::IgnoreWorkspacesMatcher,
 ) -> Vec<WorkspaceDiagnostic> {
     let declared_patterns = collect_declared_patterns(root, &[]).unwrap_or_default();
     if declared_patterns.is_empty() {
@@ -69,6 +89,7 @@ pub fn find_undeclared_workspaces_with_ignores(
             canonical_root: &canonical_root,
             declared_roots: &declared_roots,
             ignore_patterns,
+            ignore_workspaces,
             negated: &negated,
             undeclared: &mut undeclared,
         };
@@ -93,6 +114,7 @@ struct UndeclaredScanInput<'a> {
     canonical_root: &'a Path,
     declared_roots: &'a rustc_hash::FxHashSet<PathBuf>,
     ignore_patterns: &'a crate::IgnorePatternSet,
+    ignore_workspaces: &'a crate::IgnoreWorkspacesMatcher,
     negated: &'a NegatedPatterns,
     undeclared: &'a mut Vec<WorkspaceDiagnostic>,
 }
@@ -123,6 +145,7 @@ fn check_undeclared(dir: &Path, input: &mut UndeclaredScanInput<'_>) {
         return;
     }
     if is_ignored_scan_dir(input.root, dir, input.ignore_patterns)
+        || is_ignored_workspace_candidate(input.root, dir, input.ignore_workspaces)
         || input.negated.excludes(input.root, dir)
     {
         return;
@@ -148,4 +171,24 @@ pub(super) fn is_ignored_scan_dir(
         || ignore_patterns.excludes(format!("{relative_str}/package.json").as_str())
         || ignore_patterns.excludes(format!("{relative_str}/deno.json").as_str())
         || ignore_patterns.excludes(format!("{relative_str}/deno.jsonc").as_str())
+}
+
+fn is_ignored_workspace_candidate(
+    root: &Path,
+    dir: &Path,
+    ignore_workspaces: &crate::IgnoreWorkspacesMatcher,
+) -> bool {
+    if ignore_workspaces.is_empty() {
+        return false;
+    }
+    if ignore_workspaces.is_ignored_path(root, dir) {
+        return true;
+    }
+    let relative = dir.strip_prefix(root).unwrap_or(dir);
+    let relative_str = relative.to_string_lossy().replace('\\', "/");
+    let pkg_name = load_member_package_manifest(dir)
+        .ok()
+        .flatten()
+        .map(|(name, _, _)| name);
+    ignore_workspaces.matches_dir_and_name(&relative_str, pkg_name.as_deref())
 }
