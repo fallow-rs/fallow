@@ -72,12 +72,13 @@ const MAX_INSPECT_RELATED_TESTS: usize = 50;
 const MODULE_REFERENCE_NAME: &str = "<module>";
 const INSPECT_CHURN_WINDOW_MONTHS: u64 = 6;
 
-#[derive(Clone, Copy)]
-struct PhaseCompleteness {
-    discovery: bool,
-    extraction: bool,
-    embedding: bool,
-    comparison: bool,
+fallow_types::flag_set! {
+    struct PhaseCompleteness {
+        DISCOVERY,
+        EXTRACTION,
+        EMBEDDING,
+        COMPARISON,
+    }
 }
 
 trait RuntimeEmbedder {
@@ -106,7 +107,10 @@ impl RuntimeEmbedder for VerifiedProviderEmbedder<'_> {
 
 impl PhaseCompleteness {
     const fn all_complete(self) -> bool {
-        self.discovery && self.extraction && self.embedding && self.comparison
+        self.contains(PhaseCompleteness::DISCOVERY)
+            && self.contains(PhaseCompleteness::EXTRACTION)
+            && self.contains(PhaseCompleteness::EMBEDDING)
+            && self.contains(PhaseCompleteness::COMPARISON)
     }
 }
 
@@ -857,13 +861,13 @@ fn build_completion(
             path: None,
         });
     }
-    let phase_completeness = PhaseCompleteness {
-        discovery: omitted_files == 0,
-        extraction: extraction_is_complete(&extraction.skips, extraction.source_read_failures),
-        embedding: missing_vectors == 0 && embedding.truncated_functions == 0,
-        comparison: comparison.status
+    let phase_completeness = fallow_types::flag_set!(PhaseCompleteness {
+        DISCOVERY: omitted_files == 0,
+        EXTRACTION: extraction_is_complete(&extraction.skips, extraction.source_read_failures),
+        EMBEDDING: missing_vectors == 0 && embedding.truncated_functions == 0,
+        COMPARISON: comparison.status
             == fallow_engine::similar_code::SimilarCodeCompletionStatus::Complete,
-    };
+    });
     let complete = phase_completeness.all_complete()
         && diagnostics
             .iter()
@@ -1348,10 +1352,7 @@ fn enrich_churn(
         session.root(),
         &since,
         &session.config().cache_dir,
-        session
-            .config()
-            .runtime
-            .contains(fallow_config::ResolvedConfigFlags::NO_CACHE),
+        session.config().no_cache(),
     ) else {
         result.diagnostics.push(enrichment_diagnostic(
             "FALLOW_SIMILAR_CODE_CHURN_UNAVAILABLE",
@@ -1641,18 +1642,18 @@ fn phases(
     vec![
         phase(
             SimilarCodePhase::Discovery,
-            phase_status(completeness.discovery),
+            phase_status(completeness.contains(PhaseCompleteness::DISCOVERY)),
             admitted_files,
             Some(total_files),
-            (!completeness.discovery)
+            (!completeness.contains(PhaseCompleteness::DISCOVERY))
                 .then(|| "the file admission limit omitted source files".to_owned()),
         ),
         phase(
             SimilarCodePhase::Extraction,
-            phase_status(completeness.extraction),
+            phase_status(completeness.contains(PhaseCompleteness::EXTRACTION)),
             extracted_functions,
             None,
-            (!completeness.extraction).then(|| {
+            (!completeness.contains(PhaseCompleteness::EXTRACTION)).then(|| {
                 if source_read_failures > 0 {
                     "one or more admitted source files could not be read".to_owned()
                 } else {
@@ -1670,10 +1671,10 @@ fn phases(
         ),
         phase(
             SimilarCodePhase::Embedding,
-            phase_status(completeness.embedding),
+            phase_status(completeness.contains(PhaseCompleteness::EMBEDDING)),
             embedded_functions,
             Some(selected_functions),
-            (!completeness.embedding).then(|| {
+            (!completeness.contains(PhaseCompleteness::EMBEDDING)).then(|| {
                 if missing_vectors > 0 {
                     "the provider did not return every selected vector".to_owned()
                 } else if truncated_functions > 0 {
@@ -1692,10 +1693,10 @@ fn phases(
         ),
         phase(
             SimilarCodePhase::Comparison,
-            phase_status(completeness.comparison),
+            phase_status(completeness.contains(PhaseCompleteness::COMPARISON)),
             comparisons,
             None,
-            (!completeness.comparison)
+            (!completeness.contains(PhaseCompleteness::COMPARISON))
                 .then(|| "comparison limits omitted candidate pairs".to_owned()),
         ),
         phase(
