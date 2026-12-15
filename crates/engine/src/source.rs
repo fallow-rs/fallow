@@ -32,14 +32,28 @@ pub fn suppression_markers(path: &std::path::Path, source: &str) -> Vec<Suppress
     fallow_extract::suppression_markers_for_file(path, source)
 }
 
-/// The source files that an analysis of `config` reads.
+/// The files that an analysis of `config` reads suppression comments from.
+pub struct SuppressionFiles {
+    /// The analyzed source files.
+    pub sources: Vec<std::path::PathBuf>,
+    /// The `pnpm-workspace.yaml` files whose catalogs the analysis reads.
+    pub pnpm_workspaces: Vec<std::path::PathBuf>,
+}
+
+/// The files that an analysis of `config` reads suppression comments from.
 #[must_use]
-pub fn analysis_source_files(config: &fallow_config::ResolvedConfig) -> Vec<std::path::PathBuf> {
-    crate::discover::prepare_analysis_discovery(config)
+pub fn suppression_files(config: &fallow_config::ResolvedConfig) -> SuppressionFiles {
+    let discovery = crate::discover::prepare_analysis_discovery(config);
+    let pnpm_workspaces = crate::core_backend::pnpm_catalog_files(config, discovery.workspaces());
+    let sources = discovery
         .into_files()
         .into_iter()
         .map(|file| file.path)
-        .collect()
+        .collect();
+    SuppressionFiles {
+        sources,
+        pnpm_workspaces,
+    }
 }
 
 /// On-demand, transient function extraction for local similar-code inference.

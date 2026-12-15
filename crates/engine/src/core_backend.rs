@@ -727,3 +727,12 @@ impl BackendPluginRegistry {
 pub fn test_file_patterns() -> impl Iterator<Item = &'static str> {
     fallow_core::discover::test_file_patterns()
 }
+
+/// The `pnpm-workspace.yaml` files whose catalogs an analysis of `config`
+/// reads.
+pub fn pnpm_catalog_files(
+    config: &ResolvedConfig,
+    workspaces: &[fallow_config::WorkspaceInfo],
+) -> Vec<PathBuf> {
+    fallow_core::analyze::pnpm_catalog_files(config, workspaces)
+}

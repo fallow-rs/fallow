@@ -15,10 +15,6 @@ use super::suppression_tokens::{BOUNDARY_CODES, TokenRewrite, suppression_token}
 /// The text that each line suppression comment starts with.
 const MARKER: &str = "fallow-ignore-";
 
-/// The pnpm workspace file. Its `#` comments can suppress an unused catalog
-/// entry.
-const PNPM_WORKSPACE: &str = "pnpm-workspace.yaml";
-
 /// A token replacement: byte offset, old length, new text.
 type Replacement = (usize, usize, String);
 
@@ -32,8 +28,8 @@ struct Rewrite {
     boundary_comments: usize,
 }
 
-/// Add an edit for each analyzed source file and for `pnpm-workspace.yaml`
-/// when they have a v3 suppression token.
+/// Add an edit for each analyzed source file and each `pnpm-workspace.yaml`
+/// of an analyzed catalog when they have a v3 suppression token.
 ///
 /// # Errors
 ///
@@ -48,10 +44,11 @@ pub(super) fn add_edits(plan: &mut Plan, settings: &FallowConfig) -> Result<(), 
         true,
         None,
     );
-    let mut files = fallow_engine::source::analysis_source_files(&resolved);
-    files.sort();
+    let files = fallow_engine::source::suppression_files(&resolved);
+    let mut sources = files.sources;
+    sources.sort();
     let mut boundary_comments = 0;
-    for path in files {
+    for path in sources {
         let edit = Edit::read(&plan.root, &path)?;
         if !edit.before.contains(MARKER) {
             continue;
@@ -59,8 +56,9 @@ pub(super) fn add_edits(plan: &mut Plan, settings: &FallowConfig) -> Result<(), 
         let rewrite = rewrite_source(&path, &edit.before);
         boundary_comments += add_rewrite(plan, edit, rewrite)?;
     }
-    let path = plan.root.join(PNPM_WORKSPACE);
-    if path.is_file() {
+    let mut workspaces = files.pnpm_workspaces;
+    workspaces.sort();
+    for path in workspaces {
         let edit = Edit::read(&plan.root, &path)?;
         if edit.before.contains(MARKER) {
             let rewrite = rewrite_workspace(&edit.before);
