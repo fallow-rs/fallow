@@ -505,7 +505,7 @@ impl ModuleInfoExtractor {
                     let Some(id) = class.id.as_ref() else {
                         continue;
                     };
-                    (id.name.as_str(), FunctionTypeAliasBinding::NonFunction)
+                    (id.name.as_str(), FunctionTypeAliasBinding::LocalClass)
                 }
                 Statement::TSNamespaceDeclaration(namespace) => (
                     namespace.id.name.as_str(),
@@ -582,6 +582,7 @@ impl ModuleInfoExtractor {
                     FunctionTypeAliasBinding::Function(params) => Some(params),
                     FunctionTypeAliasBinding::Store(_)
                     | FunctionTypeAliasBinding::ClassSelf
+                    | FunctionTypeAliasBinding::LocalClass
                     | FunctionTypeAliasBinding::NonFunction => None,
                 };
             }

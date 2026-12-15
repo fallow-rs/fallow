@@ -781,18 +781,32 @@ error by suppressing a downstream detector.
   call of a project function with a shallow-safe body is not a sink. A body
   is shallow-safe when it calls only the shallow builtins of the global
   `Object` in `SHALLOW_OBJECT_BUILTINS` (`Object.assign` only into a fresh
-  object), and writes a member only one level deep on a fresh local. A
-  module that binds the name `Object` has no shallow-safe body. A fresh
+  object), the pure builtins of `Math`, `Number`, and `Array.isArray`, or the
+  pure global numeric functions (`Number`, `BigInt`, `isFinite`, `isNaN`,
+  `parseInt`, `parseFloat`), and writes a member only one level deep on a
+  fresh local. Each shallow-safe proof records the builtin globals it used.
+  A module that binds, writes, deletes, or escapes any of those globals
+  (directly or through a global-object alias such as `globalThis.Math`)
+  keeps the sink. A fresh
   local is a binding that the function declares in its own scope with an
   object literal, `Object.assign({}, ...)` or `Object.create(null)`, and
   never reassigns. The function has no other binding of that name, also not
   in an inner block or a nested function. Any
   other call (also a recursive call), a deeper write, a write to a parameter
   or an outer binding, `new`, a tagged template, `import()` and `delete`
-  keep the sink. Extraction applies this check to local functions and inline
-  methods (`visit_impl_security_local_callees.rs`), and records the export
+  keep the sink. Extraction applies this check to local functions, inline
+  methods, and local class methods (`visit_impl_security_local_callees.rs`),
+  and records the export
   names of the shallow-safe module-scope functions in
-  `ModuleInfo::inert_function_exports`. The tainted-sink analysis follows a
+  `ModuleInfo::inert_function_exports`. A formal parameter without a default
+  initializer whose type is a pure non-string scalar function (such as
+  `(n: number) => number`, or a non-generic local alias of one) or a local
+  class with inert methods also clears its matching calls when no call
+  argument uses a type assertion, no class in the module extends that class,
+  and the receiver, class, and prototype are not written or escaped.
+  Initialized variables require a shallow-safe or `new Class()` initializer
+  value; variable type annotations do not override unknown initializers.
+  The tainted-sink analysis follows a
   static named or default `import` of a bare callee one hop to its target
   module and reads that list. The call must be in
   `ModuleInfo::imported_call_sites`, which holds a call only when semantic

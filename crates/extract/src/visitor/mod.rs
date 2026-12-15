@@ -439,6 +439,7 @@ enum FunctionTypeAliasBinding {
     /// `type X = ReturnType<typeof useFooStore>`, mapped to `useFooStore`.
     Store(String),
     ClassSelf,
+    LocalClass,
     NonFunction,
 }
 
