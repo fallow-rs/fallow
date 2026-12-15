@@ -13,6 +13,8 @@ use super::{
     node_module_register_specifier, normalize_module_file_relative_path, pino_factory_callee_name,
 };
 
+#[path = "visit_impl_babel_core.rs"]
+mod visit_babel_core;
 #[path = "visit_impl_commands.rs"]
 mod visit_commands;
 #[path = "visit_impl_path_references.rs"]
@@ -20,7 +22,8 @@ mod visit_path_references;
 #[path = "visit_impl_vite_config.rs"]
 mod visit_vite_config;
 
-pub(in crate::visitor) use visit_vite_config::ViteBindingKind;
+pub(in crate::visitor) use visit_babel_core::BabelCoreBindingKind;
+pub(in crate::visitor) use visit_vite_config::{ScopedApiBinding, ViteBindingKind};
 
 /// Incremental cache of whether the current module imports or requires
 /// Node runtime APIs (pino, `node:module`, `child_process`, or command runners).
@@ -86,6 +89,7 @@ impl ModuleInfoExtractor {
         self.try_record_node_module_register(expr);
         self.try_record_child_process_fork(expr);
         self.try_record_vite_config_file(expr);
+        self.try_record_babel_core_plugins(expr);
         self.try_record_command_call(expr);
         self.try_record_require_of_module_path(expr);
         self.try_record_module_path_reference(expr);

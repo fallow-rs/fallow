@@ -643,7 +643,7 @@ impl ModuleInfoExtractor {
         }
     }
 
-    fn push_package_path_references(&mut self, references: Vec<String>) {
+    pub(in crate::visitor) fn push_package_path_references(&mut self, references: Vec<String>) {
         for package_name in references {
             if !self.package_path_references.contains(&package_name) {
                 self.package_path_references.push(package_name);

@@ -227,6 +227,15 @@ impl ParsedConfigAst<'_, '_> {
         .unwrap_or_default()
     }
 
+    pub(crate) fn babel_options_packages(&self) -> Vec<String> {
+        self.read(|program| {
+            read_each_config(program, |obj| {
+                Some(fallow_extract::collect_babel_options_packages(obj))
+            })
+        })
+        .unwrap_or_default()
+    }
+
     pub(crate) fn shallow_strings(&self, key: &str) -> Vec<String> {
         self.read(|program| {
             read_each_config(program, |obj| {

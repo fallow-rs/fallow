@@ -24,6 +24,7 @@
 pub mod alchemy;
 mod asset_url;
 pub mod astro;
+mod babel;
 mod binding_references;
 pub mod cache;
 pub(crate) mod complexity;
@@ -100,6 +101,9 @@ use rayon::prelude::*;
 use cache::CacheStore;
 use fallow_types::discover::{DiscoveredFile, FileId};
 
+pub use babel::{
+    collect_babel_options_packages, resolve_babel_plugin_name, resolve_babel_preset_name,
+};
 pub use fallow_types::extract::{
     AngularComponentFieldArrayTypeFact, AngularTemplateMemberAccessFact, AngularThisSpreadFact,
     ClassHeritageInfo, ClassThisMemberAccessFact, ClassThisWholeObjectUseFact,
