@@ -901,8 +901,8 @@ fn check_flags_parity(root: &std::path::Path, root_str: &str) {
     let cli_flags = cli_envelope(&run_cli(root, &["flags".to_string()]));
     let mcp_flags = with_server(|server| {
         server.call_tool(
-            "feature_flags",
-            &json!({ "root": root_str, "no_cache": true }),
+            "analyze",
+            &json!({ "kind":"flags", "root": root_str, "no_cache": true }),
         )
     });
     let api_flags = api_feature_flags(root);
@@ -927,7 +927,7 @@ fn check_flags_parity(root: &std::path::Path, root_str: &str) {
         !expected.is_empty(),
         "auxiliary control must detect a feature flag: {cli_flags}"
     );
-    assert_eq!(flag_keys(&mcp_flags), expected, "MCP feature_flags differs");
+    assert_eq!(flag_keys(&mcp_flags), expected, "MCP analyze flags differs");
     assert_eq!(
         flag_keys(&api_flags),
         expected,
@@ -939,13 +939,13 @@ fn check_suppressions_parity(root: &std::path::Path, root_str: &str) {
     let cli_supps = cli_envelope(&run_cli(root, &["suppressions".to_string()]));
     let mcp_supps = with_server(|server| {
         server.call_tool(
-            "list_suppressions",
-            &json!({ "root": root_str, "no_cache": true }),
+            "project",
+            &json!({ "view":"suppressions", "root": root_str, "no_cache": true }),
         )
     });
     assert_eq!(
         cli_supps["files"], mcp_supps["files"],
-        "CLI suppressions and MCP list_suppressions differ"
+        "CLI suppressions and MCP project suppressions differ"
     );
     assert!(
         cli_supps["summary"]["total"].as_u64().unwrap_or(0) >= 1,
@@ -964,8 +964,8 @@ fn check_decision_surface_parity(root: &std::path::Path, root_str: &str) {
     ));
     let mcp_ds = with_typed_server(|server| {
         server.call_tool(
-            "decision_surface",
-            &json!({ "root": root_str, "base": BASE_REF, "no_cache": true }),
+            "audit",
+            &json!({ "view":"decision-surface", "root": root_str, "base": BASE_REF, "no_cache": true }),
         )
     });
     let api_ds = api_decision_surface(root);
@@ -1001,7 +1001,11 @@ fn check_decision_surface_parity(root: &std::path::Path, root_str: &str) {
             .any(|(_, category)| category == "dependency"),
         "auxiliary control must emit a dependency decision for added-dep: {expected:?}"
     );
-    assert_eq!(ds_keys(&mcp_ds), expected, "MCP decision_surface differs");
+    assert_eq!(
+        ds_keys(&mcp_ds),
+        expected,
+        "MCP audit decision-surface differs"
+    );
     assert_eq!(
         ds_keys(&api_ds),
         expected,

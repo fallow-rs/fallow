@@ -45,16 +45,16 @@ impl Fixture {
         }
         let tools = dir.path().join("bin");
         std::fs::create_dir(&tools).expect("bin dir");
-        let fallow = stub(&tools, "fallow", r#"{"kind":"js"}"#);
+        let fallow = stub(&tools, "fallow", r#"{"protocol_version":1,"kind":"js"}"#);
         let cargo_fallow = stub(
             &tools,
             "cargo-fallow",
-            r#"{"kind":"rust","language":"rust"}"#,
+            r#"{"protocol_version":1,"kind":"rust","language":"rust"}"#,
         );
         let server = FallowMcp {
             binary: fallow.to_string_lossy().into_owned(),
             cargo_fallow: cargo_fallow.to_string_lossy().into_owned(),
-            tool_router: FallowMcp::tool_router(),
+            tool_router: FallowMcp::public_router(),
             confirm_timeout: crate::tools::CONFIRM_TIMEOUT,
             tasks: crate::tasks::TaskStore::new(),
             code_mode_worker: None,
@@ -91,7 +91,7 @@ async fn analyze_on_a_rust_root_runs_the_combined_check() {
     };
     let result = fixture
         .server
-        .analyze(Parameters(params))
+        .run_analyze(Parameters(params))
         .await
         .expect("result");
     assert_eq!(json_of(&result)["language"], "rust");

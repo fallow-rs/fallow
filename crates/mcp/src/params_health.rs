@@ -124,15 +124,9 @@ pub struct HealthParams {
     /// Only analyze production code (excludes tests, stories, dev files).
     pub production: Option<bool>,
 
-    /// Save a vital signs snapshot. Provide a file path, or omit value for default (`.fallow/snapshots/{timestamp}.json`, with a `-2`, `-3` suffix when a snapshot of the same second exists).
-    /// The path must resolve inside the project root, its Git work tree, the CI workspace or a temp directory.
-    /// A relative path resolves against the working directory of the MCP
-    /// server, not against `root`, so pass an absolute path.
-    pub save_snapshot: Option<String>,
-
     /// Compare results against a saved baseline file. Only new findings (not in the baseline) are reported.
     /// `summary.baseline_staleness` reports how much of the baseline still matches: read `gate_trips`
-    /// to see whether entries have gone stale (re-save with `save_baseline`), and read `change_scoped`
+    /// to see whether entries have gone stale, and read `change_scoped`
     /// first, because a narrowed run can report `matched_entries: 0` on a healthy baseline.
     /// `scope_reasons` names the channels that narrowed it.
     /// An incompatible file or a missing analysis section fails the comparison.
@@ -141,12 +135,6 @@ pub struct HealthParams {
     /// Ignore the `baselines` config section, which hides findings by
     /// default, and report every finding. Not with `baseline`.
     pub no_baseline: Option<bool>,
-
-    /// Save current results as a baseline file for future comparisons. The path
-    /// must resolve inside the project root, its Git work tree, the CI workspace or a temp directory.
-    /// A relative path resolves against the working directory of the MCP
-    /// server, not against `root`, so pass an absolute path.
-    pub save_baseline: Option<String>,
 
     /// Match health findings by function identity.
     pub baseline_mode: Option<BaselineModeParam>,

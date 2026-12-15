@@ -22,7 +22,9 @@ use rmcp::task_manager::{TaskContext, TaskExit, TaskFuture, TaskManager, TaskOpt
 use serde::de::DeserializeOwned;
 use tokio_util::sync::CancellationToken;
 
-use crate::params::{AnalyzeParams, AuditParams, FindSimilarCodeParams, MutationPlanParams};
+use crate::params::{
+    AnalyzeParams, AuditParams, DecisionSurfaceParams, FindSimilarCodeParams, MutationPlanParams,
+};
 
 /// The default deadline of a tool call that runs as a task. A task frees the
 /// client from its request timeout, so the server default of 120 s would only
@@ -122,11 +124,20 @@ impl TaskPace {
 /// `FALLOW_TYPE_AWARE` and the project config can turn type-aware analysis
 /// on, so the check of `analyze` can read the config file.
 pub async fn task_pace(request: &CallToolRequestParams) -> Option<TaskPace> {
+    let args = request.arguments.clone().unwrap_or_default();
+    let kind = crate::routes::group(&request.name)?.validate(&args).ok()?;
     match request.name.as_ref() {
+        "audit" if kind == "decision-surface" => {
+            parses::<DecisionSurfaceParams>(request).then_some(TaskPace::Short)
+        }
         "audit" => parses::<AuditParams>(request).then_some(TaskPace::Short),
-        "mutation_plan" => parses::<MutationPlanParams>(request).then_some(TaskPace::Short),
-        "find_similar_code" => parses::<FindSimilarCodeParams>(request).then_some(TaskPace::Long),
-        "analyze" => {
+        "mutation" if kind == "plan" => {
+            parses::<MutationPlanParams>(request).then_some(TaskPace::Short)
+        }
+        "similar_code" if kind == "find" => {
+            parses::<FindSimilarCodeParams>(request).then_some(TaskPace::Long)
+        }
+        "analyze" if matches!(kind, "combined" | "dead-code") => {
             let params = arguments::<AnalyzeParams>(request)?;
             match tokio::task::spawn_blocking(move || {
                 crate::tools::analyze_runs_type_aware(&params)
@@ -266,11 +277,15 @@ mod tests {
             Some(TaskPace::Short)
         );
         assert_eq!(
-            task_pace(&request("mutation_plan", empty.clone())).await,
+            task_pace(&request("mutation", serde_json::json!({"action":"plan"}))).await,
             Some(TaskPace::Short)
         );
         assert_eq!(
-            task_pace(&request("find_similar_code", empty.clone())).await,
+            task_pace(&request(
+                "similar_code",
+                serde_json::json!({"action":"find"})
+            ))
+            .await,
             Some(TaskPace::Long)
         );
         assert_eq!(
@@ -289,7 +304,7 @@ mod tests {
         assert_eq!(
             task_pace(&request(
                 "analyze",
-                serde_json::json!({ "type_aware": false })
+                serde_json::json!({ "kind":"dead-code", "type_aware": false })
             ))
             .await,
             None
@@ -297,7 +312,7 @@ mod tests {
         assert_eq!(
             task_pace(&request(
                 "analyze",
-                serde_json::json!({ "type_aware": true })
+                serde_json::json!({ "kind":"dead-code", "type_aware": true })
             ))
             .await,
             Some(TaskPace::Long)
@@ -305,7 +320,7 @@ mod tests {
         assert_eq!(
             task_pace(&request(
                 "analyze",
-                serde_json::json!({ "type_aware_projects": ["tsconfig.json"] })
+                serde_json::json!({ "kind":"dead-code", "type_aware_projects": ["tsconfig.json"] })
             ))
             .await,
             Some(TaskPace::Long)
@@ -328,13 +343,21 @@ mod tests {
         .expect("config");
         let root = project.path().to_string_lossy().into_owned();
         assert_eq!(
-            task_pace(&request("analyze", serde_json::json!({ "root": root }))).await,
+            task_pace(&request("analyze", serde_json::json!({"root": root}))).await,
             Some(TaskPace::Long)
         );
         assert_eq!(
             task_pace(&request(
                 "analyze",
-                serde_json::json!({ "root": root, "type_aware": false })
+                serde_json::json!({ "kind":"dead-code", "root": root })
+            ))
+            .await,
+            Some(TaskPace::Long)
+        );
+        assert_eq!(
+            task_pace(&request(
+                "analyze",
+                serde_json::json!({ "kind":"dead-code", "root": root, "type_aware": false })
             ))
             .await,
             None

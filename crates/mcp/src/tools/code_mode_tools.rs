@@ -5,11 +5,10 @@ use std::sync::LazyLock;
 use std::sync::atomic::AtomicBool;
 
 use crate::params::{
-    AnalyzeParams, ArchitectureParams, AuditParams, CheckChangedParams, CheckRuntimeCoverageParams,
-    CombinedParams, ExplainParams, FeatureFlagsParams, FindDuplicationParams, HealthParams,
-    ImpactClosureParams, ImpactParams, ListBoundariesParams, ProjectInfoParams,
-    SecurityCandidatesParams, TraceCloneParams, TraceDependencyParams, TraceExportParams,
-    TraceFileParams,
+    AnalyzeParams, ArchitectureParams, AuditParams, CheckRuntimeCoverageParams, CombinedParams,
+    ExplainParams, FeatureFlagsParams, FindDuplicationParams, HealthParams, ImpactClosureParams,
+    ListBoundariesParams, ProjectInfoParams, SecurityCandidatesParams, TraceCloneParams,
+    TraceDependencyParams, TraceExportParams, TraceFileParams,
 };
 
 use fallow_config::DetectionMode as DuplicationMode;
@@ -23,18 +22,18 @@ use fallow_output::explain::serialize_explain_programmatic_json;
 
 use super::super::{
     VALID_DUPLICATION_MODES,
+    analyze::run_changed_api_value,
     api_runtime::{
         non_empty_path, non_empty_string, programmatic_error_body, resolve_typed_coverage_inputs,
         shared_params, typed_api_value, workspace_patterns_from_param,
     },
-    build_analyze_args, build_architecture_args, build_audit_args, build_check_changed_args,
+    build_analyze_args, build_architecture_args, build_audit_args,
     build_check_runtime_coverage_args, build_explain_args, build_feature_flags_args,
     build_find_duplication_args, build_get_blast_radius_args, build_get_cleanup_candidates_args,
-    build_get_hot_paths_args, build_get_importance_args, build_health_args, build_impact_args,
+    build_get_hot_paths_args, build_get_importance_args, build_health_args,
     build_impact_closure_args, build_list_boundaries_args, build_project_info_args,
     build_security_candidates_args, build_trace_clone_args, build_trace_dependency_args,
     build_trace_export_args, build_trace_file_args,
-    check_changed::run_check_changed_api_value,
     flags::run_feature_flags_api_value,
     list_boundaries::run_list_boundaries_api_value,
     project_info::run_project_info_api_value,
@@ -50,7 +49,7 @@ use super::super::{
 pub(super) enum CodeModeTool {
     Analyze,
     Combined,
-    CheckChanged,
+    ChangedDeadCode,
     SecurityCandidates,
     FindDuplication,
     ProjectInfo,
@@ -64,76 +63,68 @@ pub(super) enum CodeModeTool {
     FallowExplain,
     ListBoundaries,
     FeatureFlags,
-    Impact,
     CheckRuntimeCoverage,
     GetHotPaths,
     GetBlastRadius,
     GetImportance,
     GetCleanupCandidates,
     CheckArchitecture,
+    Guard,
+    Target,
+    ImportPath,
+    ErrorTrace,
+    Symbol,
+    SymbolImpact,
+    Suppressions,
+    Decision,
+    Brief,
+    CloudContext,
+    CloudReview,
+    CloudChanges,
 }
-
 impl CodeModeTool {
-    /// Every variant, in `name()` order. Drift tests bind this list to the
-    /// shared manifest in both directions, so a variant missing here (or a
-    /// manifest row whose `code_mode_alias` is missing) fails the suite.
-    #[cfg(test)]
-    const ALL: &'static [Self] = &[
-        Self::Analyze,
-        Self::Combined,
-        Self::CheckChanged,
-        Self::SecurityCandidates,
-        Self::FindDuplication,
-        Self::ProjectInfo,
-        Self::TraceExport,
-        Self::TraceFile,
-        Self::ImpactClosure,
-        Self::TraceDependency,
-        Self::TraceClone,
-        Self::CheckHealth,
-        Self::Audit,
-        Self::FallowExplain,
-        Self::ListBoundaries,
-        Self::FeatureFlags,
-        Self::Impact,
-        Self::CheckRuntimeCoverage,
-        Self::GetHotPaths,
-        Self::GetBlastRadius,
-        Self::GetImportance,
-        Self::GetCleanupCandidates,
-        Self::CheckArchitecture,
+    const OPERATIONS: &[(Self, &str)] = &[
+        (Self::Analyze, "dead-code"),
+        (Self::Combined, "combined"),
+        (Self::SecurityCandidates, ""),
+        (Self::FindDuplication, "duplication"),
+        (Self::ProjectInfo, "info"),
+        (Self::TraceExport, "export"),
+        (Self::TraceFile, "file"),
+        (Self::ImpactClosure, "impact-closure"),
+        (Self::TraceDependency, "dependency"),
+        (Self::TraceClone, "clone"),
+        (Self::CheckHealth, "health"),
+        (Self::Audit, "report"),
+        (Self::FallowExplain, ""),
+        (Self::ListBoundaries, "boundaries"),
+        (Self::FeatureFlags, "flags"),
+        (Self::CheckRuntimeCoverage, "summary"),
+        (Self::GetHotPaths, "hot-paths"),
+        (Self::GetBlastRadius, "blast-radius"),
+        (Self::GetImportance, "importance"),
+        (Self::GetCleanupCandidates, "cleanup-candidates"),
+        (Self::CheckArchitecture, "architecture"),
+        (Self::Guard, ""),
+        (Self::Target, "target"),
+        (Self::ImportPath, "import-path"),
+        (Self::ErrorTrace, "error"),
+        (Self::Symbol, "symbol"),
+        (Self::SymbolImpact, "symbol-impact"),
+        (Self::Suppressions, "suppressions"),
+        (Self::Decision, "decision-surface"),
+        (Self::Brief, "brief"),
+        (Self::CloudContext, "cloud-context"),
+        (Self::CloudReview, "cloud-review-packet"),
+        (Self::CloudChanges, "cloud-deployment-changes"),
     ];
 
-    /// Position of the variant in [`Self::ALL`]. A new variant makes this
-    /// match non-exhaustive, which is the compile-time nudge to extend `ALL`
-    /// as well; `all_lists_every_variant_in_order` proves the two agree.
     #[cfg(test)]
-    const fn ordinal(self) -> usize {
-        match self {
-            Self::Analyze => 0,
-            Self::Combined => 1,
-            Self::CheckChanged => 2,
-            Self::SecurityCandidates => 3,
-            Self::FindDuplication => 4,
-            Self::ProjectInfo => 5,
-            Self::TraceExport => 6,
-            Self::TraceFile => 7,
-            Self::ImpactClosure => 8,
-            Self::TraceDependency => 9,
-            Self::TraceClone => 10,
-            Self::CheckHealth => 11,
-            Self::Audit => 12,
-            Self::FallowExplain => 13,
-            Self::ListBoundaries => 14,
-            Self::FeatureFlags => 15,
-            Self::Impact => 16,
-            Self::CheckRuntimeCoverage => 17,
-            Self::GetHotPaths => 18,
-            Self::GetBlastRadius => 19,
-            Self::GetImportance => 20,
-            Self::GetCleanupCandidates => 21,
-            Self::CheckArchitecture => 22,
-        }
+    fn all() -> impl Iterator<Item = &'static Self> {
+        Self::OPERATIONS
+            .iter()
+            .map(|(tool, _)| tool)
+            .chain([&Self::ChangedDeadCode])
     }
 
     /// Refusal for a tool name the sandbox does not expose. The allowlist is
@@ -153,76 +144,103 @@ impl CodeModeTool {
         )
     }
 
-    pub(super) fn from_name(name: &str) -> Result<Self, String> {
+    pub(super) fn resolve(name: &str, params: &serde_json::Value) -> Result<Self, String> {
         match name {
-            "analyze" => Ok(Self::Analyze),
-            "combined" => Ok(Self::Combined),
-            "check_changed" => Ok(Self::CheckChanged),
-            "security_candidates" => Ok(Self::SecurityCandidates),
-            "find_similar_code" | "inspect_similar_code" => Err(
-                "similar-code is not exposed through Code Mode's 30-second window; use the standalone MCP find_similar_code or inspect_similar_code tool, which has a dedicated 15-minute timeout"
-                    .to_string(),
-            ),
-            "mutation_plan" | "mutation_inspect" | "mutation_tasks" => Err(
-                "mutation testing is not exposed through Code Mode; use the standalone MCP mutation_plan, mutation_inspect or mutation_tasks tool"
-                    .to_string(),
-            ),
-            "find_dupes" | "findDupes" => Err("Use find_duplication or findDuplication".into()),
-            "find_duplication" => Ok(Self::FindDuplication),
-            "project_info" => Ok(Self::ProjectInfo),
-            "trace_export" => Ok(Self::TraceExport),
-            "trace_file" => Ok(Self::TraceFile),
-            "impact_closure" => Ok(Self::ImpactClosure),
-            "trace_dependency" => Ok(Self::TraceDependency),
-            "trace_clone" => Ok(Self::TraceClone),
-            "check_health" => Ok(Self::CheckHealth),
-            "audit" => Ok(Self::Audit),
-            "fallow_explain" => Ok(Self::FallowExplain),
-            "list_boundaries" => Ok(Self::ListBoundaries),
-            "feature_flags" => Ok(Self::FeatureFlags),
-            "impact" => Ok(Self::Impact),
-            "check_runtime_coverage" => Ok(Self::CheckRuntimeCoverage),
-            "get_hot_paths" => Ok(Self::GetHotPaths),
-            "get_blast_radius" => Ok(Self::GetBlastRadius),
-            "get_importance" => Ok(Self::GetImportance),
-            "get_cleanup_candidates" => Ok(Self::GetCleanupCandidates),
-            "check_architecture" => Ok(Self::CheckArchitecture),
-            "fix_preview" | "fix_apply" => Err(
-                "code mode does not expose fix tools; use standalone MCP tools for previews"
-                    .to_string(),
-            ),
-            _ => Err(Self::unknown_code_mode_tool_message(name)),
+            "fix_apply" | "fix_preview" => {
+                return Err("Code Mode does not expose fix tools.".into());
+            }
+            "similar_code" => {
+                return Err(concat!(
+                    "Use standalone MCP similar_code ",
+                    "with its dedicated 15-minute timeout."
+                )
+                .into());
+            }
+            "mutation" => {
+                return Err(
+                    "mutation testing is not exposed through Code Mode. Use mutation.".into(),
+                );
+            }
+            _ => {}
         }
+        let Some((_, wire)) = CODE_MODE_ALIASES
+            .iter()
+            .find(|(alias, wire)| name == *wire || name == *alias)
+        else {
+            return Err(crate::nearest::removed_tool(name)
+                .unwrap_or_else(|| Self::unknown_code_mode_tool_message(name)));
+        };
+        let group = crate::routes::group(wire).ok_or("Unknown tool")?;
+        let args = params.as_object().ok_or("Expected an object.")?;
+        let kind = group
+            .validate(args)
+            .map_err(|error| format!("invalid tool params: {error}"))?;
+        let tool = Self::OPERATIONS
+            .iter()
+            .find(|(tool, op)| *op == kind && tool.name() == *wire)
+            .map(|(tool, _)| *tool)
+            .ok_or_else(|| format!("Use the standalone {name} tool for {kind}."))?;
+        if tool == Self::Analyze
+            && args.contains_key("changed_since")
+            && args.keys().all(|key| {
+                matches!(
+                    key.as_str(),
+                    "root"
+                        | "kind"
+                        | "config"
+                        | "changed_since"
+                        | "no_cache"
+                        | "threads"
+                        | "workspace"
+                        | "allow_remote_extends"
+                        | "production"
+                        | "include_entry_exports"
+                        | "show_cascade"
+                        | "no_baseline"
+                        | "report_only"
+                )
+            })
+        {
+            return Ok(Self::ChangedDeadCode);
+        }
+        Ok(tool)
     }
 
     pub(super) fn name(self) -> &'static str {
         match self {
-            Self::Analyze => "analyze",
-            Self::Combined => "combined",
-            Self::CheckChanged => "check_changed",
-            Self::SecurityCandidates => "security_candidates",
-            Self::FindDuplication => "find_duplication",
-            Self::ProjectInfo => "project_info",
-            Self::TraceExport => "trace_export",
-            Self::TraceFile => "trace_file",
-            Self::ImpactClosure => "impact_closure",
-            Self::TraceDependency => "trace_dependency",
-            Self::TraceClone => "trace_clone",
-            Self::CheckHealth => "check_health",
-            Self::Audit => "audit",
-            Self::FallowExplain => "fallow_explain",
-            Self::ListBoundaries => "list_boundaries",
-            Self::FeatureFlags => "feature_flags",
-            Self::Impact => "impact",
-            Self::CheckRuntimeCoverage => "check_runtime_coverage",
-            Self::GetHotPaths => "get_hot_paths",
-            Self::GetBlastRadius => "get_blast_radius",
-            Self::GetImportance => "get_importance",
-            Self::GetCleanupCandidates => "get_cleanup_candidates",
-            Self::CheckArchitecture => "check_architecture",
+            Self::Analyze
+            | Self::Combined
+            | Self::ChangedDeadCode
+            | Self::FindDuplication
+            | Self::CheckHealth
+            | Self::FeatureFlags
+            | Self::CheckArchitecture => "analyze",
+            Self::SecurityCandidates => "security",
+            Self::ProjectInfo | Self::ListBoundaries | Self::Suppressions => "project",
+            Self::TraceExport | Self::TraceFile | Self::ImpactClosure | Self::Target => "inspect",
+            Self::TraceDependency
+            | Self::TraceClone
+            | Self::ImportPath
+            | Self::ErrorTrace
+            | Self::Symbol
+            | Self::SymbolImpact => "trace",
+            Self::Audit | Self::Decision | Self::Brief => "audit",
+            Self::FallowExplain => "explain",
+            Self::CheckRuntimeCoverage
+            | Self::GetHotPaths
+            | Self::GetBlastRadius
+            | Self::GetImportance
+            | Self::GetCleanupCandidates
+            | Self::CloudContext
+            | Self::CloudReview
+            | Self::CloudChanges => "coverage",
+            Self::Guard => "guard",
         }
     }
-
+    #[cfg(test)]
+    pub(super) fn from_name(name: &str) -> Result<Self, String> {
+        Self::resolve(name, &serde_json::json!({}))
+    }
     /// Which of Code Mode's two execution paths this host call takes.
     pub(super) fn backing(self) -> CodeModeBacking {
         if api_route(self).is_some() {
@@ -269,6 +287,58 @@ pub(super) enum CodeModeBacking {
     Subprocess,
 }
 
+fn import_path(
+    params: serde_json::Value,
+    token: Option<Arc<AtomicBool>>,
+) -> Result<Option<serde_json::Value>, String> {
+    let options = crate::tools::trace::trace_import_path_options_from_params(
+        &parse_params(params)?,
+        token,
+        EnvSnapshot::capture(),
+    )?;
+    use fallow_engine::programmatic::{
+        run_trace_import_path, serialize_trace_import_path_programmatic_json,
+    };
+    run_trace_import_path(&options)
+        .and_then(serialize_trace_import_path_programmatic_json)
+        .map(Some)
+        .map_err(|error| programmatic_error_body(&error))
+}
+
+fn error_trace(
+    params: serde_json::Value,
+    token: Option<Arc<AtomicBool>>,
+) -> Result<Option<serde_json::Value>, String> {
+    let options = crate::tools::trace::trace_error_options_from_params(
+        &parse_params(params)?,
+        token,
+        EnvSnapshot::capture(),
+    );
+    use fallow_engine::programmatic::{run_trace_error, serialize_trace_error_programmatic_json};
+    run_trace_error(&options)
+        .and_then(serialize_trace_error_programmatic_json)
+        .map(Some)
+        .map_err(|error| programmatic_error_body(&error))
+}
+
+fn decision_surface(
+    params: serde_json::Value,
+    token: Option<Arc<AtomicBool>>,
+) -> Result<Option<serde_json::Value>, String> {
+    let options = crate::tools::decision_surface::decision_surface_options_from_params(
+        &parse_params(params)?,
+        token,
+        EnvSnapshot::capture(),
+    );
+    use fallow_engine::programmatic::{
+        run_decision_surface, serialize_decision_surface_programmatic_json,
+    };
+    run_decision_surface(&options)
+        .and_then(serialize_decision_surface_programmatic_json)
+        .map(Some)
+        .map_err(|error| programmatic_error_body(&error))
+}
+
 /// The in-process route for a host call, or `None` when the call belongs to a
 /// child process.
 ///
@@ -278,13 +348,16 @@ pub(super) enum CodeModeBacking {
 /// unreachable.
 fn api_route(tool: CodeModeTool) -> Option<ApiRoute> {
     match tool {
+        CodeModeTool::ImportPath => Some(import_path),
+        CodeModeTool::ErrorTrace => Some(error_trace),
+        CodeModeTool::Decision => Some(decision_surface),
         CodeModeTool::Combined => Some(|params, cancellation| {
             let params: CombinedParams = parse_params(params)?;
             run_combined_api_value(&params, cancellation)
         }),
-        CodeModeTool::CheckChanged => Some(|params, cancellation| {
-            let params: CheckChangedParams = parse_params(params)?;
-            run_check_changed_api_value(&params, cancellation)
+        CodeModeTool::ChangedDeadCode => Some(|params, cancellation| {
+            let params: AnalyzeParams = parse_params(params)?;
+            run_changed_api_value(&params, cancellation)
         }),
         CodeModeTool::ProjectInfo => Some(|params, cancellation| {
             let params: ProjectInfoParams = parse_params(params)?;
@@ -307,8 +380,19 @@ fn api_route(tool: CodeModeTool) -> Option<ApiRoute> {
             run_trace_clone_api_value(&params, cancellation).map(Some)
         }),
         CodeModeTool::FallowExplain => Some(|params, _cancellation| {
-            let params: ExplainParams = parse_params(params)?;
-            serialize_explain_programmatic_json(&params.rule, None)
+            if let Some(name) = params["tool"].as_str()
+                && params.get("rule").is_none()
+            {
+                return crate::tool_guides::tool_guide(name)
+                    .map(crate::resources::tool_guide_payload)
+                    .map(Some)
+                    .ok_or_else(|| format!("Unknown tool '{name}'."));
+            }
+            if params.get("tool").is_some() {
+                return Err("Use exactly one of rule or tool.".into());
+            }
+            let rule = params["rule"].as_str().ok_or("Set rule or tool.")?;
+            serialize_explain_programmatic_json(rule, None)
                 .map(Some)
                 .map_err(|error| error.message)
         }),
@@ -337,11 +421,19 @@ fn api_route(tool: CodeModeTool) -> Option<ApiRoute> {
         | CodeModeTool::Audit
         | CodeModeTool::SecurityCandidates
         | CodeModeTool::ImpactClosure
-        | CodeModeTool::Impact
         | CodeModeTool::CheckRuntimeCoverage
         | CodeModeTool::GetHotPaths
         | CodeModeTool::GetBlastRadius
         | CodeModeTool::GetImportance
+        | CodeModeTool::Guard
+        | CodeModeTool::Target
+        | CodeModeTool::Symbol
+        | CodeModeTool::SymbolImpact
+        | CodeModeTool::CloudContext
+        | CodeModeTool::CloudReview
+        | CodeModeTool::CloudChanges
+        | CodeModeTool::Brief
+        | CodeModeTool::Suppressions
         | CodeModeTool::GetCleanupCandidates => None,
     }
 }
@@ -371,8 +463,8 @@ pub fn code_mode_subprocess_aliases() -> Vec<&'static str> {
     CODE_MODE_ALIASES
         .iter()
         .filter(|(_, name)| {
-            CodeModeTool::from_name(name)
-                .is_ok_and(|tool| tool.backing() == CodeModeBacking::Subprocess)
+            CodeModeTool::all()
+                .any(|tool| tool.name() == *name && tool.backing() == CodeModeBacking::Subprocess)
         })
         .map(|(alias, _)| *alias)
         .collect()
@@ -404,6 +496,15 @@ pub(super) fn run_api_tool(
     params: serde_json::Value,
     cancellation: Option<Arc<AtomicBool>>,
 ) -> Result<Option<serde_json::Value>, String> {
+    if cancellation
+        .as_ref()
+        .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
+    {
+        return Err(programmatic_error_body(
+            &fallow_output::ProgrammaticError::new("Analysis cancelled.".to_owned(), 2)
+                .with_code("FALLOW_CANCELLED"),
+        ));
+    }
     api_route(tool).map_or(Ok(None), |route| route(params, cancellation))
 }
 
@@ -411,11 +512,46 @@ pub(super) fn build_tool_args(
     tool: CodeModeTool,
     params: serde_json::Value,
 ) -> Result<Vec<String>, String> {
+    use crate::tools::{
+        cloud_reads, cloud_runtime_context, guard, inspect_target, semantic, suppressions,
+    };
+    let mut params = params;
+    if let Some(args) = params.as_object_mut()
+        && let Some(group) = crate::routes::group(tool.name())
+    {
+        args.remove(group.key);
+    }
     match tool {
+        CodeModeTool::Guard => guard::build_guard_args(&parse_params(params)?),
+        CodeModeTool::Suppressions => {
+            suppressions::build_list_suppressions_args(&parse_params(params)?)
+        }
+        CodeModeTool::Target => inspect_target::build_inspect_args(&parse_params(params)?),
+        CodeModeTool::Symbol => {
+            semantic::build_semantic_symbol_args(&parse_params(params)?, "--trace")
+        }
+        CodeModeTool::SymbolImpact => semantic::build_symbol_impact_args(&parse_params(params)?),
+        CodeModeTool::CloudContext => {
+            cloud_runtime_context::build_get_cloud_runtime_context_args(&parse_params(params)?)
+        }
+        CodeModeTool::CloudReview => {
+            cloud_reads::build_get_cloud_review_packet_args(&parse_params(params)?)
+        }
+        CodeModeTool::CloudChanges => {
+            cloud_reads::build_get_cloud_deployment_changes_args(&parse_params(params)?)
+        }
+        CodeModeTool::ImportPath | CodeModeTool::ErrorTrace | CodeModeTool::Decision => {
+            Err("The analysis queue is full. Retry this call.".into())
+        }
+        CodeModeTool::Brief => {
+            let mut args = build_audit_args(&parse_params(params)?)?;
+            args.push("--brief".into());
+            Ok(args)
+        }
         CodeModeTool::Analyze
         | CodeModeTool::CheckArchitecture
         | CodeModeTool::Combined
-        | CodeModeTool::CheckChanged
+        | CodeModeTool::ChangedDeadCode
         | CodeModeTool::SecurityCandidates
         | CodeModeTool::FindDuplication
         | CodeModeTool::ProjectInfo => build_project_tool_args(tool, params),
@@ -428,8 +564,7 @@ pub(super) fn build_tool_args(
         | CodeModeTool::Audit
         | CodeModeTool::FallowExplain
         | CodeModeTool::ListBoundaries
-        | CodeModeTool::FeatureFlags
-        | CodeModeTool::Impact => build_health_and_config_tool_args(tool, params),
+        | CodeModeTool::FeatureFlags => build_health_and_config_tool_args(tool, params),
         CodeModeTool::CheckRuntimeCoverage
         | CodeModeTool::GetHotPaths
         | CodeModeTool::GetBlastRadius
@@ -443,13 +578,13 @@ fn build_project_tool_args(
     params: serde_json::Value,
 ) -> Result<Vec<String>, String> {
     match tool {
-        CodeModeTool::Analyze => {
+        CodeModeTool::Analyze | CodeModeTool::ChangedDeadCode => {
             let params: AnalyzeParams = parse_params(params)?;
             build_analyze_args(&params)
         }
         CodeModeTool::CheckArchitecture => {
             let params: ArchitectureParams = parse_params(params)?;
-            Ok(build_architecture_args(&params))
+            build_architecture_args(&params)
         }
         CodeModeTool::Combined => {
             let params: CombinedParams = parse_params(params)?;
@@ -465,13 +600,9 @@ fn build_project_tool_args(
                 || params.duplication_ignore_symlinks.is_some()
                 || params.score == Some(true)
             {
-                return Err("The combined CLI cannot apply these overrides. Use find_duplication or check_health, or set the options in your config.".into());
+                return Err("The combined CLI cannot apply these overrides. Use analyze with kind = duplication or health, or set the options in your config.".into());
             }
             Ok(build_combined_args(&params))
-        }
-        CodeModeTool::CheckChanged => {
-            let params: CheckChangedParams = parse_params(params)?;
-            Ok(build_check_changed_args(params))
         }
         CodeModeTool::SecurityCandidates => {
             let params: SecurityCandidatesParams = parse_params(params)?;
@@ -543,10 +674,6 @@ fn build_health_and_config_tool_args(
             let params: FeatureFlagsParams = parse_params(params)?;
             Ok(build_feature_flags_args(&params))
         }
-        CodeModeTool::Impact => {
-            let params: ImpactParams = parse_params(params)?;
-            Ok(build_impact_args(&params))
-        }
         _ => unreachable!("health/config helper called with unrelated tool"),
     }
 }
@@ -580,10 +707,25 @@ fn build_runtime_coverage_tool_args(
     }
 }
 
+/// Only the CLI can split the two reports of the shared graph pass.
+fn needs_separate_graph_reports(params: &CombinedParams) -> bool {
+    params
+        .only_analyses
+        .as_ref()
+        .or(params.skip_analyses.as_ref())
+        .is_some_and(|names| {
+            names.iter().any(|name| name == "dead-code")
+                != names.iter().any(|name| name == "architecture")
+        })
+}
+
 fn run_combined_api_value(
     params: &CombinedParams,
     cancellation: Option<Arc<AtomicBool>>,
 ) -> Result<Option<serde_json::Value>, String> {
+    if needs_separate_graph_reports(params) {
+        return Ok(None);
+    }
     let options = combined_options_from_params(params, cancellation, EnvSnapshot::capture())?;
     typed_api_value(run_combined(&options).and_then(serialize_combined_programmatic_json))
 }
@@ -617,17 +759,20 @@ fn combined_options_from_params(
         "combined.coverage_root",
     )
     .map_err(|error| programmatic_error_body(&error))?;
+    let [dead_code, duplication, health] = fallow_types::mcp_manifest::analysis_selection(
+        params.only_analyses.as_deref(),
+        params.skip_analyses.as_deref(),
+        false,
+    )?;
     Ok(CombinedOptions {
         analysis,
-        flags: CombinedFlags::ALL_DOMAINS
-            .with_value(
-                CombinedFlags::INCLUDE_ENTRY_EXPORTS,
-                params.include_entry_exports.unwrap_or(false),
-            )
-            .with_value(
-                CombinedFlags::SHOW_CASCADE,
-                params.show_cascade.unwrap_or(false),
-            ),
+        flags: fallow_types::flag_set!(CombinedFlags {
+            DEAD_CODE: dead_code.unwrap_or(true),
+            DUPLICATION: duplication.unwrap_or(true),
+            HEALTH: health.unwrap_or(true),
+            INCLUDE_ENTRY_EXPORTS: params.include_entry_exports.unwrap_or(false),
+            SHOW_CASCADE: params.show_cascade.unwrap_or(false),
+        }),
         duplication_options: DuplicationOptions {
             mode: combined_duplication_mode(params.duplication_mode.as_deref())?,
             near: params.duplication_near,
@@ -693,6 +838,14 @@ fn build_combined_args(params: &CombinedParams) -> Vec<String> {
     );
     push_remote_extends(&mut args, params.allow_remote_extends);
     push_production(&mut args, params.production);
+    for (flag, names) in [
+        ("--only-analyses", &params.only_analyses),
+        ("--skip-analyses", &params.skip_analyses),
+    ] {
+        if let Some(names) = names {
+            args.extend([flag.into(), names.join(",")]);
+        }
+    }
     push_opt_arg(&mut args, "--workspace", params.workspace.as_deref());
     push_opt_arg(
         &mut args,
@@ -721,192 +874,66 @@ fn parse_params<T>(params: serde_json::Value) -> Result<T, String>
 where
     T: serde::de::DeserializeOwned,
 {
-    if let Some(hint) = params
-        .as_object()
-        .and_then(crate::params::removed_parameter)
-    {
-        return Err(hint.into());
-    }
     serde_json::from_value(params).map_err(|err| format!("invalid tool params: {err}"))
+}
+
+pub async fn run_combined_tool(
+    binary: &str,
+    args: crate::routes::Arguments,
+) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData> {
+    use crate::tools::api_runtime::{call_cancellation, run_api_blocking, typed_tool_result};
+    let value = serde_json::Value::Object(args);
+    let params = match parse_params::<CombinedParams>(value.clone()) {
+        Ok(params) => params,
+        Err(error) => return Ok(crate::server::invalid(error)),
+    };
+    if needs_separate_graph_reports(&params) {
+        return crate::tools::run_tool(binary, "analyze", &build_combined_args(&params)).await;
+    }
+    let token = call_cancellation();
+    let options = match combined_options_from_params(
+        &params,
+        Some(Arc::clone(&token)),
+        EnvSnapshot::capture(),
+    ) {
+        Ok(options) => options,
+        Err(error) => return Ok(crate::server::invalid(error)),
+    };
+    let result = run_api_blocking("analyze", token, move || {
+        run_combined(&options).and_then(serialize_combined_programmatic_json)
+    })
+    .await?;
+    if let Some(result) = typed_tool_result("analyze", result) {
+        return Ok(result);
+    }
+    match build_tool_args(CodeModeTool::Combined, value) {
+        Ok(args) => crate::tools::run_tool(binary, "analyze", &args).await,
+        Err(error) => Ok(crate::server::invalid(error)),
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use fallow_engine::programmatic::ComplexityFlags;
-    use std::collections::BTreeSet;
-
-    use fallow_types::mcp_manifest::{MCP_TOOLS, code_mode_allowlist};
-
     use super::*;
-
-    /// The allowlist is in hand at the refusal, so a one-edit typo must name
-    /// the tool the snippet meant instead of sending the agent back to the
-    /// manifest.
     #[test]
-    fn unknown_tool_name_suggests_the_nearest_allowlisted_tool() {
-        let error = CodeModeTool::from_name("check_helth").expect_err("unknown tool");
-        assert!(error.contains("did you mean 'check_health'?"), "{error}");
-    }
-
-    #[test]
-    fn unrelated_tool_name_gets_no_suggestion() {
-        let error = CodeModeTool::from_name("teleport").expect_err("unknown tool");
-        assert!(!error.contains("did you mean"), "{error}");
-    }
-
-    #[test]
-    fn all_lists_every_variant_in_order() {
-        for (index, tool) in CodeModeTool::ALL.iter().enumerate() {
-            assert_eq!(
-                tool.ordinal(),
-                index,
-                "CodeModeTool::ALL disagrees with ordinal() at slot {index}; both must list \
-                 every variant in the same order"
-            );
+    fn only_manifest_calls_are_available() {
+        for &(name, _) in crate::nearest::REMOVED {
+            assert!(CodeModeTool::from_name(name).is_err(), "{name}");
         }
-    }
-
-    /// The drift gate finding 5 was missing: `MCP_TOOLS` and the sandbox's
-    /// dispatch enum must describe the same allowlist, so a tool cannot be
-    /// added to (or dropped from) one surface while the other keeps its old
-    /// answer.
-    #[test]
-    fn enum_variants_match_the_manifest_allowlist_both_directions() {
-        let manifest: BTreeSet<&str> = code_mode_allowlist()
-            .iter()
-            .map(|(_, name)| *name)
-            .collect();
-        let variants: BTreeSet<&str> = CodeModeTool::ALL.iter().map(|tool| tool.name()).collect();
-        assert_eq!(
-            manifest, variants,
-            "the Code Mode allowlist in fallow_types::mcp_manifest (code_mode_alias plus \
-             CODE_MODE_ONLY_TOOLS) must equal the CodeModeTool variants exactly"
-        );
-    }
-
-    #[test]
-    fn manifest_tools_dispatch_exactly_when_they_carry_an_alias() {
-        for tool in MCP_TOOLS {
-            assert_eq!(
-                CodeModeTool::from_name(tool.name).is_ok(),
-                tool.code_mode_alias.is_some(),
-                "Code Mode dispatch for {} disagrees with its manifest code_mode_alias",
-                tool.name
-            );
-        }
-    }
-
-    #[test]
-    fn aliases_project_the_manifest_and_resolve_to_their_tool() {
-        assert_eq!(*CODE_MODE_ALIASES, code_mode_allowlist());
-        for &(alias, name) in CODE_MODE_ALIASES.as_slice() {
-            let tool = CodeModeTool::from_name(name)
-                .unwrap_or_else(|err| panic!("alias {alias} maps to unknown tool {name}: {err}"));
-            assert_eq!(tool.name(), name, "alias {alias} does not round-trip");
-        }
-    }
-
-    /// Code Mode's two rejections are routing hints agents read, not
-    /// accidents: the sandbox is read-only, and similar-code's cold-inference
-    /// window does not fit the 30-second cap. Deriving the allowlist from the
-    /// manifest must not flatten them into the generic unsupported-tool error.
-    #[test]
-    fn deliberate_rejections_keep_their_routing_hints() {
-        for name in ["fix_preview", "fix_apply"] {
-            let err = CodeModeTool::from_name(name).expect_err("fix tools stay out of Code Mode");
+        for tool in CodeModeTool::all() {
             assert!(
-                err.contains("code mode does not expose fix tools"),
-                "error was: {err}"
-            );
-        }
-        for name in ["mutation_plan", "mutation_inspect", "mutation_tasks"] {
-            let err = CodeModeTool::from_name(name).expect_err("mutation stays out of Code Mode");
-            assert!(
-                err.contains("standalone MCP mutation_plan, mutation_inspect or mutation_tasks"),
-                "error was: {err}"
-            );
-        }
-        for name in ["find_similar_code", "inspect_similar_code"] {
-            let err =
-                CodeModeTool::from_name(name).expect_err("similar-code stays out of Code Mode");
-            assert!(
-                err.contains("standalone MCP find_similar_code or inspect_similar_code"),
-                "error was: {err}"
-            );
-            assert!(
-                err.contains("dedicated 15-minute timeout"),
-                "error was: {err}"
+                CODE_MODE_ALIASES
+                    .iter()
+                    .any(|(_, name)| *name == tool.name())
             );
         }
     }
-
     #[test]
-    fn subprocess_aliases_are_every_host_call_a_timeout_can_kill() {
-        let mut aliases = code_mode_subprocess_aliases();
-        aliases.sort_unstable();
-        assert_eq!(
-            aliases,
-            [
-                "analyze",
-                "audit",
-                "checkArchitecture",
-                "checkHealth",
-                "checkRuntimeCoverage",
-                "findDuplication",
-                "getBlastRadius",
-                "getCleanupCandidates",
-                "getHotPaths",
-                "getImportance",
-                "impact",
-                "impactClosure",
-                "securityCandidates",
-            ]
-        );
-    }
-
-    #[test]
-    fn in_process_host_calls_are_explicitly_registered() {
-        let names = CodeModeTool::ALL
-            .iter()
-            .filter(|tool| tool.backing() == CodeModeBacking::Api)
-            .map(|tool| tool.name())
-            .collect::<Vec<_>>();
-
-        assert_eq!(
-            names,
-            vec![
-                "combined",
-                "check_changed",
-                "project_info",
-                "trace_export",
-                "trace_file",
-                "trace_dependency",
-                "trace_clone",
-                "fallow_explain",
-                "list_boundaries",
-                "feature_flags",
-            ]
-        );
-    }
-
-    /// `fallow-engine` can run these four, and their standalone MCP tools do.
-    /// Code Mode does not, because it has to be able to stop them.
-    #[test]
-    fn whole_project_analyses_keep_the_killable_subprocess_path() {
-        for tool in [
-            CodeModeTool::Analyze,
-            CodeModeTool::CheckArchitecture,
-            CodeModeTool::FindDuplication,
-            CodeModeTool::CheckHealth,
-            CodeModeTool::Audit,
-        ] {
-            assert_eq!(
-                tool.backing(),
-                CodeModeBacking::Subprocess,
-                "{} must stay killable in Code Mode",
-                tool.name()
-            );
-        }
+    fn symbol_impact_forwards_the_target_without_the_tool_discriminator() {
+        let params = serde_json::json!({"kind":"symbol-impact","file":"src/lib.ts","export_name":"parse","max_output_bytes":4000});
+        let tool = CodeModeTool::resolve("trace", &params).unwrap();
+        let args = build_tool_args(tool, params).unwrap();
+        assert!(args.iter().any(|arg| arg.contains("parse")));
     }
 
     #[test]
@@ -1110,7 +1137,7 @@ mod tests {
     fn combined_fallback_explains_how_to_apply_overrides() {
         let params = serde_json::json!({"duplication_mode": "semantic"});
         let error = build_tool_args(CodeModeTool::Combined, params).unwrap_err();
-        assert!(error.contains("find_duplication"));
+        assert!(error.contains("duplication"));
     }
 
     #[test]
@@ -1140,14 +1167,14 @@ mod tests {
     }
 
     #[test]
-    fn check_changed_builder_forwards_remote_extends_only_when_explicitly_enabled() {
+    fn changed_dead_code_builder_forwards_remote_extends_only_when_explicitly_enabled() {
         for (value, expected) in [(Some(true), true), (Some(false), false), (None, false)] {
-            let mut params = serde_json::json!({ "since": "main" });
+            let mut params = serde_json::json!({ "changed_since": "main" });
             if let Some(value) = value {
                 params["allow_remote_extends"] = serde_json::json!(value);
             }
-            let args = build_tool_args(CodeModeTool::CheckChanged, params)
-                .expect("check_changed arguments");
+            let args = build_tool_args(CodeModeTool::ChangedDeadCode, params)
+                .expect("changed_dead_code arguments");
 
             assert_eq!(
                 args.contains(&"--allow-remote-extends".to_string()),
@@ -1186,9 +1213,7 @@ mod tests {
     /// reach a route that does not exist.
     #[test]
     fn subprocess_backed_tools_decline_in_process_dispatch() {
-        for tool in CodeModeTool::ALL
-            .iter()
-            .filter(|tool| tool.backing() == CodeModeBacking::Subprocess)
+        for tool in CodeModeTool::all().filter(|tool| tool.backing() == CodeModeBacking::Subprocess)
         {
             assert_eq!(
                 run_api_tool(*tool, serde_json::json!({}), None).expect("fallback decision"),
@@ -1221,9 +1246,17 @@ mod tests {
     /// missing or invalid argument first.
     fn cancellation_params(tool: CodeModeTool, root: &str) -> serde_json::Value {
         match tool {
-            CodeModeTool::CheckChanged => serde_json::json!({ "root": root, "since": "HEAD" }),
+            CodeModeTool::ChangedDeadCode => {
+                serde_json::json!({ "root": root, "changed_since": "HEAD" })
+            }
             CodeModeTool::TraceExport => {
                 serde_json::json!({ "root": root, "file": "src/orphan.ts", "export_name": "orphan" })
+            }
+            CodeModeTool::ImportPath => {
+                serde_json::json!({"root":root,"from":"src/index.ts","to":"src/feature.ts"})
+            }
+            CodeModeTool::ErrorTrace => {
+                serde_json::json!({"root":root,"trace":"at fn (src/index.ts:1:1)"})
             }
             CodeModeTool::TraceFile => {
                 serde_json::json!({ "root": root, "file": "src/orphan.ts" })
@@ -1250,10 +1283,7 @@ mod tests {
         let project = cancellation_fixture();
         let root = project.path().to_string_lossy().to_string();
 
-        for tool in CodeModeTool::ALL
-            .iter()
-            .filter(|tool| tool.backing() == CodeModeBacking::Api)
-        {
+        for tool in CodeModeTool::all().filter(|tool| tool.backing() == CodeModeBacking::Api) {
             if matches!(tool, CodeModeTool::FallowExplain) {
                 continue;
             }

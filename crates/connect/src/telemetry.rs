@@ -374,6 +374,9 @@ struct TelemetryEvent {
     /// server. Allowlisted to the fixed set of tool names; absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     mcp_tool: Option<&'static str>,
+    /// The registered kind, action or view of this tool.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mcp_operation: Option<&'static str>,
     has_parent_run: bool,
     run_role: RunRole,
     followup_kind: FollowupKind,
@@ -765,6 +768,7 @@ fn build_workflow_event_with(
         truncation_reason: accumulators.truncation_reason,
         cache_state: accumulators.cache_state,
         mcp_tool: mcp_tool(),
+        mcp_operation: mcp_record::mcp_operation(),
         has_parent_run: parent_run.has_parent_run,
         run_role: parent_run.run_role,
         followup_kind: parent_run.followup_kind,
@@ -820,6 +824,7 @@ fn status_changed_event(enabled: bool) -> TelemetryEvent {
         truncation_reason: None,
         cache_state: None,
         mcp_tool: None,
+        mcp_operation: None,
         has_parent_run: false,
         run_role: RunRole::Root,
         followup_kind: FollowupKind::Unknown,
@@ -858,7 +863,8 @@ fn example_event() -> TelemetryEvent {
         report_truncated: Some(true),
         truncation_reason: Some(TruncationReason::CommentLimit),
         cache_state: Some(CacheState::Warm),
-        mcp_tool: Some("find_duplication"),
+        mcp_tool: Some("analyze"),
+        mcp_operation: Some("duplication"),
         has_parent_run: true,
         run_role: RunRole::Followup,
         followup_kind: FollowupKind::Audit,
@@ -1970,7 +1976,7 @@ mod tests {
 
     #[test]
     fn mcp_tool_value_is_allowlist_validated() {
-        for name in ["code_execute", "inspect_target", "find_duplication"] {
+        for name in ["code_execute", "inspect", "analyze"] {
             assert_eq!(mcp_tool_from_value(name), Some(name));
         }
         assert_eq!(mcp_tool_from_value("  audit  "), Some("audit"));

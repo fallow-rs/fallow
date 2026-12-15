@@ -40,7 +40,9 @@ fn production_findings(
     for (key, value) in extra.as_object().expect("object") {
         arguments[key] = value.clone();
     }
-    let result = server.call_raw("analyze", &arguments);
+    let mut params = arguments;
+    params["kind"] = "dead-code".into();
+    let result = server.call_raw("analyze", &params);
     assert_ne!(result["isError"], true, "analyze must succeed: {result}");
     let text = result["content"][0]["text"].as_str().expect("text content");
     let envelope: serde_json::Value = serde_json::from_str(text).expect("analyze payload");
@@ -59,23 +61,32 @@ fn production_findings(
     )
 }
 
-/// The same call on the typed route and on the CLI route. A baseline save
-/// routes `analyze` to the CLI and does not change the findings.
+/// The CLI saves an empty baseline. A read of it selects the subprocess route.
+fn empty_baseline(dir: &Path, kind: &str, production: bool) -> std::path::PathBuf {
+    std::fs::write(dir.join("package.json"), r#"{"name":"empty"}"#).expect("package");
+    let file = dir.join("baseline.json");
+    let output = std::process::Command::new(crate::fallow_binary())
+        .current_dir(dir)
+        .args([kind, "--format", "json", "--quiet", "--save-baseline"])
+        .arg(&file)
+        .args(production.then_some("--production"))
+        .output()
+        .expect("save baseline");
+    assert!(file.is_file(), "{output:?}");
+    file
+}
+
 fn both_routes(env: &[(&str, &str)], extra: &serde_json::Value) -> [(Vec<String>, Vec<String>); 2] {
     let project = tempfile::tempdir().expect("project dir");
     write_project(project.path());
     let scratch = tempfile::tempdir().expect("scratch dir");
-    let baseline = scratch.path().join("baseline.json");
+    let baseline = empty_baseline(scratch.path(), "dead-code", extra["production"] != false);
     let mut cli_extra = extra.clone();
-    cli_extra["save_baseline"] = serde_json::json!(baseline.display().to_string());
+    cli_extra["baseline"] = serde_json::json!(baseline.display().to_string());
 
     let mut server = McpServer::start_with_env(env);
     let typed = production_findings(&mut server, project.path(), extra);
     let cli = production_findings(&mut server, project.path(), &cli_extra);
-    assert!(
-        baseline.is_file(),
-        "the second call must take the CLI route"
-    );
     [typed, cli]
 }
 
@@ -132,9 +143,11 @@ fn analyze_routes_let_the_tool_parameter_win_over_the_environment() {
 fn health_files_analyzed(server: &mut McpServer, root: &Path, baseline: Option<&Path>) -> u64 {
     let mut arguments = serde_json::json!({"root": root.display().to_string(), "no_cache": true});
     if let Some(baseline) = baseline {
-        arguments["save_baseline"] = serde_json::json!(baseline.display().to_string());
+        arguments["baseline"] = serde_json::json!(baseline.display().to_string());
     }
-    let result = server.call_raw("check_health", &arguments);
+    let mut params = arguments;
+    params["kind"] = "health".into();
+    let result = server.call_raw("analyze", &params);
     let text = result["content"][0]["text"].as_str().expect("text content");
     let envelope: serde_json::Value = serde_json::from_str(text).expect("health payload");
     envelope["summary"]["files_analyzed"]
@@ -159,15 +172,11 @@ fn check_health_routes_read_fallow_production_health() {
     )
     .expect("test file");
     let scratch = tempfile::tempdir().expect("scratch dir");
-    let baseline = scratch.path().join("health-baseline.json");
+    let baseline = empty_baseline(scratch.path(), "health", true);
 
     let mut server = McpServer::start_with_env(&[("FALLOW_PRODUCTION_HEALTH", "on")]);
     let typed = health_files_analyzed(&mut server, root, None);
     let cli = health_files_analyzed(&mut server, root, Some(&baseline));
-    assert!(
-        baseline.is_file(),
-        "the second call must take the CLI route"
-    );
     assert_eq!(cli, 1, "the CLI route leaves the test file out");
     assert_eq!(
         typed, cli,

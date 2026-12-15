@@ -14,22 +14,13 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
-import {
-  computeComplexity,
-  computeHealth,
-  detectArchitecture,
-  detectBoundaryViolations,
-  detectCircularDependencies,
-  detectDeadCode,
-  detectDuplication,
-  detectFeatureFlags,
-  detectSimilarCode,
-} from "./index.js";
+import Ajv from "ajv";
+import { analyze, audit, similarCode } from "./loader.mjs";
 
 const require = createRequire(import.meta.url);
 const { typeAwareCommand } = require("./type-aware-command.js");
 
-assert.equal(typeof detectSimilarCode, "function");
+assert.equal(typeof similarCode, "function");
 
 const napiRoot = dirname(fileURLToPath(import.meta.url));
 const napiCliRoot = dirname(require.resolve("@napi-rs/cli/package.json"));
@@ -227,7 +218,7 @@ function runPanicBoundaryChild() {
 const { mkdtempSync, mkdirSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
-const { detectDeadCode } = require("./index.js");
+const { analyze } = require("./loader.js");
 
 const root = mkdtempSync(join(tmpdir(), "fallow-node-panic-"));
 mkdirSync(join(root, "src"), { recursive: true });
@@ -236,10 +227,10 @@ writeFileSync(join(root, "src", "main.ts"), "export const value = 1;\n");
 
 (async () => {
   try {
-    await detectDeadCode({ root });
+    await analyze({ kind: "dead-code",  root });
     throw new Error("expected FALLOW_NAPI_TEST_PANIC to reject");
   } catch (error) {
-    if (error.name !== "FallowNodeError" || error.code !== "FALLOW_PANIC") {
+    if (error.name !== "FallowError" || error.code !== "FALLOW_PANIC") {
       throw error;
     }
     console.log("CAUGHT:" + error.code + ":" + error.name);
@@ -286,7 +277,7 @@ function runLoaderCompanionFixture(companionVersion) {
   } = process.env;
   const child = spawnSync(
     process.execPath,
-    ["-e", "process.stdout.write(JSON.stringify(require('./loader.js')))"],
+    ["-e", "require('./loader.js'); process.stdout.write(JSON.stringify(require('./index.js')))"],
     { cwd: work, encoding: "utf8", env },
   );
   rmSync(work, { recursive: true, force: true });
@@ -307,7 +298,7 @@ function runSimilarCodeVerificationFailureFixture() {
   );
   writeFileSync(
     join(work, "index.js"),
-    "module.exports = { detectSimilarCode: () => ({ unexpected: true }) };\n",
+    "module.exports = { similarCode: () => ({ unexpected: true }) };\n",
   );
   writeFileSync(join(work, "loader.js"), readFileSync(join(process.cwd(), "loader.js"), "utf8"));
   writeFileSync(
@@ -340,7 +331,7 @@ function runSimilarCodeVerificationFailureFixture() {
   const script = `
     let result;
     try {
-      result = require("./loader.js").detectSimilarCode({});
+      result = require("./loader.js").similarCode({});
     } catch {
       process.exitCode = 4;
     }
@@ -546,6 +537,64 @@ function healthKeys(report) {
 console.log("Testing @fallow-cli/fallow-node...\n");
 
 const root = makeFixture();
+const validator = new Ajv({ strict: false, validateFormats: false }).compile(
+  JSON.parse(readFileSync(join(napiRoot, "../../docs/output-schema.json"), "utf8")),
+);
+for (const kind of [
+  "combined",
+  "dead-code",
+  "architecture",
+  "duplication",
+  "health",
+  "flags",
+  "audit",
+]) {
+  const fixture = join(napiRoot, "../../tests/fixtures/basic-project");
+  const report =
+    kind === "audit"
+      ? await audit({ root: fixture, base: "HEAD" })
+      : await analyze({ kind, root: fixture });
+  assert.equal(
+    report.kind,
+    kind === "flags" ? "feature-flags" : kind,
+  );
+  assert.ok(validator(report), JSON.stringify(validator.errors));
+}
+assert.equal((await analyze({ root })).kind, "combined");
+for (const key of ["cycles", "boundaries", "policy"]) {
+  await assert.rejects(analyze({ kind: "architecture", [key]: true }), /onlyRules/);
+}
+await assert.rejects(audit({ only: ["health"] }), /onlyAnalyses/);
+await assert.rejects(audit({ skip: ["health"] }), /skipAnalyses/);
+await assert.rejects(analyze({ kind: "dead-code", unusedFiles: true }), /onlyRules.*"unused-file"/);
+await assert.rejects(analyze({ kind: "dead-code", onlyRules: ["health"] }), /onlyAnalyses/);
+await assert.rejects(analyze({ onlyAnalyses: ["unused-file"] }), /onlyRules/);
+await assert.rejects(analyze({ unusedFiles: true }), /onlyRules.*"unused-file"/);
+await assert.rejects(analyze({ onlyAnalyses: ["helth"] }), /did you mean .health/i);
+await assert.rejects(analyze({ kind: "architecture", onlyRules: ["health"] }), /onlyAnalyses/);
+await assert.rejects(
+  analyze({ kind: "architecture", onlyRules: ["boundary-violatio"] }),
+  /boundary-violation/,
+);
+await assert.rejects(analyze({ kind: "dead-code", onlyRules: [], skipRules: [] }), /either/);
+await assert.rejects(analyze({ kind: "health", onlyAnalyses: ["health"] }), /combined/);
+await assert.rejects(analyze({ kind: "dead-code", onlyRules: ["unused-fil"] }), /unused-file/);
+const selected = await analyze({ root, onlyAnalyses: ["duplication"] });
+assert.equal(selected.health, undefined);
+assert.ok(selected.duplication.stats);
+await assert.rejects(analyze({ kind: "flags", minLines: 1 }), { name: "FallowError", exitCode: 2 });
+await assert.rejects(audit({ root, onlyRules: ["dead-code"] }), {
+  name: "FallowError",
+  exitCode: 2,
+});
+const gated = await analyze({
+  root: join(napiRoot, "../../tests/fixtures/duplicate-code"),
+  kind: "duplication",
+  threshold: 0,
+});
+assert.equal(gated.exit_code, 1);
+assert.equal(gated.gate_outcomes["duplication-threshold"].status, "fail");
+
 const serviceDiff = join(root, "service.diff");
 writeFileSync(
   serviceDiff,
@@ -564,7 +613,7 @@ writeFileSync(
 );
 
 {
-  const report = await detectDeadCode({ root, explain: true });
+  const report = await analyze({ kind: "dead-code", root, explain: true });
   assert.equal(report.kind, "dead-code");
   assert.equal(report.schema_version, 1);
   assert.equal(report.protocol_version, 1);
@@ -572,43 +621,44 @@ writeFileSync(
   assert.ok(
     findingsFor(report, "unused-export").some((item) => item.details.export_name === "unusedThing"),
   );
-  console.log("  [PASS] detectDeadCode");
+  console.log("  [PASS] analyze dead-code");
 }
 
 const depsRoot = mkdtempSync(join(tmpdir(), "fallow-node-deps-"));
 try {
   cpSync(join(napiRoot, "../../tests/fixtures/type-only-deps"), depsRoot, { recursive: true });
   const options = { root: depsRoot, production: true, noCache: true };
-  const unused = await detectDeadCode({ ...options, only: ["unused-deps"] });
+  const unused = await analyze({ kind: "dead-code", ...options, onlyRules: ["unused-deps"] });
   assert.equal(unused.total_findings, 0);
   assert.equal(unused.misplaced_dependencies_hidden, 1);
-  const misplaced = await detectDeadCode({ ...options, only: ["misplaced-deps"] });
+  const misplaced = await analyze({ kind: "dead-code", ...options, onlyRules: ["misplaced-deps"] });
   assert.deepEqual(
     misplaced.findings.map((row) => row.rule),
     ["type-only-dependency"],
   );
   assert.equal(misplaced.misplaced_dependencies_hidden, undefined);
-  const skipped = await detectDeadCode({ ...options, skip: ["misplaced-deps"] });
+  const skipped = await analyze({ kind: "dead-code", ...options, skipRules: ["misplaced-deps"] });
   assert.equal(skipped.total_findings, 0);
   assert.equal(skipped.misplaced_dependencies_hidden, 1);
-  const empty = await detectDeadCode({ ...options, only: [] });
+  const empty = await analyze({ kind: "dead-code", ...options, onlyRules: [] });
   assert.equal(empty.total_findings, 0);
 } finally {
   rmSync(depsRoot, { recursive: true, force: true });
 }
 
 {
-  const report = await detectDeadCode({
+  const report = await analyze({
+    kind: "dead-code",
     root,
     diffFile: serviceDiff,
-    only: ["unused-exports"],
+    onlyRules: ["unused-export"],
     threads: 2,
   });
   assert.deepEqual(
     findingsFor(report, "unused-export").map((item) => item.details.export_name),
     ["unusedThing"],
   );
-  console.log("  [PASS] detectDeadCode diffFile");
+  console.log("  [PASS] analyze dead-code diffFile");
 }
 
 {
@@ -624,8 +674,8 @@ try {
     writeFileSync(join(nestedRoot, "src", "a.ts"), "export const deadA = 1;\n");
     writeFileSync(join(nestedRoot, "src", "b.ts"), "export const deadB = 2;\n");
     execFileSync("git", ["init", "-q"], { cwd: repo, stdio: "ignore" });
-    const options = { root: nestedRoot, noCache: true, only: ["unused-exports"] };
-    const full = await detectDeadCode(options);
+    const options = { root: nestedRoot, noCache: true, onlyRules: ["unused-export"] };
+    const full = await analyze({ kind: "dead-code", ...options });
     assert.deepEqual(
       findingsFor(full, "unused-export").map((item) => item.details.export_name),
       ["deadA", "deadB"],
@@ -642,7 +692,7 @@ try {
         "",
       ].join("\n"),
     );
-    const scoped = await detectDeadCode({ ...options, diffFile: "input.diff" });
+    const scoped = await analyze({ kind: "dead-code", ...options, diffFile: "input.diff" });
     assert.deepEqual(
       findingsFor(scoped, "unused-export").map((item) => [
         item.location.path,
@@ -653,37 +703,37 @@ try {
     assert.equal(scoped.request_outcomes["diff-filter"].status, "applied");
     assert.equal(scoped.request_outcomes["diff-filter"].requested, "diffFile input.diff");
     assert.equal(scoped.request_outcomes["diff-filter"].scope_size, 1);
-    console.log("  [PASS] detectDeadCode repository-relative diffFile under a nested root");
+    console.log("  [PASS] analyze dead-code repository-relative diffFile under a nested root");
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
 }
 
 {
-  const report = await detectCircularDependencies({ root });
+  const report = await analyze({ kind: "architecture", onlyRules: ["cycles"], root });
   assert.equal(report.summary.circular_dependencies, 1);
   assert.equal(report.summary.total_findings, 1);
   assert.equal(findingsFor(report, "boundary-violation").length, 0);
-  console.log("  [PASS] detectCircularDependencies");
+  console.log("  [PASS] analyze architecture");
 }
 
 {
-  const report = await detectBoundaryViolations({ root });
+  const report = await analyze({ kind: "architecture", onlyRules: ["boundaries"], root });
   assert.equal(report.summary.boundary_violations, 1);
   assert.equal(report.summary.total_findings, 1);
   assert.equal(findingsFor(report, "circular-dependency").length, 0);
-  console.log("  [PASS] detectBoundaryViolations");
+  console.log("  [PASS] analyze architecture");
 }
 
 {
-  const report = await detectArchitecture({ root });
+  const report = await analyze({ kind: "architecture", root });
   assert.equal(report.kind, "architecture");
   assert.equal(report.schema_version, 1);
   assert.equal(findingsFor(report, "circular-dependency").length, 1);
   assert.equal(findingsFor(report, "boundary-violation").length, 1);
   assert.equal(findingsFor(report, "unused-export").length, 0);
-  const cycles = await detectCircularDependencies({ root });
-  const boundaries = await detectBoundaryViolations({ root });
+  const cycles = await analyze({ kind: "architecture", onlyRules: ["cycles"], root });
+  const boundaries = await analyze({ kind: "architecture", onlyRules: ["boundaries"], root });
   assert.deepEqual(
     findingsFor(report, "circular-dependency").map((item) => item.finding_id),
     findingsFor(cycles, "circular-dependency").map((item) => item.finding_id),
@@ -692,34 +742,49 @@ try {
     findingsFor(report, "boundary-violation").map((item) => item.finding_id),
     findingsFor(boundaries, "boundary-violation").map((item) => item.finding_id),
   );
-  const onlyCycles = await detectArchitecture({ root, cycles: true });
+  for (const [filters, expected] of [
+    [{ onlyRules: ["re-export-cycle"] }, []],
+    [{ onlyRules: [] }, []],
+    [{ skipRules: ["re-export-cycle"] }, report.findings],
+    [{ skipRules: [] }, report.findings],
+  ]) {
+    const filtered = await analyze({ kind: "architecture", root, ...filters });
+    assert.deepEqual(filtered.findings, expected);
+  }
+  const onlyCycles = await analyze({
+    kind: "architecture",
+    root,
+    skipRules: ["boundaries"],
+  });
   assert.equal(findingsFor(onlyCycles, "boundary-violation").length, 0);
   assert.equal(findingsFor(onlyCycles, "circular-dependency").length, 1);
-  console.log("  [PASS] detectArchitecture");
+  console.log("  [PASS] analyze architecture");
 }
 
 {
-  const report = await detectDuplication({
+  const report = await analyze({
+    kind: "duplication",
     root,
     mode: "mild",
     minTokens: 10,
     minLines: 3,
   });
   assert.ok(findingsFor(report, "code-duplication").length >= 1);
-  console.log("  [PASS] detectDuplication");
+  console.log("  [PASS] analyze duplication");
 }
 
 {
-  const report = await detectFeatureFlags({ root, top: 1 });
+  const report = await analyze({ kind: "flags", root, top: 1 });
   assert.equal(report.kind, "feature-flags");
   assert.equal(report.total_flags, 1);
   assert.equal(report.feature_flags.length, 1);
   assert.equal(report.feature_flags[0].flag_name, "FEATURE_ALPHA");
-  console.log("  [PASS] detectFeatureFlags");
+  console.log("  [PASS] analyze flags");
 }
 
 {
-  const report = await computeComplexity({
+  const report = await analyze({
+    kind: "health",
     root,
     complexity: true,
     score: true,
@@ -728,11 +793,12 @@ try {
   });
   assert.ok(report.findings.length >= 1);
   assert.ok(report.health_score);
-  console.log("  [PASS] computeComplexity");
+  console.log("  [PASS] analyze health");
 }
 
 {
-  const report = await computeHealth({
+  const report = await analyze({
+    kind: "health",
     root,
     score: true,
     targets: true,
@@ -741,18 +807,18 @@ try {
     ownershipEmails: "handle",
   });
   assert.ok(report.health_score);
-  console.log("  [PASS] computeHealth");
+  console.log("  [PASS] analyze health");
 }
 
 {
   let error = null;
   try {
-    await detectDeadCode({ root: join(root, "missing-root") });
+    await analyze({ kind: "dead-code", root: join(root, "missing-root") });
   } catch (caught) {
     error = caught;
   }
   assert.ok(error);
-  assert.equal(error.name, "FallowNodeError");
+  assert.equal(error.name, "FallowError");
   assert.equal(error.exitCode, 2);
   assert.equal(error.code, "FALLOW_INVALID_ROOT");
   assert.equal(error.context, "analysis.root");
@@ -763,7 +829,7 @@ try {
 {
   const child = runPanicBoundaryChild();
   assert.equal(child.status, 0, child.stderr);
-  assert.match(child.stdout, /CAUGHT:FALLOW_PANIC:FallowNodeError/);
+  assert.match(child.stdout, /CAUGHT:FALLOW_PANIC:FallowError/);
   console.log("  [PASS] panic boundary");
 }
 
@@ -812,7 +878,7 @@ try {
   const failedVerification = runSimilarCodeVerificationFailureFixture();
   assert.equal(failedVerification.status, 0, failedVerification.stderr);
   assert.deepEqual(JSON.parse(failedVerification.stdout), {
-    name: "FallowNodeError",
+    name: "FallowError",
     code: "FALLOW_SIMILAR_CODE_PROVIDER_NOT_READY",
     exitCode: 3,
     causeCode: "digest-missing",
@@ -824,13 +890,13 @@ try {
   const adversarialRoot = makeAdversarialFixture();
   let error = null;
   try {
-    const report = await detectDeadCode({ root: adversarialRoot });
+    const report = await analyze({ kind: "dead-code", root: adversarialRoot });
     assert.equal(report.kind, "dead-code");
   } catch (caught) {
     error = caught;
   }
   if (error) {
-    assert.equal(error.name, "FallowNodeError");
+    assert.equal(error.name, "FallowError");
     assert.equal(typeof error.exitCode, "number");
   }
   console.log("  [PASS] adversarial input stays structured");
@@ -848,7 +914,7 @@ try {
     },
     {
       label: "deprecated exports filter",
-      napi: { only: ["deprecated-exports-in-use"] },
+      napi: { onlyRules: ["deprecated-export-in-use"] },
       cli: ["--deprecated-exports-in-use"],
       deadCodeOnly: true,
     },
@@ -882,7 +948,7 @@ try {
   for (const scope of scopes) {
     const options = { root: parityRoot, noCache: true, ...scope.napi };
     const deadCodeReports = [
-      await detectDeadCode(options),
+      await analyze({ kind: "dead-code", ...options }),
       runCli(binary, parityRoot, ["dead-code", ...scope.cli]),
     ];
     assert.equal(deadCodeReports[0].exit_code, deadCodeReports[1].exit_code, scope.label);
@@ -912,11 +978,11 @@ try {
     const surfaces = {
       deadCode,
       clones: [
-        cloneGroupKeys(await detectDuplication(options)),
+        cloneGroupKeys(await analyze({ kind: "duplication", ...options })),
         cloneGroupKeys(runCli(binary, parityRoot, ["duplication", ...scope.cli])),
       ],
       health: [
-        healthKeys(await computeHealth(options)),
+        healthKeys(await analyze({ kind: "health", ...options })),
         healthKeys(runCli(binary, parityRoot, ["health", ...scope.cli])),
       ],
     };
@@ -962,12 +1028,13 @@ try {
     join(absentRoot, "App.tsx"),
     "import {Card} from './Card'; export const App = () => <Card />;\n",
   );
-  const defaults = await detectDeadCode({ root: absentRoot, noCache: true });
+  const defaults = await analyze({ kind: "dead-code", root: absentRoot, noCache: true });
   assert.equal(findingsFor(defaults, "absent-component-prop").length, 0);
-  const enabled = await detectDeadCode({
+  const enabled = await analyze({
+    kind: "dead-code",
     root: absentRoot,
     noCache: true,
-    only: ["absent-component-props"],
+    onlyRules: ["absent-component-prop"],
   });
   assert.equal(findingsFor(enabled, "absent-component-prop").length, 1);
   const candidate = findingsFor(enabled, "absent-component-prop")[0];
@@ -983,10 +1050,11 @@ try {
     join(absentRoot, "App.tsx"),
     "import {Card} from './Card'; export const App = () => <Card highlight={false} />;\n",
   );
-  const supplied = await detectDeadCode({
+  const supplied = await analyze({
+    kind: "dead-code",
     root: absentRoot,
     noCache: true,
-    only: ["absent-component-props"],
+    onlyRules: ["absent-component-prop"],
   });
   assert.equal(findingsFor(supplied, "absent-component-prop").length, 0);
   console.log("  [PASS] absent optional prop native selection and manual evidence");
@@ -1009,12 +1077,13 @@ try {
     join(constantRoot, "main.ts"),
     "import { format } from './format';\nformat(1, true);\nformat(2, true);\nformat(3, true);\n",
   );
-  const defaults = await detectDeadCode({ root: constantRoot, noCache: true });
+  const defaults = await analyze({ kind: "dead-code", root: constantRoot, noCache: true });
   assert.equal(findingsFor(defaults, "constant-parameter").length, 0);
-  const enabled = await detectDeadCode({
+  const enabled = await analyze({
+    kind: "dead-code",
     root: constantRoot,
     noCache: true,
-    only: ["constant-parameters"],
+    onlyRules: ["constant-parameter"],
   });
   assert.equal(findingsFor(enabled, "constant-parameter").length, 1);
   const finding = findingsFor(enabled, "constant-parameter")[0];

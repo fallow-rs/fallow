@@ -62,6 +62,9 @@ impl TypeAwareRequireParam {
 
 #[derive(Default, Deserialize, Serialize, JsonSchema)]
 pub struct AnalyzeParams {
+    pub changed_since: Option<String>,
+    pub only_rules: Option<Vec<String>>,
+    pub skip_rules: Option<Vec<String>>,
     /// Project root; defaults to the working directory.
     pub root: Option<String>,
 
@@ -84,17 +87,10 @@ pub struct AnalyzeParams {
     /// Workspace packages to analyze: name or repo-relative path, comma-separated list, globs, `!` negation.
     pub workspace: Option<String>,
 
-    /// Rules to include, for example `["unused-exports", "unused-files"]`;
-    /// empty or omitted means all registered rules.
-    pub only_rules: Option<Vec<String>>,
-
-    /// Analyze only architecture boundary violations.
-    pub boundary_violations: Option<bool>,
-
     /// Compare results against a saved baseline file. Only new findings (not in
     /// the baseline) are reported. The response carries `baseline_staleness`:
     /// read `gate_trips` to see whether the baseline has entries that match
-    /// nothing any more (re-save it with `save_baseline`), and read
+    /// nothing any more, and read
     /// `change_scoped` first, because a run narrowed to part of the project can
     /// report `matched_entries: 0` on a perfectly healthy baseline.
     /// `scope_reasons` names the channels that narrowed it.
@@ -105,12 +101,6 @@ pub struct AnalyzeParams {
     /// default, and report every finding. Not with `baseline`.
     pub no_baseline: Option<bool>,
 
-    /// Save current results as a baseline file for future comparisons. The path
-    /// must resolve inside the project root, its Git work tree, the CI workspace or a temp directory.
-    /// A relative path resolves against the working directory of the MCP
-    /// server, not against `root`, so pass an absolute path.
-    pub save_baseline: Option<String>,
-
     /// Fail if the finding count increased beyond `tolerance` compared to a
     /// regression baseline.
     pub fail_on_regression: Option<bool>,
@@ -120,14 +110,6 @@ pub struct AnalyzeParams {
 
     /// Path to the regression baseline file.
     pub regression_baseline: Option<String>,
-
-    /// Save the current finding counts as a regression baseline file at this
-    /// path. An empty or absent value writes nothing: this tool cannot write the
-    /// counts into the fallow config. The path must resolve inside the project
-    /// root, its Git work tree, the CI workspace or a temp directory.
-    /// A relative path resolves against the working directory of the MCP
-    /// server, not against `root`, so pass an absolute path.
-    pub save_regression_baseline: Option<String>,
 
     /// Group findings by CODEOWNERS ownership, directory, workspace package, or
     /// GitLab CODEOWNERS section. Values: "owner", "directory", "package", "section".
@@ -166,6 +148,8 @@ pub struct AnalyzeParams {
 
 #[derive(Default, Deserialize, JsonSchema)]
 pub struct CombinedParams {
+    pub only_analyses: Option<Vec<String>>,
+    pub skip_analyses: Option<Vec<String>>,
     /// Project root; defaults to the working directory.
     pub root: Option<String>,
 
@@ -296,14 +280,11 @@ pub struct ArchitectureParams {
     /// Scope the findings to the files changed since this git ref.
     pub changed_since: Option<String>,
 
-    /// Only import cycles.
-    pub cycles: Option<bool>,
+    /// Include these architecture rule codes or groups.
+    pub only_rules: Option<Vec<String>>,
 
-    /// Only boundary violations, coverage and forbidden calls.
-    pub boundaries: Option<bool>,
-
-    /// Only policy violations (`bannedDependencies` and `rulePacks`).
-    pub policy: Option<bool>,
+    /// Exclude these architecture rule codes or groups.
+    pub skip_rules: Option<Vec<String>>,
 
     /// Saved dead-code baseline file; only new findings are reported.
     pub baseline: Option<String>,
@@ -325,87 +306,13 @@ pub struct ArchitectureParams {
     pub threads: Option<usize>,
 }
 
-#[derive(Deserialize, JsonSchema)]
-pub struct CheckChangedParams {
-    /// Project root; defaults to the working directory.
-    pub root: Option<String>,
-
-    /// Git ref to compare against (e.g. "main", "HEAD~5"). Only files changed
-    /// since this ref are analyzed. Required.
-    pub since: String,
-
-    /// Path to a fallow config file.
-    pub config: Option<String>,
-
-    /// Allow trusted HTTPS config `extends` for this request. Defaults to false
-    /// and never grants process-global trust.
-    pub allow_remote_extends: Option<bool>,
-
-    /// Production mode: exclude test, story, and dev files, only start/build
-    /// scripts, and report type-only dependencies.
-    pub production: Option<bool>,
-
-    /// Workspace packages to analyze: name or repo-relative path, comma-separated list, globs, `!` negation.
-    pub workspace: Option<String>,
-
-    /// Compare results against a saved baseline file. Only new findings (not in
-    /// the baseline) are reported. The response carries `baseline_staleness`:
-    /// read `gate_trips` to see whether the baseline has entries that match
-    /// nothing any more (re-save it with `save_baseline`), and read
-    /// `change_scoped` first, because a run narrowed to part of the project can
-    /// report `matched_entries: 0` on a perfectly healthy baseline.
-    /// `scope_reasons` names the channels that narrowed it.
-    /// An incompatible file or a missing analysis section fails the comparison.
-    pub baseline: Option<String>,
-
-    /// Ignore the `baselines` config section, which hides findings by
-    /// default, and report every finding. Not with `baseline`.
-    pub no_baseline: Option<bool>,
-
-    /// Save current results as a baseline file for future comparisons. The path
-    /// must resolve inside the project root, its Git work tree, the CI workspace or a temp directory.
-    /// A relative path resolves against the working directory of the MCP
-    /// server, not against `root`, so pass an absolute path.
-    pub save_baseline: Option<String>,
-
-    /// Fail if the finding count increased beyond `tolerance` compared to a
-    /// regression baseline.
-    pub fail_on_regression: Option<bool>,
-
-    /// Allowed finding count increase before a regression is flagged. Defaults to "0".
-    pub tolerance: Option<String>,
-
-    /// Path to the regression baseline file.
-    pub regression_baseline: Option<String>,
-
-    /// Save the current finding counts as a regression baseline file at this
-    /// path. An empty or absent value writes nothing: this tool cannot write the
-    /// counts into the fallow config. The path must resolve inside the project
-    /// root, its Git work tree, the CI workspace or a temp directory.
-    /// A relative path resolves against the working directory of the MCP
-    /// server, not against `root`, so pass an absolute path.
-    pub save_regression_baseline: Option<String>,
-
-    /// Report unused exports in entry files instead of auto-marking them as used.
-    pub include_entry_exports: Option<bool>,
-
-    /// Keep unused exports, types, members, and namespace escapes of unused
-    /// files (hidden by default in `cascade_hidden`; CLI `--show-cascade`).
-    pub show_cascade: Option<bool>,
-
-    /// Disable the incremental parse cache.
-    pub no_cache: Option<bool>,
-
-    /// Parser thread count; defaults to CPU cores.
-    pub threads: Option<usize>,
-}
-
 /// Parameters for the `security_candidates` tool.
 ///
 /// Security analysis can exceed the default MCP subprocess timeout on large
 /// repos. Raise `FALLOW_TIMEOUT_SECS` in the server environment when needed.
 #[derive(Default, Deserialize, JsonSchema)]
 pub struct SecurityCandidatesParams {
+    pub candidates: Option<bool>,
     /// Project root; defaults to the working directory.
     pub root: Option<String>,
 
@@ -615,7 +522,7 @@ pub struct FindDuplicationParams {
     /// Compare results against a saved baseline file. Only new clone groups
     /// (not in the baseline) are reported. The response carries
     /// `baseline_staleness`: read `gate_trips` to see whether the baseline has
-    /// entries that match nothing any more (re-save it with `save_baseline`),
+    /// entries that match nothing any more,
     /// and read `change_scoped` first, because a run narrowed to part of the
     /// project can report `matched_entries: 0` on a healthy baseline.
     /// `scope_reasons` names the channels that narrowed it.
@@ -625,12 +532,6 @@ pub struct FindDuplicationParams {
     /// Ignore the `baselines` config section, which hides findings by
     /// default, and report every finding. Not with `baseline`.
     pub no_baseline: Option<bool>,
-
-    /// Save current results as a baseline file for future comparisons. The path
-    /// must resolve inside the project root, its Git work tree, the CI workspace or a temp directory.
-    /// A relative path resolves against the working directory of the MCP
-    /// server, not against `root`, so pass an absolute path.
-    pub save_baseline: Option<String>,
 
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
@@ -1047,6 +948,8 @@ struct SemanticImpactParamsSchema {
     no_cache: Option<bool>,
     /// Parser thread count; defaults to CPU cores.
     threads: Option<usize>,
+    /// Lower the response size limit for this call.
+    max_output_bytes: Option<usize>,
 }
 
 impl JsonSchema for SemanticImpactParams {
@@ -1580,18 +1483,13 @@ pub struct AuditParams {
     /// Run only the duplication sub-analysis in production mode.
     pub production_duplication: Option<bool>,
 
-    /// Run only these audit sub-analyses, with the values of bare `fallow
-    /// --only`: `dead-code`, `architecture`, `duplication`, `health`. Replaces the
-    /// `audit.deadCode`, `audit.health` and `audit.duplication` config selection.
-    /// Cannot be combined with `skip`.
-    pub only: Option<Vec<String>>,
+    /// Run these checks instead of the configured set. Use dead-code,
+    /// architecture, duplication or health. Do not combine with skip_analyses.
+    pub only_analyses: Option<Vec<String>>,
 
-    /// Skip these audit sub-analyses, with the values of `only`. A skipped
-    /// sub-analysis leaves the verdict; the response omits its block and sets
-    /// `summary.dead_code_skipped`, `complexity_skipped` or
-    /// `duplication_skipped`. A baseline for a skipped sub-analysis is an
-    /// error.
-    pub skip: Option<Vec<String>>,
+    /// Omit these checks from the report and the verdict. Do not supply a
+    /// baseline for a check that this list omits.
+    pub skip_analyses: Option<Vec<String>>,
 
     /// Set `false` to skip styling analytics in audit. Unset or `true` uses
     /// `audit.css` from the config, which defaults to enabled.
@@ -1760,45 +1658,6 @@ pub struct ListBoundariesParams {
     pub threads: Option<usize>,
 }
 
-/// Parameters for the `recommend` config-recommendation tool.
-#[derive(Debug, Default, Deserialize, JsonSchema)]
-pub struct RecommendParams {
-    /// Project root for framework, workspace, and tooling detection; defaults to the working directory.
-    pub root: Option<String>,
-
-    /// Byte cap for this call's response. Lowers the server cap (default
-    /// 1000000); over it the call is REFUSED (`isError`, `exit_code: 2`).
-    pub max_output_bytes: Option<usize>,
-}
-
-/// Parameters for the `impact` value-report tool.
-#[derive(Debug, Default, Deserialize, JsonSchema)]
-pub struct ImpactParams {
-    /// Project root whose local value history to read (stored outside the repo); defaults to the working directory.
-    pub root: Option<String>,
-
-    /// Byte cap for this call's response. Lowers the server cap (default
-    /// 1000000); over it the call is REFUSED (`isError`, `exit_code: 2`).
-    pub max_output_bytes: Option<usize>,
-}
-
-/// Parameters for the `impact_all` cross-repo value-report tool.
-#[derive(Debug, Default, Deserialize, JsonSchema)]
-pub struct ImpactAllParams {
-    /// Row ordering: `recent` (default, most recently recorded project first),
-    /// `resolved` (most findings resolved first), `contained` (most commits
-    /// contained first), or `name` (alphabetical by project label).
-    pub sort: Option<String>,
-
-    /// Cap the number of project rows returned. Grand totals still reflect
-    /// every tracked project, including any beyond the cap. Omit for all rows.
-    pub limit: Option<usize>,
-
-    /// Byte cap for this call's response. Lowers the server cap (default
-    /// 1000000); over it the call is REFUSED (`isError`, `exit_code: 2`).
-    pub max_output_bytes: Option<usize>,
-}
-
 #[derive(Deserialize, JsonSchema)]
 pub struct CodeExecuteParams {
     /// JavaScript function expression or function body. The function receives
@@ -1932,34 +1791,11 @@ pub struct DecisionSurfaceParams {
     pub threads: Option<usize>,
 }
 
-/// Parameters for `get_token_blast_radius`, a thin wrapper around
-/// `fallow health --css --format json` that steers agents to the
-/// `css_analytics.token_consumers` reverse index (Tailwind v4 `@theme` tokens
-/// plus CSS-in-JS `defineVars` / `createTheme`-family token definitions). Narrow
-/// surface: only root/config plus the global cache knobs apply. `token_consumers`
-/// abstains on partial scope, so `workspace` / `changed_since` are intentionally
-/// omitted (they would only ever return empty).
-#[derive(Default, Deserialize, JsonSchema)]
-pub struct GetTokenBlastRadiusParams {
-    /// Project root; defaults to the working directory.
-    pub root: Option<String>,
-
-    /// Path to a fallow config file.
-    pub config: Option<String>,
-
-    /// Allow trusted HTTPS config `extends` for this request. Defaults to false
-    /// and never grants process-global trust.
-    pub allow_remote_extends: Option<bool>,
-
-    /// Disable the incremental parse cache.
-    pub no_cache: Option<bool>,
-
-    /// Parser thread count; defaults to CPU cores.
-    pub threads: Option<usize>,
-
-    /// Byte cap for this call's response. Lowers the server cap (default
-    /// 1000000); over it the call is REFUSED (`isError`, `exit_code: 2`).
-    pub max_output_bytes: Option<usize>,
+#[derive(Deserialize, JsonSchema)]
+pub struct FixApplyParams {
+    pub plan: serde_json::Value,
+    #[serde(flatten)]
+    pub options: FixParams,
 }
 
 /// Reject removed parameters before deserialization can ignore them.

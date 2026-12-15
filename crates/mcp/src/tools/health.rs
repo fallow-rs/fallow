@@ -20,7 +20,7 @@ use super::{
         run_api_blocking, shared_params, typed_tool_result, typed_type_aware,
         workspace_patterns_from_param,
     },
-    fallback_policy::{baseline_requested, filled, grouped_requested, type_aware_requested},
+    fallback_policy::{filled, grouped_requested, type_aware_requested},
     push_baseline, push_global, push_no_baseline, push_remote_extends, push_scope, push_str_flag,
     run_inputs::{ToolProduction, TypedTool, typed_call},
     run_tool, validation_error_body,
@@ -130,7 +130,7 @@ impl HealthArgsBuilder<'_> {
         self.push_target_and_coverage_gates();
         self.push_score_and_severity();
         self.push_history();
-        self.push_snapshot_and_baseline();
+        self.push_baselines();
         self.push_coverage();
         self.push_runtime_coverage();
         push_str_flag(
@@ -268,20 +268,8 @@ impl HealthArgsBuilder<'_> {
         );
     }
 
-    fn push_snapshot_and_baseline(&mut self) {
-        if let Some(ref path) = self.params.save_snapshot {
-            if path.is_empty() {
-                self.args.push("--save-snapshot".to_string());
-            } else {
-                self.args
-                    .extend(["--save-snapshot".to_string(), path.clone()]);
-            }
-        }
-        push_baseline(
-            &mut self.args,
-            self.params.baseline.as_deref(),
-            self.params.save_baseline.as_deref(),
-        );
+    fn push_baselines(&mut self) {
+        push_baseline(&mut self.args, self.params.baseline.as_deref());
         push_no_baseline(&mut self.args, self.params.no_baseline);
         push_str_flag(
             &mut self.args,
@@ -353,8 +341,7 @@ fn requires_cli_fallback(params: &HealthParams) -> bool {
         || params.min_score.is_some()
         || filled(params.min_severity.as_deref())
         || filled(params.churn_file.as_deref())
-        || params.save_snapshot.is_some()
-        || baseline_requested(params.baseline.as_deref(), params.save_baseline.as_deref())
+        || filled(params.baseline.as_deref())
         || params.trend == Some(true)
         || filled(params.trend_from.as_deref())
         || filled(params.group.as_deref())
@@ -604,15 +591,7 @@ mod tests {
                 ..HealthParams::default()
             },
             HealthParams {
-                save_snapshot: Some(String::new()),
-                ..HealthParams::default()
-            },
-            HealthParams {
                 baseline: Some("baseline.json".to_string()),
-                ..HealthParams::default()
-            },
-            HealthParams {
-                save_baseline: Some("baseline.json".to_string()),
                 ..HealthParams::default()
             },
             HealthParams {

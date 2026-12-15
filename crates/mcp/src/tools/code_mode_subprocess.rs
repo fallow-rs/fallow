@@ -88,6 +88,7 @@ pub(super) fn run_fallow_sync(
 
                 let stdout = read_file(stdout_file.as_file_mut(), "stdout")?;
                 let stderr = read_limited_file(stderr_file.as_file_mut(), STDERR_LIMIT_BYTES)?;
+                crate::tools::check_protocol(binary, &String::from_utf8_lossy(&stdout))?;
                 normalize_output(
                     status.code().unwrap_or(-1),
                     &stdout,
@@ -229,12 +230,6 @@ fn with_structured_cleanup_errors(error: String, cleanup_errors: &[String]) -> S
     serde_json::to_string(&value).unwrap_or_else(|_| with_cleanup_errors(error, cleanup_errors))
 }
 
-/// Append the run's gate verdicts, or pass the original bytes through when
-/// there is nothing to state.
-fn annotate(body: String) -> String {
-    crate::tools::gate_verdicts::annotate_envelope(&body).unwrap_or(body)
-}
-
 fn file_len(file: &fs::File) -> Result<u64, String> {
     file.metadata()
         .map(|metadata| metadata.len())
@@ -275,8 +270,6 @@ pub(super) fn normalize_output(
     let stdout = String::from_utf8_lossy(stdout);
     let stderr = String::from_utf8_lossy(stderr);
     crate::tools::cli_exit_body(exit_code, &stdout, stderr.trim(), exit_one_is_error)
-        .map(annotate)
-        .map_err(annotate)
 }
 
 #[cfg(all(test, unix))]

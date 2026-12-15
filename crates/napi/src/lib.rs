@@ -7,197 +7,193 @@
     )
 )]
 
-use fallow_engine::duplication::EngineCloneMetadata;
 use fallow_engine::programmatic as api;
+use fallow_engine::programmatic::CombinedFlags;
 use fallow_engine::programmatic::ComplexityFlags;
 use fallow_engine::programmatic::run::{EnvSnapshot, HostInputs, Surface};
 use napi::bindgen_prelude::{AsyncTask, JsObjectValue, ToNapiValue, Unknown};
 use napi::{Env, ScopedTask, Status};
 use napi_derive::napi;
+use serde::Deserialize;
+use serde_json::Value;
 
-#[napi(object)]
-#[derive(Default)]
-pub struct TypeAwareOptions {
-    pub enabled: Option<bool>,
-    pub projects: Option<Vec<String>>,
-    pub require: Option<String>,
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TypeAwareOptions {
+    enabled: Option<bool>,
+    projects: Option<Vec<String>>,
+    require: Option<String>,
 }
 
-#[napi(object)]
-#[derive(Default)]
-pub struct DeadCodeOptions {
-    pub root: Option<String>,
-    pub config_path: Option<String>,
-    pub allow_remote_extends: Option<bool>,
-    pub no_cache: Option<bool>,
-    pub threads: Option<u32>,
-    pub diff_file: Option<String>,
-    pub production: Option<bool>,
-    pub changed_since: Option<String>,
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DeadCodeOptions {
+    root: Option<String>,
+    config_path: Option<String>,
+    allow_remote_extends: Option<bool>,
+    no_cache: Option<bool>,
+    threads: Option<u32>,
+    diff_file: Option<String>,
+    production: Option<bool>,
+    changed_since: Option<String>,
     /// Ignore the per-package refs of `workspaces.changedSince` for this call.
-    pub no_package_baselines: Option<bool>,
+    no_package_baselines: Option<bool>,
     /// Ignore the `baselines` config section for this call, as `--no-baseline`
     /// does on the CLI.
-    pub no_baseline: Option<bool>,
-    pub workspace: Option<Vec<String>>,
-    pub changed_workspaces: Option<String>,
-    pub explain: Option<bool>,
-    pub type_aware: Option<TypeAwareOptions>,
-    /// Report only these selector names, without the leading dashes.
-    pub only: Option<Vec<String>>,
-    /// Exclude these selector names from the default report.
-    pub skip: Option<Vec<String>>,
-    pub files: Option<Vec<String>>,
-    pub include_entry_exports: Option<bool>,
-    pub show_cascade: Option<bool>,
-    pub finding_ids: Option<Vec<String>>,
+    no_baseline: Option<bool>,
+    workspace: Option<Vec<String>>,
+    changed_workspaces: Option<String>,
+    explain: Option<bool>,
+    type_aware: Option<TypeAwareOptions>,
+    /// Report only these rule codes or groups.
+    only_rules: Option<Vec<String>>,
+    /// Exclude these rules from the default report.
+    skip_rules: Option<Vec<String>>,
+    files: Option<Vec<String>>,
+    include_entry_exports: Option<bool>,
+    show_cascade: Option<bool>,
+    finding_ids: Option<Vec<String>>,
 }
 
-/// Options for `detectArchitecture`: import cycles, boundary violations and
-/// rule-pack policy violations. No selector reports every kind.
-#[napi(object)]
-#[derive(Default)]
-pub struct ArchitectureOptions {
-    pub root: Option<String>,
-    pub config_path: Option<String>,
-    pub allow_remote_extends: Option<bool>,
-    pub no_cache: Option<bool>,
-    pub threads: Option<u32>,
-    pub diff_file: Option<String>,
-    pub production: Option<bool>,
-    pub changed_since: Option<String>,
+/// With no selector, the architecture report includes all three groups.
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ArchitectureOptions {
+    root: Option<String>,
+    config_path: Option<String>,
+    allow_remote_extends: Option<bool>,
+    no_cache: Option<bool>,
+    threads: Option<u32>,
+    diff_file: Option<String>,
+    production: Option<bool>,
+    changed_since: Option<String>,
     /// Ignore the per-package refs of `workspaces.changedSince` for this call.
-    pub no_package_baselines: Option<bool>,
+    no_package_baselines: Option<bool>,
     /// Ignore the `baselines` config section for this call, as `--no-baseline`
     /// does on the CLI.
-    pub no_baseline: Option<bool>,
-    pub workspace: Option<Vec<String>>,
-    pub changed_workspaces: Option<String>,
-    pub explain: Option<bool>,
-    /// Report only import cycles.
-    pub cycles: Option<bool>,
-    /// Report only boundary violations, boundary coverage and forbidden calls.
-    pub boundaries: Option<bool>,
-    /// Report only rule-pack policy violations.
-    pub policy: Option<bool>,
-    pub files: Option<Vec<String>>,
+    no_baseline: Option<bool>,
+    workspace: Option<Vec<String>>,
+    changed_workspaces: Option<String>,
+    explain: Option<bool>,
+    only_rules: Option<Vec<String>>,
+    skip_rules: Option<Vec<String>>,
+    files: Option<Vec<String>>,
 }
 
-#[napi(object)]
-#[derive(Default)]
-pub struct DuplicationOptions {
-    pub root: Option<String>,
-    pub config_path: Option<String>,
-    pub allow_remote_extends: Option<bool>,
-    pub no_cache: Option<bool>,
-    pub threads: Option<u32>,
-    pub diff_file: Option<String>,
-    pub production: Option<bool>,
-    pub changed_since: Option<String>,
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DuplicationOptions {
+    root: Option<String>,
+    config_path: Option<String>,
+    allow_remote_extends: Option<bool>,
+    no_cache: Option<bool>,
+    threads: Option<u32>,
+    diff_file: Option<String>,
+    production: Option<bool>,
+    changed_since: Option<String>,
     /// Ignore the per-package refs of `workspaces.changedSince` for this call.
-    pub no_package_baselines: Option<bool>,
+    no_package_baselines: Option<bool>,
     /// Ignore the `baselines` config section for this call, as `--no-baseline`
     /// does on the CLI.
-    pub no_baseline: Option<bool>,
-    pub workspace: Option<Vec<String>>,
-    pub changed_workspaces: Option<String>,
-    pub explain: Option<bool>,
-    pub mode: Option<String>,
-    pub near: Option<bool>,
-    pub min_tokens: Option<u32>,
-    pub min_lines: Option<u32>,
+    no_baseline: Option<bool>,
+    workspace: Option<Vec<String>>,
+    changed_workspaces: Option<String>,
+    explain: Option<bool>,
+    mode: Option<String>,
+    near: Option<bool>,
+    min_tokens: Option<u32>,
+    min_lines: Option<u32>,
     /// Minimum occurrences before a clone group is reported. Must be >= 2.
     /// Defaults to 2 (current behavior).
-    pub min_occurrences: Option<u32>,
-    pub threshold: Option<f64>,
-    pub skip_local: Option<bool>,
+    min_occurrences: Option<u32>,
+    threshold: Option<f64>,
+    skip_local: Option<bool>,
     /// Omit clone instances whose path is a symlink or lies under a symlinked
     /// directory. `None` defers to the project config.
-    pub ignore_symlinks: Option<bool>,
-    pub cross_language: Option<bool>,
-    pub ignore_imports: Option<bool>,
-    pub top: Option<u32>,
+    ignore_symlinks: Option<bool>,
+    cross_language: Option<bool>,
+    ignore_imports: Option<bool>,
+    top: Option<u32>,
 }
 
-#[napi(object)]
-#[derive(Default)]
-pub struct SimilarCodeOptions {
-    pub root: Option<String>,
-    pub config_path: Option<String>,
-    pub allow_remote_extends: Option<bool>,
-    pub no_cache: Option<bool>,
-    pub threads: Option<u32>,
-    pub diff_file: Option<String>,
-    pub changed_since: Option<String>,
-    pub workspace: Option<Vec<String>>,
-    pub changed_workspaces: Option<String>,
-    pub threshold: Option<f64>,
-    pub min_lines: Option<u32>,
-    pub top: Option<u32>,
-    pub files: Option<Vec<String>>,
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SimilarCodeOptions {
+    root: Option<String>,
+    config_path: Option<String>,
+    allow_remote_extends: Option<bool>,
+    no_cache: Option<bool>,
+    threads: Option<u32>,
+    diff_file: Option<String>,
+    changed_since: Option<String>,
+    workspace: Option<Vec<String>>,
+    changed_workspaces: Option<String>,
+    threshold: Option<f64>,
+    min_lines: Option<u32>,
+    top: Option<u32>,
+    files: Option<Vec<String>>,
     /// Exact binary path injected only by the official JS loader after
     /// package-version and Ed25519 verification.
-    #[napi(js_name = "adapterProviderPath")]
-    pub adapter_provider_path: Option<String>,
+    adapter_provider_path: Option<String>,
 }
 
-#[napi(object)]
-#[derive(Default)]
-pub struct FeatureFlagsOptions {
-    pub root: Option<String>,
-    pub config_path: Option<String>,
-    pub allow_remote_extends: Option<bool>,
-    pub no_cache: Option<bool>,
-    pub threads: Option<u32>,
-    pub diff_file: Option<String>,
-    pub production: Option<bool>,
-    pub changed_since: Option<String>,
-    pub workspace: Option<Vec<String>>,
-    pub changed_workspaces: Option<String>,
-    pub explain: Option<bool>,
-    pub top: Option<u32>,
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FeatureFlagsOptions {
+    root: Option<String>,
+    config_path: Option<String>,
+    allow_remote_extends: Option<bool>,
+    no_cache: Option<bool>,
+    threads: Option<u32>,
+    diff_file: Option<String>,
+    production: Option<bool>,
+    changed_since: Option<String>,
+    workspace: Option<Vec<String>>,
+    changed_workspaces: Option<String>,
+    explain: Option<bool>,
+    top: Option<u32>,
 }
 
-#[napi(object)]
-#[derive(Default)]
-pub struct ComplexityOptions {
-    pub root: Option<String>,
-    pub config_path: Option<String>,
-    pub allow_remote_extends: Option<bool>,
-    pub no_cache: Option<bool>,
-    pub threads: Option<u32>,
-    pub diff_file: Option<String>,
-    pub production: Option<bool>,
-    pub changed_since: Option<String>,
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ComplexityOptions {
+    root: Option<String>,
+    config_path: Option<String>,
+    allow_remote_extends: Option<bool>,
+    no_cache: Option<bool>,
+    threads: Option<u32>,
+    diff_file: Option<String>,
+    production: Option<bool>,
+    changed_since: Option<String>,
     /// Ignore the `baselines` config section for this call, as `--no-baseline`
     /// does on the CLI.
-    pub no_baseline: Option<bool>,
-    pub workspace: Option<Vec<String>>,
-    pub changed_workspaces: Option<String>,
-    pub explain: Option<bool>,
-    pub type_aware: Option<TypeAwareOptions>,
-    pub max_cyclomatic: Option<u32>,
-    pub max_cognitive: Option<u32>,
-    pub max_crap: Option<f64>,
-    pub max_file_lines: Option<u32>,
-    pub top: Option<u32>,
-    pub sort: Option<String>,
-    pub complexity_breakdown: Option<bool>,
-    pub complexity: Option<bool>,
-    pub file_scores: Option<bool>,
-    pub coverage_gaps: Option<bool>,
-    pub hotspots: Option<bool>,
-    pub ownership: Option<bool>,
-    pub ownership_emails: Option<String>,
-    pub targets: Option<bool>,
-    pub css: Option<bool>,
-    pub css_deep: Option<bool>,
-    pub effort: Option<String>,
-    pub score: Option<bool>,
-    pub since: Option<String>,
-    pub min_commits: Option<u32>,
-    pub coverage: Option<String>,
-    pub coverage_root: Option<String>,
+    no_baseline: Option<bool>,
+    workspace: Option<Vec<String>>,
+    changed_workspaces: Option<String>,
+    explain: Option<bool>,
+    type_aware: Option<TypeAwareOptions>,
+    max_cyclomatic: Option<u32>,
+    max_cognitive: Option<u32>,
+    max_crap: Option<f64>,
+    max_file_lines: Option<u32>,
+    top: Option<u32>,
+    sort: Option<String>,
+    complexity_breakdown: Option<bool>,
+    complexity: Option<bool>,
+    file_scores: Option<bool>,
+    coverage_gaps: Option<bool>,
+    hotspots: Option<bool>,
+    ownership: Option<bool>,
+    ownership_emails: Option<String>,
+    targets: Option<bool>,
+    css: Option<bool>,
+    css_deep: Option<bool>,
+    effort: Option<String>,
+    score: Option<bool>,
+    since: Option<String>,
+    min_commits: Option<u32>,
+    coverage: Option<String>,
+    coverage_root: Option<String>,
 }
 
 /// The translation of one Node option object into the options of the Rust
@@ -209,6 +205,8 @@ trait ToApiOptions {
     fn to_api(self, env: EnvSnapshot) -> napi::Result<Self::Api>;
 }
 
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct CommonOptionsInput {
     root: Option<String>,
     config_path: Option<String>,
@@ -414,46 +412,17 @@ fn parse_target_effort(value: Option<String>) -> napi::Result<Option<api::Target
     }
 }
 
-fn parse_selectors(
-    field: &str,
-    names: &[String],
-) -> napi::Result<fallow_types::rules::SelectorSet> {
-    use fallow_types::rules::{LEGACY_SELECTORS, SelectorSurface};
-
-    let mut selected = fallow_types::rules::SelectorSet::empty();
-    for name in names {
-        let selector =
-            fallow_types::rules::Selector::from_registry_selector(name).ok_or_else(|| {
-                let allowed = LEGACY_SELECTORS
-                    .iter()
-                    .filter(|row| row.surface == SelectorSurface::Registered)
-                    .map(|row| row.flag)
-                    .collect::<Vec<_>>();
-                invalid_enum_value(field, name, &allowed)
-            })?;
-        selected.insert(selector);
-    }
-    Ok(selected)
-}
-
 impl DeadCodeOptions {
     fn selection(
         &self,
     ) -> napi::Result<fallow_types::finding_filter_set::Selection<fallow_types::rules::RuleSet>>
     {
-        match (&self.only, &self.skip) {
-            (Some(_), Some(_)) => Err(napi::Error::new(
-                Status::InvalidArg,
-                "Use either `only` or `skip` for dead-code selectors.",
-            )),
-            (Some(names), None) => Ok(fallow_types::finding_filter_set::Selection::Only(
-                parse_selectors("only", names)?.rules(),
-            )),
-            (None, Some(names)) => Ok(fallow_types::finding_filter_set::Selection::AllExcept(
-                parse_selectors("skip", names)?.rules(),
-            )),
-            (None, None) => Ok(fallow_types::finding_filter_set::Selection::Default),
-        }
+        fallow_types::mcp_manifest::rule_selection(
+            self.only_rules.as_deref(),
+            self.skip_rules.as_deref(),
+            fallow_types::rules::RuleSurface::DeadCode,
+        )
+        .map_err(|error| selection_error(&error))
     }
 }
 
@@ -503,6 +472,12 @@ impl ToApiOptions for ArchitectureOptions {
         let value = self;
         Ok(api::ArchitectureOptions {
             shared_state: false,
+            selection: fallow_types::mcp_manifest::rule_selection(
+                value.only_rules.as_deref(),
+                value.skip_rules.as_deref(),
+                fallow_types::rules::RuleSurface::Architecture,
+            )
+            .map_err(|error| selection_error(&error))?,
             analysis: map_common_options(
                 CommonOptionsInput {
                     root: value.root,
@@ -528,11 +503,6 @@ impl ToApiOptions for ArchitectureOptions {
                 .into_iter()
                 .map(std::path::PathBuf::from)
                 .collect(),
-            selection: fallow_types::finding_filter_set::Selection::from_architecture_flags(
-                value.cycles.unwrap_or(false),
-                value.boundaries.unwrap_or(false),
-                value.policy.unwrap_or(false),
-            ),
         })
     }
 }
@@ -756,11 +726,9 @@ fn to_napi_error(env: Env, error: fallow_output::ProgrammaticError) -> napi::Err
         return napi::Error::new(Status::GenericFailure, message);
     };
 
-    let _ = js_error.set_named_property("name", "FallowNodeError");
+    let _ = js_error.set_named_property("name", "FallowError");
     let _ = js_error.set_named_property("exitCode", u32::from(exit_code));
-    if let Some(code) = code {
-        let _ = js_error.set_named_property("code", code);
-    }
+    let _ = js_error.set_named_property("code", code.as_deref().unwrap_or("FALLOW_ANALYSIS_ERROR"));
     if let Some(help) = help {
         let _ = js_error.set_named_property("help", help);
     }
@@ -774,51 +742,8 @@ fn to_napi_error(env: Env, error: fallow_output::ProgrammaticError) -> napi::Err
     }
 }
 
-#[derive(Debug)]
-#[doc(hidden)]
-pub enum ProgrammaticOutput {
-    DeadCode(Box<fallow_output::runtime_output::DeadCodeProgrammaticOutput>),
-    CircularDependencies(
-        Box<fallow_output::runtime_output::CircularDependenciesProgrammaticOutput>,
-    ),
-    BoundaryViolations(Box<fallow_output::runtime_output::BoundaryViolationsProgrammaticOutput>),
-    Architecture(Box<fallow_output::runtime_output::ArchitectureProgrammaticOutput>),
-    Duplication(
-        Box<fallow_output::runtime_output::DuplicationProgrammaticOutput<EngineCloneMetadata>>,
-    ),
-    FeatureFlags(Box<fallow_output::runtime_output::FeatureFlagsProgrammaticOutput>),
-    Health(Box<fallow_output::runtime_output::HealthProgrammaticOutput>),
-    SimilarCode(Box<fallow_output::output_contracts::SimilarCodeOutput>),
-}
-
-impl ProgrammaticOutput {
-    fn serialize_json_compat(self) -> Result<serde_json::Value, fallow_output::ProgrammaticError> {
-        match self {
-            Self::DeadCode(output) => api::serialize_dead_code_programmatic_json(*output),
-            Self::CircularDependencies(output) => {
-                api::serialize_circular_dependencies_programmatic_json(*output)
-            }
-            Self::BoundaryViolations(output) => {
-                api::serialize_boundary_violations_programmatic_json(*output)
-            }
-            Self::Architecture(output) => api::serialize_architecture_programmatic_json(*output),
-            Self::Duplication(output) => api::serialize_duplication_programmatic_json(*output),
-            Self::FeatureFlags(output) => api::serialize_feature_flags_programmatic_json(*output),
-            Self::Health(output) => api::serialize_health_programmatic_json(*output),
-            Self::SimilarCode(output) => fallow_output::serialize_similar_code_json_output(*output)
-                .map_err(|error| {
-                    fallow_output::ProgrammaticError::new(
-                        format!("failed to serialize similar-code output: {error}"),
-                        2,
-                    )
-                }),
-        }
-    }
-}
-
-type ProgrammaticWork = Box<
-    dyn FnOnce() -> Result<ProgrammaticOutput, fallow_output::ProgrammaticError> + Send + 'static,
->;
+type ProgrammaticWork =
+    Box<dyn FnOnce() -> Result<Value, fallow_output::ProgrammaticError> + Send + 'static>;
 
 #[doc(hidden)]
 pub struct ProgrammaticTask {
@@ -829,9 +754,7 @@ pub struct ProgrammaticTask {
 impl ProgrammaticTask {
     fn new<F>(task: F) -> Self
     where
-        F: FnOnce() -> Result<ProgrammaticOutput, fallow_output::ProgrammaticError>
-            + Send
-            + 'static,
+        F: FnOnce() -> Result<Value, fallow_output::ProgrammaticError> + Send + 'static,
     {
         Self {
             task: Some(Box::new(task)),
@@ -841,7 +764,7 @@ impl ProgrammaticTask {
 }
 
 impl<'task> ScopedTask<'task> for ProgrammaticTask {
-    type Output = ProgrammaticOutput;
+    type Output = Value;
     type JsValue = Unknown<'task>;
 
     fn compute(&mut self) -> napi::Result<Self::Output> {
@@ -886,10 +809,7 @@ impl<'task> ScopedTask<'task> for ProgrammaticTask {
     }
 
     fn resolve(&mut self, env: &'task Env, output: Self::Output) -> napi::Result<Self::JsValue> {
-        let json = output
-            .serialize_json_compat()
-            .map_err(|error| to_napi_error(*env, error))?;
-        env.to_js_value(&json)
+        env.to_js_value(&output)
     }
 
     fn reject(&mut self, env: &'task Env, err: napi::Error) -> napi::Result<Self::JsValue> {
@@ -901,111 +821,264 @@ impl<'task> ScopedTask<'task> for ProgrammaticTask {
     }
 }
 
-#[napi(js_name = "detectDeadCode")]
-pub fn detect_dead_code(
-    options: Option<DeadCodeOptions>,
-) -> napi::Result<AsyncTask<ProgrammaticTask>> {
-    let options = options.unwrap_or_default().to_api(EnvSnapshot::capture())?;
+fn decode<T: serde::de::DeserializeOwned>(value: Value) -> napi::Result<T> {
+    serde_json::from_value(value)
+        .map_err(|error| napi::Error::new(Status::InvalidArg, error.to_string()))
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CombinedInput {
+    only_analyses: Option<Vec<String>>,
+    skip_analyses: Option<Vec<String>>,
+    #[serde(flatten)]
+    common: CommonOptionsInput,
+    include_entry_exports: Option<bool>,
+    show_cascade: Option<bool>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AuditInput {
+    #[serde(flatten)]
+    common: CommonOptionsInput,
+    base: Option<String>,
+    only_analyses: Option<Vec<String>>,
+    skip_analyses: Option<Vec<String>>,
+    gate: Option<fallow_config::AuditGate>,
+    worsened: Option<fallow_config::AuditWorsened>,
+    fail_on_warnings: Option<bool>,
+    gate_test_files: Option<bool>,
+    css: Option<bool>,
+    css_deep: Option<bool>,
+    max_crap: Option<f64>,
+    coverage: Option<std::path::PathBuf>,
+    coverage_root: Option<std::path::PathBuf>,
+}
+
+fn selection_error(message: &str) -> napi::Error {
+    napi::Error::new(
+        Status::InvalidArg,
+        message
+            .replace("only_rules", "onlyRules")
+            .replace("skip_rules", "skipRules")
+            .replace("only_analyses", "onlyAnalyses")
+            .replace("skip_analyses", "skipAnalyses"),
+    )
+}
+
+impl AuditInput {
+    fn options(self, env: EnvSnapshot) -> napi::Result<api::AuditOptions> {
+        let [dead_code, duplication, health] = fallow_types::mcp_manifest::analysis_selection(
+            self.only_analyses.as_deref(),
+            self.skip_analyses.as_deref(),
+            true,
+        )
+        .map_err(|error| selection_error(&error))?;
+        let analysis = map_common_options(self.common, env)?;
+        Ok(api::AuditOptions {
+            production: analysis.production,
+            analysis,
+            base: self.base,
+            dead_code,
+            health,
+            duplication,
+            gate: self.gate,
+            worsened: self.worsened,
+            fail_on_warnings: self.fail_on_warnings,
+            gate_test_files: self.gate_test_files,
+            css: self.css,
+            css_deep: self.css_deep,
+            max_crap: self.max_crap,
+            coverage: self.coverage,
+            coverage_root: self.coverage_root,
+            ..Default::default()
+        })
+    }
+}
+
+fn validate_analysis_input(kind: &Value, args: &Value) -> napi::Result<()> {
+    for (old, new) in [
+        ("only", "onlyAnalyses"),
+        ("skip", "skipAnalyses"),
+        ("select", "onlyRules"),
+        ("deselect", "skipRules"),
+    ] {
+        if args.get(old).is_some() {
+            return Err(napi::Error::new(
+                Status::InvalidArg,
+                format!("Unknown parameter '{old}'. Use {new}."),
+            ));
+        }
+    }
+    if kind == "architecture" {
+        for (old, rule) in [
+            ("cycles", "cycles"),
+            ("boundaries", "boundaries"),
+            ("policy", "policy-violation"),
+        ] {
+            if args.get(old).is_some() {
+                return Err(napi::Error::new(
+                    Status::InvalidArg,
+                    format!("Use onlyRules: [\"{rule}\"] instead of {old}."),
+                ));
+            }
+        }
+    }
+    if matches!(kind.as_str(), Some("health" | "duplication" | "flags"))
+        && (args.get("onlyAnalyses").is_some() || args.get("skipAnalyses").is_some())
+    {
+        return Err(napi::Error::new(
+            Status::InvalidArg,
+            "Use onlyAnalyses or skipAnalyses with kind = combined.",
+        ));
+    }
+    if matches!(kind.as_str(), Some("dead-code" | "architecture"))
+        && (args.get("onlyAnalyses").is_some() || args.get("skipAnalyses").is_some())
+    {
+        return Err(napi::Error::new(
+            Status::InvalidArg,
+            "Use onlyRules or skipRules for rules. Use onlyAnalyses or skipAnalyses with kind = combined for analyses.",
+        ));
+    }
+    if matches!(
+        kind.as_str(),
+        Some("dead-code" | "architecture" | "combined")
+    ) && let Some(object) = args.as_object()
+    {
+        for (field, value) in object {
+            if !value.is_boolean() {
+                continue;
+            }
+            let name = field
+                .chars()
+                .flat_map(|ch| {
+                    if ch.is_ascii_uppercase() {
+                        vec!['-', ch.to_ascii_lowercase()]
+                    } else {
+                        vec![ch]
+                    }
+                })
+                .collect::<String>();
+            if let Some(name) = fallow_types::rules::legacy_rule_name(&format!("--{name}")) {
+                return Err(napi::Error::new(
+                    Status::InvalidArg,
+                    format!("Use onlyRules: [\"{name}\"] instead of {field}."),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[napi(js_name = "analyze")]
+pub fn analyze(options: Option<Value>) -> napi::Result<AsyncTask<ProgrammaticTask>> {
+    let mut args = options.unwrap_or_else(|| serde_json::json!({}));
+    let kind = args
+        .as_object_mut()
+        .and_then(|object| object.remove("kind"))
+        .unwrap_or_else(|| Value::from("combined"));
+    validate_analysis_input(&kind, &args)?;
+    let env = EnvSnapshot::capture();
+    let task = match kind.as_str() {
+        Some("combined") => {
+            let value: CombinedInput = decode(args)?;
+            let [dead_code, duplication, health] = fallow_types::mcp_manifest::analysis_selection(
+                value.only_analyses.as_deref(),
+                value.skip_analyses.as_deref(),
+                false,
+            )
+            .map_err(|error| selection_error(&error))?;
+            if value
+                .only_analyses
+                .as_ref()
+                .or(value.skip_analyses.as_ref())
+                .is_some_and(|names| {
+                    names.iter().any(|name| name == "dead-code")
+                        != names.iter().any(|name| name == "architecture")
+                })
+            {
+                return Err(napi::Error::new(
+                    Status::InvalidArg,
+                    "Combined reports share one graph pass. Use kind = architecture or dead-code to run one report.",
+                ));
+            }
+            let options = api::CombinedOptions {
+                analysis: map_common_options(value.common, env)?,
+                flags: fallow_types::flag_set!(CombinedFlags {
+                    DEAD_CODE: dead_code.unwrap_or(true),
+                    DUPLICATION: duplication.unwrap_or(true),
+                    HEALTH: health.unwrap_or(true),
+                    INCLUDE_ENTRY_EXPORTS: value.include_entry_exports.unwrap_or(false),
+                    SHOW_CASCADE: value.show_cascade.unwrap_or(false),
+                }),
+                ..Default::default()
+            };
+            ProgrammaticTask::new(move || {
+                api::run_combined(&options).and_then(api::serialize_combined_programmatic_json)
+            })
+        }
+        Some("dead-code") => {
+            let options = decode::<DeadCodeOptions>(args)?.to_api(env)?;
+            ProgrammaticTask::new(move || {
+                api::run_dead_code(&options).and_then(api::serialize_dead_code_programmatic_json)
+            })
+        }
+        Some("architecture") => {
+            let options = decode::<ArchitectureOptions>(args)?.to_api(env)?;
+            ProgrammaticTask::new(move || {
+                api::run_architecture(&options)
+                    .and_then(api::serialize_architecture_programmatic_json)
+            })
+        }
+        Some("health") => {
+            let options = decode::<ComplexityOptions>(args)?.to_api(env)?;
+            ProgrammaticTask::new(move || {
+                api::run_health(&options).and_then(api::serialize_health_programmatic_json)
+            })
+        }
+        Some("duplication") => {
+            let options = decode::<DuplicationOptions>(args)?.to_api(env)?;
+            ProgrammaticTask::new(move || {
+                api::run_duplication(&options)
+                    .and_then(api::serialize_duplication_programmatic_json)
+            })
+        }
+        Some("flags") => {
+            let options = decode::<FeatureFlagsOptions>(args)?.to_api(env)?;
+            ProgrammaticTask::new(move || {
+                api::run_feature_flags(&options)
+                    .and_then(api::serialize_feature_flags_programmatic_json)
+            })
+        }
+        _ => {
+            return Err(napi::Error::new(
+                Status::InvalidArg,
+                "Choose kind from combined, dead-code, architecture, duplication, health or flags.",
+            ));
+        }
+    };
+    Ok(AsyncTask::new(task))
+}
+
+#[napi(js_name = "audit")]
+pub fn audit(options: Option<Value>) -> napi::Result<AsyncTask<ProgrammaticTask>> {
+    let args = options.unwrap_or_else(|| serde_json::json!({}));
+    validate_analysis_input(&Value::from("audit"), &args)?;
+    let options = decode::<AuditInput>(args)?.options(EnvSnapshot::capture())?;
     Ok(AsyncTask::new(ProgrammaticTask::new(move || {
-        api::run_dead_code(&options)
-            .map(Box::new)
-            .map(ProgrammaticOutput::DeadCode)
+        api::run_audit(&options).and_then(api::serialize_audit_programmatic_json)
     })))
 }
 
-#[napi(js_name = "detectCircularDependencies")]
-pub fn detect_circular_dependencies(
-    options: Option<DeadCodeOptions>,
-) -> napi::Result<AsyncTask<ProgrammaticTask>> {
-    let options = options.unwrap_or_default().to_api(EnvSnapshot::capture())?;
+#[napi(js_name = "similarCode")]
+pub fn similar_code(options: Value) -> napi::Result<AsyncTask<ProgrammaticTask>> {
+    let options = decode::<SimilarCodeOptions>(options)?.to_api(EnvSnapshot::capture())?;
     Ok(AsyncTask::new(ProgrammaticTask::new(move || {
-        api::run_circular_dependencies(&options)
-            .map(Box::new)
-            .map(ProgrammaticOutput::CircularDependencies)
-    })))
-}
-
-#[napi(js_name = "detectBoundaryViolations")]
-pub fn detect_boundary_violations(
-    options: Option<DeadCodeOptions>,
-) -> napi::Result<AsyncTask<ProgrammaticTask>> {
-    let options = options.unwrap_or_default().to_api(EnvSnapshot::capture())?;
-    Ok(AsyncTask::new(ProgrammaticTask::new(move || {
-        api::run_boundary_violations(&options)
-            .map(Box::new)
-            .map(ProgrammaticOutput::BoundaryViolations)
-    })))
-}
-
-#[napi(js_name = "detectArchitecture")]
-pub fn detect_architecture(
-    options: Option<ArchitectureOptions>,
-) -> napi::Result<AsyncTask<ProgrammaticTask>> {
-    let options = options.unwrap_or_default().to_api(EnvSnapshot::capture())?;
-    Ok(AsyncTask::new(ProgrammaticTask::new(move || {
-        api::run_architecture(&options)
-            .map(Box::new)
-            .map(ProgrammaticOutput::Architecture)
-    })))
-}
-
-#[napi(js_name = "detectDuplication")]
-pub fn detect_duplication(
-    options: Option<DuplicationOptions>,
-) -> napi::Result<AsyncTask<ProgrammaticTask>> {
-    let options = options.unwrap_or_default().to_api(EnvSnapshot::capture())?;
-    Ok(AsyncTask::new(ProgrammaticTask::new(move || {
-        api::run_duplication(&options)
-            .map(Box::new)
-            .map(ProgrammaticOutput::Duplication)
-    })))
-}
-
-#[napi(js_name = "detectSimilarCode")]
-pub fn detect_similar_code(
-    options: Option<SimilarCodeOptions>,
-) -> napi::Result<AsyncTask<ProgrammaticTask>> {
-    let options = options.unwrap_or_default().to_api(EnvSnapshot::capture())?;
-    Ok(AsyncTask::new(ProgrammaticTask::new(move || {
-        fallow_similar::run_similar_code(&options)
-            .map(Box::new)
-            .map(ProgrammaticOutput::SimilarCode)
-    })))
-}
-
-#[napi(js_name = "detectFeatureFlags")]
-pub fn detect_feature_flags(
-    options: Option<FeatureFlagsOptions>,
-) -> napi::Result<AsyncTask<ProgrammaticTask>> {
-    let options = options.unwrap_or_default().to_api(EnvSnapshot::capture())?;
-    Ok(AsyncTask::new(ProgrammaticTask::new(move || {
-        api::run_feature_flags(&options)
-            .map(Box::new)
-            .map(ProgrammaticOutput::FeatureFlags)
-    })))
-}
-
-#[napi(js_name = "computeComplexity")]
-pub fn compute_complexity(
-    options: Option<ComplexityOptions>,
-) -> napi::Result<AsyncTask<ProgrammaticTask>> {
-    let options = options.unwrap_or_default().to_api(EnvSnapshot::capture())?;
-    Ok(AsyncTask::new(ProgrammaticTask::new(move || {
-        api::run_complexity_with_runner(&options, &api::EngineHealthRunner)
-            .map(Box::new)
-            .map(ProgrammaticOutput::Health)
-    })))
-}
-
-#[napi(js_name = "computeHealth")]
-pub fn compute_health(
-    options: Option<ComplexityOptions>,
-) -> napi::Result<AsyncTask<ProgrammaticTask>> {
-    let options = options.unwrap_or_default().to_api(EnvSnapshot::capture())?;
-    Ok(AsyncTask::new(ProgrammaticTask::new(move || {
-        api::run_health_with_runner(&options, &api::EngineHealthRunner)
-            .map(Box::new)
-            .map(ProgrammaticOutput::Health)
+        fallow_similar::run_similar_code(&options).and_then(|output| {
+            fallow_output::serialize_similar_code_json_output(output)
+                .map_err(|err| fallow_output::ProgrammaticError::new(err.to_string(), 2))
+        })
     })))
 }
 
@@ -1034,20 +1107,36 @@ mod tests {
 
     #[test]
     fn selector_lists_reject_conflicts_and_suggest_registered_names() {
-        for (only, skip, message) in [
-            (Some(vec![]), Some(vec![]), "either `only` or `skip`"),
+        for (only_rules, skip_rules, message) in [
             (
-                Some(vec!["unused-file".into()]),
-                None,
-                "did you mean `unused-files`",
+                Some(vec![]),
+                Some(vec![]),
+                "either `onlyRules` or `skipRules`",
             ),
-            (None, Some(vec!["shared-state".into()]), "invalid `skip`"),
-            (Some(vec!["route-collision".into()]), None, "invalid `only`"),
-            (None, Some(vec!["--unused-files".into()]), "invalid `skip`"),
+            (
+                Some(vec!["unused-fil".into()]),
+                None,
+                "did you mean `unused-file`",
+            ),
+            (
+                None,
+                Some(vec!["shared-state".into()]),
+                "invalid `skipRules`",
+            ),
+            (
+                Some(vec!["route-collision".into()]),
+                None,
+                "invalid `onlyRules`",
+            ),
+            (
+                None,
+                Some(vec!["--unused-files".into()]),
+                "invalid `skipRules`",
+            ),
         ] {
             let error = to_api(DeadCodeOptions {
-                only,
-                skip,
+                only_rules,
+                skip_rules,
                 ..Default::default()
             })
             .unwrap_err();
@@ -1064,7 +1153,7 @@ mod tests {
             fallow_types::finding_filter_set::Selection::Default
         );
         let options = DeadCodeOptions {
-            only: Some(vec![]),
+            only_rules: Some(vec![]),
             ..Default::default()
         };
         assert_eq!(
@@ -1072,14 +1161,14 @@ mod tests {
             fallow_types::finding_filter_set::Selection::Only(empty)
         );
         let options = DeadCodeOptions {
-            skip: Some(vec!["unused-files".into()]),
+            skip_rules: Some(vec!["unused-file".into()]),
             ..Default::default()
         };
         let selection = options.selection().unwrap();
         assert_eq!(
             selection,
             fallow_types::finding_filter_set::Selection::AllExcept(
-                fallow_types::rules::Selector::UnusedFiles.rules()
+                empty.with(fallow_types::rules::Rule::UnusedFile)
             )
         );
         assert!(selection.explicit().is_empty());
@@ -1106,8 +1195,8 @@ mod tests {
                 projects: Some(vec!["tsconfig.json".to_string()]),
                 require: Some("complete".to_string()),
             }),
-            only: Some(vec!["unused-files".into(), "unused-deps".into()]),
-            skip: None,
+            only_rules: Some(vec!["unused-file".into(), "unused-deps".into()]),
+            skip_rules: None,
             files: Some(vec!["src/app.ts".to_string(), "src/lib.ts".to_string()]),
             include_entry_exports: Some(true),
             show_cascade: Some(true),
@@ -1140,10 +1229,9 @@ mod tests {
         assert_eq!(
             options.selection,
             fallow_types::finding_filter_set::Selection::Only(
-                fallow_types::rules::SelectorSet::empty()
-                    .with(fallow_types::rules::Selector::UnusedFiles)
-                    .with(fallow_types::rules::Selector::UnusedDeps)
-                    .rules()
+                fallow_types::rules::RuleSet::empty()
+                    .with(fallow_types::rules::Rule::UnusedFile)
+                    .union(fallow_types::rules::Selector::UnusedDeps.rules())
             )
         );
         assert_eq!(
@@ -1179,10 +1267,10 @@ mod tests {
 
     #[test]
     fn detect_duplication_rejects_unknown_mode() {
-        let Err(error) = detect_duplication(Some(DuplicationOptions {
+        let Err(error) = to_api(DuplicationOptions {
             mode: Some("strictest".to_string()),
             ..DuplicationOptions::default()
-        })) else {
+        }) else {
             panic!("option validation should fail");
         };
 
@@ -1195,20 +1283,20 @@ mod tests {
 
     #[test]
     fn detect_duplication_rejects_single_min_occurrence() {
-        let reason = error_reason(detect_duplication(Some(DuplicationOptions {
+        let reason = error_reason(to_api(DuplicationOptions {
             min_occurrences: Some(1),
             ..DuplicationOptions::default()
-        })));
+        }));
 
         assert_eq!(reason, "min_occurrences must be at least 2 (got 1)");
     }
 
     #[test]
     fn compute_complexity_rejects_unknown_sort() {
-        let reason = error_reason(compute_complexity(Some(ComplexityOptions {
+        let reason = error_reason(to_api(ComplexityOptions {
             sort: Some("risk".to_string()),
             ..ComplexityOptions::default()
-        })));
+        }));
 
         assert_eq!(
             reason,
@@ -1218,10 +1306,10 @@ mod tests {
 
     #[test]
     fn compute_complexity_rejects_unknown_ownership_email_mode() {
-        let reason = error_reason(compute_complexity(Some(ComplexityOptions {
+        let reason = error_reason(to_api(ComplexityOptions {
             ownership_emails: Some("masked".to_string()),
             ..ComplexityOptions::default()
-        })));
+        }));
 
         assert_eq!(
             reason,
@@ -1231,10 +1319,10 @@ mod tests {
 
     #[test]
     fn compute_complexity_rejects_unknown_target_effort() {
-        let reason = error_reason(compute_complexity(Some(ComplexityOptions {
+        let reason = error_reason(to_api(ComplexityOptions {
             effort: Some("tiny".to_string()),
             ..ComplexityOptions::default()
-        })));
+        }));
 
         assert_eq!(
             reason,
@@ -1244,10 +1332,10 @@ mod tests {
 
     #[test]
     fn near_miss_enum_value_names_the_literal_the_caller_meant() {
-        let reason = error_reason(compute_complexity(Some(ComplexityOptions {
+        let reason = error_reason(to_api(ComplexityOptions {
             sort: Some("cyclomatc".to_string()),
             ..ComplexityOptions::default()
-        })));
+        }));
 
         assert_eq!(
             reason,
@@ -1258,10 +1346,10 @@ mod tests {
 
     #[test]
     fn compute_complexity_rejects_out_of_range_u16_options() {
-        let reason = error_reason(compute_complexity(Some(ComplexityOptions {
+        let reason = error_reason(to_api(ComplexityOptions {
             max_cyclomatic: Some(u32::from(u16::MAX) + 1),
             ..ComplexityOptions::default()
-        })));
+        }));
 
         assert_eq!(reason, "`maxCyclomatic` must be between 0 and 65535");
     }
@@ -1421,22 +1509,16 @@ mod tests {
                 ..fallow_engine::programmatic::AnalysisOptions::default()
             },
             selection: fallow_types::finding_filter_set::Selection::Only(
-                fallow_types::rules::SelectorSet::empty()
-                    .with(fallow_types::rules::Selector::UnusedExports)
-                    .rules(),
+                fallow_types::rules::RuleSet::empty().with(fallow_types::rules::Rule::UnusedExport),
             ),
             ..api::DeadCodeOptions::default()
         };
         let mut task = ProgrammaticTask::new(move || {
-            api::run_dead_code(&options)
-                .map(Box::new)
-                .map(ProgrammaticOutput::DeadCode)
+            api::run_dead_code(&options).and_then(api::serialize_dead_code_programmatic_json)
         });
 
         let output = task.compute().expect("task should succeed");
-        let json = output
-            .serialize_json_compat()
-            .expect("typed output should serialize");
+        let json = output;
         assert_eq!(json["kind"], "dead-code");
         assert_eq!(unused_export_names(&json), vec!["dead"]);
 
@@ -1492,14 +1574,9 @@ mod tests {
             .expect("options should map");
             let mut task = ProgrammaticTask::new(move || {
                 api::run_duplication(&options)
-                    .map(Box::new)
-                    .map(ProgrammaticOutput::Duplication)
+                    .and_then(api::serialize_duplication_programmatic_json)
             });
-            let json = task
-                .compute()
-                .expect("task should succeed")
-                .serialize_json_compat()
-                .expect("typed output should serialize");
+            let json = task.compute().expect("task should succeed");
             let mut groups: Vec<Vec<String>> = json["findings"]
                 .as_array()
                 .expect("clone groups array")
@@ -1612,8 +1689,8 @@ mod tests {
         let scanned: BTreeSet<String> = scanned_function_exports();
         assert_eq!(
             scanned.len(),
-            9,
-            "expected nine #[napi(js_name = ...)] function exports, scanned {scanned:?}"
+            3,
+            "expected three #[napi(js_name = ...)] function exports, scanned {scanned:?}"
         );
 
         let table: BTreeSet<String> = fallow_types::mcp_manifest::CAPABILITY_PARITY

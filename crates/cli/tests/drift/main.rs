@@ -578,8 +578,9 @@ fn i13_group_selector_and_trend_baseline_agree_across_surfaces() {
         ));
         let mcp = with_server(|server| {
             server.call_tool(
-                "check_health",
+                "analyze",
                 &serde_json::json!({
+                    "kind":"health",
                     "root": root.display().to_string(),
                     "no_cache": true,
                     "group_by": "directory",
@@ -931,14 +932,14 @@ fn type_aware_config_agrees_across_surfaces() {
         }
         assert_trace_export_agrees(config, root);
         for (analysis, tool) in [
-            (Analysis::DeadCode, "analyze"),
-            (Analysis::Health, "check_health"),
+            (Analysis::DeadCode, "dead-code"),
+            (Analysis::Health, "health"),
         ] {
             let cli = cli_analysis_envelope(analysis, root, &Scope::default(), None);
             let mcp = with_server(|server| {
                 server.call_tool(
-                    tool,
-                    &serde_json::json!({"root": root.display().to_string(), "no_cache": true}),
+                    "analyze",
+                    &serde_json::json!({"kind":tool,"root": root.display().to_string(), "no_cache": true}),
                 )
             });
             assert_type_aware_meta_agrees(&format!("{tool}, {config}"), &cli, &mcp);
@@ -1180,8 +1181,9 @@ fn assert_trace_export_agrees(config: &str, root: &std::path::Path) {
     let cli = crate::common::parse_json(&output);
     let mcp = with_server(|server| {
         server.call_tool_allowing_error(
-            "trace_export",
+            "inspect",
             &serde_json::json!({
+                "kind":"export",
                 "root": root.display().to_string(),
                 "file": file,
                 "export_name": export,
@@ -1191,15 +1193,15 @@ fn assert_trace_export_agrees(config: &str, root: &std::path::Path) {
     });
     assert_eq!(
         mcp["error"], cli["error"],
-        "trace_export, {config}: CLI {cli}, MCP {mcp}"
+        "inspect export, {config}: CLI {cli}, MCP {mcp}"
     );
     if cli["error"] == true {
-        assert_eq!(mcp["message"], cli["message"], "trace_export, {config}");
+        assert_eq!(mcp["message"], cli["message"], "inspect export, {config}");
     } else {
         assert_eq!(
             mcp.get("semantic").is_some(),
             cli.get("semantic").is_some(),
-            "trace_export, {config}: CLI {cli}, MCP {mcp}"
+            "inspect export, {config}: CLI {cli}, MCP {mcp}"
         );
     }
     assert_api_refuses(

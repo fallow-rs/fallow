@@ -8,11 +8,12 @@
   },
   "inputs": {
     "mcp": {
-      "tool": "trace_import_path",
+      "tool": "trace",
       "params": {
         "from": "src/a.ts",
         "to": "src/b.ts",
-        "production": true
+        "production": true,
+        "kind": "import-path"
       }
     },
     "api": {

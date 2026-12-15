@@ -151,7 +151,9 @@ fn decision_keys(root: &Path, env: &[(&str, &str)]) -> Vec<String> {
         "no_cache": true,
     });
     let mut server = McpServer::start_with_env(env);
-    let result = server.call_raw("decision_surface", &arguments);
+    let mut params = arguments;
+    params["view"] = "decision-surface".into();
+    let result = server.call_raw("audit", &params);
     let text = result["content"][0]["text"].as_str().expect("text content");
     let payload: serde_json::Value = serde_json::from_str(text).expect("tool payload");
     payload["decisions"]

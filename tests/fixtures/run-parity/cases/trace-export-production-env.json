@@ -8,10 +8,11 @@
   },
   "inputs": {
     "mcp": {
-      "tool": "trace_export",
+      "tool": "inspect",
       "params": {
         "file": "src/a.ts",
-        "export_name": "a"
+        "export_name": "a",
+        "kind": "export"
       }
     },
     "cli": {

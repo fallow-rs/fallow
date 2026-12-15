@@ -1,32 +1,25 @@
-# Node.js Bindings
+# Node bindings
 
-To embed fallow in a Node.js process, use the NAPI bindings. They use the same analysis engine and JSON envelopes as the CLI without spawning the CLI or parsing its JSON output. Examples include editor extensions, long-running servers, and custom tooling.
+Install `@fallow-cli/fallow-node`. Import `analyze`, `audit` and `similarCode`
+as named ES exports or use `require`. Each function returns a promise.
 
-```bash
-npm install @fallow-cli/fallow-node
+```js
+import { analyze, audit } from "@fallow-cli/fallow-node";
+
+const unused = await analyze({ root: ".", kind: "dead-code", onlyRules: ["unused-file"] });
+const changes = await audit({ root: ".", base: "HEAD^", onlyAnalyses: ["health"] });
 ```
 
-```ts
-import { computeHealth, detectDeadCode, detectDuplication, detectSimilarCode } from '@fallow-cli/fallow-node';
+Use `analyze()` for a combined check. To run one analysis, set `kind` to
+`dead-code`, `architecture`, `duplication`, `health` or `flags`. Use `onlyAnalyses` or
+`skipAnalyses` for analyses on combined runs and audits. Use `onlyRules` or `skipRules`
+for rules on dead-code or architecture runs. Pass one list per call.
 
-const deadCode = await detectDeadCode({ root: process.cwd(), explain: true });
-const duplication = await detectDuplication({ root: process.cwd(), mode: 'exact', minTokens: 30 });
-const similarCode = await detectSimilarCode({ root: process.cwd(), files: ['src/services/api.ts'] });
-const health = await computeHealth({ root: process.cwd(), score: true, ownershipEmails: 'handle' });
-```
+Read `exit_code` and `gate_outcomes` from the report. An invalid request
+rejects the promise with a `FallowError`. Read `message`, `exitCode` and
+`code`. Use `help` and `context` when available.
 
-The async functions are `detectDeadCode`, `detectCircularDependencies`, `detectBoundaryViolations`, `detectArchitecture`, `detectDuplication`, `detectSimilarCode`, `detectFeatureFlags`, `computeComplexity`, and `computeHealth`. Each returns the same JSON envelope the CLI emits for `--format json`. `detectArchitecture` returns the `kind: "architecture"` envelope of `fallow architecture`; `detectCircularDependencies` and `detectBoundaryViolations` return the `dead-code` envelope.
-
-`detectSimilarCode` returns a precisely typed `SimilarCodeReport` with generation provenance, embedding semantics, effective `generation.scope.paths`, completion, skips, cache accounting, diagnostics, and read-only candidate actions. Treat the materialized scope as provenance. Preserve the raw report when a candidate may be inspected later.
-
-`detectSimilarCode` exposes discovery only. Use CLI `similar-code inspect --candidates <report.json>` or MCP `inspect_similar_code` with the exact typed candidate snapshot. This avoids repeating global retrieval and ranking. The loader resolves and verifies the exact-version local companion. It never downloads the model or authorizes setup.
-
-Rejected promises throw a `FallowNodeError` with `message`, `exitCode`, and optional `code`, `help`, `context` fields. These fields match the CLI's structured errors.
-
-Enum-like fields take lowercase CLI-style literals (`"exact"`, `"cyclomatic"`, `"handle"`, `"low"`). Write-path commands (`fix`, `init`, `hooks install`, `hooks uninstall`, `license activate`, `coverage setup`) are not exposed; use the CLI for those.
-
-See <https://fallow.tools/docs/integrations/node-bindings/> for the full field reference.
-
-## Type the CLI JSON in TypeScript
-
-When a project has `fallow` installed as a dev-dependency and the agent is consuming `--format json` output from TypeScript code, `import type { CheckOutput, HealthOutput, DuplicationOutput, AuditOutput, FallowJsonOutput } from "fallow/types"` exposes the full output contract. Each envelope's `schema_version` field uses its own JSON-Schema-derived literal type, so a bump fails to compile only at call sites for the affected envelope. Use the version type of the report, such as `CheckSchemaVersion`.
+The `similarCode` function returns a precisely typed `SimilarCodeReport`.
+Use `files` to limit the scope. The local companion must match the package
+version. Ask the user before model setup. Review each candidate with the
+[similar-code workflow](similar-code.md).

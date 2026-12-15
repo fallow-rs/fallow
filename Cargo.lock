@@ -1520,7 +1520,6 @@ dependencies = [
  "fallow-types",
  "libc",
  "mimalloc",
- "regex",
  "rmcp",
  "rquickjs",
  "rustc-hash",
@@ -1601,6 +1600,7 @@ dependencies = [
  "napi",
  "napi-build",
  "napi-derive",
+ "serde",
  "serde_json",
  "tempfile",
 ]

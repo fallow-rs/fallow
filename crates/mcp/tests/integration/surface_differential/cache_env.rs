@@ -102,7 +102,7 @@ fn analyze(surface: Surface, root: &Path, cwd: &Path, env: Env<'_>) {
             );
         }
         Surface::Mcp => {
-            Mcp::start(cwd, env).call("analyze", root, &json!({}));
+            Mcp::start(cwd, env).call("analyze", root, &json!({"kind":"dead-code", }));
         }
         Surface::Lsp => {
             surfaces::lsp(root, "src/index.ts", cwd, env);
@@ -132,7 +132,13 @@ fn analyze(surface: Surface, root: &Path, cwd: &Path, env: Env<'_>) {
         }
         Surface::Node => {
             let addon = surfaces::node_addon().expect("Node bindings");
-            surfaces::node(&addon, "detectDeadCode", &json!({ "root": root }), cwd, env);
+            surfaces::node(
+                &addon,
+                "analyze",
+                &json!({ "kind": "dead-code", "root": root }),
+                cwd,
+                env,
+            );
         }
     }
 }

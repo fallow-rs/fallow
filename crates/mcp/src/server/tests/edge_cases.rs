@@ -96,35 +96,7 @@ fn health_args_css_flag() {
 }
 
 #[test]
-fn health_args_save_snapshot_empty_string_produces_valueless_flag() {
-    let params = HealthParams {
-        save_snapshot: Some(String::new()),
-        ..Default::default()
-    };
-    let args = build_health_args(&params);
-    assert!(args.contains(&"--save-snapshot".to_string()));
-    let snap_idx = args.iter().position(|a| a == "--save-snapshot").unwrap();
-    if let Some(next) = args.get(snap_idx + 1) {
-        assert!(
-            next.starts_with("--"),
-            "expected no value after --save-snapshot for empty path, got '{next}'"
-        );
-    }
-}
-
-#[test]
-fn health_args_save_snapshot_whitespace_only_passes_value() {
-    let params = HealthParams {
-        save_snapshot: Some("   ".to_string()),
-        ..Default::default()
-    };
-    let args = build_health_args(&params);
-    assert!(args.contains(&"--save-snapshot".to_string()));
-    assert!(args.contains(&"   ".to_string()));
-}
-
-#[test]
-fn health_args_with_all_options_including_targets_and_snapshot() {
+fn health_args_with_all_options_including_targets() {
     let params = HealthParams {
         root: Some("/project".to_string()),
         config: Some("fallow.toml".to_string()),
@@ -150,10 +122,8 @@ fn health_args_with_all_options_including_targets_and_snapshot() {
         churn_file: Some("churn.json".to_string()),
         workspace: Some("packages/ui".to_string()),
         production: Some(true),
-        save_snapshot: Some("snap.json".to_string()),
         baseline: Some("base.json".to_string()),
         no_baseline: None,
-        save_baseline: Some("new.json".to_string()),
         baseline_mode: Some(crate::params::BaselineModeParam::Identity),
         no_cache: Some(true),
         threads: Some(4),
@@ -188,8 +158,6 @@ fn health_args_with_all_options_including_targets_and_snapshot() {
     assert!(args.contains(&"--score".to_string()));
     assert!(args.contains(&"--min-score".to_string()));
     assert!(args.contains(&"70".to_string()));
-    assert!(args.contains(&"--save-snapshot".to_string()));
-    assert!(args.contains(&"snap.json".to_string()));
     assert!(args.contains(&"--churn-file".to_string()));
     assert!(args.contains(&"churn.json".to_string()));
     assert!(args.contains(&"--complexity".to_string()));

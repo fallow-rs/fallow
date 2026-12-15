@@ -18,7 +18,7 @@ to the harness, as the test that failed before the fix.
   - `fallow_engine::programmatic` in-process. It stands in for the Node bindings, which call
     the same functions. The Node test `crates/napi/test.mjs` checks the
     marshaling of the Node bindings: it compares the finding keys of
-    `detectDeadCode`, `detectDuplication` and `computeHealth` with the CLI
+    `analyze` for dead code, duplication and health with the CLI
     `dead-code`, `duplication` and `health` output, without a scope and with one
     workspace.
   - the `fallow-lsp` server over stdio, one editor session per case with the
@@ -94,9 +94,9 @@ tests are in `crates/engine/src/changed_files.rs`,
   health finding sets are equal on the CLI, on MCP (typed path and
   CLI-fallback path) and on `fallow_engine::programmatic` in-process.
 - **Surfaces**: CLI `dead-code`, `duplication` and `health`; MCP `analyze`,
-  `find_duplication` and `check_health`; `fallow_engine::programmatic::run_dead_code`,
+  `analyze` with `kind = duplication` and `analyze` with `kind = health`; `fallow_engine::programmatic::run_dead_code`,
   `run_duplication` and `run_health`. A separate case compares CLI
-  `architecture`, MCP `check_architecture` (typed path, and the CLI path
+  `architecture`, MCP `analyze` with `kind = architecture` (typed path, and the CLI path
   through a `baseline` with no entries) and `fallow_engine::programmatic::run_architecture`,
   and also compares their finding ids. Fixed controls also compare `flags`,
   `suppressions`, `decision-surface` and `fix --dry-run` across their
@@ -230,7 +230,7 @@ tests are in `crates/engine/src/changed_files.rs`,
   `security`, `audit` and bare `fallow`, in JSON and in the human format.
   `dead-code`, `architecture`, `duplication`, `health` and bare `fallow` also in
   grouped JSON (`--group-by directory`).
-  MCP `analyze`, `find_duplication` and `check_health` on the CLI-fallback path.
+  MCP `analyze`, `analyze` with `kind = duplication` and `analyze` with `kind = health` on the CLI-fallback path.
   Each case also arms gates beyond the default rules:
   - `security --gate new --changed-since` against the base commit,
   - `dead-code` and bare `fallow` with `--fail-on-regression` against a
@@ -279,7 +279,7 @@ tests are in `crates/engine/src/changed_files.rs`,
   `--changed-workspaces`, `--production`, combined scopes and
   `workspaces.changedSince` narrow the same way on every command and every
   surface.
-- **Surfaces**: the surfaces of I2. MCP `check_changed` takes the place of
+- **Surfaces**: the surfaces of I2. MCP `analyze` with `kind = dead-code` and `changed_since` takes the place of
   `analyze` when the run has `--changed-since`. `--diff-file` and
   `--changed-workspaces` compare the CLI and `fallow_engine::programmatic`.
 - **Comparison**: for each scope flag and each analysis:
@@ -297,7 +297,7 @@ tests are in `crates/engine/src/changed_files.rs`,
     example `unused_dependencies`) whatever changed. Whether a dependency is
     unused is a fact about the whole graph, not about one file.
   - A clone group is in scope when one of its instances is in scope.
-  - MCP `find_duplication` has no `production` parameter, so the harness does not
+  - MCP `analyze` with `kind = duplication` has no `production` parameter, so the harness does not
     compare MCP for duplication with `--production`.
   - `--production` can add findings, so it has only the equality check.
 - **Positive controls**:
@@ -336,8 +336,8 @@ tests are in `crates/engine/src/changed_files.rs`,
   and flags, the CLI, both MCP paths and `fallow_engine::programmatic` must agree on each id.
 - The harness compares `dead-code` with MCP `analyze` and
   `fallow_engine::programmatic::run_dead_code`. It compares `architecture` with MCP
-  `check_architecture` and `fallow_engine::programmatic::run_architecture`.
-  The Node test `crates/napi/test.mjs` compares the ids of `detectDeadCode`
+  `analyze` with `kind = architecture` and `fallow_engine::programmatic::run_architecture`.
+  The Node test `crates/napi/test.mjs` compares the ids of `analyze`
   with the CLI on its parity fixture.
 - **Comparison**: the list of (finding key, `finding_id`) pairs of each
   surface, with exact equality. A list and not a set, so a duplicate id stays
@@ -382,7 +382,7 @@ tests are in `crates/engine/src/changed_files.rs`,
   lowercase hex digits. No two findings of one run share an id. For the same
   project and config, each security finding has the same id on the CLI, on MCP
   and on `fallow_engine::programmatic` in-process.
-- **Surfaces**: CLI `security`, MCP `security_candidates` (this tool always
+- **Surfaces**: CLI `security`, MCP `security` with `candidates = true` (this tool always
   runs the CLI, so it has no typed path), and `fallow_engine::programmatic::run_dead_code`
   with a config that turns the security rules on. The programmatic envelope
   does not serialize security findings, so the harness reads the typed
@@ -409,7 +409,7 @@ tests are in `crates/engine/src/changed_files.rs`,
   the same `group_filter`, records the same `group-filter` request
   `scope_size`, and gives each group the same `trend_status`,
   `severity_critical_count` and `hotspot_count` on the CLI and on MCP.
-- **Surfaces**: CLI `health`, and MCP `check_health` with `group_by`, `group`
+- **Surfaces**: CLI `health`, and MCP `analyze` with `kind = health` with `group_by`, `group`
   and `trend_from`. Both parameters force the CLI path, so MCP has no typed
   path here. `fallow_engine::programmatic` has no group selector.
 - **Comparison**: the projected group fields of each envelope, with exact

@@ -20,7 +20,7 @@ use super::{
         run_api_blocking, shared_params, typed_tool_result, typed_type_aware,
         workspace_patterns_from_param,
     },
-    fallback_policy::{baseline_requested, filled, grouped_requested, type_aware_requested},
+    fallback_policy::{filled, grouped_requested, type_aware_requested},
     push_global, push_remote_extends, push_scope, push_str_flag,
     run_inputs::{ToolProduction, TypedTool, typed_call},
     run_tool, validation_error_body,
@@ -154,8 +154,16 @@ pub fn build_audit_args(params: &AuditParams) -> Result<Vec<String>, String> {
     push_str_flag(&mut args, "--base", params.base.as_deref());
     push_scope(&mut args, params.production, params.workspace.as_deref());
     push_audit_production_flags(&mut args, params);
-    push_selection(&mut args, "--only", params.only.as_deref());
-    push_selection(&mut args, "--skip", params.skip.as_deref());
+    push_selection(
+        &mut args,
+        "--only-analyses",
+        params.only_analyses.as_deref(),
+    );
+    push_selection(
+        &mut args,
+        "--skip-analyses",
+        params.skip_analyses.as_deref(),
+    );
     if params.css == Some(false) {
         args.push("--no-css".to_string());
     }
@@ -257,8 +265,8 @@ const AUDIT_SELECTION_VALUES: [&str; 5] = [
 
 /// Reject a selection the CLI would reject, with the MCP parameter names.
 fn validate_audit_selection(params: &AuditParams) -> Result<(), String> {
-    let only = params.only.as_deref().unwrap_or_default();
-    let skip = params.skip.as_deref().unwrap_or_default();
+    let only = params.only_analyses.as_deref().unwrap_or_default();
+    let skip = params.skip_analyses.as_deref().unwrap_or_default();
     if !only.is_empty() && !skip.is_empty() {
         return Err(validation_error_body(
             "only and skip are mutually exclusive. Remove one of the two parameters.",
@@ -332,11 +340,11 @@ fn requires_cli_fallback(params: &AuditParams) -> bool {
             .as_deref()
             .is_some_and(|worsened| !VALID_AUDIT_WORSENED.contains(&worsened))
         || params
-            .only
+            .only_analyses
             .as_ref()
             .is_some_and(|values| !values.is_empty())
         || params
-            .skip
+            .skip_analyses
             .as_ref()
             .is_some_and(|values| !values.is_empty())
         || type_aware_requested(
@@ -344,9 +352,9 @@ fn requires_cli_fallback(params: &AuditParams) -> bool {
             params.type_aware_projects.as_deref(),
             params.type_aware_require.as_ref(),
         )
-        || baseline_requested(params.dead_code_baseline.as_deref(), None)
-        || baseline_requested(params.health_baseline.as_deref(), None)
-        || baseline_requested(params.duplication_baseline.as_deref(), None)
+        || filled(params.dead_code_baseline.as_deref())
+        || filled(params.health_baseline.as_deref())
+        || filled(params.duplication_baseline.as_deref())
         || grouped_requested(params.group_by.as_deref())
         || params.explain_skipped == Some(true)
         || filled(params.runtime_coverage.as_deref())

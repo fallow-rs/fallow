@@ -13,17 +13,17 @@ npm install @fallow-cli/fallow-node   # or: pnpm/yarn/bun add @fallow-cli/fallow
 ES modules:
 
 ```js
-import { detectDeadCode } from "@fallow-cli/fallow-node";
+import { analyze } from "@fallow-cli/fallow-node";
 
-const report = await detectDeadCode({ root: "." });
+const report = await analyze({ kind: "dead-code", root: "." });
 ```
 
 CommonJS:
 
 ```js
-const { detectDeadCode } = require("@fallow-cli/fallow-node");
+const { analyze } = require("@fallow-cli/fallow-node");
 
-detectDeadCode({ root: "." }).then((report) => {
+analyze({ kind: "dead-code", root: "." }).then((report) => {
   console.log(report);
 });
 ```
@@ -32,19 +32,13 @@ The ES module entry also has a default export with all functions.
 
 ## API
 
-- `detectDeadCode(options?)`
-- `detectCircularDependencies(options?)`
-- `detectBoundaryViolations(options?)`
-- `detectArchitecture(options?)`
-- `detectDuplication(options?)`
-- `detectSimilarCode(options?)`
-- `detectFeatureFlags(options?)`
-- `computeComplexity(options?)`
-- `computeHealth(options?)`
+- `analyze(options?)` runs the combined analysis by default. To run one check, set `kind` to `dead-code`, `architecture`, `duplication`, `health`, or `flags`.
+- `audit(options?)` compares changes with a Git base. Set `onlyAnalyses` or `skipAnalyses` to a list of checks from `dead-code`, `duplication`, and `health`.
+- `similarCode(options?)` finds candidates for review.
 
 All functions are async and return the same JSON-shaped report contracts that the CLI emits for `--format json`.
 
-`detectSimilarCode` is opt-in and advisory. It resolves and verifies the
+`similarCode` is opt-in and advisory. It resolves and verifies the
 exact-version `fallow-similar-code` companion before project source is read,
 then returns unverified semantic candidates from the pinned local model. It
 never downloads the model. Run `fallow similar-code setup --local` separately
@@ -52,9 +46,9 @@ after explicit user confirmation.
 
 Enum-like option values use lowercase CLI-style strings such as `"mild"`, `"cyclomatic"`, `"handle"`, and `"low"`.
 
-Pass `only: ["unused-files", "unused-deps"]` to `detectDeadCode` to select
-checks. Use `skip: ["unused-files"]` to omit a check from the default report.
-Use one list per call. An empty `only` list selects no findings.
+Pass `onlyRules: ["unused-file", "unused-deps"]` with `kind: "dead-code"` to select
+checks. Use `skipRules: ["unused-file"]` to omit a check from the default report.
+Use one list per call. An empty `onlyRules` list selects no findings.
 
 Shared options mirror analysis-affecting CLI globals, including `root`, `configPath`, `noCache`, `threads`, `diffFile`, `production`, `changedSince`, `workspace`, `changedWorkspaces`, and `explain`. Object-shaped JSON roots have a top-level `kind` discriminator. Branch on `kind` when reading a report. `diffFile` accepts a path to a unified diff file. Reading diffs from stdin is CLI-only.
 
@@ -63,10 +57,10 @@ The public declarations live in `types/index.d.ts`. The package-level
 This keeps the package root stable when NAPI-RS regenerates its temporary
 declarations during a native build.
 
-Rejected promises throw a `FallowNodeError` with:
+A failed gate resolves with the report. Check `exit_code` and `gate_outcomes`. An invalid request or an analysis error rejects the promise with a `FallowError`. The error has these fields.
 
 - `message`
 - `exitCode`
-- optional `code`
+- `code`
 - optional `help`
 - optional `context`

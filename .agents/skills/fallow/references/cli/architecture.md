@@ -37,7 +37,7 @@ Supply one or more rule codes or groups. Repeat the option or use commas. Use `-
 }
 ```
 
-The MCP tool is `check_architecture` and the Node binding is `detectArchitecture`.
+Use `analyze` with `kind: "architecture"` in MCP and Node.
 
 With `--group-by`, each group shows its findings under one "Architecture" heading.
 

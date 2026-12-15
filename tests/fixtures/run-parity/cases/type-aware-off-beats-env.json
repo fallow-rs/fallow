@@ -11,7 +11,8 @@
     "mcp": {
       "tool": "analyze",
       "params": {
-        "type_aware": false
+        "type_aware": false,
+        "kind": "dead-code"
       }
     },
     "cli": {
@@ -28,11 +29,12 @@
       }
     },
     "node": {
-      "function": "detectDeadCode",
+      "function": "analyze",
       "options": {
         "typeAware": {
           "enabled": false
-        }
+        },
+        "kind": "dead-code"
       }
     },
     "lsp": {

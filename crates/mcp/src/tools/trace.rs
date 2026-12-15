@@ -371,7 +371,7 @@ fn trace_clone_spec(params: &TraceCloneParams) -> Result<String, String> {
             "provide either file + line OR fingerprint, not both",
         )),
         (false, false) => Err(validation_error_body(
-            "provide file + line (a clone location) or fingerprint (a dup:<id> from find_duplication)",
+            "provide file + line (a clone location) or fingerprint (a dup:<id> from analyze with kind = duplication)",
         )),
         (true, false) => trace_clone_location(params),
         (false, true) => Ok(params
@@ -683,7 +683,7 @@ fn trace_clone_target(params: &TraceCloneParams) -> Result<TraceCloneTarget, Str
             "provide either file + line OR fingerprint, not both",
         )),
         (false, false) => Err(validation_error_body(
-            "provide file + line (a clone location) or fingerprint (a dup:<id> from find_duplication)",
+            "provide file + line (a clone location) or fingerprint (a dup:<id> from analyze with kind = duplication)",
         )),
         (true, false) => trace_clone_location_target(params),
         (false, true) => Ok(TraceCloneTarget::Fingerprint(

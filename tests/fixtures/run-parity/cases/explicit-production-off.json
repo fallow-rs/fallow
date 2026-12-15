@@ -8,7 +8,8 @@
     "mcp": {
       "tool": "analyze",
       "params": {
-        "production": false
+        "production": false,
+        "kind": "dead-code"
       }
     },
     "cli": {
@@ -25,9 +26,10 @@
       }
     },
     "node": {
-      "function": "detectDeadCode",
+      "function": "analyze",
       "options": {
-        "production": false
+        "production": false,
+        "kind": "dead-code"
       }
     },
     "lsp": {

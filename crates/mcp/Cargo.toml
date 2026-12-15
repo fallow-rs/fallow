@@ -48,7 +48,6 @@ libc = { workspace = true }
 
 [dev-dependencies]
 fallow-engine = { workspace = true, features = ["testing"] }
-regex.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys.workspace = true

@@ -124,7 +124,7 @@ mod tests {
     fn a_host_call_on_a_rust_root_is_refused_before_dispatch() {
         let rust = rust_workspace();
         let code = format!(
-            "return fallow.run('project_info', {{ root: {root:?} }});",
+            "return fallow.run('project', {{ root: {root:?} }});",
             root = rust.path().to_str().expect("utf8"),
         );
         let output = execute_code_mode_off_rust(

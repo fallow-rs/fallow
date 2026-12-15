@@ -1248,7 +1248,8 @@ fn mcp_surface_override_tags_event_with_tool() {
         &["duplication", "--format", "json", "--quiet"],
         &[
             ("FALLOW_INTEGRATION_SURFACE", "mcp"),
-            ("FALLOW_MCP_TOOL", "find_duplication"),
+            ("FALLOW_MCP_TOOL", "analyze"),
+            ("FALLOW_MCP_OPERATION", "duplication"),
         ],
     );
     assert_eq!(
@@ -1256,7 +1257,7 @@ fn mcp_surface_override_tags_event_with_tool() {
         Some("mcp"),
         "the surface override must re-tag the event as mcp instead of cli_json"
     );
-    assert_eq!(event["mcp_tool"].as_str(), Some("find_duplication"));
+    assert_eq!(event["mcp_tool"].as_str(), Some("analyze"));
 }
 
 #[test]

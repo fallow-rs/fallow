@@ -14,7 +14,7 @@
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
-/// `analyze`, `check_changed` and `check_architecture`: the CLI notes
+/// The dead-code and architecture checks: the CLI notes
 /// `total_findings`.
 #[derive(Deserialize)]
 struct DeadCode {
@@ -63,15 +63,13 @@ struct AuditSummary {
 /// also does not know.
 pub(super) fn result_count(tool: &str, text: &str) -> Option<usize> {
     match tool {
-        "analyze" | "check_changed" | "check_architecture" => {
-            serde_json::from_str::<DeadCode>(text)
-                .ok()
-                .map(|out| out.total_findings)
-        }
-        "find_duplication" => serde_json::from_str::<Duplication>(text)
+        "dead-code" | "architecture" => serde_json::from_str::<DeadCode>(text)
+            .ok()
+            .map(|out| out.total_findings),
+        "duplication" => serde_json::from_str::<Duplication>(text)
             .ok()
             .map(|out| out.clone_groups_shown),
-        "check_health" => health_count(serde_json::from_str(text).ok()?),
+        "health" => health_count(serde_json::from_str(text).ok()?),
         "audit" => serde_json::from_str::<Audit>(text).ok().map(|out| {
             out.summary.dead_code_findings
                 + out.summary.complexity_findings
@@ -94,15 +92,7 @@ fn health_count(health: Health) -> Option<usize> {
 /// True for a tool whose result holds a finding count. The server copies a
 /// result for telemetry only for these tools.
 pub(super) fn has_count(tool: &str) -> bool {
-    matches!(
-        tool,
-        "analyze"
-            | "check_changed"
-            | "check_architecture"
-            | "find_duplication"
-            | "check_health"
-            | "audit"
-    )
+    matches!(tool, "analyze" | "audit")
 }
 
 #[cfg(test)]
@@ -112,7 +102,7 @@ mod tests {
     #[test]
     fn dead_code_tools_count_the_total_findings() {
         let text = r#"{"kind":"dead-code","total_findings":7,"summary":{"total_findings":7}}"#;
-        for tool in ["analyze", "check_changed", "check_architecture"] {
+        for tool in ["dead-code", "architecture"] {
             assert_eq!(result_count(tool, text), Some(7), "{tool}");
         }
     }
@@ -120,21 +110,21 @@ mod tests {
     #[test]
     fn duplication_counts_the_clone_groups_after_top_like_the_cli() {
         let text = r#"{"clone_groups":[{}],"clone_groups_shown":1,"clone_groups_omitted":4,"stats":{"clone_groups":5}}"#;
-        assert_eq!(result_count("find_duplication", text), Some(1));
+        assert_eq!(result_count("duplication", text), Some(1));
     }
 
     #[test]
     fn health_counts_its_findings() {
         let text = r#"{"findings":[{"a":1},{"b":2}],"summary":{"files_analyzed":3}}"#;
-        assert_eq!(result_count("check_health", text), Some(2));
+        assert_eq!(result_count("health", text), Some(2));
     }
 
     #[test]
     fn health_with_only_coverage_gaps_has_no_count() {
         let text = r#"{"findings":[],"coverage_gaps":{"summary":{},"files":[{"path":"a.ts"}]}}"#;
-        assert_eq!(result_count("check_health", text), None);
+        assert_eq!(result_count("health", text), None);
         let clean = r#"{"findings":[],"coverage_gaps":{"summary":{}}}"#;
-        assert_eq!(result_count("check_health", clean), Some(0));
+        assert_eq!(result_count("health", clean), Some(0));
     }
 
     #[test]
@@ -146,7 +136,7 @@ mod tests {
     #[test]
     fn an_unrelated_field_of_another_type_does_not_drop_the_count() {
         let text = r#"{"total_findings":2,"summary":"text","stats":[1],"findings":3}"#;
-        assert_eq!(result_count("analyze", text), Some(2));
+        assert_eq!(result_count("dead-code", text), Some(2));
     }
 
     #[test]
@@ -156,8 +146,8 @@ mod tests {
             None
         );
         assert_eq!(result_count("feature_flags", r#"{"total_flags":3}"#), None);
-        assert_eq!(result_count("analyze", "not json"), None);
-        assert_eq!(result_count("analyze", r#"{"error":true}"#), None);
+        assert_eq!(result_count("dead-code", "not json"), None);
+        assert_eq!(result_count("dead-code", r#"{"error":true}"#), None);
         assert_eq!(
             result_count("audit", r#"{"summary":{"dead_code_findings":1}}"#),
             None

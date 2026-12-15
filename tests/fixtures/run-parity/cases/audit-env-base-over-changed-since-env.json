@@ -10,7 +10,9 @@
   "inputs": {
     "mcp": {
       "tool": "audit",
-      "params": {}
+      "params": {
+        "view": "report"
+      }
     },
     "cli": {
       "argv": [

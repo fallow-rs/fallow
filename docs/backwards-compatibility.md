@@ -17,11 +17,118 @@ epoch with exit code 2. Regenerate reports and review the new keys before
 reusing verdicts. Changing the epoch number alone can associate a verdict
 with the wrong edit. See [Mutant ID epochs](mutation-testing.md#mutant-id-epochs).
 
-## V4 dead-code options in Node and Rust
+## V4 migration for MCP and Node
 
-In Node, replace a boolean such as `{ unusedFiles: true }` with
-`{ onlyRules: ["unused-file"] }`. Use `skipRules` to exclude rules.
-The options take the same codes and groups as the CLI.
+Refresh the tool list when you start the v4 server. The server exposes 15
+tools. If you omit `kind` on `analyze`, Fallow runs the combined analysis.
+To keep the v3 behavior, set `kind` to `dead-code`.
+
+Use `only_analyses` or `skip_analyses` to choose analyses on combined runs and audits.
+Use `only_rules` or `skip_rules` to choose rules on `dead-code` and `architecture`.
+Pass one list per call. Use a report code such as `unused-export` or a group
+such as `unused-deps`, `misplaced-deps`, `cycles`, `boundaries` or `suppressions`.
+Replace `only` and `skip` on MCP audits with `only_analyses` and `skip_analyses`.
+Replace `issue_types` with `only_rules`. Replace
+`boundary_violations: true` with `kind: "architecture"` and
+`only_rules: ["boundaries"]`. Replace `since` with `changed_since`.
+Replace the architecture options `cycles`, `boundaries` and `policy` with
+`only_rules`. Use the group `cycles`, the group `boundaries` or the rule
+`policy-violation`. Use `onlyRules` for the same change in Node.
+To look up a rule, replace `issue_type` with `rule` on `explain`.
+
+Use the CLI to save a baseline, a regression baseline or a snapshot.
+The server rejects `save_baseline`, `save_regression_baseline` and
+`save_snapshot`. Review the complete `fix_preview` report. Pass that
+report as `plan` to `fix_apply` with the same project and options.
+Only `fix_apply` can change source files. The `feedback` tool sends data.
+
+Read the CLI report from `structuredContent`. Check `exit_code` and
+`gate_outcomes` for a failed gate. The server does not repeat the verdict
+in `warnings`. If the CLI report has no compatible `protocol_version`,
+check the binary path in `FALLOW_MCP_PROTOCOL_MISMATCH` and set `FALLOW_BIN`
+to a compatible CLI. In `fallow schema` and `npm/fallow/capabilities.json`,
+use `mcp_tools.tools[].cli_commands` to find the CLI command for each
+`kind`, `view` or `action`. The `cli_command` field gives one example.
+
+### MCP calls
+
+| V3 tool | V4 call |
+| --- | --- |
+| `analyze` | `analyze` with `kind = dead-code` |
+| `audit` | `audit` with `view = report` |
+| `check_architecture` | `analyze` with `kind = architecture` |
+| `check_changed` | `analyze` with `kind = dead-code` and `changed_since` |
+| `check_health` | `analyze` with `kind = health` |
+| `check_runtime_coverage` | `coverage` with `view = summary` |
+| `code_execute` | `code_execute` with the v4 host names |
+| `decision_surface` | `audit` with `view = decision-surface` |
+| `fallow_explain` | `explain` with `rule` |
+| `feature_flags` | `analyze` with `kind = flags` |
+| `find_dupes` | `analyze` with `kind = duplication` |
+| `find_similar_code` | `similar_code` with `action = find` |
+| `fix_apply` | `fix_apply` with `plan` from `fix_preview` |
+| `fix_preview` | `fix_preview` |
+| `get_blast_radius` | `coverage` with `view = blast-radius` |
+| `get_cleanup_candidates` | `coverage` with `view = cleanup-candidates` |
+| `get_cloud_deployment_changes` | `coverage` with `view = cloud-deployment-changes` |
+| `get_cloud_review_packet` | `coverage` with `view = cloud-review-packet` |
+| `get_cloud_runtime_context` | `coverage` with `view = cloud-context` |
+| `get_hot_paths` | `coverage` with `view = hot-paths` |
+| `get_importance` | `coverage` with `view = importance` |
+| `get_token_blast_radius` | `analyze` with `kind = health` and `css = true` |
+| `guard` | `guard` |
+| `impact` | Run `fallow impact` in the CLI. |
+| `impact_all` | Run `fallow impact --all` in the CLI. |
+| `impact_closure` | `inspect` with `kind = impact-closure` |
+| `inspect_similar_code` | `similar_code` with `action = inspect` |
+| `inspect_target` | `inspect` with `kind = target` |
+| `list_boundaries` | `project` with `view = boundaries` |
+| `list_suppressions` | `project` with `view = suppressions` |
+| `mutation_inspect` | `mutation` with `action = inspect` |
+| `mutation_plan` | `mutation` with `action = plan` |
+| `mutation_tasks` | `mutation` with `action = tasks` |
+| `project_info` | `project` with `view = info` |
+| `recommend` | Run `fallow recommend` in the CLI. |
+| `security_candidates` | `security` with `candidates = true` |
+| `submit_feedback` | `feedback` |
+| `symbol_impact` | `trace` with `kind = symbol-impact` |
+| `trace_clone` | `trace` with `kind = clone` |
+| `trace_dependency` | `trace` with `kind = dependency` |
+| `trace_error` | `trace` with `kind = error` |
+| `trace_export` | `inspect` with `kind = export` |
+| `trace_file` | `inspect` with `kind = file` |
+| `trace_import_path` | `trace` with `kind = import-path` |
+| `trace_symbol` | `trace` with `kind = symbol` |
+
+Use `explain` with `tool` to read a tool guide. In `code_execute`, use
+the names in `code_mode_alias`. For example, replace `fallow.checkHealth({})`
+with `fallow.analyze({ kind: "health" })` and `fallow.combined({})` with
+`fallow.analyze({})`.
+
+### Node functions
+
+Use `onlyAnalyses` or `skipAnalyses` for analyses. Replace the Node rule
+options `only` and `skip` with `onlyRules` and `skipRules`. Use rule codes or groups. The functions return promises. A failed gate returns the
+report. Invalid options reject the promise with a `FallowError`.
+CommonJS callers that read a removed name get a `FallowRemovedExportError`
+with the replacement. Update named ES imports before you run the module.
+
+| V3 function | V4 call |
+| --- | --- |
+| `computeComplexity` | `analyze({ kind: "health", complexity: true })` |
+| `computeHealth` | `analyze({ kind: "health" })` |
+| `detectArchitecture` | `analyze({ kind: "architecture" })` |
+| `detectBoundaryViolations` | `analyze({ kind: "architecture", onlyRules: ["boundaries"] })` |
+| `detectCircularDependencies` | `analyze({ kind: "architecture", onlyRules: ["cycles"] })` |
+| `detectDeadCode` | `analyze({ kind: "dead-code" })` |
+| `detectDuplication` | `analyze({ kind: "duplication" })` |
+| `detectFeatureFlags` | `analyze({ kind: "flags" })` |
+| `detectSimilarCode` | `similarCode(options)` |
+
+Replace a Node option such as `unusedFiles: true` with
+`onlyRules: ["unused-file"]` on `kind: "dead-code"`. An empty `onlyRules` list
+reports no findings. An empty `skipRules` list keeps the defaults.
+Use the same codes and groups as the CLI.
 
 In Rust, replace `filters` with `selection`. Use `Selection::Default`,
 `Selection::Only(set)` or `Selection::AllExcept(set)` with a `RuleSet`.
@@ -78,6 +185,11 @@ none. Rust callers can pass the result of `resolve_rule_names` to
 
 Use `fallow dead-code --only-rules unused-deps,misplaced-deps` to keep the v3
 selection. Use `--only-rules unused-deps` for unused packages alone.
+
+Use `kind: "dead-code"`. Pass `onlyRules: ["unused-deps", "misplaced-deps"]`
+in Node or `only_rules: ["unused-deps", "misplaced-deps"]` in MCP. For the GitHub Action and
+GitLab, use `unused-deps,misplaced-deps` in `only-rules` and `FALLOW_ONLY_RULES`,
+respectively.
 
 When a run selects unused packages without misplaced packages, the JSON field
 `misplaced_dependencies_hidden` counts enabled placement findings in scope

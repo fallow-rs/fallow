@@ -22,8 +22,8 @@ use serde_json::Value;
 
 use super::super::api_runtime::SharedParams;
 use super::super::{
-    analyze, architecture, audit, check_changed, decision_surface, duplication, flags, health,
-    list_boundaries, mutation, project_info, trace,
+    analyze, architecture, audit, decision_surface, duplication, flags, health, list_boundaries,
+    mutation, project_info, trace,
 };
 use super::{ToolProduction, TypedTool, typed_call};
 
@@ -63,11 +63,8 @@ fn tool_call(
         TypedTool::Analyze => {
             analyze::dead_code_options_from_params(&parse(params)?, None, env)?.analysis
         }
-        TypedTool::CheckChanged => {
-            check_changed::check_changed_options_from_params(&parse(params)?, None, env).analysis
-        }
         TypedTool::CheckArchitecture => {
-            architecture::architecture_options_from_params(&parse(params)?, None, env).analysis
+            architecture::architecture_options_from_params(&parse(params)?, None, env)?.analysis
         }
         TypedTool::FindDuplication => {
             duplication::duplication_options_from_params(&parse(params)?, None, env)?.analysis
@@ -137,11 +134,7 @@ fn translate_with(
     if input.get("not_expressible").is_some() {
         return RowResult::NotExpressible;
     }
-    let Some(tool) = input
-        .get("tool")
-        .and_then(Value::as_str)
-        .and_then(TypedTool::from_name)
-    else {
+    let Some(tool) = TypedTool::from_input(input) else {
         return RowResult::Failed(format!("the mcp input names no typed tool: {input}"));
     };
     let mut params = input
@@ -248,9 +241,8 @@ fn cli_argv(tool: TypedTool, params: &Value) -> Option<Result<Vec<String>, Strin
         TypedTool::Analyze => {
             parse(params).and_then(|params| super::super::build_analyze_args(&params))
         }
-        TypedTool::CheckChanged => parse(params).map(super::super::build_check_changed_args),
         TypedTool::CheckArchitecture => {
-            parse(params).map(|params| super::super::build_architecture_args(&params))
+            parse(params).and_then(|params| super::super::build_architecture_args(&params))
         }
         TypedTool::FindDuplication => {
             parse(params).and_then(|params| super::super::build_find_duplication_args(&params))
@@ -307,11 +299,7 @@ fn cli_route_failures(
         if input.get("not_expressible").is_some() {
             continue;
         }
-        let Some(tool) = input
-            .get("tool")
-            .and_then(Value::as_str)
-            .and_then(TypedTool::from_name)
-        else {
+        let Some(tool) = TypedTool::from_input(input) else {
             failures.push(format!("{}: the mcp input names no typed tool", case.name));
             continue;
         };
@@ -536,7 +524,6 @@ fn reference_override(
     let env = own_env.or(global_env);
     match tool {
         TypedTool::Analyze
-        | TypedTool::CheckChanged
         | TypedTool::CheckArchitecture
         | TypedTool::CheckHealth
         | TypedTool::FeatureFlags
@@ -696,7 +683,6 @@ fn typed_production_matches_the_resolver() {
 /// production parameters.
 fn required_params(tool: TypedTool) -> Value {
     match tool {
-        TypedTool::CheckChanged => serde_json::json!({ "since": "HEAD" }),
         TypedTool::TraceExport => serde_json::json!({ "file": "src/a.ts", "export_name": "a" }),
         TypedTool::TraceFile => serde_json::json!({ "file": "src/a.ts" }),
         TypedTool::TraceImportPath => serde_json::json!({ "from": "src/a.ts", "to": "src/b.ts" }),

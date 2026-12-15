@@ -98,14 +98,14 @@ fn host_calls_still_reach_the_server() {
     let root = project.path().display().to_string();
     let mut server = McpServer::start();
 
-    let snippet = "const info = fallow.projectInfo({ files: true });\n\
-         const batch = fallow.all([{ tool: 'project_info', params: { files: true } }]);\n\
+    let snippet = "const info = fallow.project({ files: true });\n\
+         const batch = fallow.all([{ tool: 'project', params: { files: true } }]);\n\
          return { files: info.files.length, batch: batch[0].ok };";
     let (envelope, _) = server.code_execute_in(snippet, 30_000, Some(&root));
     assert_eq!(envelope["ok"], true, "{envelope}");
     assert_eq!(envelope["result"]["files"], 1, "{envelope}");
     assert_eq!(envelope["result"]["batch"], true, "{envelope}");
-    assert_eq!(envelope["calls"][0]["tool"], "project_info", "{envelope}");
+    assert_eq!(envelope["calls"][0]["tool"], "project", "{envelope}");
     assert_eq!(envelope["calls"][1]["cache_hit"], true, "{envelope}");
 
     server.close_and_wait_for_exit();

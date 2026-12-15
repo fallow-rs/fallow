@@ -305,7 +305,7 @@ fn missing_tool_guide_error(uri: &str, tool: &str) -> McpError {
     )
 }
 
-fn tool_guide_payload(guide: &ToolGuide) -> Value {
+pub fn tool_guide_payload(guide: &ToolGuide) -> Value {
     serde_json::json!({
         "tool": guide.tool,
         "note": TOOL_GUIDE_NOTE,

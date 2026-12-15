@@ -282,19 +282,7 @@ pub(super) fn workspace_patterns_from_param(value: Option<&str>) -> Option<Vec<S
     (!patterns.is_empty()).then_some(patterns)
 }
 
-/// Render one typed-route result.
-///
-/// The verdict members (`gate_outcomes`, `baseline_staleness`,
-/// `workspace_diagnostics`) are envelope data, not process state, so they
-/// reach this route too and are restated here for the same reason the
-/// subprocess route restates them. Annotating at this single exit point is
-/// what keeps a tool from answering differently depending on whether a
-/// parameter happened to force the CLI fallback; it is a no-op on every
-/// envelope that carries none of them.
-///
-/// The body obeys the same server cap as the CLI route and is refused with
-/// the same over-limit body, so a parameter that selects the typed route
-/// cannot return more than the CLI route would.
+/// Apply the same output limit to typed reports and CLI reports.
 pub(super) fn json_success(tool: &str, value: &serde_json::Value) -> CallToolResult {
     json_success_with_limit(tool, value, super::server_output_limit())
 }
@@ -304,7 +292,7 @@ fn json_success_with_limit(
     value: &serde_json::Value,
     max_output_bytes: usize,
 ) -> CallToolResult {
-    let text = super::gate_verdicts::annotate_value(value).unwrap_or_else(|| value.to_string());
+    let text = value.to_string();
     if text.len() > max_output_bytes {
         return super::over_limit_result(
             &super::OverLimit {
@@ -317,7 +305,7 @@ fn json_success_with_limit(
             max_output_bytes,
         );
     }
-    CallToolResult::success(vec![ContentBlock::text(text)])
+    CallToolResult::structured(value.clone())
 }
 
 /// The type-aware choice of a typed call. The typed route runs only when the
@@ -346,7 +334,15 @@ pub(super) fn typed_tool_result(
     result: Result<serde_json::Value, ProgrammaticError>,
 ) -> Option<CallToolResult> {
     match result {
-        Ok(value) => Some(json_success(tool, &value)),
+        Ok(mut value) => {
+            if super::REPORT_ONLY
+                .try_with(|enabled| *enabled)
+                .unwrap_or(false)
+            {
+                super::apply_report_only(&mut value);
+            }
+            Some(json_success(tool, &value))
+        }
         Err(err) if typed_error_needs_cli(&err) => None,
         Err(err) => Some(CallToolResult::error(vec![ContentBlock::text(
             programmatic_error_body(&err),
@@ -474,7 +470,7 @@ mod tests {
         let value = serde_json::json!({ "files": ["x".repeat(64)] });
         let total = value.to_string().len();
 
-        let result = json_success_with_limit("project_info", &value, 32);
+        let result = json_success_with_limit("guard", &value, 32);
 
         assert_eq!(result.is_error, Some(true));
         let body: serde_json::Value =
@@ -499,7 +495,7 @@ mod tests {
     fn typed_refusal_names_the_parameters_that_narrow_the_tool() {
         let value = serde_json::json!({ "clone_groups": ["x".repeat(64)] });
 
-        let result = json_success_with_limit("find_duplication", &value, 32);
+        let result = json_success_with_limit("analyze", &value, 32);
 
         let body: serde_json::Value =
             serde_json::from_str(result_text(&result)).expect("over-limit body is JSON");
@@ -512,7 +508,7 @@ mod tests {
     fn typed_refusal_omits_narrow_for_a_tool_without_narrowing_parameters() {
         let value = serde_json::json!({ "files": ["x".repeat(64)] });
 
-        let result = json_success_with_limit("project_info", &value, 32);
+        let result = json_success_with_limit("guard", &value, 32);
 
         let body: serde_json::Value =
             serde_json::from_str(result_text(&result)).expect("over-limit body is JSON");
@@ -525,7 +521,7 @@ mod tests {
     fn typed_result_within_the_cap_is_returned_unchanged() {
         let value = serde_json::json!({ "ok": true });
 
-        let result = json_success_with_limit("find_duplication", &value, 1024);
+        let result = json_success_with_limit("analyze", &value, 1024);
 
         assert_eq!(result.is_error, Some(false));
         assert_eq!(result_text(&result), value.to_string());

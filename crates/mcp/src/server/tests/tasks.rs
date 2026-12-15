@@ -12,7 +12,7 @@ const GIVE_UP: Duration = Duration::from_secs(60);
 const TASKS_EXTENSION: &str = "io.modelcontextprotocol/tasks";
 
 /// The fake CLI writes this JSON and exits.
-const FAKE_OUTPUT: &str = r#"{"kind":"fake","ok":true}"#;
+const FAKE_OUTPUT: &str = r#"{"protocol_version":1,"kind":"fake","ok":true}"#;
 
 struct Client {
     read: BufReader<ReadHalf<tokio::io::DuplexStream>>,
@@ -25,7 +25,7 @@ impl Client {
         let server = FallowMcp {
             binary: binary.to_string_lossy().into_owned(),
             cargo_fallow: "cargo-fallow".to_string(),
-            tool_router: FallowMcp::tool_router(),
+            tool_router: FallowMcp::public_router(),
             confirm_timeout: crate::tools::CONFIRM_TIMEOUT,
             tasks: crate::tasks::TaskStore::new(),
             code_mode_worker: None,
@@ -142,7 +142,7 @@ fn write_script(dir: &std::path::Path, body: &str) -> std::path::PathBuf {
 }
 
 fn call_params() -> serde_json::Value {
-    serde_json::json!({ "name": "find_similar_code", "arguments": {} })
+    serde_json::json!({ "name": "similar_code", "arguments": {"action":"find"} })
 }
 
 #[tokio::test]
@@ -285,7 +285,7 @@ async fn a_tool_that_is_not_a_task_tool_answers_synchronously_for_a_task_client(
         .request(
             1,
             "tools/call",
-            serde_json::json!({ "name": "list_suppressions", "arguments": {} }),
+            serde_json::json!({ "name": "project", "arguments": {"view":"suppressions"} }),
             true,
         )
         .await;

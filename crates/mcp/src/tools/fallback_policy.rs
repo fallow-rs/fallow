@@ -1,35 +1,20 @@
 use crate::params::TypeAwareRequireParam;
 
-pub(super) fn baseline_requested(baseline: Option<&str>, save_baseline: Option<&str>) -> bool {
-    filled(baseline) || filled(save_baseline)
-}
-
 pub(super) fn regression_requested(
     fail_on_regression: Option<bool>,
     tolerance: Option<&str>,
     regression_baseline: Option<&str>,
-    save_regression_baseline: Option<&str>,
 ) -> bool {
-    fail_on_regression == Some(true)
-        || filled(tolerance)
-        || filled(regression_baseline)
-        || filled(save_regression_baseline)
+    fail_on_regression == Some(true) || filled(tolerance) || filled(regression_baseline)
 }
 
 pub(super) fn grouped_requested(group_by: Option<&str>) -> bool {
     filled(group_by)
 }
 
-/// The programmatic duplication route has no threshold gate. A typed call with
-/// a `threshold` compares nothing, publishes no `gate_outcomes`, and returns a
-/// result that reads as a pass. The CLI owns that comparison, so a call that
-/// sets a threshold takes the CLI.
-pub(super) fn duplication_needs_cli(
-    group_by: Option<&str>,
-    explain_skipped: Option<bool>,
-    threshold: Option<f64>,
-) -> bool {
-    threshold.is_some() || grouped_requested(group_by) || explain_skipped == Some(true)
+/// The CLI handles groups and explanations of skipped files.
+pub(super) fn duplication_needs_cli(group_by: Option<&str>, explain_skipped: Option<bool>) -> bool {
+    grouped_requested(group_by) || explain_skipped == Some(true)
 }
 
 /// Whether the call asks for type-aware analysis, which only the CLI runs.
@@ -72,7 +57,6 @@ mod tests {
             // `mutation_plan` is API-backed; `mutation_inspect` and
             // `mutation_tasks` always run the CLI.
             "mutation.rs",
-            "recommend.rs",
             // The Rust route runs the separate `cargo-fallow` binary. fallow
             // has no in-process API for Rust workspaces.
             "rust.rs",
@@ -85,13 +69,12 @@ mod tests {
             "analyze.rs",
             "architecture.rs",
             "audit.rs",
-            "check_changed.rs",
             "duplication.rs",
             "health.rs",
         ];
         // The typed route runs first and falls back only when `fallow_engine`
         // refuses with a code that `api_runtime::typed_error_needs_cli` names.
-        let refusal_cli_backed = ["trace.rs"];
+        let refusal_cli_backed = ["trace.rs", "code_mode_tools.rs"];
         // Run `fallow telemetry` commands after a call, never the analysis
         // of a tool.
         let telemetry_cli = ["call_telemetry.rs", "telemetry_consent.rs"];
@@ -179,7 +162,6 @@ mod tests {
             "run_cloud_tool(",
             "run_tool_with_timeout(",
             "run_tool_with_stdin_timeout(",
-            "run_tool_with_top_level_warnings(",
             "run_fallow_sync(",
             "Command::new(binary)",
         ]

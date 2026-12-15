@@ -21,6 +21,7 @@ pub async fn run_fix_preview(binary: &str, params: FixParams) -> Result<CallTool
 }
 
 /// Run the mutating fix apply path. This intentionally remains CLI-backed.
+#[cfg(test)]
 pub async fn run_fix_apply(binary: &str, params: FixParams) -> Result<CallToolResult, McpError> {
     let plan = match preview_plan(binary, &params).await? {
         Ok(plan) => plan,
@@ -50,35 +51,39 @@ async fn apply_plan(
 /// Run `fix_apply` behind the confirmation form when the client declares form
 /// elicitation. See [`fix_confirm`] for the two protocol routes.
 ///
-/// The preview runs first. An empty plan applies without a question. A
+/// The caller supplies the preview. An empty plan applies without a question. A
 /// decline, cancel, timeout, client failure or changed plan returns an
 /// `applied: false` result and writes no file. `confirm_timeout` bounds the
 /// wait for an answer to `elicitation/create`.
 pub async fn run_fix_apply_confirmed(
     binary: &str,
-    params: FixParams,
+    request: crate::params::FixApplyParams,
     context: &RequestContext<RoleServer>,
     responses: Option<&InputResponses>,
     state: Option<&str>,
     confirm_timeout: Duration,
 ) -> Result<CallToolResponse, McpError> {
+    let crate::params::FixApplyParams {
+        options: params,
+        plan: preview,
+    } = request;
     let route = confirm_route(
         context.protocol_version().as_ref(),
         context.client_capabilities().as_ref(),
     );
-    if route == ConfirmRoute::Unconfirmed {
-        return run_fix_apply(binary, params).await.map(Into::into);
+    let plan = fix_confirm::summarize_preview(&preview.to_string());
+    if plan.counts.is_none()
+        || preview["protocol_version"] != fallow_output::wire::REPORT_PROTOCOL_VERSION
+    {
+        return Ok(crate::server::invalid(
+            "Expected a complete fix_preview plan for this report protocol.",
+        )
+        .into());
     }
-    let plan = match preview_plan(binary, &params).await? {
-        Ok(plan) => plan,
-        Err(preview) => return Ok(preview.into()),
-    };
-    if plan.is_empty() {
+    if route == ConfirmRoute::Unconfirmed || plan.is_empty() {
         return apply_plan(binary, &params, &plan).await.map(Into::into);
     }
     let answer = if route == ConfirmRoute::InputRequired {
-        // The retry ran a fresh preview above, and `read_retry` compares its
-        // digest with the confirmed one, so the plan is current.
         match fix_confirm::read_retry(responses, state, &plan) {
             Some(answer) => Ok(answer),
             None => return Ok(fix_confirm::input_required(&plan).into()),

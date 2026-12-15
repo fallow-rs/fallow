@@ -43,17 +43,9 @@ task route too. A tool without `root`, such as `explain`, needs no roots.
 - `code_execute` reads the scope of its call from a task-local value. The
   server host of the snippet process checks the root of each host call,
   with the same missing-root rule.
-- An existing regular file at `save_baseline`, `save_regression_baseline` or
-  `save_snapshot`, also behind a symlink, must be a file that fallow saves:
-  `fallow_engine::baseline::saved_file::is_saved_baseline`, a `VitalSignsSnapshot`, or a regression
-  baseline. An empty or unreadable file is refused.
-- `FALLOW_MCP_ALLOW_ANY_ROOT=1` turns the root check off. The save-target
-  check stays on.
-
-The check confines the root. The CLI write guard
-(`crates/cli/src/write_scope.rs`) then confines each write to that root, its
-Git work tree, the CI workspace and the temp directories. A save path in one
-of those shared directories can therefore lie outside the client roots.
+- `FALLOW_MCP_ALLOW_ANY_ROOT=1` turns off the root check.
+- The CLI checks write access to each file in an approved fix plan.
+  Use the CLI to save a baseline or snapshot.
 
 ## Resources
 
@@ -106,7 +98,7 @@ Contract rules:
   prose and breaks template matching on the wire.
 - Schema resources are byte-for-byte the CLI schema documents
   (`fallow schema config`, `fallow schema plugin`, `fallow schema rule-pack`);
-  the explain template is exactly the `fallow_explain` tool payload.
+  the explain template is exactly the `explain` with `rule` tool payload.
 - A `fallow://tools/{name}` miss distinguishes its two causes. A registered
   tool with no long-form guide answers `code: "no_tool_guide"` with
   `registered_tool: true` (the `tools/list` description is the whole
@@ -199,30 +191,8 @@ gets the skill of the same version as the tools, with no separate install.
     the declared value, then the server cap in bytes. The value keeps a
     filtered or small report inline. A whole report of a mid-size project is
     often larger, and it still goes to a file that the agent can filter.
-    - The set of tools comes from a measurement on two public projects
-      (excalidraw and cal.com). These tools passed 50,000 characters:
-      `analyze`, `audit`, `check_architecture`, `check_changed`,
-      `check_health`, `check_runtime_coverage`, `code_execute`,
-      `find_duplication`, `fix_preview`, `get_blast_radius`,
-      `get_cleanup_candidates`, `get_hot_paths`, `get_importance`,
-      `get_token_blast_radius`, `impact_all`, `project_info`,
-      `security_candidates` and `trace_file`.
-    - The measurement of the runtime-coverage tools used the Istanbul
-      coverage of the excalidraw test suite. Each tool returns the full
-      health JSON: about 14 million characters. With `top: 20`, the result
-      of `check_runtime_coverage` is 141,815 characters. `--top` cuts the
-      findings, file scores, hotspots, large functions, targets and the
-      runtime lists. Before the cut of `large_functions`, the 985 large
-      functions of excalidraw made the result 257,106 characters. The
-      opt-in sections `coverage_gaps`, `prop_drilling_chains` and the CSS
-      styling findings have no `--top` cut. A default runtime-coverage call
-      does not include them.
-    - These tools stayed below it: `trace_dependency`, `trace_export`,
-      `trace_clone`, `trace_import_path`, `feature_flags`, `list_boundaries`,
-      `list_suppressions`, `decision_surface`, `recommend` and
-      `mutation_plan`.
-    - `crates/mcp/src/server/tests/tool_meta.rs` pins the set. Measure a tool
-      on a large public project before you add it.
+    `crates/mcp/src/server/tests/tool_meta.rs` pins the tools that declare
+    the large result limit.
   - No tool declares `_meta["anthropic/alwaysLoad"]`. An upfront tool puts
     its description and its input schema into every session, and Claude
     Code cuts that description at 4,096 characters. The server instructions
@@ -242,73 +212,29 @@ gets the skill of the same version as the tools, with no separate install.
 - Return structured results and structured errors. Do not require clients to
   parse human output.
 - Use JSON, quiet mode, and explanation metadata for CLI-backed analysis.
-- A tool result is the analysis envelope plus the run's verdicts, never a
-  prose prefix. `--quiet` removes the gate's stderr line and
-  `cli_exit_body` converts exit 1 into a success, both deliberately, so
-  `crates/mcp/src/tools/gate_verdicts.rs` restates what the envelope already
-  decided as plain strings on the root `warnings` array: `baseline_staleness`,
-  every `gate_outcomes` entry that reported `fail` or `warn`, and one
-  aggregated entry when `workspace_diagnostics` carries `degrades_analysis`.
-  It runs on every route that returns an envelope, the subprocess one in
-  `captured_output_result`, Code Mode in `normalize_output`, and the typed one
-  in `api_runtime::json_success`. The annotation is therefore route-complete;
-  the envelopes are not. `fallow_engine::programmatic` publishes no `gate_outcomes` from
-  `serialize_audit_programmatic_json`, `serialize_combined_programmatic_json` or
-  `serialize_health_programmatic_json` (`crates/engine/src/programmatic/runtime_json.rs`), so a
-  typed `audit` restates its diagnostics and its baseline and has no gate object
-  to read. A tool whose gate the programmatic route cannot evaluate takes the
-  CLI instead: `min_score` in the `health.rs` `requires_cli_fallback`, and
-  `threshold` in `fallback_policy::duplication_needs_cli`. Without the
-  `threshold` check, `find_duplication` with a failing `threshold` returned a
-  clean-looking result, while the same call with a `group_by` beside it
-  reported the gate. Audit's verdict is not routed that
-  way, because every audit computes one and forcing the CLI would retire the
-  typed route; its absence is stated in the server instructions instead.
-  The lookup tables name each envelope
-  shape's sites, because `audit` nests its diagnostics inside its `dead_code` /
-  `duplication` / `complexity` sections and publishes one staleness object per
-  loaded baseline, at `dead_code.baseline_staleness`,
-  `duplication.baseline_staleness` and
-  `complexity.summary.baseline_staleness`. The other commands publish their
-  diagnostics at the root. `health` publishes its staleness object inside
-  `summary`, and the combined run publishes one per section. It adds no verdict of
-  its own and moves no existing member, a response with nothing to state is not
-  re-serialized at all, and no result changes its `isError`: an exit-1 gate
-  stays a success carrying findings and an exit-8 security gate stays an error
-  that now names the gate. The tool results carry no `structured_content`: no
-  tool declares an `output_schema` for one to validate against, and a
-  verdict-only block would be a second shape with no manifest row and no drift
-  test.
-- No tool declares `outputSchema` or returns `structuredContent`. There are
-  three reasons:
-  - The `tools/list` cost is too high. The closure of `docs/output-schema.json`
-    for one envelope is 345,072 bytes for the dead-code envelope, 367,970
-    bytes for health and 593,707 bytes for audit. `tools/list` carries each
-    `outputSchema`. The input schemas of all tools together are about 101,500
-    bytes (`RECORDED_TOTAL_SCHEMA_BYTES` in
-    `crates/mcp/src/server/tests/tool_descriptions.rs`).
-  - The agent gets no new data. Claude Code shows the model the
-    `structuredContent` and drops the text blocks when a result has both. The
-    text block is already that JSON, so the wire size doubles for the same
-    content.
-  - No test checks the MCP result against the CLI schema. The MCP envelope
-    adds keys that the CLI schema does not list (the root `warnings` array),
-    and the MCP error bodies have their own shape (`ok`, `truncated`,
-    `result_bytes`). A client that validates a result against a declared
-    schema can reject such a result.
-  Reopen this decision only with a per-tool schema small enough for the
-  `tools/list` budget and a drift test that validates the MCP result of
-  every route against it.
+- Return the CLI report in `structuredContent` and the serialized JSON in
+  the text block for clients that read only text. Apply the result cap to
+  the report. Read `exit_code` and `gate_outcomes` from that report.
+- Check `protocol_version` on CLI reports before dispatch to a client or
+  sandbox. `FALLOW_MCP_PROTOCOL_MISMATCH` identifies the binary. Resolve
+  `FALLOW_BIN` first, then a sibling binary, then the executable on `PATH`.
+- `crates/mcp/src/routes.rs` combines the variants into a flat input schema.
+  Check the selected variant before execution. A parameter for a different
+  variant must name the choices that accept it. Keep `kind`, `action` and
+  `view` out of the private handler input.
+- `only_analyses` and `skip_analyses` choose analyses.
+  `only_rules` and `skip_rules` choose rules.
+  See [the v4 migration table](../backwards-compatibility.md#mcp-calls).
 - Keep parameter names, defaults, license metadata, read-only status, and tool
   descriptions synchronized with the shared manifest.
 - Every dead-code finding carries a `finding_id` (`dc1:<rule>:<hash>`).
   `run_engine_owned_dead_code_pipeline` stamps it once, before the filters,
   so the typed path and the CLI fallback return the same id. The `analyze`
-  and `check_changed` descriptions name the field. They also say that an id
+  and `analyze` with `kind = dead-code` and `changed_since` descriptions name the field. They also say that an id
   that is absent from a scoped run, or from a run with other config, means
   unknown and not resolved. Drift invariant I10 checks the ids on both
   paths.
-- `check_architecture` is the MCP surface of `fallow architecture`. It runs
+- `analyze` with `kind = architecture` is the MCP surface of `fallow architecture`. It runs
   `fallow_engine::programmatic::run_architecture` and returns the `kind: "architecture"`
   envelope. A `baseline` or `group_by` call runs `fallow architecture` as a
   subprocess, because the typed runner takes no baseline path and does not
@@ -317,62 +243,41 @@ gets the skill of the same version as the tools, with no separate install.
   `analyze`. The `analyze` tool keeps the architecture findings in its
   `kind: "dead-code"` result. Drift invariant I2 compares the CLI,
   `fallow_engine::programmatic` and both MCP paths for this command.
-- `mutation_plan` and `mutation_inspect` are the read-only halves of
-  `fallow mutation`. `mutation_plan` calls `fallow_mutation_runner::plan_mutation` in
+- `mutation` with `action = plan` and `mutation` with `action = inspect` are the read-only halves of
+  `fallow mutation`. `mutation` with `action = plan` calls `fallow_mutation_runner::plan_mutation` in
   process and serializes with
   `fallow_output::serialize_mutation_plan_json_output`, so its envelope is the
   `fallow mutation --plan` JSON, with `kind: "mutation-plan"`. Its
   `max_mutants`, `mutants_per_line` and `function_scope` params map to the
   CLI flags of the same name, and an omitted param falls back to the
   `mutation.mutantsPerLine` and `mutation.functionScope` config keys.
-  `mutation_inspect` runs `fallow mutation inspect <id> [--report <file>]` as
+  `mutation` with `action = inspect` runs `fallow mutation inspect <id> [--report <file>]` as
   a subprocess. A relative `report` resolves against `root`, and outer
   whitespace is trimmed. Without `report`, the CLI reads
   `<cache dir>/mutation/last-report.json`, and `root`, `config` and
   `allow_remote_extends` select that cache directory. A plan document is a
-  valid `report` input. `mutation_tasks` runs
+  valid `report` input. `mutation` with `action = tasks` runs
   `fallow mutation tasks [--report <file>]` as a subprocess, with the same
   `report`, `root`, `config` and `allow_remote_extends` rules. It refuses a
   plan document, and it refuses a Rust root with
   `FALLOW_RUST_UNSUPPORTED_TOOL`. After a `--record-args values` run, a task
   packet can have `witness` with the cached input and the result of each
-  side; the CLI joins them, so the tool stays thin. `mutation_inspect` and
-  `mutation_tasks` forward `mutants` as `--mutants <file>`, with the path
+  side; the CLI joins them, so the tool stays thin. `mutation` with `action = inspect` and
+  `mutation` with `action = tasks` forward `mutants` as `--mutants <file>`, with the path
   rule of `report`: the authored mutants document gives the code of an
   authored mutant. No MCP tool runs
   mutants in version 1: a run executes the tests of the project, so the agent
   host decides it through the CLI. The descriptions name `fallow mutation`
   for that reason. Code Mode refuses the three tools and names the
   standalone tools.
-- The `analyze` description keeps the routing summary and the `finding_id`
-  contract. The `fallow://tools/analyze` guide (`crates/mcp/src/tool_guides.rs`)
-  holds the per-flag prose: the `boundary_violations` alias, the `group_by`
-  modes and the `next_steps[]` dispatch rule. The description names the
-  guide, and `crates/mcp/src/server/tests/resources.rs` checks both sides.
-- A tool that can write a file declares `read_only_hint = false`. `fix_apply`
-  changes source and declares `destructive_hint = true`. `analyze`,
-  `check_changed`, `find_duplication` and `check_health` write only a baseline,
-  regression baseline or snapshot file when the caller asks. They declare
-  `destructive_hint = false` explicitly, because MCP defaults `destructiveHint`
-  to true when `readOnlyHint` is false. They declare no idempotent hint,
-  because a `save_snapshot` call with no path writes a new file on each call.
-  `code_execute` stays read-only, so it refuses `save_baseline`,
-  `save_regression_baseline` and `save_snapshot` before dispatch and names
-  the standalone tool that declares the write.
-- The manifest row of each tool (`crates/types/src/mcp_manifest.rs`) carries
-  `read_only` and `modifies_source`. `read_only` follows `read_only_hint`, and
-  `modifies_source` follows `destructive_hint`. Thus `modifies_source` is
-  `true` only for `fix_apply`. `crates/mcp/src/server/tests/manifest_sync.rs`
-  checks both pairs against the live annotations.
-- `tools/list` is budgeted on both of its channels, because every byte of it is
-  resident in every agent session that connects whether or not the tool is ever
-  called. `crates/mcp/src/server/tests/tool_descriptions.rs` ratchets the total
-  `description` bytes and, separately, the total serialized `input_schema`
-  bytes. A parameter doc comment is wire text: schemars renders it into the
-  schema's `description`, so it spends the schema budget the same way prose
-  spends the description one. Both ratchets re-pin downward within the same
-  tolerance, sized as a small multiple of the per-tool one, so a real reduction
-  is banked in the change that made it instead of becoming silent budget.
+- The server publishes 15 tools. The serialized `tools/list` response must
+  fit in 40,000 bytes. Keep each description within 2,000 bytes. Put long
+  explanations in `crates/mcp/src/tool_guides.rs`. Read one guide through
+  `fallow://tools/{tool}` or `explain` with `tool`.
+- `fix_apply` and `feedback` set `read_only` to false. Only `fix_apply` sets
+  `modifies_source` to true. The manifest test checks the live annotations.
+- `cli_commands` in `fallow schema` maps each operation to a CLI command.
+  The server uses the same keys to validate the telemetry operation.
 - Preserve project-relative paths in analysis results.
 - Rule severity, including per-path `overrides[].rules`, is resolved by the
   programmatic runtime through `fallow_engine::dead_code::apply_rule_severities`
@@ -386,16 +291,10 @@ gets the skill of the same version as the tools, with no separate install.
 - Apply bounded timeouts and clean up the complete owned process tree on
   completion, cancellation, or timeout.
 - Never inherit unbounded environment or filesystem authority into code mode.
-- The Code Mode allowlist lives in `fallow_types::mcp_manifest`: a tool is
-  reachable from `code_execute` exactly when its `McpToolInfo` row carries a
-  `code_mode_alias`, and `CODE_MODE_ONLY_TOOLS` holds the few host helpers with
-  no standalone tool. The sandbox bindings, the `fallow schema` `mcp_tools`
-  rows, and the `fallow://tools` resource are all projections of that field, so
-  an agent on those surfaces reads reachability from data instead of the
-  `code_execute` description. The generated skill reference
-  (`npm/fallow/skills/fallow/references/mcp.md`) does not carry the column; an
-  agent reading only that file still has to read the description.
-  Drift tests bind the manifest to the `CodeModeTool` enum in both directions.
+- Use `code_mode_alias` in the tool manifest to expose a read-only tool
+  in `code_execute`. A host call uses the same public name and parameter
+  checks as its standalone tool. The alias `analyze` includes the combined
+  report. Use `fallow.analyze({ kind: "health" })` for a health report.
 - Each Code Mode host call has exactly one backing, `CodeModeBacking::Api` or
   `CodeModeBacking::Subprocess`, derived from the single `api_route` match that
   also performs the dispatch, so no tool can be listed as in-process without a
@@ -404,12 +303,7 @@ gets the skill of the same version as the tools, with no separate install.
   the per-file parse loop, which is the one place work stops per item. That has
   no upper bound, because duplication detection and the dead-code detectors
   hold no check once entered and are each seconds of work on a large
-  repository. So the whole-project analyses (`analyze`, `find_duplication`,
-  `check_health`, `audit`) still take the killable subprocess even though a
-  typed route exists for them: killing the child is the only stop `timeout_ms`
-  can promise. `check_health` also builds its own session below the API
-  options, so the token would not reach it, and `audit` runs a second analysis
-  in a temporary base worktree whose cleanup under cancellation is unexamined.
+  repository. The host can stop a subprocess at its deadline.
   An in-process call that does outlive `timeout_ms` is counted as abandoned,
   and while abandoned work is still winding down later host calls fall back to
   the subprocess, which bounds how much orphaned analysis a long-lived server
@@ -484,7 +378,7 @@ gets the skill of the same version as the tools, with no separate install.
   inflate the response envelope. Bounding the trace itself is a separate
   concern, handled by `max_recorded_calls` above.
 - Keep tool ordering deterministic.
-- The `audit` and `check_health` typed routes resolve Istanbul coverage
+- The `audit` and `analyze` with `kind = health` typed routes resolve Istanbul coverage
   through `fallow_engine::programmatic::coverage::resolve_coverage_inputs` with the CLI's
   precedence (tool parameter, then `FALLOW_COVERAGE` / `FALLOW_COVERAGE_ROOT`,
   then `health.coverage` / `health.coverageRoot`). `tools/api_runtime.rs`
@@ -523,8 +417,8 @@ gets the skill of the same version as the tools, with no separate install.
   from there, so the shared-session paths of combined and audit apply them
   too. A key that names a missing file fails with
   `FALLOW_CONFIG_BASELINE_MISSING`. The `no_baseline` parameter of `analyze`,
-  `check_health`, `find_duplication`, `check_architecture`, `audit`,
-  `check_changed` and the code-mode `combined` call sets
+  `analyze` with `kind = health`, `analyze` with `kind = duplication`, `analyze` with `kind = architecture`, `audit`,
+  `analyze` with `kind = dead-code` and `changed_since` and the code-mode `combined` call sets
   `AnalysisOptions::no_baseline` on the typed route and passes
   `--no-baseline` on the CLI route. The
   drift case `i5_audit_config_section_agrees_across_surfaces` holds both
@@ -539,7 +433,7 @@ gets the skill of the same version as the tools, with no separate install.
   `run_combined` when its dead-code or health section runs, and `run_health`
   when no section and no `css` is selected (the CLI adds type coupling only
   then). `api_runtime::typed_error_needs_cli` reads the code, and `analyze`,
-  `check_changed`, `check_health`, `audit` and the Code Mode `combined` and
+  `analyze` with `kind = dead-code` and `changed_since`, `analyze` with `kind = health`, `audit` and the Code Mode `combined` and
   `checkChanged` routes run the CLI instead. `TypeAwareOptions.enabled` is
   an `Option<bool>`, like the `--type-aware` and `--no-type-aware` flags: a
   set value wins over the environment and the config, so `Some(false)` runs
@@ -548,11 +442,11 @@ gets the skill of the same version as the tools, with no separate install.
   `run_trace_export` refuses every type-aware request, the `Some(true)`
   option included: `fallow dead-code --trace` then adds semantic evidence
   and its completeness exit, which the typed trace cannot. The
-  `trace_export` tool and the Code Mode `traceExport` route run the CLI on
+  `inspect` with `kind = export` tool and the Code Mode `traceExport` route run the CLI on
   that code. The drift case `type_aware_config_agrees_across_surfaces` holds
   the MCP envelope to the `_meta.type_aware` of the CLI, and the
-  `trace_export` answer to the CLI trace.
-- `trace_symbol` and `symbol_impact` expose exact TypeScript evidence for
+  `inspect` with `kind = export` answer to the CLI trace.
+- `trace` with `kind = symbol` and `trace` with `kind = symbol-impact` expose exact TypeScript evidence for
   Fallow-owned project questions. They do not expose compiler diagnostics or
   typed lint findings.
 
@@ -560,12 +454,13 @@ gets the skill of the same version as the tools, with no separate install.
 
 `fix_apply` asks the user to confirm before it writes when the client
 declares form elicitation (`elicitation.form`, or a bare `elicitation: {}`).
-A client with only `elicitation.url`, or with no elicitation, gets the
-unconfirmed apply. `crates/mcp/src/tools/fix_confirm.rs` holds the logic, and
-`crates/mcp/src/server/tests/fix_confirmation.rs` drives both routes over
-JSON-RPC.
+Every call requires a `plan` from `fix_preview`, including a call from a
+client without form support. The server sends the approved plan to
+`fallow fix --plan`. The CLI checks it against the current files before
+it writes. See `crates/mcp/src/tools/fix_confirm.rs` and the tests in
+`crates/mcp/src/server/tests/fix_confirmation.rs`.
 
-- The server runs the dry run first. An empty plan applies without a
+- An empty plan applies without a
   question. The form message names the fix count, the file count, the count
   per fix type and the count of skipped fixes. The form has one boolean
   field, `apply`, default `true`.
@@ -604,7 +499,7 @@ JSON-RPC.
 
 ## Dependency usage parameters
 
-- `trace_dependency` accepts `usage`, `specifiers`, `sites`, `limit`, `cursor`
+- `trace` with `kind = dependency` accepts `usage`, `specifiers`, `sites`, `limit`, `cursor`
   and `closure_depth`. `specifiers`, `limit` and `cursor` imply `sites`;
   `sites` and `closure_depth` imply `usage`. `usage: false` or
   `sites: false` alone sets nothing.
@@ -648,17 +543,17 @@ and no `package.json` takes it. Without `root`, the server folder decides.
   key that it does not map (`FALLOW_RUST_UNSUPPORTED_PARAMS`). `null` and
   `false` count as not set. A new parameter is so rejected until someone maps
   it.
-- `analyze` runs `check --only deps --only visibility`. `find_duplication`,
-  `check_health` and `check_architecture` run `duplication`, `complexity` and
+- `analyze` runs `check --only deps --only visibility`. `analyze` with `kind = duplication`,
+  `analyze` with `kind = health` and `analyze` with `kind = architecture` run `duplication`, `complexity` and
   `boundaries`.
-- `mutation_plan` runs `mutants --list`, and `mutation_inspect` runs
+- `mutation` with `action = plan` runs `mutants --list`, and `mutation` with `action = inspect` runs
   `mutants --inspect <id> --no-build`. Without `paths` or `changed_since`, the
   plan covers the whole package, because `cargo-fallow` has no base-ref
   detection. Neither compiles or runs tests. A missing
   coverage map (`CARGO_FALLOW_NO_CACHED_MAP`) keeps the `help` of
   `cargo-fallow`, and the route adds that the command which builds the map runs
   the tests.
-- `project_info` gives `FALLOW_RUST_UNSUPPORTED_TOOL`. Code Mode gives the same
+- `project` with `view = info` gives `FALLOW_RUST_UNSUPPORTED_TOOL`. Code Mode gives the same
   code for a Rust `root`, for a Rust server folder, and for a host call on a
   Rust root, because its host calls build JavaScript arguments.
 - On a root with both manifests, the routed tools keep the JavaScript route and
@@ -799,8 +694,8 @@ The server advertises the tasks extension (`io.modelcontextprotocol/tasks`).
   `_meta["io.modelcontextprotocol/clientCapabilities"].extensions`. The
   capabilities of `initialize` do not count. Any other request gets the
   synchronous result.
-- The tool must be a task tool: `audit`, `mutation_plan`,
-  `find_similar_code`, or `analyze` with type-aware analysis. A syntactic
+- The tool must be a task tool: `audit`, `mutation` with `action = plan`,
+  `similar_code` with `action = find`, or `analyze` with type-aware analysis. A syntactic
   `analyze` ends in seconds, and a task adds a poll round trip. `analyze`
   runs type-aware analysis when a parameter asks for it (`type_aware: true`,
   `type_aware_projects` or `type_aware_require`), or when `FALLOW_TYPE_AWARE`
@@ -815,10 +710,10 @@ The server advertises the tasks extension (`io.modelcontextprotocol/tasks`).
   `dead-code` took 6.5 s, and `dead-code --type-aware` took 60 to 77 s with
   the `typescript-go` backend and 48 to 56 s with tsrs, under host load.
 
-On a large repository `audit` and `mutation_plan` can approach the 120 s
+On a large repository `audit` and `mutation` with `action = plan` can approach the 120 s
 default deadline (`audit --base HEAD~30` took 96 s and `mutation --plan --all`
 took 45 s on a 27,000-file TypeScript monorepo under host load).
-`find_similar_code` has a 15-minute window outside a task.
+`similar_code` with `action = find` has a 15-minute window outside a task.
 
 rmcp's `TaskManager` holds the tasks in the server process and answers
 `tasks/get`, `tasks/update` and `tasks/cancel`. The task id is a UUID. The
@@ -833,8 +728,8 @@ task carries `createdAt`, `lastUpdatedAt`, `ttlMs`, `pollIntervalMs` and a
 - `ttlMs` is the deadline plus one hour. rmcp fails a task that runs past
   `ttlMs` and keeps a finished task for one more `ttlMs`, so a result stays
   readable for at least an hour.
-- `pollIntervalMs` is 2000 for `audit` and `mutation_plan`, and 10000 for
-  `find_similar_code` and type-aware `analyze`.
+- `pollIntervalMs` is 2000 for `audit` and `mutation` with `action = plan`, and 10000 for
+  `similar_code` with `action = find` and type-aware `analyze`.
 - The work of a task gets its own cancellation token in the request scope
   above. `tasks/cancel` sets it, so a cancel acts as `notifications/cancelled`
   does. The task then settles as `cancelled`.
@@ -857,7 +752,7 @@ the `EnvScope` of the tool, sets the cancellation flag, and gives the call
 the MCP surface and the snapshot (`AnalysisOptions::host`). A tool sets only
 its own fields on top.
 
-`audit` and `decision_surface` get no `changed_since` from the environment
+`audit` and `audit` with `view = decision-surface` get no `changed_since` from the environment
 (`EnvScope::AuditBase`). The API resolves their base ref from the run inputs
 with `decide_audit_base` in `crates/engine/src/resolved_run/audit_base.rs`:
 the `base` parameter, then `FALLOW_AUDIT_BASE`, then the detected base. The
@@ -869,9 +764,9 @@ resolver of `fallow-engine` decides the production mode of each analysis: the
 parameter, then the `FALLOW_PRODUCTION*` variable of the analysis, then
 `FALLOW_PRODUCTION`, then the config. The env policy of the engine
 (`crates/engine/src/resolved_run/env_policy.rs`) decides for each command
-whether the MCP surface reads the variables. `trace_import_path` and
-`trace_error` read no variable, because `fallow trace --path` and `fallow
-trace-error` read none. `decision_surface` and `mutation_plan` take the
+whether the MCP surface reads the variables. `trace` with `kind = import-path` and
+`trace` with `kind = error` read no variable, because `fallow trace --path` and `fallow
+trace-error` read none. `audit` with `view = decision-surface` and `mutation` with `action = plan` take the
 production mode from the config. `audit` passes a
 per-analysis parameter only when it is `true`, as the CLI flag can only turn
 production mode on.

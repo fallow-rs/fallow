@@ -124,7 +124,7 @@ fn e2e_code_execute_runs_project_info_on_basic_project() {
     let output = execute_code_mode(
         bin,
         crate::params::CodeExecuteParams {
-            code: "return { fileCount: fallow.projectInfo({ files: true }).file_count, root };"
+            code: "return { fileCount: fallow.project({ files: true }).file_count, root };"
                 .to_string(),
             root: Some(root.to_string_lossy().to_string()),
             timeout_ms: Some(10_000),
@@ -138,7 +138,7 @@ fn e2e_code_execute_runs_project_info_on_basic_project() {
         .unwrap_or_else(|e| panic!("should parse as JSON: {e}\ntext: {output}"));
     assert_eq!(json["ok"].as_bool(), Some(true));
     assert!(json["result"]["fileCount"].as_u64().unwrap_or(0) > 0);
-    assert_eq!(json["calls"][0]["tool"].as_str(), Some("project_info"));
+    assert_eq!(json["calls"][0]["tool"].as_str(), Some("project"));
 }
 
 /// A real fan-out over the real binary: one in-process element and two
@@ -157,10 +157,10 @@ fn e2e_code_execute_batches_real_analyses_and_reuses_the_memo() {
         crate::params::CodeExecuteParams {
             code: r#"
             const batch = fallow.all([
-                { tool: "project_info", params: { files: true } },
-                { tool: "analyze", params: { only_rules: ["unused-exports"] } },
-                { tool: "find_duplication", params: {} },
-                { tool: "project_info", params: { files: true } }
+                { tool: "project", params: { files: true } },
+                { tool: "analyze", params: { kind: "dead-code", only_rules: ["unused-export"] } },
+                { tool: "analyze", params: { kind: "duplication" } },
+                { tool: "project", params: { files: true } }
             ]);
             return {
                 ok: batch.map((element) => element.ok),
@@ -204,7 +204,7 @@ fn e2e_code_execute_enforces_host_output_limit() {
     let output = execute_code_mode(
         bin,
         crate::params::CodeExecuteParams {
-            code: "return fallow.projectInfo({ files: true });".to_string(),
+            code: "return fallow.project({ files: true });".to_string(),
             root: Some(root.to_string_lossy().to_string()),
             timeout_ms: Some(10_000),
             max_output_bytes: Some(1),
@@ -263,7 +263,7 @@ async fn e2e_analyze_with_rule_filter() {
     let root = fixture_path("basic-project");
     let params = crate::params::AnalyzeParams {
         root: Some(root.to_string_lossy().to_string()),
-        only_rules: Some(vec!["unused-files".to_string()]),
+        only_rules: Some(vec!["unused-file".to_string()]),
         ..Default::default()
     };
     let args = build_analyze_args(&params).unwrap();
@@ -708,8 +708,8 @@ fn e2e_code_execute_trace_dependency_accepts_usage_fields() {
         bin,
         crate::params::CodeExecuteParams {
             code: r#"
-            const plain = fallow.traceDependency({ package_name: "react-redux", no_cache: true });
-            const usage = fallow.traceDependency({
+            const plain = fallow.trace({ kind: "dependency", package_name: "react-redux", no_cache: true });
+            const usage = fallow.trace({ kind: "dependency",
                 package_name: "react-redux",
                 no_cache: true,
                 specifiers: ["useSelector"],
@@ -949,7 +949,7 @@ async fn e2e_fix_apply_inherits_the_withholding_and_writes_nothing() {
 /// claim is about what a tool call returns end to end, and because the
 /// staleness object only exists on a run that actually loaded a baseline.
 #[tokio::test]
-async fn e2e_analyze_warns_when_the_loaded_baseline_matched_nothing() {
+async fn e2e_analyze_reports_when_the_loaded_baseline_matched_nothing() {
     let bin = fallow_binary();
     let dir = tempfile::tempdir().expect("temporary project");
     let root = dir.path().join("project");
@@ -967,12 +967,14 @@ async fn e2e_analyze_warns_when_the_loaded_baseline_matched_nothing() {
     .expect("write library");
 
     let baseline = root.join("baseline.json");
-    let save = crate::params::AnalyzeParams {
-        root: Some(root.to_string_lossy().to_string()),
-        save_baseline: Some(baseline.to_string_lossy().to_string()),
-        ..Default::default()
-    };
-    run_analyze(&bin, save).await.expect("baseline is saved");
+    let _output = tokio::process::Command::new(&bin)
+        .args(["dead-code", "--format", "json", "--quiet", "--root"])
+        .arg(&root)
+        .arg("--save-baseline")
+        .arg(&baseline)
+        .output()
+        .await
+        .expect("save the baseline with the CLI");
     assert!(baseline.is_file(), "the run should have written a baseline");
 
     // Move the file the baseline recorded. Every entry now matches nothing,
@@ -1000,120 +1002,9 @@ async fn e2e_analyze_warns_when_the_loaded_baseline_matched_nothing() {
         json["baseline_staleness"]["gate_trips"], true,
         "fixture precondition: the baseline should have rotted\n{json}"
     );
-    let warnings = json["warnings"]
-        .as_array()
-        .unwrap_or_else(|| panic!("the result should carry warnings\n{json}"));
-    let staleness = warnings
-        .iter()
-        .filter_map(serde_json::Value::as_str)
-        .find(|entry| entry.starts_with("Baseline staleness:"))
-        .unwrap_or_else(|| panic!("no baseline warning in {warnings:?}"));
-    assert!(
-        staleness.contains("--fail-on-stale-baseline"),
-        "{staleness}"
-    );
-    assert!(staleness.contains("save_baseline"), "{staleness}");
 }
 
-/// The MCP write parameters reach the same confinement as the CLI flags: a
-/// save path outside the project root is a structured tool error with exit 2,
-/// and nothing is written.
-#[tokio::test]
-async fn e2e_save_paths_outside_the_project_root_are_tool_errors() {
-    let bin = fallow_binary();
-    let dir = tempfile::tempdir().expect("temporary project");
-    let root = dir.path().join("project");
-    std::fs::create_dir_all(root.join("src")).expect("create project");
-    std::fs::write(root.join("package.json"), r#"{ "name": "confine-probe" }"#)
-        .expect("write manifest");
-    std::fs::write(root.join("src/index.ts"), "export const a = 1;\n").expect("write source");
-    // The temp dir is an allowed save location, so the probe goes into the
-    // home directory, which is outside the project and outside every temp dir.
-    let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else {
-        return;
-    };
-    let outside = home.join(format!(
-        ".fallow-mcp-confine-probe-{}.json",
-        std::process::id()
-    ));
-    let outside_arg = Some(outside.to_string_lossy().to_string());
-    let root_arg = Some(root.to_string_lossy().to_string());
-
-    let results = [
-        (
-            "save_baseline",
-            run_analyze(
-                &bin,
-                crate::params::AnalyzeParams {
-                    root: root_arg.clone(),
-                    save_baseline: outside_arg.clone(),
-                    ..Default::default()
-                },
-            )
-            .await,
-        ),
-        (
-            "save_regression_baseline",
-            run_analyze(
-                &bin,
-                crate::params::AnalyzeParams {
-                    root: root_arg.clone(),
-                    save_regression_baseline: outside_arg.clone(),
-                    ..Default::default()
-                },
-            )
-            .await,
-        ),
-        (
-            "save_snapshot",
-            crate::tools::run_health(
-                &bin,
-                crate::params::HealthParams {
-                    root: root_arg.clone(),
-                    save_snapshot: outside_arg.clone(),
-                    ..Default::default()
-                },
-            )
-            .await,
-        ),
-    ];
-    for (param, result) in results {
-        let result = result.expect("the tool runs");
-        assert_eq!(result.is_error, Some(true), "{param}");
-        let json: serde_json::Value = serde_json::from_str(extract_text(&result))
-            .unwrap_or_else(|e| panic!("{param}: structured error expected: {e}"));
-        assert_eq!(json["exit_code"], 2, "{param}: {json}");
-        assert!(
-            json["message"]
-                .as_str()
-                .is_some_and(|message| message.contains("outside the project root")),
-            "{param}: {json}"
-        );
-        let written = outside.exists();
-        let _ = std::fs::remove_file(&outside);
-        assert!(!written, "{param} must not write outside the root");
-    }
-
-    let inside = root.join("baselines/nested/baseline.json");
-    let result = run_analyze(
-        &bin,
-        crate::params::AnalyzeParams {
-            root: root_arg,
-            save_baseline: Some(inside.to_string_lossy().to_string()),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("the tool runs");
-    assert_eq!(result.is_error, Some(false), "{}", extract_text(&result));
-    assert!(inside.is_file(), "a nested path inside the root is written");
-}
-
-/// A failing duplication threshold is a gate, and an agent must see every gate.
-/// The programmatic duplication route has no threshold comparison, so without
-/// this verdict a direct `find_duplication` call answers with no verdict at all while
-/// the same call with an unrelated `group_by` beside it reports one. Both
-/// surfaces must say the same thing.
+/// Check the threshold verdict on the typed and grouped routes.
 #[tokio::test]
 async fn e2e_find_duplication_reports_a_failing_threshold_on_both_routes() {
     let bin = fallow_binary();
@@ -1145,16 +1036,6 @@ async fn e2e_find_duplication_reports_a_failing_threshold_on_both_routes() {
             json["gate_outcomes"]["duplication-threshold"]["status"], "fail",
             "{label} should carry the gate it armed\n{json}"
         );
-        let warnings = json["warnings"]
-            .as_array()
-            .unwrap_or_else(|| panic!("{label} should carry warnings\n{json}"));
-        let gate = warnings
-            .iter()
-            .filter_map(serde_json::Value::as_str)
-            .find(|entry| entry.starts_with("Gate duplication-threshold failed"))
-            .unwrap_or_else(|| panic!("{label}: no gate warning in {warnings:?}"));
-        assert!(gate.contains("threshold 0.1"), "{label}: {gate}");
-        assert!(gate.contains("enforced"), "{label}: {gate}");
     }
 }
 
@@ -1259,15 +1140,34 @@ async fn e2e_find_duplication_ignore_symlinks_reaches_the_engine() {
 
 /// Run the typed `analyze` route with one set of rules and return the
 /// number of findings for one rule.
-async fn typed_analyze_count(fixture: &str, only_rules: &[&str], rule: &str) -> usize {
-    let root = fixture_path(fixture);
-    let params = crate::params::AnalyzeParams {
-        root: Some(root.to_string_lossy().to_string()),
-        only_rules: Some(only_rules.iter().map(|t| (*t).to_string()).collect()),
-        no_cache: Some(true),
-        ..Default::default()
+async fn typed_analyze_count(fixture: &str, filters: &[&str], rule: &str) -> usize {
+    let root = Some(fixture_path(fixture).to_string_lossy().to_string());
+    let only_rules = Some(filters.iter().map(|t| (*t).to_string()).collect());
+    let result = if rule == "unused-export" {
+        run_analyze(
+            &fallow_binary(),
+            crate::params::AnalyzeParams {
+                root,
+                only_rules,
+                no_cache: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+    } else {
+        crate::tools::run_architecture(
+            &fallow_binary(),
+            crate::params::ArchitectureParams {
+                root,
+                only_rules,
+                no_cache: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
     };
-    let result = run_analyze(&fallow_binary(), params).await.unwrap();
     assert_eq!(result.is_error, Some(false));
     let text = extract_text(&result);
     let json: serde_json::Value = serde_json::from_str(text)
@@ -1281,15 +1181,15 @@ async fn typed_analyze_count(fixture: &str, only_rules: &[&str], rule: &str) -> 
 }
 
 /// The fixture has one unused file with three export findings and one true
-/// finding in a reachable file. Without `unused-files` in `only_rules`, the
+/// finding in a reachable file. Without `unused-file` in `only_rules`, the
 /// report does not list the file, so nothing is hidden.
 #[tokio::test]
 async fn typed_analyze_hides_cascade_findings_only_with_unused_files() {
     let count = |types: &'static [&'static str]| {
         typed_analyze_count("cascade-unused-file", types, "unused-export")
     };
-    assert_eq!(count(&["unused-exports"]).await, 4);
-    assert_eq!(count(&["unused-files", "unused-exports"]).await, 1);
+    assert_eq!(count(&["unused-export"]).await, 4);
+    assert_eq!(count(&["unused-file", "unused-export"]).await, 1);
 }
 
 #[tokio::test]
@@ -1297,32 +1197,32 @@ async fn typed_analyze_keeps_cycle_findings_for_each_cycle_rule() {
     assert_eq!(
         typed_analyze_count(
             "re-export-cycle-2-node",
-            &["re-export-cycles"],
+            &["re-export-cycle"],
             "re-export-cycle"
         )
         .await,
         1,
-        "only_rules [re-export-cycles] must return the re-export cycle"
+        "only_rules [re-export-cycle] must return the re-export cycle"
     );
     assert_eq!(
         typed_analyze_count(
             "package-cycle-workspace",
-            &["package-cycles"],
+            &["package-cycle"],
             "package-cycle"
         )
         .await,
         1,
-        "only_rules [package-cycles] must return the package cycle"
+        "only_rules [package-cycle] must return the package cycle"
     );
     assert_eq!(
         typed_analyze_count(
             "package-cycle-workspace",
-            &["circular-deps", "package-cycles"],
+            &["circular-dependency", "package-cycle"],
             "package-cycle"
         )
         .await,
         1,
-        "only_rules [circular-deps, package-cycles] must return the package cycle"
+        "only_rules [circular-dependency, package-cycle] must return the package cycle"
     );
 }
 

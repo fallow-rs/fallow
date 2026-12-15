@@ -57,7 +57,10 @@ fn typed_json(
     root: &Path,
     extra: &serde_json::Value,
 ) -> serde_json::Value {
-    let mut arguments = serde_json::json!({"root": root.display().to_string(), "no_cache": true});
+    let mut arguments = serde_json::json!({"root": root.display().to_string()});
+    if tool != "code_execute" {
+        arguments["no_cache"] = true.into();
+    }
     for (key, value) in extra.as_object().expect("object") {
         arguments[key] = value.clone();
     }
@@ -114,7 +117,12 @@ fn list_boundaries_typed_route_reads_fallow_production() {
     let env = [("FALLOW_PRODUCTION", "1")];
 
     let cli = cli_json(root, &env, &["list", "--boundaries"]);
-    let typed = typed_json(&env, "list_boundaries", root, &serde_json::json!({}));
+    let typed = typed_json(
+        &env,
+        "project",
+        root,
+        &serde_json::json!({"view":"boundaries", }),
+    );
     assert_eq!(zone_file_count(&cli), 2, "the CLI leaves the test file out");
     assert_eq!(zone_file_count(&typed), zone_file_count(&cli));
 }
@@ -134,7 +142,12 @@ fn list_boundaries_typed_route_lets_an_off_fallow_production_beat_the_config() {
     let env = [("FALLOW_PRODUCTION", "0")];
 
     let cli = cli_json(root, &env, &["list", "--boundaries"]);
-    let typed = typed_json(&env, "list_boundaries", root, &serde_json::json!({}));
+    let typed = typed_json(
+        &env,
+        "project",
+        root,
+        &serde_json::json!({"view":"boundaries", }),
+    );
     assert_eq!(
         zone_file_count(&cli),
         3,
@@ -144,7 +157,7 @@ fn list_boundaries_typed_route_lets_an_off_fallow_production_beat_the_config() {
 }
 
 /// `fallow trace --path` ignores the production variables, so the typed
-/// `trace_import_path` route must ignore them too.
+/// `trace import-path` route must ignore them too.
 #[test]
 fn trace_import_path_ignores_fallow_production_like_the_cli() {
     let project = tempfile::tempdir().expect("project dir");
@@ -159,9 +172,9 @@ fn trace_import_path_ignores_fallow_production_like_the_cli() {
     );
     let typed = typed_json(
         &env,
-        "trace_import_path",
+        "trace",
         root,
-        &serde_json::json!({"from": "src/app/a.test.ts", "to": "src/app/b.ts"}),
+        &serde_json::json!({"kind":"import-path", "from": "src/app/a.test.ts", "to": "src/app/b.ts"}),
     );
     assert_eq!(cli["reachable"], true, "{cli}");
     assert_eq!(typed["reachable"], cli["reachable"], "{typed}");
@@ -169,7 +182,7 @@ fn trace_import_path_ignores_fallow_production_like_the_cli() {
 }
 
 /// `fallow trace-error` ignores the production variables, so the typed
-/// `trace_error` route must ignore them too.
+/// `trace error` route must ignore them too.
 #[test]
 fn trace_error_ignores_fallow_production_like_the_cli() {
     let project = tempfile::tempdir().expect("project dir");
@@ -191,9 +204,9 @@ fn trace_error_ignores_fallow_production_like_the_cli() {
     );
     let typed = typed_json(
         &env,
-        "trace_error",
+        "trace",
         &root,
-        &serde_json::json!({"trace": trace}),
+        &serde_json::json!({"kind":"error", "trace": trace}),
     );
     assert_eq!(cli["frames"][0]["origin"], "in_project", "{cli}");
     assert_eq!(typed["frames"][0]["origin"], cli["frames"][0]["origin"]);
@@ -231,7 +244,7 @@ fn reference_files(trace: &serde_json::Value) -> Vec<String> {
         .collect()
 }
 
-/// The CLI route of `trace_export` runs `fallow dead-code --trace`, which
+/// The CLI route of `inspect export` runs `fallow dead-code --trace`, which
 /// reads `FALLOW_PRODUCTION`.
 #[test]
 fn trace_export_typed_route_reads_fallow_production() {
@@ -247,9 +260,9 @@ fn trace_export_typed_route_reads_fallow_production() {
     );
     let typed = typed_json(
         &env,
-        "trace_export",
+        "inspect",
         root,
-        &serde_json::json!({"file": "src/helper.ts", "export_name": "helper"}),
+        &serde_json::json!({"kind":"export", "file": "src/helper.ts", "export_name": "helper"}),
     );
     assert_eq!(
         reference_files(&cli),
@@ -260,7 +273,7 @@ fn trace_export_typed_route_reads_fallow_production() {
     assert_eq!(typed["is_used"], cli["is_used"], "{typed}");
 }
 
-/// The CLI route of `trace_file` runs `fallow dead-code --trace-file`, which
+/// The CLI route of `inspect file` runs `fallow dead-code --trace-file`, which
 /// reads `FALLOW_PRODUCTION`.
 #[test]
 fn trace_file_typed_route_reads_fallow_production() {
@@ -272,9 +285,9 @@ fn trace_file_typed_route_reads_fallow_production() {
     let cli = cli_json(root, &env, &["dead-code", "--trace-file", "src/helper.ts"]);
     let typed = typed_json(
         &env,
-        "trace_file",
+        "inspect",
         root,
-        &serde_json::json!({"file": "src/helper.ts"}),
+        &serde_json::json!({"kind":"file", "file": "src/helper.ts"}),
     );
     assert_eq!(
         cli["imported_by"],
@@ -285,7 +298,7 @@ fn trace_file_typed_route_reads_fallow_production() {
     assert_eq!(typed["is_reachable"], cli["is_reachable"], "{typed}");
 }
 
-/// The CLI route of `trace_dependency` runs `fallow dead-code
+/// The CLI route of `trace dependency` runs `fallow dead-code
 /// --trace-dependency`, which reads `FALLOW_PRODUCTION`.
 #[test]
 fn trace_dependency_typed_route_reads_fallow_production() {
@@ -297,9 +310,9 @@ fn trace_dependency_typed_route_reads_fallow_production() {
     let cli = cli_json(root, &env, &["dead-code", "--trace-dependency", "lodash"]);
     let typed = typed_json(
         &env,
-        "trace_dependency",
+        "trace",
         root,
-        &serde_json::json!({"package_name": "lodash"}),
+        &serde_json::json!({"kind":"dependency", "package_name": "lodash"}),
     );
     assert_eq!(
         cli["imported_by"],
@@ -332,7 +345,7 @@ fn write_test_violation_project(root: &Path) {
     );
 }
 
-/// The CLI route of `check_architecture` runs `fallow architecture`, which
+/// The CLI route of `analyze architecture` runs `fallow architecture`, which
 /// reads `FALLOW_PRODUCTION`.
 #[test]
 fn check_architecture_typed_route_reads_fallow_production() {
@@ -342,7 +355,12 @@ fn check_architecture_typed_route_reads_fallow_production() {
     let env = [("FALLOW_PRODUCTION", "1")];
 
     let cli = cli_json(root, &env, &["architecture"]);
-    let typed = typed_json(&env, "check_architecture", root, &serde_json::json!({}));
+    let typed = typed_json(
+        &env,
+        "analyze",
+        root,
+        &serde_json::json!({"kind":"architecture", }),
+    );
     for report in [&cli, &typed] {
         assert!(
             report["findings"]
@@ -355,7 +373,7 @@ fn check_architecture_typed_route_reads_fallow_production() {
     }
 }
 
-/// The CLI route of `feature_flags` runs `fallow flags`, which reads
+/// The CLI route of `analyze flags` runs `fallow flags`, which reads
 /// `FALLOW_PRODUCTION`.
 #[test]
 fn feature_flags_typed_route_reads_fallow_production() {
@@ -365,7 +383,12 @@ fn feature_flags_typed_route_reads_fallow_production() {
     let env = [("FALLOW_PRODUCTION", "1")];
 
     let cli = cli_json(root, &env, &["flags"]);
-    let typed = typed_json(&env, "feature_flags", root, &serde_json::json!({}));
+    let typed = typed_json(
+        &env,
+        "analyze",
+        root,
+        &serde_json::json!({"kind":"flags", }),
+    );
     assert_eq!(
         cli["total_flags"], 0,
         "the CLI leaves the test file out: {cli}"
@@ -437,7 +460,7 @@ fn combined_typed_route_reads_fallow_production() {
         &env,
         "code_execute",
         root,
-        &serde_json::json!({"code": "return fallow.combined({ no_cache: true });"}),
+        &serde_json::json!({"code": "return fallow.analyze({ no_cache: true });"}),
     );
     assert_eq!(envelope["ok"], true, "{envelope}");
     let typed = &envelope["result"];
@@ -498,12 +521,17 @@ fn find_duplication_typed_route_reads_fallow_production_duplication() {
     assert_eq!(clone_groups(&without), 1, "the fixture has one clone");
     let env = [("FALLOW_PRODUCTION_DUPLICATION", "1")];
     let cli = cli_json(root, &env, &["duplication"]);
-    let typed = typed_json(&env, "find_duplication", root, &serde_json::json!({}));
+    let typed = typed_json(
+        &env,
+        "analyze",
+        root,
+        &serde_json::json!({"kind": "duplication", }),
+    );
     assert_eq!(clone_groups(&cli), 0, "the CLI leaves story files out");
     assert_eq!(clone_groups(&typed), clone_groups(&cli));
 }
 
-/// The CLI route of `trace_clone` runs `fallow duplication --trace`, which reads
+/// The CLI route of `trace clone` runs `fallow duplication --trace`, which reads
 /// `FALLOW_PRODUCTION_DUPLICATION`. The clone has one instance in a story file.
 #[test]
 fn trace_clone_typed_route_reads_fallow_production_duplication() {
@@ -529,9 +557,9 @@ fn trace_clone_typed_route_reads_fallow_production_duplication() {
     let cli = cli_json(root, &env, &["duplication", "--trace", "src/one.ts:2"]);
     let typed = typed_json(
         &env,
-        "trace_clone",
+        "trace",
         root,
-        &serde_json::json!({"file": "src/one.ts", "line": 2}),
+        &serde_json::json!({"kind":"clone", "file": "src/one.ts", "line": 2}),
     );
     assert_eq!(
         instances(&cli),
@@ -567,7 +595,7 @@ fn write_changed_test_file_project(root: &Path) {
     git(root, &["add", "-A"]);
 }
 
-/// The CLI route of `check_changed` runs `fallow dead-code --changed-since`,
+/// The CLI route of `analyze dead-code` runs `fallow dead-code --changed-since`,
 /// which reads `FALLOW_PRODUCTION`.
 #[test]
 fn check_changed_typed_route_reads_fallow_production() {
@@ -579,9 +607,9 @@ fn check_changed_typed_route_reads_fallow_production() {
     let cli = cli_json(root, &env, &["dead-code", "--changed-since", "HEAD"]);
     let typed = typed_json(
         &env,
-        "check_changed",
+        "analyze",
         root,
-        &serde_json::json!({"since": "HEAD"}),
+        &serde_json::json!({"kind":"dead-code", "changed_since": "HEAD"}),
     );
     assert_eq!(
         unused_file_paths(&cli),
@@ -595,7 +623,7 @@ fn check_changed_typed_route_reads_fallow_production() {
     );
 }
 
-/// The CLI route of `project_info` runs `fallow list`, which reads
+/// The CLI route of `project info` runs `fallow list`, which reads
 /// `FALLOW_PRODUCTION`.
 #[test]
 fn project_info_typed_route_reads_fallow_production() {
@@ -607,9 +635,9 @@ fn project_info_typed_route_reads_fallow_production() {
     let cli = cli_json(root, &env, &["list", "--files"]);
     let typed = typed_json(
         &env,
-        "project_info",
+        "project",
         root,
-        &serde_json::json!({"files": true}),
+        &serde_json::json!({"view":"info", "files": true}),
     );
     assert_eq!(
         cli["file_count"], 2,
@@ -631,7 +659,7 @@ fn dependency_question(surface: &serde_json::Value) -> String {
         .to_owned()
 }
 
-/// The typed `decision_surface` tool reads no `FALLOW_PRODUCTION*` variable:
+/// The typed `audit decision-surface` tool reads no `FALLOW_PRODUCTION*` variable:
 /// the test file stays a user of the new dependency. The tool has no CLI
 /// route. `fallow decision-surface` reads the variables.
 #[test]
@@ -640,19 +668,9 @@ fn decision_surface_typed_route_ignores_fallow_production() {
     let root = project.path();
     write_changed_test_file_project(root);
 
-    let base = serde_json::json!({"base": "HEAD"});
-    let with_env = typed_json(
-        &[("FALLOW_PRODUCTION", "1")],
-        "decision_surface",
-        root,
-        &base,
-    );
-    let without_env = typed_json(
-        &[("FALLOW_PRODUCTION", "")],
-        "decision_surface",
-        root,
-        &base,
-    );
+    let base = serde_json::json!({"view":"decision-surface","base": "HEAD"});
+    let with_env = typed_json(&[("FALLOW_PRODUCTION", "1")], "audit", root, &base);
+    let without_env = typed_json(&[("FALLOW_PRODUCTION", "")], "audit", root, &base);
     assert!(
         dependency_question(&with_env).contains("imported by 1 in-repo module"),
         "{with_env}"

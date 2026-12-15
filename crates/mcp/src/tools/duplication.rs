@@ -18,7 +18,7 @@ use super::{
         workspace_patterns_from_param,
     },
     duplication_mode_from_param,
-    fallback_policy::{baseline_requested, duplication_needs_cli},
+    fallback_policy::{duplication_needs_cli, filled},
     min_occurrences_from_param, push_baseline, push_global, push_no_baseline, push_remote_extends,
     push_str_flag,
     run_inputs::{ToolProduction, TypedTool, typed_call},
@@ -86,11 +86,7 @@ pub fn build_find_duplication_args(params: &FindDuplicationParams) -> Result<Vec
     }
     push_duplication_detection_flags(&mut args, params)?;
     push_duplication_toggle_flags(&mut args, params);
-    push_baseline(
-        &mut args,
-        params.baseline.as_deref(),
-        params.save_baseline.as_deref(),
-    );
+    push_baseline(&mut args, params.baseline.as_deref());
     push_no_baseline(&mut args, params.no_baseline);
     push_str_flag(
         &mut args,
@@ -103,12 +99,8 @@ pub fn build_find_duplication_args(params: &FindDuplicationParams) -> Result<Vec
 }
 
 fn requires_cli_fallback(params: &FindDuplicationParams) -> bool {
-    baseline_requested(params.baseline.as_deref(), params.save_baseline.as_deref())
-        || duplication_needs_cli(
-            params.group_by.as_deref(),
-            params.explain_skipped,
-            params.threshold,
-        )
+    filled(params.baseline.as_deref())
+        || duplication_needs_cli(params.group_by.as_deref(), params.explain_skipped)
 }
 
 pub(super) fn duplication_options_from_params(
@@ -228,17 +220,14 @@ mod tests {
 
     use super::*;
 
-    /// `threshold` is not a pure analysis parameter: it arms the duplication
-    /// gate, and the programmatic route has no gate to arm. A typed call would
-    /// compare nothing, publish no `gate_outcomes`, and read as a pass.
     #[test]
-    fn a_threshold_takes_the_cli_because_the_api_evaluates_no_gate() {
+    fn threshold_is_enforced_by_the_typed_runner() {
         let params = FindDuplicationParams {
             threshold: Some(0.1),
             ..FindDuplicationParams::default()
         };
 
-        assert!(requires_cli_fallback(&params));
+        assert!(!requires_cli_fallback(&params));
         let args = build_find_duplication_args(&params).expect("args build");
         assert!(
             args.windows(2).any(|pair| pair == ["--threshold", "0.1"]),
@@ -319,10 +308,6 @@ mod tests {
         for params in [
             FindDuplicationParams {
                 baseline: Some("baseline.json".to_string()),
-                ..FindDuplicationParams::default()
-            },
-            FindDuplicationParams {
-                save_baseline: Some("baseline.json".to_string()),
                 ..FindDuplicationParams::default()
             },
             FindDuplicationParams {

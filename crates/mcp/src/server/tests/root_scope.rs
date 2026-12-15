@@ -12,8 +12,7 @@ use serde_json::{Value, json};
 use super::e2e::fallow_binary;
 use super::fix_confirmation::{Client, body, library, project};
 use crate::root_scope::{
-    ROOT_OUTSIDE_SCOPE_CODE, ROOTS_INPUT_KEY, ROOTS_UNAVAILABLE_CODE, SAVE_TARGET_CODE,
-    is_saved_by_fallow,
+    ROOT_OUTSIDE_SCOPE_CODE, ROOTS_INPUT_KEY, ROOTS_UNAVAILABLE_CODE, is_saved_by_fallow,
 };
 
 const UNUSED_EXPORT: &str = "export const unusedHelper";
@@ -30,11 +29,7 @@ fn call(id: u64, tool: &str, arguments: Value) -> Value {
 }
 
 fn fix_apply(id: u64, root: &Path) -> Value {
-    call(
-        id,
-        "fix_apply",
-        json!({ "root": root.to_string_lossy(), "no_cache": true, "no_create_config": true }),
-    )
+    call(id, "fix_apply", super::fix_confirmation::arguments(root))
 }
 
 fn file_uri(path: &Path) -> String {
@@ -137,8 +132,8 @@ async fn a_save_baseline_over_a_source_file_is_refused() {
             }),
         ))
         .await;
-    let response = answer_roots(&mut client, 2, &[&root]).await;
-    assert_refused(&response, SAVE_TARGET_CODE);
+    let response = client.next(2).await;
+    assert_refused(&response, "FALLOW_MCP_INVALID_ARGUMENT");
     assert!(
         library(&root).contains(UNUSED_EXPORT),
         "the baseline replaced the source"
@@ -154,14 +149,14 @@ async fn a_call_without_a_root_outside_the_client_roots_is_refused() {
     client
         .send(call(
             2,
-            "project_info",
+            "project",
             json!({ "root": null, "no_cache": true }),
         ))
         .await;
     let response = answer_roots(&mut client, 2, &[&allowed]).await;
     assert_refused(&response, ROOT_OUTSIDE_SCOPE_CODE);
     client
-        .send(call(3, "project_info", json!({ "no_cache": true })))
+        .send(call(3, "project", json!({ "no_cache": true })))
         .await;
     assert_refused(&client.next(3).await, ROOT_OUTSIDE_SCOPE_CODE);
 }
@@ -214,7 +209,7 @@ async fn the_2026_protocol_asks_for_the_roots_in_the_result() {
     let arguments = json!({ "root": other.to_string_lossy(), "no_cache": true });
 
     client
-        .send(inline_call(2, "project_info", arguments.clone(), None))
+        .send(inline_call(2, "project", arguments.clone(), None))
         .await;
     let response = client.next(2).await;
     let result = &response["result"];
@@ -225,14 +220,14 @@ async fn the_2026_protocol_asks_for_the_roots_in_the_result() {
     );
 
     client
-        .send(inline_call(3, "project_info", arguments, Some(&[&allowed])))
+        .send(inline_call(3, "project", arguments, Some(&[&allowed])))
         .await;
     assert_refused(&client.next(3).await, ROOT_OUTSIDE_SCOPE_CODE);
 
     // The answer stays cached, so the next call runs without a new round.
     let arguments = json!({ "root": allowed.to_string_lossy(), "no_cache": true });
     client
-        .send(inline_call(4, "project_info", arguments, None))
+        .send(inline_call(4, "project", arguments, None))
         .await;
     let response = client.next(4).await;
     assert!(response.get("error").is_none(), "{response}");
@@ -245,11 +240,7 @@ async fn a_tool_without_a_root_needs_no_roots() {
     let mut client = Client::start_confined();
     client.initialize(json!({ "roots": {} })).await;
     client
-        .send(call(
-            2,
-            "fallow_explain",
-            json!({ "rule": "unused-export" }),
-        ))
+        .send(call(2, "explain", json!({ "rule": "unused-export" })))
         .await;
     let response = client.next(2).await;
     assert!(

@@ -4,7 +4,7 @@
     reason = "tests use unwrap and expect to keep fixture setup concise"
 )]
 
-//! `get_cloud_runtime_context` end to end, against a stubbed cloud.
+//! `coverage cloud-context` end to end, against a stubbed cloud.
 //!
 //! The tool is the only one in the runtime-coverage family whose evidence
 //! comes over the network, so the parts worth pinning are the ones a unit test
@@ -77,8 +77,8 @@ fn tools_list_advertises_the_cloud_tool_and_its_inputs() {
         .as_array()
         .expect("tools array")
         .iter()
-        .find(|tool| tool["name"] == "get_cloud_runtime_context")
-        .expect("get_cloud_runtime_context must be registered");
+        .find(|tool| tool["name"] == "coverage")
+        .expect("coverage must be registered");
 
     let properties = tool["inputSchema"]["properties"]
         .as_object()
@@ -223,8 +223,8 @@ fn get_cloud_review_packet_posts_the_scope_and_returns_the_packet() {
     let (endpoint, request, handle) = serve_once(body);
     let mut server = McpServer::start(Some(&endpoint));
     let result = server.call_tool(
-        "get_cloud_review_packet",
-        &serde_json::json!({
+        "coverage",
+        &serde_json::json!({"view":"cloud-review-packet",
             "repo": "acme/web",
             "files": ["src/a.ts"],
             "functions": [{ "file": "src/b.ts", "name": "handler", "line": 3 }],
@@ -257,8 +257,8 @@ fn get_cloud_deployment_changes_reads_the_change_report() {
     let (endpoint, request, handle) = serve_once(body);
     let mut server = McpServer::start(Some(&endpoint));
     let result = server.call_tool(
-        "get_cloud_deployment_changes",
-        &serde_json::json!({ "repo": "acme/web", "sha": "abc1234", "base": "def5678" }),
+        "coverage",
+        &serde_json::json!({"view":"cloud-deployment-changes",  "repo": "acme/web", "sha": "abc1234", "base": "def5678" }),
     );
     handle.join().expect("stub server joins");
     assert_ne!(result["isError"], true, "call must succeed: {result}");
@@ -302,19 +302,25 @@ fn the_scoped_cloud_tools_refuse_without_a_key() {
     let mut server = McpServer::start(None);
     for (tool, arguments) in [
         (
-            "get_cloud_review_packet",
-            serde_json::json!({ "repo": "acme/web", "files": ["src/a.ts"] }),
+            "coverage",
+            serde_json::json!({"view":"cloud-review-packet",  "repo": "acme/web", "files": ["src/a.ts"] }),
         ),
         (
-            "get_cloud_deployment_changes",
-            serde_json::json!({ "repo": "acme/web", "sha": "abc1234" }),
+            "coverage",
+            serde_json::json!({"view":"cloud-deployment-changes",  "repo": "acme/web", "sha": "abc1234" }),
         ),
     ] {
         let result = server.call_tool(tool, &arguments);
         assert_eq!(result["isError"], true, "{tool} must refuse: {result}");
         let payload = tool_payload(&result);
         assert_eq!(payload["code"], "cloud_api_key_missing");
-        assert_eq!(payload["context"], format!("{tool}.api_key"));
+        assert_eq!(
+            payload["context"],
+            format!(
+                "get_{}.api_key",
+                arguments["view"].as_str().unwrap().replace('-', "_")
+            )
+        );
     }
 }
 
@@ -509,16 +515,16 @@ impl McpServer {
     fn call_cloud_runtime_context(&mut self) -> serde_json::Value {
         let root = workspace_root().join("tests/fixtures/coverage-gaps");
         let id = self.request(&serde_json::json!({
-            "method": "tools/call",
-            "params": {
-                "name": "get_cloud_runtime_context",
-                "arguments": {
-                    "repo": "acme/web",
-                    "root": root.display().to_string(),
-                    "no_cache": true
-                }
-            }
-        }));
+                   "method": "tools/call",
+                   "params": {
+                       "name":"coverage",
+        "arguments":{"view":"cloud-context",
+                           "repo": "acme/web",
+                           "root": root.display().to_string(),
+                           "no_cache": true
+                       }
+                   }
+               }));
         self.response(id)["result"].clone()
     }
 

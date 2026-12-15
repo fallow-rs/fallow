@@ -17,10 +17,10 @@ const WINDOWS_FIXTURE_COMPLETION_TIMEOUT: Duration = Duration::from_mins(2);
 const WINDOWS_FIXTURE_FIRED_TIMEOUT: Duration = Duration::from_mins(1);
 
 use crate::tools::run_tool;
+#[cfg(unix)]
+use crate::tools::run_tool_with_limit;
 #[cfg(any(unix, windows))]
 use crate::tools::run_tool_with_timeout;
-#[cfg(unix)]
-use crate::tools::{run_tool_with_limit, run_tool_with_top_level_warnings};
 
 use super::super::resolve_binary_from;
 
@@ -232,13 +232,36 @@ async fn run_fallow_exit_code_0_empty_stdout_returns_empty_json() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn run_tool_with_top_level_warnings_inserts_empty_array() {
-    let result = run_tool_with_top_level_warnings(
+async fn incompatible_cli_reports_name_the_binary_and_the_protocol() {
+    for report in [
+        r#"{"kind":"guard","schema_version":1}"#,
+        r#"{"kind":"guard","protocol_version":77}"#,
+    ] {
+        let result = run_tool(
+            "/bin/sh",
+            "guard",
+            &["-c".into(), format!("echo '{report}'")],
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.is_error, Some(true));
+        let body: serde_json::Value = serde_json::from_str(extract_text(&result)).unwrap();
+        assert_eq!(body["code"], "FALLOW_MCP_PROTOCOL_MISMATCH");
+        assert_eq!(body["exit_code"], 2);
+        let message = body["message"].as_str().unwrap();
+        assert!(message.contains("/bin/sh") && message.contains("protocol_version"));
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn coverage_keeps_the_cli_report_in_both_content_fields() {
+    let result = run_tool_with_limit(
         "/bin/sh",
         "analyze",
         &[
             "-c".to_string(),
-            "echo '{\"schema_version\":4,\"runtime_coverage\":{\"schema_version\":\"1\"}}'"
+            "echo '{\"protocol_version\":1,\"schema_version\":1,\"runtime_coverage\":{\"schema_version\":\"1\"}}'"
                 .to_string(),
         ],
         None,
@@ -247,12 +270,9 @@ async fn run_tool_with_top_level_warnings_inserts_empty_array() {
     .unwrap();
     assert_eq!(result.is_error, Some(false));
     let text = extract_text(&result);
-    assert!(
-        !text.chars().any(char::is_whitespace),
-        "warning injection should preserve compact JSON: {text}"
-    );
-    let parsed: serde_json::Value = serde_json::from_str(text).expect("should be valid JSON");
-    assert_eq!(parsed["warnings"], serde_json::json!([]));
+    let parsed: serde_json::Value = serde_json::from_str(text).expect("valid JSON");
+    assert_eq!(result.structured_content.as_ref(), Some(&parsed));
+    assert!(parsed.get("warnings").is_none());
     assert_eq!(parsed["runtime_coverage"]["schema_version"], "1");
 }
 
@@ -1017,7 +1037,7 @@ async fn run_fallow_output_limit_names_the_parameters_that_narrow_the_tool() {
         .iter()
         .filter_map(serde_json::Value::as_str)
         .collect();
-    assert!(narrow.contains(&"only_rules"), "{narrow:?}");
+    assert!(narrow.contains(&"kind"), "{narrow:?}");
     assert!(narrow.contains(&"workspace"), "{narrow:?}");
     let help = body["help"].as_str().expect("help string");
     assert!(

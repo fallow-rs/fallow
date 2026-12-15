@@ -239,9 +239,12 @@ fn listing_tools_fail_on_an_ambient_ref_that_does_not_resolve() {
     init_git(project.path());
     let root = project.path().display().to_string();
 
-    for tool in ["project_info", "list_boundaries"] {
+    for tool in ["info", "boundaries"] {
         let mut server = McpServer::start_with_changed_since("refs/heads/does-not-exist");
-        let result = server.call_raw(tool, &serde_json::json!({ "root": root, "no_cache": true }));
+        let result = server.call_raw(
+            "project",
+            &serde_json::json!({ "view":tool,"root": root, "no_cache": true }),
+        );
         assert_eq!(result["isError"], true, "`{tool}` must fail: {result}");
         let text = result["content"][0]["text"].as_str().unwrap_or_default();
         assert!(
@@ -259,16 +262,16 @@ fn trace_tools_answer_the_same_with_a_bad_ambient_ref() {
     let project = tempfile::tempdir().expect("project dir");
     write_large_file_project(project.path());
     init_git(project.path());
-    let arguments = serde_json::json!({
+    let arguments = serde_json::json!({"kind":"file",
         "root": project.path().display().to_string(),
         "file": "src/index.ts",
         "no_cache": true
     });
 
     let mut with_ref = McpServer::start_with_changed_since("refs/heads/does-not-exist");
-    let traced = with_ref.call_raw("trace_file", &arguments);
+    let traced = with_ref.call_raw("inspect", &arguments);
     let mut without_ref = McpServer::start(false);
-    let plain = without_ref.call_raw("trace_file", &arguments);
+    let plain = without_ref.call_raw("inspect", &arguments);
     assert_ne!(traced["isError"], true, "{traced}");
     assert_eq!(traced["content"], plain["content"]);
 }
@@ -580,19 +583,19 @@ impl McpServer {
     /// pass no coverage input of their own.
     fn check_health(&mut self, root: &Path) -> serde_json::Value {
         let request = serde_json::json!({
-            "jsonrpc": "2.0",
-            "id": 2,
-            "method": "tools/call",
-            "params": {
-                "name": "check_health",
-                "arguments": {
-                    "root": root.display().to_string(),
-                    "complexity": true,
-                    "max_crap": 10.0,
-                    "no_cache": true
-                }
-            }
-        });
+                   "jsonrpc": "2.0",
+                   "id": 2,
+                   "method": "tools/call",
+                   "params": {
+                       "name":"analyze",
+        "arguments":{"kind":"health",
+                           "root": root.display().to_string(),
+                           "complexity": true,
+                           "max_crap": 10.0,
+                           "no_cache": true
+                       }
+                   }
+               });
         self.send(&serde_json::to_string(&request).expect("serialize request"));
         let response = self.response(2);
         let result = &response["result"];
@@ -612,17 +615,17 @@ impl McpServer {
 
     fn analyze_with_cache(&mut self, root: &Path, cache: bool) -> serde_json::Value {
         let request = serde_json::json!({
-            "jsonrpc": "2.0",
-            "id": 2,
-            "method": "tools/call",
-            "params": {
-                "name": "analyze",
-                "arguments": {
-                    "root": root.display().to_string(),
-                    "no_cache": !cache
-                }
-            }
-        });
+                   "jsonrpc": "2.0",
+                   "id": 2,
+                   "method": "tools/call",
+                   "params": {
+                       "name":"analyze",
+        "arguments":{"kind":"dead-code",
+                           "root": root.display().to_string(),
+                           "no_cache": !cache
+                       }
+                   }
+               });
         self.send(&serde_json::to_string(&request).expect("serialize request"));
         let response = self.response(2);
         let result = &response["result"];
@@ -635,19 +638,19 @@ impl McpServer {
 
     fn trace_symbol(&mut self, root: &Path, file: &str, export_name: &str) -> serde_json::Value {
         let request = serde_json::json!({
-            "jsonrpc": "2.0",
-            "id": 2,
-            "method": "tools/call",
-            "params": {
-                "name": "trace_symbol",
-                "arguments": {
-                    "root": root.display().to_string(),
-                    "file": file,
-                    "export_name": export_name,
-                    "no_cache": true
-                }
-            }
-        });
+                   "jsonrpc": "2.0",
+                   "id": 2,
+                   "method": "tools/call",
+                   "params": {
+                       "name":"trace",
+        "arguments":{"kind":"symbol",
+                           "root": root.display().to_string(),
+                           "file": file,
+                           "export_name": export_name,
+                           "no_cache": true
+                       }
+                   }
+               });
         self.send(&serde_json::to_string(&request).expect("serialize request"));
         let response = self.response(2);
         let result = &response["result"];

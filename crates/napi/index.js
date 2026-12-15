@@ -587,12 +587,6 @@ if (!nativeBinding) {
 }
 
 module.exports = nativeBinding
-module.exports.computeComplexity = nativeBinding.computeComplexity
-module.exports.computeHealth = nativeBinding.computeHealth
-module.exports.detectArchitecture = nativeBinding.detectArchitecture
-module.exports.detectBoundaryViolations = nativeBinding.detectBoundaryViolations
-module.exports.detectCircularDependencies = nativeBinding.detectCircularDependencies
-module.exports.detectDeadCode = nativeBinding.detectDeadCode
-module.exports.detectDuplication = nativeBinding.detectDuplication
-module.exports.detectSimilarCode = nativeBinding.detectSimilarCode
-module.exports.detectFeatureFlags = nativeBinding.detectFeatureFlags
+module.exports.analyze = nativeBinding.analyze
+module.exports.audit = nativeBinding.audit
+module.exports.similarCode = nativeBinding.similarCode

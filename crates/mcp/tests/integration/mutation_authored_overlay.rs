@@ -1,5 +1,5 @@
 //! MCP output tests for whole-file overlay authored mutants in
-//! `mutation_tasks` and `mutation_inspect`.
+//! `mutation tasks` and `mutation inspect`.
 
 #![expect(
     clippy::unwrap_used,
@@ -238,8 +238,8 @@ fn mutation_tasks_and_inspect_expose_overlay_mode_over_mcp() {
 
     let tasks = server.call_tool(
         2,
-        "mutation_tasks",
-        &serde_json::json!({
+        "mutation",
+        &serde_json::json!({"action":"tasks",
             "root": root_str,
             "report": "report.json",
             "mutants": "authored.json"
@@ -270,8 +270,8 @@ fn mutation_tasks_and_inspect_expose_overlay_mode_over_mcp() {
 
     let packet = server.call_tool(
         3,
-        "mutation_inspect",
-        &serde_json::json!({
+        "mutation",
+        &serde_json::json!({"action":"inspect",
             "root": root_str,
             "mutant_id": "limit-raised",
             "report": "report.json",

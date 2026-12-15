@@ -199,8 +199,13 @@ impl Mcp {
         let text = result["content"][0]["text"]
             .as_str()
             .unwrap_or_else(|| panic!("`{tool}` answers with text: {answer}"));
-        serde_json::from_str(text)
-            .unwrap_or_else(|error| panic!("`{tool}` answers with JSON ({error}): {text}"))
+        let report: Value = serde_json::from_str(text)
+            .unwrap_or_else(|error| panic!("`{tool}` answers with JSON ({error}): {text}"));
+        assert_eq!(
+            result["structuredContent"], report,
+            "{tool} content differs"
+        );
+        report
     }
 
     fn request(&mut self, method: &str, params: &Value) -> u64 {

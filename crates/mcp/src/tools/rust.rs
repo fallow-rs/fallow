@@ -110,8 +110,7 @@ fn append_warning(result: CallToolResult, warning: String) -> CallToolResult {
         return result;
     };
     warnings.push(serde_json::Value::String(warning));
-    let text = serde_json::Value::Object(root).to_string();
-    CallToolResult::success(vec![ContentBlock::text(text)])
+    CallToolResult::structured(serde_json::Value::Object(root))
 }
 
 /// The error body of a tool that has no Rust route.
@@ -157,7 +156,7 @@ fn executable_name(name: &str) -> String {
 }
 
 /// The file that a spawn of `binary` runs, or `None` when no such file exists.
-fn locate(binary: &str, path_var: Option<OsString>) -> Option<PathBuf> {
+pub(super) fn locate(binary: &str, path_var: Option<OsString>) -> Option<PathBuf> {
     let candidate = Path::new(binary);
     if candidate.components().count() > 1 {
         return candidate.is_file().then(|| candidate.to_path_buf());
@@ -224,7 +223,7 @@ fn push_value(args: &mut Vec<String>, flag: &str, value: Option<impl ToString>) 
 
 const DUPLICATION_PARAMS: &[&str] = &["root", "mode", "min_tokens", "min_lines", "threshold"];
 const HEALTH_PARAMS: &[&str] = &["root", "max_cyclomatic", "max_cognitive"];
-const ARCHITECTURE_PARAMS: &[&str] = &["root", "boundaries"];
+const ARCHITECTURE_PARAMS: &[&str] = &["root", "only_rules"];
 const ANALYZE_PARAMS: &[&str] = &["root"];
 const MUTATION_PLAN_PARAMS: &[&str] = &["root", "package", "changed_since", "all", "paths"];
 const MUTATION_INSPECT_PARAMS: &[&str] = &["root", "package", "mutant_id"];
@@ -348,6 +347,15 @@ pub fn health_call(params: &HealthParams, manifest: &Path) -> Result<RustCall, S
 /// no import cycle check and no policy rules yet.
 pub fn architecture_call(params: &ArchitectureParams, manifest: &Path) -> Result<RustCall, String> {
     check_params("check_architecture", params, ARCHITECTURE_PARAMS)?;
+    if params
+        .only_rules
+        .as_ref()
+        .is_some_and(|rules| rules != &["boundaries"])
+    {
+        return Err(validation_error_body(
+            "Rust architecture supports only_rules with the boundaries group.",
+        ));
+    }
     Ok(RustCall {
         tool: "check_architecture",
         args: base_args("boundaries", manifest),
@@ -369,27 +377,9 @@ pub async fn run_rust_call(
             not_found_body(binary),
         )]));
     }
-    run_tool(binary, call.tool, &call.args).await.map(|result| {
-        if call.tool == "find_duplication" {
-            duplication_report(result)
-        } else {
-            explain_missing_map(result)
-        }
-    })
-}
-
-/// The cargo-fallow executable still uses its own command name as the report kind.
-fn duplication_report(result: CallToolResult) -> CallToolResult {
-    if result.is_error != Some(true)
-        && let [content] = result.content.as_slice()
-        && let Some(text) = content.as_text()
-        && let Ok(mut report) = serde_json::from_str::<serde_json::Value>(&text.text)
-        && report["kind"] == "dupes"
-    {
-        report["kind"] = "duplication".into();
-        return CallToolResult::success(vec![ContentBlock::text(report.to_string())]);
-    }
-    result
+    run_tool(binary, call.tool, &call.args)
+        .await
+        .map(explain_missing_map)
 }
 
 /// A missing coverage map keeps the message and the help of `cargo-fallow`,
@@ -595,17 +585,17 @@ mod tests {
     #[test]
     fn architecture_runs_boundaries_and_rejects_cycles() {
         let params = ArchitectureParams {
-            boundaries: Some(true),
+            only_rules: Some(vec!["boundaries".to_owned()]),
             ..ArchitectureParams::default()
         };
         let call = architecture_call(&params, Path::new("Cargo.toml")).expect("supported");
         assert_eq!(call.args[0], "boundaries");
         let cycles = ArchitectureParams {
-            cycles: Some(true),
+            only_rules: Some(vec!["cycles".to_owned()]),
             ..ArchitectureParams::default()
         };
         let body = architecture_call(&cycles, Path::new("Cargo.toml")).expect_err("unsupported");
-        assert!(body.contains("does not support: cycles"));
+        assert!(body.contains("boundaries group"));
     }
 
     #[tokio::test]
@@ -657,7 +647,7 @@ mod tests {
     #[tokio::test]
     async fn a_report_with_findings_passes_through_as_a_success() {
         let dir = workspace(&[]);
-        let report = r#"{"schema_version":1,"kind":"dupes","language":"rust","total_findings":1,"gate_outcomes":{},"findings":[]}"#;
+        let report = r#"{"protocol_version":1,"schema_version":1,"kind":"dupes","language":"rust","total_findings":1,"gate_outcomes":{},"findings":[]}"#;
         let stub = stub_binary(dir.path(), report, 1);
         let call = duplication_call(&FindDuplicationParams::default(), Path::new("Cargo.toml"));
         let result = run_rust_call(&stub, call).await.expect("tool result");
@@ -665,7 +655,7 @@ mod tests {
         let value: serde_json::Value =
             serde_json::from_str(&result_text(&result)).expect("json body");
         assert_eq!(value["language"], "rust");
-        assert_eq!(value["kind"], "duplication");
+        assert_eq!(value["kind"], "dupes");
     }
 
     #[cfg(unix)]
@@ -842,7 +832,7 @@ mod tests {
         let mixed = workspace(&["Cargo.toml", "package.json"]);
         let root = root_of(&mixed);
         let report = CallToolResult::success(vec![ContentBlock::text(
-            r#"{"kind":"duplication","warnings":["first"]}"#,
+            r#"{"kind":"dupes","warnings":["first"]}"#,
         )]);
         let result = with_mixed_root_warning(root.as_deref(), Ok(report)).expect("result");
         let value: serde_json::Value =
