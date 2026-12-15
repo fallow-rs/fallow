@@ -961,6 +961,56 @@ bare `fallow`, `security`, `health` and `dupes`. When a change touches facts
 that other commands read, add each command with `--command`, for example
 `--command flags` or `--command "dupes --mode semantic"`.
 
+`--base-ref <ref>` and `--head-ref <ref>` replace `--base` and `--head`. The
+script builds a debug binary of each ref in a temporary worktree. Without
+`--head` and `--head-ref`, the script builds the working tree as the candidate.
+
+The comparison above uses `--no-cache`, so it does not see a stale cache. A
+change to extraction or graph facts must change the cache version. Without a
+new version, a warm run of the new binary reads the facts that the old binary
+wrote. `--cache-replay` checks this case:
+
+```bash
+node scripts/compare-binaries.mjs --cache-replay --base-ref "$(git merge-base origin/main HEAD)"
+```
+
+Use the merge base with the target branch of the pull request as the base.
+A base with older cache versions makes the head binary refuse the cache, and
+the replay then shows nothing about the change.
+
+For each project and command, the script gives the runs a new cache directory
+through an absolute `FALLOW_CACHE_DIR`, so the analysis caches stay out of the
+project. A command option that writes a file, such as
+`health --save-snapshot`, still writes to the project. The script runs these
+steps:
+
+1. Seed: the base binary runs with the cache on.
+2. Probe: the head binary runs `fallow dead-code --performance`, with the
+   config option of the command, on a copy of the seeded cache and with
+   `--no-cache`. The parse cache counts show if the head binary reused the
+   cache. The probe prints every dead-code finding, so it shows stale facts
+   that the command filters out.
+3. Replay: the head binary runs the command on the seeded cache.
+4. Reference: the head binary runs the command with `--no-cache`.
+
+Each pair gives one line:
+
+- `IDENTICAL`: the head binary reused the cache, and each run on the cache
+  equals its cache-free run.
+- `STALE`: the replay or the probe differs from its cache-free run. The script
+  writes each diff. Find the cause of the difference. A change to cached facts
+  without a new cache version is one cause.
+- `NOT_REUSED`: the head binary refused the parse cache for its version, and
+  no run differs. This is the result of a correct version change.
+- `ERROR`: a run failed, the seed wrote no cache, or the probe shows no reuse.
+
+The script exits 1 on `STALE`, `ERROR` or an exit-code mismatch between the
+replay and the reference. The default command set is bare `fallow`,
+`security` and `health`. The mode refuses the `dupes` command, because the
+probe reads the parse cache counts only. Bare `fallow` runs duplication too.
+For the same reason, the mode shows a stale graph cache or duplication token
+cache only through a `STALE` difference, not through the reuse counts.
+
 For documentation and agent discovery, validate a clean Git-visible tree,
 classified root and maintainer documents, local links, repository source paths,
 portable references, adapter drift, cross-repository contracts, the docs index,

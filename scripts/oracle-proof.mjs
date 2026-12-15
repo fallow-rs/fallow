@@ -6,13 +6,13 @@
 // commit, or it does not catch that bug class. The script runs each commit
 // in a temporary worktree, so the checkout stays as it is.
 
-import { spawnSync } from "node:child_process";
-import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { cargoTargetDir } from "./cargo-target.mjs";
+import { addWorktree, git, removeWorktree, runLogged } from "./lib/worktree.mjs";
 import { cacheModel } from "./oracle-proof/cache-model.mjs";
 import { mutationCache } from "./oracle-proof/mutation-cache.mjs";
 import { permutation } from "./oracle-proof/permutation.mjs";
@@ -66,32 +66,6 @@ directory. Remove it with \`git worktree remove --force <path>\`, or with
 
 const REPO_ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
 
-const git = (cwd, args) => {
-  const result = spawnSync("git", args, { cwd, encoding: "utf8" });
-  if (result.error) throw result.error;
-  if (result.status !== 0) {
-    throw new Error(
-      `git ${args.join(" ")} failed (exit ${result.status})\n${result.stderr.trim()}`,
-    );
-  }
-  return result.stdout.trim();
-};
-
-/**
- * Run `[command, args]` in `cwd` and write its output to `logPath`. Returns
- * the exit status, or `null` when a signal stopped the process.
- */
-const runLogged = ([command, args], { cwd, env, logPath }) => {
-  const fd = openSync(logPath, "w");
-  try {
-    const result = spawnSync(command, args, { cwd, env, stdio: ["ignore", fd, fd] });
-    if (result.error) throw result.error;
-    return result.status;
-  } finally {
-    closeSync(fd);
-  }
-};
-
 /** The lines of `logPath` that name the failed tests, at most `FAILURE_LINE_LIMIT`. */
 const failureLines = (logPath) =>
   readFileSync(logPath, "utf8")
@@ -107,9 +81,7 @@ const failureLines = (logPath) =>
  * 0, so a run without a passed test is `no-tests`, not `pass`.
  */
 const runOracleAt = (oracle, { source, commit, label, logs, env, keep, build, test }) => {
-  const tree = mkdtempSync(join(tmpdir(), `oracle-proof-${label}-`));
-  rmSync(tree, { recursive: true, force: true });
-  git(source, ["worktree", "add", "--quiet", "--detach", tree, commit]);
+  const tree = addWorktree(source, commit, `oracle-proof-${label}-`);
   try {
     const notes = oracle.port(tree, source);
     for (const backport of oracle.backports ?? []) {
@@ -134,15 +106,6 @@ const runOracleAt = (oracle, { source, commit, label, logs, env, keep, build, te
     return { label, commit, tree, notes, result, log: testLog };
   } finally {
     if (!keep) removeWorktree(source, tree);
-  }
-};
-
-/** Remove `tree`, and warn instead of throw, so a failed removal does not hide the result. */
-const removeWorktree = (source, tree) => {
-  try {
-    git(source, ["worktree", "remove", "--force", tree]);
-  } catch (error) {
-    console.error(`warning: could not remove the worktree ${tree}\n${error.message}`);
   }
 };
 
