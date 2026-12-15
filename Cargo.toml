@@ -360,7 +360,7 @@ allow = [
     { path = "crates/cli/src/dispatch.rs", max = 9 },
     { path = "crates/cli/src/dispatch_coverage_upload.rs", max = 6 },
     { path = "crates/cli/src/dispatch_inspect.rs", max = 2 },
-    { path = "crates/cli/src/ext_dispatch.rs", max = 16 },
+    { path = "crates/cli/src/ext_dispatch.rs", max = 13 },
     { path = "crates/cli/src/health/mod.rs", max = 12 },
     { path = "crates/cli/src/inspect.rs", max = 7 },
     { path = "crates/cli/src/lib.rs", max = 4 },

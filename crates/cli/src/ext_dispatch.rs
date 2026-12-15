@@ -67,12 +67,22 @@ pub fn before_run() {
     fallow_connect::before_run();
 }
 
+// A flattened clap tree with no local branches leaves all interactive
+// commands to the signed sibling. No value can enter the linked dispatch.
 #[cfg(not(feature = "connect"))]
-#[derive(clap::Subcommand)]
+#[derive(Clone, Copy, clap::Subcommand)]
+#[expect(clippy::empty_enums, reason = "clap derives Subcommand on enums only")]
 pub enum ConnectCommand {}
+
 #[cfg(not(feature = "connect"))]
-#[derive(Clone, clap::Subcommand)]
-pub enum InstallCommand {}
+pub use ConnectCommand as InstallCommand;
+
+#[cfg(not(feature = "connect"))]
+impl ConnectCommand {
+    fn run(self, _: &HostContext) -> ExitCode {
+        match self {}
+    }
+}
 
 #[cfg(not(feature = "connect"))]
 pub fn after_run(_: &fallow_output::host::RunFacts, _: &HostContext) -> bool {
@@ -122,26 +132,14 @@ pub fn dispatch_connect(
     command: ConnectCommand,
     dispatch: &crate::DispatchContext<'_>,
 ) -> ExitCode {
-    #[cfg(feature = "connect")]
-    return command.run(&dispatch.run.host);
-    #[cfg(not(feature = "connect"))]
-    {
-        let _ = dispatch;
-        match command {}
-    }
+    command.run(&dispatch.run.host)
 }
 
 pub fn dispatch_install(
-    command: &InstallCommand,
+    command: InstallCommand,
     dispatch: &crate::DispatchContext<'_>,
 ) -> ExitCode {
-    #[cfg(feature = "connect")]
-    return command.run(&dispatch.run.host);
-    #[cfg(not(feature = "connect"))]
-    {
-        let _ = dispatch;
-        match *command {}
-    }
+    command.run(&dispatch.run.host)
 }
 
 pub fn reference_command() -> clap::Command {

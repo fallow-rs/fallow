@@ -12,7 +12,7 @@ use crate::check::{CheckOptions, IssueFilters, TraceOptions};
 use crate::cli_agent::{AgentCli, run_agent_command};
 use crate::cli_args::{
     AuditGateArg, AuditWorsenedArg, BaselinesCli, CiTemplateCli, Cli, Command, CrapCoverageArg,
-    EffortFilter, EmailModeArg, HealthSeverityCli, RulePackCli, SecuritySubcommand,
+    EffortFilter, EmailModeArg, HealthSeverityCli, RulePackCli, SecuritySubcommand, TypeAwareCli,
     TypeAwareRequireArg,
 };
 use crate::cli_hooks::run_hooks_command;
@@ -92,9 +92,12 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
         Command::Check(args) => dispatch_check_command(*args, dispatch),
         Command::Architecture(args) => dispatch_architecture_command(*args, dispatch),
         Command::Watch { no_clear } => dispatch_watch(dispatch, no_clear),
-        Command::TypeAware { subcommand } => {
-            type_aware_status::dispatch_type_aware_command(dispatch, &subcommand)
-        }
+        Command::TypeAware { subcommand } => match subcommand {
+            TypeAwareCli::Install(command) => {
+                crate::ext_dispatch::dispatch_install(command, dispatch)
+            }
+            TypeAwareCli::Status => type_aware_status::dispatch_status(dispatch),
+        },
         Command::Doctor => unreachable!("doctor bypasses the normal dispatch epilogue"),
         similar @ Command::SimilarCode { .. } => dispatch_similar_code(dispatch, similar),
         Command::Mutation { subcommand, args } => {

@@ -4,7 +4,6 @@ use std::process::ExitCode;
 use fallow_api::{DEFAULT_TYPE_AWARE_BACKEND_FAMILY, TypeAwareStatus};
 
 use super::DispatchContext;
-use crate::cli_args::TypeAwareCli;
 use crate::error::emit_input_error;
 
 /// The word before the backend version. The default backend is TypeScript, and
@@ -27,56 +26,45 @@ fn available_message(status: &TypeAwareStatus) -> String {
     )
 }
 
-pub(super) fn dispatch_type_aware_command(
-    dispatch: &DispatchContext<'_>,
-    subcommand: &TypeAwareCli,
-) -> ExitCode {
-    match subcommand {
-        TypeAwareCli::Install(command) => crate::ext_dispatch::dispatch_install(command, dispatch),
-        TypeAwareCli::Status => {
-            let status = fallow_api::type_aware_status(dispatch.root);
-            match dispatch.output {
-                fallow_config::OutputFormat::Json => emit_type_aware_status_json(
-                    dispatch.root,
-                    status,
-                    dispatch.output,
-                    dispatch.json_style,
-                ),
-                fallow_config::OutputFormat::Human => {
-                    if status.available {
-                        crate::report::sink::outln!(
-                            "{}",
-                            crate::report::human_status_line(
-                                crate::report::HumanStatus::Ok,
-                                available_message(&status),
-                            )
-                        );
-                    } else {
-                        crate::report::sink::outln!(
-                            "{}",
-                            crate::report::human_status_line(
-                                crate::report::HumanStatus::Inactive,
-                                "Type-aware companion: unavailable"
-                            )
-                        );
-                        if let Some(remediation) = status.remediation {
-                            crate::report::sink::outln!(
-                                "{}",
-                                crate::report::human_status_line(
-                                    crate::report::HumanStatus::Warning,
-                                    format_args!("Action: {remediation}")
-                                )
-                            );
-                        }
-                    }
-                    ExitCode::SUCCESS
-                }
-                _ => emit_input_error(
-                    "type-aware status supports human and json output",
-                    dispatch.output,
-                ),
-            }
+pub(super) fn dispatch_status(dispatch: &DispatchContext<'_>) -> ExitCode {
+    let status = fallow_api::type_aware_status(dispatch.root);
+    match dispatch.output {
+        fallow_config::OutputFormat::Json => {
+            emit_type_aware_status_json(dispatch.root, status, dispatch.output, dispatch.json_style)
         }
+        fallow_config::OutputFormat::Human => {
+            if status.available {
+                crate::report::sink::outln!(
+                    "{}",
+                    crate::report::human_status_line(
+                        crate::report::HumanStatus::Ok,
+                        available_message(&status),
+                    )
+                );
+            } else {
+                crate::report::sink::outln!(
+                    "{}",
+                    crate::report::human_status_line(
+                        crate::report::HumanStatus::Inactive,
+                        "Type-aware companion: unavailable"
+                    )
+                );
+                if let Some(remediation) = status.remediation {
+                    crate::report::sink::outln!(
+                        "{}",
+                        crate::report::human_status_line(
+                            crate::report::HumanStatus::Warning,
+                            format_args!("Action: {remediation}")
+                        )
+                    );
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        _ => emit_input_error(
+            "type-aware status supports human and json output",
+            dispatch.output,
+        ),
     }
 }
 

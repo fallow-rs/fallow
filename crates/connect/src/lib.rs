@@ -187,20 +187,20 @@ impl ConnectCommand {
 }
 
 impl InstallCommand {
-    pub fn run(&self, host: &HostContext) -> ExitCode {
+    pub fn run(self, host: &HostContext) -> ExitCode {
         match self {
             Self::Setup { yes, from } => {
                 type_aware_setup::run_setup(&type_aware_setup::SetupInput {
                     root: &host.root,
                     core_path: &host.core_path,
-                    yes: *yes,
+                    yes,
                     from: from.as_deref(),
                     output: host.output,
                     json_style: host.json_style,
                 })
             }
             Self::Cleanup { yes } => cleanup::run_cleanup(&cleanup::CleanupInput {
-                yes: *yes,
+                yes,
                 output: host.output,
                 json_style: host.json_style,
             }),
