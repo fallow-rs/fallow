@@ -764,11 +764,11 @@ pub struct FallowConfig {
     #[cfg_attr(feature = "schema", schemars(extend("default" = [])))]
     pub shared_state_allowlist: Vec<[String; 2]>,
 
-    /// Settings for the opt-in `fallow security` candidate catalogue.
+    /// Security evidence and request settings.
     ///
-    /// Use `categories` to select or exclude security findings. Use `requestReceivers` to add HTTP request object names to the built-in `*.query`, `*.params`, and `*.body` allowlist.
+    /// Use `rules` to enable or disable security checks and to set their severity. Enable `hardcoded-secret` and `secret-to-network` explicitly by setting each code to `warn` or `error`.
     ///
-    /// The `hardcoded-secret` and `secret-to-network` categories run only if explicitly listed in `categories.include`. Run `fallow security --help` or inspect the `security_categories` block of `fallow schema` for the list of valid category IDs, titles, CWEs, and include-required flags.
+    /// Use `candidates` to report matches without source evidence for enabled codes or groups. Use `requestReceivers` to add HTTP request object names to the built-in `*.query`, `*.params`, and `*.body` allowlist.
     #[serde(default)]
     pub security: SecurityConfig,
 

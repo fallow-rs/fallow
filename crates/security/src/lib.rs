@@ -602,43 +602,30 @@ fn catalogue_title(id: &str) -> Option<&'static str> {
     catalogue().title_for(id)
 }
 
-/// The catalogue id of the secret-to-network exfil category (CWE-201). Like
-/// [`HARDCODED_SECRET_CATEGORY_ID`], it is include-required: it runs only when
-/// listed in `security.categories.include`.
+/// The network check requires a positive severity on its own code.
 const SECRET_TO_NETWORK_CATEGORY_ID: &str = "secret-to-network";
 
-/// Whether a `security.categories` id is include-required, i.e. it stays off
-/// even when no include list is set and fires only when named in
-/// `categories.include`. Both the standalone hardcoded-secret detector and the
-/// secret-to-network catalogue category are include-required.
+/// A group severity alone cannot enable these checks.
 #[must_use]
 fn is_include_required_category(id: &str) -> bool {
     id == HARDCODED_SECRET_CATEGORY_ID || id == SECRET_TO_NETWORK_CATEGORY_ID
 }
 
-/// A user-facing security candidate category, valid in `security.categories`
-/// `include` / `exclude`.
+/// Catalogue metadata for a security rule.
 #[derive(Debug, Clone)]
 pub struct SecurityCategory {
-    /// The category id used in `security.categories.include` / `exclude`.
+    /// The code accepted by `rules` and `security.candidates`.
     pub id: String,
     /// Human-readable title.
     pub title: String,
     /// The CWE number, when the category maps to one (`None` for the
     /// entropy-based hardcoded-secret detector).
     pub cwe: Option<u32>,
-    /// Whether the category runs only when explicitly named in
-    /// `categories.include`.
+    /// Whether the rule needs an explicit positive severity on its code.
     pub include_required: bool,
 }
 
-/// Every security candidate category an agent can name in
-/// `security.categories.include` / `exclude`, deduped by id and sorted.
-///
-/// This is the canonical, machine-readable vocabulary for the `security`
-/// config surface. It includes graph checks, catalogue sinks and the
-/// standalone hardcoded-secret detector. Because the catalogue is
-/// `include_str!`-embedded, the set is deterministic per build.
+/// Sorted rule metadata for graph checks, catalogue sinks and secret literals.
 #[must_use]
 pub fn security_categories() -> Vec<SecurityCategory> {
     let mut seen = FxHashSet::default();

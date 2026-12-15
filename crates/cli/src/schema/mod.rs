@@ -1207,9 +1207,7 @@ mod tests {
         }
     }
 
-    /// The manifest carries the security-category vocabulary an agent needs to
-    /// author `security.categories.include` / `exclude`, since the config-schema
-    /// only describes the mechanism, not the valid ids.
+    /// Catalogue metadata identifies checks that require a per-code opt-in.
     #[test]
     fn schema_has_security_categories_with_include_required_flags() {
         let schema = schema();

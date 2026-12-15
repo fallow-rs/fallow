@@ -85,7 +85,7 @@ The `generated:rules` table below is regenerated from `fallow schema` by scripts
 | `code-duplication` | - | - | `// fallow-ignore-next-line code-duplication` | Duplicated code block; Reported by fallow duplication (and bare fallow / fallow audit) |
 | `server-only-import` | `--only-rules server-only-import` | - | `// fallow-ignore-file server-only-import` | Client code imports a server-only module |
 | `client-server-leak` | `--only-rules client-server-leak` | - | `// fallow-ignore-file client-server-leak` | Client-bound code reaches a non-public env read |
-| `hardcoded-secret` | `--only-rules hardcoded-secret` | - | `// fallow-ignore-next-line hardcoded-secret` | Provider-prefixed or contextual secret literals require verification; Include-required category: enable via security.categories.include |
+| `hardcoded-secret` | `--only-rules hardcoded-secret` | - | `// fallow-ignore-next-line hardcoded-secret` | Provider-prefixed or contextual secret literals require verification; Enable this code explicitly in rules. A group or security.candidates alone does not enable it. |
 | `dangerous-html` | `--only-rules dangerous-html` | - | `// fallow-ignore-next-line dangerous-html` | Catalogue security candidate for CWE-79 |
 | `template-escape-bypass` | `--only-rules template-escape-bypass` | - | `// fallow-ignore-next-line template-escape-bypass` | Catalogue security candidate for CWE-79 |
 | `command-injection` | `--only-rules command-injection` | - | `// fallow-ignore-next-line command-injection` | Catalogue security candidate for CWE-78 |

@@ -412,10 +412,8 @@ fn matcher_admits_sink(
 /// only category that carries a [`SecurityNetworkContext`] destination signal.
 const NETWORK_EXFIL_CATEGORY: &str = "secret-to-network";
 
-/// Catalogue categories admitted ONLY when explicitly listed in
-/// `security.categories.include` (issue #890). A `secret-to-network` candidate
-/// fires on intended auth as often as on exfil, so it must be opt-in; an absent
-/// include list never admits it.
+/// Network matches can also describe intended authentication. Require
+/// an explicit severity on the network code before scanning for them.
 const INCLUDE_REQUIRED_CATEGORIES: &[&str] = &[NETWORK_EXFIL_CATEGORY];
 
 /// Shared options for the catalogue-driven tainted-sink detector.
@@ -444,9 +442,6 @@ fn active_matchers(
         .matchers()
         .iter()
         .map(|m| {
-            // Include-required categories (#890) are admitted only when explicitly
-            // listed in `security.categories.include`; everything else uses the
-            // normal include/exclude scope.
             let admitted = if is_include_required_category(&m.id) {
                 category_filter.explicitly_admits(&m.id)
             } else {
