@@ -1228,6 +1228,15 @@ Package entries (`main`, `bin`, `exports`) resolve through
 `probe_source_file`: the exact file, or the path with its extension replaced
 by any source extension, then the directory index.
 
+Source discovery admits files by extension. A `bin` target without an
+extension, such as `bin/cli`, is the exception. `BinScripts` in
+`crates/core/src/discover/bin_scripts.rs` reads the `bin` field of the root
+package and of each workspace package. It keeps each extensionless target
+whose first line is a shebang that runs `node` or `nodejs`. The walk then
+admits these exact paths, and the parser reads them as JavaScript with
+content-based module detection. A shell script target stays out of the
+graph (issue #6475).
+
 Before that probe, `output_entry_to_source_path_where` in
 `crates/graph/src/resolve/output_entry.rs` maps build output to source. Entry
 discovery, the plugin entry mapping and the public API entry set use it. The

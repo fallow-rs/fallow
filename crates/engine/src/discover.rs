@@ -279,9 +279,11 @@ pub(crate) fn prepare_analysis_discovery(config: &ResolvedConfig) -> AnalysisDis
 
     let root_pkg = fallow_config::load_dir_package_json(&config.root);
     let hidden_dir_scopes = collect_hidden_dir_scopes(config, root_pkg.as_ref(), &workspaces);
+    let bin_scripts = collect_bin_scripts(config, root_pkg.as_ref(), &workspaces);
 
     let discover_start = Instant::now();
-    let sources = discover_files_config_candidates_and_diagnostics(config, &hidden_dir_scopes);
+    let sources =
+        discover_files_config_candidates_and_diagnostics(config, &hidden_dir_scopes, &bin_scripts);
     let discover_ms = discover_start.elapsed().as_secs_f64() * 1000.0;
 
     AnalysisDiscovery::from_parts(sources, workspaces, root_pkg, discover_ms, workspaces_ms)
@@ -323,9 +325,11 @@ pub(crate) fn prepare_analysis_discovery_with_workspaces(
 
     let root_pkg = fallow_config::load_dir_package_json(&config.root);
     let hidden_dir_scopes = collect_hidden_dir_scopes(config, root_pkg.as_ref(), workspaces);
+    let bin_scripts = collect_bin_scripts(config, root_pkg.as_ref(), workspaces);
 
     let discover_start = Instant::now();
-    let sources = discover_files_config_candidates_and_diagnostics(config, &hidden_dir_scopes);
+    let sources =
+        discover_files_config_candidates_and_diagnostics(config, &hidden_dir_scopes, &bin_scripts);
     let discover_ms = discover_start.elapsed().as_secs_f64() * 1000.0;
 
     AnalysisDiscovery::from_parts(
@@ -904,10 +908,33 @@ pub fn discover_files_and_config_candidates(
 fn discover_files_config_candidates_and_diagnostics(
     config: &ResolvedConfig,
     additional_hidden_dir_scopes: &[HiddenDirScope],
+    bin_scripts: &crate::core_backend::BinScripts,
 ) -> crate::core_backend::DiscoveredSources {
     crate::core_backend::discover_files_config_candidates_and_diagnostics(
         config,
         additional_hidden_dir_scopes,
+        bin_scripts,
+    )
+}
+
+/// The extensionless `bin` scripts of the root package and of each workspace
+/// package, which the discovery walk admits as JavaScript.
+fn collect_bin_scripts(
+    config: &ResolvedConfig,
+    root_pkg: Option<&PackageJson>,
+    workspaces: &[WorkspaceInfo],
+) -> crate::core_backend::BinScripts {
+    let workspace_pkgs: Vec<(&Path, PackageJson)> = workspaces
+        .iter()
+        .filter_map(|ws| {
+            fallow_config::load_dir_package_json(&ws.root).map(|pkg| (ws.root.as_path(), pkg))
+        })
+        .collect();
+    let root = root_pkg.map(|pkg| (config.root.as_path(), pkg));
+    crate::core_backend::BinScripts::collect(
+        &config.root,
+        root.into_iter()
+            .chain(workspace_pkgs.iter().map(|(dir, pkg)| (*dir, pkg))),
     )
 }
 

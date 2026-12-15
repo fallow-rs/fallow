@@ -1300,10 +1300,10 @@ fn core_backend_fallow_core_calls_are_explicitly_allowlisted() {
         // config-candidate basenames stay derived from the plugin registry.
         "fallow_core::discover::DiscoveredSources",
         "fallow_core::discover::HiddenDirScope",
-        // The scope's match mode crosses the boundary with it: a script-derived
-        // scope that arrived as `AnyDepth` would silently restore the
-        // match-by-name-anywhere behavior issue #461 removed.
+        // The match mode crosses with the scope: a script scope as `AnyDepth`
+        // would restore the match-by-name-anywhere behavior that #461 removed.
         "fallow_core::discover::HiddenDirMatch",
+        "fallow_core::discover::BinScripts",
         "fallow_core::discover::discover_files_and_config_candidates",
         "fallow_core::discover::discover_files_config_candidates_and_diagnostics",
         // The duplication location tag reads the test patterns that the
