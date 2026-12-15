@@ -86,10 +86,10 @@ const withRepo = (callback) => {
   }
 };
 
-const runScript = (cwd, base, baseRef = "main") =>
+const runScript = (cwd, base) =>
   spawnSync(process.execPath, [SCRIPT_PATH], {
     cwd,
-    env: cleanEnv({ BASE_SHA: base, GITHUB_BASE_REF: baseRef }),
+    env: cleanEnv({ BASE_SHA: base }),
     encoding: "utf8",
   });
 
@@ -141,23 +141,50 @@ test("the script still checks the pull request commits of a merge ref", () => {
   });
 });
 
-test("a v4 sync checks new commits but excludes the history already on main", () => {
+for (const branch of ["main", "v4"]) {
+  test(`a sync from ${branch} checks only commits outside protected history`, () => {
+    withRepo((dir, base) => {
+      git(dir, ["switch", "-q", "-c", "sync"]);
+      git(dir, [
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "fix: squash",
+        "-m",
+        "Signed-off-by: Dev One <other@example.com>",
+      ]);
+      const squash = git(dir, ["rev-parse", "HEAD"]);
+      git(dir, ["update-ref", `refs/remotes/origin/${branch}`, squash]);
+      git(dir, ["commit", "-q", "--allow-empty", "-s", "-m", "fix: signed"]);
+      const signed = runScript(dir, base);
+      assert.equal(signed.status, 0, signed.stderr);
+
+      git(dir, ["commit", "-q", "--allow-empty", "-m", "fix: unsigned"]);
+      const unsigned = git(dir, ["rev-parse", "HEAD"]);
+      git(dir, ["update-ref", "refs/remotes/origin/feature", unsigned]);
+      git(dir, ["switch", "-q", "main"]);
+      git(dir, ["merge", "-q", "--no-ff", "--no-edit", "sync"]);
+      const run = runScript(dir, base);
+      assert.equal(run.status, 1);
+      assert.ok(run.stderr.includes(unsigned), run.stderr);
+      assert.ok(!run.stderr.includes(squash), run.stderr);
+    });
+  });
+}
+
+test("the check includes a merge made on the pull request branch", () => {
   withRepo((dir, base) => {
-    git(dir, ["commit", "-q", "--allow-empty", "-m", "fix: squash on main"]);
-    const squash = git(dir, ["rev-parse", "HEAD"]);
-    git(dir, ["update-ref", "refs/remotes/origin/main", squash]);
-    git(dir, ["switch", "-q", "-c", "sync", base]);
-    git(dir, ["commit", "-q", "--allow-empty", "-s", "-m", "chore: prepare sync"]);
-    git(dir, ["merge", "-q", "--no-ff", "--no-edit", "main"]);
-    git(dir, ["commit", "-q", "--allow-empty", "-m", "fix: unsigned"]);
+    git(dir, ["switch", "-q", "-c", "topic"]);
+    git(dir, ["commit", "-q", "--allow-empty", "-s", "-m", "fix: signed"]);
+    git(dir, ["switch", "-q", "-c", "feature", base]);
+    git(dir, ["merge", "-q", "--no-ff", "--no-edit", "topic"]);
     const unsigned = git(dir, ["rev-parse", "HEAD"]);
-    git(dir, ["switch", "-q", "-c", "v4", base]);
-    git(dir, ["merge", "-q", "--no-ff", "--no-edit", "sync"]);
-    const run = runScript(dir, base, "v4");
+    git(dir, ["switch", "-q", "main"]);
+    git(dir, ["merge", "-q", "--no-ff", "--no-edit", "feature"]);
+    const run = runScript(dir, base);
     assert.equal(run.status, 1);
     assert.ok(run.stderr.includes(unsigned), run.stderr);
-    assert.ok(!run.stderr.includes(squash), run.stderr);
-    assert.ok(runScript(dir, base, "main").stderr.includes(squash));
   });
 });
 

@@ -1,6 +1,6 @@
 // Checks that every new commit in a pull request carries a Developer Certificate
 // of Origin sign-off: a `Signed-off-by: Name <email>` trailer whose email
-// matches the commit author. Merge commits are skipped.
+// matches the commit author. Skip history already on origin/main or origin/v4.
 //
 // Run: BASE_SHA=<sha> node .github/scripts/check-dco.mjs
 //      node .github/scripts/check-dco.mjs --message-file <path>  (commit-msg hook)
@@ -50,7 +50,7 @@ const git = (args) => execFileSync("git", args, { encoding: "utf8" }).trim();
 
 /**
  * Checks one commit message before the commit exists, for the commit-msg hook.
- * A merge commit is skipped, as in the pull request check.
+ * The local hook skips merges. CI checks the commits on the pull request branch.
  * @param {string} messageFile
  * @returns {number} the exit code
  */
@@ -94,18 +94,20 @@ const main = () => {
   const mergeRef = spawnSync("git", ["rev-parse", "-q", "--verify", "HEAD^2"], {
     stdio: "ignore",
   });
-  const lower = mergeRef.status === 0 ? "HEAD^1" : base;
-  // A v4 sync imports commits that passed review on main. GitHub can give a
-  // squash commit a different author email from the signed source (#6505).
-  // Exclude only the history reachable from the repository's main branch.
-  const accepted = process.env.GITHUB_BASE_REF === "v4" ? ["^refs/remotes/origin/main"] : [];
+  // Check the head of the pull request, including its own merge commits.
+  // GitHub creates the merge ref itself, so it has no contributor sign-off.
+  const range = mergeRef.status === 0 ? "HEAD^1..HEAD^2" : `${base}..HEAD`;
+  // A squash on a protected branch can have a different author email from
+  // the signed source (#6505). An absent remote ref excludes no commits.
+  const accepted = ["refs/remotes/origin/main", "refs/remotes/origin/v4"]
+    .filter((ref) => spawnSync("git", ["show-ref", "--verify", "--quiet", ref]).status === 0)
+    .map((ref) => `^${ref}`);
   const output = execFileSync(
     "git",
     [
       "log",
-      "--no-merges",
       `--format=%H${FIELD_SEPARATOR}%ae${FIELD_SEPARATOR}%B${RECORD_SEPARATOR}`,
-      `${lower}..HEAD`,
+      range,
       ...accepted,
     ],
     { encoding: "utf8" },
