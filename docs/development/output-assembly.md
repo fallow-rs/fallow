@@ -41,6 +41,13 @@ duplication reports. The formatters take this information through the
 
 ## Saved-envelope renderers of `fallow report --from`
 
+`crates/output/src/wire.rs` sets `summary.total_findings` to the sum of
+`summary.by_rule`. The combined and audit roots sum the section counts.
+`--changed-files` reads a JSON array of paths relative to the project root,
+applies the engine scope and records it in `_meta.scope`. The CLI rebuilds
+the counts and keeps the exit code of the analysis. It renders a saved
+`fix` report with the same summary renderer as a live preview.
+
 | Site | What it builds | Verdict |
 |---|---|---|
 | `crates/cli/src/report/sarif.rs:225` (`print_envelope_sarif_with_config`) | SARIF from a saved envelope | stays in the CLI |
@@ -81,4 +88,4 @@ to format each verdict.
 |---|---|---|
 | `crates/cli/src/report/json.rs:143` (`check_output_meta`) | the `_meta` member of the CLI JSON | stays; it picks a builder of `fallow-output` (`check_meta`, `architecture_meta`), and the programmatic JSON has `_meta` too |
 | `crates/lsp/src/diagnostics/unused.rs`, `structural.rs`, `quality.rs` and the other files in `crates/lsp/src/diagnostics/` | the message text of each editor diagnostic | a shared message source later; no known need |
-| `action/scripts/analyze.sh:669` (`BASELINE_STALENESS_JQ`) | the baseline advisory of the GitHub Action, read with `jq` | out of scope: the Action reads the envelope with shell tools |
+| `action/scripts/analyze.sh` | the baseline advisory of the GitHub Action, read with `jq` | out of scope: the Action reads the envelope with shell tools |

@@ -99,36 +99,21 @@ variables:
   GIT_DEPTH: "0"
 
   # Core
-  FALLOW_VERSION: ""             # Empty reads package.json fallow dependency, then falls back to latest. A range or latest resolves to the installed exact version for the FALLOW_COMMENT, FALLOW_REVIEW and FALLOW_MUTATION scripts
+  FALLOW_VERSION: ""             # Empty selects ^4. The installed major must be 4. A range or latest resolves to the installed exact version for the FALLOW_COMMENT, FALLOW_REVIEW and FALLOW_MUTATION scripts
   FALLOW_SKIP_INSTALL: ""        # "true" skips `npm install -g fallow` and uses the fallow already on PATH (e.g. a pnpm-catalog pin installed by a prior `pnpm install`). Fails fast if no fallow is found. Type-aware analysis then needs `fallow-type-aware` at the same version in that install.
   FALLOW_COMMAND: ""            # Selects the command: dead-code, architecture, duplication, health, audit, security or fix. An empty value runs dead-code, duplication and health in one combined run, without audit, security or fix
   FALLOW_ROOT: "."
   FALLOW_CONFIG: ""             # Path to .fallowrc.json, .fallowrc.jsonc, fallow.toml, or .fallow.toml
   FALLOW_PRODUCTION: ""                # "true"/"false" enables production for every analysis. Empty uses the config file.
-  FALLOW_PRODUCTION_DEAD_CODE: ""      # Combined/audit mode: "true"/"false" overrides FALLOW_PRODUCTION for dead-code. Empty defers to it.
-  FALLOW_PRODUCTION_HEALTH: ""         # Combined/audit mode: "true"/"false" overrides FALLOW_PRODUCTION for health. Empty defers to it.
-  FALLOW_PRODUCTION_DUPLICATION: ""          # Combined/audit mode: "true"/"false" overrides FALLOW_PRODUCTION for duplication. Empty defers to it.
-  # Fail the pipeline on findings. For dead-code, check, architecture and the
-  # dead-code and architecture sections of the bare run, only findings whose rule is 'error' count,
-  # the same as the CLI exit code. A 'warn' finding is reported and does not
-  # fail. Audit gates on its verdict.
-  FALLOW_FAIL_ON_FINDINGS: "true"
-  # health command only: fail when a complexity finding reaches this severity
-  # ('moderate'|'high'|'critical'). FALLOW_FAIL_ON_FINDINGS is a separate count
-  # gate and still counts every finding.
-  FALLOW_MIN_SEVERITY: ""
-  # health command only: fail when the health score drops below this threshold
-  # (0-100). Implies --score, so the template also passes --complexity unless a
-  # health section variable is set, keeping the Code Quality report populated.
-  FALLOW_MIN_SCORE: ""
+  FALLOW_REPORT_ONLY: "false"    # Pass --report-only. Input and execution errors still fail.
+  FALLOW_FAIL_ON_FINDINGS: "true" # Set false to disable the default findings gates. Other gates stay active.
+  FALLOW_MIN_SEVERITY: ""       # Minimum health severity.
+  FALLOW_MIN_SCORE: ""          # Minimum health score from 0 to 100.
   # Fail the pipeline when the run analyzed no source file at all, so every
   # count it reports is zero because nothing was measured. Warns and passes by
   # default, because a scope that legitimately holds no source should not break.
   FALLOW_FAIL_ON_EMPTY_ANALYSIS: "false"
-  FALLOW_INCLUDE_ENTRY_EXPORTS: "false"  # Report unused exports in entry files instead of auto-marking them as used; mirrors --include-entry-exports (not applied to architecture)
   FALLOW_TYPE_AWARE: ""                  # true/false overrides typeAware.enabled; empty uses typeAware.enabled from the config file
-  FALLOW_TYPE_AWARE_PROJECTS: ""         # Comma-separated tsconfig paths; empty uses automatic project discovery
-  FALLOW_TYPE_AWARE_REQUIRE: ""           # best-effort or complete; empty defers to repository typeAware.require
   FALLOW_ARGS: ""               # Extra CLI arguments (space-separated)
   FALLOW_COMMENT: "false"       # Post results as MR summary comment. Uses vendored ci/scripts, or downloads the scripts of the installed fallow release
   FALLOW_REVIEW: "false"        # Post inline MR discussions with rich comments and suggestions. Uses vendored ci/scripts, or downloads the scripts of the installed fallow release
@@ -155,77 +140,49 @@ variables:
 
   # Diff-based filtering
   FALLOW_CHANGED_SINCE: ""      # Sets the git ref that is the base of the changed-code check. Fallow reports the findings in the files changed since this ref. Some findings stay outside the changed files: project-level dependency findings and clone groups with one changed instance. With the default new-only gate, audit also keeps an unused file or export that the change made unused. In an MR pipeline, the template sets the MR base SHA when this variable is empty, the SHA is available and FALLOW_COMMAND is not fix
-  FALLOW_BASELINE: ""           # Path to a baseline file; only findings absent from it are reported. FALLOW_COMMAND fix, audit and security reject it (exit 2)
+  FALLOW_BASELINE: ""           # Path to a v4 baseline container.
   FALLOW_SAVE_BASELINE: ""      # Save this run's findings as a baseline file for future comparisons. FALLOW_COMMAND fix, audit and security reject it (exit 2)
-  FALLOW_HEALTH_BASELINE: ""    # Bare run only (empty FALLOW_COMMAND): a baseline from fallow health --save-baseline health-baseline.json. On the bare run FALLOW_BASELINE holds the dead-code baseline only. Other commands ignore it; audit uses FALLOW_AUDIT_HEALTH_BASELINE
-  FALLOW_FAIL_ON_STALE_BASELINE: "false"  # Check all loaded baselines, independent of FALLOW_FAIL_ON_FINDINGS. A stale baseline exits 1. An incomplete required check exits 2 after the report is available.
+  FALLOW_FAIL_ON_STALE_BASELINE: "false"  # Check all loaded baselines unless the run only reports findings. A stale baseline exits 1. An incomplete required check exits 2 after the report is available.
 
   # Workspace / monorepo
   FALLOW_WORKSPACE: ""
   FALLOW_CHANGED_WORKSPACES: ""  # Git-derived monorepo scoping: set to a git ref (e.g. "origin/main") to scope analysis to workspaces containing any changed file. Requires full git history. Mutually exclusive with FALLOW_WORKSPACE.
 
   # Dead-code specific
-  FALLOW_ONLY_RULES: ""         # Comma-separated report codes or groups for dead-code and architecture
-  FALLOW_SKIP_RULES: ""         # dead-code and architecture. Every rule of the command except these. Same names as FALLOW_ONLY_RULES. Needs fallow 3.59 or newer
+  FALLOW_ONLY_RULES: ""             # Include rule codes or groups for dead-code or architecture. Leave FALLOW_SKIP_RULES empty.
+  FALLOW_SKIP_RULES: ""           # Exclude rule codes or groups for dead-code or architecture. Leave FALLOW_ONLY_RULES empty.
   FALLOW_FAIL_ON_REGRESSION: "false"   # Exit with code 1 if the total finding count is higher than the regression baseline by more than FALLOW_TOLERANCE (dead-code and architecture commands)
   FALLOW_TOLERANCE: "0"                # Allowed regression tolerance before failing (e.g. "2%" or "5")
   FALLOW_REGRESSION_BASELINE: ""       # Path to a regression baseline file for comparison
   FALLOW_SAVE_REGRESSION_BASELINE: ""  # Save the current finding counts as a regression baseline file
 
-  # Duplication specific
-  FALLOW_DUPLICATION_MODE: ""     # duplication command only: exact, structural, loose
-  FALLOW_MIN_TOKENS: ""         # Minimum token count for a clone group
-  FALLOW_MIN_LINES: ""          # Minimum line count for a clone group
-  FALLOW_THRESHOLD: ""          # Fail if duplication exceeds this %
-  FALLOW_SKIP_LOCAL: "false"    # Report only the clone groups with instances in two or more directories
-  FALLOW_CROSS_LANGUAGE: "false" # Strip TypeScript type annotations to find clone groups across TypeScript and JavaScript files
-  FALLOW_IGNORE_IMPORTS: "false" # Exclude imports, re-exports and top-level static `require` bindings from duplication detection
+  # Dupes specific
 
   # Health specific
-  FALLOW_MAX_CYCLOMATIC: ""
-  FALLOW_MAX_COGNITIVE: ""
-  FALLOW_MAX_CRAP: ""             # Maximum CRAP score (default 30.0); pair with coverage data for accurate per-function scoring
-  FALLOW_MAX_FILE_LINES: ""       # Maximum physical lines per file (default 0, off)
   FALLOW_COVERAGE: ""             # Istanbul coverage-final.json for accurate CRAP scoring (health/audit/default combined)
   FALLOW_PRODUCTION_COVERAGE: ""  # Path to paid runtime coverage input (V8 dir/file or Istanbul coverage-final.json)
   FALLOW_COVERAGE_ROOT: ""        # Rebase Istanbul file paths before matching coverage or runtime coverage input
-  FALLOW_MIN_INVOCATIONS_HOT: ""  # Hot-path threshold for runtime coverage findings (default 100)
-  FALLOW_MIN_OBSERVATION_VOLUME: "" # Minimum observation volume required for high-confidence runtime coverage verdicts
-  FALLOW_LOW_TRAFFIC_THRESHOLD: "" # Fraction of total trace volume below which an invoked function is classified as low_traffic
-  FALLOW_TOP: ""
-  FALLOW_SORT: ""               # cyclomatic (default), cognitive, lines, or severity
   FALLOW_SCORE: "false"          # health score (0-100 with letter grade), enables delta header in MR comments
-  FALLOW_FILE_SCORES: "false"
-  FALLOW_HOTSPOTS: "false"
-  FALLOW_TARGETS: "false"
-  FALLOW_COMPLEXITY: "false"
-  FALLOW_SINCE: ""
-  FALLOW_MIN_COMMITS: ""
   FALLOW_SAVE_SNAPSHOT: ""       # save snapshot to .fallow/snapshots/ for trend tracking; cache this path across pipelines
   FALLOW_TREND: "false"          # compare against most recent snapshot; requires FALLOW_SAVE_SNAPSHOT on a prior run
 
   # Audit specific
   FALLOW_AUDIT_GATE: ""                 # new-only or all
   FALLOW_AUDIT_WORSENED: ""             # warn, error or off: effect of an inherited complexity finding that got worse
-  FALLOW_AUDIT_DEAD_CODE_BASELINE: ""   # Baseline from fallow dead-code --save-baseline
-  FALLOW_AUDIT_HEALTH_BASELINE: ""      # Baseline from fallow health --save-baseline health-baseline.json
-  FALLOW_AUDIT_DUPLICATION_BASELINE: ""       # Baseline from fallow duplication --save-baseline duplication-baseline.json
 
   # Security specific
   FALLOW_SECURITY_GATE: ""       # new or newly-reachable
 
   # Fix specific
-  FALLOW_DRY_RUN: "true"
+  FALLOW_DRY_RUN: "true"        # The fix command only previews edits. A false value exits with code 2.
 
   # Performance
   FALLOW_NO_CACHE: "false"
   FALLOW_THREADS: ""
 
   # Bare invocation selectors
-  FALLOW_ONLY: ""               # Bare run and audit. Comma-separated: dead-code,architecture,duplication,health
-  FALLOW_SKIP: ""               # Bare run and audit. Same values as FALLOW_ONLY. With audit, a FALLOW_AUDIT_*_BASELINE for a skipped analysis fails the run
-  FALLOW_ONLY_ANALYSES: ""      # Version 4 name of FALLOW_ONLY
-  FALLOW_SKIP_ANALYSES: ""      # Version 4 name of FALLOW_SKIP
+  FALLOW_ONLY_ANALYSES: ""               # Bare run and audit. Comma-separated: dead-code,architecture,duplication,health
+  FALLOW_SKIP_ANALYSES: ""               # Bare run and audit. Same values as FALLOW_ONLY_ANALYSES.
 
   # Mutation testing. The run executes the project tests, so the job must
   # install the dependencies first (see the example above). A merge request
@@ -300,83 +257,98 @@ variables:
           [[ ! "$spec" =~ [[:space:]]-[A-Za-z] ]]
       }
 
-      is_exact_version() {
-        [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][a-zA-Z0-9.]+)?$ ]]
+      removed_variables() {
+        local name replacement variable failed=false
+        while read -r name replacement; do
+          variable=$name
+          if [ -n "${!variable:-}" ]; then
+            echo "ERROR: Fallow v4 removed $name. Use $replacement."
+            failed=true
+          fi
+        done <<'REMOVED'
+      FALLOW_DUPES_MODE .fallowrc duplication.mode
+      FALLOW_MIN_TOKENS .fallowrc duplication.minTokens
+      FALLOW_MIN_LINES .fallowrc duplication.minLines
+      FALLOW_THRESHOLD .fallowrc duplication.threshold
+      FALLOW_SKIP_LOCAL .fallowrc duplication.skipLocal
+      FALLOW_CROSS_LANGUAGE .fallowrc duplication.crossLanguage
+      FALLOW_IGNORE_IMPORTS .fallowrc duplication.ignoreImports
+      FALLOW_MAX_CYCLOMATIC .fallowrc health.maxCyclomatic
+      FALLOW_MAX_COGNITIVE .fallowrc health.maxCognitive
+      FALLOW_MAX_CRAP .fallowrc health.maxCrap
+      FALLOW_MAX_FILE_LINES .fallowrc health.maxFileLines
+      FALLOW_TOP FALLOW_ARGS --top
+      FALLOW_SORT FALLOW_ARGS --sort
+      FALLOW_FILE_SCORES FALLOW_ARGS --file-scores
+      FALLOW_HOTSPOTS FALLOW_ARGS --hotspots
+      FALLOW_TARGETS FALLOW_ARGS --targets
+      FALLOW_COMPLEXITY FALLOW_ARGS --complexity
+      FALLOW_SINCE FALLOW_ARGS --since
+      FALLOW_MIN_COMMITS FALLOW_ARGS --min-commits
+      FALLOW_MIN_INVOCATIONS_HOT FALLOW_ARGS --min-invocations-hot
+      FALLOW_MIN_OBSERVATION_VOLUME FALLOW_ARGS --min-observation-volume
+      FALLOW_LOW_TRAFFIC_THRESHOLD FALLOW_ARGS --low-traffic-threshold
+      FALLOW_PRODUCTION_DEAD_CODE .fallowrc production.deadCode
+      FALLOW_AUDIT_DEAD_CODE_BASELINE FALLOW_BASELINE
+      FALLOW_PRODUCTION_HEALTH .fallowrc production.health
+      FALLOW_HEALTH_BASELINE FALLOW_BASELINE
+      FALLOW_AUDIT_HEALTH_BASELINE FALLOW_BASELINE
+      FALLOW_PRODUCTION_DUPES .fallowrc production.duplication
+      FALLOW_DUPES_BASELINE FALLOW_BASELINE
+      FALLOW_AUDIT_DUPES_BASELINE FALLOW_BASELINE
+      FALLOW_INCLUDE_ENTRY_EXPORTS .fallowrc includeEntryExports
+      FALLOW_TYPE_AWARE_PROJECTS .fallowrc typeAware.projects
+      FALLOW_ISSUE_TYPES FALLOW_ONLY_RULES. For circular-deps, use FALLOW_COMMAND=architecture with FALLOW_ONLY_RULES=cycles. Use boundaries for boundary checks and policy-violation for policy
+      FALLOW_ONLY FALLOW_ONLY_ANALYSES
+      FALLOW_SKIP FALLOW_SKIP_ANALYSES
+      FALLOW_FAIL_ON_ISSUES FALLOW_FAIL_ON_FINDINGS
+      FALLOW_TYPE_AWARE_REQUIRE .fallowrc typeAware.require
+      REMOVED
+        if [ "$failed" = true ]; then exit 2; fi
       }
+      removed_variables
+      if [ "${FALLOW_COMMAND:-}" = check ]; then
+        echo "ERROR: Fallow v4 removed FALLOW_COMMAND=check. Use FALLOW_COMMAND=dead-code. For the CLI, use \`fallow dead-code\`."
+        exit 2
+      fi
 
-      project_fallow_spec() {
-        local package_json="$1/package.json"
-        if [ ! -f "$package_json" ]; then
-          return 0
-        fi
+      if [ "${FALLOW_COMMAND:-}" = dupes ]; then
+        echo "ERROR: Fallow v4 removed FALLOW_COMMAND=dupes. Use FALLOW_COMMAND=duplication. For the CLI, use \`fallow duplication\`."
+        exit 2
+      fi
 
-        node - "$package_json" <<'NODE'
-      const fs = require("node:fs");
-      const packageJson = process.argv[2];
-      const pkg = JSON.parse(fs.readFileSync(packageJson, "utf8"));
-      for (const section of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"]) {
-        const spec = pkg[section]?.fallow;
-        if (typeof spec === "string" && spec.trim()) {
-          console.log(spec.trim());
-          process.exit(0);
-        }
-      }
-      NODE
-      }
-
-      # A shell executor can keep /tmp between jobs. Remove the bin folder that
-      # an earlier job recorded, so it cannot shadow the fallow of this job.
-      rm -f /tmp/fallow-bin-dir
-
-      # FALLOW_SKIP_INSTALL lets a pipeline reuse a fallow binary that is already
-      # on PATH (e.g. a pnpm-catalog pin installed by a prior `pnpm install`)
-      # instead of `npm install -g fallow` at pipeline time. Default empty
-      # preserves the install behavior below.
-      if [ "$(trim "${FALLOW_SKIP_INSTALL:-}")" = "true" ]; then
-        if ! command -v fallow > /dev/null 2>&1; then
-          echo "ERROR: FALLOW_SKIP_INSTALL=true but no 'fallow' binary is on PATH. Install fallow before this job (e.g. 'pnpm install' so a pinned fallow lands on PATH), or unset FALLOW_SKIP_INSTALL to let the template run 'npm install -g fallow'."
+      check_version() {
+        if ! installed_version=$(fallow --version) || ! [[ "$installed_version" =~ ^fallow[[:space:]]+([0-9]+)\.[0-9]+\.[0-9]+([-+][a-zA-Z0-9.+-]+)?$ ]]; then
+          echo "ERROR: Cannot read the installed Fallow version. Install Fallow 4."
           exit 2
         fi
-        installed_version="$(fallow --version || echo 'unknown version')"
-        echo "Skipping install; using pre-installed ${installed_version} ($(command -v fallow))"
-        printf 'PATH (FALLOW_SKIP_INSTALL)\n' > /tmp/fallow-version-source
-        # Let the MR-integration script-prep block pin remote scripts to the
-        # matching release tag when the binary reports an exact semver (parity
-        # with the install path, which writes the resolved spec here).
-        installed_semver="$(printf '%s\n' "$installed_version" | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+([-.][a-zA-Z0-9.]+)?' | head -n 1 || true)"
-        if [ -n "$installed_semver" ]; then
-          printf '%s\n' "$installed_semver" > /tmp/fallow-version-spec
+        if [ "${BASH_REMATCH[1]}" != 4 ]; then
+          echo "ERROR: This GitLab template needs Fallow 4. Found $installed_version. Set FALLOW_VERSION to ^4 or use the template for the installed major."
+          exit 2
         fi
+        installed_semver=${installed_version#fallow }
+        printf '%s\n' "$installed_semver" > /tmp/fallow-version-spec
+      }
+
+      rm -f /tmp/fallow-bin-dir
+      if [ "$(trim "${FALLOW_SKIP_INSTALL:-}")" = true ]; then
+        if ! command -v fallow >/dev/null 2>&1; then
+          echo "ERROR: FALLOW_SKIP_INSTALL=true but no 'fallow' binary is on PATH."
+          exit 2
+        fi
+        check_version
+        echo "Skipping install. Using pre-installed $installed_version."
+        printf 'PATH (FALLOW_SKIP_INSTALL)\n' > /tmp/fallow-version-source
         exit 0
       fi
-
-      requested_version="$(trim "${FALLOW_VERSION:-}")"
-      root="${FALLOW_ROOT:-.}"
-      project_spec="$(project_fallow_spec "$root" || true)"
-      project_spec="$(trim "$project_spec")"
-      install_spec=""
-      # The run script names this source when the CLI is too old for a step.
-      install_source="the latest release"
-
-      if [ -n "$requested_version" ]; then
-        install_spec="$requested_version"
-        install_source="FALLOW_VERSION"
-        echo "Using fallow version from FALLOW_VERSION: ${install_spec}"
-      elif [ -n "$project_spec" ]; then
-        if is_safe_version_spec "$project_spec"; then
-          install_spec="$project_spec"
-          install_source="${root}/package.json"
-          echo "Using fallow version from ${root}/package.json: ${install_spec}"
-        else
-          echo "WARNING: Ignoring unsupported fallow package.json spec '${project_spec}'. Use a semver version or range, or set FALLOW_VERSION explicitly."
-          install_spec="latest"
-        fi
-      else
-        install_spec="latest"
+      install_spec="$(trim "${FALLOW_VERSION:-}")"
+      install_source=FALLOW_VERSION
+      if [ -z "$install_spec" ]; then
+        install_spec="^4"
+        install_source="the template default"
       fi
-
       if ! is_safe_version_spec "$install_spec"; then
-        echo "ERROR: Invalid version specifier: ${install_spec}. Use 'latest' or a semver version/range like '2.52.2' or '^2.52.0'."
+        echo "ERROR: Invalid version specifier: ${install_spec}. Use 'latest' or a semver version/range like '4.1.0' or '^4.0.0'."
         exit 2
       fi
 
@@ -420,23 +392,8 @@ variables:
         echo "Put the npm global bin folder ${global_bin} first on PATH, so later steps run the fallow that npm installed."
       fi
 
-      installed_version="$(fallow --version || echo 'unknown version')"
-      echo "Installed fallow ${installed_version}"
-      installed_semver="$(printf '%s\n' "$installed_version" | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+([-.][a-zA-Z0-9.]+)?' | head -n 1 || true)"
-
-      # A range or `latest` resolves to one exact version at install time.
-      # The script-prep block pins the remote MR-integration scripts to the
-      # release tag of that version, so record it in place of the range.
-      if [ -n "$installed_semver" ]; then
-        printf '%s\n' "$installed_semver" > /tmp/fallow-version-spec
-      fi
-
-      if [ -z "$requested_version" ] && [ -n "$project_spec" ] && is_exact_version "$project_spec"; then
-        if [ -n "$installed_semver" ] && [ "$installed_semver" != "$project_spec" ]; then
-          echo "WARNING: Installed fallow ${installed_semver}, but ${root}/package.json pins ${project_spec}. Set FALLOW_VERSION or align package.json to keep local and CI results comparable."
-        fi
-      fi
-
+      check_version
+      echo "Installed $installed_version"
       # `fallow` does not depend on `fallow-type-aware`, so the template
       # installs the exact-version companion next to the global `fallow`,
       # where the launcher finds it. FALLOW_TYPE_AWARE=false skips it.
@@ -477,7 +434,6 @@ variables:
           if [ -z "$FALLOW_SCRIPTS_REF" ]; then
             echo "ERROR: FALLOW_COMMENT, FALLOW_REVIEW and FALLOW_MUTATION download scripts of the installed fallow release, but the template cannot find the exact version of the installed fallow ('${FALLOW_RESOLVED_VERSION}')."
             echo "Use one of these fixes:"
-            echo "  - Put an exact fallow version in package.json (no ^, ~ or other range)."
             echo "  - Set an exact FALLOW_VERSION (no range and no latest)."
             echo "  - Vendor the template and its scripts with 'fallow ci-template gitlab --vendor', or set FALLOW_SCRIPTS_REF to a release tag."
             exit 2
@@ -509,335 +465,35 @@ variables:
         fi
       fi
       FALLOW_SCRIPT_PREP_EOF
-    # Write the analysis script (heredoc avoids quoting findings)
+    # Write the analysis script (heredoc avoids quoting issues)
     - |
       bash -eo pipefail <<'FALLOW_RUN_WRITER_EOF'
       cat > /tmp/fallow-run.sh << 'FALLOW_SCRIPT_EOF'
       #!/bin/bash
       set -euo pipefail
 
+      case "${FALLOW_COMMAND:-}" in
+        ""|dead-code|architecture|duplication|health|audit|security|fix) ;;
+        check) echo "ERROR: Fallow v4 removed FALLOW_COMMAND=check. Use FALLOW_COMMAND=dead-code. For the CLI, use \`fallow dead-code\`."; exit 2 ;;
+        dupes) echo "ERROR: Fallow v4 removed FALLOW_COMMAND=dupes. Use FALLOW_COMMAND=duplication. For the CLI, use \`fallow duplication\`."; exit 2 ;;
+        *) echo "ERROR: Invalid Fallow command."; exit 2 ;;
+      esac
+
       if [ -s /tmp/fallow-bin-dir ]; then
         PATH="$(cat /tmp/fallow-bin-dir):${PATH}"
         export PATH
       fi
 
-      # ── Validate inputs ──────────────────────────────────────────────
-      if [[ -v FALLOW_FAIL_ON_ISSUES ]]; then
-        echo "ERROR: FALLOW_FAIL_ON_ISSUES was removed. Use FALLOW_FAIL_ON_FINDINGS."
+      refuse_fix_apply() {
+        echo "ERROR: GitLab only previews fixes. Use FALLOW_DRY_RUN=true. Review the JSON preview, then run fallow fix --plan <FILE> separately."
         exit 2
+      }
+      if [ "${FALLOW_COMMAND:-}" = fix ] && [ "${FALLOW_DRY_RUN:-true}" != true ]; then
+        refuse_fix_apply
       fi
-      if [[ -v FALLOW_ISSUE_TYPES ]]; then
-        echo "ERROR: FALLOW_ISSUE_TYPES was removed. Use FALLOW_ONLY_RULES."
+      if [ "$FALLOW_COMMAND" != health ] && [ -n "${FALLOW_MIN_SCORE:-}${FALLOW_MIN_SEVERITY:-}" ]; then
+        echo "ERROR: Use min-score and min-severity with FALLOW_COMMAND=health."
         exit 2
-      fi
-      for old in FALLOW_DUPES_MODE FALLOW_DUPES_BASELINE FALLOW_AUDIT_DUPES_BASELINE FALLOW_PRODUCTION_DUPES; do
-        if [[ "$old" = FALLOW_DUPES_BASELINE && -v "$old" ]]; then
-          echo "ERROR: Use baselines.duplication in the config instead of FALLOW_DUPES_BASELINE."
-          exit 2
-        fi
-        if [[ -v "$old" ]]; then
-          echo "ERROR: $old was removed. Use ${old/DUPES/DUPLICATION}."
-          exit 2
-        fi
-      done
-      case "$FALLOW_COMMAND" in
-        ""|dead-code|check|architecture|duplication|health|audit|security|fix) ;;
-        dupes) echo "ERROR: Use FALLOW_COMMAND=duplication instead of FALLOW_COMMAND=dupes."; exit 2 ;;
-        *) echo "ERROR: Invalid command: ${FALLOW_COMMAND}. Must be dead-code, architecture, duplication, health, audit, security, fix, or empty (the combined run of dead-code, duplication and health)."; exit 2 ;;
-      esac
-      for analyses in "${FALLOW_ONLY:-}" "${FALLOW_SKIP:-}" "${FALLOW_ONLY_ANALYSES:-}" "${FALLOW_SKIP_ANALYSES:-}"; do
-        if [[ ",${analyses// /}," == *,dupes,* ]]; then
-          echo "ERROR: Use duplication instead of dupes in the analysis list."
-          exit 2
-        fi
-      done
-      if [ -n "${FALLOW_ONLY_ANALYSES:-}" ]; then
-        if [ -n "${FALLOW_ONLY:-}" ]; then
-          echo "ERROR: Set FALLOW_ONLY_ANALYSES or FALLOW_ONLY, not both. FALLOW_ONLY_ANALYSES is the version 4 name of FALLOW_ONLY."
-          exit 2
-        fi
-        FALLOW_ONLY_ANALYSES="${FALLOW_ONLY_ANALYSES// /}"
-      fi
-      if [ -n "${FALLOW_SKIP_ANALYSES:-}" ]; then
-        if [ -n "${FALLOW_SKIP:-}" ]; then
-          echo "ERROR: Set FALLOW_SKIP_ANALYSES or FALLOW_SKIP, not both. FALLOW_SKIP_ANALYSES is the version 4 name of FALLOW_SKIP."
-          exit 2
-        fi
-        FALLOW_SKIP_ANALYSES="${FALLOW_SKIP_ANALYSES// /}"
-      fi
-      RULE_LIST_FLAG=""
-      FALLOW_ONLY_RULES="${FALLOW_ONLY_RULES:-}"
-      FALLOW_ONLY_RULES="${FALLOW_ONLY_RULES// /}"
-      FALLOW_SKIP_RULES="${FALLOW_SKIP_RULES:-}"
-      FALLOW_SKIP_RULES="${FALLOW_SKIP_RULES// /}"
-      if [ -n "${FALLOW_ONLY_RULES}${FALLOW_SKIP_RULES}" ]; then
-        if [ -n "$FALLOW_ONLY_RULES" ] && [ -n "$FALLOW_SKIP_RULES" ]; then
-          echo "ERROR: Set FALLOW_ONLY_RULES or FALLOW_SKIP_RULES, not both."
-          exit 2
-        fi
-        # One argument, so that the stale-baseline gate drops it as one filter.
-        if [ -n "$FALLOW_ONLY_RULES" ]; then
-          RULE_LIST_FLAG="--only-rules=${FALLOW_ONLY_RULES}"
-        else
-          RULE_LIST_FLAG="--skip-rules=${FALLOW_SKIP_RULES}"
-        fi
-      fi
-      if [ -z "$FALLOW_COMMAND" ] && { [ -n "${FALLOW_DUPLICATION_BASELINE:-}" ] || [ -n "${FALLOW_THRESHOLD:-}" ] || [ -n "${FALLOW_DUPLICATION_MODE:-}" ]; }; then
-        echo "ERROR: For a combined run, set baselines.duplication, duplication.threshold and duplication.mode in the config."
-        exit 2
-      fi
-      if [ "$FALLOW_COMMAND" = "audit" ] && { [ -n "$FALLOW_BASELINE" ] || [ -n "$FALLOW_SAVE_BASELINE" ]; }; then
-        echo "ERROR: The audit command does not support FALLOW_BASELINE/FALLOW_SAVE_BASELINE. Use FALLOW_AUDIT_DEAD_CODE_BASELINE, FALLOW_AUDIT_HEALTH_BASELINE, or FALLOW_AUDIT_DUPLICATION_BASELINE instead."
-        exit 2
-      fi
-      # audit cannot judge a whole-project baseline, and FALLOW_BASELINE is
-      # already rejected for it above, so the pair is unreachable through the
-      # variables. It is still reachable through FALLOW_ARGS, where it buys a
-      # green pipeline plus a note --quiet removes.
-      if [ "$FALLOW_COMMAND" = "audit" ] \
-        && printf '%s' "$FALLOW_ARGS" | grep -q -- '--fail-on-stale-baseline'; then
-        echo "ERROR: --fail-on-stale-baseline in FALLOW_ARGS cannot apply to command: audit, which analyzes only the files that changed against its base and cannot judge a whole-project baseline. Run the gate on dead-code, duplication or health."
-        exit 2
-      fi
-      # The stale-baseline gate reads the analysis envelope, so it needs a
-      # baseline to judge and a command that reports one.
-      # True when the bare run reads a health or duplication baseline beside
-      # FALLOW_BASELINE, which holds the dead-code baseline only there: from a
-      # variable, or from the health or duplication key of the baselines config
-      # section. A flag in FALLOW_ARGS counts too: the run then loads the
-      # baseline, although the template never sees its path.
-      bare_run_has_section_baseline() {
-        [ -z "$FALLOW_COMMAND" ] || return 1
-        [ -n "${RESOLVED_HEALTH_BASELINE:-}" ] || [ -n "${RESOLVED_DUPLICATION_BASELINE:-}" ] \
-          || bare_section_flag_in_args health || bare_section_flag_in_args duplication
-      }
-      # True when FALLOW_ARGS passes the flag --<name>, alone or with =.
-      # The analysis splits FALLOW_ARGS on spaces and tabs, so both separate
-      # a flag.
-      args_have_flag() {
-        printf ' %s' "${FALLOW_ARGS:-}" | grep -qE -- "[[:space:]]--${1}([[:space:]=]|\$)"
-      }
-      # Print each value that FALLOW_ARGS gives the flag --<name>, one per
-      # line, from "--<name> value" and "--<name>=value".
-      args_flag_values() {
-        local name=$1 prev="" word
-        local -a words=()
-        read -ra words <<< "${FALLOW_ARGS:-}"
-        for word in ${words[@]+"${words[@]}"}; do
-          if [ "$prev" = "--${name}" ]; then printf '%s\n' "$word"; fi
-          case "$word" in
-            "--${name}="*) printf '%s\n' "${word#"--${name}="}" ;;
-          esac
-          prev=$word
-        done
-      }
-      # True when FALLOW_ARGS passes --<label>-baseline itself.
-      bare_section_flag_in_args() {
-        args_have_flag "${1}-baseline"
-      }
-      # The baselines section of the config, as fallow config prints it. The
-      # CLI reads these paths without a flag, so a pipeline whose config
-      # names a baseline loads it although no baseline variable is set.
-      # Returns 1 when fallow config fails, for example on an older binary
-      # that rejects the baselines key. CONFIG_BASELINES_ERROR then holds its
-      # message.
-      CONFIG_BASELINES_STATE=""
-      CONFIG_BASELINES_JSON=""
-      CONFIG_BASELINES_ERROR=""
-      load_config_baselines() {
-        case "$CONFIG_BASELINES_STATE" in
-          ok) return 0 ;;
-          failed) return 1 ;;
-        esac
-        # The command needs no network, so the job tokens stay out of it.
-        local -a cmd=(env -u GITLAB_TOKEN -u CI_JOB_TOKEN fallow config --root "${FALLOW_ROOT:-.}")
-        [ -n "$FALLOW_CONFIG" ] && cmd+=(--config "$FALLOW_CONFIG")
-        local out status
-        set +e
-        out=$("${cmd[@]}" 2>/dev/null)
-        status=$?
-        set -e
-        if [ "$status" -eq 0 ] && printf '%s' "$out" | jq -e 'type == "object" and (.error != true)' >/dev/null 2>&1; then
-          CONFIG_BASELINES_JSON=$(printf '%s' "$out" | jq -c '.baselines // {} | if type == "object" then . else {} end')
-          CONFIG_BASELINES_STATE=ok
-          return 0
-        fi
-        CONFIG_BASELINES_ERROR=$(printf '%s' "$out" | jq -r 'select(type == "object") | .message // empty | strings' 2>/dev/null | head -1 | tr -d '\000-\037\177' || true)
-        [ -n "$CONFIG_BASELINES_ERROR" ] || CONFIG_BASELINES_ERROR="fallow config exited ${status}"
-        CONFIG_BASELINES_STATE=failed
-        return 1
-      }
-      # Print the path that the config names for one baselines key (dead_code,
-      # health or duplication), when the run reads it. The CLI reads no config
-      # baseline under --no-baseline, or for a baseline that the run saves.
-      # A second argument "saves" marks that the run saves this baseline.
-      # Prints nothing when the config cannot be read: the run itself
-      # reports that error. Call load_config_baselines in the calling shell
-      # first: a command substitution runs this function in a subshell, which
-      # keeps no state.
-      config_baseline_for_run() {
-        local key=$1 saves=${2:-}
-        [ "$saves" = "saves" ] && return 0
-        args_have_flag no-baseline && return 0
-        load_config_baselines || return 0
-        printf '%s' "$CONFIG_BASELINES_JSON" | jq -r --arg key "$key" '.[$key] // empty | strings'
-      }
-      # True when the bare run skips the named analysis through FALLOW_ONLY,
-      # FALLOW_SKIP, or --only or --skip in FALLOW_ARGS. The CLI reads no
-      # config baseline for a skipped analysis.
-      bare_run_skips() {
-        local name=$1 only skip
-        only=$(printf '%s,%s,%s,%s' "${FALLOW_ONLY:-}" "${FALLOW_ONLY_ANALYSES:-}" "$(args_flag_values only | tr '\n' ',')" "$(args_flag_values only-analyses | tr '\n' ',')")
-        skip=$(printf '%s,%s,%s,%s' "${FALLOW_SKIP:-}" "${FALLOW_SKIP_ANALYSES:-}" "$(args_flag_values skip | tr '\n' ',')" "$(args_flag_values skip-analyses | tr '\n' ',')")
-        only=${only// /}
-        skip=${skip// /}
-        if [ -n "${only//,/}" ]; then
-          case ",${only}," in
-            *",${name},"*) return 1 ;;
-            *) return 0 ;;
-          esac
-        fi
-        case ",${skip}," in
-          *",${name},"*) return 0 ;;
-        esac
-        return 1
-      }
-      # A config path reaches the log and the MR note, so it gets a
-      # control-character check, like the baseline inputs of the Action.
-      reject_config_control() {
-        local LC_ALL=C
-        if [[ "$2" =~ [[:cntrl:]] ]]; then
-          echo "ERROR: baselines.${1} in the config must not contain ASCII control characters"
-          exit 2
-        fi
-      }
-      # A config path is relative to the project root. The log lines name it
-      # relative to the job directory, like the baseline variables.
-      config_path_from_job() {
-        local path=$1 root="${FALLOW_ROOT:-.}"
-        root="${root%/}"
-        case "$path" in
-          ""|/*) printf '%s' "$path" ;;
-          *)
-            if [ -z "$root" ] || [ "$root" = "." ]; then
-              printf '%s' "$path"
-            else
-              printf '%s/%s' "${root#./}" "$path"
-            fi
-            ;;
-        esac
-      }
-      # The baseline of each analysis that the run reads: a variable, else the
-      # key of the baselines config section. A flag in FALLOW_ARGS wins over
-      # the config, and the template does not know its path, so the value then
-      # stays empty. RESOLVED_BASELINE describes FALLOW_BASELINE: the baseline
-      # of the command, or the dead-code baseline of the bare run.
-      RESOLVED_BASELINE="$FALLOW_BASELINE"
-      RESOLVED_HEALTH_BASELINE=""
-      RESOLVED_DUPLICATION_BASELINE=""
-      case "$FALLOW_COMMAND" in
-        ""|dead-code|check|architecture) CONFIG_BASELINE_KEY=dead_code ;;
-        health) CONFIG_BASELINE_KEY=health ;;
-        duplication) CONFIG_BASELINE_KEY=duplication ;;
-        *) CONFIG_BASELINE_KEY="" ;;
-      esac
-      if [ -z "$RESOLVED_BASELINE" ] && [ -n "$CONFIG_BASELINE_KEY" ] && ! args_have_flag baseline \
-          && { [ -n "$FALLOW_COMMAND" ] || ! bare_run_skips dead-code; }; then
-        CONFIG_BASELINE_SAVES=""
-        if [ -n "$FALLOW_SAVE_BASELINE" ] || args_have_flag save-baseline; then
-          CONFIG_BASELINE_SAVES=saves
-        fi
-        load_config_baselines || true
-        RESOLVED_BASELINE=$(config_path_from_job "$(config_baseline_for_run "$CONFIG_BASELINE_KEY" "$CONFIG_BASELINE_SAVES")")
-        reject_config_control "$CONFIG_BASELINE_KEY" "$RESOLVED_BASELINE"
-      fi
-      if [ -z "$FALLOW_COMMAND" ]; then
-        RESOLVED_HEALTH_BASELINE="${FALLOW_HEALTH_BASELINE:-}"
-        if [ -z "$RESOLVED_HEALTH_BASELINE" ] && ! bare_section_flag_in_args health \
-            && ! bare_run_skips health; then
-          load_config_baselines || true
-          RESOLVED_HEALTH_BASELINE=$(config_path_from_job "$(config_baseline_for_run health)")
-          reject_config_control health "$RESOLVED_HEALTH_BASELINE"
-        fi
-        RESOLVED_DUPLICATION_BASELINE=""
-        if [ -z "$RESOLVED_DUPLICATION_BASELINE" ] && ! bare_section_flag_in_args duplication \
-            && ! bare_run_skips duplication; then
-          load_config_baselines || true
-          RESOLVED_DUPLICATION_BASELINE=$(config_path_from_job "$(config_baseline_for_run duplication)")
-          reject_config_control duplication "$RESOLVED_DUPLICATION_BASELINE"
-        fi
-      fi
-      if [ "$FALLOW_FAIL_ON_STALE_BASELINE" = "true" ]; then
-        if [ -z "$RESOLVED_BASELINE" ] && ! args_have_flag baseline \
-            && ! bare_run_has_section_baseline; then
-          # A config that fallow config cannot read can still name a
-          # baseline. An older binary rejects the baselines key there, so its
-          # error is the cause.
-          if [ "$CONFIG_BASELINES_STATE" = "failed" ]; then
-            printf '%s\n' "ERROR: FALLOW_FAIL_ON_STALE_BASELINE cannot tell whether the config names a baseline, because fallow config failed: ${CONFIG_BASELINES_ERROR}"
-          elif [ -z "$FALLOW_COMMAND" ]; then
-            echo "ERROR: FALLOW_FAIL_ON_STALE_BASELINE has no baseline to judge. Set FALLOW_BASELINE, FALLOW_HEALTH_BASELINE or the baselines section of the config, or turn the gate off."
-          else
-            echo "ERROR: FALLOW_FAIL_ON_STALE_BASELINE has no baseline to judge. Set FALLOW_BASELINE or the baselines section of the config, or turn the gate off."
-          fi
-          exit 2
-        fi
-        case "$FALLOW_COMMAND" in
-          fix|security)
-            echo "ERROR: The ${FALLOW_COMMAND} command reports no baseline staleness, so FALLOW_FAIL_ON_STALE_BASELINE cannot apply. Run the gate on dead-code, duplication or health."
-            exit 2
-            ;;
-        esac
-      fi
-      if [ "$FALLOW_COMMAND" = "fix" ] && { [ -n "$FALLOW_BASELINE" ] || [ -n "$FALLOW_SAVE_BASELINE" ]; }; then
-        echo "ERROR: The fix command does not load or save a baseline, so FALLOW_BASELINE and FALLOW_SAVE_BASELINE have no effect. Remove them, or set FALLOW_COMMAND to dead-code, duplication, health, or empty (runs all)."
-        exit 2
-      fi
-      # FALLOW_SAVE_BASELINE runs before the comparison, so a baseline re-saved
-      # to the path it is loaded from can never be stale and no gate on it can
-      # ever fire.
-      if [ -n "$FALLOW_BASELINE" ] && [ "$FALLOW_BASELINE" = "$FALLOW_SAVE_BASELINE" ]; then
-        echo "WARNING: FALLOW_BASELINE and FALLOW_SAVE_BASELINE name the same file (${FALLOW_BASELINE}). The run saves before it compares, so the baseline is rewritten from this run and can never report stale entries. Save to a different path, or drop FALLOW_SAVE_BASELINE from the job that reads the baseline."
-      fi
-      # On the bare run FALLOW_SAVE_BASELINE writes the dead-code baseline.
-      # When it names the file that a health or duplication baseline variable
-      # reads, the run replaces that baseline with one it cannot read.
-      if [ -z "$FALLOW_COMMAND" ] && [ -n "$FALLOW_SAVE_BASELINE" ]; then
-        for section_var in FALLOW_HEALTH_BASELINE RESOLVED_DUPLICATION_BASELINE; do
-          if [ "${!section_var:-}" = "$FALLOW_SAVE_BASELINE" ]; then
-            echo "WARNING: FALLOW_SAVE_BASELINE and ${section_var} name the same file (${FALLOW_SAVE_BASELINE}). On the bare run FALLOW_SAVE_BASELINE writes the dead-code baseline, so this run replaces that file with a baseline it cannot read. Save to a different path."
-          fi
-        done
-      fi
-      if [ -n "$FALLOW_AUDIT_GATE" ] && [ "$FALLOW_AUDIT_GATE" != "new-only" ] && [ "$FALLOW_AUDIT_GATE" != "all" ]; then
-        echo "ERROR: FALLOW_AUDIT_GATE must be 'new-only' or 'all', got: ${FALLOW_AUDIT_GATE}"; exit 2
-      fi
-      if [ -n "$FALLOW_AUDIT_WORSENED" ] && [ "$FALLOW_AUDIT_WORSENED" != "warn" ] && [ "$FALLOW_AUDIT_WORSENED" != "error" ] && [ "$FALLOW_AUDIT_WORSENED" != "off" ]; then
-        echo "ERROR: FALLOW_AUDIT_WORSENED must be 'warn', 'error' or 'off', got: ${FALLOW_AUDIT_WORSENED}"; exit 2
-      fi
-      if [ -n "$FALLOW_SECURITY_GATE" ] && [ "$FALLOW_SECURITY_GATE" != "new" ] && [ "$FALLOW_SECURITY_GATE" != "newly-reachable" ]; then
-        echo "ERROR: FALLOW_SECURITY_GATE must be 'new' or 'newly-reachable', got: ${FALLOW_SECURITY_GATE}"; exit 2
-      fi
-
-      for name_val in "min-tokens:$FALLOW_MIN_TOKENS" "min-lines:$FALLOW_MIN_LINES" \
-                      "max-cyclomatic:$FALLOW_MAX_CYCLOMATIC" "max-cognitive:$FALLOW_MAX_COGNITIVE" \
-                      "max-file-lines:$FALLOW_MAX_FILE_LINES" \
-                      "top:$FALLOW_TOP" "min-commits:$FALLOW_MIN_COMMITS" "threads:$FALLOW_THREADS" \
-                      "min-invocations-hot:$FALLOW_MIN_INVOCATIONS_HOT" "min-observation-volume:$FALLOW_MIN_OBSERVATION_VOLUME"; do
-        name="${name_val%%:*}"; val="${name_val#*:}"
-        if [ -n "$val" ] && ! echo "$val" | grep -qE '^[0-9]+$'; then
-          echo "ERROR: ${name} must be a positive integer, got: ${val}"; exit 2
-        fi
-      done
-      if [ -n "$FALLOW_THRESHOLD" ] && ! echo "$FALLOW_THRESHOLD" | grep -qE '^[0-9]+\.?[0-9]*$'; then
-        echo "ERROR: threshold must be a number, got: ${FALLOW_THRESHOLD}"; exit 2
-      fi
-      # max-crap accepts floating-point values; CRAP scores are non-integer.
-      if [ -n "$FALLOW_MAX_CRAP" ] && ! echo "$FALLOW_MAX_CRAP" | grep -qE '^[0-9]+\.?[0-9]*$'; then
-        echo "ERROR: max-crap must be a non-negative number, got: ${FALLOW_MAX_CRAP}"; exit 2
-      fi
-      if [ -n "$FALLOW_LOW_TRAFFIC_THRESHOLD" ] && ! echo "$FALLOW_LOW_TRAFFIC_THRESHOLD" | grep -qE '^[0-9]+\.?[0-9]*$'; then
-        echo "ERROR: low-traffic-threshold must be a non-negative number, got: ${FALLOW_LOW_TRAFFIC_THRESHOLD}"; exit 2
       fi
 
       # ── Auto changed-since in MR context ───────────────────────────
@@ -889,16 +545,6 @@ variables:
           echo "fallow: warning [shallow-clone]: could not produce unified diff for line-level finding scoping. Set GIT_DEPTH: \"0\" in the pipeline to enable line-precision."
         fi
       fi
-      # The capability probe: an older CLI has `fallow mutation` but cannot
-      # render its result. A pipe into `grep -q` could fail under pipefail.
-      export FALLOW_HAS_MUTATION_REPORT=false
-      if [ "${FALLOW_MUTATION:-false}" = "true" ]; then
-        REPORT_HELP=$(fallow report --help 2> /dev/null || true)
-        case "$REPORT_HELP" in
-          *--mutation-report*) FALLOW_HAS_MUTATION_REPORT=true ;;
-        esac
-      fi
-
       # ── Mutation testing ───────────────────────────────────────────
       # Runs before the analysis: the run refuses a dirty worktree, and the
       # analysis writes its result files into the project directory.
@@ -922,10 +568,6 @@ variables:
         # comment.sh and review.sh.
         export FALLOW_MUTATION_STATUS_FILE="$PWD/fallow-mutation-status.json"
         export FALLOW_MUTATION_RESULTS_FILE="$PWD/fallow-mutation.json"
-        if [ "${FALLOW_HAS_MUTATION_REPORT:-false}" != "true" ]; then
-          CLI_VERSION_TEXT=$(fallow --version 2> /dev/null | head -n 1 || true)
-          echo "WARNING: Mutation results are not in the MR comment, the review or the Code Quality report: ${CLI_VERSION_TEXT:-this fallow version} cannot render them. Use fallow ${MUTATION_REPORT_VERSION:-the latest version} or later."
-        fi
       fi
 
       # ── Diff for line-level finding scoping ────────────────────────
@@ -942,185 +584,82 @@ variables:
         cp "$SCOPE_DIFF" fallow-mr.diff
       fi
 
-      # ── Build CLI arguments ──────────────────────────────────────────
-      # Analyze once as JSON. Secondary CI formats are rendered from that
-      # artifact so semantic and syntactic findings cannot drift between runs.
+
       ARGS=()
-      # Rule filter flags this template added, recorded so the
-      # stale-baseline gate's unscoped re-run can remove exactly those.
-      RULE_FLAGS=()
       [ -n "$FALLOW_COMMAND" ] && ARGS+=("$FALLOW_COMMAND")
       ARGS+=(--root "$FALLOW_ROOT" --quiet --format json)
-
-      [ -n "$FALLOW_CONFIG" ]           && ARGS+=(--config "$FALLOW_CONFIG")
-      [ "$FALLOW_PRODUCTION" = "true" ] && ARGS+=(--production)
-      if [ -z "$FALLOW_COMMAND" ]; then
-        [ "$FALLOW_PRODUCTION_DEAD_CODE" = "true" ] && ARGS+=(--production-dead-code)
-        [ "$FALLOW_PRODUCTION_HEALTH" = "true" ] && ARGS+=(--production-health)
-        [ "$FALLOW_PRODUCTION_DUPLICATION" = "true" ] && ARGS+=(--production-duplication)
+      [ -n "${FALLOW_CONFIG:-}" ] && ARGS+=(--config "$FALLOW_CONFIG")
+      [ "${FALLOW_PRODUCTION:-}" = true ] && ARGS+=(--production)
+      [ -n "${FALLOW_CHANGED_SINCE:-}" ] && ARGS+=(--changed-since "$FALLOW_CHANGED_SINCE")
+      [ -n "${FALLOW_WORKSPACE:-}" ] && ARGS+=(--workspace "$FALLOW_WORKSPACE")
+      [ -n "${FALLOW_CHANGED_WORKSPACES:-}" ] && ARGS+=(--changed-workspaces "$FALLOW_CHANGED_WORKSPACES")
+      [ "${FALLOW_NO_CACHE:-}" = true ] && ARGS+=(--no-cache)
+      [ -n "${FALLOW_THREADS:-}" ] && ARGS+=(--threads "$FALLOW_THREADS")
+      case "${FALLOW_TYPE_AWARE:-}" in
+        true) ARGS+=(--type-aware) ;;
+        false) ARGS+=(--no-type-aware) ;;
+      esac
+      if [ "$FALLOW_COMMAND" != fix ] && [ "${FALLOW_REPORT_ONLY:-false}" = true ]; then
+        ARGS+=(--report-only)
       fi
-      [ -n "$FALLOW_CHANGED_SINCE" ]    && ARGS+=(--changed-since "$FALLOW_CHANGED_SINCE")
-      [ -n "$FALLOW_BASELINE" ]         && ARGS+=(--baseline "$FALLOW_BASELINE")
-      [ -n "$FALLOW_SAVE_BASELINE" ]    && ARGS+=(--save-baseline "$FALLOW_SAVE_BASELINE")
-      [ -n "$FALLOW_WORKSPACE" ]        && ARGS+=(--workspace "$FALLOW_WORKSPACE")
-      [ -n "$FALLOW_CHANGED_WORKSPACES" ] && ARGS+=(--changed-workspaces "$FALLOW_CHANGED_WORKSPACES")
-      [ "$FALLOW_NO_CACHE" = "true" ]   && ARGS+=(--no-cache)
-      [ -n "$FALLOW_THREADS" ]          && ARGS+=(--threads "$FALLOW_THREADS")
-
-      TYPE_AWARE_CLI_ENABLED=false
-      if [ "$FALLOW_TYPE_AWARE" = "false" ] && \
-         { [ -n "$FALLOW_TYPE_AWARE_PROJECTS" ] || [ -n "$FALLOW_TYPE_AWARE_REQUIRE" ]; }; then
-        echo "ERROR: FALLOW_TYPE_AWARE=false conflicts with type-aware projects or completeness policy."
-        exit 2
-      fi
-      if [ "$FALLOW_TYPE_AWARE" = "true" ]; then
-        ARGS+=(--type-aware)
-        TYPE_AWARE_CLI_ENABLED=true
-      fi
-      if [ -n "$FALLOW_TYPE_AWARE_PROJECTS" ]; then
-        if [ "$TYPE_AWARE_CLI_ENABLED" != "true" ]; then
-          ARGS+=(--type-aware)
-          TYPE_AWARE_CLI_ENABLED=true
-        fi
-        IFS=',' read -ra TYPE_AWARE_PROJECTS <<< "$FALLOW_TYPE_AWARE_PROJECTS"
-        for project in "${TYPE_AWARE_PROJECTS[@]}"; do
-          project="$(echo "$project" | xargs)"
-          [ -n "$project" ] && ARGS+=(--type-aware-project "$project")
-        done
-      fi
-      if [ -n "$FALLOW_TYPE_AWARE_REQUIRE" ]; then
-        if [ "$TYPE_AWARE_CLI_ENABLED" != "true" ]; then
-          ARGS+=(--type-aware)
-          TYPE_AWARE_CLI_ENABLED=true
-        fi
-        ARGS+=(--type-aware-require "$FALLOW_TYPE_AWARE_REQUIRE")
-      fi
-
-      # Empty GitLab variables are still exported. Remove them so the CLI can
-      # distinguish "unset, defer to repository config" from an invalid empty
-      # environment override. Explicit false remains exported to disable a
-      # repository-level typeAware.enabled setting.
-      [ -z "$FALLOW_TYPE_AWARE" ] && unset FALLOW_TYPE_AWARE
-      unset FALLOW_TYPE_AWARE_PROJECTS FALLOW_TYPE_AWARE_REQUIRE
-
-      if [ -z "$FALLOW_COMMAND" ]; then
-        [ -n "$FALLOW_ONLY" ] && ARGS+=(--only "$FALLOW_ONLY")
+      [ "${FALLOW_FAIL_ON_STALE_BASELINE:-}" = true ] && ARGS+=(--fail-on-stale-baseline)
+      [ -n "${FALLOW_SAVE_BASELINE:-}" ] && ARGS+=(--save-baseline "$FALLOW_SAVE_BASELINE")
+      if [ -z "$FALLOW_COMMAND" ] || [ "$FALLOW_COMMAND" = audit ]; then
         [ -n "${FALLOW_ONLY_ANALYSES:-}" ] && ARGS+=(--only-analyses "$FALLOW_ONLY_ANALYSES")
-        [ -n "$FALLOW_SKIP" ] && ARGS+=(--skip "$FALLOW_SKIP")
         [ -n "${FALLOW_SKIP_ANALYSES:-}" ] && ARGS+=(--skip-analyses "$FALLOW_SKIP_ANALYSES")
       fi
 
+      CI_BASELINE=""
+      if [ -z "$FALLOW_COMMAND" ] || [ "$FALLOW_COMMAND" = audit ]; then
+        CI_BASELINE="${FALLOW_BASELINE:-}"
+      elif [ -n "${FALLOW_BASELINE:-}" ]; then
+        ARGS+=(--baseline "$FALLOW_BASELINE")
+      fi
+      [ -n "${FALLOW_ONLY_RULES:-}" ] && ARGS+=("--only-rules=$FALLOW_ONLY_RULES")
+      [ -n "${FALLOW_SKIP_RULES:-}" ] && ARGS+=("--skip-rules=$FALLOW_SKIP_RULES")
       case "$FALLOW_COMMAND" in
-        dead-code|check)
-          if [ -n "$RULE_LIST_FLAG" ]; then
-            ARGS+=("$RULE_LIST_FLAG")
-            RULE_FLAGS+=("$RULE_LIST_FLAG")
-          fi
-          [ "$FALLOW_INCLUDE_ENTRY_EXPORTS" = "true" ] && ARGS+=(--include-entry-exports)
-          [ "$FALLOW_FAIL_ON_REGRESSION" = "true" ] && ARGS+=(--fail-on-regression)
-          [ -n "$FALLOW_TOLERANCE" ] && [ "$FALLOW_TOLERANCE" != "0" ] && ARGS+=(--tolerance "$FALLOW_TOLERANCE")
-          [ -n "$FALLOW_REGRESSION_BASELINE" ] && ARGS+=(--regression-baseline "$FALLOW_REGRESSION_BASELINE")
-          [ -n "$FALLOW_SAVE_REGRESSION_BASELINE" ] && ARGS+=(--save-regression-baseline "$FALLOW_SAVE_REGRESSION_BASELINE")
-          ;;
-        architecture)
-          if [ -n "$RULE_LIST_FLAG" ]; then
-            ARGS+=("$RULE_LIST_FLAG")
-            RULE_FLAGS+=("$RULE_LIST_FLAG")
-          fi
-          [ "$FALLOW_FAIL_ON_REGRESSION" = "true" ] && ARGS+=(--fail-on-regression)
-          [ -n "$FALLOW_TOLERANCE" ] && [ "$FALLOW_TOLERANCE" != "0" ] && ARGS+=(--tolerance "$FALLOW_TOLERANCE")
-          [ -n "$FALLOW_REGRESSION_BASELINE" ] && ARGS+=(--regression-baseline "$FALLOW_REGRESSION_BASELINE")
-          [ -n "$FALLOW_SAVE_REGRESSION_BASELINE" ] && ARGS+=(--save-regression-baseline "$FALLOW_SAVE_REGRESSION_BASELINE")
-          ;;
-        duplication)
-          ARGS+=(--mode "${FALLOW_DUPLICATION_MODE:-exact}")
-          [ -n "$FALLOW_MIN_TOKENS" ]          && ARGS+=(--min-tokens "$FALLOW_MIN_TOKENS")
-          [ -n "$FALLOW_MIN_LINES" ]           && ARGS+=(--min-lines "$FALLOW_MIN_LINES")
-          [ -n "$FALLOW_THRESHOLD" ]           && ARGS+=(--threshold "$FALLOW_THRESHOLD")
-          [ "$FALLOW_SKIP_LOCAL" = "true" ]    && ARGS+=(--skip-local)
-          [ "$FALLOW_CROSS_LANGUAGE" = "true" ] && ARGS+=(--cross-language)
-          [ "$FALLOW_IGNORE_IMPORTS" = "true" ] && ARGS+=(--ignore-imports)
-          [ -n "$FALLOW_TOP" ]                 && ARGS+=(--top "$FALLOW_TOP")
-          ;;
-        health)
-          [ -n "$FALLOW_MAX_CYCLOMATIC" ]     && ARGS+=(--max-cyclomatic "$FALLOW_MAX_CYCLOMATIC")
-          [ -n "$FALLOW_MAX_COGNITIVE" ]      && ARGS+=(--max-cognitive "$FALLOW_MAX_COGNITIVE")
-          [ -n "$FALLOW_MAX_CRAP" ]           && ARGS+=(--max-crap "$FALLOW_MAX_CRAP")
-          [ -n "$FALLOW_MAX_FILE_LINES" ]     && ARGS+=(--max-file-lines "$FALLOW_MAX_FILE_LINES")
-          [ -n "$FALLOW_COVERAGE" ]           && ARGS+=(--coverage "$FALLOW_COVERAGE")
-          [ -n "$FALLOW_PRODUCTION_COVERAGE" ] && ARGS+=(--runtime-coverage "$FALLOW_PRODUCTION_COVERAGE")
-          [ -n "$FALLOW_COVERAGE_ROOT" ]      && ARGS+=(--coverage-root "$FALLOW_COVERAGE_ROOT")
-          [ -n "$FALLOW_MIN_INVOCATIONS_HOT" ] && ARGS+=(--min-invocations-hot "$FALLOW_MIN_INVOCATIONS_HOT")
-          [ -n "$FALLOW_MIN_OBSERVATION_VOLUME" ] && ARGS+=(--min-observation-volume "$FALLOW_MIN_OBSERVATION_VOLUME")
-          [ -n "$FALLOW_LOW_TRAFFIC_THRESHOLD" ] && ARGS+=(--low-traffic-threshold "$FALLOW_LOW_TRAFFIC_THRESHOLD")
-          [ -n "$FALLOW_TOP" ]                && ARGS+=(--top "$FALLOW_TOP")
-          [ -n "$FALLOW_SORT" ]               && ARGS+=(--sort "$FALLOW_SORT")
-          [ "$FALLOW_SCORE" = "true" ]        && ARGS+=(--score)
-          [ "$FALLOW_FILE_SCORES" = "true" ]  && ARGS+=(--file-scores)
-          [ "$FALLOW_HOTSPOTS" = "true" ]     && ARGS+=(--hotspots)
-          [ "$FALLOW_TARGETS" = "true" ]      && ARGS+=(--targets)
-          [ "$FALLOW_COMPLEXITY" = "true" ]   && ARGS+=(--complexity)
-          [ -n "$FALLOW_SINCE" ]              && ARGS+=(--since "$FALLOW_SINCE")
-          [ -n "$FALLOW_MIN_COMMITS" ]        && ARGS+=(--min-commits "$FALLOW_MIN_COMMITS")
-          [ -n "$FALLOW_MIN_SEVERITY" ]       && ARGS+=(--min-severity "$FALLOW_MIN_SEVERITY")
-          if [ -n "$FALLOW_MIN_SCORE" ]; then
-            ARGS+=(--min-score "$FALLOW_MIN_SCORE")
-            # --min-score implies --score, a section selector: without this the
-            # envelope carries the score and nothing else, and the Code Quality
-            # report and the merge-request note both render empty.
-            if [ "$FALLOW_COMPLEXITY" != "true" ] && [ "$FALLOW_FILE_SCORES" != "true" ]; then
-              ARGS+=(--complexity)
-            fi
-          fi
-          if [ -n "$FALLOW_SAVE_SNAPSHOT" ]; then
-            if [ "$FALLOW_SAVE_SNAPSHOT" = "true" ]; then
-              ARGS+=(--save-snapshot)
-            else
-              ARGS+=(--save-snapshot "$FALLOW_SAVE_SNAPSHOT")
-            fi
-          fi
-          [ "$FALLOW_TREND" = "true" ]        && ARGS+=(--trend)
-          ;;
         audit)
-          [ "$FALLOW_PRODUCTION_DEAD_CODE" = "true" ] && ARGS+=(--production-dead-code)
-          [ "$FALLOW_PRODUCTION_HEALTH" = "true" ] && ARGS+=(--production-health)
-          [ "$FALLOW_PRODUCTION_DUPLICATION" = "true" ] && ARGS+=(--production-duplication)
-          [ -n "$FALLOW_AUDIT_DEAD_CODE_BASELINE" ] && ARGS+=(--dead-code-baseline "$FALLOW_AUDIT_DEAD_CODE_BASELINE")
-          [ -n "$FALLOW_AUDIT_HEALTH_BASELINE" ] && ARGS+=(--health-baseline "$FALLOW_AUDIT_HEALTH_BASELINE")
-          [ -n "$FALLOW_AUDIT_DUPLICATION_BASELINE" ] && ARGS+=(--duplication-baseline "$FALLOW_AUDIT_DUPLICATION_BASELINE")
-          [ -n "$FALLOW_MAX_CRAP" ]           && ARGS+=(--max-crap "$FALLOW_MAX_CRAP")
-          [ -n "$FALLOW_COVERAGE" ]           && ARGS+=(--coverage "$FALLOW_COVERAGE")
-          [ -n "$FALLOW_COVERAGE_ROOT" ]      && ARGS+=(--coverage-root "$FALLOW_COVERAGE_ROOT")
-          [ -n "$FALLOW_AUDIT_GATE" ]         && ARGS+=(--gate "$FALLOW_AUDIT_GATE")
-          [ -n "$FALLOW_AUDIT_WORSENED" ]     && ARGS+=(--worsened "$FALLOW_AUDIT_WORSENED")
-          [ "$FALLOW_INCLUDE_ENTRY_EXPORTS" = "true" ] && ARGS+=(--include-entry-exports)
-          [ -n "$FALLOW_ONLY" ]               && ARGS+=(--only "$FALLOW_ONLY")
-          [ -n "${FALLOW_ONLY_ANALYSES:-}" ] && ARGS+=(--only-analyses "$FALLOW_ONLY_ANALYSES")
-          [ -n "$FALLOW_SKIP" ]               && ARGS+=(--skip "$FALLOW_SKIP")
-          [ -n "${FALLOW_SKIP_ANALYSES:-}" ] && ARGS+=(--skip-analyses "$FALLOW_SKIP_ANALYSES")
+          [ -n "${FALLOW_AUDIT_GATE:-}" ] && ARGS+=(--gate "$FALLOW_AUDIT_GATE")
+          [ -n "${FALLOW_AUDIT_WORSENED:-}" ] && ARGS+=(--worsened "$FALLOW_AUDIT_WORSENED")
           ;;
         security)
-          [ -n "$FALLOW_SECURITY_GATE" ] && ARGS+=(--gate "$FALLOW_SECURITY_GATE")
+          [ -n "${FALLOW_SECURITY_GATE:-}" ] && ARGS+=(--gate "$FALLOW_SECURITY_GATE")
+          ;;
+        health)
+          [ -n "${FALLOW_MIN_SCORE:-}" ] && ARGS+=(--min-score "$FALLOW_MIN_SCORE" --complexity)
+          [ -n "${FALLOW_MIN_SEVERITY:-}" ] && ARGS+=(--min-severity "$FALLOW_MIN_SEVERITY")
+          [ -n "${FALLOW_PRODUCTION_COVERAGE:-}" ] && ARGS+=(--runtime-coverage "$FALLOW_PRODUCTION_COVERAGE")
           ;;
         fix)
-          [ "$FALLOW_DRY_RUN" = "true" ] && ARGS+=(--dry-run) || ARGS+=(--yes)
-          ;;
-        "")
-          [ "$FALLOW_SCORE" = "true" ]        && ARGS+=(--score)
-          [ "$FALLOW_TREND" = "true" ]        && ARGS+=(--trend)
-          [ -n "$FALLOW_COVERAGE" ]           && ARGS+=(--coverage "$FALLOW_COVERAGE")
-          [ -n "$FALLOW_COVERAGE_ROOT" ]      && ARGS+=(--coverage-root "$FALLOW_COVERAGE_ROOT")
-          if [ -n "$FALLOW_SAVE_SNAPSHOT" ]; then
-            if [ "$FALLOW_SAVE_SNAPSHOT" = "true" ]; then
-              ARGS+=(--save-snapshot)
-            else
-              ARGS+=(--save-snapshot "$FALLOW_SAVE_SNAPSHOT")
-            fi
-          fi
-          [ -n "${FALLOW_HEALTH_BASELINE:-}" ] && ARGS+=(--health-baseline "$FALLOW_HEALTH_BASELINE")
+          ARGS+=(--dry-run)
           ;;
       esac
+      case "$FALLOW_COMMAND" in
+        ""|dead-code|architecture)
+          [ "${FALLOW_FAIL_ON_REGRESSION:-}" = true ] && ARGS+=(--fail-on-regression)
+          [ "${FALLOW_TOLERANCE:-0}" != 0 ] && ARGS+=(--tolerance "$FALLOW_TOLERANCE")
+          [ -n "${FALLOW_REGRESSION_BASELINE:-}" ] && ARGS+=(--regression-baseline "$FALLOW_REGRESSION_BASELINE")
+          [ -n "${FALLOW_SAVE_REGRESSION_BASELINE:-}" ] && ARGS+=(--save-regression-baseline "$FALLOW_SAVE_REGRESSION_BASELINE")
+          ;;
+      esac
+      case "$FALLOW_COMMAND" in
+        ""|health|audit)
+          [ -n "${FALLOW_COVERAGE:-}" ] && ARGS+=(--coverage "$FALLOW_COVERAGE")
+          [ -n "${FALLOW_COVERAGE_ROOT:-}" ] && ARGS+=(--coverage-root "$FALLOW_COVERAGE_ROOT")
+          ;;
+      esac
+      if [ -z "$FALLOW_COMMAND" ] || [ "$FALLOW_COMMAND" = health ]; then
+        [ "${FALLOW_SCORE:-}" = true ] && ARGS+=(--score)
+        [ "${FALLOW_TREND:-}" = true ] && ARGS+=(--trend)
+        case "${FALLOW_SAVE_SNAPSHOT:-}" in
+          "") ;;
+          true) ARGS+=(--save-snapshot) ;;
+          *) ARGS+=(--save-snapshot "$FALLOW_SAVE_SNAPSHOT") ;;
+        esac
+      fi
 
+      if [ -z "${FALLOW_PRODUCTION:-}" ]; then unset FALLOW_PRODUCTION; fi
+      if [ -z "${FALLOW_TYPE_AWARE:-}" ]; then unset FALLOW_TYPE_AWARE; fi
       EXTRA_ARGS=()
       RUN_ARGS=("${ARGS[@]}")
       if [ -n "$FALLOW_ARGS" ]; then
@@ -1135,6 +674,10 @@ variables:
       for ((i = 0; i < ${#EXTRA_ARGS[@]}; i++)); do
         arg="${EXTRA_ARGS[$i]}"
         case "$arg" in
+          --plan|--plan=*|--yes|--force|--dry-run=false)
+            if [ -z "$FALLOW_COMMAND" ] || [ "$FALLOW_COMMAND" = fix ]; then refuse_fix_apply; fi
+            FILTERED_EXTRA_ARGS+=("$arg")
+            ;;
           --report-path-prefix|--annotations-path-prefix)
             if [ $((i + 1)) -ge "${#EXTRA_ARGS[@]}" ]; then
               echo "ERROR: ${arg} requires a prefix value"
@@ -1156,627 +699,107 @@ variables:
         EXTRA_ARGS=("${FILTERED_EXTRA_ARGS[@]}")
         RUN_ARGS+=("${EXTRA_ARGS[@]}")
       fi
-
-      # ── Run analysis ─────────────────────────────────────────────────
-      {
-        printf '%s\0' "${RUN_ARGS[@]}"
-      } > fallow-analysis-args.bin
-
-      echo "Running: fallow ${RUN_ARGS[*]}"
-      set +e
-      fallow "${RUN_ARGS[@]}" > fallow-results.json 2> fallow-stderr.log
-      FALLOW_EXIT_CODE=$?
-      set -e
-      if [ "$FALLOW_EXIT_CODE" -ne 0 ] && \
-         { [ ! -s fallow-results.json ] || ! jq -e '.' fallow-results.json > /dev/null 2>&1; }; then
-        echo "ERROR: Fallow failed to run"
-        [ -s fallow-stderr.log ] && cat fallow-stderr.log
-        [ -s fallow-results.json ] && cat fallow-results.json
+      RESULTS_FILE=fallow-results.json
+      if ! FALLOW_CI_FINDINGS="${FALLOW_FAIL_ON_FINDINGS:-true}" \
+        FALLOW_CI_BASELINE="$CI_BASELINE" \
+        FALLOW_CI_EMPTY_ANALYSIS="${FALLOW_FAIL_ON_EMPTY_ANALYSIS:-false}" \
+        fallow "${RUN_ARGS[@]}" > "$RESULTS_FILE" 2> fallow-stderr.log && [ ! -s "$RESULTS_FILE" ]; then
+        cat fallow-stderr.log
         exit 2
       fi
-      if jq -e '.error == true' fallow-results.json > /dev/null 2>&1; then
-        MESSAGE=$(jq -r '.message // "Fallow failed"' fallow-results.json)
-        EXIT_CODE=$(jq -r '.exit_code // 2' fallow-results.json)
-        echo "ERROR: ${MESSAGE}"
-        exit "$EXIT_CODE"
+      if ! jq -se 'length == 1 and (.[0] | .protocol_version == 1
+          and (.exit_code | type == "number" and floor == . and . >= 0 and . <= 255)
+          and (.error == true or (.summary.total_findings | type == "number" and floor == . and . >= 0)))' "$RESULTS_FILE" >/dev/null; then
+        echo "ERROR: Expected one Fallow v4 report with protocol_version 1, exit_code and summary.total_findings."
+        exit 2
+      fi
+      REPORT_EXIT=$(jq -r '.exit_code' "$RESULTS_FILE")
+      if jq -e '.error == true' "$RESULTS_FILE" >/dev/null; then
+        MESSAGE=$(jq -r '.message // "Fallow failed"' "$RESULTS_FILE")
+        echo "ERROR: $MESSAGE"
+        exit "$REPORT_EXIT"
+      fi
+      FINDINGS=$(jq -r '.summary.total_findings' "$RESULTS_FILE")
+      echo "Fallow reported $FINDINGS finding(s)."
+
+      # Gate names reach the runner output file. Accept only identifiers.
+      gate_names() {
+        jq -sr --arg status "$1" '
+          [ .[] | (.gate_outcomes // {}) | to_entries[]
+            | select(.key | test("^[a-z][a-z0-9-]*\\z"))
+            | select(.value.status == $status) | .key ] | unique | join(",")
+        ' "${GATE_REPORTS[@]}"
+      }
+      GATE_REPORTS=("$RESULTS_FILE")
+      if [ -s "${FALLOW_MUTATION_RESULTS_FILE:-}" ] && jq -e 'type == "object"' "$FALLOW_MUTATION_RESULTS_FILE" >/dev/null 2>&1; then
+        GATE_REPORTS+=("$FALLOW_MUTATION_RESULTS_FILE")
+      fi
+      GATE_FAILED_NAMES=$(gate_names fail)
+      GATE_WARNED_NAMES=$(gate_names warn)
+      GATE_SKIPPED_NAMES=$(gate_names skipped)
+      GATE_PASSED_NAMES=$(gate_names pass)
+      if [ -n "$GATE_FAILED_NAMES" ]; then
+        echo "Fallow gates with status fail: $GATE_FAILED_NAMES"
+      fi
+      ANALYSIS_DEGRADED=false
+      DEGRADED_SUMMARY=$(jq -r '
+        [ (.workspace_diagnostics // [])[] | select(.degrades_analysis == true) | .kind ] | unique
+        | join(", ")
+      ' "$RESULTS_FILE" || true)
+      if [ -n "$DEGRADED_SUMMARY" ]; then
+        ANALYSIS_DEGRADED=true
+        echo "WARNING: Fallow ran with degraded inputs: ${DEGRADED_SUMMARY}. Some findings or scores were computed over less than the whole project, or from an input that did not load."
+      fi
+      # The CLI migration note goes to the debug log. Show it in the job log too.
+      HIDDEN_MISPLACED=$(jq -r '.misplaced_dependencies_hidden | numbers | select(. > 0)' "$RESULTS_FILE" || true)
+      if [ -n "$HIDDEN_MISPLACED" ]; then
+        echo "WARNING: Fallow excluded ${HIDDEN_MISPLACED} misplaced dependency findings before baselines. Set FALLOW_ONLY_RULES to unused-deps,misplaced-deps to keep the v3 selection."
+      fi
+      REQUESTED_RULES_OFF=$(jq -r '
+        [ (.workspace_diagnostics // [])[] | select(.kind == "requested-rule-off") | "\(.rule) (\(.flag))" ]
+        | join(", ")
+      ' "$RESULTS_FILE" || true)
+      if [ -n "$REQUESTED_RULES_OFF" ]; then
+        echo "WARNING: Fallow did not run these requested checks because their rules are off in config: ${REQUESTED_RULES_OFF}. Set each rule to error or warn to run the check."
+      fi
+      REQUESTS_UNAPPLIED=$(jq -r '
+        [ (.request_outcomes // {}) | to_entries[]
+          | select(.value.status != "applied" and .value.affects == "scope")
+          | if .value.reason then "\(.key) (\(.value.reason))" else .key end ]
+        | join(", ")
+      ' "$RESULTS_FILE" || true)
+      if [ -n "$REQUESTS_UNAPPLIED" ]; then
+        echo "WARNING: Fallow could not apply: ${REQUESTS_UNAPPLIED}. The findings below cover more of the project than was requested, so do not read this run as scoped to the change."
+      fi
+      REQUESTS_EMPTY_SCOPE=$(jq -r '
+        [ (.request_outcomes // {}) | to_entries[]
+          | select(.value.status == "applied" and .value.affects == "scope" and .value.scope_size == 0)
+          | .key ]
+        | join(", ")
+      ' "$RESULTS_FILE" || true)
+      if [ -n "$REQUESTS_EMPTY_SCOPE" ]; then
+        echo "WARNING: Fallow applied ${REQUESTS_EMPTY_SCOPE} over an empty scope, so no finding could survive it and the report below is clean because nothing was analyzable. Check the diff or ref this run was given before reading it as a clean result."
       fi
 
-      # ── Baseline staleness and the opt-in stale-baseline gate ───────
-      # The CLI reports both on stderr only, which --quiet removes, so neither
-      # reached a template user (issue #2673). Read them from the envelope:
-      # gate_trips is the same boolean --fail-on-stale-baseline exits on, so
-      # the rule stays in Rust instead of being restated in jq here.
-      #
-      # A scoped run checks the baseline again over the whole project.
-      # A required comparison that cannot run exits 2 after report publication.
-      STALE_BASELINE_GATE_FAILED=false
-      BASELINE_STALENESS_JQ='.baseline_staleness.dead_code // .baseline_staleness // .summary.baseline_staleness // .check.baseline_staleness // empty'
-
-      staleness_selector() {
-        case "$1" in
-          .dead_code) key=dead_code ;;
-          .duplication) key=duplication ;;
-          .health.summary|.complexity.summary) key=health ;;
-          *) return 1 ;;
-        esac
-        printf '.baseline_staleness.%s // %s.baseline_staleness // empty' "$key" "$1"
-      }
-
-      # `section` selects which staleness object to read: empty for the
-      # single-analysis commands, whose object the // chain finds, or one section
-      # prefix for audit, which carries up to three and whose first-match chain
-      # would report one of them under every label.
-      read_staleness_field() {
-        local file=$1 field=$2 section=${3:-}
-        local selector="${BASELINE_STALENESS_JQ}"
-        if [ -n "$section" ]; then
-          selector=$(staleness_selector "$section")
-        fi
-        # `// empty` cannot be used here: jq treats `false` as absent, which
-        # would silently blank `change_scoped: false` and `gate_trips: false`.
-        jq -r --arg field "$field" \
-          "(${selector}) | if has(\$field) then .[\$field] else empty end" \
-          "$file" || true
-      }
-
-      # scope_reasons needs its own reader: it is an array, and the scalar
-      # reader above returns the raw jq rendering of one, not a log line.
-      read_staleness_scope_reasons() {
-        local file=$1 section=${2:-} selector="${BASELINE_STALENESS_JQ}"
-        if [ -n "$section" ]; then
-          selector=$(staleness_selector "$section")
-        fi
-        jq -r "(${selector}) | (.scope_reasons // []) | join(\", \")" \
-          "$file" || true
-      }
-
-      # saved_by names the command that wrote a baseline another command
-      # saved. The value set is open, so any kebab-case token passes. Any other
-      # value reads as absent, so a log line never quotes unexpected text. The
-      # jq selector keeps only a string, so a literal null is absent here and
-      # never the text "null".
-      read_staleness_saved_by() {
-        local file=$1 section=${2:-} selector="${BASELINE_STALENESS_JQ}" value
-        if [ -n "$section" ]; then
-          selector=$(staleness_selector "$section")
-        fi
-        value=$(jq -r "(${selector}) | .saved_by? | strings" "$file" || true)
-        case "$value" in
-          ""|*[!a-z-]*) ;;
-          *) printf '%s' "$value" ;;
-        esac
-      }
-
-      read_all_staleness_fields() {
-        local file=$1
-        BASELINE_ENTRIES=$(read_staleness_field "$file" baseline_entries)
-        BASELINE_STALE_ENTRIES=$(read_staleness_field "$file" stale_entries)
-        BASELINE_TIGHTENABLE_ENTRIES=$(read_staleness_field "$file" tightenable_entries)
-        BASELINE_ADVISORY=$(read_staleness_field "$file" warning)
-        BASELINE_GATE_TRIPS=$(read_staleness_field "$file" gate_trips)
-        BASELINE_CHANGE_SCOPED=$(read_staleness_field "$file" change_scoped)
-        BASELINE_UNRECOGNISED=$(read_staleness_field "$file" unrecognised_format)
-        BASELINE_SAVED_BY=$(read_staleness_saved_by "$file")
-        BASELINE_SCOPE_REASONS=$(read_staleness_scope_reasons "$file")
-      }
-
-      read_all_staleness_fields fallow-results.json
-
-      # Production mode and workspace scoping are the user's own choice about
-      # what to analyze, so they are never removed and a run narrowed by them
-      # stands down instead. The binary reports production only when the run and
-      # the file differ, so a production run stays eligible when the file was
-      # saved in production mode. The re-read keeps --production.
-      #
-      # Driven by the run's own scope_reasons when the binary reports them, so
-      # scoping smuggled through FALLOW_ARGS is visible here instead of sending
-      # the template into a re-read that comes back narrowed anyway. A binary
-      # that predates the member falls back to the variable-based guess.
-      BASELINE_REMOVABLE_SCOPE_REASONS="diff changed-since package-baselines changed-files scope file rule-filter"
-
-      # An argument replaces the reasons of FALLOW_BASELINE, for a bare-run
-      # section baseline that carries its own staleness object.
-      template_can_rerun_unscoped() {
-        local reasons="${BASELINE_SCOPE_REASONS:-}"
-        if [ $# -gt 0 ]; then
-          reasons=$1
-        fi
-        if [ -n "$reasons" ]; then
-          local reason
-          for reason in $(printf '%s' "$reasons" | tr ',' ' '); do
-            case " ${BASELINE_REMOVABLE_SCOPE_REASONS} " in
-              *" ${reason} "*) ;;
-              *) return 1 ;;
-            esac
-          done
-          return 0
-        fi
-        if [ "$FALLOW_PRODUCTION" = "true" ]; then return 1; fi
-        if [ "$FALLOW_PRODUCTION_DEAD_CODE" = "true" ]; then return 1; fi
-        if [ "$FALLOW_PRODUCTION_HEALTH" = "true" ]; then return 1; fi
-        if [ "$FALLOW_PRODUCTION_DUPLICATION" = "true" ]; then return 1; fi
-        if [ -n "$FALLOW_WORKSPACE" ]; then return 1; fi
-        if [ -n "$FALLOW_CHANGED_WORKSPACES" ]; then return 1; fi
-        return 0
-      }
-
-      # An element-wise copy of the analysis argv without the flags that write
-      # to the workspace. A second analysis run must not save a baseline or a
-      # snapshot again. Never rebuilt from $FALLOW_ARGS: re-splitting user
-      # input would reintroduce word splitting.
-      build_read_only_args() {
-        READ_ONLY_ARGS=()
-        local skip_next=false skip_next_if_value=false arg
-        for arg in "${RUN_ARGS[@]}"; do
-          if [ "$skip_next" = "true" ]; then
-            skip_next=false
-            continue
-          fi
-          # --save-snapshot takes an optional value, so its argument is only
-          # the next element when that element is not itself a flag.
-          if [ "$skip_next_if_value" = "true" ]; then
-            skip_next_if_value=false
-            case "$arg" in
-              --*) ;;
-              *) continue ;;
-            esac
-          fi
-          case "$arg" in
-            --save-baseline|--save-regression-baseline)
-              skip_next=true
-              continue
-              ;;
-            --save-baseline=*|--save-regression-baseline=*|--save-snapshot=*)
-              continue
-              ;;
-            --save-snapshot)
-              skip_next_if_value=true
-              continue
-              ;;
-          esac
-          READ_ONLY_ARGS+=("$arg")
-        done
-      }
-
-      # The read-only argv with every narrowing flag removed too.
-      build_stale_gate_args() {
-        GATE_ARGS=()
-        local skip_next=false arg dropped flag
-        build_read_only_args
-        for arg in "${READ_ONLY_ARGS[@]}"; do
-          if [ "$skip_next" = "true" ]; then
-            skip_next=false
-            continue
-          fi
-          case "$arg" in
-            --changed-since|--scope|--file)
-              skip_next=true
-              continue
-              ;;
-            --changed-since=*|--scope=*|--file=*)
-              continue
-              ;;
-            --fail-on-regression|--yes)
-              continue
-              ;;
-          esac
-          dropped=false
-          for flag in ${RULE_FLAGS[@]+"${RULE_FLAGS[@]}"}; do
-            if [ "$arg" = "$flag" ]; then
-              dropped=true
-              break
-            fi
-          done
-          if [ "$dropped" = "true" ]; then
-            continue
-          fi
-          GATE_ARGS+=("$arg")
-        done
-        # The package map comes from the config, so dropping flags does not
-        # remove it; the re-read turns it off. Only a binary that reports the
-        # reason receives the flag, so an older binary never sees it.
-        case ", ${BASELINE_SCOPE_REASONS:-}, " in
-          *", package-baselines, "*) GATE_ARGS+=("--no-package-baselines") ;;
-        esac
-      }
-
-      # Re-read the baseline over the whole project. Report-discarding: the
-      # envelope feeds nothing but the staleness read and is removed after, so
-      # no consumer can mistake it for the run the MR note was built from.
-      run_stale_gate_analysis() {
-        build_stale_gate_args
-        echo "Re-reading the baseline over the whole project, which a scoped run cannot judge"
-        local started ended status
-        started=$SECONDS
-        set +e
-        env -u FALLOW_DIFF_FILE fallow "${GATE_ARGS[@]}" \
-          > fallow-stale-baseline-gate-raw.json 2> fallow-stale-baseline-gate-stderr.log
-        status=$?
-        set -e
-        ended=$SECONDS
-        echo "Unscoped baseline re-read finished in $((ended - started))s"
-        if [ -s fallow-stale-baseline-gate-stderr.log ]; then
-          echo "--- baseline re-read stderr ---"
-          cat fallow-stale-baseline-gate-stderr.log
-          echo "---"
-        fi
-        case "$status" in 0|1|8) ;; *) return 1 ;; esac
-        if [ ! -s fallow-stale-baseline-gate-raw.json ] \
-            || ! jq -e '.' fallow-stale-baseline-gate-raw.json > /dev/null 2>&1; then
-          return 1
-        fi
-        jq -s 'last' fallow-stale-baseline-gate-raw.json > fallow-stale-baseline-gate.json || return 1
-        if jq -e '.error == true' fallow-stale-baseline-gate.json > /dev/null 2>&1; then
-          return 1
-        fi
-        return 0
-      }
-
-      # Name the gate only when it was asked for, so a pipeline that wanted no
-      # gate does not read as if one failed.
-      # A run that asked for the gate and did not get one has a problem worth a
-      # warning. A run that asked for nothing does not: production mode plus a
-      # baseline is an ordinary configuration, and warning on every merge
-      # request about a judgement nobody requested is noise the project cannot
-      # turn off. The CLI itself is silent there, so the level matches it.
-      # The channels that narrowed the run, as a parenthetical for a log line.
-      # Empty when the binary does not report them.
-      baseline_scope_clause() {
-        if [ -n "${BASELINE_SCOPE_REASONS:-}" ]; then
-          printf ' (%s)' "$BASELINE_SCOPE_REASONS"
-        fi
-      }
-
-      # Why a narrowed run cannot be re-read unscoped. Falls back to the two
-      # variables the guess is built from, for a binary that reports no
-      # scope_reasons.
-      baseline_unremovable_scope_clause() {
-        if [ -n "${BASELINE_SCOPE_REASONS:-}" ]; then
-          printf ' (%s)' "$BASELINE_SCOPE_REASONS"
-        else
-          printf ' (production mode or workspace scoping)'
-        fi
-      }
-
-      STALE_GATE_STOOD_DOWN=false
-      stale_baseline_stand_down() {
-        STALE_GATE_STOOD_DOWN=true
-        if [ "$FALLOW_FAIL_ON_STALE_BASELINE" = "true" ]; then
-          echo "WARNING: baseline staleness could not be judged on this run because ${1}. FALLOW_FAIL_ON_STALE_BASELINE stood down. ${2}"
-        else
-          echo "NOTE: baseline staleness could not be judged on this run because ${1}. ${2}"
-        fi
-      }
-
-      # ── Bare-run section baselines ──
-      # The bare run reads FALLOW_BASELINE as the dead-code baseline, and
-      # health and duplication as separate baselines. The // chain above reads the dead-code object only. These two
-      # baselines get their own lines and arm the same gate. Each row is
-      # label:jq-section:command:variable.
-      BARE_SECTION_ROWS=(
-        'health:.health.summary:health:RESOLVED_HEALTH_BASELINE'
-        'duplication:.duplication:duplication:RESOLVED_DUPLICATION_BASELINE'
-      )
-      BARE_SECTION_GATE_FAILURES=()
-
-      # True when a bare-run section baseline covers only part of the project
-      # and every channel that narrowed it is one the unscoped re-read removes.
-      # The envelope tells which baselines the run loaded, from a variable, a
-      # flag in FALLOW_ARGS or the config.
-      bare_sections_need_rerun() {
-        local file=$1 row section
-        [ -z "$FALLOW_COMMAND" ] || return 1
-        for row in "${BARE_SECTION_ROWS[@]}"; do
-          section=$(printf '%s' "$row" | cut -d: -f2)
-          [ "$(read_staleness_field "$file" change_scoped "$section")" = "true" ] || continue
-          if template_can_rerun_unscoped "$(read_staleness_scope_reasons "$file" "$section")"; then
-            return 0
-          fi
-        done
-        return 1
-      }
-
-      # The bare-run variable that reads a baseline the named command saved.
-      bare_variable_for_writer() {
-        case "$1" in
-          dead-code) printf 'FALLOW_BASELINE' ;;
-          duplication) printf 'baselines.duplication' ;;
-          health) printf 'FALLOW_HEALTH_BASELINE' ;;
-        esac
-      }
-
-      # Report each bare-run section baseline the way the block below reports
-      # FALLOW_BASELINE, and collect a gate failure for each one that trips.
-      bare_section_baseline_report() {
-        local file=$1 row label section command input path entries stale
-        local advisory trips scoped reasons unrecognised saved_by home resave where
-        [ -z "$FALLOW_COMMAND" ] || return 0
-        for row in "${BARE_SECTION_ROWS[@]}"; do
-          label=${row%%:*}
-          section=$(printf '%s' "$row" | cut -d: -f2)
-          command=$(printf '%s' "$row" | cut -d: -f3)
-          input=${row##*:}
-          path=${!input:-}
-          entries=$(read_staleness_field "$file" baseline_entries "$section")
-          if [ -n "$path" ]; then
-            where="at ${path}"
-            resave="Re-save it with \`fallow ${command} --save-baseline ${path}\`."
-          elif bare_section_flag_in_args "$label"; then
-            where="passed through FALLOW_ARGS"
-            resave="Re-save it with \`fallow ${command} --save-baseline\`."
-          elif [ -n "$entries" ]; then
-            where="that this run loaded"
-            resave="Re-save it with \`fallow ${command} --save-baseline\`."
-          else
-            continue
-          fi
-          if [ -z "$entries" ]; then
-            if [ "$FALLOW_FAIL_ON_STALE_BASELINE" = "true" ]; then
-              stale_baseline_stand_down "it reported no staleness for the ${label} baseline" "A fallow that predates this feature cannot report it: pin a current version."
-            fi
-            continue
-          fi
-          trips=$(read_staleness_field "$file" gate_trips "$section")
-          unrecognised=$(read_staleness_field "$file" unrecognised_format "$section")
-          if [ "$unrecognised" = "true" ]; then
-            saved_by=$(read_staleness_saved_by "$file" "$section")
-            home=$(bare_variable_for_writer "$saved_by")
-            if [ -n "$saved_by" ] && [ -n "$home" ]; then
-              echo "WARNING: \`fallow ${saved_by}\` saved the ${label} baseline ${where}, so this run reads nothing from it and it suppresses nothing. Pass that file with ${home} instead."
-            else
-              echo "WARNING: the ${label} baseline ${where} has no entries this run recognises. It may be a baseline saved by another command, or an empty file. Either way it suppresses nothing."
-            fi
-            if [ "$FALLOW_FAIL_ON_STALE_BASELINE" = "true" ] && [ "$trips" = "true" ]; then
-              BARE_SECTION_GATE_FAILURES+=("Fallow baseline gate failed: the ${label} baseline ${where} suppresses nothing, because this run cannot read it as a \`fallow ${command}\` baseline. Point ${input} at a \`fallow ${command} --save-baseline\` file, or set FALLOW_FAIL_ON_STALE_BASELINE to false.")
-            fi
-            continue
-          fi
-          scoped=$(read_staleness_field "$file" change_scoped "$section")
-          if [ "$scoped" = "true" ]; then
-            reasons=$(read_staleness_scope_reasons "$file" "$section")
-            stale_baseline_stand_down "the ${label} analysis covered only part of the project${reasons:+ (${reasons})}" "Run an unscoped pipeline to judge the ${label} baseline."
-            continue
-          fi
-          stale=$(read_staleness_field "$file" stale_entries "$section")
-          tightenable=$(read_staleness_field "$file" tightenable_entries "$section")
-          tightenable=${tightenable:-0}
-          advisory=$(read_staleness_field "$file" warning "$section")
-          case "$advisory" in
-            partial)
-              echo "WARNING: the ${label} baseline ${where} is partially stale: ${stale} of ${entries} entries matched nothing this run, so it protects less than what was saved. ${resave}"
-              ;;
-            zero-overlap)
-              echo "WARNING: the ${label} baseline ${where} has ${entries} entries but matched nothing this run. Paths may have changed, or the baseline was saved elsewhere. ${resave}"
-              ;;
-            *)
-              if [ "$trips" = "true" ]; then
-                if [ "${stale:-0}" = "0" ] && [ "$tightenable" -gt 0 ] 2> /dev/null; then
-                  echo "WARNING: ${tightenable} of ${entries} entries in the ${label} baseline ${where} can be tightened to a lower severity. Run \`fallow baselines prune\`. ${resave}"
-                elif [ "$tightenable" -gt 0 ] 2> /dev/null; then
-                  echo "WARNING: ${stale} of ${entries} entries in the ${label} baseline ${where} matched nothing this run, and ${tightenable} can be tightened to a lower severity. Run \`fallow baselines prune\`. ${resave}"
-                else
-                  echo "WARNING: ${stale} of ${entries} entries in the ${label} baseline ${where} matched nothing this run. The project may be clean, or the baseline may no longer describe it. ${resave}"
-                fi
-              fi
-              ;;
-          esac
-          if [ "$FALLOW_FAIL_ON_STALE_BASELINE" = "true" ] && [ "$trips" = "true" ]; then
-            if [ "${stale:-0}" = "0" ] && [ "$tightenable" -gt 0 ] 2> /dev/null; then
-              BARE_SECTION_GATE_FAILURES+=("Fallow baseline gate failed: ${tightenable} of ${entries} entries in the ${label} baseline ${where} can be tightened to a lower severity. Run \`fallow baselines prune\`, or set FALLOW_FAIL_ON_STALE_BASELINE to false.")
-            elif [ "$tightenable" -gt 0 ] 2> /dev/null; then
-              BARE_SECTION_GATE_FAILURES+=("Fallow baseline gate failed: ${stale} of ${entries} entries in the ${label} baseline ${where} matched nothing this run, and ${tightenable} can be tightened to a lower severity. Run \`fallow baselines prune\`, or set FALLOW_FAIL_ON_STALE_BASELINE to false.")
-            else
-              BARE_SECTION_GATE_FAILURES+=("Fallow baseline gate failed: ${stale} of ${entries} entries in the ${label} baseline ${where} matched nothing this run. Re-save it with \`fallow ${command} --save-baseline\`, or set FALLOW_FAIL_ON_STALE_BASELINE to false.")
-            fi
-          fi
-        done
-      }
-
-      STALE_REREAD=false
-      if [ -n "$RESOLVED_BASELINE" ] && [ -z "$BASELINE_ENTRIES" ]; then
-        if [ "$FALLOW_FAIL_ON_STALE_BASELINE" = "true" ]; then
-          stale_baseline_stand_down "it reported no baseline staleness" "A fallow that predates this feature cannot report it: pin a current version, or run the gate on dead-code, duplication or health."
-        fi
-      elif [ "$BASELINE_CHANGE_SCOPED" = "true" ]; then
-        if template_can_rerun_unscoped; then
-          STALE_REREAD=true
-        else
-          stale_baseline_stand_down "it analyzed only part of the project$(baseline_unremovable_scope_clause)" "Run an unscoped pipeline to judge the baseline."
-        fi
+      UNMATCHED_CONFIG_PATTERNS=$(jq -r '
+        [ (.workspace_diagnostics // [])[]
+          | select(.kind == "ignore-findings-pattern-unmatched" or .kind == "ignore-dependencies-glob-unmatched")
+          | "\(if .kind == "ignore-findings-pattern-unmatched" then "ignoreFindings" else "ignoreDependencies" end) \(.pattern // "" | gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A"))" ]
+        | unique
+        | join(", ")
+      ' "$RESULTS_FILE" || true)
+      if [ -n "$UNMATCHED_CONFIG_PATTERNS" ]; then
+        echo "WARNING: Fallow config entries matched nothing in this run, so they have no effect: ${UNMATCHED_CONFIG_PATTERNS}. Fix a typo, or remove the entry from the config."
       fi
-
-      # Each bare-run section baseline has its own staleness object, so a run
-      # that loads only those still needs the unscoped re-read in an MR.
-      if [ "$STALE_REREAD" = "false" ] && bare_sections_need_rerun fallow-results.json; then
-        STALE_REREAD=true
+      if jq -e 'any(.workspace_diagnostics[]?; .kind == "no-source-files-analyzed")' "$RESULTS_FILE" >/dev/null; then
+        echo "WARNING: Fallow analyzed no source files. Check the root and file filters."
       fi
-
-      SECTION_STALENESS_FILE=fallow-results.json
-      if [ "$STALE_REREAD" = "true" ]; then
-        if run_stale_gate_analysis; then
-          read_all_staleness_fields fallow-stale-baseline-gate.json
-          if [ "$BASELINE_CHANGE_SCOPED" = "true" ]; then
-            stale_baseline_stand_down "the unscoped re-read was still narrowed to part of the project$(baseline_scope_clause)" "Remove the positional path from FALLOW_ARGS to judge the baseline."
-          fi
-          SECTION_STALENESS_FILE=fallow-stale-baseline-gate.json
-        else
-          stale_baseline_stand_down "the unscoped baseline re-read produced no readable result" "The primary analysis is unaffected; its stderr is printed above."
-          # The line above covers every baseline of the run.
-          SECTION_STALENESS_FILE=""
-        fi
-      fi
-
-      if [ -n "$SECTION_STALENESS_FILE" ]; then
-        bare_section_baseline_report "$SECTION_STALENESS_FILE"
-      fi
-
-      # The checks before the run count a config baseline that the run may
-      # still not load. The envelope tells whether it did, so a gate with
-      # nothing to judge says so here instead of a silent pass.
-      if [ "$FALLOW_FAIL_ON_STALE_BASELINE" = "true" ] && [ "$STALE_GATE_STOOD_DOWN" = "false" ] \
-          && [ -z "$BASELINE_ENTRIES" ] && [ -n "$SECTION_STALENESS_FILE" ] \
-          && ! jq -e '[.baseline_staleness.health?, .baseline_staleness.duplication?, .health.summary.baseline_staleness?, .duplication.baseline_staleness?] | any(. != null)' \
-            "$SECTION_STALENESS_FILE" > /dev/null 2>&1; then
-        stale_baseline_stand_down "the run loaded no baseline" "Check the baseline variables and the baselines section of the config."
-      fi
-      if [ "$STALE_REREAD" = "true" ]; then
-        rm -f fallow-stale-baseline-gate-raw.json fallow-stale-baseline-gate.json fallow-stale-baseline-gate-stderr.log
-      fi
-
-      # fallow audit loads up to three baselines and judges none of them:
-      # every audit narrows to the files that changed against its base. It says
-      # so once on stderr, which --quiet removes, so an audit user never learned
-      # that the baseline they pass is inert (issue #2677).
-      #
-      # Read each section separately rather than lengthening the
-      # single-analysis // chain: that chain is first-match, so an audit with
-      # three baselines would report one and hide the other two.
-      audit_baseline_notices() {
-        local file=$1 row label command input section entries unrecognised saved_by path
-        # label:jq-prefix:command:variable. The label names the envelope
-        # section a reader goes looking in; the command is what they have to
-        # run, and the two differ: duplication is served by fallow duplication and
-        # complexity by fallow health.
-        for row in \
-          'dead-code:.dead_code:dead-code:FALLOW_AUDIT_DEAD_CODE_BASELINE' \
-          'duplication:.duplication:duplication:FALLOW_AUDIT_DUPLICATION_BASELINE' \
-          'complexity:.complexity.summary:health:FALLOW_AUDIT_HEALTH_BASELINE'
-        do
-          label=${row%%:*}
-          section=$(printf '%s' "$row" | cut -d: -f2)
-          command=$(printf '%s' "$row" | cut -d: -f3)
-          input=${row##*:}
-          # Through the shared reader, so this loop reads a member the same
-          # way the single-analysis path does. The reader guards with has, which
-          # keeps a literal false distinct from an absent member. The inline
-          # // empty it replaces collapsed the two. No consumer here saw a
-          # difference, because each one compares the value against true.
-          entries=$(read_staleness_field "$file" baseline_entries "$section")
-          if [ -z "$entries" ]; then
-            continue
-          fi
-          unrecognised=$(read_staleness_field "$file" unrecognised_format "$section")
-          saved_by=$(read_staleness_saved_by "$file" "$section")
-          path=$(eval "printf '%s' \"\${${input}:-}\"")
-          if [ "$unrecognised" = "true" ] && [ -n "$saved_by" ]; then
-            if [ -n "$path" ]; then
-              echo "WARNING: \`fallow ${saved_by}\` saved the ${label} baseline at ${path}, so this command reads nothing from it and it suppresses nothing."
-            else
-              echo "WARNING: \`fallow ${saved_by}\` saved the ${label} baseline, so this command reads nothing from it and it suppresses nothing."
-            fi
-            continue
-          fi
-          if [ "$unrecognised" = "true" ]; then
-            if [ -n "$path" ]; then
-              echo "WARNING: the ${label} baseline at ${path} has no entries this command recognises. It may be a baseline saved by another command, or an empty file. Either way it suppresses nothing."
-            else
-              echo "WARNING: the ${label} baseline has no entries this command recognises. It may be a baseline saved by another command, or an empty file. Either way it suppresses nothing."
-            fi
-            continue
-          fi
-          if [ -n "$path" ]; then
-            echo "NOTICE: the ${label} baseline (${path}) has ${entries} entries and was not judged on this run: fallow audit analyzes only the files that changed against its base. Run 'fallow ${command} --baseline ${path}' over the whole project to check it."
-          else
-            echo "NOTICE: the ${label} baseline has ${entries} entries and was not judged on this run: fallow audit analyzes only the files that changed against its base. Run 'fallow ${command}' with that baseline over the whole project to check it."
-          fi
-        done
-      }
-
-      if [ "$FALLOW_COMMAND" = "audit" ]; then
-        audit_baseline_notices fallow-results.json
-      fi
-
-      # A baseline written by another command suppresses nothing, so the counts
-      # below are all zero and read exactly like a baseline saved on a project
-      # that had nothing to record. A project that pointed FALLOW_BASELINE at
-      # the wrong file would otherwise gate on it forever.
-      #
-      # Ahead of the advisory rather than beside it: the binary now trips the
-      # gate on such a file, so the *) arm below would add "0 of 0 baseline
-      # entries matched nothing this run" next to the line that says what is
-      # actually wrong.
-      #
-      # Keyed on the binary's own verdict rather than on a zero entry count,
-      # which a baseline saved on a green main with nothing to record carries
-      # too: warning on every pipeline about a correctly saved baseline is noise
-      # the project cannot turn off. Not gated on FALLOW_BASELINE either, so a
-      # baseline passed through FALLOW_ARGS earns the same line; the path is
-      # named only when the template knows it.
-      #
-      # The advisory and the gate answer different questions and legitimately
-      # disagree, so speak on either. A rotted baseline on a project with
-      # nothing left to report is warning "none" with gate_trips true, which is
-      # exactly the case issue #2673 was filed about.
-      if [ "${BASELINE_UNRECOGNISED:-}" = "true" ] && [ -n "${BASELINE_SAVED_BY:-}" ]; then
-        if [ -n "$RESOLVED_BASELINE" ]; then
-          echo "WARNING: \`fallow ${BASELINE_SAVED_BY}\` saved the baseline at ${RESOLVED_BASELINE}, so this command reads nothing from it and it suppresses nothing."
-        else
-          echo "WARNING: \`fallow ${BASELINE_SAVED_BY}\` saved the loaded baseline, so this command reads nothing from it and it suppresses nothing."
-        fi
-      elif [ "${BASELINE_UNRECOGNISED:-}" = "true" ]; then
-        if [ -n "$RESOLVED_BASELINE" ]; then
-          echo "WARNING: the baseline at ${RESOLVED_BASELINE} has no entries this command recognises. It may be a baseline saved by another command, or an empty file. Either way it suppresses nothing."
-        else
-          echo "WARNING: the loaded baseline has no entries this command recognises. It may be a baseline saved by another command, or an empty file. Either way it suppresses nothing."
-        fi
-      elif [ -n "$BASELINE_ENTRIES" ]; then
-        case "$BASELINE_ADVISORY" in
-          partial)
-            echo "WARNING: baseline is partially stale: ${BASELINE_STALE_ENTRIES} of ${BASELINE_ENTRIES} entries matched nothing this run, so it protects less than what was saved. Re-save it with FALLOW_SAVE_BASELINE."
-            ;;
-          zero-overlap)
-            echo "WARNING: baseline has ${BASELINE_ENTRIES} entries but matched nothing this run. Paths may have changed, or the baseline was saved elsewhere. Re-save it with FALLOW_SAVE_BASELINE."
-            ;;
-          *)
-            if [ "$BASELINE_GATE_TRIPS" = "true" ]; then
-              if [ "${BASELINE_STALE_ENTRIES:-0}" = "0" ] && [ "${BASELINE_TIGHTENABLE_ENTRIES:-0}" -gt 0 ] 2> /dev/null; then
-                echo "WARNING: ${BASELINE_TIGHTENABLE_ENTRIES} of ${BASELINE_ENTRIES} baseline entries can be tightened to a lower severity. Run \`fallow baselines prune\`, or re-save it with FALLOW_SAVE_BASELINE."
-              elif [ "${BASELINE_TIGHTENABLE_ENTRIES:-0}" -gt 0 ] 2> /dev/null; then
-                echo "WARNING: ${BASELINE_STALE_ENTRIES} of ${BASELINE_ENTRIES} baseline entries matched nothing this run, and ${BASELINE_TIGHTENABLE_ENTRIES} can be tightened to a lower severity. Run \`fallow baselines prune\`, or re-save it with FALLOW_SAVE_BASELINE."
-              else
-                echo "WARNING: ${BASELINE_STALE_ENTRIES} of ${BASELINE_ENTRIES} baseline entries matched nothing this run. The project may be clean, or the baseline may no longer describe it. Re-save it with FALLOW_SAVE_BASELINE."
-              fi
-            fi
-            ;;
-        esac
-      fi
-
-      if [ "$FALLOW_FAIL_ON_STALE_BASELINE" = "true" ] && [ "$BASELINE_GATE_TRIPS" = "true" ]; then
-        STALE_BASELINE_GATE_FAILED=true
-      fi
-      if [ "${#BARE_SECTION_GATE_FAILURES[@]}" -gt 0 ]; then
-        STALE_BASELINE_GATE_FAILED=true
-      fi
-
-      TYPE_AWARE_COMPLETENESS_FAILED=false
-      if [ "$FALLOW_EXIT_CODE" -ne 0 ] && jq -e '
-        (
-          ._meta.type_aware
-          // ._meta.dead_code.type_aware // ._meta.check.type_aware
-          // ._meta.health.type_aware
-          // .check._meta.type_aware
-          // .dead_code._meta.type_aware
-          // empty
-        ) as $type_aware
-        | ($type_aware.required_completeness == "complete")
-          and (
-            ($type_aware.identity.completeness != "complete")
-            or ([ $type_aware.queries[]? | select(.status != "complete") ] | length > 0)
-          )
-      ' fallow-results.json > /dev/null 2>&1; then
-        TYPE_AWARE_COMPLETENESS_FAILED=true
-      fi
-
       if [ -s fallow-stderr.log ]; then
         echo "--- fallow stderr ---"
         cat fallow-stderr.log
         echo "---"
       fi
 
-      # ── Extract verdict / gate (audit only) and finding count ─────────
-      # Audit's verdict (pass/warn/fail) is the load-bearing severity-aware
-      # signal: warn means "warn-tier only, do not fail". Fail check gates
-      # on verdict for audit; raw counts only gate non-audit commands.
       VERDICT=""
       AUDIT_GATE=""
       if [ "$FALLOW_COMMAND" = "audit" ]; then
@@ -1799,82 +822,6 @@ variables:
         echo "WARNING: Fallow audit compared no changed files against ${AUDIT_BASE_REF}, so its ${VERDICT:-pass} verdict checked nothing. ${AUDIT_EMPTY_HINT}"
       fi
 
-      # A loaded health baseline filters the findings, but
-      # summary.functions_above_threshold still counts the functions it
-      # accepts. remaining_findings is the count after the baseline and
-      # before --top, so it is the count when a baseline is loaded.
-      case "$FALLOW_COMMAND" in
-        dead-code|check|architecture) FINDINGS=$(jq -r '.total_findings // 0' fallow-results.json) ;;
-        duplication)           FINDINGS=$(jq -r '.stats.clone_groups // 0' fallow-results.json) ;;
-        health)          FINDINGS=$(jq -r '((.baseline_staleness.remaining_findings // .summary.baseline_staleness.remaining_findings // .summary.functions_above_threshold // 0) + ((.runtime_coverage.findings // []) | map(select(.verdict == "safe_to_delete" or .verdict == "review_required" or .verdict == "low_traffic")) | length))' fallow-results.json) ;;
-        audit)           FINDINGS=$(jq -r 'if (.attribution.gate // "new-only") == "all" then ((.summary.dead_code_findings // 0) + (.summary.complexity_findings // 0) + (.summary.duplication_clone_groups // 0) + ((.health.findings // [] | map(select(.rule | startswith("css-"))) | length) + ((.complexity.styling_findings // []) | length)) + (.attribution.diff_risk_introduced // 0)) else ((.attribution.dead_code_introduced // 0) + (.attribution.complexity_introduced // 0) + (if (.attribution.worsened // "warn") == "error" then (.attribution.complexity_worsened // 0) else 0 end) + (.attribution.duplication_introduced // 0) + (.attribution.styling_introduced // 0) + (.attribution.diff_risk_introduced // 0)) end' fallow-results.json) ;;
-        security)        FINDINGS=$(jq -r 'if .gate then (.gate.new_count // 0) else (.summary.security_findings // ((.findings // .security_findings // []) | length)) end' fallow-results.json) ;;
-        fix)             FINDINGS=$(jq -r '(.fixes | length)' fallow-results.json) ;;
-        "")              FINDINGS=$(jq -r '(((.dead_code.total_findings // .check.total_findings // 0) + (.architecture.total_findings // 0)) + ((.duplication.summary.by_rule["code-duplication"] // ((.duplication.clone_groups // []) | length)) + (.duplication.clone_groups_omitted // 0)) + (.baseline_staleness.health.remaining_findings // .health.summary.baseline_staleness.remaining_findings // .health.summary.functions_above_threshold // 0) + ((.health.runtime_coverage.findings // []) | map(select(.verdict == "safe_to_delete" or .verdict == "review_required" or .verdict == "low_traffic")) | length))' fallow-results.json) ;;
-      esac
-
-      if ! echo "$FINDINGS" | grep -qE '^[0-9]+$'; then
-        echo "ERROR: Unexpected finding count: ${FINDINGS}"; exit 2
-      fi
-      echo "Found ${FINDINGS} findings"
-
-      # The count that FALLOW_FAIL_ON_FINDINGS gates on follows rule severity,
-      # the same as the CLI exit code. For dead code, the CLI publishes the
-      # number of findings whose rule is `error` as
-      # gate_outcomes["error-severity-findings"].observed. A finding whose
-      # rule is `warn` stays in the count above and does not fail the
-      # pipeline. Fallow 3.29.0 to 3.31.x publish the entry without
-      # `observed`: a `pass` status there means 0 findings at error severity.
-      # A `fail` status without `observed`, or a fallow older than 3.29.0 with
-      # no such entry, gates on the full count. The other commands gate on the
-      # count above.
-      ERROR_SEVERITY_OBSERVED='.gate_outcomes | objects | .["error-severity-findings"] | objects | ((.observed | numbers | floor) // (select(.status == "pass") | 0))'
-      case "$FALLOW_COMMAND" in
-        dead-code|check|architecture)
-          GATE_FINDINGS=$(jq -r "(${ERROR_SEVERITY_OBSERVED}) // .total_findings // 0" fallow-results.json) ;;
-        "")
-          # Apply the shared gate to dead code and architecture. Clone groups and
-          # health findings keep their count.
-          GATE_FINDINGS=$(jq -r --argjson findings "$FINDINGS" \
-            "\$findings - ((.dead_code.total_findings // .check.total_findings // 0) + (.architecture.total_findings // 0)) + ((${ERROR_SEVERITY_OBSERVED}) // ((.dead_code.total_findings // .check.total_findings // 0) + (.architecture.total_findings // 0)))" \
-            fallow-results.json) ;;
-        *) GATE_FINDINGS=$FINDINGS ;;
-      esac
-      if ! echo "$GATE_FINDINGS" | grep -qE '^[0-9]+$'; then
-        echo "ERROR: Unexpected finding count at error severity: ${GATE_FINDINGS}"; exit 2
-      fi
-      # Name the error count in the failure when warn findings are also present.
-      GATE_FINDINGS_LABEL=""
-      if [ "$GATE_FINDINGS" != "$FINDINGS" ]; then
-        GATE_FINDINGS_LABEL=" at error severity (${FINDINGS} in total)"
-      fi
-
-      # ── GitLab Code Quality report (CodeClimate format) ──────────────
-      # Re-renders the saved JSON envelope for inline MR annotations.
-      # A fallow before CODEQUALITY_REPORT_VERSION has no `report`. Its
-      # analysis run gives the entries with `--format codeclimate`, without
-      # the mutation entries. A fallow that cannot do that either skips only
-      # this step, because the analysis and its gates already ran.
-      CODEQUALITY_REPORT_VERSION="3.4.2"
-      codequality_without_report() {
-        local cli_version origin installed i args
-        build_read_only_args
-        args=("${READ_ONLY_ARGS[@]}")
-        cli_version=$(fallow --version 2> /dev/null | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+([-.][a-zA-Z0-9.]+)?' | head -n 1 || true)
-        origin=$(cat /tmp/fallow-version-source 2> /dev/null || true)
-        installed="fallow ${cli_version:-(unknown version)} from ${origin:-the install step}"
-        for i in "${!args[@]}"; do
-          [ "${args[$i]}" != "--format" ] || args[i + 1]=codeclimate
-        done
-        [ "$FALLOW_RENDER_PATH_PREFIX_SET" != "1" ] \
-          || args+=(--report-path-prefix "${FALLOW_RENDER_PATH_PREFIX:-}")
-        echo "NOTE: ${installed} has no 'fallow report', so the analysis runs again with --format codeclimate. Use fallow ${CODEQUALITY_REPORT_VERSION} or later to render the saved result."
-        fallow "${args[@]}" > gl-code-quality-report.json 2> fallow-codequality-stderr.log || true
-        jq -e 'type == "array"' gl-code-quality-report.json > /dev/null 2>&1 && return 0
-        echo "WARNING: Skipped the Code Quality report: ${installed} cannot produce it. This step needs fallow ${CODEQUALITY_REPORT_VERSION} or later. Update the fallow dependency, or set FALLOW_VERSION."
-        [ -s fallow-codequality-stderr.log ] && cat fallow-codequality-stderr.log
-        echo "[]" > gl-code-quality-report.json
-      }
       if [ "$FALLOW_CODEQUALITY" = "true" ] && [ "$FALLOW_COMMAND" != "fix" ] && [ "$FALLOW_COMMAND" != "security" ]; then
         echo "Generating Code Quality report..."
         REPORT_ARGS=(report --from fallow-results.json --root "$FALLOW_ROOT" --format codeclimate --quiet)
@@ -1892,11 +839,6 @@ variables:
         set +e
         fallow "${REPORT_ARGS[@]}" > gl-code-quality-report.json 2> fallow-codequality-stderr.log
         CODEQUALITY_EXIT=$?
-        if [ "$CODEQUALITY_EXIT" -ne 0 ] \
-            && grep -Eq "unrecognized subcommand ['\"]?report" fallow-codequality-stderr.log; then
-          codequality_without_report
-          CODEQUALITY_EXIT=0
-        fi
         set -e
         if [ ! -s gl-code-quality-report.json ] || ! jq -e 'type == "array"' gl-code-quality-report.json > /dev/null 2>&1; then
           echo "ERROR: GitLab Code Quality rendering failed."
@@ -1904,8 +846,7 @@ variables:
           [ "$CODEQUALITY_EXIT" -ne 0 ] || CODEQUALITY_EXIT=2
           exit "$CODEQUALITY_EXIT"
         fi
-        CQ_COUNT=$(jq '. | length' gl-code-quality-report.json || echo 0)
-        echo "Code Quality report: ${CQ_COUNT} findings"
+        echo "Fallow wrote the Code Quality report."
       else
         echo "[]" > gl-code-quality-report.json
       fi
@@ -1934,485 +875,11 @@ variables:
         fi
       fi
 
-      # ── Gate verdicts ────────────────────────────────────────────────
-      #
-      # Every gate the run armed publishes status and enforced in
-      # gate_outcomes at the envelope root. Variables control which verdicts
-      # fail the pipeline. Execution errors still fail after report publication.
-      #
-      # A gate fails the pipeline only when the variable that owns it asked
-      # for it, its status is fail, and the CLI marked it enforced. That is
-      # what keeps FALLOW_FAIL_ON_FINDINGS: "false" authoritative for a flag
-      # that arrived through FALLOW_ARGS.
-      GATE_FAILURES=()
-      GATE_FAILED_NAMES=""
-      GATE_WARNED_NAMES=""
-      GATE_SKIPPED_NAMES=""
-      GATE_PASSED_NAMES=""
-      SECURITY_GATE_FAILED=false
-
-      gate_owning_value() {
-        case "$1" in
-          regression)            printf '%s' "$FALLOW_FAIL_ON_REGRESSION" ;;
-          duplication-threshold) printf '%s' "$FALLOW_THRESHOLD" ;;
-          health-min-severity)   printf '%s' "$FALLOW_MIN_SEVERITY" ;;
-          health-min-score)      printf '%s' "$FALLOW_MIN_SCORE" ;;
-          security)              printf '%s' "$FALLOW_SECURITY_GATE" ;;
-          stale-baseline)        printf '%s' "$FALLOW_FAIL_ON_STALE_BASELINE" ;;
-          type-aware-require)    printf '%s' "$FALLOW_TYPE_AWARE_REQUIRE" ;;
-          # No variable owns this gate. The CLI publishes the entry only when
-          # failOnParseError in config or --fail-on-parse-error in FALLOW_ARGS
-          # armed it, so an entry in the envelope is the repository's request.
-          parse-error)           printf '%s' "true" ;;
-          # Same for audit.failOnWeakening and --fail-on-weakening.
-          guardrail-weakening)   printf '%s' "true" ;;
-          # Same for health.failOnStaleThresholdOverride and
-          # --fail-on-stale-threshold-override.
-          stale-threshold-override) printf '%s' "true" ;;
-          # FALLOW_MUTATION_MIN_SCORE, mutation.minScore, or mutation.minCoverage
-          # sets the minimum. The CLI publishes each entry only when a minimum
-          # applies, and always enforces it.
-          mutation-min-score)    printf '%s' "true" ;;
-          mutation-min-coverage) printf '%s' "true" ;;
-          *)                     printf '%s' "" ;;
-        esac
-      }
-
-      gate_is_owned() {
-        # Combined runs read the threshold from the project config.
-        if [ "$1" = "duplication-threshold" ] && [ -z "${FALLOW_COMMAND:-}" ] && [ "$HAS_GATE_OUTCOMES" = "true" ]; then
-          return 0
-        fi
-        local value
-        value=$(gate_owning_value "$1")
-        case "$value" in
-          ""|false|0) return 1 ;;
-          *) return 0 ;;
-        esac
-      }
-
-      # has() rather than // empty, because jq treats a false value as absent
-      # under the alternative operator. Never a bare jq -e in an assignment:
-      # this script runs under set -euo pipefail.
-      # The third argument names another envelope, for example
-      # fallow-mutation.json.
-      read_gate_member() {
-        jq -r --arg gate "$1" --arg member "$2" '
-          (.gate_outcomes // {}) as $gates
-          | if ($gates | has($gate)) and ($gates[$gate] | has($member))
-            then ($gates[$gate][$member] | tostring)
-            else "" end
-        ' "${3:-fallow-results.json}" || true
-      }
-
-      # The envelope carries these as JSON numbers, so a whole value arrives
-      # as "3.0". Trim it for prose; the wire keeps the number.
-      trim_gate_number() {
-        case "$1" in
-          *.0) printf '%s' "${1%.0}" ;;
-          *) printf '%s' "$1" ;;
-        esac
-      }
-
-      gate_detail() {
-        case "$1" in
-          regression)
-            local delta
-            delta=$(jq -r '(.regression.delta // .dead_code.regression.delta // .check.regression.delta // "") | tostring' fallow-results.json || true)
-            [ -n "$delta" ] && printf 'finding count rose by %s (tolerance %s)' "$delta" "$FALLOW_TOLERANCE"
-            ;;
-          duplication-threshold)
-            local observed threshold
-            observed=$(read_gate_member duplication-threshold observed)
-            threshold=$(read_gate_member duplication-threshold threshold)
-            [ -n "$observed" ] && printf 'duplication %s%% exceeds the %s%% threshold' "$(trim_gate_number "$observed")" "$(trim_gate_number "$threshold")"
-            ;;
-          health-min-score)
-            local observed threshold
-            observed=$(read_gate_member health-min-score observed)
-            threshold=$(read_gate_member health-min-score threshold)
-            [ -n "$observed" ] && printf 'health score %s is below the minimum %s' "$(trim_gate_number "$observed")" "$(trim_gate_number "$threshold")"
-            ;;
-          health-min-severity)
-            local observed floor
-            observed=$(read_gate_member health-min-severity observed)
-            floor=$(read_gate_member health-min-severity threshold_label)
-            [ -n "$observed" ] && printf '%s finding(s) at or above %s' "$(trim_gate_number "$observed")" "$floor"
-            ;;
-          security)
-            local new_count
-            new_count=$(jq -r '(.gate.new_count // "") | tostring' fallow-results.json || true)
-            [ -n "$new_count" ] && printf '%s new security candidate(s) on changed lines (gate: %s)' "$new_count" "$FALLOW_SECURITY_GATE"
-            ;;
-          parse-error)
-            # Escape `%`, CR and LF so a file name keeps the ERROR line whole.
-            local files
-            files=$(jq -r '
-              [ (.gate_outcomes["parse-error"].files // [])[]
-                | (.path | gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A")) as $path
-                | "\($path) (\(if .reason == "nesting-too-deep" then "nests too deep to parse" else "\(.error_count) parser error\(if .error_count == 1 then "" else "s" end), the parser \(if .panicked then "stopped" else "recovered" end)" end))" ]
-              | join(", ")
-            ' fallow-results.json || true)
-            [ -n "$files" ] && printf 'fallow could not parse %s' "$files"
-            ;;
-          guardrail-weakening)
-            # Only a JSON number and a kebab-case kind list reach the log.
-            local observed kinds
-            observed=$(jq -r '.gate_outcomes["guardrail-weakening"].observed | numbers | tostring' fallow-results.json 2> /dev/null || true)
-            kinds=$(read_gate_member guardrail-weakening threshold_label)
-            case "$kinds" in *[!a-z,-]*) kinds="" ;; esac
-            [ -n "$observed" ] && printf 'the change weakens %s guardrail(s) (kinds: %s)' "$(trim_gate_number "$observed")" "${kinds:-armed}"
-            ;;
-          stale-threshold-override)
-            # Only a JSON number and a kebab-case level reach the log.
-            local observed level
-            observed=$(jq -r '.gate_outcomes["stale-threshold-override"].observed | numbers | tostring' fallow-results.json 2> /dev/null || true)
-            level=$(read_gate_member stale-threshold-override threshold_label)
-            case "$level" in *[!a-z-]*) level="" ;; esac
-            [ -n "$observed" ] && printf '%s health.thresholdOverrides entr(ies) are out of date (level: %s); run `fallow health --fail-on-stale-threshold-override=%s` to list them' "$(trim_gate_number "$observed")" "${level:-armed}" "${level:-no-match}"
-            ;;
-          mutation-min-score)
-            # The tests of the project ran before the job read this file, so
-            # only numbers reach the log.
-            local observed threshold
-            observed=$(jq -r '.gate_outcomes["mutation-min-score"].observed | numbers | tostring' fallow-mutation.json 2> /dev/null || true)
-            threshold=$(jq -r '.gate_outcomes["mutation-min-score"].threshold | numbers | tostring' fallow-mutation.json 2> /dev/null || true)
-            [ -n "$observed" ] && [ -n "$threshold" ] \
-              && printf 'mutation score %s%% is below the minimum %s%%' "$(trim_gate_number "$observed")" "$(trim_gate_number "$threshold")"
-            ;;
-          mutation-min-coverage)
-            local observed threshold
-            observed=$(jq -r '.gate_outcomes["mutation-min-coverage"].observed | numbers | tostring' fallow-mutation.json 2> /dev/null || true)
-            threshold=$(jq -r '.gate_outcomes["mutation-min-coverage"].threshold | numbers | tostring' fallow-mutation.json 2> /dev/null || true)
-            [ -n "$observed" ] && [ -n "$threshold" ] \
-              && printf 'mutant coverage %s%% is below the minimum %s%%' "$(trim_gate_number "$observed")" "$(trim_gate_number "$threshold")"
-            ;;
-        esac
-        # An empty detail must not make this function return non-zero: the case
-        # branches end in `&&` lists, and the caller assigns the result under
-        # errexit.
-        return 0
-      }
-
-      record_gate_failure() {
-        local gate=$1 detail line
-        if [ "$gate" = "stale-baseline" ]; then
-          # A bare-run section baseline brings its own line, and the
-          # FALLOW_BASELINE line below joins it only when that baseline tripped
-          # the gate too.
-          if [ "${#BARE_SECTION_GATE_FAILURES[@]}" -gt 0 ]; then
-            GATE_FAILURES+=("${BARE_SECTION_GATE_FAILURES[@]}")
-            if [ "${BASELINE_GATE_TRIPS:-}" != "true" ]; then
-              return
-            fi
-          fi
-          # The gate also trips on a file this command cannot read as its own,
-          # whose counts are all zero: re-saving is not the remedy there, and
-          # "0 of 0 entries matched nothing" names nothing to act on.
-          if [ "${BASELINE_UNRECOGNISED:-}" = "true" ] && [ -n "${BASELINE_SAVED_BY:-}" ]; then
-            GATE_FAILURES+=("Fallow baseline gate failed: \`fallow ${BASELINE_SAVED_BY}\` saved the baseline ${RESOLVED_BASELINE:-passed to this pipeline}, so it suppresses nothing. Point FALLOW_BASELINE at this command's own baseline, or set FALLOW_FAIL_ON_STALE_BASELINE to false.")
-            return
-          fi
-          if [ "${BASELINE_UNRECOGNISED:-}" = "true" ]; then
-            GATE_FAILURES+=("Fallow baseline gate failed: the baseline ${RESOLVED_BASELINE:-passed to this pipeline} has no entries this command recognises, so it suppresses nothing. Point FALLOW_BASELINE at this command's own baseline, or set FALLOW_FAIL_ON_STALE_BASELINE to false.")
-            return
-          fi
-          if [ "${BASELINE_STALE_ENTRIES:-0}" = "0" ] && [ "${BASELINE_TIGHTENABLE_ENTRIES:-0}" -gt 0 ] 2> /dev/null; then
-            GATE_FAILURES+=("Fallow baseline gate failed: ${BASELINE_TIGHTENABLE_ENTRIES} of ${BASELINE_ENTRIES} entries in ${RESOLVED_BASELINE:-the loaded baseline} can be tightened to a lower severity. Run \`fallow baselines prune\`, or set FALLOW_FAIL_ON_STALE_BASELINE to false.")
-          elif [ "${BASELINE_TIGHTENABLE_ENTRIES:-0}" -gt 0 ] 2> /dev/null; then
-            GATE_FAILURES+=("Fallow baseline gate failed: ${BASELINE_STALE_ENTRIES} of ${BASELINE_ENTRIES} entries in ${RESOLVED_BASELINE:-the loaded baseline} matched nothing this run, and ${BASELINE_TIGHTENABLE_ENTRIES} can be tightened to a lower severity. Run \`fallow baselines prune\`, or set FALLOW_FAIL_ON_STALE_BASELINE to false.")
-          else
-            GATE_FAILURES+=("Fallow baseline gate failed: ${BASELINE_STALE_ENTRIES} of ${BASELINE_ENTRIES} entries in ${RESOLVED_BASELINE:-the loaded baseline} matched nothing this run. Re-save the baseline, or set FALLOW_FAIL_ON_STALE_BASELINE to false.")
-          fi
-          return
-        fi
-        if [ "$gate" = "type-aware-require" ]; then
-          GATE_FAILURES+=("Type-aware completeness gate failed because semantic analysis was unavailable or partial.")
-          return
-        fi
-        detail=$(gate_detail "$gate")
-        line="Fallow ${gate} gate failed"
-        if [ -n "$detail" ]; then
-          line="${line}: ${detail}"
-        fi
-        GATE_FAILURES+=("${line}.")
-        if [ "$gate" = "security" ]; then
-          SECURITY_GATE_FAILED=true
-        fi
-      }
-
-      # The FALLOW_FAIL_ON_FINDINGS setting controls the combined threshold in this pipeline.
-      combined_gate_needs_fail_on_findings() {
-        [ -z "$FALLOW_COMMAND" ] \
-          && [ "$1" = "duplication-threshold" ] \
-          && [ "$FALLOW_FAIL_ON_FINDINGS" != "true" ]
-      }
-
-      classify_gate() {
-        local gate=$1 status=$2 enforced=$3 detail
-        case "$status" in
-          fail)
-            GATE_FAILED_NAMES="${GATE_FAILED_NAMES:+${GATE_FAILED_NAMES},}${gate}"
-            if gate_is_owned "$gate" && [ "$enforced" = "true" ] \
-              && ! combined_gate_needs_fail_on_findings "$gate"; then
-              record_gate_failure "$gate"
-            elif [ "$gate" = "error-severity-findings" ] || [ "$gate" = "health-findings" ] || [ "$gate" = "audit-verdict" ] || [ "$gate" = "duplication-findings" ]; then
-              # These four gates are governed by FALLOW_FAIL_ON_FINDINGS rather
-              # than by a variable of their own. error-severity-findings,
-              # health-findings and audit-verdict are default exit rules, so
-              # every envelope carries them. duplication-findings is not a
-              # default rule: only --fail-on-findings or --ci in FALLOW_ARGS arms it.
-              # The count gate below owns all four. It reads the error count
-              # of error-severity-findings, applies the audit verdict, counts
-              # clone groups for duplication-findings, and stands down when
-              # health-findings is skipped. An audit pipeline with
-              # FALLOW_FAIL_ON_FINDINGS false is a deliberate reporting
-              # configuration. All four reach dotenv and never the log.
-              :
-            elif gate_is_owned "$gate" && [ "$enforced" = "true" ]; then
-              # The CLI enforces this threshold. The integration can opt out.
-              detail=$(gate_detail "$gate")
-              echo "WARNING: Fallow ${gate} gate reports a failure${detail:+: ${detail}}. It does not fail this pipeline: FALLOW_FAIL_ON_FINDINGS is off for the combined run."
-            elif gate_is_owned "$gate"; then
-              # Keep advisory verdicts from --report-only and older clients.
-              detail=$(gate_detail "$gate")
-              echo "WARNING: Fallow ${gate} gate reports a failure${detail:+: ${detail}}. It does not fail this pipeline: this run does not enforce that gate."
-            else
-              detail=$(gate_detail "$gate")
-              echo "WARNING: Fallow ${gate} gate reports a failure${detail:+: ${detail}}. It does not fail this pipeline, because its variable is not set."
-            fi
-            ;;
-          warn)
-            GATE_WARNED_NAMES="${GATE_WARNED_NAMES:+${GATE_WARNED_NAMES},}${gate}"
-            echo "WARNING: Fallow ${gate} gate reports a warning."
-            ;;
-          skipped)
-            GATE_SKIPPED_NAMES="${GATE_SKIPPED_NAMES:+${GATE_SKIPPED_NAMES},}${gate}"
-            if gate_is_owned "$gate"; then
-              echo "WARNING: Fallow ${gate} gate stood down, so the run it was asked to judge was not judged."
-            else
-              echo "NOTE: Fallow ${gate} gate stood down."
-            fi
-            ;;
-          pass)
-            GATE_PASSED_NAMES="${GATE_PASSED_NAMES:+${GATE_PASSED_NAMES},}${gate}"
-            ;;
-          *)
-            # The status set is open. A value this template does not recognise
-            # is reported rather than silently counted as a pass.
-            GATE_WARNED_NAMES="${GATE_WARNED_NAMES:+${GATE_WARNED_NAMES},}${gate}"
-            echo "WARNING: Fallow ${gate} gate reported an unrecognised status '${status}'. Upgrade the template, or read gate_outcomes directly."
-            ;;
-        esac
-      }
-
-      HAS_GATE_OUTCOMES=false
-      if jq -e 'has("gate_outcomes")' fallow-results.json > /dev/null 2>&1; then
-        HAS_GATE_OUTCOMES=true
-      fi
-
-      if [ "$HAS_GATE_OUTCOMES" = "true" ]; then
-        while IFS= read -r gate_key; do
-          [ -z "$gate_key" ] && continue
-          case "$gate_key" in
-            *[!a-z0-9-]*) continue ;;
-          esac
-          # The stale-baseline gate is owned by the #2674 machinery below, which
-          # judges the unscoped re-read rather than this envelope. A
-          # merge-request pipeline is change-scoped, so this envelope reports
-          # `skipped` and classifying it here would print a stand-down beside
-          # that block's own error.
-          if [ "$gate_key" = "stale-baseline" ] \
-            && { [ -n "$RESOLVED_BASELINE" ] || bare_run_has_section_baseline; }; then
-            continue
-          fi
-          classify_gate "$gate_key" "$(read_gate_member "$gate_key" status)" "$(read_gate_member "$gate_key" enforced)"
-        done < <(jq -r '(.gate_outcomes // {}) | keys[]?' fallow-results.json || true)
-      else
-        # A pinned binary older than the gate index. Read the feature-local
-        # field each gate already published, and fail OPEN for the three that
-        # never had one, warning only when their variable was actually set.
-        if gate_is_owned regression; then
-          if jq -e '(.regression.exceeded // .dead_code.regression.exceeded // .check.regression.exceeded) == true' fallow-results.json > /dev/null 2>&1; then
-            classify_gate regression fail true
-          fi
-        fi
-        if gate_is_owned security; then
-          if jq -e '.gate.verdict == "fail"' fallow-results.json > /dev/null 2>&1; then
-            classify_gate security fail true
-          fi
-        fi
-        FALLBACK_UNAVAILABLE=""
-        for fallback_gate in duplication-threshold health-min-score health-min-severity; do
-          if gate_is_owned "$fallback_gate"; then
-            FALLBACK_UNAVAILABLE="${FALLBACK_UNAVAILABLE:+${FALLBACK_UNAVAILABLE}, }${fallback_gate}"
-          fi
-        done
-        if [ -n "$FALLBACK_UNAVAILABLE" ]; then
-          echo "WARNING: Fallow did not publish gate verdicts, so ${FALLBACK_UNAVAILABLE} could not be checked. Upgrade FALLOW_VERSION to 3.27.0 or later."
-        fi
-      fi
-
-      if [ "$STALE_BASELINE_GATE_FAILED" = "true" ]; then
-        case ",${GATE_FAILED_NAMES}," in
-          *,stale-baseline,*) ;;
-          *) GATE_FAILED_NAMES="${GATE_FAILED_NAMES:+${GATE_FAILED_NAMES},}stale-baseline"; record_gate_failure stale-baseline ;;
-        esac
-      fi
-      if [ "$TYPE_AWARE_COMPLETENESS_FAILED" = "true" ]; then
-        case ",${GATE_FAILED_NAMES}," in
-          *,type-aware-require,*) ;;
-          *) GATE_FAILED_NAMES="${GATE_FAILED_NAMES:+${GATE_FAILED_NAMES},}type-aware-require"; record_gate_failure type-aware-require ;;
-        esac
-      fi
-
-      # ── Degraded analysis ────────────────────────────────────────────
-      ANALYSIS_DEGRADED=false
-      DEGRADED_SUMMARY=$(jq -r '
-        [ (.workspace_diagnostics // .dead_code.workspace_diagnostics // [])[] | select(.degrades_analysis == true) ]
-        | group_by(.kind)
-        | map("\(.[0].kind) (\(length))")
-        | join(", ")
-      ' fallow-results.json || true)
-      if [ -n "$DEGRADED_SUMMARY" ]; then
-        ANALYSIS_DEGRADED=true
-        echo "WARNING: Fallow ran with degraded inputs: ${DEGRADED_SUMMARY}. Some findings or scores were computed over less than the whole project, or from an input that did not load."
-      fi
-      # ── Requested checks whose rule is off ───────────────────────────
-      #
-      # This job runs fallow with --quiet --format json, so the stderr note
-      # never reaches the pipeline. The kind does not degrade the analysis, so
-      # the block above skips it. One aggregated line.
-      REQUESTED_RULES_OFF=$(jq -r '
-        [ (.workspace_diagnostics // .dead_code.workspace_diagnostics // [])[] | select(.kind == "requested-rule-off") | "\(.rule) (\(.flag))" ]
-        | join(", ")
-      ' fallow-results.json || true)
-      if [ -n "$REQUESTED_RULES_OFF" ]; then
-        echo "WARNING: Fallow did not run these requested checks because their rules are off in config: ${REQUESTED_RULES_OFF}. Set each rule to error or warn to run the check."
-      fi
-      # ── Requests the run could not apply ─────────────────────────────
-      #
-      # The CLI also writes this to stderr, and this job runs it with
-      # --quiet --format json, so the envelope is the only channel that
-      # reaches the pipeline. One aggregated line, for the same reason the
-      # degraded-analysis block aggregates.
-      # Selected on `affects == "scope"`, never on a name list: the object also
-      # carries requests that produce a file beside the report, whose failure
-      # says nothing about the report's scope, and a name added later carries
-      # its own class.
-      REQUESTS_UNAPPLIED=$(jq -r '
-        [ (.request_outcomes // {}) | to_entries[]
-          | select(.value.status != "applied" and .value.affects == "scope")
-          | if .value.reason then "\(.key) (\(.value.reason))" else .key end ]
-        | join(", ")
-      ' fallow-results.json || true)
-      if [ -n "$REQUESTS_UNAPPLIED" ]; then
-        echo "WARNING: Fallow could not apply: ${REQUESTS_UNAPPLIED}. The findings below cover more of the project than was requested, so do not read this run as scoped to the change."
-      fi
-      # The opposite shape: a narrowing request that DID apply, over a scope it
-      # measured as empty. Every finding filters out, so the clean report below
-      # covered nothing. A binary that publishes no `scope_size` says nothing
-      # here.
-      REQUESTS_EMPTY_SCOPE=$(jq -r '
-        [ (.request_outcomes // {}) | to_entries[]
-          | select(.value.status == "applied" and .value.affects == "scope" and .value.scope_size == 0)
-          | .key ]
-        | join(", ")
-      ' fallow-results.json || true)
-      if [ -n "$REQUESTS_EMPTY_SCOPE" ]; then
-        echo "WARNING: Fallow applied ${REQUESTS_EMPTY_SCOPE} over an empty scope, so no finding could survive it and the report below is clean because nothing was analyzable. Check the diff or ref this run was given before reading it as a clean result."
-      fi
-
-      # ── Config patterns that matched nothing ─────────────────────────
-      #
-      # An ignoreFindings pattern or an ignoreDependencies glob that matched
-      # nothing has no effect, which usually means a typo. The CLI prints
-      # this on stderr, which --quiet removes, and the MR comment and the
-      # review carry it only when they are posted. The envelope reaches
-      # every pipeline. Audit keeps the dead-code diagnostics under
-      # dead_code, so both places are read.
-      UNMATCHED_CONFIG_PATTERNS=$(jq -r '
-        [ ((.workspace_diagnostics // []), (.dead_code.workspace_diagnostics // []))[]
-          | select(.kind == "ignore-findings-pattern-unmatched" or .kind == "ignore-dependencies-glob-unmatched")
-          | "\(if .kind == "ignore-findings-pattern-unmatched" then "ignoreFindings" else "ignoreDependencies" end) \(.pattern // "" | gsub("[\r\n]"; " "))" ]
-        | unique
-        | join(", ")
-      ' fallow-results.json || true)
-      if [ -n "$UNMATCHED_CONFIG_PATTERNS" ]; then
-        echo "WARNING: Fallow config entries matched nothing in this run, so they have no effect: ${UNMATCHED_CONFIG_PATTERNS}. Fix a typo, or remove the entry from the config."
-      fi
-
-      if jq -e '[ (.workspace_diagnostics // .dead_code.workspace_diagnostics // [])[] | select(.kind == "no-source-files-analyzed") ] | length > 0' fallow-results.json > /dev/null 2>&1; then
-        EMPTY_ANALYSIS_MESSAGE="Fallow analyzed no source file at all, so every count this run reports is zero because nothing was measured, not because the project is clean. Check FALLOW_ROOT, ignorePatterns, and any path or workspace filter."
-        if [ "$FALLOW_FAIL_ON_EMPTY_ANALYSIS" = "true" ]; then
-          GATE_FAILURES+=("$EMPTY_ANALYSIS_MESSAGE")
-        else
-          echo "WARNING: ${EMPTY_ANALYSIS_MESSAGE} Set FALLOW_FAIL_ON_EMPTY_ANALYSIS to true to fail the pipeline on this."
-        fi
-      fi
-
-      # ── Fail check ───────────────────────────────────────────────────
-      #
-      # The count gate joins the same accumulator, so a run with both a tripped
-      # gate and findings reports both rather than exiting on the first.
-      if [ "$FALLOW_FAIL_ON_FINDINGS" = "true" ]; then
-        if [ "$FALLOW_COMMAND" = "audit" ]; then
-          # Audit gates on rule severity. Verdict encodes the gate decision:
-          # pass -> no findings, warn -> warn-tier only (do not fail),
-          # fail -> error-tier (fail). Counting introduced findings instead
-          # would re-introduce the bug issue #302 was filed to fix.
-          if [ "$VERDICT" = "fail" ]; then
-            GATE_FAILURES+=("Fallow audit failed (gate: ${AUDIT_GATE:-new-only}, ${FINDINGS} finding(s) at error severity in changed files)")
-          fi
-        elif [ "$GATE_FINDINGS" -gt 0 ] && [ "$(read_gate_member health-findings status)" != "skipped" ]; then
-          # FALLOW_MIN_SCORE turns the CLI's findings rule off, and the envelope
-          # says so with `health-findings: skipped`. Counting them here would
-          # fail a run the CLI deliberately passed.
-          case "$FALLOW_COMMAND" in
-            dead-code|check) GATE_FAILURES+=("Fallow found ${GATE_FINDINGS} unused code findings${GATE_FINDINGS_LABEL}") ;;
-            architecture)    GATE_FAILURES+=("Fallow found ${GATE_FINDINGS} architecture findings${GATE_FINDINGS_LABEL}") ;;
-            duplication)           GATE_FAILURES+=("Fallow found ${FINDINGS} clone groups") ;;
-            health)          GATE_FAILURES+=("Fallow found ${FINDINGS} health findings") ;;
-            security)        GATE_FAILURES+=("Fallow found ${FINDINGS} security candidates") ;;
-            fix)             GATE_FAILURES+=("Fallow found ${FINDINGS} fixable findings") ;;
-            "")              GATE_FAILURES+=("Fallow found ${GATE_FINDINGS} findings${GATE_FINDINGS_LABEL}") ;;
-          esac
-        fi
-      fi
-
-      # ── Mutation result ──────────────────────────────────────────────
-      # The score gate of fallow-mutation.json joins the other gates and
-      # their dotenv lists. A tool failure, a refusal or a signal exits 2
-      # after the other gates print. The tests of the project ran before the
-      # job read the result files, so only closed values and the error
-      # envelope of the CLI reach the log.
       MUTATION_FAILURE=""
-      MUTATION_GATE_RECORDED=false
-      if [ -n "$MUTATION_OUTCOME" ] && [ -s fallow-mutation.json ]; then
-        for MUTATION_GATE_NAME in mutation-min-score mutation-min-coverage; do
-          MUTATION_GATE_STATUS=$(read_gate_member "$MUTATION_GATE_NAME" status fallow-mutation.json)
-          if [ -n "$MUTATION_GATE_STATUS" ]; then
-            case "$MUTATION_GATE_STATUS" in
-              fail|warn|skipped|pass) ;;
-              *) MUTATION_GATE_STATUS=unknown ;;
-            esac
-            GATE_FAILURE_COUNT=${#GATE_FAILURES[@]}
-            classify_gate "$MUTATION_GATE_NAME" "$MUTATION_GATE_STATUS" \
-              "$(read_gate_member "$MUTATION_GATE_NAME" enforced fallow-mutation.json)"
-            [ "${#GATE_FAILURES[@]}" -gt "$GATE_FAILURE_COUNT" ] && MUTATION_GATE_RECORDED=true
-          fi
-        done
-      fi
-      MUTATION_EXIT_CODE=$(jq -r '.exit_code | numbers | tostring' fallow-mutation-status.json 2> /dev/null || true)
+      MUTATION_EXIT_CODE=$(jq -r '.exit_code | numbers | tostring' fallow-mutation-status.json 2>/dev/null || true)
       case "$MUTATION_OUTCOME" in
         ""|ok|skipped) ;;
-        gate-failed)
-          # A CLI older than the gate entry still exits 1 on a failed gate,
-          # so the job fails closed.
-          if [ "$MUTATION_GATE_RECORDED" != "true" ]; then
-            GATE_FAILURES+=("Fallow mutation-min-score gate failed: the mutation score is below the minimum, so fallow mutation exited with code 1.")
-          fi
-          ;;
+        gate-failed) echo "ERROR: Fallow mutation gate failed." ;;
         refused)
           case "$(jq -r '.not_run_reason // ""' fallow-mutation-status.json 2> /dev/null || true)" in
             fork-refused)
@@ -2450,33 +917,16 @@ variables:
         echo "FALLOW_MUTATION_OUTCOME=${MUTATION_OUTCOME}"
       } > fallow-gates.env
 
-      # Exit 1 and 8 describe findings. The template variables control those gates.
-      case "$FALLOW_EXIT_CODE" in
-        0|1|8) ;;
-        *)
-          echo "ERROR: Fallow could not complete the analysis (exit $FALLOW_EXIT_CODE). Check the base ref and the analysis log."
-          exit "$FALLOW_EXIT_CODE"
-          ;;
-      esac
-      if [ "$FALLOW_FAIL_ON_STALE_BASELINE" = "true" ] && [ "$STALE_GATE_STOOD_DOWN" = "true" ]; then
-        echo "ERROR: Fallow could not complete the required baseline comparison."
+      if [ -n "$MUTATION_FAILURE" ]; then
+        echo "ERROR: $MUTATION_FAILURE"
         exit 2
       fi
-
-      if [ ${#GATE_FAILURES[@]} -gt 0 ] || [ -n "$MUTATION_FAILURE" ]; then
-        for failure in ${GATE_FAILURES[@]+"${GATE_FAILURES[@]}"}; do
-          echo "ERROR: ${failure}"
-        done
-        if [ -n "$MUTATION_FAILURE" ]; then
-          echo "ERROR: ${MUTATION_FAILURE}"
-          exit 2
-        fi
-        # 8 is the documented security-gate exit and outranks the generic 1.
-        if [ "$SECURITY_GATE_FAILED" = "true" ]; then
-          exit 8
-        fi
-        exit 1
+      if [ "$REPORT_EXIT" != 0 ]; then
+        echo "ERROR: Fallow exited with code $REPORT_EXIT. Failed gates: ${GATE_FAILED_NAMES:-none}."
+        exit "$REPORT_EXIT"
       fi
+      if [ "$MUTATION_OUTCOME" = gate-failed ]; then exit "$MUTATION_EXIT_CODE"; fi
+      exit "$REPORT_EXIT"
       FALLOW_SCRIPT_EOF
       chmod +x /tmp/fallow-run.sh
       FALLOW_RUN_WRITER_EOF
@@ -2487,7 +937,6 @@ variables:
     when: always
     paths:
       - fallow-results.json
-      - fallow-analysis-args.bin
       - fallow-mr-comment.md
       - fallow-mr-comment-envelope.json
       - fallow-mr-comment-plan.json

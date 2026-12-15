@@ -144,11 +144,8 @@ Find the first incorrect stage before editing:
 - `crates/cli/src/viz/command.rs` runs the analysis and writes the map.
 - `crates/viz/` renders documents in process or over Wire v1.
 - `tools/viz-frontend/src/`: browser rendering and interaction.
-- `action.yml`, `action/scripts/`, `action/jq/`: GitHub Action. The job
-  summary and annotations come from the native `fallow report` formats.
-  `action/jq/filter-changed.jq` and `summary-fix.jq` serve every fallow
-  version. The other `action/jq/` files are frozen legacy renderers for
-  fallow before 3.4.2 and do not get new issue kinds.
+- `action.yml` and `action/scripts/` run the GitHub Action. The CLI applies
+  the changed-file scope and renders job summaries and annotations.
 - `ci/gitlab-ci.yml`, `ci/scripts/`: GitLab CI.
 
 ## System invariants

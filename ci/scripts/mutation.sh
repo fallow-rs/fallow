@@ -40,11 +40,10 @@ fork_refusal_reason() {
 }
 
 # The template resolves the change scope once, before this step, and the
-# analysis, the MR comment and the review read the same diff. An older
-# template has no scope block, so the base falls back to its variables.
+# analysis, the MR comment and the review read the same diff.
 use_change_scope() {
   export FALLOW_MUTATION_DIFF_FILE="${FALLOW_DIFF_FILE:-}"
-  export FALLOW_MUTATION_CHANGED_SINCE="${FALLOW_SCOPE_CHANGED_SINCE:-${FALLOW_CHANGED_SINCE:-${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}}}"
+  export FALLOW_MUTATION_CHANGED_SINCE="${FALLOW_SCOPE_CHANGED_SINCE:-}"
 }
 
 # The GitLab cache key cannot hash files that the template does not know, so
