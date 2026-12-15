@@ -804,6 +804,7 @@ fn migrate_v4_previews_then_applies_config_and_all_baselines() {
     let source = r#"{
         // Keep this project setting.
         "entry": ["src/index.ts"],
+        "workspaces": {"packages":["tools/*"]},
         "audit": {"deadCodeBaseline":"dead.json","dupesBaseline":"dup.json","healthBaseline":"health.json","dupes":true},
         "duplicates": {"mode":"weak","minTokens":75,"threshold":0,"tests":{"minLines":9}},
         "health": {"maxCyclomatic":17,"ignore":["lib/**"],"crapCoverage":"measured",
@@ -860,8 +861,12 @@ fn migrate_v4_previews_then_applies_config_and_all_baselines() {
     let config: serde_json::Value = fallow_config::jsonc::parse_to_value(&text).unwrap();
     assert_eq!(config["audit"], serde_json::json!({"dupes":true}));
     assert_eq!(
+        config["workspaces"],
+        serde_json::json!({"patterns":["tools/*"]})
+    );
+    assert_eq!(
         config["baselines"],
-        serde_json::json!({"deadCode":"dead.json","health":"health.json","dupes":"dup.json"})
+        serde_json::json!({"dead_code":"dead.json","health":"health.json","dupes":"dup.json"})
     );
     assert_eq!(config["duplicates"]["mode"], "exact");
     assert_eq!(config["rules"]["unused-exports"], "off");
@@ -869,10 +874,17 @@ fn migrate_v4_previews_then_applies_config_and_all_baselines() {
     assert_eq!(config["overrides"][0]["rules"]["unused-files"], "warn");
     assert!(config.get("regression").is_none());
     let counts = json("fallow-regression.json");
-    assert_eq!(counts["check"]["total_issues"], 3);
-    assert_eq!(counts["check"]["unused_exports"], 2);
-    let code = &json("dead.json")["deadCode"];
+    assert_eq!(counts["schema_version"], 3);
+    assert!(counts.get("check").is_none());
+    assert_eq!(counts["dead_code"]["total_issues"], 3);
+    assert_eq!(counts["dead_code"]["unused_exports"], 2);
+    let code = &json("dead.json")["dead_code"];
     assert_eq!(code["settings"]["production"], true);
+    assert_eq!(code["settings"]["type_aware"], false);
+    assert_eq!(
+        code["settings"]["thresholds"]["include_entry_exports"],
+        false
+    );
     assert_eq!(code["identity"], "dc1");
     assert_eq!(
         code["unused_exports"],
@@ -880,11 +892,11 @@ fn migrate_v4_previews_then_applies_config_and_all_baselines() {
     );
     let health = &json("health.json")["health"];
     let limits = &health["settings"]["thresholds"];
-    assert_eq!(limits["maxCyclomatic"], 17);
+    assert_eq!(limits["max_cyclomatic"], 17);
     assert_eq!(limits["ignore"][0], "lib/**");
-    assert_eq!(limits["crapCoverage"], "measured");
-    assert_eq!(limits["thresholdOverrides"][0]["maxCyclomatic"], 12);
-    assert!(limits["thresholdOverrides"][0].get("reason").is_none());
+    assert_eq!(limits["crap_coverage"], "measured");
+    assert_eq!(limits["threshold_overrides"][0]["max_cyclomatic"], 12);
+    assert!(limits["threshold_overrides"][0].get("reason").is_none());
     assert_eq!(
         health["identity_finding_counts"]["a.ts\0run"]["complexity_high"]["count"],
         2
@@ -896,16 +908,16 @@ fn migrate_v4_previews_then_applies_config_and_all_baselines() {
     assert_eq!(
         dupes["settings"],
         serde_json::json!({
-            "mode":"exact", "production":false, "typeAware":false,
+            "mode":"exact", "production":false, "type_aware":false,
             "thresholds":{
-                "minTokens":75, "minLines":5, "minOccurrences":2, "threshold":null,
-                "tests":{"ignore":false, "minLines":9},
+                "min_tokens":75, "min_lines":5, "min_occurrences":2, "threshold":null,
+                "tests":{"ignore":false, "min_lines":9},
                 "normalization":{
-                    "ignoreIdentifiers":false, "localsOnly":false, "ignoreStringValues":true,
-                    "ignoreNumericValues":false, "consistentIdentifiers":false
+                    "ignore_identifiers":false, "locals_only":false, "ignore_string_values":true,
+                    "ignore_numeric_values":false, "consistent_identifiers":false
                 },
-                "ignoreImports":true, "crossLanguage":false, "skipLocal":false,
-                "ignoreSymlinks":false, "ignoreDefaults":true, "ignore":[], "ignoredClones":[]
+                "ignore_imports":true, "cross_language":false, "skip_local":false,
+                "ignore_symlinks":false, "ignore_defaults":true, "ignore":[], "ignored_clones":[]
             }
         })
     );
@@ -1119,8 +1131,61 @@ export function process(input: string) {
         let file = read(&baseline);
         assert_eq!(file["dupes"]["normalized_clone_fingerprints"][0], *full);
         assert_eq!(
-            file["dupes"]["settings"]["thresholds"]["ignoredClones"][0],
+            file["dupes"]["settings"]["thresholds"]["ignored_clones"][0],
             *full
         );
     }
+}
+
+#[test]
+fn migrate_v4_upgrades_the_default_and_the_named_regression_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join(".fallowrc.json"), "{}").unwrap();
+    fs::create_dir(root.join("ci")).unwrap();
+    let default = serde_json::json!({"schema_version":1,"fallow_version":"2.0.0",
+        "timestamp":"2026-01-01T00:00:00Z","check":{"total_issues":4,"unused_files":4}});
+    let named = serde_json::json!({"schema_version":2,"fallow_version":"3.58.0",
+        "timestamp":"2026-02-01T00:00:00Z","check":{"total_issues":1,"unused_exports":1},
+        "flags":{"distinct_flags":2}});
+    fs::write(root.join("fallow-regression.json"), default.to_string()).unwrap();
+    fs::write(root.join("ci/counts.json"), named.to_string()).unwrap();
+    let run = |extra: &[&str]| {
+        let mut args = vec![
+            "migrate",
+            "v4",
+            "--write",
+            "--root",
+            root.to_str().unwrap(),
+            "--format",
+            "json",
+            "--quiet",
+        ];
+        args.extend_from_slice(extra);
+        run_fallow_raw(&args)
+    };
+    let output = run(&["--regression-baseline", "ci/counts.json"]);
+    assert_eq!(output.code, 0, "{} {}", output.stdout, output.stderr);
+    for (name, old) in [
+        ("fallow-regression.json", &default),
+        ("ci/counts.json", &named),
+    ] {
+        let file: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(root.join(name)).unwrap()).unwrap();
+        assert_eq!(file["schema_version"], 3, "{name}");
+        assert_eq!(file["dead_code"], old["check"], "{name}");
+        assert!(file.get("check").is_none(), "{name}");
+        assert_eq!(file["timestamp"], old["timestamp"], "{name}");
+    }
+    let flags: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(root.join("ci/counts.json")).unwrap()).unwrap();
+    assert_eq!(flags["flags"], named["flags"]);
+    let again = run(&["--regression-baseline", "ci/counts.json"]);
+    assert_eq!(again.code, 0, "{}", again.stdout);
+    assert_eq!(parse_json(&again)["changes"], serde_json::json!([]));
+    fs::write(root.join("ci/other.json"), r#"{"check":{}}"#).unwrap();
+    let invalid = run(&["--regression-baseline", "ci/other.json"]);
+    assert_eq!(invalid.code, 2, "{}", invalid.stdout);
+    let missing = run(&["--regression-baseline", "ci/missing.json"]);
+    assert_eq!(missing.code, 2, "{}", missing.stdout);
 }

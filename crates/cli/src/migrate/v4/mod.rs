@@ -47,6 +47,7 @@ pub fn run(dispatch: &DispatchContext<'_>, command: Upgrade) -> ExitCode {
     let result = plan(
         dispatch.root,
         dispatch.cli.config.as_deref(),
+        dispatch.cli.regression_baseline.as_deref(),
         preserve_v3_severities,
     )
     .and_then(|plan| {
@@ -108,7 +109,7 @@ fn parse(source: &str, format: ConfigFormat) -> Result<Value, String> {
 }
 
 fn settings(mut copy: Value) -> Result<FallowConfig, String> {
-    // A repeat run can read v4 mode names without changing v3 config parsing.
+    // A repeat run can read v4 names without changing v3 config parsing.
     if let Some(mode) = copy.get_mut("duplicates").and_then(|v| v.get_mut("mode")) {
         match mode.as_str() {
             Some("exact" | "structural") => *mode = "strict".into(),
@@ -116,10 +117,20 @@ fn settings(mut copy: Value) -> Result<FallowConfig, String> {
             _ => {}
         }
     }
+    if let Some(paths) = copy.get_mut("baselines").and_then(Value::as_object_mut)
+        && let Some(path) = paths.remove("dead_code")
+    {
+        paths.insert("deadCode".into(), path);
+    }
     serde_json::from_value(copy).map_err(|e| format!("Invalid Fallow config: {e}"))
 }
 
-fn plan(root: &Path, explicit: Option<&Path>, preserve: bool) -> Result<Plan, String> {
+fn plan(
+    root: &Path,
+    explicit: Option<&Path>,
+    regression: Option<&Path>,
+    preserve: bool,
+) -> Result<Plan, String> {
     let root = dunce::canonicalize(root).map_err(|e| e.to_string())?;
     let path = explicit
         .map(|path| root.join(path))
@@ -153,7 +164,15 @@ fn plan(root: &Path, explicit: Option<&Path>, preserve: bool) -> Result<Plan, St
             .and_then(|m| m.modified())
             .map_err(|e| e.to_string())?;
         let content = crate::regression::external_baseline(baseline, modified)?;
-        plan.create(PathBuf::from("fallow-regression.json"), content)?;
+        plan.create(PathBuf::from(REGRESSION_FILE), content)?;
+    } else {
+        let path = root.join(REGRESSION_FILE);
+        if path.try_exists().map_err(|e| e.to_string())? {
+            add_regression(&mut plan, &path)?;
+        }
+    }
+    if let Some(path) = regression {
+        add_regression(&mut plan, &root.join(path))?;
     }
     if let Some(normalization) = after["duplicates"]["normalization"].as_object() {
         let mut merged = json!(settings.duplicates.normalization);
@@ -188,6 +207,24 @@ fn plan(root: &Path, explicit: Option<&Path>, preserve: bool) -> Result<Plan, St
         plan.add(file)?;
     }
     Ok(plan)
+}
+
+/// The regression file that the migration writes for embedded counts.
+const REGRESSION_FILE: &str = "fallow-regression.json";
+
+/// Upgrade a regression file of schema 1 or 2 to the schema that v4 reads.
+fn add_regression(plan: &mut Plan, path: &Path) -> Result<(), String> {
+    let mut edit = Edit::read(&plan.root, path)?;
+    if plan.has(&edit.path) {
+        return Ok(());
+    }
+    if let Some(content) = crate::regression::upgrade_external_baseline(&edit.before)
+        .map_err(|error| format!("{}: {error}", edit.path.display()))?
+    {
+        edit.after = content;
+        plan.add(edit)?;
+    }
+    Ok(())
 }
 
 fn add_baselines(

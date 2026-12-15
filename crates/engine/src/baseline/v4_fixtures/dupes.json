@@ -1,0 +1,34 @@
+{
+  "version": 4,
+  "dupes": {
+    "settings": {
+      "mode": "exact",
+      "production": false,
+      "type_aware": false,
+      "thresholds": {
+        "min_tokens": 10,
+        "min_lines": 5,
+        "min_occurrences": 2,
+        "threshold": null,
+        "tests": {
+          "ignore": false
+        },
+        "normalization": {
+          "ignore_identifiers": false,
+          "locals_only": false,
+          "ignore_string_values": false,
+          "ignore_numeric_values": false,
+          "consistent_identifiers": false
+        },
+        "ignore_imports": true,
+        "cross_language": false,
+        "skip_local": false,
+        "ignore_symlinks": true,
+        "ignore_defaults": true,
+        "ignore": [],
+        "ignored_clones": []
+      }
+    },
+    "normalized_clone_fingerprints": []
+  }
+}
