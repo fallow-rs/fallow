@@ -1272,6 +1272,7 @@ dependencies = [
  "fallow-extract",
  "fallow-graph",
  "fallow-io",
+ "fallow-process",
  "fallow-security",
  "fallow-types",
  "fixedbitset",
