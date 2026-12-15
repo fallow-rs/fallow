@@ -607,7 +607,7 @@ pub fn invalid(message: impl Into<String>) -> CallToolResult {
 }
 #[tool_router]
 impl FallowMcp {
-    /// Find unused exports, duplicate code, import cycles, complexity hotspots or feature flags. Choose kind to run one analysis. The default runs combined checks. Use only_analyses or skip_analyses for analyses and only_rules or skip_rules for rules. See fallow://tools/analyze.
+    /// Find unused files, unused exports, unused packages, duplicate code, import cycles and feature flags. Check architecture boundaries, the duplication gate, complexity and the health score. Choose kind for one analysis. The default combines checks. Use only_analyses or skip_analyses for analyses and only_rules or skip_rules for rules. See fallow://tools/analyze.
     #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
     async fn analyze(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("analyze", params.0).await
@@ -636,7 +636,7 @@ impl FallowMcp {
     async fn guard(&self, params: Parameters<GuardParams>) -> Result<CallToolResult, McpError> {
         run_guard(&self.binary, params.0).await
     }
-    /// Preview safe fixes for unused code without changing files. Review the full report before you pass it as plan to fix_apply.
+    /// Preview safe fixes without changing the source. Review the full report before you pass it as plan to fix_apply.
     #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
     async fn fix_preview(&self, params: Parameters<FixParams>) -> Result<CallToolResult, McpError> {
         run_fix_preview(&self.binary, params.0).await
@@ -736,7 +736,8 @@ impl FallowMcp {
         self.dispatch("feedback", params.0).await
     }
 }
-const INSTRUCTIONS:&str="Find unused exports, duplicate code, import cycles, complexity hotspots or feature flags -> analyze
+
+const INSTRUCTIONS: &str = "Find unused code, duplicate code, import cycles, boundary violations, complexity hotspots, health scores or feature flags -> analyze
 Review a diff and check gates against a Git base -> audit
 Inspect a file or exported symbol and its consumers -> inspect
 Trace a symbol, an import path, dependency use, a clone, a stack trace or the impact of a symbol change -> trace

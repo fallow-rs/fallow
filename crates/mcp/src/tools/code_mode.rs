@@ -3708,7 +3708,7 @@ mod tests {
             "slow-fallow",
             &format!(
                 "#!/bin/sh\nprintf 's' >> '{marker}'\nsleep 0.4\nprintf 'e' >> '{marker}'\n\
-                 printf '{{}}'\n",
+                 printf '{{\"protocol_version\":1}}'\n",
                 marker = marker.display()
             ),
         );
@@ -3725,7 +3725,7 @@ mod tests {
         for (key, outcome) in &outcomes {
             assert_eq!(
                 outcome.result.as_ref().expect("element result"),
-                "{}",
+                r#"{"protocol_version":1}"#,
                 "element {key} did not run"
             );
         }

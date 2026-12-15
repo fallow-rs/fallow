@@ -803,10 +803,8 @@ fn check_protocol(binary: &str, stdout: &str) -> Result<(), String> {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(stdout) else {
         return Ok(());
     };
-    if value.get("kind").is_none()
-        && value.get("schema_version").is_none()
-        && value.get("protocol_version").is_none()
-    {
+    // A diagnostic from a failed command can precede report serialization.
+    if value.get("protocol_version").is_none() && value["error"] == true {
         return Ok(());
     }
     if value["protocol_version"] == REPORT_PROTOCOL_VERSION {

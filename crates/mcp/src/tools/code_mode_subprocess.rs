@@ -350,9 +350,9 @@ mod tests {
 
     #[test]
     fn completed_success_cleans_descendant_process_tree() {
-        let output = run_completed_subprocess("printf '{}'", 1024)
+        let output = run_completed_subprocess(r#"printf '{"protocol_version":1}'"#, 1024)
             .expect("completed subprocess should preserve successful output");
-        assert_eq!(output, "{}");
+        assert_eq!(output, r#"{"protocol_version":1}"#);
     }
 
     #[test]
@@ -447,7 +447,7 @@ mod tests {
     /// both surfaces.
     #[test]
     fn required_complete_type_aware_run_with_partial_evidence_is_an_error() {
-        let body = r#"{"_meta":{"type_aware":{"identity":{"completeness":"partial"}}}}"#;
+        let body = r#"{"protocol_version":1,"_meta":{"type_aware":{"identity":{"completeness":"partial"}}}}"#;
         let error = run_script(
             &format!("printf '{body}'; exit 1"),
             &["fallow", "--type-aware-require", "complete"],
@@ -472,7 +472,7 @@ mod tests {
 
     #[test]
     fn best_effort_incomplete_exit_one_stays_a_success_body() {
-        let body = r#"{"_meta":{"type_aware":{"identity":{"completeness":"partial"}}}}"#;
+        let body = r#"{"protocol_version":1,"_meta":{"type_aware":{"identity":{"completeness":"partial"}}}}"#;
         let output = run_script(&format!("printf '{body}'; exit 1"), &[])
             .expect("best-effort exit 1 stays a success body");
         assert_eq!(output, body);
@@ -486,11 +486,11 @@ mod tests {
     // inherited stdin also passes. Run it with `< /dev/zero` to check the fix.
     fn subprocess_stdin_is_the_null_device() {
         let output = run_script(
-            r#"if [ /dev/stdin -ef /dev/null ]; then printf '{"stdin":"null"}'; else printf '{"stdin":"inherited"}'; fi"#,
+            r#"if [ /dev/stdin -ef /dev/null ]; then printf '{"protocol_version":1,"stdin":"null"}'; else printf '{"protocol_version":1,"stdin":"inherited"}'; fi"#,
             &[],
         )
         .expect("probe script succeeds");
-        assert_eq!(output, r#"{"stdin":"null"}"#);
+        assert_eq!(output, r#"{"protocol_version":1,"stdin":"null"}"#);
     }
 
     #[test]
@@ -564,14 +564,14 @@ mod windows_tests {
         let temp = tempfile::tempdir().expect("temp directory");
         let descendant_pid_path = temp.path().join("descendant.pid");
         let script_path = temp.path().join("process-tree-fixture.ps1");
-        let script = r"
+        let script = r#"
 param(
     [Parameter(Mandatory = $true)][string]$DescendantPidPath
 )
 $child = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoProfile','-NonInteractive','-Command','Start-Sleep -Seconds 600' -PassThru
 $child.Id | Set-Content -NoNewline -LiteralPath $DescendantPidPath
-[Console]::Out.Write('{}')
-";
+[Console]::Out.Write('{"protocol_version":1}')
+"#;
         fs::write(&script_path, script).expect("PowerShell fixture script");
         let args = [
             "-NoProfile".to_string(),
@@ -600,7 +600,7 @@ $child.Id | Set-Content -NoNewline -LiteralPath $DescendantPidPath
             .expect("descendant PID");
         let _cleanup = ProcessCleanup(descendant_pid);
 
-        assert_eq!(output, "{}");
+        assert_eq!(output, r#"{"protocol_version":1}"#);
         assert!(
             wait_for_process_exit(descendant_pid),
             "completed subprocess descendant {descendant_pid} survived"
