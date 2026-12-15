@@ -471,9 +471,9 @@ pub mod api {
             ..DuplicationOptions::default()
         };
         ok(
-            fallow_engine::programmatic::run_duplication(&options)
+            fallow_engine::programmatic::run_dupes(&options)
                 .and_then(fallow_engine::programmatic::serialize_duplication_programmatic_json),
-            "run_duplication",
+            "run_dupes",
         )
     }
 

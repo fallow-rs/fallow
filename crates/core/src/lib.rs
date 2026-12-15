@@ -1,7 +1,7 @@
 //! fallow-core is the internal implementation crate behind the `fallow`
 //! analyzer. External embedders should consume the curated programmatic
 //! surface at `fallow_api` (e.g. `run_dead_code`,
-//! `run_boundary_violations`, `run_duplication`, `run_health`). The typed
+//! `run_boundary_violations`, `run_dupes`, `run_health`). The typed
 //! `run_*` functions are the primary embedder contract; serialize typed output
 //! with the matching `serialize_*_programmatic_json` helper only at a protocol
 //! boundary. See `docs/fallow-core-migration.md`

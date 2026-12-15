@@ -952,7 +952,7 @@ pub fn detect_duplication(
 ) -> napi::Result<AsyncTask<ProgrammaticTask>> {
     let options = options.unwrap_or_default().to_api(EnvSnapshot::capture())?;
     Ok(AsyncTask::new(ProgrammaticTask::new(move || {
-        api::run_duplication(&options)
+        api::run_dupes(&options)
             .map(Box::new)
             .map(ProgrammaticOutput::Duplication)
     })))
@@ -1481,7 +1481,7 @@ mod tests {
             })
             .expect("options should map");
             let mut task = ProgrammaticTask::new(move || {
-                api::run_duplication(&options)
+                api::run_dupes(&options)
                     .map(Box::new)
                     .map(ProgrammaticOutput::Duplication)
             });

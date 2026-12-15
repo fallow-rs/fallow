@@ -43,7 +43,7 @@ use fallow_engine::programmatic::AnalysisOptions;
 use fallow_engine::programmatic::{
     ArchitectureOptions, CombinedOptions, ComplexityOptions, DeadCodeOptions, DuplicationOptions,
     FeatureFlagsOptions, TraceExportOptions, run_architecture, run_boundary_violations,
-    run_circular_dependencies, run_combined, run_dead_code, run_duplication, run_feature_flags,
+    run_circular_dependencies, run_combined, run_dead_code, run_dupes, run_feature_flags,
     run_health, run_trace_export, serialize_architecture_programmatic_json,
     serialize_boundary_violations_programmatic_json,
     serialize_circular_dependencies_programmatic_json, serialize_combined_programmatic_json,
@@ -202,7 +202,7 @@ fn dead_code_document_conforms() {
 #[test]
 fn duplication_document_conforms() {
     let project = small_project();
-    let run = run_duplication(&DuplicationOptions {
+    let run = run_dupes(&DuplicationOptions {
         analysis: analysis_at(project.path()),
         ..DuplicationOptions::default()
     })

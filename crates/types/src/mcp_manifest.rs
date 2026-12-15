@@ -968,7 +968,7 @@ pub const CAPABILITY_PARITY: &[CapabilityParityRow] = &[
     },
     CapabilityParityRow {
         capability: "code duplication",
-        api_runner: Some("run_duplication"),
+        api_runner: Some("run_dupes"),
         napi_export: Some("detectDuplication"),
         mcp_tool: Some("find_dupes"),
         omission_note: None,

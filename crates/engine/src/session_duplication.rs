@@ -122,16 +122,12 @@ impl AnalysisSession {
     ) -> EngineResult<ProjectAnalysisArtifacts> {
         self.ensure_not_cancelled("duplication detection")?;
         let cache_dir = (!self.config.no_cache).then_some(self.config.cache_dir.as_path());
-        let duplication = if let Some(changed_files) = options.changed_files.as_ref() {
-            let changed_files = changed_files.iter().cloned().collect::<Vec<_>>();
-            self.find_duplicates_touching_files_with_defaults(
-                duplicates_config,
-                &changed_files,
-                cache_dir,
-            )
-        } else {
-            self.find_duplicates_with_defaults(duplicates_config, cache_dir)
-        };
+        let duplication = crate::programmatic::run_dupes(crate::programmatic::PreparedDupes {
+            source: crate::programmatic::DupesSource::Session(self),
+            config: duplicates_config,
+            changed_files: options.changed_files.as_ref(),
+            cache_dir,
+        });
         // Duplication detection is infallible, so a token set while it ran can
         // only be reported here, before its report is handed on as a complete
         // one.

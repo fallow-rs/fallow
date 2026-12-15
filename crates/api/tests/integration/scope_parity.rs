@@ -11,8 +11,8 @@ use std::path::Path;
 
 use fallow_engine::programmatic::AnalysisOptions;
 use fallow_engine::programmatic::{
-    CombinedOptions, DeadCodeOptions, DuplicationOptions, run_combined, run_dead_code,
-    run_duplication, serialize_combined_programmatic_json, serialize_dead_code_programmatic_json,
+    CombinedOptions, DeadCodeOptions, DuplicationOptions, run_combined, run_dead_code, run_dupes,
+    serialize_combined_programmatic_json, serialize_dead_code_programmatic_json,
     serialize_duplication_programmatic_json,
 };
 use fallow_types::issue_filter_set::Selection;
@@ -364,7 +364,7 @@ fn package_baselines_scope_standalone_and_combined_duplication() {
         ".fallowrc.json",
         r#"{"workspaces":{"changedSince":{"packages/a":"-malformed"}}}"#,
     );
-    let err = run_duplication(&DuplicationOptions {
+    let err = run_dupes(&DuplicationOptions {
         analysis: analysis(root),
         ..DuplicationOptions::default()
     })
@@ -377,7 +377,7 @@ fn duplication(analysis: AnalysisOptions) -> Value {
         analysis,
         ..DuplicationOptions::default()
     };
-    run_duplication(&options)
+    run_dupes(&options)
         .and_then(serialize_duplication_programmatic_json)
         .map(crate::common::analysis)
         .expect("run the programmatic duplication analysis")

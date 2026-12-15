@@ -45,7 +45,8 @@ pub use dead_code::{
     run_dead_code_with_baseline,
 };
 pub use decision_surface::run_decision_surface;
-pub use duplication::run_duplication;
+pub use duplication::run_dupes;
+pub use duplication::{CrossReferenceDupes, DupesRequest, DupesSource, PreparedDupes};
 use fallow_output::runtime_output::HealthProgrammaticOutput;
 
 pub use feature_flags::run_feature_flags;

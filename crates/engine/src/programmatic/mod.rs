@@ -11,6 +11,7 @@ pub mod decision_surface;
 pub mod dependency_deltas;
 mod health_pipeline;
 pub use health_pipeline::{execute_health_pipeline, prepare_health_pipeline};
+pub use runtime::{CrossReferenceDupes, DupesRequest, DupesSource, PreparedDupes};
 mod list_runtime;
 mod next_steps;
 pub mod ownership;
@@ -42,8 +43,8 @@ pub use runtime::{
     benchmark_trace_clone_compact_json, benchmark_trace_graph_family_compact_json,
     load_health_config, run_architecture, run_audit, run_boundary_violations,
     run_circular_dependencies, run_combined, run_complexity_with_runner, run_dead_code,
-    run_dead_code_with_baseline, run_decision_surface, run_duplication, run_feature_flags,
-    run_health, run_health_with_runner, run_trace_clone, run_trace_dependency, run_trace_error,
+    run_dead_code_with_baseline, run_decision_surface, run_dupes, run_feature_flags, run_health,
+    run_health_with_runner, run_trace_clone, run_trace_dependency, run_trace_error,
     run_trace_export, run_trace_file, run_trace_import_path,
 };
 pub use runtime_json::{
@@ -171,7 +172,7 @@ pub struct AnalysisOptions {
     ///   at each pipeline stage boundary: `run_dead_code`,
     ///   `run_circular_dependencies`, `run_boundary_violations`,
     ///   `run_architecture`,
-    ///   `run_combined`, `run_duplication`, `run_feature_flags`, and the
+    ///   `run_combined`, `run_dupes`, `run_feature_flags`, and the
     ///   four trace routes.
     /// - Cancelled only at the boundaries around config load and file
     ///   discovery, because they are the whole run: `run_project_info` and

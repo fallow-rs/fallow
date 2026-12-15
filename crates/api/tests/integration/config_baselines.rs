@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use fallow_engine::programmatic::AnalysisOptions;
 use fallow_engine::programmatic::{
     CombinedOptions, ComplexityOptions, DeadCodeOptions, DuplicationOptions, run_combined,
-    run_dead_code, run_dead_code_with_baseline, run_duplication, run_health,
+    run_dead_code, run_dead_code_with_baseline, run_dupes, run_health,
     serialize_combined_programmatic_json, serialize_dead_code_programmatic_json,
     serialize_duplication_programmatic_json, serialize_health_programmatic_json,
 };
@@ -106,7 +106,7 @@ fn health(root: &Path, no_baseline: bool) -> Value {
 }
 
 fn dupes(root: &Path, no_baseline: bool) -> Value {
-    run_duplication(&DuplicationOptions {
+    run_dupes(&DuplicationOptions {
         analysis: analysis(root, no_baseline),
         ..DuplicationOptions::default()
     })
@@ -451,7 +451,7 @@ fn a_baseline_over_the_read_limit_is_refused() {
     let root = project(dir.path(), r#"{"dupes": "dupes.json"}"#);
     let limit = usize::try_from(fallow_io::read_guard::DEFAULT_MAX_READ_BYTES).unwrap();
     write(&root, "dupes.json", &" ".repeat(limit + 1));
-    let err = run_duplication(&DuplicationOptions {
+    let err = run_dupes(&DuplicationOptions {
         analysis: analysis(&root, false),
         ..DuplicationOptions::default()
     })

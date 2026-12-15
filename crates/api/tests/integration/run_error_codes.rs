@@ -13,8 +13,8 @@ use fallow_engine::programmatic::AnalysisOptions;
 use fallow_engine::programmatic::{
     AuditOptions, CombinedOptions, ComplexityOptions, DeadCodeOptions, DuplicationOptions,
     FeatureFlagsOptions, FeatureFlagsRetirementOptions, ListBoundariesOptions, ProjectInfoOptions,
-    load_health_config, run_combined, run_dead_code, run_duplication, run_feature_flags,
-    run_health, run_list_boundaries, run_project_info,
+    load_health_config, run_combined, run_dead_code, run_dupes, run_feature_flags, run_health,
+    run_list_boundaries, run_project_info,
 };
 use fallow_mutation_runner::{MutationRunOptions, MutationRunScope, plan_mutation};
 use fallow_output::ProgrammaticError;
@@ -153,7 +153,7 @@ fn a_broken_config_keeps_the_code_of_each_route() {
 
     assert_pair("dead code", &dead_code(options.clone()), CONFIG_FAILED);
 
-    let duplication = run_duplication(&DuplicationOptions {
+    let duplication = run_dupes(&DuplicationOptions {
         analysis: options.clone(),
         ..DuplicationOptions::default()
     })

@@ -502,7 +502,10 @@ pub fn run_cross_reference(
     quiet: bool,
 ) {
     let dupe_report =
-        fallow_engine::duplicates::find_duplicates(&config.root, files, &config.duplicates);
+        fallow_engine::programmatic::run_dupes(fallow_engine::programmatic::CrossReferenceDupes {
+            config,
+            files,
+        });
     let cross_ref =
         fallow_engine::cross_reference::cross_reference(&dupe_report, unfiltered_results);
 

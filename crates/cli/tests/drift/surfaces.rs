@@ -685,7 +685,7 @@ pub fn api_envelope(analysis: Analysis, root: &Path, scope: &Scope) -> Value {
             },
         )
         .and_then(fallow_engine::programmatic::serialize_dead_code_programmatic_json),
-        Analysis::Dupes => fallow_engine::programmatic::run_duplication(
+        Analysis::Dupes => fallow_engine::programmatic::run_dupes(
             &fallow_engine::programmatic::DuplicationOptions {
                 analysis: options,
                 ..fallow_engine::programmatic::DuplicationOptions::default()

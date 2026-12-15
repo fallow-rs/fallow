@@ -29,7 +29,128 @@ use super::ProgrammaticResult;
 ///
 /// Returns a structured programmatic error for invalid options, config load
 /// failures, or git changed-file failures.
-pub fn run_duplication(
+pub fn run_dupes<R: DupesRequest>(request: R) -> R::Output {
+    request.execute()
+}
+
+/// The result depends on whether the caller needs a report or reusable artifacts.
+pub trait DupesRequest {
+    /// The report or artifacts requested by the caller.
+    type Output;
+    /// Run the analysis with the supplied inputs.
+    fn execute(self) -> Self::Output;
+}
+
+impl DupesRequest for &DuplicationOptions {
+    type Output = ProgrammaticResult<DuplicationProgrammaticOutput<EngineCloneMetadata>>;
+
+    fn execute(self) -> Self::Output {
+        run_typed_dupes(self)
+    }
+}
+
+/// Discovery and optional parse data for one duplicate detector pass.
+pub enum DupesSource<'a> {
+    /// Use the session's duplication production mode.
+    Session(&'a AnalysisSession),
+    /// Reuse a walk from a compatible dead-code pass.
+    Walk {
+        /// Settings of the pass that discovered the files.
+        config: &'a fallow_config::ResolvedConfig,
+        /// Discovered files, before focus filtering.
+        files: &'a [fallow_types::discover::DiscoveredFile],
+        /// Tokens from the dead-code parse, if available.
+        shared_parse: Option<&'a crate::duplicates::SharedParseTokens>,
+        /// Optional audit state for a shared parse.
+        delta_slot: Option<&'a crate::duplicates::AuditDupeDeltaSlot>,
+    },
+}
+
+/// Detector settings after configuration and scope resolution.
+pub struct PreparedDupes<'a> {
+    /// Discovery source for this pass.
+    pub source: DupesSource<'a>,
+    /// Effective detection options.
+    pub config: &'a DuplicatesConfig,
+    /// Keep only groups that touch a changed file.
+    pub changed_files: Option<&'a FxHashSet<std::path::PathBuf>>,
+    /// Optional token cache.
+    pub cache_dir: Option<&'a std::path::Path>,
+}
+
+impl DupesRequest for PreparedDupes<'_> {
+    type Output = crate::duplicates::DuplicationAnalysis;
+
+    fn execute(self) -> Self::Output {
+        let changed = self
+            .changed_files
+            .map(|files| files.iter().cloned().collect::<Vec<_>>());
+        let cache = self.cache_dir;
+        match self.source {
+            DupesSource::Session(session) => match changed {
+                Some(files) => {
+                    session.find_duplicates_touching_files_with_defaults(self.config, &files, cache)
+                }
+                None => session.find_duplicates_with_defaults(self.config, cache),
+            },
+            DupesSource::Walk {
+                config,
+                files,
+                shared_parse,
+                delta_slot,
+            } => {
+                let detector = &crate::duplicates::with_stale_marker_check(self.config, config);
+                match (shared_parse, changed.as_deref()) {
+                    (Some(tokens), focus) => {
+                        crate::duplicates::find_duplicates_sharing_parse_with_delta(
+                            &crate::duplicates::SharedParseDuplicationRequest {
+                                root: &config.root,
+                                files,
+                                config: detector,
+                                changed_files: focus,
+                                cache_dir: cache,
+                                shared_parse: tokens,
+                                delta_slot,
+                            },
+                        )
+                    }
+                    (None, Some(focus)) => {
+                        crate::duplicates::find_duplicates_touching_files_with_defaults(
+                            &config.root,
+                            files,
+                            detector,
+                            focus,
+                            cache,
+                        )
+                    }
+                    (None, None) => crate::duplicates::find_duplicates_with_defaults(
+                        &config.root,
+                        files,
+                        detector,
+                        cache,
+                    ),
+                }
+            }
+        }
+    }
+}
+
+/// A report for cross-reference with dead-code findings on an existing walk.
+pub struct CrossReferenceDupes<'a> {
+    /// The project config of the dead-code pass.
+    pub config: &'a fallow_config::ResolvedConfig,
+    /// Files retained by that pass.
+    pub files: &'a [fallow_types::discover::DiscoveredFile],
+}
+
+impl DupesRequest for CrossReferenceDupes<'_> {
+    type Output = crate::duplicates::DuplicationReport;
+    fn execute(self) -> Self::Output {
+        crate::duplicates::find_duplicates(&self.config.root, self.files, &self.config.duplicates)
+    }
+}
+
+fn run_typed_dupes(
     options: &DuplicationOptions,
 ) -> ProgrammaticResult<DuplicationProgrammaticOutput<EngineCloneMetadata>> {
     let resolved = resolve_programmatic_analysis_context(&options.analysis)?;
@@ -104,18 +225,16 @@ pub(super) fn run_duplication_with_session(
     let change_scope =
         resolved.change_scope(global_files, session.config(), session.workspaces())?;
     let cache_dir = (!resolved.no_cache).then_some(session.config().cache_dir.as_path());
-    let analysis = if let Some(changed_files) = global_files {
+    if global_files.is_some() {
         resolved
             .measure_changed_since_scope(session.files().iter().map(|file| file.path.as_path()));
-        let changed_files = changed_files.iter().cloned().collect::<Vec<_>>();
-        session.find_duplicates_touching_files_with_defaults(
-            &dupes_config,
-            &changed_files,
-            cache_dir,
-        )
-    } else {
-        session.find_duplicates_with_defaults(&dupes_config, cache_dir)
-    };
+    }
+    let analysis = run_dupes(PreparedDupes {
+        source: DupesSource::Session(session),
+        config: &dupes_config,
+        changed_files: global_files,
+        cache_dir,
+    });
 
     // Duplication detection cannot fail, so a token set while it ran has to be
     // reported here rather than dressed up as a complete report.

@@ -3,7 +3,7 @@
 
 use fallow_config::ResolvedConfig;
 use fallow_engine::audit::audit_run::DuplicationView;
-use fallow_engine::duplicates::{AuditDupeDeltaSlot, DuplicationAnalysis, SharedParseTokens};
+use fallow_engine::duplicates::{AuditDupeDeltaSlot, SharedParseTokens};
 
 use std::process::ExitCode;
 
@@ -70,6 +70,17 @@ pub(super) struct PreDiscoveredFiles<'a> {
     pub(super) delta_slot: Option<&'a AuditDupeDeltaSlot>,
 }
 
+impl PreDiscoveredFiles<'_> {
+    pub(super) fn source<'a>(&'a self, config: &'a ResolvedConfig) -> super::DupesSource<'a> {
+        super::DupesSource::Walk {
+            config,
+            files: &self.files,
+            shared_parse: self.shared_parse,
+            delta_slot: self.delta_slot,
+        }
+    }
+}
+
 /// Run duplication analysis using a pre-discovered file list (e.g. from the dead-code
 /// pipeline). Skips re-running `discover_files`, mirroring the audit/combined-mode path
 /// that already shares parsed modules with health.
@@ -127,74 +138,11 @@ pub fn shared_parse_tokens(
     }
 }
 
-pub(super) fn run_duplication_analysis(
-    opts: &DupesOptions<'_>,
-    config: &ResolvedConfig,
-    pre: &PreDiscoveredFiles<'_>,
-    dupes_config: &fallow_config::DuplicatesConfig,
-    changed_files: Option<&rustc_hash::FxHashSet<std::path::PathBuf>>,
-) -> DuplicationAnalysis {
-    let cache_dir = (!opts.no_cache).then_some(config.cache_dir.as_path());
-    let dupes_config = &fallow_engine::duplicates::with_stale_marker_check(dupes_config, config);
-    let files = pre.files.as_slice();
-    if let Some(shared_parse) = pre.shared_parse {
-        let changed_files =
-            changed_files.map(|changed| changed.iter().cloned().collect::<Vec<_>>());
-        return fallow_engine::duplicates::find_duplicates_sharing_parse_with_delta(
-            &fallow_engine::duplicates::SharedParseDuplicationRequest {
-                root: &config.root,
-                files,
-                config: dupes_config,
-                changed_files: changed_files.as_deref(),
-                cache_dir,
-                shared_parse,
-                delta_slot: pre.delta_slot,
-            },
-        );
-    }
-    if let Some(changed_files) = changed_files {
-        let changed_files = changed_files.iter().cloned().collect::<Vec<_>>();
-        fallow_engine::duplicates::find_duplicates_touching_files_with_defaults(
-            &config.root,
-            files,
-            dupes_config,
-            &changed_files,
-            cache_dir,
-        )
-    } else {
-        fallow_engine::duplicates::find_duplicates_with_defaults(
-            &config.root,
-            files,
-            dupes_config,
-            cache_dir,
-        )
-    }
-}
-
-pub(super) fn run_duplication_analysis_with_session(
-    opts: &DupesOptions<'_>,
-    session: &fallow_engine::session::AnalysisSession,
-    dupes_config: &fallow_config::DuplicatesConfig,
-    changed_files: Option<&rustc_hash::FxHashSet<std::path::PathBuf>>,
-) -> DuplicationAnalysis {
-    let cache_dir = (!opts.no_cache).then_some(session.config().cache_dir.as_path());
-    if let Some(changed_files) = changed_files {
-        let changed_files = changed_files.iter().cloned().collect::<Vec<_>>();
-        session.find_duplicates_touching_files_with_defaults(
-            dupes_config,
-            &changed_files,
-            cache_dir,
-        )
-    } else {
-        session.find_duplicates_with_defaults(dupes_config, cache_dir)
-    }
-}
-
 /// The diagnostics of a duplication walk, with each `duplicates.ignore` glob
 /// that matches no file. A run that reuses the discovery of the dead-code
 /// pass takes neither: the dead-code section states them.
 pub(super) fn session_workspace_diagnostics(
-    session: &fallow_engine::session::AnalysisSession,
+    session: &fallow_engine::programmatic::AnalysisSession,
 ) -> Vec<fallow_config::WorkspaceDiagnostic> {
     let mut diagnostics = session.workspace_diagnostics().to_vec();
     diagnostics.extend(
@@ -234,7 +182,8 @@ pub(super) fn resolve_change_scope_for_pre_discovered_files(
     resolve_change_scope(opts, config, request, opts.run.workspaces())
 }
 
-type OpenedSessionResult = fallow_engine::EngineResult<fallow_engine::session::AnalysisSession>;
+type OpenedSessionResult =
+    fallow_engine::EngineResult<fallow_engine::programmatic::AnalysisSession>;
 
 /// Resolve `--changed-since` to a concrete file set up front so the focused
 /// fast path engages (shingle prefilter + extraction-time interval pruning)

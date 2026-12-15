@@ -225,7 +225,7 @@ fn health_json_with_runner(
 }
 
 fn duplication_json(options: &DuplicationOptions) -> Result<serde_json::Value, ProgrammaticError> {
-    serialize_duplication_programmatic_json(run_duplication(options)?)
+    serialize_duplication_programmatic_json(run_dupes(options)?)
 }
 
 fn feature_flags_json(
@@ -512,7 +512,7 @@ fn run_duplication_follows_the_config_dupes_production_mode() {
         std::fs::write(root.join("src/copy-a.test.ts"), sentinel).expect("write copy a");
         std::fs::write(root.join("src/copy-b.test.ts"), sentinel).expect("write copy b");
 
-        let output = run_duplication(&DuplicationOptions {
+        let output = run_dupes(&DuplicationOptions {
             analysis: AnalysisOptions {
                 root: Some(root.to_path_buf()),
                 no_cache: true,
@@ -936,7 +936,7 @@ fn run_duplication_returns_typed_output_before_json() {
     std::fs::create_dir(root.join("src")).expect("src dir");
     std::fs::write(root.join("src/a.ts"), "export const a = 1;\n").expect("file");
 
-    let run = run_duplication(&DuplicationOptions {
+    let run = run_dupes(&DuplicationOptions {
         analysis: analysis_at(root),
         ..DuplicationOptions::default()
     })

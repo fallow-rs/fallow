@@ -6,7 +6,7 @@ use crate::params::FindDupesParams;
 use fallow_engine::programmatic::AnalysisOptions;
 use fallow_engine::programmatic::run::EnvSnapshot;
 use fallow_engine::programmatic::{
-    DuplicationOptions, run_duplication, serialize_duplication_programmatic_json,
+    DuplicationOptions, run_dupes, serialize_duplication_programmatic_json,
 };
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -49,7 +49,7 @@ pub async fn run_find_dupes(
     };
 
     let result = run_api_blocking("find_dupes", cancellation, move || {
-        run_duplication(&options).and_then(serialize_duplication_programmatic_json)
+        run_dupes(&options).and_then(serialize_duplication_programmatic_json)
     })
     .await?;
     if let Some(result) = typed_tool_result("find_dupes", result) {
