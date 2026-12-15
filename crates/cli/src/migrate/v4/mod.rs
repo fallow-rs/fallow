@@ -164,6 +164,8 @@ fn plan(
     // migrated config. The v4 names replace them before the write.
     config_names::to_v3(&mut effective)?;
     rule_codes::to_v3(&mut effective)?;
+    // The loader reads each accepted rule name as the key of its rule.
+    fallow_config::canonicalize_rule_keys(&mut effective)?;
     let mut settings = settings(effective.clone())?;
     let mut after = before.clone();
     config_names::to_v3(&mut after)?;

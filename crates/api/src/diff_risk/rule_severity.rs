@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
-use fallow_config::{PartialRulesConfig, RulesConfig, Severity};
+use fallow_config::{RulesConfig, Severity};
 use rustc_hash::FxHashMap;
 use serde_json::{Map, Value};
 
@@ -69,7 +69,7 @@ static ALIASES: LazyLock<FxHashMap<String, Vec<&'static str>>> = LazyLock::new(|
     for name in fallow_config::KNOWN_RULE_NAMES {
         let mut probe = Map::new();
         probe.insert((*name).to_owned(), Value::String("warn".to_owned()));
-        for (canonical, _) in partial_severities(Value::Object(probe)).unwrap_or_default() {
+        for (canonical, _) in partial_severities(&Value::Object(probe)).unwrap_or_default() {
             if canonical != *name {
                 aliases.entry(canonical).or_default().push(name);
             }
@@ -200,14 +200,14 @@ fn override_rules(entry: &Value) -> Option<OverrideRules> {
         .filter_map(|glob| glob.as_str().map(str::to_owned))
         .collect();
     files.sort();
-    let rules = partial_severities(entry.get("rules")?.clone())?;
+    let rules = partial_severities(entry.get("rules")?)?;
     Some(OverrideRules { files, rules })
 }
 
 /// The rules that a partial rules table sets, by canonical name. An alias
 /// key reads as its canonical name.
-fn partial_severities(rules: Value) -> Option<Vec<(String, Severity)>> {
-    let partial: PartialRulesConfig = serde_json::from_value(rules).ok()?;
+fn partial_severities(rules: &Value) -> Option<Vec<(String, Severity)>> {
+    let partial = fallow_config::partial_rules_from_value(rules).ok()?;
     let Value::Object(set) = serde_json::to_value(partial).ok()? else {
         return None;
     };

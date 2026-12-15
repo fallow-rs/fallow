@@ -59,7 +59,7 @@ pub(super) fn canonicalize_remote_value(
 ///
 /// Returns a message for two names of one rule with different severities, or
 /// for a boundary code without the other two boundary keys.
-fn canonicalize_rule_keys(value: &mut Value) -> Result<(), String> {
+pub fn canonicalize_rule_keys(value: &mut Value) -> Result<(), String> {
     if let Some(rules) = value.get_mut("rules") {
         canonicalize_rules_object(rules, "rules")?;
     }
@@ -71,6 +71,18 @@ fn canonicalize_rule_keys(value: &mut Value) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Read one `rules` object. Each accepted name of a rule sets that rule.
+///
+/// # Errors
+///
+/// Returns a message for two names of one rule with different severities, a
+/// boundary code without the other two boundary keys, or an invalid value.
+pub fn partial_rules_from_value(rules: &Value) -> Result<PartialRulesConfig, String> {
+    let mut rules = rules.clone();
+    canonicalize_rules_object(&mut rules, "rules")?;
+    serde_json::from_value(rules).map_err(|e| e.to_string())
 }
 
 /// The severity key of an accepted rule name, or `None` for an unknown name.
@@ -97,44 +109,57 @@ fn canonicalize_rules_object(rules: &mut Value, context: &str) -> Result<(), Str
         return Ok(());
     };
     let mut renamed = Map::with_capacity(map.len());
-    // Severity key -> (first name, severity) for the conflict message.
-    let mut seen: FxHashMap<String, (String, Option<Severity>)> = FxHashMap::default();
+    // Severity key -> (first name, its value) for the conflict message.
+    let mut seen: FxHashMap<String, (String, Value)> = FxHashMap::default();
     let mut boundary_names = Vec::new();
-    for (name, severity) in std::mem::take(map) {
-        let Some(key) = rule_severity_key(&name) else {
-            renamed.insert(name, severity);
+    for (name, value) in std::mem::take(map) {
+        let key = rule_severity_key(&name);
+        // Serde reports an invalid severity with the name that the user wrote.
+        let parsed = serde_json::from_value::<Severity>(value.clone()).ok();
+        let (Some(key), Some(severity)) = (key, parsed) else {
+            renamed.insert(name, value);
             continue;
         };
         if key == BOUNDARY_KEY {
             boundary_names.push(name.clone());
         }
-        let parsed = serde_json::from_value::<Severity>(severity.clone()).ok();
-        if let Some((first, first_severity)) = seen.get(&key) {
-            if parsed.is_none() || *first_severity != parsed {
-                return Err(conflict_message(context, first, &name, &key));
+        if let Some((first, first_value)) = seen.get(&key) {
+            let same =
+                serde_json::from_value::<Severity>(first_value.clone()).ok() == Some(severity);
+            if !same {
+                return Err(conflict_message(
+                    context,
+                    (first, first_value),
+                    (&name, &value),
+                    &key,
+                ));
             }
             continue;
         }
-        seen.insert(key.clone(), (name, parsed));
-        renamed.insert(key, severity);
+        seen.insert(key.clone(), (name, value.clone()));
+        renamed.insert(key, value);
     }
     check_boundary_set(context, &boundary_names)?;
     *map = renamed;
     Ok(())
 }
 
-fn conflict_message(context: &str, first: &str, second: &str, key: &str) -> String {
+fn conflict_message(
+    context: &str,
+    (first, first_value): (&str, &Value),
+    (second, second_value): (&str, &Value),
+    key: &str,
+) -> String {
+    let both =
+        format!("{context}.{first} ({first_value}) and {context}.{second} ({second_value}) set");
     if key == BOUNDARY_KEY {
         return format!(
-            "{context}.{first} and {context}.{second} set different severities. \
-             In this version, boundary-violation, boundary-coverage and \
-             boundary-call-violation share one severity. Set all three to the same value"
+            "{both} different severities. In this version one severity covers \
+             boundary-violation, boundary-coverage and boundary-call-violation. Set all three \
+             to one value, or use a suppression comment to silence one boundary rule"
         );
     }
-    format!(
-        "{context}.{first} and {context}.{second} name the same rule with different \
-         severities. Keep one key"
-    )
+    format!("{both} one rule to two severities. Remove one of the two keys")
 }
 
 /// A boundary code changes the severity of all three boundary rules in this
@@ -152,9 +177,9 @@ fn check_boundary_set(context: &str, names: &[String]) -> Result<(), String> {
         return Ok(());
     }
     Err(format!(
-        "{context}.{code} needs boundary-violation, boundary-coverage and \
-         boundary-call-violation with the same severity. In this version the three \
-         boundary rules share one severity"
+        "{context}.{code} is set, but in this version one severity covers \
+         boundary-violation, boundary-coverage and boundary-call-violation. Set all three \
+         to one value, or use a suppression comment to silence one boundary rule"
     ))
 }
 
@@ -209,7 +234,7 @@ mod tests {
         let error = canonical(json!({"rules": {"unused-exports": "warn", "unused-export": "off"}}))
             .unwrap_err();
         assert!(
-            error.contains("rules.unused-exports and rules.unused-export"),
+            error.contains(r#"rules.unused-exports ("warn") and rules.unused-export ("off")"#),
             "{error}"
         );
         let error = canonical(
@@ -235,13 +260,32 @@ mod tests {
                                                "boundary-call-violation": "warn"}}),
         )
         .unwrap_err();
-        assert!(error.contains("share one severity"), "{error}");
+        assert!(error.contains("one severity covers"), "{error}");
         let error = canonical(json!({"rules": {"boundary-call-violation": "off"}})).unwrap_err();
-        assert!(error.contains("needs boundary-violation"), "{error}");
+        assert!(error.contains("boundary-call-violation is set"), "{error}");
         assert_eq!(
             canonical(json!({"rules": {"boundary-violations": "off"}})).unwrap(),
             json!({"rules": {"boundary-violation": "off"}})
         );
+    }
+
+    #[test]
+    fn a_partial_rules_object_reads_two_names_of_one_rule() {
+        let rules = partial_rules_from_value(&json!({
+            "unused-export": "off", "unused-exports": "off", "unused-files": "off",
+            "boundary-violation": "warn", "boundary-coverage": "warn",
+            "boundary-call-violation": "warn"
+        }))
+        .unwrap();
+        assert_eq!(rules.unused_exports, Some(Severity::Off));
+        assert_eq!(rules.unused_files, Some(Severity::Off));
+        assert_eq!(rules.boundary_violation, Some(Severity::Warn));
+    }
+
+    #[test]
+    fn an_invalid_severity_keeps_its_name_for_the_serde_error() {
+        let value = json!({"rules": {"unused-exports": "warning", "unused-export": "warning"}});
+        assert_eq!(canonical(value.clone()).unwrap(), value);
     }
 
     #[test]
