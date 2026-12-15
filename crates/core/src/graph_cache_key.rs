@@ -23,6 +23,7 @@ pub fn plugin_resolve_input<'a>(
         active_plugins: &plugin_result.active_plugins,
         path_aliases: &plugin_result.path_aliases,
         scoped_path_aliases: &plugin_result.scoped_path_aliases,
+        wildcard_aliases: &plugin_result.wildcard_aliases,
         auto_imports: &plugin_result.auto_imports,
         jsx_import_sources: &plugin_result.jsx_import_sources,
         scss_include_paths: &plugin_result.scss_include_paths,
@@ -186,6 +187,7 @@ pub fn plugin_config_hash(
         active_plugins,
         path_aliases,
         scoped_path_aliases,
+        wildcard_aliases,
         auto_imports,
         jsx_import_sources,
         scss_include_paths,
@@ -197,6 +199,7 @@ pub fn plugin_config_hash(
     hash_active_plugins(active_plugins, &mut hasher);
     hash_path_aliases(path_aliases, root, &mut hasher);
     hash_scoped_path_aliases(scoped_path_aliases, root, &mut hasher);
+    hash_wildcard_aliases(wildcard_aliases, root, &mut hasher);
 
     let mut auto_imports: Vec<AutoImportHashKey<'_>> = auto_imports
         .iter()
@@ -330,6 +333,30 @@ fn hash_scoped_path_aliases(
                 root_relative_key(root, &root.join(&alias.scope)),
                 alias.prefix.as_str(),
                 root_relative_key(root, &root.join(&alias.replacement)),
+            )
+        })
+        .collect();
+    keys.sort_unstable();
+    keys.len().hash(hasher);
+    keys.hash(hasher);
+}
+
+/// Hash wildcard alias rules so a changed pattern or target misses the cache.
+fn hash_wildcard_aliases(
+    aliases: &[resolve::WildcardAlias],
+    root: &std::path::Path,
+    hasher: &mut rustc_hash::FxHasher,
+) {
+    use std::hash::Hash;
+    let mut keys: Vec<(String, &str, &str, &str, &str)> = aliases
+        .iter()
+        .map(|alias| {
+            (
+                root_relative_key(root, &root.join(&alias.scope)),
+                alias.find_prefix.as_str(),
+                alias.find_suffix.as_str(),
+                alias.target_prefix.as_str(),
+                alias.target_suffix.as_str(),
             )
         })
         .collect();

@@ -70,11 +70,17 @@ pub(super) fn credit_unrouted_replacement(
     if !alias_target_is_source_file(normalized) {
         return false;
     }
+    let replacement = super::config_parser::lexical_normalize(&root.join(normalized));
     let unrouted = is_path_specifier(find)
         || (is_bare_package_specifier(find) && is_installed_package(find, config_path))
-        || tsconfig_maps_elsewhere(find, &root.join(normalized), config_path);
+        || tsconfig_maps_elsewhere(find, &replacement, config_path);
     if unrouted {
-        result.push_entry_export_credit(globset::escape(normalized), ["*"]);
+        let pattern = globset::escape(normalized);
+        if normalized.starts_with("../") {
+            result.push_parent_relative_entry_export_credit(pattern, ["*"]);
+        } else {
+            result.push_entry_export_credit(pattern, ["*"]);
+        }
     }
     unrouted
 }
@@ -111,7 +117,7 @@ struct TsconfigModuleOptions {
 struct TsconfigLookupCache {
     epoch: (u64, u64),
     references: FxHashMap<PathBuf, FxHashMap<PathBuf, Arc<[PathBuf]>>>,
-    options: FxHashMap<PathBuf, Arc<TsconfigModuleOptions>>,
+    options: FxHashMap<PathBuf, FxHashMap<PathBuf, Arc<TsconfigModuleOptions>>>,
 }
 
 static TSCONFIG_LOOKUP_CACHE: OnceLock<RwLock<TsconfigLookupCache>> = OnceLock::new();
@@ -166,18 +172,21 @@ fn cached_referenced_tsconfigs(root: &Path, tsconfig: &Path) -> Arc<[PathBuf]> {
     refs
 }
 
-fn cached_tsconfig_module_options(tsconfig: &Path) -> Arc<TsconfigModuleOptions> {
+fn cached_tsconfig_module_options(root: &Path, tsconfig: &Path) -> Arc<TsconfigModuleOptions> {
     let Some(epoch) = active_cache_epoch() else {
-        return Arc::new(read_tsconfig_module_options(tsconfig));
+        return Arc::new(read_tsconfig_module_options(root, tsconfig));
     };
     let cache = TSCONFIG_LOOKUP_CACHE.get_or_init(RwLock::default);
     if let Ok(guard) = cache.read()
         && guard.epoch == epoch
-        && let Some(hit) = guard.options.get(tsconfig)
+        && let Some(hit) = guard
+            .options
+            .get(tsconfig)
+            .and_then(|by_root| by_root.get(root))
     {
         return Arc::clone(hit);
     }
-    let options = Arc::new(read_tsconfig_module_options(tsconfig));
+    let options = Arc::new(read_tsconfig_module_options(root, tsconfig));
     if let Ok(mut guard) = cache.write()
         && active_cache_epoch() == Some(epoch)
     {
@@ -189,9 +198,181 @@ fn cached_tsconfig_module_options(tsconfig: &Path) -> Arc<TsconfigModuleOptions>
         guard
             .options
             .entry(tsconfig.to_path_buf())
+            .or_default()
+            .entry(root.to_path_buf())
             .or_insert_with(|| Arc::clone(&options));
     }
     options
+}
+
+/// Resolve a non-relative alias target (such as `@/mocks/handlers.production`)
+/// through the nearest `tsconfig.json` or `jsconfig.json` (and its `references`)
+/// to an existing local runtime source file inside the project read scope.
+pub(super) fn resolve_tsconfig_target(
+    specifier: &str,
+    config_path: &Path,
+    root: &Path,
+) -> Option<PathBuf> {
+    let config_dir = resolved_config_dir(config_path, root);
+    let project_root = crate::discover::project_read::config_project_root(&config_dir);
+    let tsconfig = nearest_ts_or_jsconfig(&config_dir)?;
+    let references = cached_referenced_tsconfigs(&project_root, &tsconfig);
+    for candidate in std::iter::once(&tsconfig).chain(references.iter()) {
+        let options = cached_tsconfig_module_options(&project_root, candidate);
+        if let Some(target) = tsconfig_target(specifier, &options) {
+            let normalized = super::config_parser::lexical_normalize(&target);
+            if !is_non_runtime_tsconfig_target(&normalized)
+                && target_stays_inside_project(&project_root, &normalized)
+            {
+                return Some(normalized);
+            }
+        }
+    }
+    None
+}
+
+/// Resolve a wildcard alias target (such as `@/stubs/*`) through the nearest
+/// `tsconfig.json` or `jsconfig.json` (and its `references`). Returns every
+/// candidate `(normalized_prefix, trailing_slash, suffix)` in lookup order.
+pub(super) fn resolve_tsconfig_wildcard_targets(
+    target: &str,
+    config_path: &Path,
+    root: &Path,
+) -> Vec<(PathBuf, bool, String)> {
+    let Some((raw_prefix, raw_suffix)) = target.split_once('*') else {
+        return Vec::new();
+    };
+    if raw_suffix.contains('*') {
+        return Vec::new();
+    }
+    let config_dir = resolved_config_dir(config_path, root);
+    let project_root = crate::discover::project_read::config_project_root(&config_dir);
+    let Some(tsconfig) = nearest_ts_or_jsconfig(&config_dir) else {
+        return Vec::new();
+    };
+    let references = cached_referenced_tsconfigs(&project_root, &tsconfig);
+    for candidate in std::iter::once(&tsconfig).chain(references.iter()) {
+        let options = cached_tsconfig_module_options(&project_root, candidate);
+        let resolved =
+            tsconfig_wildcard_targets(&project_root, target, raw_prefix, raw_suffix, &options);
+        if !resolved.is_empty() {
+            return resolved;
+        }
+    }
+    Vec::new()
+}
+
+fn target_stays_inside_project(project_root: &Path, target: &Path) -> bool {
+    let Ok(canonical_root) = std::fs::canonicalize(project_root) else {
+        return target.starts_with(project_root);
+    };
+    std::fs::canonicalize(target).map_or_else(
+        |_| target.starts_with(project_root),
+        |canonical_target| canonical_target.starts_with(&canonical_root),
+    )
+}
+
+fn resolved_config_dir(config_path: &Path, root: &Path) -> PathBuf {
+    if config_path.is_absolute() {
+        config_path.parent().unwrap_or(root).to_path_buf()
+    } else {
+        match config_path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => root.join(parent),
+            _ => root.to_path_buf(),
+        }
+    }
+}
+
+fn nearest_ts_or_jsconfig(dir: &Path) -> Option<PathBuf> {
+    fallow_io::audit_snapshot::lookup_ancestors(dir)
+        .take(MAX_TSCONFIG_WALK_DEPTH)
+        .find_map(|ancestor| {
+            ["tsconfig.json", "jsconfig.json"]
+                .into_iter()
+                .map(|name| ancestor.join(name))
+                .find(|candidate| crate::discover::project_read::is_probed_file(candidate))
+        })
+}
+
+fn is_non_runtime_tsconfig_target(path: &Path) -> bool {
+    if path.components().any(|c| c.as_os_str() == "node_modules") {
+        return true;
+    }
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    name.ends_with(".d.ts") || name.ends_with(".d.mts") || name.ends_with(".d.cts")
+}
+
+fn tsconfig_wildcard_targets(
+    project_root: &Path,
+    target: &str,
+    raw_prefix: &str,
+    raw_suffix: &str,
+    options: &TsconfigModuleOptions,
+) -> Vec<(PathBuf, bool, String)> {
+    let mut results = Vec::new();
+    if let Some((paths, bases)) = options.paths.as_ref()
+        && let Some((targets, capture)) = best_wildcard_paths_match(paths, target)
+    {
+        for base in bases {
+            for pattern in targets.iter().filter_map(serde_json::Value::as_str) {
+                if let Some(candidate) =
+                    resolve_paths_wildcard_candidate(project_root, base, pattern, capture)
+                    && !results.contains(&candidate)
+                {
+                    results.push(candidate);
+                }
+            }
+        }
+    }
+    if results.is_empty()
+        && let Some(base_url) = options.base_url.as_ref()
+    {
+        let normalized = super::config_parser::lexical_normalize(&base_url.join(raw_prefix));
+        if !is_non_runtime_tsconfig_target(&normalized)
+            && normalized.is_dir()
+            && target_stays_inside_project(project_root, &normalized)
+        {
+            results.push((normalized, raw_prefix.ends_with('/'), raw_suffix.to_owned()));
+        }
+    }
+    results
+}
+
+/// Match a wildcard specifier (such as `"@/stubs/*"`) against tsconfig `paths`.
+/// When `paths` contains an exact entry for `"@/stubs/*"`, preserve `*` instead
+/// of replacing it with an empty capture.
+fn best_wildcard_paths_match<'a>(
+    paths: &'a serde_json::Map<String, serde_json::Value>,
+    target: &'a str,
+) -> Option<(&'a [serde_json::Value], Option<&'a str>)> {
+    if let Some(targets) = paths.get(target).and_then(serde_json::Value::as_array) {
+        return Some((targets, None));
+    }
+    let (targets, capture) = best_paths_match(paths, target)?;
+    Some((targets, Some(capture)))
+}
+
+fn resolve_paths_wildcard_candidate(
+    project_root: &Path,
+    base: &Path,
+    pattern: &str,
+    capture: Option<&str>,
+) -> Option<(PathBuf, bool, String)> {
+    let substituted = match capture {
+        Some(capture) => pattern.replacen('*', capture, 1),
+        None => pattern.to_owned(),
+    };
+    let (sub_prefix, sub_suffix) = substituted.split_once('*')?;
+    if sub_suffix.contains('*') {
+        return None;
+    }
+    let normalized = super::config_parser::lexical_normalize(&base.join(sub_prefix));
+    (!is_non_runtime_tsconfig_target(&normalized)
+        && target_stays_inside_project(project_root, &normalized))
+    .then(|| (normalized, sub_prefix.ends_with('/'), sub_suffix.to_owned()))
 }
 
 /// True when a tsconfig maps `find` to an existing file that is not
@@ -220,7 +401,7 @@ fn tsconfig_maps_elsewhere(find: &str, replacement: &Path, config_path: &Path) -
             if !seen.insert(candidate.clone()) {
                 continue;
             }
-            let options = cached_tsconfig_module_options(candidate);
+            let options = cached_tsconfig_module_options(&root, candidate);
             if tsconfig_target(find, &options)
                 .is_some_and(|target| !same_file(&target, replacement))
             {
@@ -264,9 +445,10 @@ fn referenced_tsconfigs(root: &Path, tsconfig: &Path) -> Vec<PathBuf> {
 }
 
 /// Read the merged `paths` and `baseUrl` of a tsconfig and its `extends`
-/// chain.
-fn read_tsconfig_module_options(tsconfig: &Path) -> TsconfigModuleOptions {
-    let Some(merged) = fallow_config::MergedTsconfig::read(tsconfig) else {
+/// chain within the read scope of `root`.
+fn read_tsconfig_module_options(root: &Path, tsconfig: &Path) -> TsconfigModuleOptions {
+    let load = |path: &Path| read_jsonc(root, path).map(Arc::new);
+    let Some(merged) = fallow_config::MergedTsconfig::read_with_loader(tsconfig, &load) else {
         return TsconfigModuleOptions::default();
     };
     TsconfigModuleOptions {
@@ -380,6 +562,31 @@ mod tests {
         std::fs::create_dir_all(root.join("app")).expect("create app");
         std::fs::write(root.join("app/tsconfig.json"), "{}").expect("write");
         assert!(referenced_tsconfigs(&root, &root.join("tsconfig.json")).is_empty());
+        assert!(
+            crate::discover::project_read::with_project_root(&root, || {
+                resolve_tsconfig_target("@/x", &root.join("next.config.ts"), &root)
+            })
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn exact_wildcard_paths_entry_preserves_star_and_returns_all_fallbacks() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path();
+        write(
+            &root.join("tsconfig.json"),
+            r#"{ "compilerOptions": { "paths": { "@/stubs/*": ["./src/missing/*", "./src/stubs/*"] } } }"#,
+        );
+        let targets =
+            resolve_tsconfig_wildcard_targets("@/stubs/*", &root.join("next.config.ts"), root);
+        assert_eq!(
+            targets,
+            vec![
+                (root.join("src/missing"), true, String::new()),
+                (root.join("src/stubs"), true, String::new()),
+            ]
+        );
     }
 
     fn write(path: &Path, contents: &str) {
@@ -500,7 +707,7 @@ mod tests {
         );
         write(&root.join("b.ts"), "export const b = 1;\n");
         write(&root.join("app/a.ts"), "export const a = 1;\n");
-        let options = read_tsconfig_module_options(&root.join("app/tsconfig.json"));
+        let options = read_tsconfig_module_options(root, &root.join("app/tsconfig.json"));
         assert_eq!(
             tsconfig_target("@x", &options).map(|target| same_file(&target, &root.join("b.ts"))),
             Some(true)
@@ -579,8 +786,8 @@ mod tests {
             let mut verified_cache_hit = false;
             for _ in 0..8 {
                 let epoch_before = active_cache_epoch();
-                let first_opts = cached_tsconfig_module_options(&tsconfig);
-                let second_opts = cached_tsconfig_module_options(&tsconfig);
+                let first_opts = cached_tsconfig_module_options(dir.path(), &tsconfig);
+                let second_opts = cached_tsconfig_module_options(dir.path(), &tsconfig);
                 let first_refs = cached_referenced_tsconfigs(dir.path(), &tsconfig);
                 let second_refs = cached_referenced_tsconfigs(dir.path(), &tsconfig);
                 assert!(tsconfig_target("src/clock", &second_opts).is_some());

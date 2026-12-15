@@ -172,6 +172,8 @@ pub struct PluginResult {
     always_used_files: Vec<String>,
     /// Path alias mappings discovered from config (prefix -> replacement directory).
     path_aliases: Vec<(String, String)>,
+    /// Wildcard alias rules discovered from config (e.g. `"foo/*": "./stubs/*"`).
+    wildcard_aliases: Vec<fallow_graph::resolve::WildcardAlias>,
     /// The prefixes of the `path_aliases` that point at a directory that the
     /// config names. An unresolved import under one of these prefixes reports,
     /// also when a virtual module prefix of the plugin matches it.
@@ -772,6 +774,7 @@ impl PluginResult {
     const fn has_no_paths(&self) -> bool {
         self.always_used_files.is_empty()
             && self.path_aliases.is_empty()
+            && self.wildcard_aliases.is_empty()
             && self.setup_files.is_empty()
             && self.fixture_patterns.is_empty()
             && self.scss_include_paths.is_empty()

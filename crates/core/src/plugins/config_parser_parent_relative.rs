@@ -18,10 +18,17 @@ pub fn parent_relative_config_path(
     config_path: &Path,
     root: &Path,
 ) -> Option<String> {
-    if !target.starts_with("../") {
+    if !target.contains("..") || target.starts_with('/') || Path::new(target).is_absolute() {
         return None;
     }
-    let directory = config_path.parent().unwrap_or(root);
+    let directory = if config_path.is_absolute() {
+        config_path.parent().unwrap_or(root).to_path_buf()
+    } else {
+        match config_path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => root.join(parent),
+            _ => root.to_path_buf(),
+        }
+    };
     parent_relative_path(&directory.join(target), root)
 }
 
