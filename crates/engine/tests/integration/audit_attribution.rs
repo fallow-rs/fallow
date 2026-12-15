@@ -386,3 +386,44 @@ fn a_manifest_override_to_error_fails_both_gates() {
 
     assert_gates_agree(&report_all, &report_new_only, "fail");
 }
+
+/// A typed audit must move the head and base joins off the host worker
+/// (#6519). A stack overflow aborts the process, so isolate the probe.
+#[test]
+fn typed_audit_uses_its_own_workers() {
+    const CHILD: &str = "FALLOW_AUDIT_POOL_PROBE_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "audit_attribution::typed_audit_uses_its_own_workers",
+            ])
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+
+    let dir = dependency_repository();
+    let root = dir.path().join("project");
+    write(&root, "src/util.ts", "export const value = 2;\n");
+    commit(&root, "change value");
+    let options = AuditOptions {
+        analysis: AnalysisOptions {
+            root: Some(root),
+            threads: Some(1),
+            no_cache: true,
+            ..AnalysisOptions::default()
+        },
+        base: Some("HEAD~1".to_string()),
+        ..AuditOptions::default()
+    };
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .stack_size(384 * 1024)
+        .build_global()
+        .unwrap();
+    let report = fallow_engine::programmatic::run_audit(&options).unwrap();
+    assert_eq!(report.changed_files_count, 1);
+}

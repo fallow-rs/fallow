@@ -128,10 +128,23 @@ fn run_typed_audit(
     let resolved_base = resolve_audit_base_ref(options)?;
     let analysis = analysis_options_for_audit(options, &resolved_base.git_ref);
     let resolved = audit_section_context(&analysis)?;
-    let run = resolve_audit_run(options, &analysis)?;
+    // A global worker can start another audit while it waits for a join.
+    // Two nested head passes and a base pass exhausted 1 MiB in a debug
+    // build (#6519). Keep all joins on this call's 16 MiB workers.
+    resolved.install(|| audit_in_context(options, &analysis, &resolved, resolved_base, start))
+}
+
+fn audit_in_context(
+    options: &AuditOptions,
+    analysis: &AnalysisOptions,
+    resolved: &ProgrammaticAnalysisContext,
+    resolved_base: ResolvedAuditBase,
+    start: Instant,
+) -> ProgrammaticResult<AuditProgrammaticOutput<EngineCloneMetadata>> {
+    let run = resolve_audit_run(options, analysis)?;
     let options =
         &options_with_audit_config(options, &run.config().audit, &run.config().duplicates);
-    let changed_files = changed_files_for_run(&resolved)?.unwrap_or_default();
+    let changed_files = changed_files_for_run(resolved)?.unwrap_or_default();
     let changed_files_count = changed_files.len();
 
     reject_empty_selection(options)?;
@@ -139,7 +152,7 @@ fn run_typed_audit(
     // `fallow audit` checks the baseline keys before it looks at the
     // changeset, so a key that names a missing file fails an empty changeset
     // too.
-    load_audit_baselines(&resolved, &run, options)?;
+    load_audit_baselines(resolved, &run, options)?;
 
     if changed_files.is_empty() {
         return Ok(empty_audit_output(
@@ -158,8 +171,8 @@ fn run_typed_audit(
     )?;
     let backend = ProgrammaticAuditBackend {
         options,
-        analysis: &analysis,
-        resolved: &resolved,
+        analysis,
+        resolved,
         run: &run,
         config,
     };
