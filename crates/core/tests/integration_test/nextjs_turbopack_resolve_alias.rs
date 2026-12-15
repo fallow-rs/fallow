@@ -246,3 +246,302 @@ fn next_config_mts_targets_are_used() {
         ]
     );
 }
+
+/// Conditional `resolveAlias` objects and tsconfig `paths` targets keep both
+/// branch targets used as entry points with used exports.
+#[test]
+fn conditional_expression_and_tsconfig_path_targets_are_used() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    write(
+        &root.join("package.json"),
+        r#"{
+            "name": "repro",
+            "private": true,
+            "dependencies": { "next": "16.0.0", "react": "19.0.0" }
+        }"#,
+    );
+    write(
+        &root.join("tsconfig.json"),
+        r#"{
+            "compilerOptions": {
+                "paths": {
+                    "@/*": ["./src/*"]
+                }
+            }
+        }"#,
+    );
+    write(
+        &root.join("next.config.ts"),
+        r#"const nextConfig = {
+  turbopack: {
+    resolveAlias: process.env.NODE_ENV === "production"
+      ? {
+          "@/mocks/handlers": "@/mocks/handlers.production",
+          "cond-nested": { browser: "@/mocks/browser-shim" },
+        }
+      : {
+          "@/mocks/dev-only": "@/mocks/handlers.dev",
+        },
+  },
+};
+
+export default nextConfig;
+"#,
+    );
+    write(
+        &root.join("src/app/page.tsx"),
+        "import { handlers } from \"@/mocks/handlers\";\nexport default function Page() {\n  return handlers.length;\n}\n",
+    );
+    write(
+        &root.join("src/mocks/handlers.ts"),
+        "export const handlers = ['dev'];\n",
+    );
+    write(
+        &root.join("src/mocks/handlers.production.ts"),
+        "export const handlers = [];\nexport const extra = 1;\n",
+    );
+    write(
+        &root.join("src/mocks/handlers.dev.ts"),
+        "export const devHandlers = ['local'];\n",
+    );
+    write(
+        &root.join("src/mocks/browser-shim.ts"),
+        "export const shim = true;\n",
+    );
+    write(&root.join("src/unused.ts"), "export const unused = 1;\n");
+
+    let results = analyze(root);
+
+    assert_eq!(unused_files(&results, root), vec!["src/unused.ts"]);
+    assert!(
+        unused_export_files(&results, root)
+            .iter()
+            .all(|path| !path.starts_with("src/mocks/")),
+        "tsconfig path alias targets must credit all exports: {:?}",
+        unused_export_files(&results, root)
+    );
+    assert!(
+        results.unresolved_imports.is_empty(),
+        "unexpected unresolved imports: {:?}",
+        results.unresolved_imports
+    );
+}
+
+/// A wildcard alias selects only the stub that a project import matches, both
+/// for an uninstalled alias prefix and for an installed dependency.
+#[test]
+fn wildcard_resolve_alias_credits_only_imported_stubs() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    write(
+        &root.join("package.json"),
+        r#"{
+            "name": "repro",
+            "private": true,
+            "dependencies": { "next": "16.0.0", "react": "19.0.0", "installed-pkg": "1.0.0" }
+        }"#,
+    );
+    write(
+        &root.join("node_modules/installed-pkg/package.json"),
+        r#"{ "name": "installed-pkg", "version": "1.0.0" }"#,
+    );
+    write(
+        &root.join("node_modules/installed-pkg/sub.js"),
+        "module.exports = { real: 1 };\n",
+    );
+    write(
+        &root.join("next.config.ts"),
+        r#"export default {
+  turbopack: {
+    resolveAlias: {
+      "foo/*": "./src/stubs/*",
+      "installed-pkg/*": "./src/pkg-stubs/*",
+    },
+  },
+};
+"#,
+    );
+    write(
+        &root.join("app/page.tsx"),
+        "import { bar } from \"foo/bar\";\nimport { sub } from \"installed-pkg/sub\";\nexport default function Page() {\n  return [bar, sub];\n}\n",
+    );
+    write(
+        &root.join("src/stubs/bar.ts"),
+        "export const bar = 1;\nexport const extra = 2;\n",
+    );
+    write(
+        &root.join("src/stubs/other.ts"),
+        "export const other = 3;\n",
+    );
+    write(
+        &root.join("src/pkg-stubs/sub.ts"),
+        "export const sub = 4;\nexport const pkgExtra = 5;\n",
+    );
+    write(
+        &root.join("src/pkg-stubs/unselected.ts"),
+        "export const unselected = 6;\n",
+    );
+
+    let results = analyze(root);
+
+    assert_eq!(
+        unused_files(&results, root),
+        vec!["src/pkg-stubs/unselected.ts", "src/stubs/other.ts"]
+    );
+    assert!(
+        unused_export_files(&results, root)
+            .iter()
+            .all(|path| path != "src/stubs/bar.ts" && path != "src/pkg-stubs/sub.ts"),
+        "selected wildcard stubs must keep their exports used: {:?}",
+        unused_export_files(&results, root)
+    );
+    assert!(
+        results.unresolved_imports.is_empty(),
+        "wildcard alias imports must resolve: {:?}",
+        results.unresolved_imports
+    );
+}
+
+/// A target outside the workspace package of `next.config.*` resolves against
+/// the workspace prefix and gets the same entry and export credit.
+#[test]
+fn parent_relative_workspace_resolve_alias_target_is_used() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    write(
+        &root.join("package.json"),
+        r#"{
+            "name": "monorepo",
+            "private": true,
+            "workspaces": ["apps/*"]
+        }"#,
+    );
+    write(
+        &root.join("apps/web/package.json"),
+        r#"{
+            "name": "web",
+            "private": true,
+            "dependencies": { "next": "16.0.0", "react": "19.0.0" }
+        }"#,
+    );
+    write(
+        &root.join("apps/web/next.config.ts"),
+        r#"export default {
+  turbopack: {
+    resolveAlias: {
+      picocolors: "../../shared/shim.ts",
+      mocha: "../../shared/extensionless",
+      "shared-stubs/*": "../../shared/stubs/*",
+    },
+  },
+};
+"#,
+    );
+    write(
+        &root.join("apps/web/app/page.tsx"),
+        "import { red } from \"picocolors\";\nimport { alpha } from \"shared-stubs/alpha\";\nexport default function Page() {\n  return [red('ok'), alpha];\n}\n",
+    );
+    write(
+        &root.join("shared/shim.ts"),
+        "export const red = (text: string) => text;\nexport const extra = 1;\n",
+    );
+    write(
+        &root.join("shared/extensionless.ts"),
+        "export const describe = () => undefined;\n",
+    );
+    write(
+        &root.join("shared/stubs/alpha.ts"),
+        "export const alpha = 1;\nexport const alphaExtra = 2;\n",
+    );
+    write(
+        &root.join("shared/stubs/unselected.ts"),
+        "export const unselected = 3;\n",
+    );
+    write(&root.join("shared/unused.ts"), "export const unused = 1;\n");
+
+    let results = analyze(root);
+
+    assert_eq!(
+        unused_files(&results, root),
+        vec!["shared/stubs/unselected.ts", "shared/unused.ts"]
+    );
+    assert!(
+        unused_export_files(&results, root).iter().all(|path| {
+            path != "shared/shim.ts"
+                && path != "shared/extensionless.ts"
+                && path != "shared/stubs/alpha.ts"
+        }),
+        "parent-relative targets must credit all exports: {:?}",
+        unused_export_files(&results, root)
+    );
+    assert!(
+        results.unresolved_imports.is_empty(),
+        "parent-relative path alias must resolve imports in the workspace: {:?}",
+        results.unresolved_imports
+    );
+}
+
+/// A nested `next.config.ts` read by a root Next.js run scopes its wildcard
+/// aliases to its own directory so sibling apps do not credit its stubs.
+/// Exact tsconfig `paths` wildcard entries with fallbacks also resolve cleanly.
+#[test]
+fn nested_next_config_wildcard_aliases_stay_scoped_and_preserve_exact_tsconfig_wildcards() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    write(
+        &root.join("package.json"),
+        r#"{
+            "name": "monorepo",
+            "private": true,
+            "dependencies": { "next": "16.0.0", "react": "19.0.0" }
+        }"#,
+    );
+    write(
+        &root.join("apps/web/tsconfig.json"),
+        r#"{
+            "compilerOptions": {
+                "paths": {
+                    "@/stubs/*": ["./src/missing/*", "./src/stubs/*"]
+                }
+            }
+        }"#,
+    );
+    write(
+        &root.join("apps/web/next.config.ts"),
+        r#"export default {
+  turbopack: {
+    resolveAlias: {
+      "foo/*": "@/stubs/*",
+    },
+  },
+};
+"#,
+    );
+    write(
+        &root.join("apps/web/app/page.tsx"),
+        "import { used } from \"foo/used\";\nexport default function Page() {\n  return used;\n}\n",
+    );
+    write(
+        &root.join("apps/web/src/stubs/used.ts"),
+        "export const used = 1;\n",
+    );
+    write(
+        &root.join("apps/web/src/stubs/leaked.ts"),
+        "export const leaked = 2;\n",
+    );
+    write(
+        &root.join("apps/admin/app/page.tsx"),
+        "import { leaked } from \"foo/leaked\";\nexport default function Admin() {\n  return leaked;\n}\n",
+    );
+
+    let mut config = create_config(root.to_path_buf());
+    config.include_entry_exports = true;
+    config.entry_patterns = vec!["apps/*/app/page.tsx".to_string()];
+    let results = crate::run(&config).expect("analysis should succeed");
+
+    assert_eq!(
+        unused_files(&results, root),
+        vec!["apps/web/src/stubs/leaked.ts"]
+    );
+}

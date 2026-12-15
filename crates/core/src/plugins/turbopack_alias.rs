@@ -8,7 +8,11 @@
 
 use std::path::Path;
 
-use super::alias_replacement::is_bare_package_specifier;
+use fallow_graph::resolve::WildcardAlias;
+
+use super::alias_replacement::{
+    is_bare_package_specifier, resolve_tsconfig_target, resolve_tsconfig_wildcard_targets,
+};
 use super::module_request::has_source_extension;
 use super::{PluginResult, config_parser};
 
@@ -38,8 +42,8 @@ pub(super) fn apply(
         for (find, target, _is_bare) in ast.aliases_kinded(alias_path) {
             add_target(result, Some(&find), &target, ast.path, root);
         }
-        for target in ast.object_nested_alias_targets(alias_path) {
-            add_target(result, None, &target, ast.path, root);
+        for (find, target) in ast.object_nested_alias_targets(alias_path) {
+            add_target(result, Some(&find), &target, ast.path, root);
         }
     }
 }
@@ -51,34 +55,216 @@ fn add_target(
     config_path: &Path,
     root: &Path,
 ) {
-    if is_bare_package_specifier(target) {
-        result
-            .referenced_dependencies
-            .push(crate::resolve::extract_package_name(target));
-        return;
-    }
-    // A wildcard alias maps a pattern, not one file.
     if target.contains('*') {
+        add_wildcard_target(result, find, target, config_path, root);
         return;
     }
-    // Turbopack reads a leading `/` as relative to the project directory, not
-    // as a filesystem path.
-    let relative = target
-        .strip_prefix('/')
-        .map_or_else(|| target.to_owned(), |rest| format!("./{rest}"));
-    let Some(normalized) = config_parser::normalize_config_path(&relative, config_path, root)
-        .and_then(|normalized| resolve_target_file(&normalized, root))
+    let Some((normalized, parent_relative)) =
+        resolve_single_target(result, target, config_path, root)
     else {
         return;
     };
     let pattern = globset::escape(&normalized);
-    result.push_entry_pattern(pattern.clone());
-    result.push_entry_export_credit(pattern, ["*"]);
+    if parent_relative {
+        result.push_parent_relative_entry_pattern(pattern.clone());
+        result.push_parent_relative_entry_export_credit(pattern, ["*"]);
+    } else {
+        result.push_entry_pattern(pattern.clone());
+        result.push_entry_export_credit(pattern, ["*"]);
+    }
     // A key without a wildcard also resolves the imports of the project to
     // the target file.
     if let Some(find) = find.filter(|find| !find.contains('*')) {
         result.path_aliases.push((find.to_owned(), normalized));
     }
+}
+
+/// Resolve a non-wildcard `resolveAlias` target to `(normalized, parent_relative)`.
+///
+/// Non-relative targets resolve through tsconfig `paths` / `baseUrl` first,
+/// then fall back to npm package dependency credit. Relative and root-relative
+/// targets resolve against `config_path` / `root`, including parent-relative
+/// targets outside the workspace package.
+fn resolve_single_target(
+    result: &mut PluginResult,
+    target: &str,
+    config_path: &Path,
+    root: &Path,
+) -> Option<(String, bool)> {
+    if !is_relative_or_root_target(target) {
+        if let Some(resolved) = resolve_tsconfig_target(target, config_path, root) {
+            return normalize_absolute_target(&resolved, root);
+        }
+        if is_bare_package_specifier(target) {
+            result
+                .referenced_dependencies
+                .push(crate::resolve::extract_package_name(target));
+        }
+        return None;
+    }
+    let (normalized, parent_relative) = normalize_relative_target(target, config_path, root)?;
+    let resolved = resolve_target_file(&normalized, root)?;
+    Some((resolved, parent_relative))
+}
+
+/// Register a wildcard alias such as `"foo/*": "./stubs/*"`.
+fn add_wildcard_target(
+    result: &mut PluginResult,
+    find: Option<&str>,
+    target: &str,
+    config_path: &Path,
+    root: &Path,
+) {
+    let Some((find_prefix, find_suffix)) = find.and_then(split_single_wildcard) else {
+        return;
+    };
+    let targets = resolve_wildcard_target_parts(result, target, config_path, root);
+    if targets.is_empty() {
+        return;
+    }
+    let scope = config_scope(config_path, root);
+    let mut added_path_alias = false;
+    for (target_prefix, target_suffix) in targets {
+        if !added_path_alias
+            && scope.is_empty()
+            && find_suffix.is_empty()
+            && target_suffix.is_empty()
+            && !find_prefix.is_empty()
+            && (target_prefix.is_empty() || target_prefix.ends_with('/'))
+        {
+            let dir = target_prefix.trim_end_matches('/').to_owned();
+            result.path_aliases.push((find_prefix.to_owned(), dir));
+            added_path_alias = true;
+        }
+        let rule = WildcardAlias {
+            scope: scope.clone(),
+            find_prefix: find_prefix.to_owned(),
+            find_suffix: find_suffix.to_owned(),
+            target_prefix,
+            target_suffix,
+        };
+        if !result.wildcard_aliases.contains(&rule) {
+            result.wildcard_aliases.push(rule);
+        }
+    }
+}
+
+/// The directory of `config_path` relative to `root` (empty when `config_path`
+/// sits at `root`), used to scope wildcard aliases of nested apps when the root
+/// run reads their `next.config.*`.
+fn config_scope(config_path: &Path, root: &Path) -> String {
+    let Some(dir) = config_path.parent() else {
+        return String::new();
+    };
+    let rel = if dir.is_absolute() {
+        let normalized_dir = config_parser::lexical_normalize(dir);
+        let normalized_root = config_parser::lexical_normalize(root);
+        let Ok(stripped) = normalized_dir.strip_prefix(&normalized_root) else {
+            return String::new();
+        };
+        stripped.to_path_buf()
+    } else {
+        dir.to_path_buf()
+    };
+    config_parser::path_to_config_string(&rel)
+        .trim_matches('/')
+        .to_owned()
+}
+
+fn resolve_wildcard_target_parts(
+    result: &mut PluginResult,
+    target: &str,
+    config_path: &Path,
+    root: &Path,
+) -> Vec<(String, String)> {
+    let Some((raw_prefix, raw_suffix)) = split_single_wildcard(target) else {
+        return Vec::new();
+    };
+    if !is_relative_or_root_target(target) {
+        let resolved: Vec<(String, String)> =
+            resolve_tsconfig_wildcard_targets(target, config_path, root)
+                .into_iter()
+                .filter_map(|(abs_prefix, trailing_slash, suffix)| {
+                    let prefix = normalize_wildcard_abs_prefix(&abs_prefix, trailing_slash, root)?;
+                    Some((prefix, suffix))
+                })
+                .collect();
+        if !resolved.is_empty() {
+            return resolved;
+        }
+        let pkg_candidate = raw_prefix.trim_end_matches('/');
+        if !pkg_candidate.is_empty() && is_bare_package_specifier(pkg_candidate) {
+            result
+                .referenced_dependencies
+                .push(crate::resolve::extract_package_name(pkg_candidate));
+        }
+        return Vec::new();
+    }
+    let trailing_slash = raw_prefix.ends_with('/');
+    let prefix = if raw_prefix == "./" || raw_prefix == "/" {
+        String::new()
+    } else {
+        let Some((mut norm, _)) = normalize_relative_target(raw_prefix, config_path, root) else {
+            return Vec::new();
+        };
+        if trailing_slash && !norm.ends_with('/') {
+            norm.push('/');
+        }
+        norm
+    };
+    vec![(prefix, raw_suffix.to_owned())]
+}
+
+fn normalize_wildcard_abs_prefix(
+    abs_prefix: &Path,
+    trailing_slash: bool,
+    root: &Path,
+) -> Option<String> {
+    let normalized_root = config_parser::lexical_normalize(root);
+    if abs_prefix == normalized_root {
+        return Some(String::new());
+    }
+    let (mut rel, _) = normalize_absolute_target(abs_prefix, root)?;
+    if trailing_slash && !rel.ends_with('/') {
+        rel.push('/');
+    }
+    Some(rel)
+}
+
+fn split_single_wildcard(value: &str) -> Option<(&str, &str)> {
+    let (prefix, suffix) = value.split_once('*')?;
+    (!suffix.contains('*')).then_some((prefix, suffix))
+}
+
+fn is_relative_or_root_target(target: &str) -> bool {
+    target.starts_with("./") || target.starts_with("../") || target.starts_with('/')
+}
+
+fn normalize_relative_target(
+    target: &str,
+    config_path: &Path,
+    root: &Path,
+) -> Option<(String, bool)> {
+    // Turbopack reads a leading `/` as relative to the project directory, not
+    // as a filesystem path.
+    let relative = target
+        .strip_prefix('/')
+        .map_or_else(|| target.to_owned(), |rest| format!("./{rest}"));
+    if let Some(normalized) = config_parser::normalize_config_path(&relative, config_path, root) {
+        return Some((normalized, false));
+    }
+    config_parser::parent_relative_config_path(&relative, config_path, root)
+        .map(|normalized| (normalized, true))
+}
+
+fn normalize_absolute_target(abs_path: &Path, root: &Path) -> Option<(String, bool)> {
+    let normalized_root = config_parser::lexical_normalize(root);
+    let normalized_target = config_parser::lexical_normalize(abs_path);
+    if let Ok(rel) = normalized_target.strip_prefix(&normalized_root) {
+        return (!rel.as_os_str().is_empty())
+            .then(|| (config_parser::path_to_config_string(rel), false));
+    }
+    config_parser::parent_relative_path(&normalized_target, &normalized_root).map(|rel| (rel, true))
 }
 
 /// The root-relative path of the file that Turbopack loads for a target.
@@ -95,7 +281,8 @@ fn resolve_target_file(normalized: &str, root: &Path) -> Option<String> {
     let index = RESOLVE_EXTENSIONS
         .iter()
         .map(|ext| format!("{base}/index.{ext}"));
-    with_extension
-        .chain(index)
-        .find(|candidate| crate::discover::project_read::is_probed_file(&root.join(candidate)))
+    with_extension.chain(index).find(|candidate| {
+        let abs = config_parser::lexical_normalize(&root.join(candidate));
+        crate::discover::project_read::is_probed_file(&abs)
+    })
 }

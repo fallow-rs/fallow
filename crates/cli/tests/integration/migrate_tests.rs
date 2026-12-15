@@ -804,6 +804,7 @@ fn migrate_v4_previews_then_applies_config_and_all_baselines() {
     let source = r#"{
         // Keep this project setting.
         "entry": ["src/index.ts"],
+        "workspaces": {"packages":["tools/*"]},
         "audit": {"deadCodeBaseline":"dead.json","dupesBaseline":"dup.json","healthBaseline":"health.json","dupes":true},
         "duplicates": {"mode":"weak","minTokens":75,"threshold":0,"tests":{"minLines":9}},
         "health": {"maxCyclomatic":17,"ignore":["lib/**"],"crapCoverage":"measured",
@@ -846,6 +847,13 @@ fn migrate_v4_previews_then_applies_config_and_all_baselines() {
     assert_eq!(output["dry_run"], true);
     assert_eq!(output["changes"].as_array().unwrap().len(), 5);
     assert!(preview.stdout.contains("overrides[0].rules.unused_files"));
+    assert!(
+        preview
+            .stdout
+            .contains("audit.dupesBaseline moves to baselines.duplication. This changes reports: `fallow dupes`"),
+        "{}",
+        preview.stdout
+    );
     for (name, content) in files {
         assert_eq!(fs::read_to_string(root.join(name)).unwrap(), content);
     }
@@ -858,21 +866,39 @@ fn migrate_v4_previews_then_applies_config_and_all_baselines() {
     let text = read(".fallowrc.jsonc");
     assert!(text.contains("// Keep this project setting."));
     let config: serde_json::Value = fallow_config::jsonc::parse_to_value(&text).unwrap();
-    assert_eq!(config["audit"], serde_json::json!({"dupes":true}));
+    assert_eq!(
+        config["workspaces"],
+        serde_json::json!({"patterns":["tools/*"]})
+    );
     assert_eq!(
         config["baselines"],
-        serde_json::json!({"deadCode":"dead.json","health":"health.json","dupes":"dup.json"})
+        serde_json::json!({"dead_code":"dead.json","health":"health.json","duplication":"dup.json"})
     );
-    assert_eq!(config["duplicates"]["mode"], "exact");
-    assert_eq!(config["rules"]["unused-exports"], "off");
-    assert_eq!(config["rules"]["unused-files"], "error");
-    assert_eq!(config["overrides"][0]["rules"]["unused-files"], "warn");
+    assert_eq!(config["duplication"]["mode"], "exact");
+    assert!(config.get("duplicates").is_none());
+    assert_eq!(config["audit"], serde_json::json!({"duplication":true}));
+    assert_eq!(config["rules"]["unused-export"], "off");
+    assert_eq!(config["rules"]["unused-file"], "error");
+    assert_eq!(config["rules"]["coverage-gap"], "off");
+    assert_eq!(config["rules"]["missing-suppression-reason"], "off");
+    assert_eq!(config["rules"]["boundary-coverage"], "error");
+    assert!(config["rules"].get("unused-exports").is_none());
+    assert!(config["rules"].get("private-type-leak").is_none());
+    assert_eq!(config["overrides"][0]["rules"]["unused-file"], "warn");
     assert!(config.get("regression").is_none());
     let counts = json("fallow-regression.json");
-    assert_eq!(counts["check"]["total_issues"], 3);
-    assert_eq!(counts["check"]["unused_exports"], 2);
-    let code = &json("dead.json")["deadCode"];
+    assert_eq!(counts["schema_version"], 3);
+    assert!(counts.get("check").is_none());
+    assert_eq!(counts["dead_code"]["total_findings"], 3);
+    assert!(counts["dead_code"].get("total_issues").is_none());
+    assert_eq!(counts["dead_code"]["unused_exports"], 2);
+    let code = &json("dead.json")["dead_code"];
     assert_eq!(code["settings"]["production"], true);
+    assert_eq!(code["settings"]["type_aware"], false);
+    assert_eq!(
+        code["settings"]["thresholds"]["include_entry_exports"],
+        false
+    );
     assert_eq!(code["identity"], "dc1");
     assert_eq!(
         code["unused_exports"],
@@ -880,32 +906,32 @@ fn migrate_v4_previews_then_applies_config_and_all_baselines() {
     );
     let health = &json("health.json")["health"];
     let limits = &health["settings"]["thresholds"];
-    assert_eq!(limits["maxCyclomatic"], 17);
+    assert_eq!(limits["max_cyclomatic"], 17);
     assert_eq!(limits["ignore"][0], "lib/**");
-    assert_eq!(limits["crapCoverage"], "measured");
-    assert_eq!(limits["thresholdOverrides"][0]["maxCyclomatic"], 12);
-    assert!(limits["thresholdOverrides"][0].get("reason").is_none());
+    assert_eq!(limits["crap_coverage"], "measured");
+    assert_eq!(limits["threshold_overrides"][0]["max_cyclomatic"], 12);
+    assert!(limits["threshold_overrides"][0].get("reason").is_none());
     assert_eq!(
         health["identity_finding_counts"]["a.ts\0run"]["complexity_high"]["count"],
         2
     );
     assert_eq!(health["target_keys"][0], "a.ts:size");
     assert_eq!(health["runtime_coverage_findings"][0], "id");
-    let dupes = &json("dup.json")["dupes"];
+    let dupes = &json("dup.json")["duplication"];
     // The v4 reader compares the complete settings object, including mode defaults.
     assert_eq!(
         dupes["settings"],
         serde_json::json!({
-            "mode":"exact", "production":false, "typeAware":false,
+            "mode":"exact", "production":false, "type_aware":false,
             "thresholds":{
-                "minTokens":75, "minLines":5, "minOccurrences":2, "threshold":null,
-                "tests":{"ignore":false, "minLines":9},
+                "min_tokens":75, "min_lines":5, "min_occurrences":2, "threshold":null,
+                "tests":{"ignore":false, "min_lines":9},
                 "normalization":{
-                    "ignoreIdentifiers":false, "localsOnly":false, "ignoreStringValues":true,
-                    "ignoreNumericValues":false, "consistentIdentifiers":false
+                    "ignore_identifiers":false, "locals_only":false, "ignore_string_values":true,
+                    "ignore_numeric_values":false, "consistent_identifiers":false
                 },
-                "ignoreImports":true, "crossLanguage":false, "skipLocal":false,
-                "ignoreSymlinks":false, "ignoreDefaults":true, "ignore":[], "ignoredClones":[]
+                "ignore_imports":true, "cross_language":false, "skip_local":false,
+                "ignore_symlinks":false, "ignore_defaults":true, "ignore":[], "ignored_clones":[]
             }
         })
     );
@@ -950,9 +976,9 @@ fn migrate_v4_toml_keeps_inline_settings_and_previews_by_default() {
     let result = fs::read_to_string(path).unwrap();
     assert!(result.starts_with("# Keep\r\n"));
     let value: toml::Value = fallow_config::toml_input::from_str(&result).unwrap();
-    assert_eq!(value["duplicates"]["mode"].as_str(), Some("exact"));
+    assert_eq!(value["duplication"]["mode"].as_str(), Some("exact"));
     assert_eq!(
-        value["overrides"][0]["rules"]["unused-files"].as_str(),
+        value["overrides"][0]["rules"]["unused-file"].as_str(),
         Some("warn")
     );
 }
@@ -1026,16 +1052,22 @@ fn migrate_v4_resolves_inherited_rules_without_editing_the_base() {
         assert_eq!(result.code, 2, "{}", result.stdout);
         assert_eq!(fs::read_to_string(&path).unwrap(), input);
     }
+    // A base config with v3 names needs its own migration first.
     fs::write(&path, r#"{"extends":"./base.json"}"#).unwrap();
+    let result = run();
+    assert_eq!(result.code, 2, "{}", result.stdout);
+    let parent = r#"{"rules":{"unused-export":"off"},"duplication":{"threshold":5}}"#;
+    fs::write(root.join("base.json"), parent).unwrap();
     let result = run();
     assert_eq!(result.code, 0, "{}", result.stdout);
     let config: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(config["extends"], "./base.json");
-    assert_eq!(config["duplicates"]["mode"], "exact");
-    assert_eq!(config["duplicates"]["ignoreSymlinks"], false);
-    assert!(config["rules"].get("unused-exports").is_none());
-    assert_eq!(config["rules"]["unused-types"], "error");
+    assert_eq!(config["duplication"]["mode"], "exact");
+    assert_eq!(config["duplication"]["ignoreSymlinks"], false);
+    assert!(config.get("duplicates").is_none());
+    assert!(config["rules"].get("unused-export").is_none());
+    assert_eq!(config["rules"]["unused-type"], "error");
     assert_eq!(parse_json(&run())["changes"], serde_json::json!([]));
     assert_eq!(fs::read_to_string(root.join("base.json")).unwrap(), parent);
 }
@@ -1112,15 +1144,178 @@ export function process(input: string) {
             serde_json::from_str::<serde_json::Value>(&fs::read_to_string(file).unwrap()).unwrap()
         };
         let config = read(&path);
-        let full = &config["duplicates"]["ignoredClones"][0];
+        let full = &config["duplication"]["ignoredClones"][0];
         let fingerprint = full.as_str().unwrap();
         assert_eq!(fingerprint.len(), "dup:0123456789abcdef:2".len());
         assert!(fingerprint.ends_with("6b4b42b6:2"));
         let file = read(&baseline);
-        assert_eq!(file["dupes"]["normalized_clone_fingerprints"][0], *full);
         assert_eq!(
-            file["dupes"]["settings"]["thresholds"]["ignoredClones"][0],
+            file["duplication"]["normalized_clone_fingerprints"][0],
             *full
         );
+        assert_eq!(
+            file["duplication"]["settings"]["thresholds"]["ignored_clones"][0],
+            *full
+        );
+    }
+}
+
+#[test]
+fn migrate_v4_upgrades_the_default_and_the_named_regression_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join(".fallowrc.json"), "{}").unwrap();
+    fs::create_dir(root.join("ci")).unwrap();
+    let default = serde_json::json!({"schema_version":1,"fallow_version":"2.0.0",
+        "timestamp":"2026-01-01T00:00:00Z","check":{"total_issues":4,"unused_files":4}});
+    let named = serde_json::json!({"schema_version":2,"fallow_version":"3.58.0",
+        "timestamp":"2026-02-01T00:00:00Z","check":{"total_issues":1,"unused_exports":1},
+        "flags":{"distinct_flags":2}});
+    fs::write(root.join("fallow-regression.json"), default.to_string()).unwrap();
+    fs::write(root.join("ci/counts.json"), named.to_string()).unwrap();
+    let run = |extra: &[&str]| {
+        let mut args = vec![
+            "migrate",
+            "v4",
+            "--write",
+            "--root",
+            root.to_str().unwrap(),
+            "--format",
+            "json",
+            "--quiet",
+        ];
+        args.extend_from_slice(extra);
+        run_fallow_raw(&args)
+    };
+    let output = run(&["--regression-baseline", "ci/counts.json"]);
+    assert_eq!(output.code, 0, "{} {}", output.stdout, output.stderr);
+    for (name, old) in [
+        ("fallow-regression.json", &default),
+        ("ci/counts.json", &named),
+    ] {
+        let file: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(root.join(name)).unwrap()).unwrap();
+        assert_eq!(file["schema_version"], 3, "{name}");
+        assert_eq!(
+            file["dead_code"]["total_findings"], old["check"]["total_issues"],
+            "{name}"
+        );
+        assert!(file.get("check").is_none(), "{name}");
+        assert_eq!(file["timestamp"], old["timestamp"], "{name}");
+    }
+    let flags: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(root.join("ci/counts.json")).unwrap()).unwrap();
+    assert_eq!(flags["flags"], named["flags"]);
+    let again = run(&["--regression-baseline", "ci/counts.json"]);
+    assert_eq!(again.code, 0, "{}", again.stdout);
+    assert_eq!(parse_json(&again)["changes"], serde_json::json!([]));
+    fs::write(root.join("ci/other.json"), r#"{"check":{}}"#).unwrap();
+    let invalid = run(&["--regression-baseline", "ci/other.json"]);
+    assert_eq!(invalid.code, 2, "{}", invalid.stdout);
+    let missing = run(&["--regression-baseline", "ci/missing.json"]);
+    assert_eq!(missing.code, 2, "{}", missing.stdout);
+}
+
+#[test]
+fn migrate_v4_handles_shared_and_inherited_inputs() {
+    let run = |root: &std::path::Path, extra: &[&str]| {
+        let mut args = vec!["migrate", "v4", "--write", "--root", root.to_str().unwrap()];
+        args.extend_from_slice(extra);
+        args.extend(["--format", "json", "--quiet"]);
+        run_fallow_raw(&args)
+    };
+    // The embedded counts and the named file are the same new file.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"regression":{"baseline":{"totalIssues":1}}}"#,
+    )
+    .unwrap();
+    let output = run(root, &["--regression-baseline", "fallow-regression.json"]);
+    assert_eq!(output.code, 0, "{}", output.stdout);
+    assert!(root.join("fallow-regression.json").exists());
+
+    // A project without a Fallow config.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("ci")).unwrap();
+    let old = serde_json::json!({"schema_version":2,"fallow_version":"3.58.0",
+        "timestamp":"t","check":{"total_issues":1}});
+    fs::write(root.join("ci/counts.json"), old.to_string()).unwrap();
+    let output = run(root, &["--regression-baseline", "ci/counts.json"]);
+    assert_eq!(output.code, 0, "{}", output.stdout);
+    let file: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(root.join("ci/counts.json")).unwrap()).unwrap();
+    assert_eq!(file["dead_code"]["total_findings"], 1);
+    assert!(!root.join(".fallowrc.json").exists());
+
+    // Two analyses use one container with the names of an earlier v3 build.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"baselines":{"deadCode":"all.json","health":"all.json"}}"#,
+    )
+    .unwrap();
+    let shared = serde_json::json!({"version":4,
+        "deadCode":{"settings":{"mode":"dead-code","production":false,"typeAware":false,
+            "thresholds":{"includeEntryExports":false}},"identity":"dc1","unused_files":[],
+            "unused_exports":[],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]},
+        "health":{"settings":{"mode":"identity","production":false,"typeAware":false,
+            "thresholds":{"maxCyclomatic":20}},"identity_finding_counts":{}}});
+    fs::write(root.join("all.json"), shared.to_string()).unwrap();
+    let output = run(root, &[]);
+    assert_eq!(output.code, 0, "{}", output.stdout);
+    let file: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(root.join("all.json")).unwrap()).unwrap();
+    assert!(file.get("deadCode").is_none());
+    assert_eq!(file["dead_code"]["settings"]["type_aware"], false);
+    assert_eq!(
+        file["health"]["settings"]["thresholds"]["max_cyclomatic"],
+        20
+    );
+
+    // A base config from a package gets a note, because the user cannot edit it.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let package = root.join("node_modules/@acme/fallow-config");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(
+        package.join("package.json"),
+        r#"{"name":"@acme/fallow-config","version":"1.0.0","main":"fallow.json"}"#,
+    )
+    .unwrap();
+    fs::write(
+        package.join("fallow.json"),
+        r#"{"duplicates":{"minLines":5}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"extends":"npm:@acme/fallow-config"}"#,
+    )
+    .unwrap();
+    let output = run(root, &[]);
+    assert_eq!(output.code, 0, "{}", output.stdout);
+    assert!(
+        output.stdout.contains("node_modules/@acme/fallow-config"),
+        "{}",
+        output.stdout
+    );
+
+    // The migration of a child does not edit its base config.
+    for base in [
+        r#"{"workspaces":{"packages":["packages/*"]}}"#,
+        r#"{"baselines":{"deadCode":"dead.json"}}"#,
+        r#"{"rules":{"unused-exports":"off"}}"#,
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("base.json"), base).unwrap();
+        fs::write(root.join(".fallowrc.json"), r#"{"extends":"./base.json"}"#).unwrap();
+        let output = run(root, &[]);
+        assert_eq!(output.code, 2, "{base}: {}", output.stdout);
+        assert!(output.stdout.contains("base.json"), "{}", output.stdout);
     }
 }
