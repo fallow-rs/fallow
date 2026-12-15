@@ -17502,7 +17502,7 @@ groups: CheckGroupedEntry[]
  */
 cascade_hidden?: number
 /**
- * Placement findings hidden by `--unused-deps` across all groups before baselines.
+ * Placement findings hidden by `--only-rules unused-deps` across all groups before baselines.
  */
 misplaced_dependencies_hidden?: (number | null)
 /**
@@ -17641,7 +17641,7 @@ groups: CheckGroupedEntry[]
  */
 cascade_hidden?: number
 /**
- * Placement findings hidden by `--unused-deps` across all groups before baselines.
+ * Placement findings hidden by `--only-rules unused-deps` across all groups before baselines.
  */
 misplaced_dependencies_hidden?: (number | null)
 /**

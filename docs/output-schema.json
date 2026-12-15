@@ -1074,7 +1074,7 @@
             "integer",
             "null"
           ],
-          "description": "Placement findings hidden by `--unused-deps` across all groups before baselines."
+          "description": "Placement findings hidden by `--only-rules unused-deps` across all groups before baselines."
         },
         "baseline_staleness": {
           "anyOf": [
@@ -31361,7 +31361,7 @@
         {
           "type": "string",
           "const": "issue-type-filter",
-          "description": "An active issue-type filter such as `--unused-exports`, which drops\nwhole baseline categories before the comparison."
+          "description": "An active issue-type filter such as `--only-rules unused-export`, which drops\nwhole baseline categories before the comparison."
         },
         {
           "type": "string",
@@ -32800,7 +32800,7 @@
         {
           "type": "string",
           "const": "issue-type-filter",
-          "description": "An issue-type filter such as `--unused-exports`."
+          "description": "An issue-type filter such as `--only-rules unused-export`."
         },
         {
           "type": "string",
@@ -33145,7 +33145,7 @@
             "integer",
             "null"
           ],
-          "description": "Placement findings hidden by `--unused-deps` across all groups before baselines."
+          "description": "Placement findings hidden by `--only-rules unused-deps` across all groups before baselines."
         },
         "baseline_staleness": {
           "anyOf": [
