@@ -1623,7 +1623,7 @@ impl FallowConfig {
         use super::glob_validation::{
             validate_user_dependency_globs, validate_user_finding_ignore_globs,
             validate_user_glob_set, validate_user_globs, validate_user_ignore_pattern_globs,
-            validate_user_specifier_globs,
+            validate_user_ignore_workspace_globs, validate_user_specifier_globs,
         };
 
         validate_user_globs(&self.entry, "entry", errors);
@@ -1637,6 +1637,7 @@ impl FallowConfig {
             super::workspace_settings::validate_settings_globs(&workspaces.settings, errors);
         }
         validate_user_ignore_pattern_globs(&self.ignore_patterns, "ignorePatterns", errors);
+        validate_user_ignore_workspace_globs(&self.ignore_workspaces, "ignoreWorkspaces", errors);
         validate_user_finding_ignore_globs(&self.ignore_findings, "ignoreFindings", errors);
         validate_user_globs(&self.dynamically_loaded, "dynamicallyLoaded", errors);
         super::glob_validation::validate_user_plain_globs(

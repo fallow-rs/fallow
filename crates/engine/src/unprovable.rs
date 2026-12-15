@@ -22,10 +22,13 @@ const UNUSED_CATALOG_ENTRIES: &str = "unused_catalog_entries";
 pub fn unprovable_dead_code_collections(config: &ResolvedConfig) -> Vec<&'static str> {
     let mut collections = Vec::new();
     if config.rules.unused_catalog_entries != Severity::Off
-        && fallow_config::has_missing_workspace_pattern_dirs(
-            &config.root,
-            &config.workspace_patterns,
-        )
+        && (config
+            .ignore_workspaces
+            .has_ignored_workspaces_for(&config.root)
+            || fallow_config::has_missing_workspace_pattern_dirs(
+                &config.root,
+                &config.workspace_patterns,
+            ))
     {
         collections.push(UNUSED_CATALOG_ENTRIES);
     }

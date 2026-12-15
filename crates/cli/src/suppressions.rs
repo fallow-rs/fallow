@@ -103,9 +103,7 @@ pub fn run_suppressions(opts: &SuppressionsOptions<'_>) -> ExitCode {
     };
 
     let mut active = std::mem::take(&mut results.active_suppressions);
-    if let Err(code) =
-        apply_suppression_scopes(&mut active, opts, &session.config().workspace_patterns)
-    {
+    if let Err(code) = apply_suppression_scopes(&mut active, opts, session.config()) {
         return code;
     }
     let stale_unchecked_kinds =
@@ -245,7 +243,7 @@ fn refine_suppressed_staleness(
 fn apply_suppression_scopes(
     active: &mut Vec<ActiveSuppression>,
     opts: &SuppressionsOptions<'_>,
-    workspace_patterns: &[String],
+    config: &fallow_config::ResolvedConfig,
 ) -> Result<(), ExitCode> {
     // The recording resolver, for the same reason `fallow flags` uses it: an
     // unresolvable ref widens this inventory to the whole project, and only the
@@ -260,7 +258,8 @@ fn apply_suppression_scopes(
         opts.root,
         opts.workspace,
         opts.changed_workspaces,
-        workspace_patterns,
+        &config.workspace_patterns,
+        &config.ignore_workspaces,
         opts.output,
     )?;
     if let Some(ref ws_roots) = ws_scope {

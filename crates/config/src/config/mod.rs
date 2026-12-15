@@ -16,6 +16,7 @@ pub mod glob_validation;
 mod health;
 mod ignore_list_effect;
 mod ignore_patterns;
+mod ignore_workspaces;
 mod keep_export_tags;
 mod legacy_glob;
 mod markup_extensions;
@@ -73,6 +74,7 @@ pub use flags::{FlagsConfig, SdkPattern};
 pub use format::OutputFormat;
 pub use glob_validation::{
     PathMatcher, always_compiles, compile_path_glob, normalize_match_path, try_compile_matcher,
+    validate_ignore_workspace_pattern,
 };
 pub use health::{
     ChangeCouplingConfig, CrapCoverage, CyclomaticPolicy, EmailMode, FailOnStaleThresholdOverride,
@@ -81,6 +83,12 @@ pub use health::{
 };
 pub use ignore_list_effect::{IgnoreExportName, IgnoreListEffect, OverrideGlob};
 pub use ignore_patterns::{IgnorePatternSet, UNLIFTABLE_IGNORE_SEGMENTS};
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "this module is glob re-exported from lib.rs, so `pub` would leak the helper into the public API; pub(crate) keeps it internal to the crate"
+)]
+pub(crate) use ignore_workspaces::collect_relative_strings;
+pub use ignore_workspaces::{BoundIgnoreWorkspacesSnapshot, IgnoreWorkspacesMatcher};
 pub use keep_export_tags::{KeepExportTag, KeepExportTags};
 pub use legacy_glob::{
     LegacyGlobGroup, LegacyGlobNarrowing, find_legacy_glob_narrowings, has_single_segment_wildcard,
@@ -557,6 +565,15 @@ pub struct FallowConfig {
     /// Use this (for example, `["generated/**"]`) to exclude generated or vendored trees from all analyses. A `!`-prefixed pattern creates an exception applied after the defaults and positive patterns: `"!src/policy/coverage/**"` restores source under `**/coverage/**`, and `"!.config/**"` includes a hidden directory. Paths under `node_modules` or `.git` cannot be re-included, and a `!` pattern naming either segment fails config load. Patterns are validated at load. A single `*` matches within one path segment; use `**` to match across directories.
     #[serde(default)]
     pub ignore_patterns: Vec<String>,
+
+    /// Workspace package names, project-root-relative directory paths, or globs to exclude from workspace discovery, file discovery, and the module graph (default: `[]`).
+    ///
+    /// Matching workspaces are omitted before fallow walks or parses their files, saving time and memory in large monorepos. Unlike `--workspace`, which builds the full graph and filters only the report, `ignoreWorkspaces` leaves matching workspaces out of analysis completely.
+    ///
+    /// Entries match either the workspace package name (such as `@acme/api`) or its project-root-relative directory path (such as `services/api` or `services/*`). A single `*` matches within one path segment; use `**` to match across directories. Prefix an entry with `!` to re-include a workspace matched by an earlier wildcard (for example `["services/*", "!services/gateway"]`). Patterns are validated at load.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "schema", schemars(extend("default" = [])))]
+    pub ignore_workspaces: Vec<String>,
 
     /// Project-root-relative glob patterns for support entry points: dev scripts, tooling, and setup files that do not run in production (default: `[]`).
     ///

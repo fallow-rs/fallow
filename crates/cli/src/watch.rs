@@ -147,6 +147,7 @@ struct WatchFilter {
     /// it to discovery or remove it, so the filter admits it by path.
     bin_scripts: FxHashSet<PathBuf>,
     ignore_patterns: fallow_config::IgnorePatternSet,
+    ignore_workspaces: fallow_config::BoundIgnoreWorkspacesSnapshot,
     production_excludes: Option<globset::GlobSet>,
     gitignores: Vec<ignore::gitignore::Gitignore>,
     global_gitignore: ignore::gitignore::Gitignore,
@@ -161,12 +162,14 @@ impl WatchFilter {
         config: &fallow_config::ResolvedConfig,
         global_gitignore: ignore::gitignore::Gitignore,
     ) -> Self {
-        let gitignores = build_project_gitignores(config);
+        let ignore_workspaces = fallow_config::refresh_ignore_workspaces_snapshot(config);
+        let gitignores = build_project_gitignores(config, &ignore_workspaces);
         Self {
             root: config.root.clone(),
             selected_configs: FxHashSet::default(),
             bin_scripts: FxHashSet::default(),
             ignore_patterns: config.ignore_patterns.clone(),
+            ignore_workspaces,
             production_excludes: config
                 .production
                 .then(|| build_production_glob_set(&config.production_ignore))
@@ -200,6 +203,11 @@ impl WatchFilter {
         // A `!` entry in `ignorePatterns` can add a file in a hidden directory
         // to discovery (issue #2452), so a change to it must trigger a rerun.
         if has_disallowed_hidden_dir(relative) && !self.ignore_patterns.is_lifted(relative) {
+            return false;
+        }
+        if !is_workspace_membership_manifest(relative)
+            && self.ignore_workspaces.is_ignored_relative(relative)
+        {
             return false;
         }
         if self.ignore_patterns.is_match(relative) {
@@ -276,8 +284,16 @@ pub fn benchmark_filter_initialization(
     (filter.gitignores.len(), pattern_count)
 }
 
+fn is_workspace_membership_manifest(relative: &Path) -> bool {
+    matches!(
+        relative.file_name().and_then(|name| name.to_str()),
+        Some("package.json" | "deno.json" | "deno.jsonc" | "pnpm-workspace.yaml")
+    )
+}
+
 fn build_project_gitignores(
     config: &fallow_config::ResolvedConfig,
+    ignore_workspaces: &fallow_config::BoundIgnoreWorkspacesSnapshot,
 ) -> Vec<ignore::gitignore::Gitignore> {
     let root = &config.root;
     let mut gitignores = Vec::new();
@@ -287,7 +303,7 @@ fn build_project_gitignores(
         gitignores.push(gitignore);
     }
 
-    for path in discover_project_gitignores(root, &config.ignore_patterns) {
+    for path in discover_project_gitignores(root, &config.ignore_patterns, ignore_workspaces) {
         if let Some(base) = path.parent()
             && let Some(gitignore) = build_gitignore(base, &path, root)
         {
@@ -310,9 +326,11 @@ fn build_gitignore(base: &Path, path: &Path, root: &Path) -> Option<ignore::giti
 fn discover_project_gitignores(
     root: &Path,
     ignore_patterns: &fallow_config::IgnorePatternSet,
+    ignore_workspaces: &fallow_config::BoundIgnoreWorkspacesSnapshot,
 ) -> Vec<PathBuf> {
     let root = root.to_path_buf();
     let ignore_patterns = ignore_patterns.clone();
+    let ignore_workspaces = ignore_workspaces.clone();
     let filter_root = root.clone();
     let sources = fallow_config::IgnoreFileSources {
         git_ignore: false,
@@ -328,6 +346,13 @@ fn discover_project_gitignores(
                 .path()
                 .strip_prefix(&filter_root)
                 .unwrap_or_else(|_| entry.path());
+            let is_dir = entry.file_type().is_some_and(|ft| ft.is_dir());
+            if is_dir && ignore_workspaces.is_prunable_relative(relative) {
+                return false;
+            }
+            if !is_dir && ignore_workspaces.is_ignored_relative(relative) {
+                return false;
+            }
             !has_disallowed_hidden_dir(relative) && !ignore_patterns.is_match(relative)
         },
     );
@@ -1579,6 +1604,7 @@ mod tests {
             entry: vec![],
             support_entry: vec![],
             ignore_patterns,
+            ignore_workspaces: vec![],
             ignore_findings: vec![],
             framework: vec![],
             workspaces: None,
@@ -1919,6 +1945,49 @@ mod tests {
         let fail = || Err(exit_invalid_input());
         reload_config_or_keep_previous(&mut watch, &make_watch_options(dir.path(), &fail));
         assert!(watch.config.production);
+    }
+
+    #[test]
+    fn watch_filter_admits_ignored_manifest_and_keeps_nested_kept_gitignore() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("packages/legacy/kept/src")).expect("create kept/src");
+        std::fs::create_dir_all(root.join("packages/legacy/src")).expect("create legacy/src");
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"name":"root","private":true,"workspaces":["packages/legacy","packages/legacy/kept"]}"#,
+        )
+        .expect("write root package.json");
+        std::fs::write(
+            root.join("packages/legacy/package.json"),
+            r#"{"name":"@app/legacy"}"#,
+        )
+        .expect("write legacy package.json");
+        std::fs::write(
+            root.join("packages/legacy/kept/package.json"),
+            r#"{"name":"@app/kept"}"#,
+        )
+        .expect("write kept package.json");
+        std::fs::write(
+            root.join("packages/legacy/kept/.gitignore"),
+            "generated.ts\n",
+        )
+        .expect("write kept .gitignore");
+        std::fs::write(
+            root.join("packages/legacy/kept/src/generated.ts"),
+            "export const g = 1;\n",
+        )
+        .expect("write generated.ts");
+        let config = fallow_config::FallowConfig {
+            ignore_workspaces: vec!["@app/legacy".to_owned()],
+            ..Default::default()
+        }
+        .resolve(root.to_path_buf(), OutputFormat::Human, 1, true, true, None);
+        let filter =
+            WatchFilter::new_with_global_gitignore(&config, ignore::gitignore::Gitignore::empty());
+        assert!(filter.allows(&root.join("packages/legacy/package.json")));
+        assert!(!filter.allows(&root.join("packages/legacy/src/index.ts")));
+        assert!(!filter.allows(&root.join("packages/legacy/kept/src/generated.ts")));
     }
 }
 

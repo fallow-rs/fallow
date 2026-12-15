@@ -366,12 +366,19 @@ pub trait AuditBackend: Sync {
         Vec::new()
     }
 
+    /// The `ignoreWorkspaces` matcher of the resolved config. [`run`] asks for
+    /// it only when a `package.json` changed.
+    fn ignore_workspaces(&self) -> fallow_config::IgnoreWorkspacesMatcher {
+        fallow_config::IgnoreWorkspacesMatcher::empty()
+    }
+
     /// The workspace selection of the run (`--workspace`,
     /// `--changed-workspaces`) resolved against `workspaces`. `None` selects
     /// every workspace.
     fn workspace_scope(
         &self,
         _workspaces: &[fallow_config::WorkspaceInfo],
+        _ignore_workspaces: &fallow_config::IgnoreWorkspacesMatcher,
     ) -> Option<fallow_engine::workspace_scope::WorkspaceScope> {
         None
     }
@@ -889,7 +896,10 @@ pub fn run<B: AuditBackend>(
                     shared_diff: backend.shared_diff().map(|diff| diff.index),
                 },
                 || backend.workspace_patterns(),
-                |workspaces| backend.workspace_scope(workspaces),
+                || backend.ignore_workspaces(),
+                |workspaces, ignore_workspaces| {
+                    backend.workspace_scope(workspaces, ignore_workspaces)
+                },
             )
         },
         || {
