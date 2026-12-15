@@ -179,21 +179,24 @@ mod tests {
 
     #[test]
     fn mcp_tool_value_is_allowlist_validated() {
-        // Known tool names round-trip to the static allowlist entry.
-        assert_eq!(mcp_tool_from_value("code_execute"), Some("code_execute"));
-        assert_eq!(mcp_tool_from_value("inspect"), Some("inspect"));
+        for name in ["code_execute", "inspect", "analyze"] {
+            assert_eq!(mcp_tool_from_value(name), Some(name));
+        }
+        assert_eq!(mcp_tool_from_value("  audit  "), Some("audit"));
         assert_eq!(mcp_tool_from_value("find_duplication"), None);
+        assert_eq!(mcp_tool_from_value("/etc/passwd"), None);
+        assert_eq!(mcp_tool_from_value(""), None);
+        assert_eq!(mcp_tool_from_value("duplication"), None);
+    }
+
+    #[test]
+    fn operation_must_belong_to_the_tool() {
         assert_eq!(
             registered_operation("analyze", "duplication"),
             Some("duplication")
         );
         assert_eq!(registered_operation("audit", "duplication"), None);
         assert_eq!(registered_operation("analyze", "private/path"), None);
-        assert_eq!(mcp_tool_from_value("  audit  "), Some("audit"));
-        // Anything off-allowlist is dropped, never echoed into the payload.
-        assert_eq!(mcp_tool_from_value("/etc/passwd"), None);
-        assert_eq!(mcp_tool_from_value(""), None);
-        assert_eq!(mcp_tool_from_value("duplication"), None);
     }
 
     #[test]

@@ -1975,18 +1975,6 @@ mod tests {
     }
 
     #[test]
-    fn mcp_tool_value_is_allowlist_validated() {
-        for name in ["code_execute", "inspect", "analyze"] {
-            assert_eq!(mcp_tool_from_value(name), Some(name));
-        }
-        assert_eq!(mcp_tool_from_value("  audit  "), Some("audit"));
-        // Anything off-allowlist is dropped, never echoed into the payload.
-        assert_eq!(mcp_tool_from_value("/etc/passwd"), None);
-        assert_eq!(mcp_tool_from_value(""), None);
-        assert_eq!(mcp_tool_from_value("duplication"), None);
-    }
-
-    #[test]
     fn integration_surface_override_accepts_only_non_cli_surfaces() {
         assert_eq!(
             parse_integration_surface_override("mcp"),
