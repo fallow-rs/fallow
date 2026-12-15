@@ -278,8 +278,8 @@ fn format_schema_mismatch_error(
     command: BaselineCommand<'_>,
 ) -> String {
     let path_display = path.display();
-    let recovery = if actual == 2 && path.ends_with("fallow-regression.json") {
-        fallow_types::MIGRATE_V4_HINT.to_owned()
+    let recovery = if matches!(actual, 1 | 2) {
+        command.migrate(path)
     } else {
         command.regenerate(path)
     };

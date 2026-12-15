@@ -2076,6 +2076,10 @@
             "status": "rejected",
             "message": "<option> is not valid with this `fallow similar-code` command.",
             "command": "similar-code"
+          },
+          {
+            "status": "supported",
+            "command": "migrate v4"
           }
         ]
       }

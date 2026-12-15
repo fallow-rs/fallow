@@ -3110,6 +3110,10 @@
             "status": "rejected",
             "message": "<option> is not valid with this `fallow similar-code` command.",
             "command": "similar-code"
+          },
+          {
+            "status": "supported",
+            "command": "migrate v4"
           }
         ]
       }
@@ -14426,8 +14430,8 @@
           "path": "migrate v4",
           "aliases": [],
           "help_group": null,
-          "about": "Preview the v4 upgrade of the config, baselines, scripts and CI files",
-          "long_about": "Preview the v4 upgrade of the config, baselines, scripts and CI files.\n\nCheck the diff before you use --write. The new files require v4. Use --config to select a config in the project.",
+          "about": "Preview the v4 upgrade of project files and baselines",
+          "long_about": "Preview the v4 upgrade of project files and baselines.\n\nCheck the diff before you use --write. Use --regression-baseline to select a count baseline outside the default location. Use --config to select a config in the project.",
           "hidden": false,
           "usage": "fallow migrate v4 [OPTIONS]",
           "always_json": false,
@@ -14448,7 +14452,7 @@
               "possible_values": [],
               "default": null,
               "env": null,
-              "help": "Apply the changes to the config, baselines, scripts and CI files",
+              "help": "Apply the changes in the preview",
               "long_help": null,
               "hidden": false,
               "hidden_in_short_help": false,

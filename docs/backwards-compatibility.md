@@ -1084,9 +1084,15 @@ rule defaults, add `--preserve-v3-severities` to both commands.
 
 Use `baselines.dead_code` in the config. The v4 baseline container and the
 version 3 regression file use `dead_code` and snake_case settings.
-The migration writes embedded counts to `fallow-regression.json`. It also
-upgrades a schema 2 file at that path. For a schema 1 file or a different
-path, save a new regression file on the original revision.
+The migration writes embedded counts to `fallow-regression.json`. It upgrades
+schema 1 and 2 files at that path. To include a second file, use its path
+relative to the project root. The migration keeps the saved counts, timestamp
+and Git revision. Saving a new baseline would accept the current counts.
+
+```sh
+fallow migrate v4 --regression-baseline ci/counts.json
+fallow migrate v4 --regression-baseline ci/counts.json --write
+```
 
 In saved suppression keys, the migration changes the target `coverage-gaps`
 to `coverage-gap` and `weakened-tests` to `weakened-test`. A target contributes

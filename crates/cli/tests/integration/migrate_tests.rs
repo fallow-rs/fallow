@@ -1136,3 +1136,169 @@ export function process(input: string) {
         );
     }
 }
+
+#[test]
+fn migrate_v4_upgrades_the_default_and_the_named_regression_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join(".fallowrc.json"), "{}").unwrap();
+    fs::create_dir(root.join("ci")).unwrap();
+    let default = serde_json::json!({"schema_version":1,"fallow_version":"2.0.0",
+        "timestamp":"2026-01-01T00:00:00Z","check":{"total_issues":4,"unused_files":4}});
+    let named = serde_json::json!({"schema_version":2,"fallow_version":"3.58.0",
+        "timestamp":"2026-02-01T00:00:00Z","check":{"total_issues":1,"unused_exports":1},
+        "flags":{"distinct_flags":2}});
+    fs::write(root.join("fallow-regression.json"), default.to_string()).unwrap();
+    fs::write(root.join("ci/counts.json"), named.to_string()).unwrap();
+    let run = |extra: &[&str]| {
+        let mut args = vec![
+            "migrate",
+            "v4",
+            "--write",
+            "--root",
+            root.to_str().unwrap(),
+            "--format",
+            "json",
+            "--quiet",
+        ];
+        args.extend_from_slice(extra);
+        run_fallow_raw(&args)
+    };
+    let output = run(&["--regression-baseline", "ci/counts.json"]);
+    assert_eq!(output.code, 0, "{} {}", output.stdout, output.stderr);
+    for (name, old) in [
+        ("fallow-regression.json", &default),
+        ("ci/counts.json", &named),
+    ] {
+        let file: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(root.join(name)).unwrap()).unwrap();
+        assert_eq!(file["schema_version"], 3, "{name}");
+        assert_eq!(
+            file["dead_code"]["total_findings"], old["check"]["total_issues"],
+            "{name}"
+        );
+        assert!(file.get("check").is_none(), "{name}");
+        assert_eq!(file["timestamp"], old["timestamp"], "{name}");
+    }
+    let flags: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(root.join("ci/counts.json")).unwrap()).unwrap();
+    assert_eq!(flags["flags"], named["flags"]);
+    let again = run(&["--regression-baseline", "ci/counts.json"]);
+    assert_eq!(again.code, 0, "{}", again.stdout);
+    assert_eq!(parse_json(&again)["changes"], serde_json::json!([]));
+    fs::write(root.join("ci/other.json"), r#"{"check":{}}"#).unwrap();
+    let invalid = run(&["--regression-baseline", "ci/other.json"]);
+    assert_eq!(invalid.code, 2, "{}", invalid.stdout);
+    let missing = run(&["--regression-baseline", "ci/missing.json"]);
+    assert_eq!(missing.code, 2, "{}", missing.stdout);
+}
+
+#[test]
+fn migrate_v4_upgrades_a_custom_regression_file_without_replacing_counts() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let path = root.join("saved counts.json");
+    for version in [1, 2] {
+        let source = serde_json::json!({
+            "schema_version":version,
+            "timestamp":"2025-01-01T00:00:00Z",
+            "fallow_version":"3.58.0",
+            "check":{"unused_exports":27},
+            "git_sha":"abc123"
+        })
+        .to_string();
+        fs::write(&path, &source).unwrap();
+        let run = |arg| {
+            run_fallow_raw(&[
+                "migrate",
+                "v4",
+                "--root",
+                root.to_str().unwrap(),
+                "--format",
+                "json",
+                "--quiet",
+                "--regression-baseline",
+                "saved counts.json",
+                arg,
+            ])
+        };
+        let preview = run("--dry-run");
+        assert_eq!(preview.code, 0, "{}", preview.stdout);
+        assert_eq!(fs::read_to_string(&path).unwrap(), source);
+        let write = run("--write");
+        assert_eq!(write.code, 0, "{}", write.stdout);
+        assert_eq!(
+            parse_json(&preview)["changes"],
+            parse_json(&write)["changes"]
+        );
+        let after: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(after["schema_version"], 3);
+        assert_eq!(after["dead_code"]["unused_exports"], 27);
+        assert_eq!(after["timestamp"], "2025-01-01T00:00:00Z");
+        assert_eq!(after["git_sha"], "abc123");
+        assert!(after.get("check").is_none());
+        assert!(!root.join("fallow-regression.json").exists());
+        assert_eq!(
+            parse_json(&run("--write"))["changes"],
+            serde_json::json!([])
+        );
+    }
+}
+
+#[test]
+fn migrate_v4_clean_project_is_a_no_op() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let package = r#"{"scripts":{"check":"fallow dead-code --only-rules unused-export"}}"#;
+    fs::write(root.join("package.json"), package).unwrap();
+    for mode in ["--dry-run", "--write"] {
+        let result = run_fallow_raw(&[
+            "migrate",
+            "v4",
+            mode,
+            "--root",
+            root.to_str().unwrap(),
+            "--format",
+            "json",
+            "--quiet",
+        ]);
+        assert_eq!(result.code, 0, "{}", result.stdout);
+        assert_eq!(parse_json(&result)["changes"], serde_json::json!([]));
+        assert_eq!(
+            fs::read_to_string(root.join("package.json")).unwrap(),
+            package
+        );
+        assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+    }
+}
+
+#[test]
+fn migrate_v4_accepts_a_regression_file_with_only_entry_weights() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let path = root.join("weights.json");
+    let source = r#"{"schema_version":2,"timestamp":"2025-01-01T00:00:00Z","fallow_version":"3.58.0","entry_weight":{"entries":[]}}"#;
+    fs::write(&path, source).unwrap();
+    let run = |file| {
+        run_fallow_raw(&[
+            "migrate",
+            "v4",
+            "--write",
+            "--root",
+            root.to_str().unwrap(),
+            "--format",
+            "json",
+            "--quiet",
+            "--regression-baseline",
+            file,
+        ])
+    };
+    let missing = run("missing.json");
+    assert_eq!(missing.code, 2, "{}", missing.stdout);
+    assert!(missing.stdout.contains("missing.json"));
+    let write = run(path.to_str().unwrap());
+    assert_eq!(write.code, 0, "{}", write.stdout);
+    let after: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(after["schema_version"], 3);
+    assert_eq!(after["entry_weight"]["entries"], serde_json::json!([]));
+}

@@ -94,6 +94,26 @@ impl BaselineCommand<'_> {
         format!("{instruction}: {}", self.save(path))
     }
 
+    pub(super) fn migrate(self, path: &Path) -> String {
+        let mut command = "fallow migrate v4".to_owned();
+        // The loader resolves paths from the working directory. Migration uses the project root.
+        let absolute = self
+            .root_flag()
+            .filter(|root| {
+                path.is_relative() && std::env::current_dir().is_ok_and(|cwd| cwd != *root)
+            })
+            .and_then(|_| std::path::absolute(path).ok());
+        append_path(
+            &mut command,
+            "--regression-baseline",
+            absolute.as_deref().unwrap_or(path),
+        );
+        if let Some(root) = self.root_flag() {
+            append_path(&mut command, "--root", root);
+        }
+        format!("Run `{command}` to preview, then `{command} --write`.")
+    }
+
     pub(super) fn regenerate(self, path: &Path) -> String {
         let instruction = match self {
             Self::Check { .. } => "Regenerate it by running",
