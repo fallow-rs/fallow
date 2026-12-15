@@ -383,6 +383,10 @@ pub enum BaselineSource {
 /// `--save-baseline`.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The JSON format defines separate fields for these values"
+)]
 pub struct BaselineStaleness {
     /// Entries carried by the loaded baseline file. On health these are the
     /// complexity and CRAP finding entries; runtime-coverage suppressions and

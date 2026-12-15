@@ -1,5 +1,5 @@
 use crate::resolved_run::SessionAdjustmentsFlags;
-use fallow_config::ResolvedConfigFlags;
+use fallow_output::DeadCodeNextStepsInputFlags;
 use std::path::Path;
 use std::time::Instant;
 
@@ -454,18 +454,9 @@ fn run_scope_reasons(
             } || family.narrows(),
             ScopeReason::IssueTypeFilter,
         )
+        .insert_if(session.config().production(), ScopeReason::Production)
         .insert_if(
-            session
-                .config()
-                .runtime
-                .contains(ResolvedConfigFlags::PRODUCTION),
-            ScopeReason::Production,
-        )
-        .insert_if(
-            session
-                .config()
-                .runtime
-                .contains(ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS),
+            session.config().include_entry_exports(),
             ScopeReason::IncludeEntryExports,
         )
 }
@@ -1048,14 +1039,16 @@ fn build_dead_code_programmatic_output(
     } = report;
     let root = session.root();
     let next_steps = build_dead_code_next_steps(DeadCodeNextStepsInput {
-        suggestions_enabled: suggestions_enabled(),
+        flags: fallow_types::flag_set!(DeadCodeNextStepsInputFlags {
+            SUGGESTIONS_ENABLED: suggestions_enabled(),
+            OFFER_SETUP: setup_pointer_applicable(root),
+            AUDIT_CHANGED: audit_changed_applicable(root),
+            HAS_EXTERNAL_PLUGINS: !fallow_config::discover_external_plugins(root, &[]).is_empty(),
+        }),
         results: &results,
         root,
-        offer_setup: setup_pointer_applicable(root),
         impact_digest: None,
         workspace_ref: default_workspace_ref_for_workspaces(root, session.workspaces()).as_deref(),
-        audit_changed: audit_changed_applicable(root),
-        has_external_plugins: !fallow_config::discover_external_plugins(root, &[]).is_empty(),
         // The `recheck-baseline` step names a CLI command with the baseline
         // flag, which a programmatic caller does not run.
         baseline_recheck: None,
@@ -1216,16 +1209,11 @@ pub(super) fn load_dead_code_session(
             });
     let session = dead_code.open_session_adjusted(run::SessionAdjustments {
         rules: Some(rules),
-        flags: SessionAdjustmentsFlags::empty()
-            .with_value(
-                SessionAdjustmentsFlags::SHARED_STATE,
-                options.selection.explicit().contains(Selector::SharedState),
-            )
-            .with_value(SessionAdjustmentsFlags::SHOW_CASCADE, options.show_cascade)
-            .with_value(
-                SessionAdjustmentsFlags::APPLY_TYPE_AWARE_DEFAULTS,
-                !matches!(options.selection, Selection::Only(_)),
-            ),
+        flags: fallow_types::flag_set!(SessionAdjustmentsFlags {
+            SHARED_STATE: options.selection.explicit().contains(Selector::SharedState),
+            SHOW_CASCADE: options.show_cascade,
+            APPLY_TYPE_AWARE_DEFAULTS: !matches!(options.selection, Selection::Only(_)),
+        }),
         type_aware,
         ..Default::default()
     });

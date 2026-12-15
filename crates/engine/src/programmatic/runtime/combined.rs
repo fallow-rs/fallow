@@ -1,5 +1,6 @@
 use crate::duplicates::EngineCloneMetadata;
 use crate::programmatic::CombinedFlags;
+use fallow_output::CombinedNextStepsInputFlags;
 use std::{path::PathBuf, time::Instant};
 
 use crate::{
@@ -140,15 +141,15 @@ pub enum CheckDupesSchedule {
 fallow_types::flag_set! {
     /// The selected passes and their compatible file sets.
     pub struct CombinedPlan {
-        /// Enable check.
+        /// Run the dead code analysis.
         CHECK,
-        /// Enable dupes.
+        /// Run the duplication analysis.
         DUPES,
         /// Health can use the dead-code parse.
         SHARE_HEALTH,
-        /// Enable share dupes.
+        /// Share duplication results across analyses.
         SHARE_DUPES,
-        /// Enable retain files.
+        /// Keep the discovered files for later analysis.
         RETAIN_FILES,
     }
 }
@@ -157,17 +158,12 @@ impl CombinedPlan {
     /// Sections can share files only if they use the same production mode.
     #[must_use]
     pub fn new(modes: ProductionModes, check: bool, dupes: bool, health: bool) -> Self {
-        CombinedPlan::empty()
-            .with_value(CombinedPlan::CHECK, check)
-            .with_value(CombinedPlan::DUPES, dupes)
-            .with_value(
-                CombinedPlan::SHARE_HEALTH,
-                check && health && modes.dead_code_matches_health(),
-            )
-            .with_value(
-                CombinedPlan::SHARE_DUPES,
-                check && dupes && modes.dead_code_matches_dupes(),
-            )
+        fallow_types::flag_set!(CombinedPlan {
+            CHECK: check,
+            DUPES: dupes,
+            SHARE_HEALTH: check && health && modes.dead_code_matches_health(),
+            SHARE_DUPES: check && dupes && modes.dead_code_matches_dupes(),
+        })
     }
 
     /// The head of an audit can supply its file list to a later duplication pass.
@@ -856,21 +852,30 @@ fn combined_next_steps(
         })
         .flatten();
     build_combined_next_steps(&CombinedNextStepsInput {
-        suggestions_enabled: suggestions_enabled(),
-        has_dead_code_findings: dead_code
-            .is_some_and(|dead_code| dead_code.output.results.total_issues() > 0),
+        flags: fallow_types::flag_set!(CombinedNextStepsInputFlags {
+            SUGGESTIONS_ENABLED: suggestions_enabled(),
+            HAS_DEAD_CODE_FINDINGS: dead_code.is_some_and(|dead_code| dead_code
+                .output
+                .results
+                .total_issues()
+                > 0),
+            HAS_COMPLEXITY_FINDINGS: health
+                .is_some_and(|health| !health.report.findings.is_empty()),
+            OFFER_SETUP: setup_pointer_applicable(root),
+            AUDIT_CHANGED: audit_changed,
+            HAS_EXTERNAL_PLUGINS: !fallow_config::discover_external_plugins(root, &[]).is_empty(),
+            HAS_UNUSED_FILES: dead_code.is_some_and(|dead_code| !dead_code
+                .output
+                .results
+                .unused_files
+                .is_empty()),
+        }),
         trace_unused_export: dead_code.and_then(|dead_code| {
             fallow_output::trace_unused_export_input(&dead_code.output.results, root)
         }),
         workspace_ref: workspace_ref.as_deref(),
         clone_fingerprints: &clone_fingerprints,
-        has_complexity_findings: health.is_some_and(|health| !health.report.findings.is_empty()),
-        offer_setup: setup_pointer_applicable(root),
         impact_digest: None,
-        audit_changed,
-        has_external_plugins: !fallow_config::discover_external_plugins(root, &[]).is_empty(),
-        has_unused_files: dead_code
-            .is_some_and(|dead_code| !dead_code.output.results.unused_files.is_empty()),
         // The programmatic runtime has no process-wide record of a loaded
         // baseline to read, and its caller passes the paths itself, so there is
         // nothing to point a re-check at here.
