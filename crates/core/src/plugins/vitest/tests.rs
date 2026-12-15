@@ -2329,3 +2329,174 @@ fn merged_inline_project_registers_its_include_and_keeps_the_defaults() {
         "an imported base can add includes, so the defaults stay"
     );
 }
+
+fn entry_pattern_strings(result: &PluginResult) -> Vec<String> {
+    result
+        .entry_patterns
+        .iter()
+        .map(|rule| rule.pattern.clone())
+        .collect()
+}
+
+#[test]
+fn merged_inline_project_test_root_wins_over_a_later_vite_root() {
+    let result = resolve_at(
+        "/project/vitest.config.ts",
+        r"import { mergeConfig } from 'vitest/config';
+        export default {
+          test: {
+            projects: [
+              mergeConfig({ test: { root: 'a' } }, { root: 'b', test: { include: ['**/*.check.ts'], setupFiles: ['./s.ts'] } }),
+            ],
+          },
+        };",
+    );
+    let patterns = entry_pattern_strings(&result);
+    assert!(
+        patterns.iter().any(|p| p == "a/**/*.check.ts"),
+        "{patterns:?}"
+    );
+    assert!(
+        !patterns.iter().any(|p| p.starts_with("b/")),
+        "{patterns:?}"
+    );
+    assert!(
+        result
+            .setup_files
+            .contains(&PathBuf::from("/project/a/s.ts")),
+        "{:?}",
+        result.setup_files
+    );
+}
+
+#[test]
+fn merged_inline_project_string_setup_file_replaces_an_earlier_string() {
+    let result = resolve_at(
+        "/project/vitest.config.ts",
+        r"import { mergeConfig } from 'vitest/config';
+        export default {
+          test: {
+            projects: [
+              mergeConfig({ test: { setupFiles: './old.ts', globalSetup: './g-old.ts' } },
+                { test: { setupFiles: './new.ts', globalSetup: ['./g-new.ts'] } }),
+            ],
+          },
+        };",
+    );
+    let files = &result.setup_files;
+    assert!(
+        files.contains(&PathBuf::from("/project/new.ts")),
+        "{files:?}"
+    );
+    assert!(
+        !files.contains(&PathBuf::from("/project/old.ts")),
+        "{files:?}"
+    );
+    // A list on either side concatenates, as in Vite `mergeConfig`.
+    assert!(
+        files.contains(&PathBuf::from("/project/g-old.ts")),
+        "{files:?}"
+    );
+    assert!(
+        files.contains(&PathBuf::from("/project/g-new.ts")),
+        "{files:?}"
+    );
+}
+
+#[test]
+fn merged_inline_project_env_files_use_the_merged_env_dir_and_mode() {
+    let files = extract_vitest_env_files(
+        r"import { mergeConfig } from 'vitest/config';
+        export default {
+          test: { projects: [mergeConfig({ envDir: 'env' }, { mode: 'ci' })] },
+        };",
+        Path::new("/project/vitest.config.ts"),
+        Path::new("/project"),
+    );
+    assert!(
+        files.contains(&PathBuf::from("/project/env/.env.ci")),
+        "{files:?}"
+    );
+}
+
+#[test]
+fn wrapped_merged_inline_project_is_read() {
+    let result = resolve_at(
+        "/project/vitest.config.ts",
+        r"import { mergeConfig } from 'vitest/config';
+        export default {
+          test: {
+            projects: [
+              (mergeConfig({}, { test: { setupFiles: ['./p.ts'], include: ['p/**/*.check.ts'] } })),
+              mergeConfig({}, { test: { setupFiles: ['./s.ts'], include: ['s/**/*.check.ts'] } }) satisfies object,
+            ],
+          },
+        };",
+    );
+    for file in ["/project/p.ts", "/project/s.ts"] {
+        assert!(
+            result.setup_files.contains(&PathBuf::from(file)),
+            "{file}: {:?}",
+            result.setup_files
+        );
+    }
+    let patterns = entry_pattern_strings(&result);
+    for glob in ["p/**/*.check.ts", "s/**/*.check.ts"] {
+        assert!(patterns.iter().any(|p| p == glob), "{glob}: {patterns:?}");
+    }
+}
+
+#[test]
+fn merged_inline_project_object_oxc_replaces_a_disabled_transform() {
+    let result = resolve_at(
+        "/project/vitest.config.ts",
+        r"import { mergeConfig } from 'vitest/config';
+        export default {
+          test: {
+            projects: [
+              mergeConfig({ oxc: false },
+                { oxc: { jsx: { importSource: './runtime' } }, test: { include: ['x/**/*.test.tsx'] } }),
+            ],
+          },
+        };",
+    );
+    assert!(
+        result
+            .jsx_import_sources
+            .iter()
+            .any(|rule| rule.source == "./runtime"),
+        "no JSX rule"
+    );
+}
+
+#[test]
+fn merged_inline_project_inside_an_exported_merge_is_read() {
+    let result = resolve_at(
+        "/project/vitest.config.ts",
+        r"import { mergeConfig } from 'vitest/config';
+        export default mergeConfig({}, {
+          test: { projects: [mergeConfig({}, { test: { include: ['**/*.check.ts'] } })] },
+        });",
+    );
+    let patterns = entry_pattern_strings(&result);
+    assert!(
+        patterns.iter().any(|p| p == "**/*.check.ts"),
+        "{patterns:?}"
+    );
+}
+
+#[test]
+fn plain_inline_project_inside_an_exported_merge_is_read() {
+    let result = resolve_at(
+        "/project/vitest.config.ts",
+        r"import { mergeConfig } from 'vitest/config';
+        export default mergeConfig({}, {
+          test: { projects: [{ test: { include: ['**/*.check.ts'] } }] },
+        });",
+    );
+    let patterns = entry_pattern_strings(&result);
+    assert!(
+        patterns.iter().any(|p| p == "**/*.check.ts"),
+        "{patterns:?}"
+    );
+}

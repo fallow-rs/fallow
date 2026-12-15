@@ -2,7 +2,8 @@ use std::path::Path;
 
 use oxc_ast::ast::{Expression, ObjectExpression, Program};
 
-pub use super::merge_config::merge_call_objects;
+pub use super::merge_config::find_merged_config_objects;
+use super::merge_config::merge_call_objects;
 use super::{
     PathScope, get_nested_expression, get_nested_string_from_object, get_nested_string_or_array,
     is_disabled_expression, read_each_config,
@@ -21,10 +22,8 @@ impl super::ParsedConfigAst<'_, '_> {
     }
 
     /// Visits each element of the array at `array_path` across every config
-    /// object in this program, with its program scope. An object element
-    /// gives one object. An element `mergeConfig(a, b)` gives each argument
-    /// that resolves to an object, in argument order. The Vitest projects
-    /// guide uses this form to share settings between inline projects.
+    /// object in this program, with its program scope. The visitor gets the
+    /// objects that [`array_element_objects`] gives for the element.
     pub fn visit_config_array_objects(
         &self,
         array_path: &[&str],
@@ -37,17 +36,8 @@ impl super::ParsedConfigAst<'_, '_> {
                     return Option::<Vec<()>>::None;
                 };
                 for element in arr.elements.iter().filter_map(|e| e.as_expression()) {
-                    match element {
-                        Expression::ObjectExpression(element_obj) => {
-                            visit(&[&**element_obj], program);
-                        }
-                        Expression::CallExpression(call) => {
-                            let objects = merge_call_objects(program, call);
-                            if !objects.is_empty() {
-                                visit(&objects, program);
-                            }
-                        }
-                        _ => {}
+                    if let Some((objects, _)) = array_element_objects(program, element) {
+                        visit(&objects, program);
                     }
                 }
                 None
@@ -56,6 +46,26 @@ impl super::ParsedConfigAst<'_, '_> {
         });
     }
 }
+/// The config objects of one array element, and whether they come from a
+/// `mergeConfig(...)` call. An object element gives one object. An element
+/// `mergeConfig(a, b)` gives each argument that resolves to an object, in
+/// argument order. The Vitest projects guide uses this form to share
+/// settings between inline projects. Parentheses and TypeScript `as` or
+/// `satisfies` around the element do not change the result.
+pub fn array_element_objects<'a>(
+    program: &'a Program<'a>,
+    element: &'a Expression<'a>,
+) -> Option<(Vec<&'a ObjectExpression<'a>>, bool)> {
+    match element.get_inner_expression() {
+        Expression::ObjectExpression(object) => Some((vec![&**object], false)),
+        Expression::CallExpression(call) => {
+            let objects = merge_call_objects(program, call);
+            (!objects.is_empty()).then_some((objects, true))
+        }
+        _ => None,
+    }
+}
+
 /// Extract a nested string literal from an object expression.
 #[must_use]
 pub fn object_nested_string(obj: &ObjectExpression<'_>, path: &[&str]) -> Option<String> {

@@ -732,12 +732,23 @@ config whose include directory is outside the plugin root adds no entries.
 An inline project in `test.projects` goes through `ProjectScope`: it merges
 its base config, gets its own `root` and `dir`, and runs the default include
 when it sets none. A project element `mergeConfig(a, b)` is one inline
-project. The plugin reads each argument that resolves to an object, also
-through `defineProject(...)` or a local variable. Lists such as `include`,
-`setupFiles` and `globalSetup` concatenate in argument order. A single
-value such as `root` comes from the last argument that sets it. An argument
-can be an import that the plugin cannot read, so the scope of a merged
-project is never complete, and the default include stays. A project file with another name, such as
+project, also inside parentheses, `as` or `satisfies`. The plugin reads each
+argument that resolves to an object, also through `defineProject(...)` or a
+local variable, and merges the arguments as Vite does:
+
+- `include` and `exclude` concatenate in argument order.
+- `setupFiles` and `globalSetup` concatenate when one side is a list. A
+  later single string replaces an earlier single string.
+- `root`, `envDir` and `mode` come from the last argument that sets them.
+  `test.root` wins over the Vite `root` of a later argument.
+- An `oxc` object replaces an earlier `oxc: false`.
+
+An argument can be an import that the plugin cannot read, so the scope of
+a merged project is never complete, and the default include stays. When the
+config exports `mergeConfig(...)`, the `test.projects` lists of all
+arguments concatenate.
+
+A project file with another name, such as
 `vitest.unit.config.ts`, is the root of its project: its includes and setup
 files are relative to its own directory.
 
