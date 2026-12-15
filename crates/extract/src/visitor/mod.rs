@@ -1227,8 +1227,8 @@ pub(crate) struct ModuleInfoExtractor {
     /// non-identifier, a spread, or a transient nested-scope local) was seen.
     /// Forces the `unprovided-inject` detector to abstain project-wide.
     has_dynamic_provide: bool,
-    /// Global-scope declaration flag, set in `visit_program`.
-    has_global_declarations: bool,
+    /// Global-scope declaration classification, set in `visit_program`.
+    declaration_scope: fallow_types::extract::DeclarationScope,
     /// `/// <reference path>` values, set in `visit_program`.
     triple_slash_reference_paths: Vec<String>,
     /// Whether the program has a JSX element or fragment. The automatic JSX

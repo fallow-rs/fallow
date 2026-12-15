@@ -27,7 +27,7 @@ pub fn try_load_analysis_graph_cache(
 
     let t = Instant::now();
     input.progress.set_stage("loading module graph cache...");
-    let unseeded_declaration_files = orphan_module_declaration_files(input, modules);
+    let declaration_seeding = declaration_seeding(input, modules);
     let current = build_graph_cache_manifest(&GraphCacheManifestInput {
         config: input.config,
         plugin_result: input.plugin_result,
@@ -35,7 +35,7 @@ pub fn try_load_analysis_graph_cache(
         files: input.files,
         workspaces: input.workspaces,
         modules,
-        unseeded_declaration_files: &unseeded_declaration_files,
+        declaration_seeding: &declaration_seeding,
     });
     let store = graph_cache::GraphCacheStore::load(input.config.cache_target()).map_err(Some)?;
     if store.manifest.matches_inputs(&current) && store.graph.describes_files(input.files) {

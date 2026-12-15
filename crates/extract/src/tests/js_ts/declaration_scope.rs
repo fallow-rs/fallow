@@ -1,7 +1,7 @@
 //! Global-scope and triple-slash facts that decide whether a declaration file
 //! stays an entry point when nothing imports it.
 
-use fallow_types::extract::ImportedName;
+use fallow_types::extract::{DeclarationScope, ImportedName};
 
 use crate::tests::{parse_at_path, parse_ts as parse_source};
 
@@ -16,7 +16,9 @@ fn script_files_and_global_blocks_have_global_declarations() {
         "declare module 'virtual:config' { export const value: number; }\nexport {};\n",
     ] {
         assert!(
-            parse_source(source).has_global_declarations,
+            parse_source(source)
+                .declaration_scope
+                .has_global_declarations(),
             "{source:?} must count as adding global declarations"
         );
     }
@@ -32,8 +34,54 @@ fn plain_module_files_have_no_global_declarations() {
         "export declare function f(): void;\n",
     ] {
         assert!(
-            !parse_source(source).has_global_declarations,
+            !parse_source(source)
+                .declaration_scope
+                .has_global_declarations(),
             "{source:?} must not count as adding global declarations"
+        );
+    }
+}
+
+#[test]
+fn ambient_script_classification_separates_ambient_scripts_from_runtime_and_modules() {
+    for source in [
+        "declare module '@rails/actioncable' { export const createConsumer: () => void; }\n",
+        "declare const BUILD_ID: string;\n",
+        "declare function init(): void;\n",
+        "declare class Service {}\n",
+        "declare enum Mode { Dev }\n",
+        "declare namespace Legacy { export const x: number; }\n",
+        "namespace TypeOnly { interface Shape { a: number } }\n",
+        "interface Window { flag: boolean }\n",
+        "type T = typeof import('./target');\n",
+        "export as namespace Lib;\n",
+        ";\ndeclare module 'pkg' { export interface A {} }\n",
+    ] {
+        assert_eq!(
+            parse_source(source).declaration_scope,
+            DeclarationScope::AmbientScript,
+            "{source:?} must classify as an ambient declaration script"
+        );
+    }
+
+    for source in [
+        "",
+        "// comment only\n",
+        ";\n",
+        "const x = 1;\n",
+        "\"use strict\";\ndeclare const BUILD_ID: string;\n",
+        "declare module 'pkg' { export const x: number; }\nconsole.log(1);\n",
+        "namespace Instantiated { export const x = 1; }\n",
+        "namespace InstantiatedDeclare { export declare const x: number; }\n",
+        "namespace InstantiatedEmptyStmt { ; }\n",
+        "namespace InstantiatedNestedDeclare { declare namespace Inner { const x: number; } }\n",
+        "declare module 'pkg' { export const x: number; }\nexport {};\n",
+        "import type { A } from './a';\ndeclare global { interface Window { a: A } }\n",
+    ] {
+        assert_eq!(
+            parse_source(source).declaration_scope,
+            DeclarationScope::Global,
+            "{source:?} must not classify as an ambient declaration script"
         );
     }
 }
@@ -41,9 +89,19 @@ fn plain_module_files_have_no_global_declarations() {
 #[test]
 fn declaration_files_record_global_declarations() {
     let ambient = parse_at_path("/project/types/env.d.ts", "declare const ENV: string;\n");
-    assert!(ambient.has_global_declarations);
+    assert_eq!(ambient.declaration_scope, DeclarationScope::AmbientScript);
+    assert!(ambient.declaration_scope.has_global_declarations());
     let module = parse_at_path("/project/types/api.d.ts", "export interface Api {}\n");
-    assert!(!module.has_global_declarations);
+    assert_eq!(module.declaration_scope, DeclarationScope::Module);
+    assert!(!module.declaration_scope.has_global_declarations());
+
+    // Astro frontmatter with only `interface Props {}` must not mark the host
+    // component as an ambient TS script (the template still runs at runtime).
+    let astro = parse_at_path(
+        "/project/src/Card.astro",
+        "---\ninterface Props { title: string }\n---\n<h1>{Astro.props.title}</h1>\n",
+    );
+    assert_eq!(astro.declaration_scope, DeclarationScope::Module);
 }
 
 #[test]
@@ -70,6 +128,8 @@ fn reference_directive_without_a_path_records_nothing() {
         "/// <reference typespath=\"./x.d.ts\" />\n",
         "/// <referencepath=\"./x.d.ts\" />\n",
         "/// <reference path=\"\" />\n",
+        "export {};\n/// <reference path=\"./after-code.ts\" />\n",
+        "\"use strict\";\n/// <reference path=\"./after-directive.ts\" />\n",
     ] {
         assert!(
             parse_source(source).triple_slash_reference_paths.is_empty(),

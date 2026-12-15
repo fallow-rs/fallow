@@ -143,6 +143,23 @@ impl<'graph> EffectiveExportOrigin<'graph> {
     }
 }
 
+/// Declaration and ambient TypeScript files whose entry-point seeding differs
+/// from the path-based default.
+///
+/// By default, `.d.ts`, `.d.mts`, and `.d.cts` files are seeded as entry
+/// points and `.ts` or `.tsx` files are not. `unseeded_declarations` names
+/// orphan module declaration files to withhold from seeding, and
+/// `seeded_ambient_scripts` names tsconfig-covered ambient-only `.ts` or `.tsx`
+/// scripts to seed as entry points.
+#[derive(Debug, Default)]
+pub struct DeclarationSeeding {
+    /// Orphan module declaration files that are not seeded as entry points.
+    pub unseeded_declarations: FxHashSet<FileId>,
+    /// Ambient-only `.ts` or `.tsx` scripts covered by a tsconfig or reference
+    /// directive that are seeded as entry points.
+    pub seeded_ambient_scripts: FxHashSet<FileId>,
+}
+
 /// True when the path's final component looks like a TypeScript declaration
 /// file (`.d.ts`, `.d.mts`, `.d.cts`). Used to seed declaration files as
 /// overall entry points so ambient `typeof import()` references stay alive;
@@ -225,6 +242,9 @@ pub struct ModuleGraph {
     pub test_entry_points: FxHashSet<FileId>,
     /// Support entry point `FileId`s, such as files that package.json scripts run.
     support_entry_points: FxHashSet<FileId>,
+    /// Ambient TypeScript script entry point `FileId`s (`.ts` or `.tsx`) seeded
+    /// by tsconfig coverage or a leading `/// <reference path>` directive.
+    ambient_script_entry_points: FxHashSet<FileId>,
     /// Compact correlation index for distinct test-root replacement profiles.
     ///
     /// Empty when no test root declares a project-internal replacement. That
@@ -760,6 +780,12 @@ fn propagate_namespace_references(
 }
 
 impl ModuleGraph {
+    /// Whether `file_id` is a seeded ambient TypeScript script entry point.
+    #[must_use]
+    pub fn is_ambient_script_entry_point(&self, file_id: FileId) -> bool {
+        self.ambient_script_entry_points.contains(&file_id)
+    }
+
     /// True when the graph has a valid structure and holds exactly one module
     /// for each file of `files`, with the same `FileId` and the same path.
     ///
@@ -844,26 +870,26 @@ impl ModuleGraph {
                 consumer_checked: &FxHashSet::default(),
             },
             files,
-            &FxHashSet::default(),
+            &DeclarationSeeding::default(),
         )
     }
 
     /// Build the module graph like
-    /// [`Self::build_with_reachability_roots_and_replacements`], except that
-    /// the declaration files in `unseeded_declaration_files` are not seeded as
-    /// entry points.
+    /// [`Self::build_with_reachability_roots_and_replacements`], applying
+    /// `declaration_seeding` to override the path-based declaration defaults.
     ///
-    /// Every other declaration file is seeded so ambient declarations and
-    /// their `typeof import()` references stay alive. The caller names the
-    /// orphan module declaration files: a module declaration file that nothing
-    /// points to adds nothing to the global scope, so it must be reachable
-    /// through an import to stay used.
+    /// Every `.d.ts`, `.d.mts`, or `.d.cts` file outside
+    /// `declaration_seeding.unseeded_declarations` is seeded so ambient
+    /// declarations and their `typeof import()` references stay alive. Each
+    /// file in `declaration_seeding.seeded_ambient_scripts` is seeded for the
+    /// same reason when a tsconfig covers an ambient-only `.ts` or `.tsx`
+    /// script.
     pub fn build_with_declaration_seeding(
         resolved_modules: &[ResolvedModule],
         replaced_module_targets: &[ResolvedReplacedModuleTarget],
         roots: &ReachabilityRoots<'_>,
         files: &[DiscoveredFile],
-        unseeded_declaration_files: &FxHashSet<FileId>,
+        declaration_seeding: &DeclarationSeeding,
     ) -> Self {
         let ReachabilityRoots {
             all: entry_points,
@@ -893,11 +919,18 @@ impl ModuleGraph {
             Self::resolve_entry_point_ids(runtime_entry_points, &path_to_id);
         let test_entry_point_ids = Self::resolve_entry_point_ids(test_entry_points, &path_to_id);
 
+        let mut ambient_script_entry_points = FxHashSet::default();
         for file in files {
-            if is_declaration_file_path(&file.path)
-                && !unseeded_declaration_files.contains(&file.id)
+            if is_declaration_file_path(&file.path) {
+                if !declaration_seeding.unseeded_declarations.contains(&file.id) {
+                    entry_point_ids.insert(file.id);
+                }
+            } else if declaration_seeding
+                .seeded_ambient_scripts
+                .contains(&file.id)
             {
                 entry_point_ids.insert(file.id);
+                ambient_script_entry_points.insert(file.id);
             }
         }
 
@@ -910,6 +943,7 @@ impl ModuleGraph {
             module_count,
             total_capacity,
         });
+        graph.ambient_script_entry_points = ambient_script_entry_points;
         graph.index_exports(resolved_modules, consumer_checked);
 
         let test_reachability_plan = reachability::TestReachabilityPlan::new(

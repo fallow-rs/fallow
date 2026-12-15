@@ -4,7 +4,7 @@
 
 use rustc_hash::FxHashSet;
 
-use crate::{discover, plugins, resolution_inputs, resolve};
+use crate::{discover, graph, plugins, resolution_inputs, resolve};
 use fallow_config::ResolvedConfig;
 
 /// The resolver input that the plugin results give, with no modules, files
@@ -85,9 +85,10 @@ fn root_relative_key(root: &std::path::Path, path: &std::path::Path) -> String {
 }
 
 /// Hash the entry-point set (sorted root-relative paths per role) so any change
-/// in reachability roots misses the cache. The declaration files the graph
-/// does not seed are reachability roots too: they depend on package.json,
-/// tsconfig and sibling files the manifest does not track.
+/// in reachability roots misses the cache. The declaration seeding overrides
+/// (unseeded orphan declarations and seeded ambient `.ts`/`.tsx` scripts) are
+/// reachability roots too: they depend on package.json, tsconfig and sibling
+/// files the manifest does not track.
 /// `consumer_checked` holds the entry points that `includeEntryExports`
 /// covers: their `export *` lines credit fewer names in the graph. The
 /// fixture-only and fixture-like entry files are hashed too,
@@ -96,7 +97,7 @@ fn root_relative_key(root: &std::path::Path, path: &std::path::Path) -> String {
 pub fn entry_points_hash(
     entry_points: &discover::CategorizedEntryPoints,
     files: &[discover::DiscoveredFile],
-    unseeded_declaration_files: &FxHashSet<discover::FileId>,
+    declaration_seeding: &graph::DeclarationSeeding,
     consumer_checked: &FxHashSet<discover::FileId>,
     root: &std::path::Path,
 ) -> u64 {
@@ -133,15 +134,20 @@ pub fn entry_points_hash(
             root_relative_key(root, path).hash(&mut hasher);
         }
     }
-    let mut unseeded: Vec<String> = files
-        .iter()
-        .filter(|file| unseeded_declaration_files.contains(&file.id))
-        .map(|file| root_relative_key(root, &file.path))
-        .collect();
-    unseeded.sort_unstable();
-    unseeded.len().hash(&mut hasher);
-    for key in unseeded {
-        key.hash(&mut hasher);
+    for set in [
+        &declaration_seeding.unseeded_declarations,
+        &declaration_seeding.seeded_ambient_scripts,
+    ] {
+        let mut keys: Vec<String> = files
+            .iter()
+            .filter(|file| set.contains(&file.id))
+            .map(|file| root_relative_key(root, &file.path))
+            .collect();
+        keys.sort_unstable();
+        keys.len().hash(&mut hasher);
+        for key in keys {
+            key.hash(&mut hasher);
+        }
     }
     let mut checked: Vec<String> = files
         .iter()
@@ -413,5 +419,36 @@ mod tests {
                 std::path::Path::new("/project")
             )
         );
+    }
+
+    #[test]
+    fn seeded_ambient_scripts_change_the_entry_points_hash() {
+        let root = std::path::Path::new("/project");
+        let files = [discover::DiscoveredFile {
+            id: discover::FileId(0),
+            path: root.join("src/types.ts"),
+            size_bytes: 10,
+        }];
+        let entries = discover::CategorizedEntryPoints::default();
+        let checked = FxHashSet::default();
+
+        let empty = entry_points_hash(
+            &entries,
+            &files,
+            &graph::DeclarationSeeding::default(),
+            &checked,
+            root,
+        );
+        let seeded = entry_points_hash(
+            &entries,
+            &files,
+            &graph::DeclarationSeeding {
+                unseeded_declarations: FxHashSet::default(),
+                seeded_ambient_scripts: std::iter::once(discover::FileId(0)).collect(),
+            },
+            &checked,
+            root,
+        );
+        assert_ne!(empty, seeded);
     }
 }

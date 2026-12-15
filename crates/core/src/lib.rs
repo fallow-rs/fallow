@@ -484,7 +484,7 @@ fn build_analysis_graph_timed(
 ) -> TimedGraph {
     let t = Instant::now();
     input.progress.set_stage("building module graph...");
-    let unseeded_declaration_files = orphan_module_declaration_files(input, modules);
+    let declaration_seeding = declaration_seeding(input, modules);
     let excluded = production_scope::excluded_file_ids(
         &entry_points.entry_points,
         input.files,
@@ -498,7 +498,7 @@ fn build_analysis_graph_timed(
         files: input.files,
         modules,
         workspaces: input.workspaces,
-        unseeded_declaration_files: &unseeded_declaration_files,
+        declaration_seeding: &declaration_seeding,
         excluded: &excluded,
     });
     let bins = &input.plugin_result.dependency_binaries;
@@ -509,13 +509,13 @@ fn build_analysis_graph_timed(
     }
 }
 
-/// The orphan module declaration files of this run, which the graph does not
-/// seed as entry points. See [`discover::find_orphan_module_declaration_files`].
-fn orphan_module_declaration_files(
+/// The declaration and ambient-script seeding overrides of this run. See
+/// [`discover::find_declaration_seeding`].
+fn declaration_seeding(
     input: &AnalysisCoreSharedInput<'_>,
     modules: &[extract::ModuleInfo],
-) -> FxHashSet<discover::FileId> {
-    discover::find_orphan_module_declaration_files(&input.config.root, input.files, modules)
+) -> graph::DeclarationSeeding {
+    discover::find_declaration_seeding(&input.config.root, input.files, modules)
 }
 
 fn analyze_dead_code_timed(
@@ -606,7 +606,7 @@ struct BuildAnalysisGraphInput<'a> {
     files: &'a [discover::DiscoveredFile],
     modules: &'a [extract::ModuleInfo],
     workspaces: &'a [fallow_config::WorkspaceInfo],
-    unseeded_declaration_files: &'a FxHashSet<discover::FileId>,
+    declaration_seeding: &'a graph::DeclarationSeeding,
     /// See [`production_scope`]. The cached resolver payload keeps these
     /// modules intact; the graph and the detectors see them inert.
     excluded: &'a FxHashSet<discover::FileId>,
@@ -629,7 +629,7 @@ fn build_analysis_graph(input: &mut BuildAnalysisGraphInput<'_>) -> graph::Modul
             files: input.files,
             workspaces: input.workspaces,
             modules: input.modules,
-            unseeded_declaration_files: input.unseeded_declaration_files,
+            declaration_seeding: input.declaration_seeding,
         })
     });
     let resolved_payload = current_manifest.as_ref().and_then(|_| {
@@ -643,7 +643,7 @@ fn build_analysis_graph(input: &mut BuildAnalysisGraphInput<'_>) -> graph::Modul
         input.entry_points,
         input.files,
         input.workspaces,
-        input.unseeded_declaration_files,
+        input.declaration_seeding,
     );
     graph.set_support_entry_points(&input.entry_points.support);
     credit_package_path_references(&mut graph, input.modules, input.excluded);

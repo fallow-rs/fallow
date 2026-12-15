@@ -7,7 +7,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::DynamicImportInfo;
 use crate::js_text::JsText;
-use fallow_types::extract::{ImportInfo, ImportLoadKind, ImportedName};
+use fallow_types::extract::{DeclarationScope, ImportInfo, ImportLoadKind, ImportedName};
 
 use super::super::ModuleInfoExtractor;
 use super::super::helpers::is_meta_url_arg;
@@ -64,19 +64,106 @@ pub(super) fn program_has_module_syntax(program: &Program<'_>) -> bool {
     })
 }
 
-/// Whether TypeScript reads the program as adding to the global scope: a
-/// script file (no top-level import or export, see
-/// [`program_has_module_syntax`]), or a module file with a top-level
-/// `declare global` block or string-named `declare module` block (an ambient
-/// module declaration or a module augmentation).
-pub(super) fn program_has_global_declarations(program: &Program<'_>, is_module_file: bool) -> bool {
-    !is_module_file
-        || program.body.iter().any(|statement| {
+/// How TypeScript treats the program's top-level declarations in the global
+/// scope.
+///
+/// A module file (top-level import or export, see
+/// [`program_has_module_syntax`]) has [`DeclarationScope::Global`] when it
+/// carries a top-level `declare global` or string-named `declare module`
+/// block, and [`DeclarationScope::Module`] otherwise. A script file (no
+/// top-level import or export) has [`DeclarationScope::AmbientScript`] when it
+/// has no directives, no runtime statements, and at least one ambient or
+/// global type declaration; otherwise it has [`DeclarationScope::Global`].
+pub(super) fn program_declaration_scope(
+    program: &Program<'_>,
+    is_module_file: bool,
+) -> DeclarationScope {
+    if is_module_file {
+        let has_global_block = program.body.iter().any(|statement| {
             matches!(
                 statement,
                 Statement::TSGlobalDeclaration(_) | Statement::TSExternalModuleDeclaration(_)
             )
-        })
+        });
+        return if has_global_block {
+            DeclarationScope::Global
+        } else {
+            DeclarationScope::Module
+        };
+    }
+    if program_is_ambient_script(program) {
+        DeclarationScope::AmbientScript
+    } else {
+        DeclarationScope::Global
+    }
+}
+
+fn program_is_ambient_script(program: &Program<'_>) -> bool {
+    if !program.directives.is_empty() {
+        return false;
+    }
+    let mut has_declaration = false;
+    for statement in &program.body {
+        if matches!(statement, Statement::EmptyStatement(_)) {
+            continue;
+        }
+        if !statement_is_ambient_declaration(statement) {
+            return false;
+        }
+        has_declaration = true;
+    }
+    has_declaration
+}
+
+fn statement_is_ambient_declaration(statement: &Statement<'_>) -> bool {
+    match statement {
+        Statement::TSNamespaceExportDeclaration(_)
+        | Statement::TSGlobalDeclaration(_)
+        | Statement::TSTypeAliasDeclaration(_)
+        | Statement::TSInterfaceDeclaration(_) => true,
+        Statement::TSExternalModuleDeclaration(module) => module.declare,
+        Statement::VariableDeclaration(var) => var.declare,
+        Statement::FunctionDeclaration(func) => func.declare,
+        Statement::ClassDeclaration(class) => class.declare,
+        Statement::TSEnumDeclaration(enumd) => enumd.declare,
+        Statement::TSNamespaceDeclaration(namespace) => namespace_is_purely_ambient(namespace),
+        _ => false,
+    }
+}
+
+/// Whether a `namespace` declaration emits no JavaScript: either it carries
+/// `declare`, or every statement in its body is an interface, a type alias, or
+/// a nested non-instantiated namespace. TypeScript emits a runtime IIFE for a
+/// non-`declare` namespace that holds `declare` members or an empty `;`.
+fn namespace_is_purely_ambient(namespace: &TSNamespaceDeclaration<'_>) -> bool {
+    if namespace.declare {
+        return true;
+    }
+    match &namespace.body {
+        TSNamespaceDeclarationBody::TSNamespaceDeclaration(inner) => {
+            namespace_is_purely_ambient(inner)
+        }
+        TSNamespaceDeclarationBody::TSModuleBlock(block) => {
+            block.directives.is_empty() && block.body.iter().all(namespace_stmt_is_non_instantiated)
+        }
+    }
+}
+
+fn namespace_stmt_is_non_instantiated(statement: &Statement<'_>) -> bool {
+    match statement {
+        Statement::TSInterfaceDeclaration(_) | Statement::TSTypeAliasDeclaration(_) => true,
+        Statement::TSNamespaceDeclaration(inner) => {
+            !inner.declare && namespace_is_purely_ambient(inner)
+        }
+        Statement::ExportDeclaration(export) => match &export.declaration {
+            Declaration::TSInterfaceDeclaration(_) | Declaration::TSTypeAliasDeclaration(_) => true,
+            Declaration::TSNamespaceDeclaration(inner) => {
+                !inner.declare && namespace_is_purely_ambient(inner)
+            }
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 impl ModuleInfoExtractor {
@@ -103,13 +190,31 @@ impl ModuleInfoExtractor {
     }
 }
 
-/// The `path` values of every `/// <reference path="..." />` directive in the
-/// program, in source order. `types`, `lib` and `no-default-lib` directives
-/// name packages or compiler settings, not files, and are skipped.
+/// End byte offset of the leading comment zone before the first directive or
+/// statement. TypeScript only honors triple-slash directives in this zone.
+fn leading_comment_end(program: &Program<'_>) -> u32 {
+    [
+        program
+            .directives
+            .first()
+            .map(|directive| directive.span.start),
+        program.body.first().map(|statement| statement.span().start),
+    ]
+    .into_iter()
+    .flatten()
+    .min()
+    .unwrap_or(program.span.end)
+}
+
+/// The `path` values of every leading `/// <reference path="..." />` directive
+/// in the program, in source order. `types`, `lib` and `no-default-lib`
+/// directives name packages or compiler settings, not files, and are skipped.
 fn triple_slash_reference_paths(program: &Program<'_>) -> Vec<String> {
+    let leading_end = leading_comment_end(program);
     program
         .comments
         .iter()
+        .take_while(|comment| comment.span.end <= leading_end)
         .filter(|comment| comment.is_line())
         .filter_map(|comment| {
             reference_directive_path(comment.content_span().source_text(program.source_text))
@@ -142,17 +247,7 @@ struct TypeReferenceDirective {
 /// manifest lists a package named `node`, so an import of it would only add a
 /// false unlisted dependency when `@types/node` comes from a hoisted install.
 fn triple_slash_type_references(program: &Program<'_>) -> Vec<TypeReferenceDirective> {
-    let leading_end = [
-        program
-            .directives
-            .first()
-            .map(|directive| directive.span.start),
-        program.body.first().map(|statement| statement.span().start),
-    ]
-    .into_iter()
-    .flatten()
-    .min()
-    .unwrap_or(program.span.end);
+    let leading_end = leading_comment_end(program);
     program
         .comments
         .iter()

@@ -133,12 +133,14 @@ pub(crate) fn test_side_files(graph: &ModuleGraph, config: &ResolvedConfig) -> F
         .modules()
         .iter()
         .filter(|module| matcher.is_test_side(module))
-        // TypeScript reads declaration entries without a runtime import.
-        // Only a test path or production.ignore makes such an entry test-side.
+        // TypeScript reads declaration and ambient script entries without a
+        // runtime import. Only a test path or production.ignore makes such an
+        // entry test-side.
         .filter(|module| {
             !config.test_only_exports.include_types
                 || !module.is_entry_point()
-                || !crate::graph::is_declaration_file_path(&module.path)
+                || (!crate::graph::is_declaration_file_path(&module.path)
+                    && !graph.is_ambient_script_entry_point(module.file_id))
                 || matcher.matches_exclude(module)
         })
         .map(|module| module.file_id)

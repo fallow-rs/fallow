@@ -27,9 +27,10 @@ pub struct UnusedFileScan {
 /// Find files that are not reachable from any entry point.
 ///
 /// TypeScript declaration files (`.d.ts`, `.d.mts`, `.d.cts`) are entry points
-/// unless they are orphan module declaration files (see
-/// `discover::find_orphan_module_declaration_files`), so only an orphan that
-/// nothing reachable imports is reported here.
+/// unless they are orphan module declaration files, and tsconfig-covered
+/// ambient-only `.ts` or `.tsx` scripts are seeded as entry points too (see
+/// `discover::find_declaration_seeding`). Only an unseeded orphan that nothing
+/// reachable imports is reported here.
 ///
 /// Configuration files (e.g., `babel.config.js`, `.eslintrc.js`, `knip.config.ts`)
 /// are also excluded because they are consumed by tools, not via imports.

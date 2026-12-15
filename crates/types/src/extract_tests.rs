@@ -464,7 +464,7 @@ fn release_resolution_payload_drops_copied_vectors_only() {
         imported_call_sites: Arc::default(),
         import_binding_references: Arc::default(),
         proof_facts: None,
-        has_global_declarations: false,
+        declaration_scope: DeclarationScope::Module,
         triple_slash_reference_paths: Box::default(),
         referenced_import_bindings: Vec::new(),
         component_contracts: None,

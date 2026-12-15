@@ -82,7 +82,7 @@ pub(super) fn build_simple_graph() -> ModuleGraph {
     ModuleGraph::build(&resolved_modules, &entry_points, &files)
 }
 
-fn declaration_seeding_graph(unseeded: &FxHashSet<FileId>) -> ModuleGraph {
+fn declaration_seeding_graph(seeding: &DeclarationSeeding) -> ModuleGraph {
     let paths = [
         "/project/types/ambient.d.ts",
         "/project/types/orphan.d.ts",
@@ -138,13 +138,13 @@ fn declaration_seeding_graph(unseeded: &FxHashSet<FileId>) -> ModuleGraph {
             consumer_checked: &FxHashSet::default(),
         },
         &files,
-        unseeded,
+        seeding,
     )
 }
 
 #[test]
 fn every_declaration_file_is_seeded_by_default() {
-    let graph = declaration_seeding_graph(&FxHashSet::default());
+    let graph = declaration_seeding_graph(&DeclarationSeeding::default());
     assert!(graph.modules[0].is_entry_point());
     assert!(graph.modules[1].is_entry_point());
     assert!(graph.modules[2].is_reachable());
@@ -152,12 +152,77 @@ fn every_declaration_file_is_seeded_by_default() {
 
 #[test]
 fn unseeded_declaration_file_no_longer_keeps_its_imports_reachable() {
-    let unseeded: FxHashSet<FileId> = std::iter::once(FileId(1)).collect();
-    let graph = declaration_seeding_graph(&unseeded);
+    let seeding = DeclarationSeeding {
+        unseeded_declarations: std::iter::once(FileId(1)).collect(),
+        seeded_ambient_scripts: FxHashSet::default(),
+    };
+    let graph = declaration_seeding_graph(&seeding);
     assert!(graph.modules[0].is_entry_point());
     assert!(!graph.modules[1].is_entry_point());
     assert!(!graph.modules[1].is_reachable());
     assert!(!graph.modules[2].is_reachable());
+}
+
+#[test]
+fn seeded_ambient_script_becomes_an_entry_point_and_reaches_its_imports() {
+    let files = [
+        DiscoveredFile {
+            id: FileId(0),
+            path: PathBuf::from("/project/src/types.ts"),
+            size_bytes: 10,
+        },
+        DiscoveredFile {
+            id: FileId(1),
+            path: PathBuf::from("/project/src/target.ts"),
+            size_bytes: 10,
+        },
+    ];
+    let resolved_modules = [
+        ResolvedModule {
+            file_id: FileId(0),
+            path: files[0].path.clone(),
+            resolved_imports: vec![ResolvedImport {
+                info: ImportInfo {
+                    source: "./target".to_string(),
+                    imported_name: ImportedName::Named("Target".to_string()),
+                    local_name: "Target".to_string(),
+                    is_type_only: true,
+                    is_type_only_star: false,
+                    from_style: false,
+                    span: oxc_span::Span::new(0, 10),
+                    source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
+                },
+                target: ResolveResult::InternalModule(FileId(1)),
+            }],
+            ..Default::default()
+        },
+        ResolvedModule {
+            file_id: FileId(1),
+            path: files[1].path.clone(),
+            ..Default::default()
+        },
+    ];
+    let seeding = DeclarationSeeding {
+        unseeded_declarations: FxHashSet::default(),
+        seeded_ambient_scripts: std::iter::once(FileId(0)).collect(),
+    };
+    let graph = ModuleGraph::build_with_declaration_seeding(
+        &resolved_modules,
+        &[],
+        &ReachabilityRoots {
+            all: &[],
+            runtime: &[],
+            test: &[],
+            consumer_checked: &FxHashSet::default(),
+        },
+        &files,
+        &seeding,
+    );
+    assert!(graph.modules[0].is_entry_point());
+    assert!(graph.modules[0].is_reachable());
+    assert!(!graph.modules[1].is_entry_point());
+    assert!(graph.modules[1].is_reachable());
 }
 
 #[test]
