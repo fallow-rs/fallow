@@ -46,7 +46,7 @@ fn a_marker_in_a_svelte_string_has_no_effect() {
 #[test]
 fn a_marker_in_a_typed_astro_script_literal_has_no_effect() {
     let source = format!(
-        "---\nconst t = 1;\n---\n<p>{{t}}</p>\n<script>\nconst n: number = 1;\n{IN_TEMPLATE}</script>\n"
+        "---\nconst t = 1;\n---\n<p>{{t}}</p>\n<script>\nconst n: number = 1;\n{IN_TEMPLATE}</script>\n<script type=\"text/partytown\">\n{IN_TEMPLATE}</script>\n"
     );
     assert_eq!(suppressions("Page.astro", &source), Vec::new());
     let parsed = crate::parse_suppressions_for_file(Path::new("src/Page.astro"), &source);
