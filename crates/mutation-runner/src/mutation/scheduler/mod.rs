@@ -173,7 +173,7 @@ impl SchedulePlan {
 
 fallow_types::flag_set! {
     /// Flags for [`ScheduleConfig`].
-    pub struct ScheduleConfigFlags {
+    pub(crate) struct ScheduleConfigFlags {
         /// Collect exact test-to-mutant kill evidence without bail.
         KILL_MATRIX,
         /// In target mode, run the other covering tests also after a target
@@ -199,7 +199,7 @@ pub struct ScheduleConfig {
     pub runner: RunnerRange,
     /// The number of companions that run mutants.
     pub concurrency: usize,
-    pub flags: ScheduleConfigFlags,
+    pub(crate) flags: ScheduleConfigFlags,
     /// The `--kill-matrix-for` targets: test files or runner test ids. Empty
     /// outside target mode. In target mode, a mutant runs its covering target
     /// tests without bail, then its other covering tests with bail.
@@ -230,7 +230,7 @@ pub struct ScheduleConfig {
 
 fallow_types::flag_set! {
     /// Flags for [`MutantOutcome`].
-    pub struct MutantOutcomeFlags {
+    pub(crate) struct MutantOutcomeFlags {
         /// Both watchdogs stopped the mutant and the control did not pass.
         CLOCK_UNCONFIRMED,
         /// True only for exact requested membership with terminal pass or fail results.
@@ -250,7 +250,7 @@ fallow_types::flag_set! {
 /// The result of one mutant.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MutantOutcome {
-    pub flags: MutantOutcomeFlags,
+    pub(crate) flags: MutantOutcomeFlags,
     pub status: MutantStatus,
     /// The `prune_reason` when `status` is `Pruned` (`no-target-coverage` or
     /// `ignored-static`). `None` for other statuses.

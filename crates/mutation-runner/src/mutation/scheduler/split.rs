@@ -206,6 +206,8 @@ impl Split {
                     }),
                 )
                 .with_value(
+                    // A part that the watchdog stopped gave no result, so a timeout
+                    // of the whole job keeps the doubled retry and the marker.
                     AttemptFlags::NO_RESULT,
                     decisive.status == MutantStatus::Timeout
                         && attempts.iter().any(|(_, attempt)| {
@@ -222,8 +224,6 @@ impl Split {
                 ),
             duration_ms: Some(u64::try_from(wall.as_millis()).unwrap_or(u64::MAX)),
             dropped_tests,
-            // A part that the watchdog stopped gave no result, so a timeout
-            // of the whole job keeps the doubled retry and the marker.
             // A loop check of one part detects the mutant on the CPU clock,
             // whatever stopped the other parts.
             timeout_cause: if attempts.iter().any(|(_, attempt)| {

@@ -401,7 +401,7 @@ pub fn reverted_changes(
 
 fallow_types::flag_set! {
     /// Flags for [`CompletionFacts`].
-    pub struct CompletionFactsFlags {
+    pub(crate) struct CompletionFactsFlags {
         WORKTREE_CHANGED,
         /// The end-of-run worktree check failed.
         WORKTREE_UNCHECKED,
@@ -420,7 +420,7 @@ pub struct CompletionFacts<'a> {
     pub plan: &'a MutationPlan,
     pub results: &'a [MutantResult],
     pub baseline_failures: &'a [MutationBaselineFailure],
-    pub flags: CompletionFactsFlags,
+    pub(crate) flags: CompletionFactsFlags,
     /// The `path_map` keys that the runner did not load in the dry run.
     pub unloaded_paths: &'a [String],
     /// The static test files that the runner does not list.

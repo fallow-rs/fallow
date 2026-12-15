@@ -145,6 +145,8 @@ fn stored_outcome(
         flags: fallow_types::flag_set!(crate::mutation::scheduler::MutantOutcomeFlags {
             KILL_MATRIX_COMPLETE: hit.kill_matrix_complete,
             STATIC_MUTANT: static_mutant,
+            // The cache records whether the stored result was retried. The journal
+            // has no `retried` field yet and stores a survivor only after its retry.
             RETRIED: match source {
                 StoredSource::Cache => hit.retried,
                 StoredSource::Journal => hit.retried || hit.status == MutantStatus::Survived,
@@ -158,8 +160,6 @@ fn stored_outcome(
         killed_by: hit.killed_by,
         covering_tests,
         duration_ms: hit.duration_ms,
-        // The cache records whether the stored result was retried. The journal
-        // has no `retried` field yet and stores a survivor only after its retry.
         attempts: Vec::new(),
         timeout_cause: hit
             .timeout_cause
