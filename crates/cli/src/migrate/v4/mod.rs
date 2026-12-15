@@ -3,8 +3,8 @@ mod config_names;
 mod files;
 mod invocation_files;
 pub mod invocations;
-mod yaml_commands;
 mod rule_codes;
+mod yaml_commands;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
