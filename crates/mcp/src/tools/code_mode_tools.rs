@@ -720,25 +720,10 @@ fn build_runtime_coverage_tool_args(
     }
 }
 
-/// Only the CLI can split the two reports of the shared graph pass.
-fn needs_separate_graph_reports(params: &CombinedParams) -> bool {
-    params
-        .only_analyses
-        .as_ref()
-        .or(params.skip_analyses.as_ref())
-        .is_some_and(|names| {
-            names.iter().any(|name| name == "dead-code")
-                != names.iter().any(|name| name == "architecture")
-        })
-}
-
 fn run_combined_api_value(
     params: &CombinedParams,
     cancellation: Option<Arc<AtomicBool>>,
 ) -> Result<Option<serde_json::Value>, String> {
-    if needs_separate_graph_reports(params) {
-        return Ok(None);
-    }
     let options = combined_options_from_params(params, cancellation, EnvSnapshot::capture())?;
     typed_api_value(run_combined(&options).and_then(serialize_combined_programmatic_json))
 }
@@ -755,7 +740,7 @@ fn combined_options_from_params(
         env,
         cancellation,
     );
-    let analysis = AnalysisOptions {
+    let mut analysis = AnalysisOptions {
         changed_since: non_empty_string(params.changed_since.as_deref()),
         workspace: workspace_patterns_from_param(params.workspace.as_deref()),
         explain: true,
@@ -772,20 +757,18 @@ fn combined_options_from_params(
         "combined.coverage_root",
     )
     .map_err(|error| programmatic_error_body(&error))?;
-    let [dead_code, duplication, health] = fallow_types::mcp_manifest::analysis_selection(
-        params.only_analyses.as_deref(),
-        params.skip_analyses.as_deref(),
-        false,
-    )?;
+    (analysis.gates.only_analyses, analysis.gates.skip_analyses) =
+        fallow_types::mcp_manifest::analysis_selection(
+            params.only_analyses.as_deref(),
+            params.skip_analyses.as_deref(),
+            false,
+        )?;
     Ok(CombinedOptions {
         analysis,
-        flags: fallow_types::flag_set!(CombinedFlags {
-            DEAD_CODE: dead_code.unwrap_or(true),
-            DUPLICATION: duplication.unwrap_or(true),
-            HEALTH: health.unwrap_or(true),
+        flags: CombinedFlags::ALL_DOMAINS.with(fallow_types::flag_set!(CombinedFlags {
             INCLUDE_ENTRY_EXPORTS: params.include_entry_exports.unwrap_or(false),
             SHOW_CASCADE: params.show_cascade.unwrap_or(false),
-        }),
+        })),
         duplication_options: DuplicationOptions {
             mode: combined_duplication_mode(params.duplication_mode.as_deref())?,
             near: params.duplication_near,
@@ -900,9 +883,6 @@ pub async fn run_combined_tool(
         Ok(params) => params,
         Err(error) => return Ok(crate::server::invalid(error)),
     };
-    if needs_separate_graph_reports(&params) {
-        return crate::tools::run_tool(binary, "analyze", &build_combined_args(&params)).await;
-    }
     let token = call_cancellation();
     let options = match combined_options_from_params(
         &params,

@@ -908,9 +908,7 @@ pub fn mcp_audit(server: &mut McpServer, root: &Path) -> Value {
     )
 }
 
-/// Run the MCP `audit` tool with `skip` against the base commit. A non-empty
-/// `skip` sends the call to the CLI subprocess, so `server` must be a
-/// [`McpServer::start`] server.
+/// Run the typed MCP audit with an explicit `skip_analyses` list.
 pub fn mcp_audit_skipping(server: &mut McpServer, root: &Path, skip: &[&str]) -> Value {
     server.call_tool(
         "audit",

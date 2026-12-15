@@ -33,8 +33,14 @@ The ES module entry also has a default export with all functions.
 ## API
 
 - `analyze(options?)` runs the combined analysis by default. To run one check, set `kind` to `dead-code`, `architecture`, `duplication`, `health`, or `flags`.
-- `audit(options?)` compares changes with a Git base. Set `onlyAnalyses` or `skipAnalyses` to a list of checks from `dead-code`, `architecture`, `duplication`, and `health`.
+- `audit(options?)` compares changes with a Git base.
 - `similarCode(options?)` finds candidates for review.
+
+For combined runs and audits, use `onlyAnalyses` or `skipAnalyses` with
+`dead-code`, `architecture`, `duplication`, or `health`. Pass one list per call.
+A combined run treats dead code and architecture as separate reports.
+An audit includes architecture in the dead-code check. To check only
+architecture, use `audit({ onlyAnalyses: ["architecture"] })`.
 
 All functions are async and return the same JSON-shaped report contracts that the CLI emits for `--format json`.
 

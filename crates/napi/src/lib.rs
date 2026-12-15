@@ -869,20 +869,18 @@ fn selection_error(message: &str) -> napi::Error {
 
 impl AuditInput {
     fn options(self, env: EnvSnapshot) -> napi::Result<api::AuditOptions> {
-        let [dead_code, duplication, health] = fallow_types::mcp_manifest::analysis_selection(
-            self.only_analyses.as_deref(),
-            self.skip_analyses.as_deref(),
-            true,
-        )
-        .map_err(|error| selection_error(&error))?;
-        let analysis = map_common_options(self.common, env)?;
+        let mut analysis = map_common_options(self.common, env)?;
+        (analysis.gates.only_analyses, analysis.gates.skip_analyses) =
+            fallow_types::mcp_manifest::analysis_selection(
+                self.only_analyses.as_deref(),
+                self.skip_analyses.as_deref(),
+                true,
+            )
+            .map_err(|error| selection_error(&error))?;
         Ok(api::AuditOptions {
             production: analysis.production,
             analysis,
             base: self.base,
-            dead_code,
-            health,
-            duplication,
             gate: self.gate,
             worsened: self.worsened,
             fail_on_warnings: self.fail_on_warnings,
@@ -983,35 +981,20 @@ pub fn analyze(options: Option<Value>) -> napi::Result<AsyncTask<ProgrammaticTas
     let task = match kind.as_str() {
         Some("combined") => {
             let value: CombinedInput = decode(args)?;
-            let [dead_code, duplication, health] = fallow_types::mcp_manifest::analysis_selection(
-                value.only_analyses.as_deref(),
-                value.skip_analyses.as_deref(),
-                false,
-            )
-            .map_err(|error| selection_error(&error))?;
-            if value
-                .only_analyses
-                .as_ref()
-                .or(value.skip_analyses.as_ref())
-                .is_some_and(|names| {
-                    names.iter().any(|name| name == "dead-code")
-                        != names.iter().any(|name| name == "architecture")
-                })
-            {
-                return Err(napi::Error::new(
-                    Status::InvalidArg,
-                    "Combined reports share one graph pass. Use kind = architecture or dead-code to run one report.",
-                ));
-            }
+            let mut analysis = map_common_options(value.common, env)?;
+            (analysis.gates.only_analyses, analysis.gates.skip_analyses) =
+                fallow_types::mcp_manifest::analysis_selection(
+                    value.only_analyses.as_deref(),
+                    value.skip_analyses.as_deref(),
+                    false,
+                )
+                .map_err(|error| selection_error(&error))?;
             let options = api::CombinedOptions {
-                analysis: map_common_options(value.common, env)?,
-                flags: fallow_types::flag_set!(CombinedFlags {
-                    DEAD_CODE: dead_code.unwrap_or(true),
-                    DUPLICATION: duplication.unwrap_or(true),
-                    HEALTH: health.unwrap_or(true),
+                analysis,
+                flags: CombinedFlags::ALL_DOMAINS.with(fallow_types::flag_set!(CombinedFlags {
                     INCLUDE_ENTRY_EXPORTS: value.include_entry_exports.unwrap_or(false),
                     SHOW_CASCADE: value.show_cascade.unwrap_or(false),
-                }),
+                })),
                 ..Default::default()
             };
             ProgrammaticTask::new(move || {

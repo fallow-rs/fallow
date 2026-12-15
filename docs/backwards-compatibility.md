@@ -24,6 +24,10 @@ tools. If you omit `kind` on `analyze`, Fallow runs the combined analysis.
 To keep the v3 behavior, set `kind` to `dead-code`.
 
 Use `only_analyses` or `skip_analyses` to choose analyses on combined runs and audits.
+A combined run treats `dead-code` and `architecture` as separate reports.
+An audit includes architecture in the dead-code check. To check only
+architecture in an audit, set `only_analyses` to `["architecture"]`.
+
 Use `only_rules` or `skip_rules` to choose rules on `dead-code` and `architecture`.
 Pass one list per call. Use a report code such as `unused-export` or a group
 such as `unused-deps`, `misplaced-deps`, `cycles`, `boundaries` or `suppressions`.

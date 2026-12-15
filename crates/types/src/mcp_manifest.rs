@@ -159,24 +159,25 @@ pub fn rule_selection(
     })
 }
 
-/// Resolve the three analysis passes. Architecture uses the dead-code graph.
-/// An omitted value leaves the choice to the project configuration.
-pub fn analysis_selection(
+/// Parse the host lists into the engine's analysis enum. Keep the two
+/// graph reports distinct until the engine plans the command.
+pub fn analysis_selection<T: serde::de::DeserializeOwned>(
     only: Option<&[String]>,
     skip: Option<&[String]>,
     audit: bool,
-) -> Result<[Option<bool>; 3], String> {
+) -> Result<(Vec<T>, Vec<T>), String> {
     if only.is_some() && skip.is_some() {
         return Err("Use only_analyses or skip_analyses.".into());
     }
     let Some(names) = only.or(skip) else {
-        return Ok([None; 3]);
+        return Ok((Vec::new(), Vec::new()));
     };
     if names.is_empty() {
         return Err("Give at least one analysis name.".into());
     }
+    let choices = ["dead-code", "architecture", "duplication", "health"];
+    let mut selected = Vec::with_capacity(names.len());
     for name in names {
-        let choices = ["dead-code", "architecture", "duplication", "health"];
         if !choices.contains(&name.as_str()) {
             if crate::rules::RULES.iter().any(|rule| rule.code == name)
                 || crate::rules::RULE_GROUPS
@@ -193,25 +194,20 @@ pub fn analysis_selection(
                 "Unknown analysis '{name}'. Did you mean '{nearest}'?"
             ));
         }
+        let input = serde::de::value::StrDeserializer::<serde::de::value::Error>::new(name);
+        selected.push(T::deserialize(input).map_err(|error| error.to_string())?);
     }
-    let has = |key: &str| names.iter().any(|name| name == key);
-    let chosen = |name: &str| {
-        if only.is_some() {
-            Some(has(name))
-        } else {
-            has(name).then_some(false)
-        }
-    };
-    let dead = if only.is_some() {
-        Some(has("dead-code") || has("architecture"))
-    } else {
-        (has("dead-code") && (audit || has("architecture"))).then_some(false)
-    };
-    let result = [dead, chosen("duplication"), chosen("health")];
-    if result == [Some(false); 3] {
+    if only.is_some() {
+        return Ok((selected, Vec::new()));
+    }
+    // In an audit, skipping dead code also skips architecture.
+    if choices
+        .iter()
+        .all(|key| (audit && *key == "architecture") || names.iter().any(|name| name == key))
+    {
         return Err("Keep at least one analysis.".into());
     }
-    Ok(result)
+    Ok((Vec::new(), selected))
 }
 
 /// All tools exposed by the fallow MCP server, in registration order.

@@ -1626,10 +1626,8 @@ fn audit_controls_see_renames_and_manifests() {
         .unwrap_or_else(|err| panic!("{err}"));
 }
 
-/// I5 for the audit sub-analysis keys: under each config, the CLI, the MCP
-/// typed route and `fallow_engine` skip the same sub-analyses, mark them in the
-/// summary, and report the same keys. With `duplication.enabled` false, a
-/// `skip` of health also agrees, and on MCP that call takes the CLI route.
+/// I5 checks the skipped analyses, summary and finding keys in each audit.
+/// The typed MCP route must honor both the config and `skip_analyses`.
 #[test]
 #[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]
 fn i5_audit_sub_analysis_keys_agree_across_surfaces() {
@@ -1643,21 +1641,17 @@ fn i5_audit_sub_analysis_keys_agree_across_surfaces() {
     for (config, skip, skipped) in cases {
         let project = audit_config_project(config);
         let root = &project.root;
-        let (mcp_route, mcp) = if skip.is_empty() {
-            (
-                "MCP Typed",
-                with_typed_server(|server| mcp_audit(server, root)),
-            )
-        } else {
-            (
-                "MCP CLI route",
-                with_server(|server| mcp_audit_skipping(server, root, skip)),
-            )
-        };
+        let mcp = with_typed_server(|server| {
+            if skip.is_empty() {
+                mcp_audit(server, root)
+            } else {
+                mcp_audit_skipping(server, root, skip)
+            }
+        });
         let health = skip.contains(&"health").then_some(false);
         let envelopes = vec![
             ("CLI".to_string(), cli_audit_skipping(root, skip)),
-            (mcp_route.to_string(), mcp),
+            ("MCP Typed".to_string(), mcp),
             (
                 "fallow_engine".to_string(),
                 api_audit_with_health(root, health),

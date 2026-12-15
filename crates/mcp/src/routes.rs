@@ -1,5 +1,6 @@
 //! The same field sets drive discovery and validation.
 use crate::params::*;
+use fallow_engine::programmatic::AnalysisKind;
 use schemars::JsonSchema;
 use serde_json::{Value, json};
 use std::sync::LazyLock;
@@ -222,7 +223,7 @@ impl Group {
                     .transpose()
                     .map_err(|e| e.to_string())
             };
-            fallow_types::mcp_manifest::analysis_selection(
+            fallow_types::mcp_manifest::analysis_selection::<AnalysisKind>(
                 list("only_analyses")?.as_deref(),
                 list("skip_analyses")?.as_deref(),
                 self.name == "audit",

@@ -576,6 +576,16 @@ await assert.rejects(
 await assert.rejects(analyze({ kind: "dead-code", onlyRules: [], skipRules: [] }), /either/);
 await assert.rejects(analyze({ kind: "health", onlyAnalyses: ["health"] }), /combined/);
 await assert.rejects(analyze({ kind: "dead-code", onlyRules: ["unused-fil"] }), /unused-file/);
+for (const filters of [{ onlyAnalyses: ["architecture"] }, { skipAnalyses: ["dead-code"] }]) {
+  const report = await analyze({ root, ...filters });
+  assert.equal(report.dead_code.total_findings, 0);
+  assert.equal(findingsFor(report.architecture, "circular-dependency").length, 1);
+}
+for (const filters of [{ onlyAnalyses: ["dead-code"] }, { skipAnalyses: ["architecture"] }]) {
+  const report = await analyze({ root, ...filters });
+  assert.equal(report.architecture.total_findings, 0);
+  assert.ok(findingsFor(report.dead_code, "unused-export").length > 0);
+}
 const selected = await analyze({ root, onlyAnalyses: ["duplication"] });
 assert.equal(selected.health, undefined);
 assert.ok(selected.duplication.stats);

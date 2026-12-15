@@ -3,9 +3,9 @@ use std::sync::atomic::AtomicBool;
 
 use crate::params::AuditParams;
 
-use fallow_config::{AuditGate, AuditWorsened};
-use fallow_engine::programmatic::AnalysisOptions;
+use fallow_config::{AuditGate, AuditWorsened, CommandKind, PlannedAnalysis};
 use fallow_engine::programmatic::run::EnvSnapshot;
+use fallow_engine::programmatic::{AnalysisOptions, AnalysisSelection};
 use fallow_engine::programmatic::{
     AuditOptions, CoverageInputs, run_audit as run_audit_api, serialize_audit_programmatic_json,
 };
@@ -256,26 +256,33 @@ fn push_audit_coverage_flags(args: &mut Vec<String>, params: &AuditParams) {
 
 /// A baseline needs its analysis. Architecture uses the dead-code baseline.
 fn validate_audit_selection(params: &AuditParams) -> Result<(), String> {
-    let [dead_code, duplication, health] = fallow_types::mcp_manifest::analysis_selection(
+    let (only, skip) = fallow_types::mcp_manifest::analysis_selection(
         params.only_analyses.as_deref(),
         params.skip_analyses.as_deref(),
         true,
     )
     .map_err(validation_error_body)?;
-    for (enabled, param, baseline) in [
+    let selection = AnalysisSelection::from_lists(CommandKind::Audit, &only, &skip);
+    for (pass, param, baseline) in [
         (
-            dead_code,
+            PlannedAnalysis::DeadCode,
             "dead_code_baseline",
             params.dead_code_baseline.as_deref(),
         ),
-        (health, "health_baseline", params.health_baseline.as_deref()),
         (
-            duplication,
+            PlannedAnalysis::Health,
+            "health_baseline",
+            params.health_baseline.as_deref(),
+        ),
+        (
+            PlannedAnalysis::Duplication,
             "duplication_baseline",
             params.duplication_baseline.as_deref(),
         ),
     ] {
-        if enabled == Some(false) && filled(baseline) {
+        let excluded = selection.skip.contains(&pass)
+            || (!selection.only.is_empty() && !selection.only.contains(&pass));
+        if excluded && filled(baseline) {
             return Err(validation_error_body(format!(
                 "{param} has no effect. The analysis is outside only_analyses or in skip_analyses."
             )));
@@ -291,7 +298,7 @@ fn push_selection(args: &mut Vec<String>, flag: &str, values: Option<&[String]>)
     }
 }
 
-/// The CLI validates the gate and applies the architecture filter.
+/// Let the CLI report an invalid gate or worsening policy.
 fn requires_cli_fallback(params: &AuditParams) -> bool {
     let gate = params.gate.as_deref().unwrap_or("new-only");
     !VALID_AUDIT_GATES.contains(&gate)
@@ -299,8 +306,6 @@ fn requires_cli_fallback(params: &AuditParams) -> bool {
             .worsened
             .as_deref()
             .is_some_and(|worsened| !VALID_AUDIT_WORSENED.contains(&worsened))
-        || params.only_analyses.is_some()
-        || params.skip_analyses.is_some()
         || type_aware_requested(
             params.type_aware,
             params.type_aware_projects.as_deref(),
@@ -339,21 +344,27 @@ pub(super) fn audit_options_from_params(
         cancellation,
     );
     let audit = production.audit();
+    let mut analysis = call.analysis;
+    (analysis.gates.only_analyses, analysis.gates.skip_analyses) =
+        fallow_types::mcp_manifest::analysis_selection(
+            params.only_analyses.as_deref(),
+            params.skip_analyses.as_deref(),
+            true,
+        )
+        .map_err(validation_error_body)?;
     Ok(AuditOptions {
         analysis: AnalysisOptions {
             workspace: workspace_patterns_from_param(params.workspace.as_deref()),
             explain: true,
             type_aware: typed_type_aware(params.type_aware),
             no_baseline: params.no_baseline.unwrap_or(false),
-            ..call.analysis
+            ..analysis
         },
         base: non_empty_string(params.base.as_deref()),
         production: audit.production,
         production_dead_code: audit.dead_code,
         production_health: audit.health,
         production_duplication: audit.duplication,
-        // The typed route runs only without `only` and `skip`, so the config
-        // decides the selection.
         dead_code: None,
         health: None,
         duplication: None,
