@@ -40,6 +40,7 @@ pub(crate) use entry_report::{record_entry_pattern_effect, summarize_entry_point
 pub use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSource, FileId};
 pub use hidden_dir_scope::{HiddenDirMatch, HiddenDirScope};
 pub(crate) use infrastructure::discover_infrastructure_entry_points;
+pub(crate) use infrastructure::has_production_only_install_dockerfile;
 pub(crate) use orphan_declarations::find_declaration_seeding;
 pub(crate) use output_entry_source::{
     LazyTsconfigOutputMap, output_entry_source_file,

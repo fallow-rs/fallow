@@ -420,6 +420,12 @@ define_plugin!(
 
             super::turbopack_alias::apply(&mut result, ast, root);
 
+            result.set_config_production_output_bundling(
+                config_path,
+                root,
+                super::production_output::nextjs_config_bundling(ast),
+            );
+
             // `@module-federation/nextjs-mf` registers the plugin inside the
             // `webpack(config)` hook of this same file, so the Federation reader has
             // to run over `next.config.*` as it runs over a bundler config.
@@ -432,7 +438,15 @@ define_plugin!(
             );
 
             result
-        }).unwrap_or_default()
+        }).unwrap_or_else(|| {
+            let mut result = PluginResult::default();
+            result.set_config_production_output_bundling(
+                config_path,
+                root,
+                super::ProductionOutputBundling::ExternalRuntime,
+            );
+            result
+        })
     },
 );
 

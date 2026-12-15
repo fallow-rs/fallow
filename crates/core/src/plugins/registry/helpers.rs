@@ -1082,6 +1082,12 @@ fn merge_plugin_result_fields(
             result.config_diagnostics.push(diagnostic);
         }
     }
+    for (scope, bundling) in plugin_result.production_output_bundling {
+        let entry = (scope, pname.to_string(), bundling);
+        if !result.production_output_bundling.contains(&entry) {
+            result.production_output_bundling.push(entry);
+        }
+    }
 }
 
 /// Check if a plugin already has a config file matched against discovered files.

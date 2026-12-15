@@ -223,6 +223,8 @@ pub struct PluginResult {
     /// The directories of the apps that an end-to-end runner starts as its
     /// web server. See [`web_server_app`].
     web_server_app_dirs: Vec<PathBuf>,
+    /// Scoped production-output bundling facts reported by this plugin.
+    production_output_bundling: Vec<(String, ProductionOutputBundling)>,
 }
 
 /// Match the Module Federation sources of one analysis against the discovered
@@ -747,15 +749,14 @@ impl PluginResult {
         self.path_aliases.push((prefix, replacement));
     }
 
-    /// Whether this result contributes nothing, which lets the registry skip a
-    /// config file entirely.
-    ///
-    /// A config that yields only a diagnostic is NOT empty: an unreadable
-    /// `exposes` in a config that declares nothing else is exactly the case the
-    /// advisory exists for, and skipping the result would drop it.
+    /// Whether this result contributes nothing, so the registry can skip it.
+    /// Diagnostics and bundling verdicts count as non-empty so they are kept.
     #[must_use]
     const fn is_empty(&self) -> bool {
-        self.config_diagnostics.is_empty() && self.has_no_credits() && self.has_no_paths()
+        self.config_diagnostics.is_empty()
+            && self.production_output_bundling.is_empty()
+            && self.has_no_credits()
+            && self.has_no_paths()
     }
 
     /// Whether the result adds no entry, export or dependency credit.
@@ -1791,6 +1792,7 @@ mod mise;
 mod osls;
 mod path_rule_index;
 pub(crate) mod prefix_glob_index;
+mod production_output;
 mod project_glob;
 mod railway;
 pub mod registry;
@@ -1814,6 +1816,7 @@ pub use federation_source::{FederationSource, FederationSourceTarget};
 pub(crate) use module_federation::runtime_remotes;
 pub(crate) use path_rule_index::PathRuleIndex;
 pub(crate) use prefix_glob_index::{IndexGlob, PrefixGlobIndex};
+pub use production_output::ProductionOutputBundling;
 pub(crate) use registry::module_specifiers;
 pub use registry::{
     AggregatedPluginResult, CheckedAliasPrefix, PluginRegistry, PluginToolingDependencies,

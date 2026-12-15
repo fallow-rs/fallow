@@ -203,6 +203,14 @@ impl Plugin for SvelteKitPlugin {
         ]
     }
 
+    fn resolve_package_json(&self, pkg: &fallow_config::PackageJson, root: &Path) -> PluginResult {
+        let mut result = PluginResult::default();
+        result.set_production_output_bundling(
+            super::production_output::sveltekit_package_bundling(pkg, root),
+        );
+        result
+    }
+
     fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
         config_parser::with_config_ast(source, config_path, |ast| {
             let mut result = PluginResult::default();

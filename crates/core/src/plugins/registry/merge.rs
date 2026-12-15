@@ -102,6 +102,7 @@ impl AggregatedPluginResult {
             tsconfig_script_targets: _,
             web_server_app_dirs,
             resolved_config_files,
+            production_output_bundling,
         } = other;
 
         self.entry_patterns.extend(entry_patterns);
@@ -138,6 +139,10 @@ impl AggregatedPluginResult {
         push_missing(&mut self.web_server_app_dirs, web_server_app_dirs);
         push_missing(&mut self.config_diagnostics, config_diagnostics);
         self.resolved_config_files.extend(resolved_config_files);
+        push_missing(
+            &mut self.production_output_bundling,
+            production_output_bundling,
+        );
     }
 
     /// Move virtual-module, JSX, and tsconfig graph fields of `other` into `self`.

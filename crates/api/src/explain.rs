@@ -116,7 +116,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dependencies",
         name: "Dev Dependencies Used in Production",
         short: "devDependency imported by production code with a runtime import",
-        full: "A package in `devDependencies` that production code (non-test, non-config files) imports as a runtime value. Whether to move it to `dependencies` depends on how you deploy: a production-only install (`pnpm install --prod`) omits `devDependencies`, breaking runtime imports, whereas a bundled build that inlines the package resolves nothing at runtime. Type-only imports (`import type`) are ignored because types are erased at build time, and packages already listed in `dependencies`, `peerDependencies`, or `optionalDependencies` are skipped.",
+        full: "A package in `devDependencies` that production code (non-test, non-config files) imports as a runtime value. Whether to move it to `dependencies` depends on how you deploy: a production-only install (`pnpm install --prod`) omits `devDependencies`, breaking runtime imports, whereas a bundled build that inlines the package resolves nothing at runtime. Type-only imports (`import type`) are ignored because types are erased at build time, and packages already listed in `dependencies`, `peerDependencies`, or `optionalDependencies` are skipped. Private apps whose framework plugin proves self-contained production output (SvelteKit, Nuxt, Nitro, Next.js static export, Astro static builds, and pure client Vite SPAs) are also skipped unless a script or Dockerfile runs a production-only install.",
         docs_path: "rules/dev-dependency-in-production",
     },
     RuleDef {

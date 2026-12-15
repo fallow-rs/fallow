@@ -631,8 +631,14 @@ fn process_config_result_merges_all_fields() {
         tsconfig_jsx_dirs: Vec::new(),
         tsconfig_references: Vec::new(),
         web_server_app_dirs: Vec::new(),
+        production_output_bundling: vec![(
+            String::new(),
+            super::super::ProductionOutputBundling::SelfContained,
+        )],
     };
     process_config_result("test-plugin", config_result, &mut aggregated, None).unwrap();
+
+    assert!(aggregated.has_self_contained_production_output(""));
 
     assert_eq!(aggregated.entry_patterns.len(), 1);
     assert_eq!(aggregated.entry_patterns[0].0, "src/routes/**/*.ts");

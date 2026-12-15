@@ -24,6 +24,7 @@ use fallow_types::discover::FileId;
 use fallow_types::extract::ExportName;
 use oxc_ast::ast::{Expression, ObjectExpression, ObjectPropertyKind, PropertyKey, PropertyKind};
 
+use super::production_output::{NUXT_CONFIG_FILES, nuxt_package_bundling};
 use super::{Plugin, PluginResult, config_parser, has_glob_syntax};
 use crate::discover::project_read;
 
@@ -141,16 +142,6 @@ const CONTENT_COMPONENT_PATTERNS: &[&str] = &[
 ];
 
 const CONFIG_PATTERNS: &[&str] = &["nuxt.config.{ts,js,mjs,cjs,mts,cts}", "src/module.{ts,js}"];
-
-/// File names Nuxt reads as the config of a project or a layer.
-const NUXT_CONFIG_FILES: &[&str] = &[
-    "nuxt.config.ts",
-    "nuxt.config.js",
-    "nuxt.config.mjs",
-    "nuxt.config.cjs",
-    "nuxt.config.mts",
-    "nuxt.config.cts",
-];
 
 /// Config file names that make a directory a Nuxt layer.
 const LAYER_CONFIG_FILES: &[&str] = NUXT_CONFIG_FILES;
@@ -334,6 +325,12 @@ impl Plugin for NuxtPlugin {
                 .map(|pattern| (pattern, USED_EXPORTS_DEFAULT)),
         );
         exports
+    }
+
+    fn resolve_package_json(&self, pkg: &fallow_config::PackageJson, root: &Path) -> PluginResult {
+        let mut result = PluginResult::default();
+        result.set_production_output_bundling(nuxt_package_bundling(pkg, root));
+        result
     }
 
     fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
