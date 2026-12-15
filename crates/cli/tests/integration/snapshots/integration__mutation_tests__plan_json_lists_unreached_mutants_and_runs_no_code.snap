@@ -24,7 +24,7 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
   },
   "mutants": [
     {
-      "mutant_id": "97e6b4584975b297",
+      "mutant_id": "c661025bff429dc9",
       "file": "src/math.ts",
       "line": 2,
       "column": 10,
@@ -50,7 +50,7 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
       }
     },
     {
-      "mutant_id": "3fc446a8dd3213b8",
+      "mutant_id": "af2c40e2af23f131",
       "file": "src/math.ts",
       "line": 2,
       "column": 12,
@@ -76,7 +76,7 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
       }
     },
     {
-      "mutant_id": "2738a05b79088e86",
+      "mutant_id": "01f21d9714235e42",
       "file": "src/math.ts",
       "line": 6,
       "column": 10,
@@ -102,7 +102,7 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
       }
     },
     {
-      "mutant_id": "5421493beb3910ac",
+      "mutant_id": "de98933d59ff6fa0",
       "file": "src/math.ts",
       "line": 6,
       "column": 10,
@@ -128,33 +128,7 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
       }
     },
     {
-      "mutant_id": "6dc3c6f031114a55",
-      "file": "src/math.ts",
-      "line": 6,
-      "column": 12,
-      "span": [
-        131,
-        132
-      ],
-      "operator": "relational-operator",
-      "function": "isPositive",
-      "function_line": 5,
-      "function_span": [
-        78,
-        137
-      ],
-      "change": {
-        "from": ">",
-        "to": ">="
-      },
-      "disposition": "no_coverage",
-      "test_reach": {
-        "reach": "none-file",
-        "export_name": "isPositive"
-      }
-    },
-    {
-      "mutant_id": "a95119edeb1e9ac4",
+      "mutant_id": "4948ccea99aca3a7",
       "file": "src/math.ts",
       "line": 6,
       "column": 12,
@@ -172,6 +146,32 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
       "change": {
         "from": ">",
         "to": "!="
+      },
+      "disposition": "no_coverage",
+      "test_reach": {
+        "reach": "none-file",
+        "export_name": "isPositive"
+      }
+    },
+    {
+      "mutant_id": "e0bcc585169a7368",
+      "file": "src/math.ts",
+      "line": 6,
+      "column": 12,
+      "span": [
+        131,
+        132
+      ],
+      "operator": "relational-operator",
+      "function": "isPositive",
+      "function_line": 5,
+      "function_span": [
+        78,
+        137
+      ],
+      "change": {
+        "from": ">",
+        "to": ">="
       },
       "disposition": "no_coverage",
       "test_reach": {

@@ -89,7 +89,13 @@ fn revert_keeps_the_current_inner_function_as_source() {
     let allocator = oxc_allocator::Allocator::default();
     let head = parse_text(&allocator, source, SourceKind::Ts);
     let old = parse_text(&allocator, base, SourceKind::Ts);
-    let reverts = crate::revert::reverts(&head.program, source, &old.program, base);
+    let reverts = crate::revert::reverts(
+        &head.program,
+        source,
+        &old.program,
+        base,
+        &mut crate::owner::Owners::default(),
+    );
     let outer = &reverts.candidates[0];
     assert!(matches!(
         outer.edit.0.as_slice(),

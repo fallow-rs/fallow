@@ -126,8 +126,8 @@ build.
   a template block) is not served: the framework plugin makes it from the
   component that it compiled.
 - Spans, lines, columns and diff ranges use the coordinates of the whole
-  file. A mutant id depends on the text of its function, not on the offset of
-  the block, so an edit of the template keeps the ids.
+  file. An edit that moves a script block without changing its code or
+  its order among the blocks keeps the mutant IDs.
 - The prelude goes into each block with module scope (the Vue `<script>`, the
   Svelte module script). When a component has no such block, each block gets
   its own prelude.
@@ -4164,10 +4164,39 @@ gets no hint.
 ## Mutant ID epochs
 
 The integer `id_epoch` identifies the rules that produce a mutant ID.
-New reports and plans use epoch 1. A report, plan or verdict document
+New reports and plans use epoch 2. A report, plan or verdict document
 without this field also uses epoch 1. The epoch is independent of
 `schema_version`. Copy the epoch and the review keys from the same report
 when you write a verdict document.
+
+### What keeps an ID stable in epoch 2
+
+An operator mutant has a 16-digit lowercase hexadecimal ID. Fallow hashes
+the project-relative path, the chain of enclosing names, the anchor
+fingerprint, the edited token range within the anchor, the operator, the
+edit recipe and an occurrence number. The anchor is the innermost function,
+a field or property for its initializer, or the top-level statement.
+Names distinguish bindings, methods, getters, setters, fields and static
+members. An anonymous default export gets a default segment. Other anonymous
+functions and computed keys add no name.
+
+Whitespace and ordinary comments can move a mutant without changing its ID.
+Fallow keeps literal content, type annotations, directives, JSX pragmas and
+the syntax tree structure. A line break that changes automatic semicolon
+insertion can therefore change IDs. Copied operands use the same fingerprint
+rules. Inserted text, including base text in a `reverted-change` edit, uses
+its exact bytes. Padding and statement guards added during emission have no
+effect. Authored edits retain their own byte-based identity.
+
+Equal inputs get occurrence numbers starting at zero in source order across
+all script blocks of the file. Assignment precedes filtering, so selecting
+only the second of two equal statements gives it the same ID as a full run.
+A collision between distinct inputs stops planning with exit code 2.
+
+### Reading earlier results
+
+Fallow discards earlier result and dry-run caches. A journal from another
+epoch cannot resume. Start a run without `--resume` to replace it.
 
 If the saved epoch differs from the current epoch, CI summaries and human
 output can still show the saved results. Tasks and inspect packets keep the
@@ -4191,17 +4220,15 @@ A verdict document replaces an inline suppression comment:
 ```json
 {
   "schema_version": "1",
-  "id_epoch": 1,
+  "id_epoch": 2,
   "verdicts": [
-    { "review_key": "3fc446a8dd3213b8", "verdict": "equivalent", "note": "same result for each input" }
+    { "review_key": "af2c40e2af23f131", "verdict": "equivalent", "note": "same result for each input" }
   ]
 }
 ```
 
-- `review_key` is the `mutant_id`. The id hashes the path, the text of the
-  enclosing function, the span in that function, the operator and the
-  replacement. It stays the same until the function changes, so a separate
-  `review_key` field would carry no extra information.
+- `review_key` is the `mutant_id` from the report. Use the same `id_epoch`
+  as that report.
 - For an authored mutant (`--mutants`), `review_key` is the entry `id` or the
   `mutant_id` of its result. The effects are the same, and a verdict for a
   `does_not_apply` entry is `deferred`. The verdict changes only the

@@ -23,6 +23,7 @@ fn mutant(id: &str, line: u32, status: &str) -> serde_json::Value {
 fn report_value(mutants: &[serde_json::Value], sha: &str) -> serde_json::Value {
     serde_json::json!({
         "kind": "mutation",
+        "id_epoch": fallow_output::MUTATION_ID_EPOCH,
         "mutants": mutants,
         "files": [{ "path": "src/add.js", "source_sha256": sha }],
     })

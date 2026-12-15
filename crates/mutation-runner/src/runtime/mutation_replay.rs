@@ -73,28 +73,21 @@ fn replay_error(message: impl Into<String>) -> crate::ProgrammaticError {
     mutation_error("FALLOW_MUTATION_REPLAY_FAILED", message).with_context("mutation.replay")
 }
 
-/// The instrumentation options that can give the mutant, in order: its own
-/// operator, then each operator, each over the whole file and then over the
-/// span of the mutant only. A mutant id can depend on the other mutants of
-/// the file: a run of another scope can give the same id to another mutant
-/// with the same text, so the span selects the mutant.
-fn instrument_passes(operator: Option<Operator>, span: (u32, u32)) -> Vec<MutationOptions> {
-    let mut sets = Vec::new();
-    if let Some(operator) = operator {
-        sets.push(vec![operator]);
-    }
-    sets.push(Operator::ALL.to_vec());
-    sets.into_iter()
-        .flat_map(|operators| {
-            [None, Some(vec![span])].map(|ranges| MutationOptions {
-                operators: operators.clone(),
-                ranges,
-                record_exports: false,
-                observe: false,
-                ..MutationOptions::default()
-            })
+/// A known operator can produce a mutant that another operator would
+/// hide as a duplicate. The span filter preserves the ID in either set.
+fn instrument_passes(
+    operator: Option<Operator>,
+    span: (u32, u32),
+) -> impl Iterator<Item = MutationOptions> {
+    operator
+        .into_iter()
+        .map(|op| vec![op])
+        .chain(std::iter::once_with(|| Operator::ALL.to_vec()))
+        .map(move |operators| MutationOptions {
+            operators,
+            ranges: Some(vec![span]),
+            ..MutationOptions::default()
         })
-        .collect()
 }
 
 /// The export of the function of `mutant`, or the reason why none fits.

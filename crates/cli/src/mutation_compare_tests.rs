@@ -17,7 +17,7 @@ fn write_report(
     mutants: &[serde_json::Value],
     completion: Option<&str>,
 ) -> (tempfile::TempDir, std::path::PathBuf) {
-    let mut value = serde_json::json!({ "kind": "mutation", "mutants": mutants });
+    let mut value = serde_json::json!({ "kind": "mutation", "id_epoch": fallow_output::MUTATION_ID_EPOCH, "mutants": mutants });
     if let Some(status) = completion {
         value["completion"] = serde_json::json!({ "status": status, "reasons": [] });
     }
@@ -207,7 +207,11 @@ fn a_saved_report_that_is_not_complete_is_refused() {
 fn a_plan_is_refused_as_a_baseline() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("plan.json");
-    std::fs::write(&path, r#"{"kind":"mutation-plan","mutants":[]}"#).unwrap();
+    std::fs::write(
+        &path,
+        r#"{"kind":"mutation-plan","id_epoch":2,"mutants":[]}"#,
+    )
+    .unwrap();
     let error = load(&path).unwrap_err();
     assert_eq!(
         error.code.as_deref(),

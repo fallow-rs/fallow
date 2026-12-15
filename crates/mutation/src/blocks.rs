@@ -21,15 +21,13 @@
 //! - Astro frontmatter: an exported declaration. The compiler moves it out of
 //!   the render function.
 
-use std::collections::BTreeSet;
-
 use oxc_ast::ast::{CallExpression, Expression, Program, Statement, VariableDeclarator};
 use oxc_ast_visit::{Visit, walk};
 use oxc_span::GetSpan;
 
 use crate::{
-    Instrumented, MutantId, MutationError, MutationOptions, SourceKind, SpliceMap, SpliceSegment,
-    TextInput, instrument_text, line_column, line_starts,
+    Instrumented, MutationError, MutationOptions, SourceKind, SpliceMap, SpliceSegment, TextInput,
+    instrument_text, line_column, line_starts,
 };
 
 /// The role of a script block in a component file.
@@ -91,7 +89,7 @@ pub fn instrument_blocks(
     let ordered = valid_blocks(source, blocks);
     let module_scope = ordered.iter().any(|block| block.role.is_module_scope());
     let starts = line_starts(source);
-    let mut seen_ids: BTreeSet<MutantId> = BTreeSet::new();
+    let mut table = crate::id::IdTable::default();
     let mut output = Instrumented {
         mutants: Vec::new(),
         code: String::with_capacity(source.len() * 2),
@@ -123,7 +121,7 @@ pub fn instrument_blocks(
             base_source: None,
             authored: Vec::new(),
         };
-        let (result, _) = instrument_text(&input, &local_options, &mut seen_ids)?;
+        let (result, _) = instrument_text(&input, &local_options, &mut table, start)?;
         append_block(result, start, &starts, &mut output)?;
         cursor = end;
     }

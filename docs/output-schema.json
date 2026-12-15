@@ -36719,7 +36719,7 @@
       "properties": {
         "review_key": {
           "type": "string",
-          "description": "The review key of the mutant. It is the `mutant_id`: the id hashes the\npath, the text of the enclosing function, the relative span, the\noperator and the replacement, so it stays the same until the function\nchanges."
+          "description": "The `mutant_id` from the report with the same `id_epoch`."
         },
         "verdict": {
           "description": "The judgment.",

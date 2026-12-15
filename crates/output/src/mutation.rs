@@ -29,7 +29,7 @@ pub use crate::mutation_workers::{
 use crate::root_envelopes::serialize_named_json_output;
 
 /// The mutant ID epoch of a new report or plan.
-pub const MUTATION_ID_EPOCH: u32 = 1;
+pub const MUTATION_ID_EPOCH: u32 = 2;
 /// Current mutation report schema version.
 pub const MUTATION_SCHEMA_VERSION: u32 = 1;
 /// Current mutation plan schema version.
@@ -1552,10 +1552,7 @@ pub enum MutationVerdictKind {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct MutationVerdict {
-    /// The review key of the mutant. It is the `mutant_id`: the id hashes the
-    /// path, the text of the enclosing function, the relative span, the
-    /// operator and the replacement, so it stays the same until the function
-    /// changes.
+    /// The `mutant_id` from the report with the same `id_epoch`.
     pub review_key: String,
     /// The judgment.
     pub verdict: MutationVerdictKind,

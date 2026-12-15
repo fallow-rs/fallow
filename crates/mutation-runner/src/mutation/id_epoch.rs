@@ -34,6 +34,6 @@ pub(crate) fn change_store_epoch(path: &std::path::Path) {
     let mut store: serde_json::Value =
         serde_json::from_slice(&std::fs::read(path).expect("read store")).expect("store JSON");
     assert_eq!(store["id_epoch"], IdEpoch::CURRENT.0);
-    store["id_epoch"] = serde_json::json!(99);
+    store["id_epoch"] = serde_json::json!(IdEpoch::LEGACY.0);
     std::fs::write(path, store.to_string()).expect("write store");
 }

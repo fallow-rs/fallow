@@ -465,3 +465,15 @@ fn each_revert_records_the_span_of_its_base_function() {
     let start = u32::try_from(base.find("function total").expect("base")).expect("small");
     assert_eq!(result.revert_bases.get(id).map(|span| span.0), Some(start));
 }
+
+#[test]
+fn reverts_keep_their_owner_in_skipped_logger_arguments() {
+    let source = "console.log(function log(){ const a=()=>true; const b=()=>true; });";
+    let only_b = source.replace("const a=()=>true; ", "");
+    let plan = |head: &str| reverts(head, &head.replace("true", "false"), JS);
+    let full = plan(source);
+    let second = plan(&only_b);
+    assert_eq!(full.mutants.len(), 2);
+    assert_eq!(second.mutants.len(), 1);
+    assert_eq!(full.mutants[1].id, second.mutants[0].id);
+}
