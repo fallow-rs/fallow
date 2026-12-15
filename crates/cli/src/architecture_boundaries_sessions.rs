@@ -195,7 +195,7 @@ fn session_backed_api_next_steps_reuse_session_workspaces() {
         read_source_without_line_comments("crates/engine/src/programmatic/runtime/combined.rs")
             .expect("read combined runtime source");
     assert!(
-        combined.contains("workspaces: Some(session.workspaces().to_vec())")
+        combined.contains("workspaces: session.as_ref().map(|s| s.workspaces().to_vec())")
             && combined.contains("default_workspace_ref_for_workspaces(root, workspaces)"),
         "combined next steps must carry session workspace metadata into shared-session output"
     );

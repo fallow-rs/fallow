@@ -455,7 +455,7 @@ impl AnalysisSession {
 
     /// Source metadata fingerprints for every discovered source file.
     #[must_use]
-    fn source_fingerprints(&self) -> FxHashMap<PathBuf, SourceFingerprint> {
+    pub(crate) fn source_fingerprints(&self) -> FxHashMap<PathBuf, SourceFingerprint> {
         self.discovery
             .files()
             .iter()

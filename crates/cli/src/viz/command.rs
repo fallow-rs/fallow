@@ -12,7 +12,7 @@ use fallow_engine::health::{
     HealthCoverageInputs, HealthExecutionOptions, HealthGateOptions, HealthSort,
     HealthThresholdOverrides, run_ungrouped_health_with_session_artifacts,
 };
-use fallow_engine::project_analysis::ProjectAnalysisArtifactOptions;
+use fallow_engine::programmatic::{ProjectAnalysisArtifactOptions, SessionProject};
 use fallow_engine::viz::{
     VizAvailabilityState, VizBuildInput, VizData, apply_health_report, build_viz_data,
 };
@@ -220,14 +220,15 @@ fn build_viz_data_from_options(opts: &VizOptions<'_>) -> Result<VizData, ExitCod
         }
     };
     let duplicates_config = session.config().duplicates.clone();
-    let artifacts = match session.analyze_project_with_artifacts(
-        &duplicates_config,
-        ProjectAnalysisArtifactOptions {
+    let artifacts = match fallow_engine::programmatic::run_combined(SessionProject {
+        session: &session,
+        duplication: Some(&duplicates_config),
+        artifacts: ProjectAnalysisArtifactOptions {
             retain_complexity_artifacts: true,
             retain_graph: true,
             ..ProjectAnalysisArtifactOptions::default()
         },
-    ) {
+    }) {
         Ok(artifacts) => artifacts,
         Err(e) => {
             return Err(emit_input_error(

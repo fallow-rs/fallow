@@ -87,7 +87,7 @@ fn run_audit_head_analyses_with_delta(
         },
         delta_dupes: delta.as_ref().map(|d| d.dupes),
     };
-    let (mut check, dupes) = run_audit_check_and_dupes(opts, type_aware, pass, false)?;
+    let (mut check, dupes) = run_audit_check_and_dupes(opts, type_aware, pass)?;
     let brief_diff_evidence = if opts.brief
         && let Some(ref mut check) = check
     {

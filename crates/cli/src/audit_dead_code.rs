@@ -77,65 +77,61 @@ pub(super) fn run_audit_check_and_dupes<'a>(
     opts: &'a AuditOptions<'a>,
     type_aware: AuditTypeAwareOptions<'a>,
     pass: CheckPass<'a>,
-    concurrent_fallback: bool,
 ) -> Result<(Option<CheckResult>, Option<DupesResult>), ExitCode> {
-    let modes = pass.run.production_modes();
-    let retain_modules = pass.retain_modules_for_health || opts.brief;
-    let share_parse_with_dupes =
-        opts.analyses.dead_code && opts.analyses.dupes && retain_modules && modes.all_match();
-    if share_parse_with_dupes
-        && let (Some(dead_code), Some(dupes_runnable)) = (
-            runs::sub_analysis(pass.run, PlannedAnalysis::DeadCode, true),
-            runs::sub_analysis(pass.run, PlannedAnalysis::Duplication, true),
-        )
-    {
-        let walked = dead_code.walk_files();
+    let plan = fallow_engine::programmatic::CombinedPlan::audit_side(
+        pass.run.production_modes(),
+        opts.analyses.dead_code,
+        opts.analyses.dupes,
+        pass.retain_modules_for_health || opts.brief,
+        pass.snapshot,
+    );
+    let shared = plan.shared_walk(pass.run).map(|(walked, runnable)| {
         let files = walked.files().to_vec();
-        let walked_slot = WalkedFilesSlot::new(Some(walked));
         let dupes_opts =
-            build_audit_dupes_options(opts, pass.changed_since, pass.changed_files, dupes_runnable);
-        let dupes_on_parse = CombinedDupesOnParse::with_files_and_delta_slot(
+            build_audit_dupes_options(opts, pass.changed_since, pass.changed_files, runnable);
+        let dupes = CombinedDupesOnParse::with_files_and_delta_slot(
             dupes_opts,
             Some(files),
             pass.delta_dupes,
         );
-        let shared_pass = CheckPass {
-            handover: RunHandover {
-                walked_files: Some(&walked_slot),
-                dupes_on_parse: Some(&dupes_on_parse),
-                delta_base: pass.handover.delta_base,
+        (WalkedFilesSlot::new(Some(walked)), dupes)
+    });
+    let shared_pass = shared.as_ref().map(|(walked, dupes)| {
+        move || {
+            let shared_pass = CheckPass {
+                handover: RunHandover {
+                    walked_files: Some(walked),
+                    dupes_on_parse: Some(dupes),
+                    delta_base: pass.handover.delta_base,
+                },
+                ..pass
+            };
+            let check = run_audit_check(opts, type_aware, shared_pass)?;
+            Ok((check, Some(dupes.finish()?)))
+        }
+    });
+    let worker = crate::run_facts::Worker::capture();
+    let results =
+        fallow_engine::programmatic::run_combined(fallow_engine::programmatic::CombinedPasses {
+            plan,
+            shared: shared_pass.as_ref().map(|pass| pass as &_),
+            check: &|| worker.collect(|| run_audit_check(opts, type_aware, pass)),
+            dupes: &|check| {
+                worker.collect(|| {
+                    let files =
+                        check.and_then(|r| r.shared_parse.as_ref().map(|sp| sp.files.clone()));
+                    run_audit_dupes(
+                        opts,
+                        pass.run,
+                        pass.changed_since,
+                        pass.changed_files,
+                        files,
+                    )
+                })
             },
-            ..pass
-        };
-        let check = run_audit_check(opts, type_aware, shared_pass)?;
-        let dupes = Some(dupes_on_parse.finish()?);
-        return Ok((check, dupes));
-    }
-
-    if concurrent_fallback {
-        let (check_res, dupes_res) = crate::run_facts::join(
-            || run_audit_check(opts, type_aware, pass),
-            || run_audit_dupes(opts, pass.run, pass.changed_since, pass.changed_files, None),
-        );
-        return Ok((check_res?, dupes_res?));
-    }
-
-    let check = run_audit_check(opts, type_aware, pass)?;
-    let dupes_files = if opts.analyses.dupes && modes.all_match() {
-        check
-            .as_ref()
-            .and_then(|r| r.shared_parse.as_ref().map(|sp| sp.files.clone()))
-    } else {
-        None
-    };
-    let dupes = run_audit_dupes(
-        opts,
-        pass.run,
-        pass.changed_since,
-        pass.changed_files,
-        dupes_files,
-    )?;
-    Ok((check, dupes))
+            finish: &|_: &mut fallow_engine::programmatic::CombinedResults<_, _, ()>| Ok(()),
+        })?;
+    Ok((results.check, results.dupes))
 }
 
 /// Run dead code analysis for the audit pipeline.

@@ -33,6 +33,10 @@ pub use audit::{AuditComparisonRun, AuditRequest, PreparedAudit};
 #[cfg(any(test, feature = "testing"))]
 pub(crate) use audit::{analysis_options_for_audit, resolve_audit_run};
 pub use combined::run_combined;
+pub use combined::{
+    CheckDupesSchedule, CombinedPasses, CombinedPlan, CombinedRequest, CombinedResults,
+    SessionProject,
+};
 pub use config_baselines::CONFIG_BASELINE_MISSING;
 pub(crate) use config_baselines::RunBaselines;
 pub use dead_code::{

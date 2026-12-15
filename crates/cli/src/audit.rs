@@ -511,7 +511,7 @@ fn run_audit_base_analyses(
         handover: crate::check::RunHandover::default(),
         delta_dupes: None,
     };
-    let (mut check, dupes) = run_audit_check_and_dupes(&base_opts, type_aware, pass, true)?;
+    let (mut check, dupes) = run_audit_check_and_dupes(&base_opts, type_aware, pass)?;
     // The public-export set of the base graph is brief-only. The pass keeps
     // the graph for it, as the base options turn the brief off.
     if opts.brief

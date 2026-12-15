@@ -30,6 +30,10 @@ pub use list_runtime::{
 pub use runtime::{AuditComparisonRun, AuditRequest, PreparedAudit};
 pub use runtime::{CONFIG_BASELINE_MISSING, layers_turn_on_type_aware};
 pub use runtime::{
+    CheckDupesSchedule, CombinedPasses, CombinedPlan, CombinedRequest, CombinedResults,
+    SessionProject,
+};
+pub use runtime::{
     EngineHealthRunner, ProgrammaticHealthAnalysis, ProgrammaticHealthNextStepFacts,
     ProgrammaticHealthRun, ProgrammaticHealthRunner, TraceCloneBenchmarkResult,
     benchmark_trace_clone_compact_json, benchmark_trace_graph_family_compact_json,
@@ -63,6 +67,8 @@ pub type SemanticRefinement =
         &mut fallow_types::results::AnalysisResults,
     ) -> Result<Option<fallow_types::envelope::TypeAwareMeta>, ProgrammaticError>;
 
+pub use crate::project_analysis::{ProjectAnalysisArtifactOptions, ProjectAnalysisOutput};
+pub use crate::session::{AnalysisSession, SessionParseCounts};
 pub mod audit_base;
 pub mod context;
 pub mod mutation;
