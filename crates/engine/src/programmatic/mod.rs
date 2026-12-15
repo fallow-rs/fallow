@@ -69,6 +69,10 @@ pub use runtime::{
         self, InspectHost, InspectOptions, InspectOutput, InspectRun, InspectSemanticEvidence,
         InspectSymbol, InspectTarget, inspect_symbol, semantic_error_sections,
     },
+    security::{
+        self, PreparedSecurity, SecurityFlags, SecurityOptions, SecurityRun,
+        serialize_security_programmatic_json,
+    },
     suppressions::{
         self, SuppressionInventoryOutput, SuppressionScope, SuppressionsError, SuppressionsOptions,
     },

@@ -196,7 +196,6 @@ impl ExportTrace<'_> {
 
 pub(super) struct Analyses<'a> {
     pub opts: &'a InspectOptions<'a>,
-    pub host: &'a dyn InspectHost,
     pub target: &'a NormalizedTarget,
     pub traces: Traces,
     pub threads: usize,
@@ -214,7 +213,7 @@ impl EvidenceSource for Analyses<'_> {
             Section::Security => {
                 analysis.production_override = None;
                 analysis.production = false;
-                self.host.security(&analysis, &self.target.file)?
+                self.security(analysis).map_err(|error| error.message)?
             }
             Section::SymbolChain => {
                 return self.symbol_chain(&analysis).map_err(|error| error.message);
@@ -229,6 +228,19 @@ impl EvidenceSource for Analyses<'_> {
 }
 
 impl Analyses<'_> {
+    fn security(&self, analysis: AnalysisOptions) -> ProgrammaticResult<Value> {
+        use programmatic::{
+            SecurityOptions, security::run_security, serialize_security_programmatic_json,
+        };
+        let result = run_security(&SecurityOptions {
+            analysis,
+            max_file_size_mb: self.opts.max_file_size,
+            file: vec![self.target.file.clone().into()],
+            ..Default::default()
+        })?;
+        serialize_security_programmatic_json(result, self.opts.analysis_run_id)
+    }
+
     fn analyze(&self, analysis: AnalysisOptions, section: Section) -> ProgrammaticResult<Value> {
         let entry = match section {
             Section::DeadCode => ProgrammaticEntry::DeadCode,

@@ -473,16 +473,22 @@ fn check_command_dead_code_routes_through_analysis_session() {
 fn security_command_dead_code_routes_through_analysis_session() {
     let security = read_source_without_line_comments("crates/cli/src/security.rs")
         .expect("read security module");
+    assert!(security.contains("run_security("));
+    let runner =
+        read_source_without_line_comments("crates/engine/src/programmatic/runtime/security.rs")
+            .expect("read engine security runner");
     assert!(
-        security.contains("open_session_adjusted("),
+        runner.contains("open_session_adjusted("),
         "security must open an AnalysisSession of its run before dead-code variants"
     );
     for forbidden in [
         "fallow_engine::dead_code::analyze(",
         "fallow_engine::dead_code::analyze_retaining_modules",
+        "crate::dead_code::analyze(",
+        "crate::dead_code::analyze_retaining_modules",
     ] {
         assert!(
-            !security.contains(forbidden),
+            !security.contains(forbidden) && !runner.contains(forbidden),
             "security must route dead-code analysis through AnalysisSession instead of {forbidden}"
         );
     }

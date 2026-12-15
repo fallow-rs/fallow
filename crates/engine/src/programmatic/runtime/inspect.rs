@@ -24,11 +24,6 @@ pub use benchmark::{
 
 /// Host services for evidence that needs a companion or a network client.
 pub trait InspectHost: Sync {
-    /// Collect security candidates for one file without production overrides.
-    fn security(&self, _analysis: &AnalysisOptions, _file: &str) -> Result<Value, String> {
-        Err("security evidence is unavailable".to_owned())
-    }
-
     /// Trace one symbol when the project enables semantic traces.
     fn trace(
         &self,
@@ -67,7 +62,7 @@ pub struct InspectOptions<'a> {
     pub symbol_chain: bool,
     /// Request cloud evidence for a file.
     pub cloud: bool,
-    /// Host telemetry for the trace and dead-code reports.
+    /// Host telemetry for the trace, security and dead-code reports.
     pub analysis_run_id: Option<&'a str>,
 }
 
@@ -99,7 +94,6 @@ pub fn run_inspect(
     let (traces, threads) = evidence::trace_target(opts, &target, host)?;
     let source = evidence::Analyses {
         opts,
-        host,
         target: &target,
         threads,
         traces,
@@ -233,10 +227,14 @@ fn collect_sections(
     let file = &target.file;
     std::thread::scope(|scope| {
         let run = |kind, level| scope.spawn(move || optional_section(source, kind, level, file));
-        // Discovery replaces the diagnostics for a root. Finish the dead-code
-        // report before another session can clear its analysis diagnostics.
+        // Discovery replaces the diagnostics for a root. Finish each report
+        // that reads them before the next section starts discovery.
         let dead_code = join_inspect_section(
             run(Section::DeadCode, InspectEvidenceScope::File),
+            InspectEvidenceScope::File,
+        );
+        let security = join_inspect_section(
+            run(Section::Security, InspectEvidenceScope::File),
             InspectEvidenceScope::File,
         );
         let duplication = run(
@@ -247,7 +245,6 @@ fn collect_sections(
             Section::Complexity,
             InspectEvidenceScope::ProjectFilteredToFile,
         );
-        let security = run(Section::Security, InspectEvidenceScope::File);
         let churn = opts.churn_cache_dir.map(|dir| {
             scope.spawn(move || {
                 collect_target_churn_section(root, file, dir, opts.analysis.no_cache)
@@ -542,7 +539,7 @@ fn join_file_evidence(
     dead_code: InspectEvidenceSection,
     duplication: std::thread::ScopedJoinHandle<'_, InspectEvidenceSection>,
     complexity: std::thread::ScopedJoinHandle<'_, InspectEvidenceSection>,
-    security: std::thread::ScopedJoinHandle<'_, InspectEvidenceSection>,
+    security: InspectEvidenceSection,
     impact_closure: &Result<Value, String>,
     churn: Option<std::thread::ScopedJoinHandle<'_, InspectEvidenceSection>>,
 ) -> FileEvidence {
@@ -550,7 +547,7 @@ fn join_file_evidence(
         dead_code,
         duplication: join_inspect_section(duplication, InspectEvidenceScope::ProjectFilteredToFile),
         complexity: join_inspect_section(complexity, InspectEvidenceScope::ProjectFilteredToFile),
-        security: join_inspect_section(security, InspectEvidenceScope::File),
+        security,
         impact_closure: match impact_closure {
             Ok(value) => InspectEvidenceSection::ok(
                 InspectEvidenceScope::ProjectFilteredToFile,
@@ -888,17 +885,10 @@ mod tests {
     }
 
     impl InspectHost for Host {
-        fn security(&self, analysis: &AnalysisOptions, file: &str) -> Result<Value, String> {
+        fn semantic(&self, _file: &str, _name: &str) -> InspectSemanticEvidence {
             self.calls
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            if file != "index.js"
-                || analysis.production_override.is_some()
-                || analysis.production
-                || analysis.threads != Some(1)
-            {
-                return Err("wrong security scope".to_owned());
-            }
-            Err("security unavailable".to_owned())
+            semantic_error_sections("companion unavailable", None)
         }
     }
 
@@ -943,10 +933,10 @@ mod tests {
         let result = run_inspect(&options, &host).unwrap();
         let evidence = &result.output.evidence;
         assert_eq!(host.calls.load(std::sync::atomic::Ordering::Relaxed), 1);
-        assert_eq!(evidence.security.status, InspectSectionStatus::Error);
+        assert_eq!(evidence.security.status, InspectSectionStatus::Ok);
         assert_eq!(
-            evidence.security.message.as_deref(),
-            Some("security unavailable")
+            evidence.semantic_trace.as_ref().unwrap().message.as_deref(),
+            Some("companion unavailable")
         );
         assert_eq!(
             evidence.trace_export.as_ref().unwrap().status,

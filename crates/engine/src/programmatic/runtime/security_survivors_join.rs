@@ -1,9 +1,7 @@
 //! The join of `fallow security survivors`: each verifier verdict is matched
-//! to its candidates, and the kept candidates form the output. This module
-//! also renders the human form of that output.
+//! to its candidates, and the kept candidates form the output.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 use std::time::Instant;
 
 use fallow_output::{
@@ -17,10 +15,40 @@ use super::survivors_input::{
     CandidateInput, load_candidate_map, load_verdicts, resolve_verdict_candidate,
     unknown_verdict_message,
 };
-use super::{SecuritySurvivorsOptions, push_survivor_group};
-use crate::report::plural;
+/// Input reports for the verifier join.
+pub struct SecuritySurvivorsOptions<'a> {
+    /// Raw security candidate report.
+    pub candidates: &'a std::path::Path,
+    /// Verifier decisions keyed by candidate or group.
+    pub verdicts: &'a std::path::Path,
+    /// Observe the joined result count even when the review is incomplete.
+    pub note_result_count: Option<&'a dyn Fn(usize)>,
+    /// Reject a partial review.
+    pub require_verdict_for_each_candidate: bool,
+}
 
-pub(super) fn build_survivors_output(
+/// Join the two reports and check the requested verdict coverage.
+///
+/// # Errors
+/// Returns an input diagnostic for missing, invalid or inconsistent reports.
+pub fn run_survivors(
+    opts: &SecuritySurvivorsOptions<'_>,
+) -> super::ProgrammaticResult<SecuritySurvivorsOutput> {
+    let output = build_survivors_output(opts, Instant::now()).map_err(super::input_error)?;
+    if let Some(note_count) = opts.note_result_count {
+        note_count(output.summary.survivors + output.summary.needs_human_review);
+    }
+    let missing = output.summary.unverdicted;
+    if opts.require_verdict_for_each_candidate && missing != 0 {
+        return Err(super::input_error(format!(
+            "Verifier verdict file is missing verdicts for {missing} candidate{}.",
+            if missing == 1 { "" } else { "s" }
+        )));
+    }
+    Ok(output)
+}
+
+fn build_survivors_output(
     opts: &SecuritySurvivorsOptions<'_>,
     started: Instant,
 ) -> Result<SecuritySurvivorsOutput, String> {
@@ -139,57 +167,4 @@ fn survivor_from_verdict(
         fix_direction: verdict.fix_direction.clone(),
         candidate: candidate.clone(),
     }
-}
-
-#[must_use]
-pub(super) fn render_survivors_human(output: &SecuritySurvivorsOutput) -> String {
-    let mut out = String::new();
-    let s = &output.summary;
-    let survivors = s.survivors;
-    let _ = writeln!(
-        out,
-        "Security survivors: {survivors} verifier-retained candidate{}.",
-        plural(survivors)
-    );
-    let covered = s.candidates.saturating_sub(s.unverdicted);
-    let _ = writeln!(
-        out,
-        "Verdicts: {covered}/{} candidates covered, {} dismissed.",
-        s.candidates, s.dismissed
-    );
-    if s.needs_human_review > 0 {
-        let _ = writeln!(
-            out,
-            "Needs human review: {} candidate{}.",
-            s.needs_human_review,
-            plural(s.needs_human_review)
-        );
-    }
-    if s.unverdicted > 0 {
-        let _ = writeln!(
-            out,
-            "Unreviewed candidates: {} candidate{}.",
-            s.unverdicted,
-            plural(s.unverdicted)
-        );
-    }
-    out.push_str(
-        "Retained and human-review rows are verifier dispositions, not vulnerabilities proven by fallow.\n",
-    );
-    if s.unverdicted > 0 {
-        out.push_str("Unreviewed candidates have no verifier disposition yet.\n");
-    }
-
-    if output.survivors.is_empty() && output.needs_human_review.is_empty() {
-        if s.unverdicted > 0 {
-            out.push_str("\nNo retained or human-review details to show yet.\n");
-        } else {
-            out.push_str("\nNo retained candidate details to show.\n");
-        }
-        return out;
-    }
-
-    push_survivor_group(&mut out, "Survivors", &output.survivors);
-    push_survivor_group(&mut out, "Needs human review", &output.needs_human_review);
-    out
 }

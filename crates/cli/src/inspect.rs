@@ -182,51 +182,6 @@ impl InspectHost for InspectOptions<'_> {
             },
         )
     }
-    fn security(&self, analysis: &AnalysisOptions, file: &str) -> Result<Value, String> {
-        let binary = std::env::current_exe()
-            .map_err(|err| format!("failed to locate current fallow binary: {err}"))?;
-        let mut command = std::process::Command::new(binary);
-        command
-            .arg("--root")
-            .arg(self.root)
-            .args(["--format", "json", "--quiet"]);
-        if let Some(config) = self.config_path {
-            command.arg("--config").arg(config);
-        }
-        if analysis.no_cache {
-            command.arg("--no-cache");
-        }
-        if analysis.allow_remote_extends {
-            command.arg("--allow-remote-extends");
-        }
-        if let Some(limit) = self.max_file_size {
-            command.arg("--max-file-size").arg(limit.to_string());
-        }
-        if let Some(threads) = analysis.threads {
-            command.arg("--threads").arg(threads.to_string());
-        }
-        if let Some(workspace) = &analysis.workspace {
-            command.arg("--workspace").arg(workspace.join(","));
-        }
-        let output = command
-            .args(["security", "--file", file])
-            .output()
-            .map_err(|err| format!("failed to run child analysis: {err}"))?;
-        let code = output.status.code().unwrap_or(2);
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        if code > 1 {
-            return Err(child_error_message(
-                code,
-                &stdout,
-                &String::from_utf8_lossy(&output.stderr),
-            ));
-        }
-        if stdout.trim().is_empty() {
-            return Err("child analysis returned no JSON".to_owned());
-        }
-        serde_json::from_str(&stdout)
-            .map_err(|err| format!("child analysis returned invalid JSON: {err}"))
-    }
     fn semantic(&self, file: &str, export_name: &str) -> InspectSemanticEvidence {
         let opts = self;
         let run = opts.resolve.and_then(|resolve| resolve().ok());
@@ -463,47 +418,4 @@ pub fn benchmark_inspect_file_evidence_bundle_json(
         corpus,
         crate::output_runtime::telemetry_analysis_run_id().as_deref(),
     )
-}
-fn child_error_message(code: i32, stdout: &str, stderr: &str) -> String {
-    structured_child_message(stdout)
-        .or_else(|| {
-            let trimmed = strip_ansi(stderr.trim());
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed)
-            }
-        })
-        .unwrap_or_else(|| format!("child analysis exited with code {code}"))
-}
-
-fn structured_child_message(stdout: &str) -> Option<String> {
-    let value = serde_json::from_str::<Value>(stdout.trim()).ok()?;
-    value
-        .get("message")
-        .or_else(|| value.get("error_message"))
-        .and_then(Value::as_str)
-        .map(strip_ansi)
-        .filter(|message| !message.is_empty())
-}
-
-fn strip_ansi(input: &str) -> String {
-    let mut output = String::with_capacity(input.len());
-    let mut chars = input.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '\u{1b}' && chars.peek() == Some(&'[') {
-            chars.next();
-            for next in chars.by_ref() {
-                if ('@'..='~').contains(&next) {
-                    break;
-                }
-            }
-            continue;
-        }
-        if ch.is_control() && ch != '\n' && ch != '\t' {
-            continue;
-        }
-        output.push(ch);
-    }
-    output.trim().to_string()
 }

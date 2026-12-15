@@ -5,117 +5,15 @@ use fallow_config::OutputFormat;
 use fallow_engine::workspace_scope::{WorkspaceScope, WorkspaceScopeError, WorkspaceScopeMode};
 
 use crate::error::emit_input_error;
-/// Scope results to the union of the given workspace roots.
-///
-/// The full cross-workspace graph is still built (so cross-package imports
-/// are resolved), but only findings from files under any `ws_root` are reported.
-///
-/// An finding passes when `WorkspaceScope::contains` holds its path;
-/// dependency-level findings are scoped to the matching workspaces' own
-/// `package.json` files.
-pub fn filter_to_workspaces(
-    results: &mut fallow_types::results::AnalysisResults,
-    ws_roots: &WorkspaceScope,
-) {
-    fallow_engine::dead_code::filter_to_workspaces(results, ws_roots);
-}
 
 pub use fallow_engine::changed_files::changed_files as try_get_changed_files;
+#[cfg(test)]
+use fallow_engine::dead_code::filter_to_workspaces;
 
-/// Drop the findings whose source line is not on an added line of the diff.
-/// The one implementation lives in the engine, so the CLI and the programmatic
-/// API filter a diff the same way.
-pub use fallow_engine::diff_scope::filter_dead_code_by_diff as filter_results_by_diff;
-
-/// Strict gate predicate for `fallow security --gate new` (issue #886): retain a
-/// security finding ONLY when the change INTRODUCED it, not merely when it lives
-/// in a changed file.
-///
-/// This is deliberately STRICTER than the advisory `filter_results_by_diff`: a
-/// CI gate that fails on "a pre-existing sink in a file the PR happened to touch"
-/// is a flapping gate, so this drops the two file-level / pass-through conditions
-/// the advisory display keeps:
-/// - the `SecretSource && touches_file` FILE-level exception (advisory keeps it so
-///   you SEE a leak when you edit the secret-reading file; in a gate it fires on
-///   an untouched sink the moment any env-config file is touched). The gate
-///   keeps a `SecretSource` hop only when a secret read of the hop
-///   (`secret_reads`, or the hop line) is on an added line, and
-/// - the `Intermediate` / `ClientBoundary` pass-through hop lines of a taint
-///   trace (editing an unrelated line in a transit module is not new exposure).
-///
-/// A `client-server-leak` trace is different: each non-terminal hop line is the
-/// import of the next module. An added import on an `Intermediate` hop joins
-/// the client cone to the secret reader or the server-only module, so the gate
-/// keeps the candidate when that hop line is on an added line (issue #5024).
-/// The gate has no base graph, so an edit of an import line that already
-/// existed also keeps the candidate. The finding keeps its anchor on the
-/// client boundary, so its `finding_id` and suppression position stay the same.
-///
-/// It KEEPS the sink anchor on an added line (a genuinely new sink) AND an
-/// `UntrustedSource` / `ModuleSource` / `Sink` trace hop on an added line (a
-/// change that wires a new untrusted source INTO an existing sink is real new
-/// exposure that anchor-line-only would miss; `ModuleSource` covers the
-/// module-level cross-module source node, the role the arg-vs-module split
-/// (#1093) renamed it to, so wiring a source-module import on an added line
-/// still trips the gate). A secret read on an added line is new exposure in the
-/// same way: it fails the gate also when the module already existed (issue
-/// #4881). Unfilterable paths (outside `root`) are RETAINED
-/// (`line_in_diff` returns `true` for them): a candidate the gate cannot prove is
-/// old fails conservatively, the safe direction for a security gate.
-pub fn retain_gate_new(
-    results: &mut fallow_types::results::AnalysisResults,
-    diff_index: &crate::report::ci::diff_filter::DiffIndex,
-    root: &Path,
-) {
-    use fallow_types::results::TraceHopRole;
-
-    let line_in_diff = |path: &Path, line: u32| -> bool {
-        match diff_index.key_for(path, root) {
-            Some(p) => diff_index
-                .added_lines_in(&p)
-                .is_some_and(|set| set.contains(&u64::from(line))),
-            None => true,
-        }
-    };
-    let taint_hop_added = |path: &Path, line: u32, role: TraceHopRole| -> bool {
-        matches!(
-            role,
-            TraceHopRole::UntrustedSource | TraceHopRole::ModuleSource | TraceHopRole::Sink
-        ) && line_in_diff(path, line)
-    };
-    let secret_read_added = |hop: &fallow_types::results::TraceHop| -> bool {
-        hop.role == TraceHopRole::SecretSource
-            && (line_in_diff(&hop.path, hop.line)
-                || hop
-                    .secret_reads
-                    .iter()
-                    .any(|read| line_in_diff(&hop.path, read.line)))
-    };
-
-    let leak_edge_added = |f: &fallow_types::results::SecurityFinding| -> bool {
-        f.kind == fallow_types::results::SecurityFindingKind::ClientServerLeak
-            && f.trace.iter().any(|hop| {
-                hop.role == TraceHopRole::Intermediate && line_in_diff(&hop.path, hop.line)
-            })
-    };
-
-    results.security_findings.retain(|f| {
-        line_in_diff(&f.path, f.line)
-            || leak_edge_added(f)
-            || f.trace
-                .iter()
-                .any(|hop| taint_hop_added(&hop.path, hop.line, hop.role) || secret_read_added(hop))
-            || f.reachability.as_ref().is_some_and(|reachability| {
-                reachability
-                    .untrusted_source_trace
-                    .iter()
-                    .any(|hop| taint_hop_added(&hop.path, hop.line, hop.role))
-            })
-    });
-    results
-        .security_unresolved_callee_diagnostics
-        .retain(|d| line_in_diff(&d.path, d.line));
-}
+#[cfg(test)]
+use fallow_engine::diff_scope::filter_dead_code_by_diff as filter_results_by_diff;
+#[cfg(test)]
+use fallow_engine::programmatic::security::retain_gate_new;
 
 /// Resolve whichever workspace scoping flag the user passed. Returns `None`
 /// when neither `--workspace` nor `--changed-workspaces` is set, so callers
