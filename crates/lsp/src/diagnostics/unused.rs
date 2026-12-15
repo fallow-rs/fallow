@@ -4,7 +4,7 @@ use ls_types::{
     Diagnostic, DiagnosticSeverity, DiagnosticTag, NumberOrString, Position, Range, Uri,
 };
 
-use fallow_api::EditorAnalysisResults as AnalysisResults;
+use crate::editor::EditorAnalysisResults as AnalysisResults;
 use fallow_types::output_dead_code::{MutationEvidence, ReachabilityCaveat, caveat_suffix};
 
 use super::{FIRST_LINE_RANGE, doc_link_for_code, finding_data};
@@ -46,7 +46,7 @@ pub fn push_export_diagnostics(
                 as Box<
                     dyn Iterator<
                         Item = (
-                            &fallow_api::editor_results::UnusedExport,
+                            &crate::editor::editor_results::UnusedExport,
                             &[ReachabilityCaveat],
                             Option<&str>,
                         ),
@@ -60,7 +60,7 @@ pub fn push_export_diagnostics(
                 as Box<
                     dyn Iterator<
                         Item = (
-                            &fallow_api::editor_results::UnusedExport,
+                            &crate::editor::editor_results::UnusedExport,
                             &[ReachabilityCaveat],
                             Option<&str>,
                         ),
@@ -85,7 +85,7 @@ pub fn push_export_diagnostics(
 
 /// One unused export or type export with the parts its diagnostic needs.
 struct ExportRow<'a> {
-    export: &'a fallow_api::editor_results::UnusedExport,
+    export: &'a crate::editor::editor_results::UnusedExport,
     caveats: &'a [ReachabilityCaveat],
     finding_id: Option<&'a str>,
 }
@@ -221,7 +221,7 @@ pub fn push_dep_diagnostics(
     type DepIter<'a> = Box<
         dyn Iterator<
                 Item = (
-                    &'a fallow_api::editor_results::UnusedDependency,
+                    &'a crate::editor::editor_results::UnusedDependency,
                     Option<&'a str>,
                 ),
             > + 'a,
@@ -281,7 +281,7 @@ pub fn push_dep_diagnostics(
 /// Push one full-line WARNING diagnostic for an unused dependency group entry.
 fn push_unused_dependency_diagnostic(
     map: &mut FxHashMap<Uri, Vec<Diagnostic>>,
-    dep: &fallow_api::editor_results::UnusedDependency,
+    dep: &crate::editor::editor_results::UnusedDependency,
     finding_id: Option<&str>,
     code: &str,
     msg_prefix: &str,
@@ -454,7 +454,9 @@ fn push_unused_catalog_entry_diagnostics(
     }
 }
 
-fn unused_catalog_entry_message(entry: &fallow_api::editor_results::UnusedCatalogEntry) -> String {
+fn unused_catalog_entry_message(
+    entry: &crate::editor::editor_results::UnusedCatalogEntry,
+) -> String {
     if entry.catalog_name == "default" {
         format!(
             "Unused catalog entry: '{}' is not referenced by any workspace package",
@@ -679,7 +681,7 @@ pub fn push_member_diagnostics(
     type MemberRows<'a> = Box<
         dyn Iterator<
                 Item = (
-                    &'a fallow_api::editor_results::UnusedMember,
+                    &'a crate::editor::editor_results::UnusedMember,
                     &'a [ReachabilityCaveat],
                     Option<&'a str>,
                 ),
@@ -735,7 +737,7 @@ pub fn push_member_diagnostics(
 
 /// One unused enum, class or store member with the parts its diagnostic needs.
 struct MemberRow<'a> {
-    member: &'a fallow_api::editor_results::UnusedMember,
+    member: &'a crate::editor::editor_results::UnusedMember,
     caveats: &'a [ReachabilityCaveat],
     finding_id: Option<&'a str>,
 }

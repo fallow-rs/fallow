@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 
 use crate::mutation_authored_saved::printable;
 use crate::report::colorize::Colorize as _;
-use fallow_api::mutation::split_control_run_failure;
+use fallow_mutation_runner::mutation::split_control_run_failure;
 use fallow_output::mutation_headline::{MutationHeadline, headline};
 use fallow_output::{
     DUPLICATE_TEST_IDS_CODE, MutantEquivalenceHint, MutantResult, MutantStatus, MutantTestReach,

@@ -17,7 +17,9 @@
 
 use std::path::PathBuf;
 
-use fallow_api::{AnalysisOptions, MutationRunOptions, MutationRunScope, run_mutation};
+use fallow_api::run_mutation;
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_mutation_runner::{MutationRunOptions, MutationRunScope};
 
 #[test]
 #[ignore = "runs the tests of an external project; set FALLOW_MUTATION_CORPUS_ROOT"]

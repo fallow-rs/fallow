@@ -3,12 +3,16 @@ use fallow_types::duplicates::DuplicationReport;
 use rustc_hash::FxHashSet;
 
 use crate::{
-    DependencyUsageQuery, ProgrammaticAnalysisContext, ProgrammaticError, TraceCloneOptions,
-    TraceCloneProgrammaticOutput, TraceCloneTarget, TraceDependencyOptions,
-    TraceDependencyProgrammaticOutput, TraceErrorOptions, TraceErrorProgrammaticOutput,
-    TraceExportOptions, TraceExportProgrammaticOutput, TraceExportTargetOutput, TraceFileOptions,
-    TraceFileProgrammaticOutput, TraceImportPathOptions, TraceImportPathProgrammaticOutput,
+    ProgrammaticAnalysisContext, TraceCloneOptions, TraceCloneTarget, TraceDependencyOptions,
+    TraceErrorOptions, TraceExportOptions, TraceFileOptions, TraceImportPathOptions,
 };
+use fallow_output::ProgrammaticError;
+use fallow_output::runtime_output::{
+    TraceCloneProgrammaticOutput, TraceDependencyProgrammaticOutput, TraceErrorProgrammaticOutput,
+    TraceExportProgrammaticOutput, TraceExportTargetOutput, TraceFileProgrammaticOutput,
+    TraceImportPathProgrammaticOutput,
+};
+use fallow_types::trace_usage::DependencyUsageQuery;
 
 use super::{ProgrammaticResult, duplication, resolve_programmatic_analysis_context};
 use crate::analysis_context::validate_workspace_selection;
@@ -30,7 +34,7 @@ struct TraceArtifacts {
 /// Returns a structured programmatic error for invalid options, config load
 /// failures, graph construction failures, or missing trace targets. When the
 /// `type_aware` option, `FALLOW_TYPE_AWARE` or `typeAware.enabled` turns on
-/// type-aware analysis, it returns [`super::TYPE_AWARE_CONFIG_UNSUPPORTED`]:
+/// type-aware analysis, it returns [`fallow_engine::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED`]:
 /// the CLI trace then adds semantic evidence that this trace cannot.
 pub fn run_trace_export(
     options: &TraceExportOptions,
@@ -566,7 +570,7 @@ fn validate_trace_clone_target(target: &TraceCloneTarget) -> ProgrammaticResult<
 
 fn load_trace_session(
     resolved: &ProgrammaticAnalysisContext,
-    analysis: &crate::AnalysisOptions,
+    analysis: &fallow_engine::programmatic::AnalysisOptions,
     run: &ResolvedRun,
 ) -> ProgrammaticResult<AnalysisSession> {
     let session = super::dead_code::load_dead_code_session(

@@ -1,9 +1,9 @@
 //! Line-level dismissal of constant parameter candidates.
 
+use crate::editor::EditorAnalysisResults as AnalysisResults;
 use crate::{
     diagnostics::constant_parameters::constant_parameter_diagnostic, position::PositionMapper,
 };
-use fallow_api::EditorAnalysisResults as AnalysisResults;
 use ls_types::{
     CodeAction, CodeActionKind, CodeActionOrCommand, Position, Range, TextEdit, Uri, WorkspaceEdit,
 };
@@ -79,7 +79,7 @@ pub fn build_suppress_constant_parameter_actions(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fallow_api::editor_results::{
+    use crate::editor::editor_results::{
         ConstantParameter, ConstantParameterFinding, ConstantParameterReason,
     };
 

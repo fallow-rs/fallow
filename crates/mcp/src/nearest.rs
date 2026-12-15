@@ -1,6 +1,6 @@
 //! Nearest-name suggestion for refused selectors.
 //!
-//! `fallow_api::closest_match` answers the typo case: an edit distance of at
+//! `fallow_config::levenshtein::closest_match` answers the typo case: an edit distance of at
 //! most two, which is what a slipped keystroke costs. It is deliberately silent
 //! past that, so it cannot help the other common miss, a caller who spelled out
 //! a name fallow abbreviates (`unused-dependencies` for `unused-deps`, seven
@@ -111,7 +111,7 @@ where
         })
         .collect();
     if scored.is_empty() {
-        return fallow_api::closest_match(token, candidates)
+        return fallow_config::levenshtein::closest_match(token, candidates)
             .into_iter()
             .take(max)
             .collect();
@@ -155,7 +155,7 @@ mod tests {
             "a longer name that merely shares a prefix must not outrank the abbreviation"
         );
         assert_eq!(
-            fallow_api::closest_match("unused-dependencies", candidates),
+            fallow_config::levenshtein::closest_match("unused-dependencies", candidates),
             None,
             "the typo matcher is expected to stay silent here; that is why this scorer exists"
         );

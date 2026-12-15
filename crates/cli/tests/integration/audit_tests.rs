@@ -8,6 +8,7 @@ use crate::common::{
     canonical_report, commit_all, fallow_bin, git, git_capture, git_command, parse_json,
     run_fallow_raw,
 };
+use fallow_engine::duplicates::EngineCloneMetadata;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -4946,7 +4947,7 @@ fn dependency_bump_and_addition_surface_as_batched_decisions() {
 fn typed_decision_surface_route_surfaces_dependency_decisions() {
     let tmp = create_dependency_decision_fixture();
     let output = fallow_api::run_decision_surface(&fallow_api::DecisionSurfaceOptions {
-        analysis: fallow_api::AnalysisOptions {
+        analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(tmp.path().to_path_buf()),
             ..Default::default()
         },
@@ -5042,7 +5043,7 @@ fn create_boundary_override_fixture(overrides: &str) -> TempDir {
 
 fn typed_decision_categories(root: &Path) -> Vec<fallow_output::DecisionCategory> {
     let output = fallow_api::run_decision_surface(&fallow_api::DecisionSurfaceOptions {
-        analysis: fallow_api::AnalysisOptions {
+        analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(root.to_path_buf()),
             ..Default::default()
         },
@@ -7445,7 +7446,7 @@ fn audit_brief_and_decision_surface_match_on_moved_inherited_boundary_edge() {
         .collect();
 
     let api_output = fallow_api::run_decision_surface(&fallow_api::DecisionSurfaceOptions {
-        analysis: fallow_api::AnalysisOptions {
+        analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(dir.to_path_buf()),
             no_cache: true,
             ..Default::default()
@@ -7504,21 +7505,26 @@ fn run_audit_json(dir: &Path) -> serde_json::Value {
     crate::common::parse_analysis(&output)
 }
 
-fn assert_inherited_pass(json: &serde_json::Value, api: &fallow_api::AuditProgrammaticOutput) {
+fn assert_inherited_pass(
+    json: &serde_json::Value,
+    api: &fallow_output::runtime_output::AuditProgrammaticOutput<EngineCloneMetadata>,
+) {
     assert_eq!(json["attribution"]["dead_code_introduced"], 0, "{json}");
     assert_eq!(json["attribution"]["dead_code_inherited"], 1, "{json}");
     assert_eq!(json["verdict"], "pass", "{json}");
     assert_eq!(api.attribution.dead_code_introduced, 0);
     assert_eq!(api.attribution.dead_code_inherited, 1);
-    assert_eq!(api.verdict, fallow_api::AuditVerdict::Pass);
+    assert_eq!(api.verdict, fallow_output::audit_output::AuditVerdict::Pass);
 }
 
-fn run_audit_api(dir: &Path) -> fallow_api::AuditProgrammaticOutput {
+fn run_audit_api(
+    dir: &Path,
+) -> fallow_output::runtime_output::AuditProgrammaticOutput<EngineCloneMetadata> {
     fallow_api::run_audit(&fallow_api::AuditOptions {
-        analysis: fallow_api::AnalysisOptions {
+        analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(dir.to_path_buf()),
             no_cache: true,
-            ..fallow_api::AnalysisOptions::default()
+            ..fallow_engine::programmatic::AnalysisOptions::default()
         },
         ..fallow_api::AuditOptions::default()
     })
@@ -7589,7 +7595,10 @@ fn audit_inherited_base_keeps_unlisted_dependency_moved_into_focus() {
     let api_audit = run_audit_api(dir);
     assert_eq!(api_audit.attribution.dead_code_introduced, 0);
     assert_eq!(api_audit.attribution.dead_code_inherited, 1);
-    assert_eq!(api_audit.verdict, fallow_api::AuditVerdict::Pass);
+    assert_eq!(
+        api_audit.verdict,
+        fallow_output::audit_output::AuditVerdict::Pass
+    );
     let api_deps = &api_audit
         .dead_code
         .as_ref()
@@ -7675,7 +7684,10 @@ fn audit_inherited_base_keeps_unlisted_binary_moved_into_focus() {
     let api_audit = run_audit_api(dir);
     assert_eq!(api_audit.attribution.dead_code_introduced, 0);
     assert_eq!(api_audit.attribution.dead_code_inherited, 1);
-    assert_eq!(api_audit.verdict, fallow_api::AuditVerdict::Pass);
+    assert_eq!(
+        api_audit.verdict,
+        fallow_output::audit_output::AuditVerdict::Pass
+    );
     let api_bins = &api_audit
         .dead_code
         .as_ref()
@@ -7793,7 +7805,10 @@ fn audit_inherited_base_keeps_package_cycle_moved_into_focus() {
     let api_audit = run_audit_api(dir);
     assert_eq!(api_audit.attribution.dead_code_introduced, 0);
     assert_eq!(api_audit.attribution.dead_code_inherited, 1);
-    assert_eq!(api_audit.verdict, fallow_api::AuditVerdict::Pass);
+    assert_eq!(
+        api_audit.verdict,
+        fallow_output::audit_output::AuditVerdict::Pass
+    );
     let api_cycles = &api_audit
         .dead_code
         .as_ref()
@@ -7990,7 +8005,10 @@ export const inheritedValue = () => lineOne + lineTwo + lineThree;
     let api_audit = run_audit_api(dir);
     assert_eq!(api_audit.attribution.dead_code_introduced, 0);
     assert_eq!(api_audit.attribution.dead_code_inherited, 1);
-    assert_eq!(api_audit.verdict, fallow_api::AuditVerdict::Pass);
+    assert_eq!(
+        api_audit.verdict,
+        fallow_output::audit_output::AuditVerdict::Pass
+    );
     let api_unresolved = &api_audit
         .dead_code
         .as_ref()
@@ -8064,17 +8082,20 @@ fn audit_inherited_base_unrelated_merge_keeps_new_unlisted_import_site_introduce
 
     // Partial selection (`health: false`) must also keep primary focus scoping.
     let api_audit = fallow_api::run_audit(&fallow_api::AuditOptions {
-        analysis: fallow_api::AnalysisOptions {
+        analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(dir.to_path_buf()),
             no_cache: true,
-            ..fallow_api::AnalysisOptions::default()
+            ..fallow_engine::programmatic::AnalysisOptions::default()
         },
         health: Some(false),
         ..fallow_api::AuditOptions::default()
     })
     .expect("programmatic audit should succeed");
     assert_eq!(api_audit.attribution.dead_code_introduced, 1);
-    assert_eq!(api_audit.verdict, fallow_api::AuditVerdict::Fail);
+    assert_eq!(
+        api_audit.verdict,
+        fallow_output::audit_output::AuditVerdict::Fail
+    );
 }
 
 /// Renaming an inherited file during a pending `--no-commit` merge (before

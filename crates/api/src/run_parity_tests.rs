@@ -132,9 +132,9 @@ fn translate_with(
         no_package_baselines: input.options.no_package_baselines,
         no_cache: input.options.no_cache,
         threads: input.options.threads.or(Some(1)),
-        type_aware: crate::TypeAwareOptions {
+        type_aware: fallow_engine::programmatic::TypeAwareOptions {
             enabled: input.options.type_aware,
-            ..crate::TypeAwareOptions::default()
+            ..fallow_engine::programmatic::TypeAwareOptions::default()
         },
         host: Some(HostInputs {
             surface: Surface::Api,

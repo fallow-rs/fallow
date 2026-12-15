@@ -67,7 +67,7 @@ pub use snapshot::{
 };
 
 use crate::audit_keys::AuditComparison;
-use crate::{AuditAttribution, AuditSummary, AuditVerdict};
+use fallow_output::audit_output::{AuditAttribution, AuditSummary, AuditVerdict};
 
 /// The dead-code analysis of one audit side, as the audit reads it.
 pub struct DeadCodeView<'a> {
@@ -548,7 +548,7 @@ pub fn cleared_complexity(
 /// for the base, the head keys are the base snapshot, so this keeps them.
 pub(crate) fn programmatic_base_snapshot(
     outcome: &AuditOutcome,
-) -> Option<crate::AuditProgrammaticKeySnapshot> {
+) -> Option<fallow_output::runtime_output::AuditProgrammaticKeySnapshot> {
     outcome
         .base_snapshot
         .as_ref()

@@ -1,9 +1,9 @@
 //! Line-level suppression of namespace escapes.
 
+use crate::editor::EditorAnalysisResults as AnalysisResults;
 use crate::{
     diagnostics::namespace_escapes::namespace_escape_diagnostic, position::PositionMapper,
 };
-use fallow_api::EditorAnalysisResults as AnalysisResults;
 use ls_types::{
     CodeAction, CodeActionKind, CodeActionOrCommand, Position, Range, TextEdit, Uri, WorkspaceEdit,
 };
@@ -77,7 +77,7 @@ pub fn build_suppress_namespace_escape_actions(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fallow_api::editor_results::{
+    use crate::editor::editor_results::{
         NamespaceEscape, NamespaceEscapeFinding, NamespaceEscapeReason,
     };
 

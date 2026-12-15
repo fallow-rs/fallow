@@ -31,17 +31,36 @@ const OPTIONAL_MODULES = [
       ["crates/types/src/path_util.rs", "pub fn display_relative"],
       ["crates/types/src/identity.rs", "pub fn stamp_dead_code_finding_ids"],
       ["crates/engine/src/baseline/mod.rs", "pub fn from_results_with_identity"],
-      ["crates/engine/src/baseline/mod.rs", "pub fn filter_new_clone_groups"],
       ["crates/engine/src/baseline/mod.rs", "pub fn apply_dead_code_baseline"],
-      ["crates/api/src/lib.rs", "build_duplication_codeclimate"],
     ],
+    // The baseline module can define the function or re-export it from dupes_load.
+    supports: (tree) =>
+      hasAnchor(tree, ["crates/engine/src/baseline/mod.rs", "pub fn filter_new_clone_groups"]) ||
+      (hasAnchor(tree, ["crates/engine/src/baseline/mod.rs", "pub use dupes_load::{"]) &&
+        hasAnchor(tree, [
+          "crates/engine/src/baseline/dupes_load.rs",
+          "pub fn filter_new_clone_groups",
+        ])),
+    output: ["crates/engine/src/duplicates.rs", "EngineCloneMetadata"],
+    legacy: "build_duplication_codeclimate",
+    adapt: (source) =>
+      source
+        .replace("use fallow_engine::duplicates::EngineCloneMetadata;\n", "")
+        .replace(
+          "fallow_output::dupes_output::build_duplication_codeclimate::<EngineCloneMetadata>",
+          "fallow_api::build_duplication_codeclimate",
+        ),
   },
   {
     name: "health_rows",
-    anchors: [
-      ["crates/api/src/lib.rs", "build_health_groups_markdown"],
-      ["crates/cli/Cargo.toml", "fallow-api"],
-    ],
+    anchors: [],
+    output: ["crates/output/src/lib.rs", "build_health_groups_markdown"],
+    legacy: "build_health_groups_markdown",
+    adapt: (source) =>
+      source.replace(
+        "fallow_output::build_health_groups_markdown",
+        "fallow_api::build_health_groups_markdown",
+      ),
   },
 ];
 
@@ -74,7 +93,25 @@ const port = (tree, source) => {
   const modPath = join(tree, TESTS, "mod.rs");
   let modText = readFileSync(modPath, "utf8");
   for (const module of OPTIONAL_MODULES) {
-    if (module.anchors.every((anchor) => hasAnchor(tree, anchor))) continue;
+    if (
+      module.anchors.every((anchor) => hasAnchor(tree, anchor)) &&
+      (!module.supports || module.supports(tree))
+    ) {
+      if (
+        hasAnchor(tree, module.output) &&
+        hasAnchor(tree, ["crates/cli/Cargo.toml", "fallow-output"])
+      )
+        continue;
+      if (
+        hasAnchor(tree, ["crates/api/src/lib.rs", module.legacy]) &&
+        hasAnchor(tree, ["crates/cli/Cargo.toml", "fallow-api"])
+      ) {
+        const path = join(tree, TESTS, module.name + ".rs");
+        writeFileSync(path, module.adapt(readFileSync(path, "utf8")));
+        notes.push("used the API export for " + module.name);
+        continue;
+      }
+    }
     modText = modText.replace(`mod ${module.name};\n`, "");
     notes.push(`left out the ${module.name} module: the commit does not have its library code`);
   }

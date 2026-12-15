@@ -5,10 +5,10 @@ use ls_types::{
     NumberOrString, Position, Range, Uri,
 };
 
-use fallow_api::editor_results::{
+use crate::editor::editor_results::{
     DuplicateExport, DuplicateExportAlias, DuplicateExportAliasLocation, DuplicateLocation,
 };
-use fallow_api::{
+use crate::editor::{
     EditorAnalysisResults as AnalysisResults, EditorDuplicationReport as DuplicationReport,
 };
 
@@ -208,8 +208,8 @@ pub fn push_duplication_diagnostics(
 )]
 fn push_duplication_instance_diagnostic(
     map: &mut FxHashMap<Uri, Vec<Diagnostic>>,
-    group: &fallow_api::editor_duplicates::CloneGroup,
-    instance: &fallow_api::editor_duplicates::CloneInstance,
+    group: &fallow_types::duplicates::CloneGroup,
+    instance: &fallow_types::duplicates::CloneInstance,
     mapper: &mut PositionMapper,
 ) {
     let Some(inst_uri) = Uri::from_file_path(&instance.file) else {
@@ -258,8 +258,8 @@ fn push_duplication_instance_diagnostic(
     reason = "line/col numbers are bounded by source size"
 )]
 fn duplication_related_info(
-    group: &fallow_api::editor_duplicates::CloneGroup,
-    instance: &fallow_api::editor_duplicates::CloneInstance,
+    group: &fallow_types::duplicates::CloneGroup,
+    instance: &fallow_types::duplicates::CloneInstance,
     mapper: &mut PositionMapper,
 ) -> Vec<DiagnosticRelatedInformation> {
     let mut related = Vec::new();
@@ -337,12 +337,12 @@ pub fn push_stale_suppression_diagnostics(
 mod tests {
     use std::path::PathBuf;
 
-    use fallow_api::editor_duplicates::{
-        CloneGroup, CloneInstance, DuplicationReport, DuplicationStats,
-    };
-    use fallow_api::editor_results::{
+    use crate::editor::editor_results::{
         AnalysisResults, DuplicateExport, DuplicateExportFinding, DuplicateLocation, UnusedExport,
         UnusedExportFinding, UnusedTypeFinding,
+    };
+    use fallow_types::duplicates::{
+        CloneGroup, CloneInstance, DuplicationReport, DuplicationStats,
     };
     use ls_types::{DiagnosticSeverity, NumberOrString, Uri};
 
@@ -633,18 +633,18 @@ mod tests {
                 deprecated: false,
                 deprecated_reason: None,
             }));
-        results
-            .unused_files
-            .push(fallow_api::editor_results::UnusedFileFinding::with_actions(
-                fallow_api::editor_results::UnusedFile { path: path.clone() },
-            ));
+        results.unused_files.push(
+            crate::editor::editor_results::UnusedFileFinding::with_actions(
+                crate::editor::editor_results::UnusedFile { path: path.clone() },
+            ),
+        );
         results.unused_enum_members.push(
-            fallow_api::editor_results::UnusedEnumMemberFinding::with_actions(
-                fallow_api::editor_results::UnusedMember {
+            crate::editor::editor_results::UnusedEnumMemberFinding::with_actions(
+                crate::editor::editor_results::UnusedMember {
                     path: path.clone(),
                     parent_name: "E".to_string(),
                     member_name: "A".to_string(),
-                    kind: fallow_api::editor_extract::MemberKind::EnumMember,
+                    kind: crate::editor::editor_extract::MemberKind::EnumMember,
                     line: 3,
                     col: 0,
                 },

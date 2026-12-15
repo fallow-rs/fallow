@@ -1,9 +1,9 @@
 use std::path::Path;
 
-use fallow_api::{
+use crate::editor::{
     EditorAnalysisResults as AnalysisResults, EditorDuplicationReport as DuplicationReport,
-    PackageBaselineStatus,
 };
+use fallow_output::PackageBaselineStatus;
 use fallow_types::issue_meta::diagnostic_issue_metas;
 use ls_types::notification;
 use serde::{Deserialize, Serialize};

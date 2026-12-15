@@ -11,7 +11,7 @@
 
 use std::path::Path;
 
-use fallow_api::ProgrammaticError;
+use fallow_output::ProgrammaticError;
 use fallow_output::{
     CiIssue, CodeClimateIssue, CodeClimateIssueInput, CodeClimateSeverity, GateOutcome, GateStatus,
     MutantChange, MutantStatus, MutationCiLocation, MutationCiState, MutationCiView,

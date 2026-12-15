@@ -1,9 +1,9 @@
 #![expect(clippy::unwrap_used, reason = "test fixture assertions")]
 
 use super::common::{commit, git, write};
-use fallow_api::{
-    AnalysisOptions, MutationRunOptions, MutationRunScope, plan_mutation, run_mutation,
-};
+use fallow_api::run_mutation;
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_mutation_runner::{MutationRunOptions, MutationRunScope, plan_mutation};
 
 #[test]
 fn explicit_unplaceable_diff_refuses_generated_mutation_scope() {

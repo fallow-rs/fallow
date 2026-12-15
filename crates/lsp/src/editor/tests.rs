@@ -132,7 +132,7 @@ fn merging_duplication_keeps_the_family_corpus_count_aligned() {
 }
 
 #[test]
-fn editor_session_returns_api_owned_project_output() {
+fn editor_session_returns_project_output() {
     let temp = tempfile::tempdir().expect("temp project");
     let root = temp.path();
     std::fs::create_dir_all(root.join("src")).expect("src dir");
@@ -1463,7 +1463,7 @@ fn editor_project(config: &str) -> (tempfile::TempDir, PathBuf) {
     (dir, root)
 }
 
-fn editor_run(root: &Path) -> crate::run::ResolvedRun {
+fn editor_run(root: &Path) -> fallow_engine::programmatic::run::ResolvedRun {
     fallow_engine::resolved_run::testing::ResolvedRunBuilder::new(root)
         .surface(fallow_config::Surface::Lsp)
         .command(

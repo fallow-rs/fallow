@@ -22,6 +22,7 @@
 //! An `ignoredClones` entry follows an accepted clone through the audit
 //! match. The engine key of the entry does not change.
 
+use fallow_engine::duplicates::EngineCloneMetadata;
 use std::path::Path;
 
 use fallow_engine::changed_files::RenamedFile;
@@ -34,7 +35,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::audit_keys::{ChangedPaths, dupe_group_key};
 use crate::audit_moved::moved_dupe_group_keys;
 use crate::diff_risk::clones::{AcceptedCloneGroup, BaseCloneGroup, CloneSpan};
-use crate::{
+use fallow_output::dupes_output::{
     CloneDemotionReason, CloneRegionFinding, CloneRegionGrade, CloneRegionSpan, DupesReportPayload,
 };
 
@@ -182,7 +183,7 @@ impl CloneRegions {
     /// Set the `region` index and the instance `added` marks of each clone
     /// group and the `clone_regions` list of a typed duplication payload
     /// whose groups are the graded head groups, in the same order.
-    pub fn annotate_payload(&self, payload: &mut DupesReportPayload) {
+    pub fn annotate_payload(&self, payload: &mut DupesReportPayload<EngineCloneMetadata>) {
         if self.regions.is_empty() {
             return;
         }

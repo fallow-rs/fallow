@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 
-use fallow_api::ProgrammaticError;
+use fallow_output::ProgrammaticError;
 use fallow_output::{
     MutantResult, MutantStatus, MutationCompare, MutationCompareChange, MutationCompareMutant,
     MutationCompletionStatus, MutationReport,
@@ -49,7 +49,10 @@ fn incomplete_error(message: impl Into<String>) -> ProgrammaticError {
 pub fn load(path: &Path) -> Result<Baseline, ProgrammaticError> {
     let bytes = read_report_bytes(path)?;
     let report = parse_saved_report(&bytes)?;
-    fallow_api::mutation::id_epoch::require_current(report.id_epoch, "--compare report")?;
+    fallow_mutation_runner::mutation::id_epoch::require_current(
+        report.id_epoch,
+        "--compare report",
+    )?;
     if report.kind.as_deref() == Some("mutation-plan") {
         return Err(report_input_error(
             "the file is a mutation plan, which has no test results; pass a saved `fallow mutation --format json` report",
@@ -119,9 +122,9 @@ impl Baseline {
     /// Returns an exit-2 error for that pair of scopes.
     pub fn guard_retry_scope(
         &self,
-        run: fallow_api::mutation::RetryScope,
+        run: fallow_mutation_runner::mutation::RetryScope,
     ) -> Result<(), ProgrammaticError> {
-        if self.narrow || run == fallow_api::mutation::RetryScope::File {
+        if self.narrow || run == fallow_mutation_runner::mutation::RetryScope::File {
             return Ok(());
         }
         Err(ProgrammaticError::new(

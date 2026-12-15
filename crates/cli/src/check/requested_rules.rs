@@ -68,7 +68,7 @@ mod tests {
                 .is_empty()
         );
         let all = IssueFilters {
-            selected: fallow_api::Selection::Default.selected(),
+            selected: fallow_types::issue_filter_set::Selection::Default.selected(),
             ..IssueFilters::default()
         };
         assert_eq!(

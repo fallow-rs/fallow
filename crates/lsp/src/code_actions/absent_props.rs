@@ -1,7 +1,7 @@
 //! Additive declaration-line dismissal of absent optional prop candidates.
 
+use crate::editor::EditorAnalysisResults as AnalysisResults;
 use crate::{diagnostics::absent_props::absent_prop_diagnostic, position::PositionMapper};
-use fallow_api::EditorAnalysisResults as AnalysisResults;
 use ls_types::{
     CodeAction, CodeActionKind, CodeActionOrCommand, Position, Range, TextEdit, Uri, WorkspaceEdit,
 };

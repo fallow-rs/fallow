@@ -1411,7 +1411,7 @@ fn annotate_domain_demotions_json_marks_only_demoted_entries() {
         &mut json_val,
         "clone_groups",
         [false, true],
-        crate::CloneDemotionReason::NoAddedLines,
+        fallow_output::dupes_output::CloneDemotionReason::NoAddedLines,
     );
 
     assert!(json_val["clone_groups"][0].get("demotion_reason").is_none());

@@ -1,27 +1,39 @@
 use crate::report::sink::outln;
 use std::path::Path;
 
-use fallow_api::ResultGroup;
+use fallow_output::grouped_output::ResultGroup;
 use fallow_types::duplicates::DuplicationReport;
 use fallow_types::results::AnalysisResults;
 
 pub(super) fn print_compact(results: &AnalysisResults, root: &Path) {
-    print_lines(fallow_api::build_compact_lines(results, root));
+    print_lines(fallow_output::compact_output::build_compact_lines(
+        results, root,
+    ));
 }
 
 /// Print grouped compact output: each line is prefixed with the group key.
 ///
 /// Format: `group-key\tissue-tag:details`
 pub(super) fn print_grouped_compact(groups: &[ResultGroup], root: &Path) {
-    print_lines(fallow_api::build_grouped_compact_lines(groups, root));
+    print_lines(fallow_output::compact_output::build_grouped_compact_lines(
+        groups, root,
+    ));
 }
 
 pub(super) fn print_health_compact(report: &fallow_output::HealthReport, root: &Path) {
-    print_lines(fallow_api::build_health_compact_lines(report, root));
+    print_lines(fallow_output::compact_output::build_health_compact_lines(
+        report, root,
+    ));
 }
 
 pub(super) fn print_duplication_compact(report: &DuplicationReport, root: &Path) {
-    print_lines(fallow_api::build_duplication_compact_lines(report, root));
+    let fingerprints =
+        fallow_engine::duplicates::CloneFingerprintSet::from_groups(&report.clone_groups);
+    print_lines(
+        fallow_output::compact_output::build_duplication_compact_lines(report, root, |group| {
+            fingerprints.fingerprint_for_group(group)
+        }),
+    );
 }
 
 pub(super) fn print_type_aware_compact(

@@ -5,9 +5,9 @@
 
 use std::path::{Path, PathBuf};
 
-pub use fallow_api::ResultGroup;
 use fallow_config::WorkspaceInfo;
 use fallow_engine::health::PathGroup;
+pub use fallow_output::grouped_output::ResultGroup;
 use fallow_types::results::AnalysisResults;
 
 use super::relative_path;
@@ -160,7 +160,7 @@ pub(crate) fn group_analysis_results(
     resolver: &OwnershipResolver,
 ) -> Vec<ResultGroup> {
     let is_section_mode = matches!(resolver, OwnershipResolver::Section(_));
-    fallow_api::group_analysis_results_with(
+    fallow_output::grouped_output::group_analysis_results_with(
         results,
         |path| {
             let rel = relative_path(path, root);

@@ -1,8 +1,7 @@
 use std::path::PathBuf;
 
-use fallow_api::editor_duplicates::{DuplicationReport, DuplicationStats};
-use fallow_api::editor_extract::MemberKind;
-use fallow_api::editor_results::{
+use crate::editor::editor_extract::MemberKind;
+use crate::editor::editor_results::{
     AnalysisResults, DependencyLocation, EmptyCatalogGroup, EmptyCatalogGroupFinding, ImportSite,
     TestOnlyDependency, TestOnlyDependencyFinding, TypeOnlyDependency, TypeOnlyDependencyFinding,
     UnlistedDependency, UnlistedDependencyFinding, UnresolvedCatalogReference,
@@ -12,6 +11,7 @@ use fallow_api::editor_results::{
     UnusedExportFinding, UnusedFile, UnusedFileFinding, UnusedMember,
     UnusedOptionalDependencyFinding, UnusedStoreMemberFinding, UnusedTypeFinding,
 };
+use fallow_types::duplicates::{DuplicationReport, DuplicationStats};
 use ls_types::{DiagnosticSeverity, DiagnosticTag, NumberOrString, Uri};
 
 use crate::diagnostics::{FIRST_LINE_RANGE, build_diagnostics_for_test};
@@ -53,7 +53,7 @@ fn empty_duplication() -> DuplicationReport {
 
 /// The Effect findings of [`named_anchor_results`], at line 3 and column 4.
 fn push_effect_named_anchor_results(root: &std::path::Path, results: &mut AnalysisResults) {
-    use fallow_api::editor_results as r;
+    use crate::editor::editor_results as r;
     results
         .unused_effect_layers
         .push(r::UnusedEffectLayerFinding::with_actions(
@@ -94,7 +94,7 @@ fn push_effect_named_anchor_results(root: &std::path::Path, results: &mut Analys
 /// One finding per named-anchor kind, each in its own file, at 1-based
 /// line 3 and column 4.
 fn named_anchor_results(root: &std::path::Path) -> AnalysisResults {
-    use fallow_api::editor_results as r;
+    use crate::editor::editor_results as r;
     let mut results = AnalysisResults::default();
     results
         .unrendered_components
@@ -1014,7 +1014,7 @@ fn unresolved_catalog_reference_default_catalog_uses_default_phrasing() {
 
 #[test]
 fn unused_dependency_override_produces_warning_diagnostic_with_absolute_uri() {
-    use fallow_api::editor_results::{
+    use crate::editor::editor_results::{
         DependencyOverrideSource, UnusedDependencyOverride, UnusedDependencyOverrideFinding,
     };
 
@@ -1065,7 +1065,7 @@ fn unused_dependency_override_produces_warning_diagnostic_with_absolute_uri() {
 
 #[test]
 fn misconfigured_dependency_override_produces_warning_diagnostic() {
-    use fallow_api::editor_results::{
+    use crate::editor::editor_results::{
         DependencyOverrideMisconfigReason, DependencyOverrideSource,
         MisconfiguredDependencyOverride, MisconfiguredDependencyOverrideFinding,
     };

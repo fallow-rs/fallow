@@ -5,9 +5,10 @@ use std::path::PathBuf;
 use fallow_engine::repo_refs::ResolvedAuditBase;
 
 use super::ProgrammaticResult;
+use crate::AuditOptions;
 use crate::audit_run::{AuditBaseError, AuditBaseOrigin};
 use crate::run::{ProgrammaticEntry, RouteSettings, named_audit_base};
-use crate::{AuditOptions, ProgrammaticError};
+use fallow_output::ProgrammaticError;
 
 /// Resolve the base ref of `options`: the base that the caller names, then
 /// `FALLOW_AUDIT_BASE`, then the detected base, then `FALLOW_CHANGED_SINCE`

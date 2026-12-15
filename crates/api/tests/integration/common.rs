@@ -6,6 +6,7 @@
     reason = "tests use unwrap and expect to keep fixture setup concise"
 )]
 
+use fallow_engine::duplicates::EngineCloneMetadata;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -15,7 +16,10 @@ pub use fallow_engine::git_fixture::fixture_git as git;
 /// Run nested head and base joins on this fixture's own analysis workers.
 pub fn run_audit(
     options: &fallow_api::AuditOptions,
-) -> Result<fallow_api::AuditProgrammaticOutput, fallow_api::ProgrammaticError> {
+) -> Result<
+    fallow_output::runtime_output::AuditProgrammaticOutput<EngineCloneMetadata>,
+    fallow_output::ProgrammaticError,
+> {
     fallow_engine::thread_pool::in_audit_pool(|| fallow_api::run_audit(options))
 }
 

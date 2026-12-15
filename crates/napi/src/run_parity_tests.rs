@@ -1,13 +1,17 @@
 //! The Node row of the run parity matrix. The translator is the option
 //! mapping of the exported functions, [`ToApiOptions::to_api`] over
-//! `map_common_options`, then [`api::run::resolve_programmatic_run`] with the
+//! `map_common_options`, then [`fallow_engine::programmatic::run::resolve_programmatic_run`] with the
 //! entry of the Rust API runner that the function calls.
 
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use fallow_api::run::parity::{Case, RowFailure, RowResult, assert_rows, load_cases};
-use fallow_api::run::{EnvSnapshot, ProgrammaticEntry, Surface, resolve_programmatic_run};
+use fallow_engine::programmatic::run::parity::{
+    Case, RowFailure, RowResult, assert_rows, load_cases,
+};
+use fallow_engine::programmatic::run::{
+    EnvSnapshot, ProgrammaticEntry, Surface, resolve_programmatic_run,
+};
 use serde_json::Value;
 
 use super::*;
@@ -31,7 +35,12 @@ fn analysis_of(
     function: &str,
     input: &NodeInput<'_>,
     env: EnvSnapshot,
-) -> Option<napi::Result<(api::AnalysisOptions, ProgrammaticEntry)>> {
+) -> Option<
+    napi::Result<(
+        fallow_engine::programmatic::AnalysisOptions,
+        ProgrammaticEntry,
+    )>,
+> {
     let root = Some(input.root.clone());
     let threads = Some(1);
     let result = match function {
@@ -87,7 +96,7 @@ fn translate_with(
     case: &Case,
     root: &Path,
     env: EnvSnapshot,
-    change: impl Fn(&mut api::AnalysisOptions),
+    change: impl Fn(&mut fallow_engine::programmatic::AnalysisOptions),
 ) -> RowResult {
     let input = &case.inputs[ROW];
     if input.get("not_expressible").is_some() {
@@ -253,11 +262,15 @@ fn native_dead_code_lists_match_the_host_matrix() {
         assert_eq!(row.selector, Some(selector), "{}", row.code);
         let set = SelectorSet::empty().with(selector);
         for (only, skip, expected) in [
-            (Some(vec![name.to_owned()]), None, api::Selection::Only(set)),
+            (
+                Some(vec![name.to_owned()]),
+                None,
+                fallow_types::issue_filter_set::Selection::Only(set),
+            ),
             (
                 None,
                 Some(vec![name.to_owned()]),
-                api::Selection::AllExcept(set),
+                fallow_types::issue_filter_set::Selection::AllExcept(set),
             ),
         ] {
             let options = DeadCodeOptions {

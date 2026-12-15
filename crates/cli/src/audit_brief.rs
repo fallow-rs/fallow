@@ -15,6 +15,7 @@
 use std::process::ExitCode;
 
 use fallow_config::OutputFormat;
+use fallow_output::audit_output::{attach_audit_wire_attribution, build_review_brief_header};
 pub use fallow_output::{
     CoordinationGapFact, DiffTriage, GraphFacts, ImpactClosureFacts, PartitionFacts,
     ReviewBriefSchemaVersion, ReviewBriefSubtractSections, ReviewDeltas, ReviewEffort,
@@ -494,8 +495,7 @@ pub fn build_brief_json(
     diff_index: Option<&fallow_output::DiffIndex>,
 ) -> Result<serde_json::Value, ExitCode> {
     let brief = build_brief_output_with_diff(result, diff_index);
-    let audit_header =
-        fallow_api::build_review_brief_header(crate::audit::audit_json_header_input(result));
+    let audit_header = build_review_brief_header(crate::audit::audit_json_header_input(result));
     let subtract = build_brief_subtract_sections(result)?;
     let mut output = fallow_output::build_review_brief_json_output(brief, audit_header, subtract)
         .map_err(|err| {
@@ -504,7 +504,7 @@ pub fn build_brief_json(
             fallow_config::OutputFormat::Json,
         )
     })?;
-    fallow_api::attach_audit_wire_attribution(&mut output);
+    attach_audit_wire_attribution(&mut output);
     Ok(output)
 }
 
@@ -1778,7 +1778,7 @@ pub fn print_walkthrough_human_result(
 
     if matches!(result.output, OutputFormat::Markdown) {
         let viewed_files = crate::report::walkthrough_viewed_files(&guide, &viewed);
-        let markdown = fallow_api::build_walkthrough_markdown(&guide, root, &viewed_files);
+        let markdown = fallow_output::build_walkthrough_markdown(&guide, root, &viewed_files);
         outln!("{markdown}");
         return ExitCode::SUCCESS;
     }

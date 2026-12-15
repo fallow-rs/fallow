@@ -125,7 +125,7 @@ pub(super) fn run_notes(
     // A `--file` run drops dependency findings, so it reports none, like a
     // filter without the dependency issue types.
     let reports_dependencies = opts.filters.architecture_selection != ArchitectureSelection::Only
-        && fallow_api::Selection::from_flags(opts.filters.selected)
+        && fallow_types::issue_filter_set::Selection::from_flags(opts.filters.selected)
             .selected()
             .reports_dependency_findings()
         && opts.file.is_empty();

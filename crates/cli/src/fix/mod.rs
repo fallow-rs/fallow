@@ -68,7 +68,7 @@ fn run_fix_impl(opts: &FixOptions<'_>, fix_count: &mut usize) -> ExitCode {
             "Unattended fixes require --plan <FILE>."
         };
         return crate::error::emit_programmatic_error(
-            &fallow_api::ProgrammaticError::new(msg, 2)
+            &fallow_output::ProgrammaticError::new(msg, 2)
                 .with_code("FALLOW_FIX_CONFIRMATION_REQUIRED")
                 .with_help(
                     "Save `fallow fix --dry-run --format json`, review the preview, then run `fallow fix --plan <FILE>` with the same options.",

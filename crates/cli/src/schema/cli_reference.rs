@@ -454,7 +454,7 @@ fn issue_types() -> Vec<Value> {
 fn explanation_json(rule_id: &str) -> Value {
     let (Some(rule), Ok(output)) = (
         rule_by_token(rule_id),
-        fallow_api::explain_issue_type(rule_id),
+        fallow_output::explain::explain_issue_type(rule_id),
     ) else {
         return Value::Null;
     };

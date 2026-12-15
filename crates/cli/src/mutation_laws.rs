@@ -6,8 +6,9 @@ use std::io::Read as _;
 use std::path::Path;
 use std::process::ExitCode;
 
-use fallow_api::{MAX_LAWS_INPUT_BYTES, MutationLawsOptions, ProgrammaticError};
 use fallow_config::OutputFormat;
+use fallow_mutation_runner::{MAX_LAWS_INPUT_BYTES, MutationLawsOptions};
+use fallow_output::ProgrammaticError;
 use fallow_output::{
     MutationLawCalibrationStatus, MutationLawCaseVerdict, MutationLawChallengeStatus,
     MutationLawPredicateKind, MutationLawsOutput, serialize_mutation_laws_json_output,
@@ -36,7 +37,7 @@ fn validate(
 ) -> Result<MutationLawsOutput, ProgrammaticError> {
     let document = read_laws(path)?;
     let options = run_options(input)?;
-    fallow_api::validate_mutation_laws(&MutationLawsOptions {
+    fallow_mutation_runner::validate_mutation_laws(&MutationLawsOptions {
         analysis: options.analysis,
         document,
         runtime: options.runtime,

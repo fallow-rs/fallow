@@ -20,7 +20,8 @@
     reason = "tests use unwrap/expect to keep fixture setup concise"
 )]
 
-use fallow_api::{AnalysisOptions, ComplexityOptions, run_health};
+use fallow_api::{ComplexityOptions, run_health};
+use fallow_engine::programmatic::AnalysisOptions;
 
 /// A project whose coverage file makes health record `coverage-auto-detected`,
 /// the one health-stage kind that is provenance rather than a failure and is

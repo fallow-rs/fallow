@@ -1762,9 +1762,7 @@ pub fn set_stale_suppression_audit_attribution(
         .iter_mut()
         .filter(|issue| STALE_SUPPRESSION_CHECK_NAMES.contains(&issue.check_name.as_str()));
     for (issue, introduced) in stale_issues.zip(introduced) {
-        issue.audit = Some(crate::dead_code_codeclimate::audit_review_context(
-            introduced,
-        ));
+        issue.audit = Some(fallow_output::audit_review_context(introduced));
     }
 }
 
@@ -1850,7 +1848,7 @@ pub fn annotate_domain_demotions_json(
     json: &mut serde_json::Value,
     collection: &str,
     demoted: impl IntoIterator<Item = bool>,
-    reason: crate::CloneDemotionReason,
+    reason: fallow_output::dupes_output::CloneDemotionReason,
 ) {
     let Some(items) = json
         .get_mut(collection)

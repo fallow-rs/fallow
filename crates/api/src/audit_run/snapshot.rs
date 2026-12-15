@@ -7,7 +7,6 @@ use fallow_engine::changed_files::RenamedFile;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{AuditAnalysesView, DeadCodeView, UnscopedKeys};
-use crate::AuditProgrammaticKeySnapshot;
 use crate::audit_keys::{
     ComplexityBaseline, collection_keys, complexity_baseline, complexity_baseline_keys,
     dead_code_audit_ledger, dead_code_keys, relative_key_path,
@@ -15,6 +14,7 @@ use crate::audit_keys::{
     remap_unscoped_dead_code_keys, styling_keys,
 };
 use crate::public_signature_coverage::PublicSignatureSide;
+use fallow_output::runtime_output::AuditProgrammaticKeySnapshot;
 
 /// Attribution keys of one audit side (the base commit, or the head run when
 /// the base pass is skipped).

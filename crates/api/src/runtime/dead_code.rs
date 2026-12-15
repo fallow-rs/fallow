@@ -13,20 +13,24 @@ use fallow_types::path_util::is_absolute_path_any_platform;
 use fallow_types::results::AnalysisResults;
 use rustc_hash::FxHashSet;
 
-use crate::{
-    AnalysisOptions, ArchitectureOptions, ArchitectureProgrammaticOutput,
-    BoundaryViolationsProgrammaticOutput, CircularDependenciesProgrammaticOutput, DeadCodeOptions,
-    DeadCodeProgrammaticOutput, ProgrammaticError, Selection, Selector, SelectorSet,
-    analysis_context::{
-        ProgrammaticAnalysisContext, changed_files_for_run, resolve_programmatic_analysis_context,
-        workspace_roots_for_session,
-    },
-    next_steps::{
-        audit_changed_applicable, default_workspace_ref_for_workspaces, setup_pointer_applicable,
-        suggestions_enabled,
-    },
-    run::{ProgrammaticEntry, ResolvedRun, RouteSettings, resolve_route_run},
+use crate::analysis_context::{
+    ProgrammaticAnalysisContext, changed_files_for_run, resolve_programmatic_analysis_context,
+    workspace_roots_for_session,
 };
+use crate::next_steps::{
+    audit_changed_applicable, default_workspace_ref_for_workspaces, setup_pointer_applicable,
+    suggestions_enabled,
+};
+use crate::run::{ProgrammaticEntry, ResolvedRun, RouteSettings, resolve_route_run};
+use crate::{ArchitectureOptions, DeadCodeOptions};
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_output::ProgrammaticError;
+use fallow_output::runtime_output::{
+    ArchitectureProgrammaticOutput, BoundaryViolationsProgrammaticOutput,
+    CircularDependenciesProgrammaticOutput, DeadCodeProgrammaticOutput,
+};
+use fallow_types::issue_filter_set::Selection;
+use fallow_types::rules::{Selector, SelectorSet};
 
 use super::ProgrammaticResult;
 use super::dead_code_baseline::{
@@ -55,7 +59,7 @@ pub(super) struct SessionDeadCodeRun<'a> {
 /// options, config load failures, analysis failures, or git changed-file
 /// failures. When the environment or `typeAware.enabled` turns on type-aware
 /// analysis that the options leave off, it returns
-/// [`super::TYPE_AWARE_CONFIG_UNSUPPORTED`].
+/// [`fallow_engine::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED`].
 pub fn run_dead_code(options: &DeadCodeOptions) -> ProgrammaticResult<DeadCodeProgrammaticOutput> {
     run_dead_code_with_baseline(options, None)
 }
@@ -125,7 +129,7 @@ pub(super) fn resolve_dead_code_run(
 
 /// The run of a dead-code route. `fallow dead-code` turns type-aware analysis
 /// on from the environment and `typeAware.enabled`. The typed route runs it
-/// only on request, see [`super::TYPE_AWARE_CONFIG_UNSUPPORTED`].
+/// only on request, see [`fallow_engine::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED`].
 fn resolve_dead_code_run_refusing_type_aware(
     options: &DeadCodeOptions,
     resolved: &ProgrammaticAnalysisContext,
@@ -827,7 +831,7 @@ fn finish_dead_code_results(
 }
 
 fn refine_with_unfiltered_unused_files(
-    options: &crate::TypeAwareOptions,
+    options: &fallow_engine::programmatic::TypeAwareOptions,
     filters: &Selection<SelectorSet>,
     session: &AnalysisSession,
     results: &mut AnalysisResults,

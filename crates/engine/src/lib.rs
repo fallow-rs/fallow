@@ -80,6 +80,8 @@ mod core_backend;
 #[cfg(feature = "analysis")]
 pub use core_backend::{ProgressReporter, set_progress_factory};
 #[cfg(feature = "analysis")]
+mod clone_metadata;
+#[cfg(feature = "analysis")]
 pub mod critical_entries;
 #[cfg(feature = "analysis")]
 pub mod cross_reference;

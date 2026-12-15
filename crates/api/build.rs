@@ -5,8 +5,6 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 
-#[path = "build/embed_skills.rs"]
-mod embed_skills;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SimilarCodeProtocolManifest {
@@ -72,7 +70,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "OUT_DIR is not set"))?,
     );
     generate_similar_code_protocol(&output)?;
-    embed_skills::generate(&output)?;
     Ok(())
 }
 

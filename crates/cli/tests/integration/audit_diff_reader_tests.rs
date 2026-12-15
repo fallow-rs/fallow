@@ -96,7 +96,7 @@ fn a_moved_manifest_adds_no_dependency_on_the_typed_decision_route() {
     commit_all(dir, "move package");
 
     let output = fallow_api::run_decision_surface(&fallow_api::DecisionSurfaceOptions {
-        analysis: fallow_api::AnalysisOptions {
+        analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(dir.to_path_buf()),
             ..Default::default()
         },
@@ -321,7 +321,7 @@ fn typed_audit_reports_the_cli_workspace_changes() {
     let dir = tmp.path();
     workspace_change_fixture(dir);
     let output = fallow_api::run_audit(&fallow_api::AuditOptions {
-        analysis: fallow_api::AnalysisOptions {
+        analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(dir.to_path_buf()),
             ..Default::default()
         },

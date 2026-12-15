@@ -1,8 +1,8 @@
 use std::path::Path;
 use std::time::Duration;
 
-use fallow_api::MutationRunScope;
 use fallow_config::{MutationConfig, MutationOperatorName, OutputFormat};
+use fallow_mutation_runner::MutationRunScope;
 use fallow_output::{
     MutantLocation, MutantResult, MutantStatus, MutantTestReach, MutationBaselineFailure,
     MutationCompletion, MutationFunctionResult, MutationIncompleteReason, MutationPlanCountsOutput,
@@ -2943,7 +2943,7 @@ fn a_recheck_merges_the_earlier_authored_mutants_that_it_did_not_run() {
     std::fs::create_dir_all(dir.path().join("src")).unwrap();
     std::fs::write(dir.path().join("src/add.js"), source).unwrap();
     let sha = crate::mutation_inspect::sha256_hex(source.as_bytes());
-    let spec = |id: &str| fallow_api::AuthoredMutantSpec {
+    let spec = |id: &str| fallow_mutation_runner::AuthoredMutantSpec {
         id: id.to_owned(),
         source: "src/add.js".to_owned(),
         find: "a + b".to_owned(),
@@ -2957,7 +2957,7 @@ fn a_recheck_merges_the_earlier_authored_mutants_that_it_did_not_run() {
         author: "reviewer".to_owned(),
         intent: "i".to_owned(),
         file: "src/add.js".to_owned(),
-        patch_sha256: fallow_api::authored_patch_sha256(&spec(id)),
+        patch_sha256: fallow_mutation_runner::authored_patch_sha256(&spec(id)),
         source_sha256: Some(sha.clone()),
         status,
         reason: None,
@@ -3038,7 +3038,7 @@ fn recheck_merge_preserves_overlay_mode_on_new_and_carried_entries() {
     std::fs::create_dir_all(dir.path().join("src")).unwrap();
     std::fs::write(dir.path().join("src/limit.ts"), source).unwrap();
     let sha = crate::mutation_inspect::sha256_hex(source.as_bytes());
-    let spec = |id: &str| fallow_api::AuthoredMutantSpec {
+    let spec = |id: &str| fallow_mutation_runner::AuthoredMutantSpec {
         id: id.to_owned(),
         source: "src/limit.ts".to_owned(),
         find: "LIMIT = 3".to_owned(),
@@ -3052,7 +3052,7 @@ fn recheck_merge_preserves_overlay_mode_on_new_and_carried_entries() {
         author: "reviewer".to_owned(),
         intent: "raise limit".to_owned(),
         file: "src/limit.ts".to_owned(),
-        patch_sha256: fallow_api::authored_patch_sha256(&spec(id)),
+        patch_sha256: fallow_mutation_runner::authored_patch_sha256(&spec(id)),
         source_sha256: Some(sha.clone()),
         status,
         reason: None,

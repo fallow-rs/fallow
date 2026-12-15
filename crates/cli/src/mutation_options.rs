@@ -5,9 +5,10 @@ use super::MutationRunOptions;
 use super::{authored_mutants, parse_operators};
 use crate::json_style::JsonStyle;
 use clap::{Args, Subcommand};
-use fallow_api::{AnalysisOptions, ProgrammaticError};
 use fallow_config::{MutationConfig, OutputFormat};
+use fallow_engine::programmatic::AnalysisOptions;
 use fallow_engine::programmatic::mutation::{DryRunScope, MutationRunScope};
+use fallow_output::ProgrammaticError;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 

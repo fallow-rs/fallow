@@ -5170,7 +5170,7 @@
         "auto_fixable",
         "description"
       ],
-      "description": "Per-action wire shape attached to each `CloneGroupFinding` and\n`AttributedCloneGroupFinding` (see `crates/api/src/dupes_output.rs`):\n`extract-shared`, `suppress-line`, and `suppress-range`. The typed wrappers replaced the\nlegacy JSON post-pass injection that used to live in the CLI report layer."
+      "description": "Actions for each `CloneGroupFinding` and `AttributedCloneGroupFinding` in\n`crates/output/src/dupes_output.rs`. The action types are `extract-shared`,\n`suppress-line`, and `suppress-range`."
     },
     "UnusedFile": {
       "type": "object",

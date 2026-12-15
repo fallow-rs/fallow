@@ -75,7 +75,7 @@ async fn wait_for_exit(pid: u32) -> bool {
 /// deadline of the test.
 fn fake_cli(dir: &std::path::Path, pid_path: &std::path::Path) -> std::path::PathBuf {
     let binary = dir.join("fake-fallow");
-    fallow_api::stub_executable::write_stub_executable(
+    fallow_engine::stub_executable::write_stub_executable(
         &binary,
         &format!(
             "#!/bin/sh\necho $$ > '{}'\nexec sleep 600\n",

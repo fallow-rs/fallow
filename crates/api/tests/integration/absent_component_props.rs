@@ -3,9 +3,9 @@
 
 use crate::common::write;
 use fallow_api::{
-    AnalysisOptions, DeadCodeOptions, run_dead_code_with_baseline,
-    serialize_dead_code_programmatic_json,
+    DeadCodeOptions, run_dead_code_with_baseline, serialize_dead_code_programmatic_json,
 };
+use fallow_engine::programmatic::AnalysisOptions;
 use serde_json::Value;
 
 fn project(config: &str) -> tempfile::TempDir {
@@ -39,8 +39,9 @@ fn options(root: &std::path::Path, selected: bool) -> DeadCodeOptions {
         ..Default::default()
     };
     if selected {
-        options.selection = fallow_api::Selection::Only(
-            fallow_api::SelectorSet::empty().with(fallow_api::Selector::AbsentComponentProps),
+        options.selection = fallow_types::issue_filter_set::Selection::Only(
+            fallow_types::rules::SelectorSet::empty()
+                .with(fallow_types::rules::Selector::AbsentComponentProps),
         );
     }
     options
@@ -145,7 +146,7 @@ fn saved_candidate_renders_in_ci_formats_with_stable_identity_and_caller_context
     };
     fallow_types::identity::stamp_dead_code_finding_ids(&mut results, root);
     let rules = fallow_config::RulesConfig::default();
-    let sarif = fallow_api::build_sarif(
+    let sarif = fallow_output::build_dead_code_sarif(
         &results,
         root,
         &rules,
@@ -159,22 +160,27 @@ fn saved_candidate_renders_in_ci_formats_with_stable_identity_and_caller_context
         "src/main.tsx"
     );
     assert!(finding.get("fixes").is_none());
-    let cc = serde_json::to_value(fallow_api::build_codeclimate(&results, root, &rules)).unwrap();
+    let cc = serde_json::to_value(fallow_output::build_dead_code_codeclimate(
+        &results, root, &rules,
+    ))
+    .unwrap();
     assert_eq!(cc[0]["check_name"], "fallow/absent-component-prop");
     assert_eq!(cc[0]["severity"], "major");
     let first = cc[0]["fingerprint"].clone();
     results.absent_component_props[0].prop.line += 5;
     results.absent_component_props[0].prop.inspected_call_sites[0].line += 2;
-    let moved =
-        serde_json::to_value(fallow_api::build_codeclimate(&results, root, &rules)).unwrap();
+    let moved = serde_json::to_value(fallow_output::build_dead_code_codeclimate(
+        &results, root, &rules,
+    ))
+    .unwrap();
     assert_eq!(moved[0]["fingerprint"], first);
-    let markdown = fallow_api::build_markdown(&results, root);
+    let markdown = fallow_output::build_markdown(&results, root);
     assert!(
         markdown.contains("Card.flag")
             && markdown.contains("static analysis does not prove runtime unreachability")
     );
     assert!(
-        fallow_api::build_compact_lines(&results, root)
+        fallow_output::compact_output::build_compact_lines(&results, root)
             .iter()
             .any(|line| line.starts_with("absent-component-prop:"))
     );
@@ -203,7 +209,7 @@ fn markdown_candidate_preserves_backticks_in_paths_and_punctuation_in_identity()
         .unwrap(),
         ..Default::default()
     };
-    let markdown = fallow_api::build_markdown(&results, root);
+    let markdown = fallow_output::build_markdown(&results, root);
     assert!(markdown.contains("``Card*Mobile.flag`enabled``"));
     assert!(markdown.contains("``src/Card`mobile.tsx:3``"));
     assert!(markdown.contains("``src/main`desktop.tsx:8``"));
@@ -241,7 +247,7 @@ fn sarif_candidate_columns_use_utf16_for_unicode_declarations_and_callers() {
     let report = run(&options(dir.path(), true), None);
     let results: fallow_types::results::AnalysisResults =
         serde_json::from_value(crate::common::analysis(report)).unwrap();
-    let sarif = fallow_api::build_sarif(
+    let sarif = fallow_output::build_dead_code_sarif(
         &results,
         dir.path(),
         &fallow_config::RulesConfig::default(),

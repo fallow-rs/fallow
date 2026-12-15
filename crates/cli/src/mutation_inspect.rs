@@ -228,8 +228,8 @@ pub struct SavedFile {
 }
 
 /// An invalid-report error: exit code 2, `FALLOW_MUTATION_REPORT_INVALID`.
-pub fn report_input_error(message: impl Into<String>) -> fallow_api::ProgrammaticError {
-    fallow_api::ProgrammaticError::new(message, 2)
+pub fn report_input_error(message: impl Into<String>) -> fallow_output::ProgrammaticError {
+    fallow_output::ProgrammaticError::new(message, 2)
         .with_code("FALLOW_MUTATION_REPORT_INVALID")
         .with_context("mutation.report")
 }
@@ -244,7 +244,7 @@ pub fn report_input_error(message: impl Into<String>) -> fallow_api::Programmati
 pub fn read_saved_report(
     root: &Path,
     path: &Path,
-) -> Result<SavedReport, fallow_api::ProgrammaticError> {
+) -> Result<SavedReport, fallow_output::ProgrammaticError> {
     parse_saved_report(&read_report_bytes_in(Some(root), path)?)
 }
 
@@ -255,14 +255,14 @@ pub fn read_saved_report(
 ///
 /// Returns an error when the file cannot be read, is too large, or is a link
 /// below the working directory that resolves outside it.
-pub fn read_report_bytes(path: &Path) -> Result<Vec<u8>, fallow_api::ProgrammaticError> {
+pub fn read_report_bytes(path: &Path) -> Result<Vec<u8>, fallow_output::ProgrammaticError> {
     read_report_bytes_in(None, path)
 }
 
 fn read_report_bytes_in(
     root: Option<&Path>,
     path: &Path,
-) -> Result<Vec<u8>, fallow_api::ProgrammaticError> {
+) -> Result<Vec<u8>, fallow_output::ProgrammaticError> {
     match fallow_engine::saved_file::read_saved_text(root, path, MAX_REPORT_BYTES) {
         Ok(text) => Ok(text.into_bytes()),
         Err(fallow_io::read_guard::ReadRefusal::TooLarge { .. }) => Err(report_input_error(
@@ -281,7 +281,7 @@ fn read_report_bytes_in(
 ///
 /// Returns an error when the bytes are not a mutation report or plan.
 #[cfg(feature = "mutation")]
-pub fn parse_saved_report(bytes: &[u8]) -> Result<SavedReport, fallow_api::ProgrammaticError> {
+pub fn parse_saved_report(bytes: &[u8]) -> Result<SavedReport, fallow_output::ProgrammaticError> {
     let report: SavedReport = serde_json::from_slice(bytes).map_err(|error| {
         report_input_error(format!(
             "the file is not a `fallow mutation --format json` report: {}",
@@ -384,7 +384,7 @@ pub fn mutated_lines(source: &str, span: (u32, u32), replacement: &str) -> (Stri
 
 pub fn require_unique_ids<'a>(
     mutants: impl Iterator<Item = &'a str>,
-) -> Result<(), fallow_api::ProgrammaticError> {
+) -> Result<(), fallow_output::ProgrammaticError> {
     let mut ids = rustc_hash::FxHashSet::default();
     for id in mutants {
         if !ids.insert(id) {
@@ -397,7 +397,7 @@ pub fn require_unique_ids<'a>(
 }
 
 impl SavedReport {
-    pub fn validate_ids(&self) -> Result<(), fallow_api::ProgrammaticError> {
+    pub fn validate_ids(&self) -> Result<(), fallow_output::ProgrammaticError> {
         let mutants = self.mutants.iter().map(|row| row.mutant_id.as_str());
         #[cfg(feature = "mutation")]
         let mutants = mutants.chain(
@@ -433,7 +433,7 @@ impl SavedReport {
 /// # Errors
 ///
 /// Returns an invalid-report error for an absolute path or a path with `..`.
-pub fn report_relative_path(file: &str) -> Result<&Path, fallow_api::ProgrammaticError> {
+pub fn report_relative_path(file: &str) -> Result<&Path, fallow_output::ProgrammaticError> {
     let relative = Path::new(file);
     if relative.is_absolute()
         || relative.components().any(|component| {
@@ -559,7 +559,7 @@ pub fn inspect(
     mutant_id: &str,
     root: &Path,
     document: &crate::mutation_authored_saved::AuthoredDocument,
-) -> Result<MutationInspectOutput, fallow_api::ProgrammaticError> {
+) -> Result<MutationInspectOutput, fallow_output::ProgrammaticError> {
     let operator_mutant = report
         .mutants
         .iter()
@@ -578,7 +578,7 @@ pub fn inspect(
         return inspect_authored(report, &entry, root, document);
     }
     let mutant = operator_mutant.ok_or_else(|| {
-            fallow_api::ProgrammaticError::new(format!("the report has no mutant `{mutant_id}`"), 2)
+            fallow_output::ProgrammaticError::new(format!("the report has no mutant `{mutant_id}`"), 2)
                 .with_code("FALLOW_MUTATION_UNKNOWN_MUTANT")
                 .with_context("mutation.mutantId")
                 .with_help(
@@ -639,9 +639,9 @@ fn inspect_authored(
     entry: &fallow_output::AuthoredMutantResult,
     root: &Path,
     document: &crate::mutation_authored_saved::AuthoredDocument,
-) -> Result<MutationInspectOutput, fallow_api::ProgrammaticError> {
+) -> Result<MutationInspectOutput, fallow_output::ProgrammaticError> {
     let Some(result) = entry.result.as_ref() else {
-        return Err(fallow_api::ProgrammaticError::new(
+        return Err(fallow_output::ProgrammaticError::new(
             format!(
                 "the authored mutant `{}` did not run: its status is `does_not_apply`",
                 entry.id
@@ -673,7 +673,7 @@ fn inspect_authored(
         ),
     };
     let Some(span) = span else {
-        return Err(fallow_api::ProgrammaticError::new(
+        return Err(fallow_output::ProgrammaticError::new(
             format!(
                 "the report of version 3.56 has no span for the authored mutant `{}`",
                 entry.id
@@ -1074,7 +1074,7 @@ mod tests {
 
     #[test]
     fn an_authored_mutant_inspects_by_entry_id_or_mutant_id() {
-        let spec = fallow_api::AuthoredMutantSpec {
+        let spec = fallow_mutation_runner::AuthoredMutantSpec {
             id: "sub".to_owned(),
             source: "src/math.ts".to_owned(),
             find: "a + b".to_owned(),
@@ -1092,7 +1092,7 @@ mod tests {
                 "authored": { "mutants": [{
                     "id": "sub", "author": "reviewer", "intent": "add subtracts",
                     "file": "src/math.ts",
-                    "patch_sha256": fallow_api::authored_patch_sha256(&spec),
+                    "patch_sha256": fallow_mutation_runner::authored_patch_sha256(&spec),
                     "source_sha256": sha256_hex(SOURCE.as_bytes()),
                     "status": "survived",
                     "result": {
@@ -1137,7 +1137,7 @@ mod tests {
     #[test]
     fn an_overlay_authored_mutant_inspects_with_mode_overlay() {
         let source = "export const LIMIT = 3;\n";
-        let spec = fallow_api::AuthoredMutantSpec {
+        let spec = fallow_mutation_runner::AuthoredMutantSpec {
             id: "limit-raised".to_owned(),
             source: "src/retry.ts".to_owned(),
             find: "export const LIMIT = 3;".to_owned(),
@@ -1156,7 +1156,7 @@ mod tests {
                     "author": "reviewer",
                     "intent": "the retry admits a fourth attempt",
                     "file": "src/retry.ts",
-                    "patch_sha256": fallow_api::authored_patch_sha256(&spec),
+                    "patch_sha256": fallow_mutation_runner::authored_patch_sha256(&spec),
                     "source_sha256": sha256_hex(source.as_bytes()),
                     "status": "survived",
                     "result": {

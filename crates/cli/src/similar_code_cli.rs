@@ -7,11 +7,13 @@ use std::process::ExitCode;
 
 use clap::Subcommand;
 use fallow_api::{
-    AnalysisOptions, SimilarCodeCandidateSnapshot, SimilarCodeInspectOptions, SimilarCodeOptions,
-    inspect_similar_code, parse_similar_code_candidate_snapshot, review_similar_code,
-    run_similar_code, select_similar_code_candidate_snapshot,
+    SimilarCodeInspectOptions, SimilarCodeOptions, inspect_similar_code,
+    parse_similar_code_candidate_snapshot, review_similar_code, run_similar_code,
+    select_similar_code_candidate_snapshot,
 };
 use fallow_config::OutputFormat;
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_output::output_contracts::SimilarCodeCandidateSnapshot;
 use fallow_output::{
     SimilarCodeCacheClearOutput, SimilarCodeCacheClearSchemaVersion, SimilarCodeCompletionStatus,
     SimilarCodeDiagnosticDomain, SimilarCodeDomainOutcome, SimilarCodeInspectOutput,
@@ -209,14 +211,14 @@ fn load_inspect_snapshot(
     candidate_id: &str,
     candidates: Option<&Path>,
     candidate_snapshot_stdin: bool,
-) -> Result<SimilarCodeCandidateSnapshot, fallow_api::ProgrammaticError> {
+) -> Result<SimilarCodeCandidateSnapshot, fallow_output::ProgrammaticError> {
     if let Some(path) = candidates {
         let bytes = read_bounded_candidate_file(path)?;
         return select_similar_code_candidate_snapshot(&bytes, candidate_id);
     }
     if !candidate_snapshot_stdin {
         return Err(
-            fallow_api::ProgrammaticError::new("inspect requires --candidates", 2)
+            fallow_output::ProgrammaticError::new("inspect requires --candidates", 2)
                 .with_code("FALLOW_SIMILAR_CODE_CANDIDATE_INPUT_INVALID")
                 .with_context("similarCode.candidates"),
         );
@@ -226,7 +228,7 @@ fn load_inspect_snapshot(
         .take(MAX_CANDIDATE_INPUT_BYTES + 1)
         .read_to_end(&mut snapshot_json)
         .map_err(|error| {
-            fallow_api::ProgrammaticError::new(
+            fallow_output::ProgrammaticError::new(
                 format!("failed to read candidate snapshot from stdin: {error}"),
                 2,
             )
@@ -236,7 +238,7 @@ fn load_inspect_snapshot(
     parse_similar_code_candidate_snapshot(&snapshot_json, candidate_id)
 }
 
-fn read_bounded_candidate_file(path: &Path) -> Result<Vec<u8>, fallow_api::ProgrammaticError> {
+fn read_bounded_candidate_file(path: &Path) -> Result<Vec<u8>, fallow_output::ProgrammaticError> {
     let file = std::fs::File::open(path).map_err(|error| {
         candidate_file_error(format!("failed to read {}: {error}", path.display()))
     })?;
@@ -263,13 +265,13 @@ fn read_bounded_candidate_file(path: &Path) -> Result<Vec<u8>, fallow_api::Progr
     Ok(bytes)
 }
 
-fn candidate_file_error(message: impl Into<String>) -> fallow_api::ProgrammaticError {
-    fallow_api::ProgrammaticError::new(message, 2)
+fn candidate_file_error(message: impl Into<String>) -> fallow_output::ProgrammaticError {
+    fallow_output::ProgrammaticError::new(message, 2)
         .with_code("FALLOW_SIMILAR_CODE_CANDIDATE_INPUT_INVALID")
         .with_context("similarCode.candidates")
 }
 
-fn read_bounded_verdict_file(path: &Path) -> Result<Vec<u8>, fallow_api::ProgrammaticError> {
+fn read_bounded_verdict_file(path: &Path) -> Result<Vec<u8>, fallow_output::ProgrammaticError> {
     let file = std::fs::File::open(path).map_err(|error| {
         review_file_error(format!(
             "failed to read similar-code verdict input {}: {error}",
@@ -305,8 +307,8 @@ fn read_bounded_verdict_file(path: &Path) -> Result<Vec<u8>, fallow_api::Program
     Ok(bytes)
 }
 
-fn review_file_error(message: impl Into<String>) -> fallow_api::ProgrammaticError {
-    fallow_api::ProgrammaticError::new(message, 2)
+fn review_file_error(message: impl Into<String>) -> fallow_output::ProgrammaticError {
+    fallow_output::ProgrammaticError::new(message, 2)
         .with_code("FALLOW_SIMILAR_CODE_REVIEW_INVALID")
         .with_context("similarCode.review")
 }
@@ -487,7 +489,7 @@ fn run_review(
     #[cfg(feature = "mutation")]
     let reviewed = reviewed.map(|mut review| {
         if let Some(analysis) = runtime_check {
-            fallow_api::check_similar_code_review_runtime(&mut review, analysis);
+            fallow_mutation_runner::check_similar_code_review_runtime(&mut review, analysis);
         }
         review
     });
@@ -939,7 +941,7 @@ fn failure(message: &str, code: ErrorExitCode, output: OutputFormat, style: Json
 /// Emit a similar-code API failure with its stable code and remediation hint
 /// intact, instead of collapsing the three fields into one message string.
 fn programmatic_failure(
-    error: &fallow_api::ProgrammaticError,
+    error: &fallow_output::ProgrammaticError,
     output: OutputFormat,
     style: JsonStyle,
 ) -> ExitCode {

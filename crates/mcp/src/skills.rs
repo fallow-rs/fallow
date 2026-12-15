@@ -8,7 +8,7 @@
 
 use std::sync::OnceLock;
 
-use fallow_api::released_skills::{EMBEDDED_SKILLS, EmbeddedSkill, parse_frontmatter};
+use fallow_output::released_skills::{EMBEDDED_SKILLS, EmbeddedSkill, parse_frontmatter};
 use fallow_types::mcp_manifest::MCP_SKILLS_ENV;
 use rmcp::ErrorData as McpError;
 use rmcp::model::{

@@ -2,10 +2,9 @@
 //!
 //! Runtime execution for dead-code, duplication and health lives here. The
 //! default health runner, `EngineHealthRunner`, runs the engine pipeline.
-//! Tests and hosts can inject a different runner. This crate owns the
-//! CLI-independent option, error, and output contracts so NAPI, future Rust
-//! embedders, and the engine facade can share them without depending on the
-//! CLI crate.
+//! Tests and hosts can inject a different runner. Import shared analysis
+//! options from `fallow_engine::programmatic` and report types and errors
+//! from `fallow_output`.
 //!
 //! User documentation for the analyses that this API runs is on [fallow.tools](https://fallow.tools/docs/analysis/):
 //!
@@ -23,8 +22,24 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_config::EmailMode;
+use fallow_config::{DetectionMode, EmailMode};
+use fallow_engine::programmatic::AnalysisOptions;
 use fallow_output::EffortEstimate;
+use fallow_output::ProgrammaticError;
+use fallow_types::issue_filter_set::Selection;
+use fallow_types::rules::{Selector, SelectorSet};
+use fallow_types::trace_usage::DependencyUsageQuery;
+
+// The schema must cover the concrete report type that the engine supplies.
+#[cfg(feature = "schema")]
+const _: () = {
+    const fn require_schema<T: schemars::JsonSchema>() {}
+    require_schema::<
+        fallow_output::output_contracts::FallowOutput<
+            fallow_engine::duplicates::EngineCloneMetadata,
+        >,
+    >();
+};
 
 mod analysis_context;
 mod audit_complexity;
@@ -34,198 +49,27 @@ mod audit_complexity;
 pub mod audit_keys;
 mod audit_moved;
 pub mod audit_run;
-pub mod combined_output;
-/// One-line-per-finding compact text builders for dead-code, grouped, health,
-/// and duplication output.
-pub mod compact_output;
 mod companion_install;
 pub mod coverage;
-pub mod dead_code_codeclimate;
-pub mod dead_code_sarif;
 pub mod decision_surface;
 pub mod dependency_deltas;
 pub mod diff_risk;
-pub mod doctor;
-pub mod dupes_output;
-pub mod editor;
-pub mod explain;
-pub mod explain_examples;
-mod explain_guides;
-mod explain_rationale;
-pub mod grouped_output;
-pub mod health_codeclimate;
-mod health_groups_markdown;
-pub mod json_output;
-pub mod list_output;
 mod list_runtime;
-/// Markdown report builders for dead-code, grouped, duplication, health, and
-/// walkthrough output.
-pub mod markdown_output;
-#[cfg(feature = "mutation")]
-pub use fallow_mutation_runner::mutation;
 mod next_steps;
-pub mod output_contracts;
 pub mod ownership;
 pub mod public_signature_coverage;
 use fallow_engine::release_signature;
-pub mod released_skills;
 pub mod review_deltas;
 pub mod routing;
 pub mod run;
 pub mod runtime;
 mod runtime_json;
-mod runtime_output;
-pub mod sarif_output;
-/// JSON Schema documents and zero-config rule defaults re-exported from
-/// `fallow-config` for embedders such as the MCP resource surface.
-pub mod schemas;
 /// Local-only advisory similar-code discovery and provider status.
 pub mod similar_code;
 mod type_aware;
 pub use analysis_context::{ProgrammaticAnalysisContext, resolve_programmatic_analysis_context};
-pub use audit_output::{
-    AuditAttribution, AuditCodeClimateOutputInput, AuditJsonHeaderInput, AuditJsonOutputInput,
-    AuditSarifOutputInput, AuditSummary, AuditVerdict, attach_audit_diff_risk_attribution,
-    attach_audit_duplication_demotion_attribution, attach_audit_styling_attribution,
-    attach_audit_wire_attribution, audit_run_notices, build_audit_codeclimate,
-    build_audit_codeclimate_issues, build_audit_header_json, build_audit_header_map,
-    build_audit_sarif, build_diff_risk_codeclimate, build_review_brief_header,
-    serialize_audit_json,
-};
-pub use combined_output::{
-    CombinedCheckJsonSection, CombinedJsonOutputInput, serialize_combined_dupes_json,
-    serialize_combined_health_json, serialize_combined_json,
-};
-pub use compact_output::{
-    build_compact_lines, build_diff_risk_compact_lines, build_duplication_compact_lines,
-    build_grouped_compact_lines, build_health_compact_lines,
-};
 pub use coverage::{
     CoverageInputError, CoverageInputSource, CoverageInputs, resolve_coverage_inputs,
-};
-pub use dead_code_codeclimate::build_codeclimate;
-pub use dead_code_sarif::build_sarif;
-pub use doctor::{DoctorOptions, run_doctor, run_doctor_with_cache_dir};
-pub use dupes_output::{
-    AttributedCloneGroup, AttributedCloneGroupFinding, AttributedInstance, CloneDemotionReason,
-    CloneFamilyFinding, CloneGroupFinding, CloneRegionFinding, CloneRegionGrade, CloneRegionSpan,
-    CombinedDupesSection, DupesReportPayload, DuplicationGroup, DuplicationGrouping,
-    build_duplication_codeclimate, set_duplication_audit_attribution, set_duplication_audit_grades,
-};
-pub use editor::{
-    ChangedFilesError, EditorAnalysisOutput, EditorAnalysisResults, EditorAnalysisSession,
-    EditorCloneFamily, EditorCloneFingerprintSet, EditorCloneGroup, EditorCloneInstance,
-    EditorDeadCodeAnalysisOutput, EditorDuplicationReport, EditorDuplicationStats,
-    EditorInlineComplexityExceeded, EditorInlineComplexityFinding, EditorMirroredDirectory,
-    EditorProjectAnalysisOutput, EditorRefactoringKind, EditorRefactoringSuggestion,
-    EditorSessionParseCounts, collect_inline_complexity, editor_duplicates, editor_extract,
-    editor_results, editor_security, editor_suppress, filter_inline_complexity_by_change_scope,
-    filter_inline_complexity_by_changed_files, resolve_git_toplevel,
-    try_get_changed_files_with_toplevel,
-};
-pub use explain::{
-    AUDIT_RULES, CHECK_RULES, DUPES_RULES, FLAGS_RULES, HEALTH_RULES, MUTATION_RULES, RuleDef,
-    RuleGuide, SECURITY_RULES, all_rules, bare_rule_id, coverage_analyze_meta, coverage_setup_meta,
-    explain_issue_type, rule_by_id, rule_by_token, rule_command, rule_config_key, rule_docs_url,
-    rule_guide, rule_has_guide, rule_rationale, rule_severity_key, security_meta,
-    serialize_explain_programmatic_json, unknown_explain_error,
-};
-pub use explain_examples::{ExampleAnchor, ExampleFile, RuleExample, rule_example, rule_examples};
-/// Detector settings for duplication fixtures in integration tests.
-#[cfg(any(test, feature = "testing"))]
-pub use fallow_config::DuplicatesConfig;
-pub use fallow_config::levenshtein::closest_match;
-pub use fallow_config::{
-    AuditGate, AuditWorsened, HealthConfig, ProductionAnalysis, ProductionEnv, TypeAwareRequire,
-};
-/// Whether a file is a baseline that fallow saves, for a surface that takes
-/// a save path from a client, such as the MCP server.
-pub use fallow_engine::baseline::saved_file::is_saved_baseline;
-/// Baseline builders for integration tests in crates without an engine dependency.
-#[cfg(any(test, feature = "testing"))]
-pub use fallow_engine::baseline::{BaselineData, BaselineSettings};
-/// Engine-owned change scope of one run: a global changed-file set or the
-/// per-workspace Git baselines of `workspaces.changedSince`.
-pub use fallow_engine::change_scope::{
-    ChangeScope, ChangeScopeOwner, ChangeScopeRequest, first_package_baselines,
-    package_baseline_statuses,
-};
-/// Source extensions a client watches to keep analysis current.
-pub use fallow_engine::discover::SOURCE_EXTENSIONS;
-/// Pure edit plans and refusal reasons for source and catalog fixes.
-pub use fallow_engine::fix_plan;
-/// Git commands for test fixtures. The LSP and MCP crates do not depend on
-/// the engine, so their tests take the commands from here.
-#[cfg(any(test, feature = "testing"))]
-pub use fallow_engine::git_fixture;
-/// Engine-owned per-workspace Git baseline state used by analysis surfaces.
-pub use fallow_engine::package_baselines::{PackageBaselineError, PackageChangeScope};
-/// Byte spans of the export statements of a file, for a surface that edits
-/// source text, such as the quick fix of the language server.
-pub use fallow_engine::post_edit;
-/// The config file that discovery finds from a root, without a load, for a
-/// surface that checks whether a project has a config file, such as the
-/// language server.
-pub use fallow_engine::project_config::find_config_file;
-pub use fallow_engine::source_edits;
-/// Stub executables for test fixtures. The LSP and MCP crates do not depend
-/// on the engine, so their tests take the helpers from here.
-#[cfg(all(unix, any(test, feature = "testing")))]
-pub use fallow_engine::stub_executable;
-#[cfg(any(test, feature = "testing"))]
-pub use fallow_engine::thread_pool::in_audit_pool;
-/// Stack size for threads that run analysis, and the registration that lets a
-/// bounded parse stay on such a thread.
-///
-/// A process that runs analysis outside
-/// [`ProgrammaticAnalysisContext::install`], such as the LSP server, gives its
-/// own threads this stack size and registers it at thread start.
-pub use fallow_engine::thread_pool::{WORKER_STACK_SIZE, register_thread_stack};
-/// Project-root validation that the CLI uses for `--root`, for a surface that
-/// takes its root from a client, such as the language server.
-pub use fallow_engine::validate::validate_root;
-/// Parsed modules that a long-lived process keeps across analysis calls.
-///
-/// A process that runs many calls on the same project, such as the MCP
-/// server, installs a store once. Each later analysis session then takes the
-/// modules of an unchanged file list from memory and does no parse work.
-pub use fallow_engine::warm_parse;
-#[cfg(feature = "mutation")]
-pub use fallow_mutation_runner::{
-    AuthoredMutantSpec, MAX_AUTHORED_INPUT_BYTES, MAX_CLAIMS_INPUT_BYTES, MAX_LAWS_INPUT_BYTES,
-    MutationClaimsOptions, MutationLawsOptions, MutationProgress, MutationProgressSink,
-    MutationReplayOptions, MutationRunOptions, MutationRunScope, MutationVerifyTestsOptions,
-    apply_mutation_verdicts, authored_patch_sha256, authored_region, parse_authored_mutants,
-    validate_authored_mutants, validate_mutation_verdicts,
-};
-/// Shared JSON and editor notification row for an applied package Git ref.
-pub use fallow_output::PackageBaselineStatus;
-pub use fallow_output::{audit_output, security_output, serialize_similar_code_json_output};
-pub use fallow_types::issue_filter_set::Selection;
-pub use fallow_types::rules::{Selector, SelectorSet};
-pub use fallow_types::trace::{
-    CloneTrace, DependencyTrace, ExportReference, ExportTrace, FileTrace, ReExportChain,
-    TracedCloneGroup, TracedExport, TracedReExport,
-};
-pub use fallow_types::trace_usage::{
-    DependencyUsage, DependencyUsageQuery, SitePageRequest, UsageQueryError,
-};
-pub use grouped_output::{
-    ResultGroup, UNOWNED_GROUP_LABEL, build_duplication_grouping_with, group_analysis_results_with,
-    health_signal_header_part, largest_clone_group_owner_with,
-};
-pub use health_codeclimate::build_health_codeclimate;
-pub use health_groups_markdown::build_health_groups_markdown;
-pub use json_output::{
-    CheckJsonExtraOutputs, CheckJsonOutputInput, CheckJsonPayloadInput, DuplicationJsonOutputInput,
-    GroupedCheckJsonOutputInput, GroupedDuplicationJsonOutputInput, serialize_check_json,
-    serialize_check_json_payload, serialize_duplication_json,
-    serialize_duplication_json_with_payload, serialize_grouped_check_json,
-    serialize_grouped_duplication_json, serialize_grouped_duplication_json_with_payload,
-    write_duplication_json_with_payload,
-};
-pub use list_output::{
-    ListJsonEnvelope, ListJsonOutputInput, build_list_json_output, serialize_list_json_output,
 };
 pub use list_runtime::{
     BoundaryData, ListBoundariesOptions, ListBoundariesProgrammaticOutput, LogicalGroupInfo,
@@ -233,30 +77,10 @@ pub use list_runtime::{
     compute_boundary_data, run_list_boundaries, run_project_info,
     serialize_list_boundaries_programmatic_json, serialize_project_info_programmatic_json,
 };
-pub use markdown_output::{
-    ComplexityListing, build_diff_risk_markdown, build_duplication_markdown,
-    build_grouped_markdown, build_health_markdown, build_markdown, build_walkthrough_markdown,
-};
-pub use output_contracts::{
-    AuditOutput, BoundariesListLogicalGroup, BoundariesListRule, BoundariesListZone,
-    BoundariesListing, CombinedOutput, FallowOutput, ImpactOutput, ListBoundariesOutput,
-    ListEntryPointOutput, ListOutput, ListPluginOutput, ReviewBriefWireOutput, SecurityGate,
-    SecurityOutput, SecurityOutputConfig, SecuritySummaryOutput, SimilarCodeCandidateSnapshot,
-    SimilarCodeOutput, TraceOutput, WorkspacesOutput,
-};
+pub use runtime::{CONFIG_BASELINE_MISSING, layers_turn_on_type_aware};
 pub use runtime::{
-    ArchitectureOutput, ArchitectureProgrammaticOutput, AuditProgrammaticKeySnapshot,
-    AuditProgrammaticOutput, BoundaryViolationsOutput, BoundaryViolationsProgrammaticOutput,
-    CircularDependenciesOutput, CircularDependenciesProgrammaticOutput, CombinedProgrammaticOutput,
-    DeadCodeOutput, DeadCodeProgrammaticOutput, DecisionSurfaceProgrammaticOutput,
-    DuplicationOutput, DuplicationProgrammaticOutput, EngineHealthRunner, FeatureFlagsOutput,
-    FeatureFlagsProgrammaticOutput, HealthJsonReportInput, HealthProgrammaticOutput,
-    ProgrammaticHealthAnalysis, ProgrammaticHealthNextStepFacts, ProgrammaticHealthRun,
-    ProgrammaticHealthRunner, TraceClassMemberOutput, TraceCloneBenchmarkResult, TraceCloneOutput,
-    TraceCloneProgrammaticOutput, TraceDependencyOutput, TraceDependencyProgrammaticOutput,
-    TraceErrorOutput, TraceErrorProgrammaticOutput, TraceExportOutput,
-    TraceExportProgrammaticOutput, TraceExportTargetOutput, TraceFileOutput,
-    TraceFileProgrammaticOutput, TraceImportPathOutput, TraceImportPathProgrammaticOutput,
+    EngineHealthRunner, ProgrammaticHealthAnalysis, ProgrammaticHealthNextStepFacts,
+    ProgrammaticHealthRun, ProgrammaticHealthRunner, TraceCloneBenchmarkResult,
     benchmark_trace_clone_compact_json, benchmark_trace_graph_family_compact_json,
     inspect_similar_code, load_health_config, parse_similar_code_candidate_snapshot,
     review_similar_code, run_architecture, run_audit, run_boundary_violations,
@@ -264,18 +88,10 @@ pub use runtime::{
     run_dead_code_with_baseline, run_decision_surface, run_duplication, run_feature_flags,
     run_health, run_health_with_runner, run_similar_code, run_trace_clone, run_trace_dependency,
     run_trace_error, run_trace_export, run_trace_file, run_trace_import_path,
-    select_similar_code_candidate_snapshot, serialize_health_report_json,
-};
-pub use runtime::{
-    CONFIG_BASELINE_MISSING, TYPE_AWARE_CONFIG_UNSUPPORTED, layers_turn_on_type_aware,
+    select_similar_code_candidate_snapshot,
 };
 #[cfg(feature = "mutation")]
-pub use runtime::{
-    MutationTestRunPreparation, TEST_RUN_PLAN_ENV, check_similar_code_review_runtime,
-    plan_mutation, prepare_mutation_test_run, replay_mutation, run_mutation,
-    run_mutation_with_progress, validate_mutation_claims, validate_mutation_laws,
-    verify_mutation_tests,
-};
+pub use runtime::{run_mutation, run_mutation_with_progress};
 pub use runtime_json::{
     serialize_architecture_programmatic_json, serialize_audit_programmatic_json,
     serialize_boundary_violations_programmatic_json,
@@ -287,23 +103,19 @@ pub use runtime_json::{
     serialize_trace_export_programmatic_json, serialize_trace_file_programmatic_json,
     serialize_trace_import_path_programmatic_json,
 };
-pub use sarif_output::{
-    annotate_sarif_results, build_duplication_sarif, build_grouped_duplication_sarif,
-    build_health_sarif,
-};
-pub use security_output::SecurityGateMode;
 pub use type_aware::{
     DEFAULT_BACKEND_FAMILY as DEFAULT_TYPE_AWARE_BACKEND_FAMILY, SemanticCouplingOutcome,
     SemanticDeadCodeOutcome, SemanticInspectOutcome, TypeAwareError, TypeAwareFileChanges,
     TypeAwareOutcome, TypeAwareSession, TypeAwareStatus,
     configured_type_coupling as analyze_type_coupling, discard_unverified_semantic_candidates,
-    inspect_symbol as inspect_type_aware_symbol, merge_semantic_identity, merge_type_aware_meta,
+    discover_companion, inspect_symbol as inspect_type_aware_symbol, merge_semantic_identity,
+    merge_type_aware_meta,
     refine_configured_dead_code_results as refine_type_aware_results_with_config,
     refine_configured_dead_code_results_with_signatures as refine_type_aware_results_with_signatures,
-    shutdown_type_aware_sidecars, status as type_aware_status,
-    symbol_impact as run_type_aware_symbol_impact, symbol_impact as type_aware_symbol_impact,
-    terminate_active_type_aware_sidecars, trace_symbol as run_type_aware_symbol_trace,
-    trace_symbol as trace_type_aware_symbol,
+    refine_programmatic_dead_code_in_session, shutdown_type_aware_sidecars,
+    status as type_aware_status, symbol_impact as run_type_aware_symbol_impact,
+    symbol_impact as type_aware_symbol_impact, terminate_active_type_aware_sidecars,
+    trace_symbol as run_type_aware_symbol_trace, trace_symbol as trace_type_aware_symbol,
 };
 
 /// The user directory of `fallow type-aware setup`, its bundle manifest, and
@@ -329,8 +141,6 @@ pub const COMMON_ANALYSIS_OPTION_FLAGS: &[&str] = &[
     "explain",
     "allow-remote-extends",
 ];
-
-pub use fallow_engine::programmatic::{AnalysisOptions, ProgrammaticError, TypeAwareOptions};
 
 /// Options for dead-code-oriented analyses.
 #[derive(Debug, Clone, Default)]
@@ -569,16 +379,13 @@ pub struct FeatureFlagsRetirementOptions {
     pub max_flag_age: Option<u64>,
 }
 
-/// Programmatic duplication mode selection.
-pub use fallow_config::DetectionMode as DuplicationMode;
-
 /// Options for duplication analysis.
 #[derive(Debug, Clone, Default)]
 pub struct DuplicationOptions {
     /// Shared analysis options.
     pub analysis: AnalysisOptions,
     /// Detection mode; `None` defers to the project config.
-    pub mode: Option<DuplicationMode>,
+    pub mode: Option<DetectionMode>,
     /// Detect function-scoped near-miss clones in addition to exact clones.
     /// `None` defers to the project config.
     pub near: Option<bool>,
@@ -979,7 +786,7 @@ pub struct ComplexityRunOptions<'a> {
     pub coverage_inputs: ComplexityCoverageInputs<'a>,
 }
 
-/// Build the process-global Rayon pool with the [`WORKER_STACK_SIZE`] stack
+/// Build the process-global Rayon pool with the [`fallow_engine::thread_pool::WORKER_STACK_SIZE`] stack
 /// and `threads` workers. Zero threads selects the Rayon default count, which
 /// honors `RAYON_NUM_THREADS`.
 ///
@@ -1480,6 +1287,3 @@ mod tests {
         assert!(derived.force_full);
     }
 }
-
-mod mirrored_directory_explain;
-mod shared_state_explain;

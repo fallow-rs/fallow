@@ -27,7 +27,7 @@ The core crates are:
 | `fallow-core` | Internal detector backend used by `fallow-engine` for private detector phases. |
 | `fallow-engine` | Session, discovery, parsing, graph construction, and typed analysis orchestration. |
 | `fallow-output` | Shared output contracts, action builders, summaries, SARIF builders, and reusable formatter pieces. |
-| `fallow-api` | Workspace Rust facade and programmatic workflow adapters. |
+| `fallow-api` | Programmatic runs and the TypeScript semantic client. |
 
 The protocol adapters are `fallow-cli`, `fallow-lsp`, `fallow-mcp`, and
 `fallow-node`. They should translate options, call `fallow-api` or
@@ -44,8 +44,10 @@ The protocol adapters are `fallow-cli`, `fallow-lsp`, `fallow-mcp`, and
 - `fallow-core` is a backend implementation crate, not a supported embedder
   surface. `fallow-engine` owns the adapter boundary and is the only product
   crate that may depend on it directly.
-- Protocol adapters must not call `fallow-core` directly. Use `fallow-api` or
-  `fallow-engine`.
+- LSP, MCP and Node may call `fallow-engine` and `fallow-output` directly.
+  They must not depend on `fallow-cli` or `fallow-core`.
+- Import shared types from the crate that defines them. The root of
+  `fallow-api` must not re-export upstream crates.
 - `fallow-output` must not start analysis by depending on `fallow-core`,
   `fallow-engine`, or `fallow-api`.
 - Analyzer logic belongs in the lowest crate that already owns the required
@@ -106,7 +108,7 @@ protocol and package parity.
   the engine) and the config parse bench, each with the exact count of calls.
 - A session of a release build comes from a resolved run
   (`fallow_engine::resolved_run`): `Runnable::open_session` or
-  `open_session_adjusted`, or `fallow_api::EditorAnalysisSession::open`. The
+  `open_session_adjusted`, or `fallow_lsp::editor::EditorAnalysisSession::open`. The
   constructors that load or take a config without a run
   (`AnalysisSession::load*`, `AnalysisSession::from_config`, the
   `EditorAnalysisSession::load*` constructors, the `config_for_project*`

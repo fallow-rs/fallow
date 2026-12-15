@@ -934,7 +934,7 @@ fn inspect_similar_code_schema_points_at_the_published_snapshot_schema() {
 /// so an agent that follows the pointer gets the whole snapshot contract.
 #[test]
 fn published_snapshot_schema_carries_the_shape_the_wire_no_longer_inlines() {
-    let schema = serde_json::to_string(&fallow_api::schemas::similar_code_snapshot_schema())
+    let schema = serde_json::to_string(&crate::schemas::similar_code_snapshot_schema())
         .expect("snapshot schema serializes");
     for field in [
         "generation",

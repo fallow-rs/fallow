@@ -3,12 +3,13 @@ use std::sync::atomic::AtomicBool;
 
 use crate::params::HealthParams;
 
-use fallow_api::run::EnvSnapshot;
 use fallow_api::{
-    AnalysisOptions, ComplexityOptions, ComplexitySort, CoverageInputs, OwnershipEmailMode,
-    ProgrammaticError, TargetEffort, run_health as run_api_health,
-    serialize_health_programmatic_json,
+    ComplexityOptions, ComplexitySort, CoverageInputs, OwnershipEmailMode, TargetEffort,
+    run_health as run_api_health, serialize_health_programmatic_json,
 };
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::run::EnvSnapshot;
+use fallow_output::ProgrammaticError;
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
 

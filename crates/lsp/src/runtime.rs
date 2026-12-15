@@ -1,6 +1,6 @@
 //! Tokio runtime for the stdio server.
 
-use fallow_api::{WORKER_STACK_SIZE, register_thread_stack};
+use fallow_engine::thread_pool::{WORKER_STACK_SIZE, register_thread_stack};
 
 /// Tokio worker threads of the stdio server.
 const SERVER_WORKER_THREADS: usize = 2;

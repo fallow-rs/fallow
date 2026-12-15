@@ -276,7 +276,7 @@ fn issue_types_schema() -> serde_json::Value {
     // A flat map of config_key -> default severity string, serialized ONCE from
     // RulesConfig::default() through the shared fallow-api accessor. It covers
     // every rule with a config key, including rules that share a suppression.
-    let default_severities = fallow_api::schemas::default_rule_severities();
+    let default_severities = fallow_output::explain::default_rule_severities();
     let mut rows = Vec::new();
     for rule in CHECK_RULES {
         rows.push(issue_type_row(rule, "dead-code", &default_severities));
@@ -334,7 +334,7 @@ fn issue_type_row(
     let kind = shared.map(|m| m.rule);
     let selection = issue_selection::issue_type_selection(command, meta.filter_flag, shared);
     // Default severity comes from the rule that GATES this finding (see
-    // `fallow_api::rule_severity_key`, shared with the MCP issue-type resource).
+    // `fallow_output::explain::rule_severity_key`, shared with the MCP issue-type resource).
     // This lets opt-in command families (security, coverage) expose
     // default_severity/opt_in like any other rule instead of reading as null.
     // Stays null only for findings with no `rules.*` gate at all (complexity,
@@ -356,7 +356,7 @@ fn issue_type_row(
         "category": rule.category,
         "description": rule.short,
         "label": meta.label,
-        "config_key": fallow_api::rule_config_key(rule),
+        "config_key": fallow_output::explain::rule_config_key(rule),
         "registry_index": meta.registry_index,
         "aliases": meta.aliases,
         "lsp": meta.lsp,
@@ -1135,7 +1135,7 @@ mod tests {
                 let rule = crate::explain::rule_by_token(id).unwrap();
                 assert_eq!(
                     row["config_key"].as_str(),
-                    fallow_api::rule_config_key(rule),
+                    fallow_output::explain::rule_config_key(rule),
                     "unregistered row {id} must not invent a config key"
                 );
                 assert!(

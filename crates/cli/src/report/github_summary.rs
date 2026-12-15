@@ -1231,11 +1231,11 @@ fn complexity_listing(
     summary: &Value,
     complex: usize,
     above: u64,
-) -> fallow_api::ComplexityListing {
+) -> fallow_output::ComplexityListing {
     let staleness = summary
         .get("baseline_staleness")
         .filter(|value| !value.is_null());
-    fallow_api::ComplexityListing {
+    fallow_output::ComplexityListing {
         listed: complex,
         above: usize::try_from(above).unwrap_or(usize::MAX),
         // An envelope from an older fallow has no `sections`.
@@ -1259,7 +1259,7 @@ fn complexity_listing(
 fn render_health_complexity_not_listed(
     summary: &Value,
     above: u64,
-    listing: &fallow_api::ComplexityListing,
+    listing: &fallow_output::ComplexityListing,
 ) -> String {
     format!(
         "## Fallow health report\n\n> [!NOTE]\n> **{above} function{} exceed{} thresholds**\n\n{} functions analyzed (max cyclomatic: {}, max cognitive: {}, max CRAP: {}). {}",
@@ -1384,7 +1384,7 @@ fn render_health_summary(env: &Value) -> String {
     } else {
         render_health_with_runtime(env, complex)
     };
-    let groups = fallow_api::build_health_groups_markdown(env, "");
+    let groups = fallow_output::build_health_groups_markdown(env, "");
     if groups.is_empty() {
         format!("{}{body}", health_score_header(env))
     } else {

@@ -524,8 +524,8 @@ fn a_surviving_reverted_change_mutant_is_no_task() {
     assert_eq!(batch.summary.survived, 0);
 }
 
-fn authored_spec(replace: &str) -> fallow_api::AuthoredMutantSpec {
-    fallow_api::AuthoredMutantSpec {
+fn authored_spec(replace: &str) -> fallow_mutation_runner::AuthoredMutantSpec {
+    fallow_mutation_runner::AuthoredMutantSpec {
         id: "positive-zero".to_owned(),
         source: "src/math.ts".to_owned(),
         find: "n > 0".to_owned(),
@@ -550,7 +550,7 @@ fn authored_report(status: &str) -> SavedReport {
                 "author": "reviewer",
                 "intent": "zero counts as positive",
                 "file": "src/math.ts",
-                "patch_sha256": fallow_api::authored_patch_sha256(&authored_spec("n >= 0")),
+                "patch_sha256": fallow_mutation_runner::authored_patch_sha256(&authored_spec("n >= 0")),
                 "source_sha256": sha256_hex(SOURCE.as_bytes()),
                 "status": status,
                 "result": {
@@ -779,8 +779,8 @@ fn stale_tasks_preserve_saved_logger_classification_behind_regular_strings() {
 
 fn overlay_and_356_report(
     source: &str,
-    overlay_spec: &fallow_api::AuthoredMutantSpec,
-    switch_spec: &fallow_api::AuthoredMutantSpec,
+    overlay_spec: &fallow_mutation_runner::AuthoredMutantSpec,
+    switch_spec: &fallow_mutation_runner::AuthoredMutantSpec,
 ) -> SavedReport {
     let sha = sha256_hex(source.as_bytes());
     serde_json::from_value(serde_json::json!({
@@ -795,7 +795,7 @@ fn overlay_and_356_report(
                     "author": "reviewer",
                     "intent": "the retry admits a fourth attempt",
                     "file": "src/math.ts",
-                    "patch_sha256": fallow_api::authored_patch_sha256(overlay_spec),
+                    "patch_sha256": fallow_mutation_runner::authored_patch_sha256(overlay_spec),
                     "source_sha256": sha,
                     "status": "survived",
                     "result": {
@@ -812,7 +812,7 @@ fn overlay_and_356_report(
                     "author": "reviewer",
                     "intent": "zero counts as positive",
                     "file": "src/math.ts",
-                    "patch_sha256": fallow_api::authored_patch_sha256(switch_spec),
+                    "patch_sha256": fallow_mutation_runner::authored_patch_sha256(switch_spec),
                     "source_sha256": sha,
                     "status": "survived",
                     "result": {
@@ -834,7 +834,7 @@ fn an_overlay_authored_survivor_carries_mode_while_a_356_report_omits_it() {
     let source =
         "export const LIMIT = 3;\nexport function isPositive(n: number) {\n  return n > 0;\n}\n";
     let dir = project(source);
-    let overlay_spec = fallow_api::AuthoredMutantSpec {
+    let overlay_spec = fallow_mutation_runner::AuthoredMutantSpec {
         id: "limit-raised".to_owned(),
         source: "src/math.ts".to_owned(),
         find: "export const LIMIT = 3;".to_owned(),

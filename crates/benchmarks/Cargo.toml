@@ -53,7 +53,7 @@ fallow-engine = { workspace = true, default-features = true, features = ["testin
 fallow-extract = { workspace = true }
 fallow-graph = { workspace = true }
 fallow-io = { workspace = true }
-fallow-lsp = { version = "3.58.0", path = "../lsp" }
+fallow-lsp = { version = "3.58.0", path = "../lsp", features = ["testing"] }
 fallow-output = { workspace = true }
 fallow-types = { workspace = true }
 rayon = { workspace = true }

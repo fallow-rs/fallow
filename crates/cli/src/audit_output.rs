@@ -1,11 +1,13 @@
+use fallow_engine::duplicates::EngineCloneMetadata;
 use std::io::IsTerminal;
 use std::process::ExitCode;
 
 use crate::report::colorize::Colorize;
-use fallow_api::{
-    AuditJsonHeaderInput, AuditJsonOutputInput, AuditSarifOutputInput, DupesReportPayload,
-};
 use fallow_config::{AuditGate, OutputFormat, Severity};
+use fallow_output::audit_output::{
+    AuditJsonHeaderInput, AuditJsonOutputInput, AuditSarifOutputInput,
+};
+use fallow_output::dupes_output::DupesReportPayload;
 use fallow_output::{
     AUDIT_SCHEMA_VERSION, AuditDisplayGate, AuditDisplaySeverity, AuditStylingContextLabelInput,
     PrDecisionConclusion,
@@ -527,14 +529,16 @@ fn print_audit_diff_risk_section(result: &AuditResult, show_headers: bool) {
     }
     match result.output {
         OutputFormat::Compact => {
-            for line in fallow_api::build_diff_risk_compact_lines(&result.diff_risk) {
+            for line in
+                fallow_output::compact_output::build_diff_risk_compact_lines(&result.diff_risk)
+            {
                 outln!("{line}");
             }
         }
         OutputFormat::Markdown => {
             outln!(
                 "{}",
-                fallow_api::build_diff_risk_markdown(&result.diff_risk)
+                fallow_output::build_diff_risk_markdown(&result.diff_risk)
             );
         }
         _ => {
@@ -690,7 +694,7 @@ fn print_audit_demoted_groups(result: &AuditResult, dupes: &crate::dupes::DupesR
     let root = &dupes.config.root;
     let fingerprints =
         fallow_engine::duplicates::CloneFingerprintSet::from_groups(&dupes.report.clone_groups);
-    let rule = fallow_api::CloneDemotionReason::NoAddedLines.wire_name();
+    let rule = fallow_output::dupes_output::CloneDemotionReason::NoAddedLines.wire_name();
     let gate = serde_json::to_value(result.attribution.gate)
         .ok()
         .and_then(|value| value.as_str().map(str::to_owned))
@@ -1396,7 +1400,7 @@ fn build_audit_duplication_json(
     result: &AuditResult,
     dupes: &crate::dupes::DupesResult,
 ) -> Result<serde_json::Value, ExitCode> {
-    let mut payload = DupesReportPayload::from_report(&dupes.report);
+    let mut payload = DupesReportPayload::<EngineCloneMetadata>::from_report(&dupes.report);
     for finding in &mut payload.clone_groups {
         finding.effective_severity =
             fallow_api::audit_run::clone_group_effective_severity(&dupes.config, &finding.group);
@@ -1413,7 +1417,7 @@ fn build_audit_duplication_json(
                         &mut json,
                         "clone_groups",
                         comparison.dupes.demoted(),
-                        fallow_api::CloneDemotionReason::NoAddedLines,
+                        fallow_output::dupes_output::CloneDemotionReason::NoAddedLines,
                     );
                     comparison.dupe_regions.annotate_json(&mut json);
                 } else {
@@ -1540,7 +1544,7 @@ fn print_audit_sarif(result: &AuditResult) -> ExitCode {
         .as_ref()
         .map(|dupes| audit_clone_sarif_grades(result, dupes))
         .unwrap_or_default();
-    let combined = fallow_api::build_audit_sarif(AuditSarifOutputInput {
+    let combined = fallow_output::audit_output::build_audit_sarif(AuditSarifOutputInput {
         dead_code: check_sarif.as_ref(),
         duplication: result
             .dupes

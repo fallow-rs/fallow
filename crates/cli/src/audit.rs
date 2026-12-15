@@ -7,7 +7,7 @@ use fallow_config::{AuditGate, AuditWorsened, OutputFormat, PlannedAnalysis};
 use fallow_engine::resolved_run::ResolvedRun;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-pub use fallow_api::{AuditAttribution, AuditSummary, AuditVerdict};
+pub use fallow_output::audit_output::{AuditAttribution, AuditSummary, AuditVerdict};
 
 #[cfg(test)]
 use crate::base_worktree::git_rev_parse;

@@ -3,6 +3,7 @@
 //! The drift gate compares normalized derived schemas to the committed file.
 
 use super::*;
+use fallow_engine::duplicates::EngineCloneMetadata;
 
 const BACKWARDS_COMPATIBILITY_DOC: &str =
     include_str!("../../../../../docs/backwards-compatibility.md");
@@ -13,9 +14,13 @@ const BACKWARDS_COMPATIBILITY_DOC: &str =
 #[test]
 fn committed_similar_code_snapshot_schema_matches_the_derive() {
     assert_eq!(
-        fallow_api::schemas::similar_code_snapshot_schema().to_string(),
+        serde_json::from_str::<Value>(include_str!(
+            "../../../../mcp/similar-code-snapshot-schema.json"
+        ))
+        .expect("MCP snapshot schema")
+        .to_string(),
         fallow_output::SimilarCodeCandidateSnapshot::json_schema().to_string(),
-        "crates/api/similar-code-snapshot-schema.json is stale. Regenerate it with \
+        "crates/mcp/similar-code-snapshot-schema.json is stale. Regenerate it with \
              `npm run generate:contracts`."
     );
 }
@@ -264,7 +269,7 @@ const REGISTERED_VARIANTS: &[(&str, &str)] = &[
     dead_code,
     reason = "compile-time exhaustiveness guard for the REGISTERED_VARIANTS list; never called at runtime"
 )]
-fn variant_count_is_locked(value: &FallowOutput) -> &'static str {
+fn variant_count_is_locked(value: &FallowOutput<EngineCloneMetadata>) -> &'static str {
     match value {
         FallowOutput::Audit(_) => "Audit",
         FallowOutput::Explain(_) => "Explain",

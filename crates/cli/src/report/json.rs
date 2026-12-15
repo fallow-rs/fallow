@@ -1,11 +1,11 @@
 use crate::{exit_codes::exit_invalid_input, report::sink::outln};
-use std::path::Path;
-use std::process::ExitCode;
-use std::time::Duration;
+use fallow_engine::duplicates::EngineCloneMetadata;
+use std::{path::Path, process::ExitCode, time::Duration};
 
-use fallow_api::{
-    CheckJsonExtraOutputs, CheckJsonOutputInput, CheckJsonPayloadInput, DuplicationGrouping,
-    GroupedCheckJsonOutputInput,
+use fallow_output::dupes_output::DuplicationGrouping;
+use fallow_output::json_output::{
+    CheckJsonExtraOutputs, CheckJsonOutputInput, CheckJsonPayloadInput,
+    GroupedCheckJsonOutputInput, serialize_grouped_check_json,
 };
 use fallow_types::duplicates::DuplicationReport;
 #[cfg(test)]
@@ -25,7 +25,7 @@ use fallow_config::WorkspaceDiagnostic;
 use fallow_output::{GroupByMode, runtime_output::health_report_render_model};
 
 pub(super) struct PrintJsonInput<'a> {
-    pub(super) package_baselines: &'a [fallow_api::PackageBaselineStatus],
+    pub(super) package_baselines: &'a [fallow_output::PackageBaselineStatus],
     pub(super) results: &'a AnalysisResults,
     pub(super) root: &'a Path,
     pub(super) elapsed: Duration,
@@ -88,7 +88,7 @@ pub(super) fn render_json(input: &PrintJsonInput<'_>) -> Result<String, serde_js
 
 #[must_use]
 pub(super) struct PrintGroupedJsonInput<'a> {
-    pub(super) package_baselines: &'a [fallow_api::PackageBaselineStatus],
+    pub(super) package_baselines: &'a [fallow_output::PackageBaselineStatus],
     pub(super) groups: &'a [ResultGroup],
     pub(super) original: &'a AnalysisResults,
     pub(super) root: &'a Path,
@@ -108,7 +108,7 @@ pub(super) struct PrintGroupedJsonInput<'a> {
 }
 
 pub(super) fn print_grouped_json(input: &PrintGroupedJsonInput<'_>) -> ExitCode {
-    let output = match fallow_api::serialize_grouped_check_json(GroupedCheckJsonOutputInput {
+    let output = match serialize_grouped_check_json(GroupedCheckJsonOutputInput {
         envelope: input.envelope,
         package_baselines: input.package_baselines.to_vec(),
         gate_outcomes: input.gate_outcomes.clone(),
@@ -247,7 +247,7 @@ pub fn api_check_json_payload_with_config_fixable(
     analysis_diagnostics: &[WorkspaceDiagnostic],
     baseline_staleness: Option<fallow_output::BaselineStaleness>,
 ) -> Result<serde_json::Value, serde_json::Error> {
-    fallow_api::serialize_check_json_payload(CheckJsonPayloadInput {
+    fallow_output::json_output::serialize_check_json_payload(CheckJsonPayloadInput {
         results,
         root,
         elapsed,
@@ -397,7 +397,7 @@ pub(super) fn api_health_json_document(
     gate_outcomes: Option<fallow_output::GateOutcomes>,
 ) -> Result<serde_json::Value, serde_json::Error> {
     let loaded_baseline = crate::report::suggestions::loaded_health_baseline();
-    health_report_render_model(fallow_api::HealthJsonReportInput {
+    health_report_render_model(fallow_output::runtime_output::HealthJsonReportInput {
         gate_outcomes,
         request_outcomes: crate::requests::request_outcomes(),
         report: report.clone(),
@@ -437,7 +437,7 @@ pub(super) fn api_grouped_health_json_document(
     gate_outcomes: Option<fallow_output::GateOutcomes>,
 ) -> Result<serde_json::Value, serde_json::Error> {
     let loaded_baseline = crate::report::suggestions::loaded_health_baseline();
-    health_report_render_model(fallow_api::HealthJsonReportInput {
+    health_report_render_model(fallow_output::runtime_output::HealthJsonReportInput {
         gate_outcomes,
         request_outcomes: crate::requests::request_outcomes(),
         report: report.clone(),
@@ -546,7 +546,7 @@ fn group_by_mode_from_label(label: &str) -> GroupByMode {
 )]
 pub(super) fn print_grouped_duplication_json(
     report: &DuplicationReport,
-    grouping: &DuplicationGrouping,
+    grouping: &DuplicationGrouping<EngineCloneMetadata>,
     root: &Path,
     elapsed: Duration,
     render: &DuplicationJsonRender<'_>,

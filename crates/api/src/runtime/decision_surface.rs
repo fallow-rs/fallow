@@ -5,19 +5,19 @@ use fallow_engine::repo_refs::{self, TemporaryBaseWorktree};
 use fallow_output::ReviewDeltas;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::{
-    AnalysisOptions, AuditOptions, DecisionSurfaceOptions, DecisionSurfaceProgrammaticOutput,
-    ProgrammaticError,
-    analysis_context::{
-        ProgrammaticAnalysisContext, changed_files_for_run, resolve_programmatic_analysis_context,
-        workspace_roots_for_session,
-    },
-    audit_run::{AuditKeySnapshot, renamed_files},
-    decision_surface::{
-        BoundaryAnchor, CoordinationAnchor, DEFAULT_DECISION_CAP, DecisionInputs,
-        extract_decision_surface,
-    },
+use crate::analysis_context::{
+    ProgrammaticAnalysisContext, changed_files_for_run, resolve_programmatic_analysis_context,
+    workspace_roots_for_session,
 };
+use crate::audit_run::{AuditKeySnapshot, renamed_files};
+use crate::decision_surface::{
+    BoundaryAnchor, CoordinationAnchor, DEFAULT_DECISION_CAP, DecisionInputs,
+    extract_decision_surface,
+};
+use crate::{AuditOptions, DecisionSurfaceOptions};
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_output::ProgrammaticError;
+use fallow_output::runtime_output::DecisionSurfaceProgrammaticOutput;
 
 use super::ProgrammaticResult;
 
@@ -612,7 +612,8 @@ mod tests {
     use std::path::Path;
     use std::process::Command;
 
-    use crate::{AnalysisOptions, DecisionSurfaceOptions};
+    use crate::DecisionSurfaceOptions;
+    use fallow_engine::programmatic::AnalysisOptions;
 
     const STACK_PROBE_ENV: &str = "FALLOW_DECISION_SURFACE_STACK_PROBE_CHILD";
     const STACK_PROBE_TEST: &str =

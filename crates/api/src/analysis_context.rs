@@ -16,7 +16,8 @@ use fallow_engine::workspace_scope::{WorkspaceScope, WorkspaceScopeError, Worksp
 use fallow_output::{DiffIndex, RequestName, RequestOutcome, RequestOutcomes};
 use rustc_hash::FxHashSet;
 
-use crate::{AnalysisOptions, ProgrammaticError};
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_output::ProgrammaticError;
 
 type ProgrammaticResult<T> = Result<T, ProgrammaticError>;
 
@@ -626,7 +627,7 @@ fn quote_owned_patterns(patterns: &[String]) -> String {
 mod tests {
     use std::process::Command;
 
-    use crate::AnalysisOptions;
+    use fallow_engine::programmatic::AnalysisOptions;
 
     const STACK_PROBE_ENV: &str = "FALLOW_API_STACK_PROBE_CHILD";
     const STACK_PROBE_TEST: &str =

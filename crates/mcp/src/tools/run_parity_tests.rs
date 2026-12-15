@@ -10,11 +10,13 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_api::AnalysisOptions;
-use fallow_api::run::parity::{
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::run::parity::{
     Case, RowFailure, RowResult, assert_rows, load_cases, normalize_mcp_cli_argv,
 };
-use fallow_api::run::{EnvSnapshot, ProgrammaticEntry, Surface, resolve_programmatic_run};
+use fallow_engine::programmatic::run::{
+    EnvSnapshot, ProgrammaticEntry, Surface, resolve_programmatic_run,
+};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
@@ -389,7 +391,10 @@ fn project(config: Option<&str>) -> (tempfile::TempDir, PathBuf) {
 }
 
 /// The decided production value and source of `analysis` in the run view.
-fn production_of(run: &fallow_api::run::ResolvedRun, analysis: &str) -> (bool, String) {
+fn production_of(
+    run: &fallow_engine::programmatic::run::ResolvedRun,
+    analysis: &str,
+) -> (bool, String) {
     let view = serde_json::to_value(run.view()).expect("view");
     let decision = &view["analyses"][analysis]["production"];
     let source = &decision["source"];
@@ -799,7 +804,7 @@ fn typed_audit_base(root: &Path, params: &Value, env: &[(&str, &str)]) -> Result
     }
     let options =
         audit::audit_options_from_params(&parse(&call)?, None, EnvSnapshot::from_pairs(env, None))?;
-    fallow_api::in_audit_pool(|| fallow_api::run_audit(&options))
+    fallow_engine::thread_pool::in_audit_pool(|| fallow_api::run_audit(&options))
         .map(|output| output.base_ref)
         .map_err(|err| err.message)
 }

@@ -10,9 +10,9 @@
 use std::path::Path;
 
 use fallow_api::{
-    AnalysisOptions, DeadCodeOptions, run_dead_code_with_baseline,
-    serialize_dead_code_programmatic_json,
+    DeadCodeOptions, run_dead_code_with_baseline, serialize_dead_code_programmatic_json,
 };
+use fallow_engine::programmatic::AnalysisOptions;
 use serde_json::Value;
 
 use crate::common::write;

@@ -6,7 +6,8 @@ use fallow_config::{PlannedAnalysis, ResolvedConfig, Severity};
 use fallow_types::results::AnalysisResults;
 use rustc_hash::FxHashSet;
 
-use crate::{AnalysisOptions, AuditOptions, TypeAwareOptions};
+use crate::AuditOptions;
+use fallow_engine::programmatic::{AnalysisOptions, TypeAwareOptions};
 
 /// The inputs of one base pass under the config of the base commit.
 pub(super) struct BaseOwnConfigInput<'a> {

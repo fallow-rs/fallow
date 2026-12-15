@@ -3352,7 +3352,7 @@ fn grouped_header_text(
 ) -> String {
     let issue_word = if total == 1 { "issue" } else { "issues" };
     let breakdown = build_summary_footer(&group.results);
-    let signals = fallow_api::health_signal_header_part(&group.results);
+    let signals = fallow_output::grouped_output::health_signal_header_part(&group.results);
     let header_text = if breakdown.is_empty() {
         format!("{} ({total} {issue_word}{signals})", group.key)
     } else {

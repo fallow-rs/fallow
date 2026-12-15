@@ -53,6 +53,7 @@ export const FAST_BENCHMARKS = [
     paths: [
       "crates/api/",
       "crates/benchmarks/benches/programmatic_stable.rs",
+      "crates/lsp/src/editor/",
       "crates/cli/src/audit.rs",
       "crates/cli/src/audit_brief.rs",
       "crates/cli/src/audit_decision_surface.rs",
@@ -177,7 +178,6 @@ export const FAST_BENCHMARKS = [
     package: "fallow-benchmarks",
     bench: "lsp_save_publish",
     paths: [
-      "crates/api/src/editor.rs",
       "crates/benchmarks/benches/lsp_save_publish.rs",
       "crates/config/",
       "crates/core/",

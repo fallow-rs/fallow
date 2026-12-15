@@ -75,7 +75,7 @@ impl ArchitectureSelection {
             Self::All => {}
             Self::Only => {
                 let selected = fallow_api::ArchitectureOptions::default().dead_code_filters();
-                fallow_api::Selection::Only(selected).apply(results);
+                fallow_types::issue_filter_set::Selection::Only(selected).apply(results);
             }
             Self::Exclude => results.exclude_architecture(),
         }
@@ -256,7 +256,7 @@ pub struct CheckOptions<'a> {
 
 /// Result of executing check analysis without printing.
 pub struct CheckResult {
-    pub package_baselines: Vec<fallow_api::PackageBaselineStatus>,
+    pub package_baselines: Vec<fallow_output::PackageBaselineStatus>,
     pub results: AnalysisResults,
     pub config: ResolvedConfig,
     pub config_fixable: bool,
@@ -774,7 +774,7 @@ fn resolve_check_regression(
 }
 
 struct CheckCompletionInput<'a> {
-    package_baselines: Vec<fallow_api::PackageBaselineStatus>,
+    package_baselines: Vec<fallow_output::PackageBaselineStatus>,
     opts: &'a CheckOptions<'a>,
     config: ResolvedConfig,
     data: CheckAnalysisData,

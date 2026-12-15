@@ -1,10 +1,10 @@
 use super::*;
 
-use fallow_api::editor_duplicates::{CloneGroup, CloneInstance, DuplicationStats};
-use fallow_api::editor_results::{
+use crate::editor::editor_results::{
     BoundaryViolation, BoundaryViolationFinding, SecuritySeverity, UnusedExport,
     UnusedExportFinding, UnusedFile, UnusedFileFinding,
 };
+use fallow_types::duplicates::{CloneGroup, CloneInstance, DuplicationStats};
 use serde_json::json;
 use tower::{Service, ServiceExt};
 use tower_lsp_server::jsonrpc::Request;
@@ -2007,7 +2007,7 @@ fn attach_changed_since_data_noop_when_filter_absent() {
     );
 }
 
-use fallow_api::git_fixture::fixture_git as git;
+use fallow_engine::git_fixture::fixture_git as git;
 
 fn changed_since_fixture() -> tempfile::TempDir {
     let temp = tempfile::tempdir().expect("temp project");
@@ -2157,15 +2157,16 @@ fn package_baselines_scope_lsp_results_and_stamp_each_document_ref() {
             "missing {name} finding: {paths:?}"
         );
     }
-    let statuses = fallow_api::package_baseline_statuses(&output.package_scopes, root);
+    let statuses =
+        fallow_engine::change_scope::package_baseline_statuses(&output.package_scopes, root);
     assert_eq!(
         statuses,
         vec![
-            fallow_api::PackageBaselineStatus {
+            fallow_output::PackageBaselineStatus {
                 workspace_root: "packages/legacy".to_owned(),
                 reference: "HEAD".to_owned(),
             },
-            fallow_api::PackageBaselineStatus {
+            fallow_output::PackageBaselineStatus {
                 workspace_root: "packages/web".to_owned(),
                 reference: "HEAD~1".to_owned(),
             },
@@ -2988,15 +2989,15 @@ async fn security_diagnostics_push_when_client_never_pulls() {
     install_document(backend, &uri, 1, "doRender();").await;
     let snapshot = snapshot_for(&uri, 1);
 
-    let finding = fallow_api::editor_results::SecurityFinding {
+    let finding = crate::editor::editor_results::SecurityFinding {
         finding_id: String::new(),
         stable_finding_id: None,
         stable_group_id: None,
         stable_id_input: None,
-        candidate: fallow_api::editor_results::SecurityCandidate::default(),
+        candidate: crate::editor::editor_results::SecurityCandidate::default(),
         taint_flow: None,
         attack_surface: None,
-        kind: fallow_api::editor_results::SecurityFindingKind::TaintedSink,
+        kind: crate::editor::editor_results::SecurityFindingKind::TaintedSink,
         category: Some("dangerous-html".to_string()),
         cwe: Some(79),
         path: std::path::PathBuf::from("/render.ts"),
@@ -6046,12 +6047,12 @@ async fn initialize_refuses_a_workspace_folder_below_a_link_that_leaves_the_chec
     let temp = tempfile::tempdir().expect("tempdir");
     let repo = temp.path().join("repo");
     std::fs::create_dir_all(&repo).expect("repo dir");
-    fallow_api::git_fixture::fixture_git(&repo, &["init", "-q", "-b", "main"]);
+    fallow_engine::git_fixture::fixture_git(&repo, &["init", "-q", "-b", "main"]);
     let outside = temp.path().join("outside");
     std::fs::create_dir_all(outside.join("app")).expect("outside dir");
     std::os::unix::fs::symlink(&outside, repo.join("packages")).expect("link");
-    fallow_api::git_fixture::fixture_git(&repo, &["add", "packages"]);
-    fallow_api::git_fixture::fixture_git(&repo, &["commit", "-q", "-m", "link"]);
+    fallow_engine::git_fixture::fixture_git(&repo, &["add", "packages"]);
+    fallow_engine::git_fixture::fixture_git(&repo, &["commit", "-q", "-m", "link"]);
     let folder = repo.join("packages").join("app");
     let uri = Uri::from_file_path(&folder).expect("file uri");
 
@@ -6229,12 +6230,12 @@ async fn a_late_folder_refusal_is_shown_once_and_kept() {
     let temp = tempfile::tempdir().expect("tempdir");
     let repo = temp.path().join("repo");
     std::fs::create_dir_all(&repo).expect("repo dir");
-    fallow_api::git_fixture::fixture_git(&repo, &["init", "-q", "-b", "main"]);
+    fallow_engine::git_fixture::fixture_git(&repo, &["init", "-q", "-b", "main"]);
     let outside = temp.path().join("outside");
     std::fs::create_dir_all(&outside).expect("outside dir");
     std::os::unix::fs::symlink(&outside, repo.join("packages")).expect("link");
-    fallow_api::git_fixture::fixture_git(&repo, &["add", "packages"]);
-    fallow_api::git_fixture::fixture_git(&repo, &["commit", "-q", "-m", "link"]);
+    fallow_engine::git_fixture::fixture_git(&repo, &["add", "packages"]);
+    fallow_engine::git_fixture::fixture_git(&repo, &["commit", "-q", "-m", "link"]);
     let folder = repo.join("packages").join("app");
 
     let (mut service, socket) = LspService::build(FallowLspServer::new).finish();

@@ -207,7 +207,7 @@ fn analyze_typed_route_reports_the_ambient_changed_since_ref() {
             "init",
         ],
     ] {
-        let status = fallow_api::git_fixture::fixture_git_command(project.path())
+        let status = fallow_engine::git_fixture::fixture_git_command(project.path())
             .args(&args)
             .status()
             .expect("git");
@@ -290,7 +290,7 @@ fn init_git(root: &Path) {
             "init",
         ],
     ] {
-        let status = fallow_api::git_fixture::fixture_git_command(root)
+        let status = fallow_engine::git_fixture::fixture_git_command(root)
             .args(&args)
             .status()
             .expect("git");

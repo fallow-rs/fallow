@@ -79,7 +79,7 @@ pub struct Checkout {
 }
 
 pub fn git(root: &Path, args: &[&str]) -> String {
-    let output = fallow_api::git_fixture::fixture_git_command(root)
+    let output = fallow_engine::git_fixture::fixture_git_command(root)
         .args(args)
         .output()
         .expect("run git");

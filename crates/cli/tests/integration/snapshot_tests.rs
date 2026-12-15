@@ -4,13 +4,10 @@
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
 
+use fallow_engine::duplicates::EngineCloneMetadata;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use fallow_api::{
-    build_codeclimate, build_duplication_codeclimate, build_health_codeclimate,
-    build_health_sarif as build_api_health_sarif, build_sarif as build_api_sarif,
-};
 use fallow_cli::report::{
     build_compact_lines, build_duplication_markdown, build_health_markdown, build_markdown,
     ci::{
@@ -23,7 +20,12 @@ use fallow_cli::report::{
 };
 use fallow_config::RulesConfig;
 use fallow_output::codeclimate_issues_to_value;
+use fallow_output::dupes_output::build_duplication_codeclimate;
 use fallow_output::*;
+use fallow_output::{
+    build_dead_code_codeclimate as build_codeclimate, build_dead_code_sarif as build_api_sarif,
+    build_health_codeclimate, build_health_sarif as build_api_health_sarif,
+};
 use fallow_types::duplicates::{CloneGroup, CloneInstance, DuplicationReport, DuplicationStats};
 use fallow_types::extract::MemberKind;
 use fallow_types::output_dead_code::*;
@@ -60,29 +62,31 @@ fn api_check_json_document(
     root: &Path,
     elapsed: Duration,
 ) -> Result<serde_json::Value, serde_json::Error> {
-    fallow_api::serialize_check_json(fallow_api::CheckJsonOutputInput {
-        envelope: fallow_output::CheckEnvelope::DeadCode,
-        results,
-        root,
-        elapsed,
-        config_fixable: true,
-        meta: None,
-        extras: fallow_api::CheckJsonExtraOutputs::default(),
-        workspace_diagnostics: Vec::new(),
-        next_steps: build_dead_code_next_steps(DeadCodeNextStepsInput {
-            suggestions_enabled: true,
+    fallow_output::json_output::serialize_check_json(
+        fallow_output::json_output::CheckJsonOutputInput {
+            envelope: fallow_output::CheckEnvelope::DeadCode,
             results,
             root,
-            offer_setup: false,
-            impact_digest: None,
-            workspace_ref: None,
-            audit_changed: false,
-            has_external_plugins: false,
-            baseline_recheck: None,
-            command: "dead-code",
-        }),
-        telemetry_analysis_run_id: None,
-    })
+            elapsed,
+            config_fixable: true,
+            meta: None,
+            extras: fallow_output::json_output::CheckJsonExtraOutputs::default(),
+            workspace_diagnostics: Vec::new(),
+            next_steps: build_dead_code_next_steps(DeadCodeNextStepsInput {
+                suggestions_enabled: true,
+                results,
+                root,
+                offer_setup: false,
+                impact_digest: None,
+                workspace_ref: None,
+                audit_changed: false,
+                has_external_plugins: false,
+                baseline_recheck: None,
+                command: "dead-code",
+            }),
+            telemetry_analysis_run_id: None,
+        },
+    )
 }
 
 fn api_health_json_document(
@@ -91,60 +95,66 @@ fn api_health_json_document(
     elapsed: Duration,
     explain: bool,
 ) -> Result<serde_json::Value, serde_json::Error> {
-    fallow_api::serialize_health_report_json(fallow_api::HealthJsonReportInput {
-        gate_outcomes: None,
-        request_outcomes: None,
-        report: report.clone(),
-        root,
-        elapsed,
-        explain,
-        type_aware: None,
-        grouped_by: None,
-        groups: None,
-        group_filter: None,
-        workspace_diagnostics: Vec::new(),
-        next_steps: build_health_next_steps(build_health_next_steps_input(
-            report, true, false, None, false, None,
-        )),
-        telemetry_analysis_run_id: None,
-    })
+    fallow_output::runtime_output::serialize_health_report_json(
+        fallow_output::runtime_output::HealthJsonReportInput {
+            gate_outcomes: None,
+            request_outcomes: None,
+            report: report.clone(),
+            root,
+            elapsed,
+            explain,
+            type_aware: None,
+            grouped_by: None,
+            groups: None,
+            group_filter: None,
+            workspace_diagnostics: Vec::new(),
+            next_steps: build_health_next_steps(build_health_next_steps_input(
+                report, true, false, None, false, None,
+            )),
+            telemetry_analysis_run_id: None,
+        },
+    )
 }
 
 fn api_grouped_duplication_json_document(
     report: &DuplicationReport,
-    grouping: &fallow_api::DuplicationGrouping,
+    grouping: &fallow_output::dupes_output::DuplicationGrouping<EngineCloneMetadata>,
     root: &Path,
     elapsed: Duration,
     explain: bool,
 ) -> Result<serde_json::Value, serde_json::Error> {
-    let payload = fallow_api::DupesReportPayload::from_report(report);
+    let payload =
+        fallow_output::dupes_output::DupesReportPayload::<EngineCloneMetadata>::from_report(report);
     let fingerprints: Vec<&str> = payload
         .clone_groups
         .iter()
         .map(|group| group.fingerprint.as_str())
         .collect();
-    fallow_api::serialize_grouped_duplication_json(fallow_api::GroupedDuplicationJsonOutputInput {
-        package_baselines: Vec::new(),
-        gate_outcomes: None,
-        request_outcomes: None,
-        baseline_staleness: None,
-        report,
-        grouping,
-        root,
-        elapsed,
-        include_fragments: true,
-        meta: explain.then(dupes_meta),
-        workspace_diagnostics: Vec::new(),
-        next_steps: build_dupes_next_steps(DupesNextStepsInput {
-            suggestions_enabled: true,
-            clone_fingerprints: &fingerprints,
-            offer_setup: false,
-            impact_digest: None,
-            audit_changed: false,
-            baseline_recheck: None,
-        }),
-        telemetry_analysis_run_id: None,
-    })
+    fallow_output::json_output::serialize_grouped_duplication_json_with_payload(
+        fallow_output::json_output::GroupedDuplicationJsonOutputInput {
+            package_baselines: Vec::new(),
+            gate_outcomes: None,
+            request_outcomes: None,
+            baseline_staleness: None,
+            report,
+            grouping,
+            root,
+            elapsed,
+            include_fragments: true,
+            meta: explain.then(dupes_meta),
+            workspace_diagnostics: Vec::new(),
+            next_steps: build_dupes_next_steps(DupesNextStepsInput {
+                suggestions_enabled: true,
+                clone_fingerprints: &fingerprints,
+                offer_setup: false,
+                impact_digest: None,
+                audit_changed: false,
+                baseline_recheck: None,
+            }),
+            telemetry_analysis_run_id: None,
+        },
+        payload,
+    )
 }
 
 #[test]
@@ -3446,7 +3456,9 @@ fn markdown_duplication_empty_snapshot() {
 fn codeclimate_duplication_output_snapshot() {
     let root = PathBuf::from("/project");
     let report = sample_duplication_report(&root);
-    let cc = codeclimate_issues_to_value(&build_duplication_codeclimate(&report, &root));
+    let cc = codeclimate_issues_to_value(&build_duplication_codeclimate::<EngineCloneMetadata>(
+        &report, &root,
+    ));
     let json_str = serde_json::to_string_pretty(&cc).expect("should serialize");
     insta::assert_snapshot!("codeclimate_duplication_output", json_str);
 }
@@ -3455,7 +3467,9 @@ fn codeclimate_duplication_output_snapshot() {
 fn codeclimate_duplication_empty_snapshot() {
     let root = PathBuf::from("/project");
     let report = DuplicationReport::default();
-    let cc = codeclimate_issues_to_value(&build_duplication_codeclimate(&report, &root));
+    let cc = codeclimate_issues_to_value(&build_duplication_codeclimate::<EngineCloneMetadata>(
+        &report, &root,
+    ));
     let json_str = serde_json::to_string_pretty(&cc).expect("should serialize");
     insta::assert_snapshot!("codeclimate_duplication_empty", json_str);
 }

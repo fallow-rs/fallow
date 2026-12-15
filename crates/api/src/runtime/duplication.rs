@@ -1,3 +1,4 @@
+use fallow_engine::duplicates::EngineCloneMetadata;
 use std::time::Instant;
 
 use fallow_config::{DuplicatesConfig, PlannedAnalysis};
@@ -8,15 +9,15 @@ use fallow_output::{
 };
 use rustc_hash::FxHashSet;
 
-use crate::{
-    DupesReportPayload, DuplicationGroup, DuplicationOptions, DuplicationProgrammaticOutput,
-    analysis_context::{
-        ProgrammaticAnalysisContext, changed_files_for_run, resolve_programmatic_analysis_context,
-        workspace_roots_for_session,
-    },
-    next_steps::{audit_changed_applicable, setup_pointer_applicable, suggestions_enabled},
-    run::{ProgrammaticEntry, ResolvedRun, resolve_programmatic_run},
+use crate::DuplicationOptions;
+use crate::analysis_context::{
+    ProgrammaticAnalysisContext, changed_files_for_run, resolve_programmatic_analysis_context,
+    workspace_roots_for_session,
 };
+use crate::next_steps::{audit_changed_applicable, setup_pointer_applicable, suggestions_enabled};
+use crate::run::{ProgrammaticEntry, ResolvedRun, resolve_programmatic_run};
+use fallow_output::dupes_output::{DupesReportPayload, DuplicationGroup};
+use fallow_output::runtime_output::DuplicationProgrammaticOutput;
 
 use super::ProgrammaticResult;
 
@@ -28,7 +29,7 @@ use super::ProgrammaticResult;
 /// failures, or git changed-file failures.
 pub fn run_duplication(
     options: &DuplicationOptions,
-) -> ProgrammaticResult<DuplicationProgrammaticOutput> {
+) -> ProgrammaticResult<DuplicationProgrammaticOutput<EngineCloneMetadata>> {
     let resolved = resolve_programmatic_analysis_context(&options.analysis)?;
     resolved.install(|| {
         resolved.ensure_not_cancelled("config load and file discovery")?;
@@ -55,7 +56,7 @@ pub(super) fn run_duplication_in_context(
     options: &DuplicationOptions,
     resolved: &ProgrammaticAnalysisContext,
     run: &ResolvedRun,
-) -> ProgrammaticResult<DuplicationProgrammaticOutput> {
+) -> ProgrammaticResult<DuplicationProgrammaticOutput<EngineCloneMetadata>> {
     resolved.install(|| run_duplication_inner(options, resolved, run, false))
 }
 
@@ -66,7 +67,7 @@ fn run_duplication_inner(
     resolved: &ProgrammaticAnalysisContext,
     run: &ResolvedRun,
     standalone: bool,
-) -> ProgrammaticResult<DuplicationProgrammaticOutput> {
+) -> ProgrammaticResult<DuplicationProgrammaticOutput<EngineCloneMetadata>> {
     let start = Instant::now();
     resolved.ensure_not_cancelled("config load and file discovery")?;
     let session = load_duplication_session(options, resolved, run)?;
@@ -89,7 +90,7 @@ pub(super) fn run_duplication_with_session(
     session: &AnalysisSession,
     changed_files: Option<&FxHashSet<std::path::PathBuf>>,
     start: Instant,
-) -> ProgrammaticResult<DuplicationProgrammaticOutput> {
+) -> ProgrammaticResult<DuplicationProgrammaticOutput<EngineCloneMetadata>> {
     resolved.ensure_not_cancelled("duplication detection")?;
     let dupes_config = build_dupes_config(options, &session.config().duplicates);
     let resolved_changed_files = if changed_files.is_some() {
@@ -148,7 +149,7 @@ pub(super) fn run_duplication_report_with_session(
     run_report: DuplicationRunReport,
     change_scope: &ChangeScope,
     start: Instant,
-) -> ProgrammaticResult<DuplicationProgrammaticOutput> {
+) -> ProgrammaticResult<DuplicationProgrammaticOutput<EngineCloneMetadata>> {
     let DuplicationRunReport {
         mut report,
         ignored_clone_groups,
@@ -179,7 +180,7 @@ pub(super) fn run_duplication_report_with_session(
     }
 
     let root = session.root();
-    let payload = DupesReportPayload::from_report_with_fragments(
+    let payload = DupesReportPayload::<EngineCloneMetadata>::from_report_with_fragments(
         &report,
         options.include_fragments.unwrap_or(true),
     );
@@ -212,26 +213,28 @@ pub(super) fn run_duplication_report_with_session(
             fallow_output::error_severity_outcome(stale, true),
         );
     }
-    let mut output: DupesOutput<DupesReportPayload, DuplicationGroup> =
-        build_dupes_output(DupesOutputInput {
-            gate_outcomes: gates.into_option(),
-            request_outcomes: resolved.request_outcomes(),
-            schema_version: DUPES_SCHEMA_VERSION,
-            version: env!("CARGO_PKG_VERSION").to_string(),
-            elapsed: start.elapsed(),
-            report: payload,
-            clone_groups_shown: report.clone_groups_shown(),
-            clone_groups_omitted: report.clone_groups_omitted(),
-            clone_families_shown: report.clone_families_shown(),
-            clone_families_omitted: report.clone_families_omitted(),
-            grouped_by: None,
-            total_issues: None,
-            groups: None,
-            baseline_staleness,
-            meta: resolved.explain_enabled().then(dupes_meta),
-            workspace_diagnostics: session.workspace_diagnostics().to_vec(),
-            next_steps,
-        });
+    let mut output: DupesOutput<
+        DupesReportPayload<EngineCloneMetadata>,
+        DuplicationGroup<EngineCloneMetadata>,
+    > = build_dupes_output(DupesOutputInput {
+        gate_outcomes: gates.into_option(),
+        request_outcomes: resolved.request_outcomes(),
+        schema_version: DUPES_SCHEMA_VERSION,
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        elapsed: start.elapsed(),
+        report: payload,
+        clone_groups_shown: report.clone_groups_shown(),
+        clone_groups_omitted: report.clone_groups_omitted(),
+        clone_families_shown: report.clone_families_shown(),
+        clone_families_omitted: report.clone_families_omitted(),
+        grouped_by: None,
+        total_issues: None,
+        groups: None,
+        baseline_staleness,
+        meta: resolved.explain_enabled().then(dupes_meta),
+        workspace_diagnostics: session.workspace_diagnostics().to_vec(),
+        next_steps,
+    });
     output.package_baselines = change_scope.package_baselines();
     Ok(DuplicationProgrammaticOutput {
         output,
@@ -259,7 +262,7 @@ fn apply_run_dupes_baseline(
     let path = &baseline.path;
     let content =
         fallow_engine::saved_file::read_saved_file(session.root(), path).map_err(|err| {
-            crate::ProgrammaticError::new(
+            fallow_output::ProgrammaticError::new(
                 format!(
                     "failed to read duplication baseline {}: {err}",
                     path.display()
@@ -281,7 +284,7 @@ fn apply_run_dupes_baseline(
         &fallow_engine::baseline::BaselineSettings::dupes(config, session.config().production),
     )
     .map_err(|position| {
-        crate::ProgrammaticError::new(
+        fallow_output::ProgrammaticError::new(
             format!(
                 "failed to apply duplication baseline {}: {position}",
                 path.display()

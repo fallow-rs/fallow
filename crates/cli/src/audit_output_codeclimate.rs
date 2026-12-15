@@ -1,9 +1,10 @@
 //! CodeClimate issues of an audit run. The CI comment and review renderers
 //! take the typed issues.
 
+use fallow_engine::duplicates::EngineCloneMetadata;
 use std::process::ExitCode;
 
-use fallow_api::AuditCodeClimateOutputInput;
+use fallow_output::audit_output::AuditCodeClimateOutputInput;
 
 use super::AuditResult;
 use crate::report;
@@ -25,9 +26,9 @@ pub(super) fn build_audit_codeclimate(result: &AuditResult) -> serde_json::Value
 pub(super) fn build_audit_codeclimate_issues(
     result: &AuditResult,
 ) -> Vec<fallow_output::CodeClimateIssue> {
-    fallow_api::build_audit_codeclimate_issues(AuditCodeClimateOutputInput {
+    fallow_output::audit_output::build_audit_codeclimate_issues(AuditCodeClimateOutputInput {
         dead_code: result.check.as_ref().map_or_else(Vec::new, |check| {
-            let mut issues = fallow_api::build_codeclimate(
+            let mut issues = fallow_output::build_dead_code_codeclimate(
                 &check.results,
                 &check.config.root,
                 &check.config.rules,
@@ -45,19 +46,20 @@ pub(super) fn build_audit_codeclimate_issues(
             issues
         }),
         duplication: result.dupes.as_ref().map_or_else(Vec::new, |dupes| {
-            let mut issues =
-                fallow_api::build_duplication_codeclimate(&dupes.report, &dupes.config.root);
+            let mut issues = fallow_output::dupes_output::build_duplication_codeclimate::<
+                EngineCloneMetadata,
+            >(&dupes.report, &dupes.config.root);
             if result.base_snapshot.is_some()
                 && let Some(comparison) = result.comparison.as_ref()
             {
-                fallow_api::set_duplication_audit_attribution(
+                fallow_output::dupes_output::set_duplication_audit_attribution(
                     &mut issues,
                     &dupes.report,
                     comparison.dupes.introduced(),
                 );
             }
             if !dupes.report.clone_groups.is_empty() {
-                fallow_api::set_duplication_audit_grades(
+                fallow_output::dupes_output::set_duplication_audit_grades(
                     &mut issues,
                     &dupes.report,
                     &super::audit_clone_sarif_grades(result, dupes),
@@ -66,8 +68,8 @@ pub(super) fn build_audit_codeclimate_issues(
             issues
         }),
         health: result.health.as_ref().map_or_else(Vec::new, |health| {
-            fallow_api::build_health_codeclimate(&health.report, &health.config.root)
+            fallow_output::build_health_codeclimate(&health.report, &health.config.root)
         }),
-        diff_risk: fallow_api::build_diff_risk_codeclimate(&result.diff_risk),
+        diff_risk: fallow_output::audit_output::build_diff_risk_codeclimate(&result.diff_risk),
     })
 }

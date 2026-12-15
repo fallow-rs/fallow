@@ -434,9 +434,9 @@ pub mod api {
     use std::path::Path;
 
     use fallow_api::{
-        AnalysisOptions, DeadCodeOptions, DuplicationOptions, TraceDependencyOptions,
-        TraceExportOptions,
+        DeadCodeOptions, DuplicationOptions, TraceDependencyOptions, TraceExportOptions,
     };
+    use fallow_engine::programmatic::AnalysisOptions;
     use serde_json::Value;
 
     fn analysis(root: &Path, changed_since: Option<&str>) -> AnalysisOptions {
@@ -449,7 +449,7 @@ pub mod api {
         }
     }
 
-    fn ok(result: Result<Value, fallow_api::ProgrammaticError>, call: &str) -> Value {
+    fn ok(result: Result<Value, fallow_output::ProgrammaticError>, call: &str) -> Value {
         result.unwrap_or_else(|error| panic!("{call} failed: {}", error.message))
     }
 

@@ -137,7 +137,7 @@ impl CoverageFixture {
     }
 }
 
-use fallow_api::git_fixture::fixture_git as git;
+use fallow_engine::git_fixture::fixture_git as git;
 
 /// The `branchy` complexity finding from a health or audit JSON payload.
 pub(super) fn branchy_finding(findings: &serde_json::Value) -> Option<&serde_json::Value> {

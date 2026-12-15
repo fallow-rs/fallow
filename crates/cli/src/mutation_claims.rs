@@ -6,8 +6,9 @@ use std::io::Read as _;
 use std::path::Path;
 use std::process::ExitCode;
 
-use fallow_api::{MAX_CLAIMS_INPUT_BYTES, MutationClaimsOptions, ProgrammaticError};
 use fallow_config::OutputFormat;
+use fallow_mutation_runner::{MAX_CLAIMS_INPUT_BYTES, MutationClaimsOptions};
+use fallow_output::ProgrammaticError;
 use fallow_output::{
     MutationClaimRunOutcome, MutationClaimSide, MutationClaimVerdict, MutationClaimsOutput,
     serialize_mutation_claims_json_output,
@@ -36,7 +37,7 @@ fn validate(
 ) -> Result<MutationClaimsOutput, ProgrammaticError> {
     let document = read_claims(path)?;
     let options = run_options(input)?;
-    fallow_api::validate_mutation_claims(&MutationClaimsOptions {
+    fallow_mutation_runner::validate_mutation_claims(&MutationClaimsOptions {
         analysis: options.analysis,
         document,
         runtime: options.runtime,

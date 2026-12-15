@@ -10,9 +10,9 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_api::EditorAnalysisSession;
-use fallow_api::run::ResolvedRun;
+use crate::editor::EditorAnalysisSession;
 use fallow_config::RunInputs;
+use fallow_engine::programmatic::run::ResolvedRun;
 use rustc_hash::FxHashMap;
 
 /// Set to `0`, `false`, `off` or `no` to load a new session on each run, as
@@ -148,7 +148,8 @@ struct KeptSession {
 
 /// The default limit on the estimated memory of all kept sessions. It is
 /// the same limit as the store of parsed modules of the MCP server.
-pub const DEFAULT_MAX_KEPT_SESSION_BYTES: u64 = fallow_api::warm_parse::DEFAULT_MAX_RETAINED_BYTES;
+pub const DEFAULT_MAX_KEPT_SESSION_BYTES: u64 =
+    fallow_engine::warm_parse::DEFAULT_MAX_RETAINED_BYTES;
 
 /// The sessions of the project roots, kept between runs.
 #[derive(Debug)]
@@ -355,8 +356,9 @@ mod tests {
             fallow_config::EnvSnapshot::none(),
         );
 
-        let sources =
-            ConfigSources::of(fallow_api::run::resolve_run(&inputs).expect("the run resolves"));
+        let sources = ConfigSources::of(
+            fallow_engine::programmatic::run::resolve_run(&inputs).expect("the run resolves"),
+        );
         assert!(!sources.changed());
         std::fs::write(&base, r#"{"entry":["b.ts"]}"#).expect("same-size edit");
         assert!(sources.changed());

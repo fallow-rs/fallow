@@ -6,8 +6,10 @@ use ls_types::Uri;
 
 use super::tests::{make_range, make_unused_export, test_root};
 use super::{build_delete_file_actions_for_test, build_remove_export_actions_for_test};
-use fallow_api::EditorAnalysisResults as AnalysisResults;
-use fallow_api::editor_results::{UnusedExport, UnusedFile, UnusedFileFinding, UnusedTypeFinding};
+use crate::editor::EditorAnalysisResults as AnalysisResults;
+use crate::editor::editor_results::{
+    UnusedExport, UnusedFile, UnusedFileFinding, UnusedTypeFinding,
+};
 
 /// BLOCKER: the quick fix builds its own `WorkspaceEdit` in process, so
 /// the CLI-side withholding protected nothing here. The editor is the

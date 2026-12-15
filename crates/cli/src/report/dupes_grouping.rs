@@ -11,9 +11,10 @@
 //! introduce, since `DuplicationReport::sort()` already orders instances
 //! deterministically by file path then line.
 
+use fallow_engine::duplicates::EngineCloneMetadata;
 use std::path::Path;
 
-use fallow_api::DuplicationGrouping;
+use fallow_output::dupes_output::DuplicationGrouping;
 use fallow_types::duplicates::{CloneGroup, DuplicationReport};
 
 use super::grouping::OwnershipResolver;
@@ -30,7 +31,7 @@ pub(crate) fn largest_owner(
     root: &Path,
     resolver: &OwnershipResolver,
 ) -> String {
-    fallow_api::largest_clone_group_owner_with(group, |path| {
+    fallow_output::grouped_output::largest_clone_group_owner_with(group, |path| {
         resolver.resolve(relative_path(path, root))
     })
 }
@@ -43,10 +44,13 @@ pub fn build_duplication_grouping(
     report: &DuplicationReport,
     root: &Path,
     resolver: &OwnershipResolver,
-) -> DuplicationGrouping {
-    fallow_api::build_duplication_grouping_with(report, resolver.mode_label(), |path| {
-        resolver.resolve(relative_path(path, root))
-    })
+) -> DuplicationGrouping<EngineCloneMetadata> {
+    fallow_output::grouped_output::build_duplication_grouping_with::<EngineCloneMetadata, _>(
+        report,
+        resolver.mode_label(),
+        |path| resolver.resolve(relative_path(path, root)),
+        &fallow_engine::duplicates::CloneFingerprintSet::from_groups(&report.clone_groups),
+    )
 }
 
 #[cfg(test)]

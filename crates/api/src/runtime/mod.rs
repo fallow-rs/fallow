@@ -31,19 +31,6 @@ mod similar_code;
 mod trace;
 mod type_aware_config;
 
-pub use crate::runtime_output::{
-    ArchitectureOutput, ArchitectureProgrammaticOutput, AuditProgrammaticKeySnapshot,
-    AuditProgrammaticOutput, BoundaryViolationsOutput, BoundaryViolationsProgrammaticOutput,
-    CircularDependenciesOutput, CircularDependenciesProgrammaticOutput, CombinedProgrammaticOutput,
-    DeadCodeOutput, DeadCodeProgrammaticOutput, DecisionSurfaceProgrammaticOutput,
-    DuplicationOutput, DuplicationProgrammaticOutput, FeatureFlagsOutput,
-    FeatureFlagsProgrammaticOutput, HealthJsonReportInput, HealthProgrammaticOutput,
-    TraceClassMemberOutput, TraceCloneOutput, TraceCloneProgrammaticOutput, TraceDependencyOutput,
-    TraceDependencyProgrammaticOutput, TraceErrorOutput, TraceErrorProgrammaticOutput,
-    TraceExportOutput, TraceExportProgrammaticOutput, TraceExportTargetOutput, TraceFileOutput,
-    TraceFileProgrammaticOutput, TraceImportPathOutput, TraceImportPathProgrammaticOutput,
-    serialize_health_report_json,
-};
 pub use audit::run_audit;
 #[cfg(any(test, feature = "testing"))]
 pub(crate) use audit::{analysis_options_for_audit, resolve_audit_run};
@@ -56,12 +43,8 @@ pub use dead_code::{
 };
 pub use decision_surface::run_decision_surface;
 pub use duplication::run_duplication;
-#[cfg(feature = "mutation")]
-pub use fallow_mutation_runner::{
-    MutationTestRunPreparation, TEST_RUN_PLAN_ENV, check_similar_code_review_runtime,
-    plan_mutation, prepare_mutation_test_run, replay_mutation, validate_mutation_claims,
-    validate_mutation_laws, verify_mutation_tests,
-};
+use fallow_output::runtime_output::HealthProgrammaticOutput;
+
 pub use feature_flags::run_feature_flags;
 #[cfg(feature = "mutation")]
 pub use mutation::{run_mutation, run_mutation_with_progress};
@@ -74,18 +57,15 @@ pub use trace::{
     benchmark_trace_graph_family_compact_json, run_trace_clone, run_trace_dependency,
     run_trace_error, run_trace_export, run_trace_file, run_trace_import_path,
 };
-pub use type_aware_config::{TYPE_AWARE_CONFIG_UNSUPPORTED, layers_turn_on_type_aware};
+pub use type_aware_config::layers_turn_on_type_aware;
 
-use crate::{
-    ComplexityOptions, ProgrammaticError,
-    analysis_context::{
-        ProgrammaticAnalysisContext, resolve_programmatic_analysis_context,
-        workspace_roots_for_session,
-    },
-    derive_complexity_options,
-    next_steps::{audit_changed_applicable, setup_pointer_applicable, suggestions_enabled},
-    run::{ProgrammaticEntry, ResolvedRun, resolve_programmatic_run},
+use crate::analysis_context::{
+    ProgrammaticAnalysisContext, resolve_programmatic_analysis_context, workspace_roots_for_session,
 };
+use crate::next_steps::{audit_changed_applicable, setup_pointer_applicable, suggestions_enabled};
+use crate::run::{ProgrammaticEntry, ResolvedRun, resolve_programmatic_run};
+use crate::{ComplexityOptions, derive_complexity_options};
+use fallow_output::ProgrammaticError;
 
 type ProgrammaticResult<T> = Result<T, ProgrammaticError>;
 
@@ -101,7 +81,7 @@ type ProgrammaticResult<T> = Result<T, ProgrammaticError>;
 /// Returns the analysis-context errors for an invalid root or config path,
 /// and `FALLOW_CONFIG_LOAD_FAILED` when the config cannot be loaded.
 pub fn load_health_config(
-    options: &crate::AnalysisOptions,
+    options: &fallow_engine::programmatic::AnalysisOptions,
 ) -> ProgrammaticResult<Option<HealthConfig>> {
     let root = crate::analysis_context::resolve_analysis_root(options.root.as_deref())?;
     crate::analysis_context::validate_analysis_config_path(options.config_path.as_deref())?;
@@ -530,7 +510,7 @@ fn derive_programmatic_health_execution_options<'a>(
 /// Returns a structured programmatic error for invalid options or runner
 /// failures. When no section is selected and the environment or
 /// `typeAware.enabled` turns on type-aware analysis that the options leave
-/// off, it returns [`TYPE_AWARE_CONFIG_UNSUPPORTED`].
+/// off, it returns [`fallow_engine::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED`].
 pub fn run_complexity_with_runner(
     options: &ComplexityOptions,
     runner: &impl ProgrammaticHealthRunner,

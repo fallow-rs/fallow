@@ -17,7 +17,10 @@ use fallow_types::envelope::TypeAwareMeta;
 use fallow_types::results::AnalysisResults;
 use fallow_types::semantic::SemanticCompleteness;
 
-use crate::{ProgrammaticError, Selection, Selector, SelectorSet, TypeAwareOptions};
+use fallow_engine::programmatic::TypeAwareOptions;
+use fallow_output::ProgrammaticError;
+use fallow_types::issue_filter_set::Selection;
+use fallow_types::rules::{Selector, SelectorSet};
 
 pub use client::{
     SemanticCouplingOutcome, SemanticDeadCodeOutcome, SemanticInspectOutcome,
@@ -343,7 +346,8 @@ mod tests {
     use fallow_config::{RulesConfig, Severity};
 
     use super::{dead_code_capability_scope, refine_configured_dead_code_results};
-    use crate::{Selection, Selector, SelectorSet};
+    use fallow_types::issue_filter_set::Selection;
+    use fallow_types::rules::{Selector, SelectorSet};
 
     fn config_with_api_entry_points(
         root: &std::path::Path,

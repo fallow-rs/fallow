@@ -384,7 +384,7 @@ fn classify_existing(param: &str, path: &str, target: &Path) -> Result<(), Refus
 /// Whether `content` is a baseline, a regression baseline or a health
 /// snapshot that fallow saves.
 pub fn is_saved_by_fallow(content: &str) -> bool {
-    if fallow_api::is_saved_baseline(content) {
+    if fallow_engine::baseline::saved_file::is_saved_baseline(content) {
         return true;
     }
     let Ok(value) = serde_json::from_str::<Value>(content) else {
@@ -645,7 +645,7 @@ mod tests {
     fn a_new_or_fallow_save_target_is_accepted() {
         let dir = tempfile::tempdir().unwrap();
         let cwd = dir.path();
-        let dead = fallow_api::BaselineData::from_results_with_identity(
+        let dead = fallow_engine::baseline::BaselineData::from_results_with_identity(
             &fallow_types::results::AnalysisResults::default(),
             cwd,
             fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),

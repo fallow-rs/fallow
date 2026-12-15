@@ -13,14 +13,15 @@ use fallow_output::{
 };
 use fallow_types::results::FeatureFlag;
 
-use crate::{
-    AnalysisOptions, FeatureFlagsOptions, FeatureFlagsProgrammaticOutput, ProgrammaticError,
-    analysis_context::{
-        ProgrammaticAnalysisContext, changed_files_for_run, resolve_programmatic_analysis_context,
-        workspace_roots_for_session,
-    },
-    run::{ProgrammaticEntry, resolve_programmatic_run},
+use crate::FeatureFlagsOptions;
+use crate::analysis_context::{
+    ProgrammaticAnalysisContext, changed_files_for_run, resolve_programmatic_analysis_context,
+    workspace_roots_for_session,
 };
+use crate::run::{ProgrammaticEntry, resolve_programmatic_run};
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_output::ProgrammaticError;
+use fallow_output::runtime_output::FeatureFlagsProgrammaticOutput;
 
 use super::ProgrammaticResult;
 

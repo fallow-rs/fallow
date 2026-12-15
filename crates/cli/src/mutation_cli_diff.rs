@@ -5,8 +5,8 @@ use std::path::Path;
 
 use super::MutationRunOptions;
 use crate::report::ci::diff_filter::{self, DiffSource};
-use fallow_api::ProgrammaticError;
 use fallow_engine::programmatic::mutation::MutationRunScope;
+use fallow_output::ProgrammaticError;
 
 pub(super) fn prepare(
     options: &mut MutationRunOptions,

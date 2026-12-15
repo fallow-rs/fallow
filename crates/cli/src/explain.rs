@@ -12,11 +12,12 @@ use fallow_output::{ExplainExampleFile, ExplainOutput};
 
 use crate::report::sink::outln;
 
-pub use fallow_api::{
-    AUDIT_RULES, CHECK_RULES, DUPES_RULES, ExampleFile, FLAGS_RULES, HEALTH_RULES, MUTATION_RULES,
-    RuleDef, RuleExample, RuleGuide, SECURITY_RULES, coverage_analyze_meta, coverage_setup_meta,
-    rule_by_id, rule_by_token, rule_docs_url, rule_example, rule_guide, rule_has_guide,
-    rule_rationale, rule_severity_key, security_meta, serialize_explain_programmatic_json,
+pub use fallow_output::explain::examples::{ExampleFile, RuleExample, rule_example};
+pub use fallow_output::explain::{
+    AUDIT_RULES, CHECK_RULES, DUPES_RULES, FLAGS_RULES, HEALTH_RULES, MUTATION_RULES, RuleDef,
+    RuleGuide, SECURITY_RULES, coverage_analyze_meta, coverage_setup_meta, rule_by_id,
+    rule_by_token, rule_docs_url, rule_guide, rule_has_guide, rule_rationale, rule_severity_key,
+    security_meta, serialize_explain_programmatic_json,
 };
 
 /// Run the standalone explain subcommand.
@@ -26,9 +27,9 @@ pub(crate) fn run_explain(
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
     let resolved = if matches!(output, OutputFormat::Json) {
-        fallow_api::explain_issue_type(issue_type)
+        fallow_output::explain::explain_issue_type(issue_type)
     } else {
-        fallow_api::explain::explain_issue_type_for_display(issue_type)
+        fallow_output::explain::explain_issue_type_for_display(issue_type)
     };
     let explanation = match resolved {
         Ok(explanation) => explanation,
@@ -63,14 +64,14 @@ pub(crate) fn run_explain(
 fn render_explain_json(
     explanation: ExplainOutput,
     json_style: crate::json_style::JsonStyle,
-) -> Result<String, fallow_api::ProgrammaticError> {
+) -> Result<String, fallow_output::ProgrammaticError> {
     fallow_output::serialize_explain_json_output(
         explanation,
         crate::output_runtime::telemetry_analysis_run_id().as_deref(),
     )
     .and_then(|value| json_style.serialize(&value))
     .map_err(|error| {
-        fallow_api::ProgrammaticError::new(format!("JSON serialization error: {error}"), 2)
+        fallow_output::ProgrammaticError::new(format!("JSON serialization error: {error}"), 2)
             .with_code("json_serialization")
     })
 }
@@ -193,7 +194,7 @@ mod tests {
 
     #[test]
     fn explain_json_respects_explicit_style() {
-        let explanation = fallow_api::explain_issue_type("unused-export").unwrap();
+        let explanation = fallow_output::explain::explain_issue_type("unused-export").unwrap();
         let compact =
             render_explain_json(explanation.clone(), crate::json_style::JsonStyle::Compact)
                 .expect("compact explain JSON should serialize");

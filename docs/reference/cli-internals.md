@@ -15,7 +15,7 @@ inventory.
 - `crates/cli/src/report/` owns terminal rendering and CLI format dispatch.
 - `crates/cli/src/fix/` owns fix previews, approvals, and verified file writes.
   Edit planning lives in `crates/engine/src/fix_plan/`.
-- `crates/api/` owns reusable typed execution and output assembly.
+- `crates/api/` runs typed analyses. `crates/output/` builds the reports.
 - `crates/engine/` owns analysis, duplication, health, discovery, and
   command-neutral project state.
 - `crates/output/` owns serialized report types and stable envelopes.
@@ -266,8 +266,8 @@ incomparable scopes. A valid empty diff passes.
 - `crates/cli/src/agent_install/`: one-pass agent onboarding (`fallow agent`),
   composed over `setup_hooks.rs` and `init.rs`; `build.rs` embeds the shipped
   skill for installs without `node_modules/fallow`.
-- `crates/cli/src/doctor.rs`: human and JSON rendering plus exit semantics for
-  the read-only readiness report assembled by `crates/api/src/doctor.rs`.
+- `crates/cli/src/doctor/mod.rs`: human and JSON rendering plus exit semantics for
+  the read-only readiness report assembled by `crates/cli/src/doctor/checks.rs`.
 - `crates/cli/src/coverage/` and `license/`: runtime coverage and license
   command orchestration.
 - `crates/cli/src/viz/command.rs` sends the graph to `crates/viz/` for HTML,
@@ -353,7 +353,7 @@ incomparable scopes. A valid empty diff passes.
     `AnalysisResults::cascade_hidden` counts them.
   - SARIF writes the count as `cascadeHidden` in the run `properties`
     (`fallow_output::dead_code_sarif`), and markdown adds one note line
-    (`fallow_api::build_markdown`). Both are absent when the count is zero.
+    (`fallow_output::build_markdown`). Both are absent when the count is zero.
     CodeClimate, compact and GitHub annotations do not carry the count.
   - The grouped envelope copies `cascade_hidden` to its root, as it does
     with `unused_load_data_keys_global_abstain`. The groups are new result
@@ -640,7 +640,7 @@ incomparable scopes. A valid empty diff passes.
   available endpoint avoids it.
 - Review comments close with a `fallow-fingerprint:v3:` marker. The dead-code
   fingerprint in it is the hash of the `finding_id`
-  (`crates/api/src/dead_code_codeclimate.rs::dead_code_issue`), so it holds no
+  (`crates/output/src/dead_code_codeclimate.rs::dead_code_issue`), so it holds no
   line. `CodeClimateIssue::legacy_fingerprint` keeps the older line-based value
   in memory only (it is not serialized), and the review envelope publishes it
   per comment as `legacy_fingerprint`. The CI comment and review renderers
@@ -1093,7 +1093,7 @@ incomparable scopes. A valid empty diff passes.
    snapshot.
 
 Markdown and the GitHub job summary render the group table through one JSON
-renderer (`fallow_api::build_health_groups_markdown`), so `report --from`
+renderer (`fallow_output::build_health_groups_markdown`), so `report --from`
 on a saved grouped envelope gives the same summary as the live run.
 
 The health envelope names the sections that the run produced in `sections`
@@ -1108,7 +1108,7 @@ is the only count.
 When a run does not list findings but `summary.functions_above_threshold` is
 not zero, the complexity section gives that count and names `--complexity`.
 It does not say that no function exceeds a threshold. One rule,
-`fallow_api::ComplexityListing::count_unlisted`, decides this for both
+`fallow_output::ComplexityListing::count_unlisted`, decides this for both
 renderers:
 
 - A run whose `sections` does not contain `complexity` gives the count, also
@@ -1846,7 +1846,7 @@ The document has these top-level fields:
   `fallow explain <id> --format json`. `example` and `how_to_fix` are null
   for an issue type that has no guide of its own. `example_files` and
   `example_base_files` hold the visible files of the example project in
-  `crates/api/rule-examples/<id>/`, and are empty for an issue type that
+  `crates/output/rule-examples/<id>/`, and are empty for an issue type that
   has none.
 
 Each option has `id`, `long`, `short`, `aliases[]` (each with `visible`),

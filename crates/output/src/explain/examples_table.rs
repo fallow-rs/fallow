@@ -1,7 +1,7 @@
-//! The example projects of `crates/api/rule-examples/`, embedded.
+//! The example projects of `crates/output/rule-examples/`, embedded.
 //!
 //! Generated from that directory. Do not edit by hand. To write the file again, run
-//! `FALLOW_UPDATE_RULE_EXAMPLES=1 cargo test -p fallow-api --lib explain_examples`.
+//! `FALLOW_UPDATE_RULE_EXAMPLES=1 cargo test -p fallow-output --lib explain::examples`.
 
 use super::{ExampleAnchor, ExampleFile, RuleExample};
 
@@ -9,7 +9,14 @@ macro_rules! file {
     ($rule:literal, $part:literal, $path:literal, $hidden:literal) => {
         ExampleFile {
             path: $path,
-            code: include_str!(concat!("../rule-examples/", $rule, "/", $part, "/", $path)),
+            code: include_str!(concat!(
+                "../../rule-examples/",
+                $rule,
+                "/",
+                $part,
+                "/",
+                $path
+            )),
             hidden: $hidden,
         }
     };

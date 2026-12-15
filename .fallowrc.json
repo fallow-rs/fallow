@@ -8,7 +8,7 @@
     "reference/knip/**",
     "fuzz/corpus/**",
     "crates/viz/assets/**",
-    "crates/api/rule-examples/**",
+    "crates/output/rule-examples/**",
     "crates/mutation-runner/src/mutation/companion/**",
     "crates/mutation-runner/src/mutation/cache_model/runner-trace/**",
     "tools/mutation-runner/test/fixtures/**",

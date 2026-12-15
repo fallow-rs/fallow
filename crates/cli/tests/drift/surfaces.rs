@@ -604,12 +604,12 @@ pub fn architecture_envelopes(
     }
     let cli = cli_envelope(&run_cli(root, &args));
     let api = fallow_api::run_architecture(&fallow_api::ArchitectureOptions {
-        analysis: fallow_api::AnalysisOptions {
+        analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(root.to_path_buf()),
             workspace: workspace.map(|name| vec![name.to_string()]),
             no_cache: true,
             explain: true,
-            ..fallow_api::AnalysisOptions::default()
+            ..fallow_engine::programmatic::AnalysisOptions::default()
         },
         ..fallow_api::ArchitectureOptions::default()
     })
@@ -661,7 +661,7 @@ pub fn api_keys(analysis: Analysis, root: &Path, scope: &Scope) -> KeySet {
 /// Run one analysis through `fallow_api` in this process and return its
 /// programmatic envelope. See [`api_keys`].
 pub fn api_envelope(analysis: Analysis, root: &Path, scope: &Scope) -> Value {
-    let options = fallow_api::AnalysisOptions {
+    let options = fallow_engine::programmatic::AnalysisOptions {
         root: Some(root.to_path_buf()),
         no_cache: true,
         production: scope.production,
@@ -673,7 +673,7 @@ pub fn api_envelope(analysis: Analysis, root: &Path, scope: &Scope) -> Value {
         no_baseline: scope.no_baseline,
         no_package_baselines: scope.no_package_baselines,
         explain: true,
-        ..fallow_api::AnalysisOptions::default()
+        ..fallow_engine::programmatic::AnalysisOptions::default()
     };
     match analysis {
         Analysis::DeadCode => fallow_api::run_dead_code(&fallow_api::DeadCodeOptions {
@@ -706,11 +706,11 @@ pub fn api_envelope(analysis: Analysis, root: &Path, scope: &Scope) -> Value {
 /// Panics when the programmatic run fails.
 pub fn api_dead_code_envelope_with_baseline(root: &Path, baseline: &Path) -> Value {
     let options = fallow_api::DeadCodeOptions {
-        analysis: fallow_api::AnalysisOptions {
+        analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(root.to_path_buf()),
             no_cache: true,
             explain: true,
-            ..fallow_api::AnalysisOptions::default()
+            ..fallow_engine::programmatic::AnalysisOptions::default()
         },
         ..fallow_api::DeadCodeOptions::default()
     };
@@ -750,10 +750,10 @@ pub fn mcp_security(server: &mut McpServer, root: &Path) -> Value {
 /// Panics when the programmatic run fails.
 pub fn api_security(root: &Path) -> Value {
     let options = fallow_api::DeadCodeOptions {
-        analysis: fallow_api::AnalysisOptions {
+        analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(root.to_path_buf()),
             no_cache: true,
-            ..fallow_api::AnalysisOptions::default()
+            ..fallow_engine::programmatic::AnalysisOptions::default()
         },
         ..fallow_api::DeadCodeOptions::default()
     };
@@ -796,11 +796,11 @@ pub fn cli_finding_id_query(root: &Path, ids: &[String]) -> Value {
 /// Panics when the programmatic run fails.
 pub fn api_finding_id_query(root: &Path, ids: &[String]) -> Value {
     let options = fallow_api::DeadCodeOptions {
-        analysis: fallow_api::AnalysisOptions {
+        analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(root.to_path_buf()),
             no_cache: true,
             explain: true,
-            ..fallow_api::AnalysisOptions::default()
+            ..fallow_engine::programmatic::AnalysisOptions::default()
         },
         finding_ids: ids.to_vec(),
         ..fallow_api::DeadCodeOptions::default()
@@ -914,11 +914,11 @@ pub fn api_audit(root: &Path) -> Value {
 /// Panics when the programmatic run fails.
 pub fn api_audit_with_health(root: &Path, health: Option<bool>) -> Value {
     let options = fallow_api::AuditOptions {
-        analysis: fallow_api::AnalysisOptions {
+        analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(root.to_path_buf()),
             no_cache: true,
             explain: true,
-            ..fallow_api::AnalysisOptions::default()
+            ..fallow_engine::programmatic::AnalysisOptions::default()
         },
         base: Some(AUDIT_BASE_REF.to_string()),
         min_invocations_hot: 100,
@@ -941,11 +941,11 @@ pub fn api_audit_with_health(root: &Path, health: Option<bool>) -> Value {
 /// Panics when the programmatic run fails.
 pub fn api_combined(root: &Path) -> Value {
     let options = fallow_api::CombinedOptions {
-        analysis: fallow_api::AnalysisOptions {
+        analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(root.to_path_buf()),
             no_cache: true,
             explain: true,
-            ..fallow_api::AnalysisOptions::default()
+            ..fallow_engine::programmatic::AnalysisOptions::default()
         },
         ..fallow_api::CombinedOptions::default()
     };
@@ -965,10 +965,10 @@ pub fn api_combined(root: &Path) -> Value {
 /// Panics when the programmatic run fails.
 pub fn api_feature_flags(root: &Path) -> Value {
     let options = fallow_api::FeatureFlagsOptions {
-        analysis: fallow_api::AnalysisOptions {
+        analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(root.to_path_buf()),
             no_cache: true,
-            ..fallow_api::AnalysisOptions::default()
+            ..fallow_engine::programmatic::AnalysisOptions::default()
         },
         ..fallow_api::FeatureFlagsOptions::default()
     };
@@ -985,10 +985,10 @@ pub fn api_feature_flags(root: &Path) -> Value {
 /// Panics when the programmatic run fails.
 pub fn api_decision_surface(root: &Path) -> Value {
     let options = fallow_api::DecisionSurfaceOptions {
-        analysis: fallow_api::AnalysisOptions {
+        analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(root.to_path_buf()),
             no_cache: true,
-            ..fallow_api::AnalysisOptions::default()
+            ..fallow_engine::programmatic::AnalysisOptions::default()
         },
         base: Some(AUDIT_BASE_REF.to_string()),
         max_decisions: None,

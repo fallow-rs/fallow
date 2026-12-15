@@ -1048,11 +1048,11 @@ const releasedSkillFiles = (name) => {
   return walk("").toSorted();
 };
 
-test("released skills agree across the npm package, the fallow-api embed, and agent install", () => {
+test("released skills agree across the npm package, the fallow-output embed, and agent install", () => {
   const released = releasedSkillNames(".");
   assert.deepEqual(released, ["fallow", "fallow-setup"]);
 
-  const buildScript = readFileSync("crates/api/build/embed_skills.rs", "utf8");
+  const buildScript = readFileSync("crates/output/build/embed_skills.rs", "utf8");
   const embedded = [
     ...buildScript.matchAll(
       /^ {8}"([a-z-]+)",\n {8}&\[\n([\s\S]*?)^ {8}\],\n(?: {8}\/\/.*\n)* {8}&\[([^\]]*)\],/gmu,
@@ -1061,7 +1061,7 @@ test("released skills agree across the npm package, the fallow-api embed, and ag
   assert.deepEqual(
     embedded.map(([, name]) => name),
     released,
-    "crates/api/build/embed_skills.rs must embed every released skill in the same order",
+    "crates/output/build/embed_skills.rs must embed every released skill in the same order",
   );
   for (const [, name, list, dirs] of embedded) {
     const listed = [...list.matchAll(/"([^"]+)"/gu)].map(([, path]) => path);

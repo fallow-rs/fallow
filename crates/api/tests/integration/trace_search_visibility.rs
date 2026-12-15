@@ -9,9 +9,8 @@
 
 use std::fs;
 
-use fallow_api::{
-    AnalysisOptions, TraceExportOptions, run_trace_export, serialize_trace_export_programmatic_json,
-};
+use fallow_api::{TraceExportOptions, run_trace_export, serialize_trace_export_programmatic_json};
+use fallow_engine::programmatic::AnalysisOptions;
 
 #[test]
 fn run_trace_export_reports_search_visibility_per_reference() {

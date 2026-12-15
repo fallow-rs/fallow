@@ -15,7 +15,12 @@ path = "src/lib.rs"
 name = "fallow-lsp"
 path = "src/main.rs"
 
+[features]
+testing = ["fallow-engine/testing"]
+
 [dependencies]
+fallow-output = { workspace = true }
+fallow-engine = { workspace = true }
 dunce = { workspace = true }
 fallow-api = { workspace = true, default-features = true }
 fallow-config = { workspace = true }

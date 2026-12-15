@@ -320,9 +320,10 @@ from = ["*"]
 deny = ["fallow-core"]
 
 [[workspace.metadata.fallow.boundaries.crates]]
-rule = "api-consumers-use-api"
+rule = "hosts-use-engine"
 from = ["fallow-lsp", "fallow-mcp", "fallow-node"]
-deny = ["fallow-engine", "fallow-cli", "fallow-core"]
+deny = ["fallow-cli", "fallow-core"]
+message = "Hosts may call fallow-engine and fallow-output directly, but must not depend on fallow-cli or fallow-core."
 
 [[workspace.metadata.fallow.boundaries.crates]]
 rule = "types-does-not-depend-upward"
@@ -369,6 +370,12 @@ allow = [
     { path = "crates/cli/src/lib.rs", max = 4 },
     { path = "crates/cli/src/signal/mod.rs", max = 1 },
 ]
+
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "no-facade-reexports"
+paths = ["crates/api/src/lib.rs"]
+deny = ["pub use fallow_engine", "pub use fallow_output", "pub use fallow_config", "pub use fallow_types", "pub use fallow_mutation_runner"]
+message = "fallow-api must not re-export upstream crates. Import directly from the owning crate."
 
 [[workspace.metadata.fallow.boundaries.reexports]]
 rule = "explicit-type-reexports"

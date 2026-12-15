@@ -13,15 +13,19 @@ use std::process::ExitCode;
 mod options;
 pub use options::*;
 
-use fallow_api::mutation::complete_file_digests;
-use fallow_api::mutation::{MAX_VERDICT_INPUT_BYTES, Operator, baseline_blocked_run_error};
-use fallow_api::{
-    AnalysisOptions, MutationRunOptions, MutationRunScope, ProgrammaticError,
-    apply_mutation_verdicts, plan_mutation, run_mutation, run_mutation_with_progress,
+use fallow_api::{run_mutation, run_mutation_with_progress};
+use fallow_config::OutputFormat;
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::mutation::run_exit_code;
+use fallow_mutation_runner::mutation::complete_file_digests;
+use fallow_mutation_runner::mutation::{
+    MAX_VERDICT_INPUT_BYTES, Operator, baseline_blocked_run_error,
+};
+use fallow_mutation_runner::{
+    MutationRunOptions, MutationRunScope, apply_mutation_verdicts, plan_mutation,
     validate_mutation_verdicts,
 };
-use fallow_config::OutputFormat;
-use fallow_engine::programmatic::mutation::run_exit_code;
+use fallow_output::ProgrammaticError;
 use fallow_output::{
     MutantStatus, MutationPlanOutput, MutationReport, serialize_mutation_inspect_json_output,
     serialize_mutation_json_output, serialize_mutation_plan_json_output,
@@ -82,7 +86,7 @@ pub fn inspect_flags(input: &MutationCliInput<'_>) -> String {
 /// The entries of `--mutants`, or none without the flag.
 fn authored_mutants(
     input: &MutationCliInput<'_>,
-) -> Result<Vec<fallow_api::AuthoredMutantSpec>, ProgrammaticError> {
+) -> Result<Vec<fallow_mutation_runner::AuthoredMutantSpec>, ProgrammaticError> {
     input.args.authored_mutants.as_deref().map_or_else(
         || Ok(Vec::new()),
         crate::mutation_authored_saved::read_authored_document,
@@ -454,7 +458,7 @@ fn recheck_selection(
 /// Saves the report for `fallow mutation inspect` and gives its path. A
 /// failed save is a warning, not a run error.
 fn save_report(analysis: &AnalysisOptions, value: &serde_json::Value) -> Option<PathBuf> {
-    match fallow_api::mutation::save_last_mutation_report(analysis, value) {
+    match fallow_mutation_runner::mutation::save_last_mutation_report(analysis, value) {
         Ok(path) => Some(path),
         Err(error) => {
             eprintln!(
@@ -540,7 +544,9 @@ fn replace_report_file(
 /// A failed removal is a warning: a later run without `--resume` replaces
 /// the journal.
 fn remove_journal(analysis: &AnalysisOptions, report: &MutationReport) {
-    if let Err(error) = fallow_api::mutation::remove_finished_mutation_journal(analysis, report) {
+    if let Err(error) =
+        fallow_mutation_runner::mutation::remove_finished_mutation_journal(analysis, report)
+    {
         eprintln!(
             "fallow: warning: the mutation journal of the complete run was not removed: {}",
             error.message
@@ -629,7 +635,7 @@ fn inspect_report_path(
         return Ok((report.to_path_buf(), input.root.to_path_buf()));
     }
     let saved_report = |root: &Path| {
-        fallow_api::mutation::last_mutation_report_path(&AnalysisOptions {
+        fallow_mutation_runner::mutation::last_mutation_report_path(&AnalysisOptions {
             root: Some(root.to_path_buf()),
             config_path: input.config_path.map(Path::to_path_buf),
             allow_remote_extends: input.allow_remote_extends,
@@ -737,23 +743,26 @@ fn add_replay(
         None => None,
     };
     let options = run_options(input)?;
-    let replay = fallow_api::replay_mutation(&fallow_api::MutationReplayOptions {
-        analysis: AnalysisOptions {
-            root: Some(root.to_path_buf()),
-            ..options.analysis
-        },
-        file: packet.location.file.clone(),
-        mutant_id: packet.location.mutant_id.clone(),
-        span: packet.location.span,
-        operator: fallow_api::mutation::Operator::from_name(&packet.location.operator),
-        export: flags.export.map(str::to_owned),
-        args,
-        runtime: options.runtime,
-        runner_config: options.runner_config,
-        runner_projects: options.runner_projects,
-        call_timeout,
-        runner_timeout: options.runner_timeout,
-    })?;
+    let replay =
+        fallow_mutation_runner::replay_mutation(&fallow_mutation_runner::MutationReplayOptions {
+            analysis: AnalysisOptions {
+                root: Some(root.to_path_buf()),
+                ..options.analysis
+            },
+            file: packet.location.file.clone(),
+            mutant_id: packet.location.mutant_id.clone(),
+            span: packet.location.span,
+            operator: fallow_mutation_runner::mutation::Operator::from_name(
+                &packet.location.operator,
+            ),
+            export: flags.export.map(str::to_owned),
+            args,
+            runtime: options.runtime,
+            runner_config: options.runner_config,
+            runner_projects: options.runner_projects,
+            call_timeout,
+            runner_timeout: options.runner_timeout,
+        })?;
     packet.replay = Some(replay);
     Ok(())
 }
@@ -769,7 +778,10 @@ fn run_inspect(
     let packet = inspect_report_path(input, report).and_then(|(path, root)| {
         let saved = crate::mutation_inspect::read_saved_report(&root, &path)?;
         if replay.is_some() {
-            fallow_api::mutation::id_epoch::require_current(saved.id_epoch, "replay report")?;
+            fallow_mutation_runner::mutation::id_epoch::require_current(
+                saved.id_epoch,
+                "replay report",
+            )?;
         }
         let document = crate::mutation_authored_saved::authored_document(authored_mutants)?;
         let mut packet = crate::mutation_inspect::inspect(&saved, mutant_id, &root, &document)?;
@@ -844,7 +856,7 @@ fn run_tasks(
         // Markdown can go into a PR comment, so it never holds a value.
         let markdown = matches!(input.output, OutputFormat::Markdown);
         let store = (!markdown)
-            .then(|| fallow_api::mutation::mutation_witness_store(&analysis))
+            .then(|| fallow_mutation_runner::mutation::mutation_witness_store(&analysis))
             .flatten();
         let values = |mutant_id: &str, input_id: &str| {
             store

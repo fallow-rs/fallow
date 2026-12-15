@@ -672,5 +672,5 @@ fn runtime_markdown(value: serde_json::Value) -> String {
         runtime_coverage: Some(production),
         ..fallow_output::HealthReport::default()
     };
-    fallow_api::build_health_markdown(&health, &fixture_path("coverage-gaps"))
+    fallow_output::build_health_markdown(&health, &fixture_path("coverage-gaps"))
 }

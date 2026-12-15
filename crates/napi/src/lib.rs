@@ -8,7 +8,8 @@
 )]
 
 use fallow_api as api;
-use fallow_api::run::{EnvSnapshot, HostInputs, Surface};
+use fallow_engine::duplicates::EngineCloneMetadata;
+use fallow_engine::programmatic::run::{EnvSnapshot, HostInputs, Surface};
 use napi::bindgen_prelude::{AsyncTask, JsObjectValue, ToNapiValue, Unknown};
 use napi::{Env, ScopedTask, Status};
 use napi_derive::napi;
@@ -229,7 +230,7 @@ struct CommonOptionsInput {
 fn map_common_options(
     input: CommonOptionsInput,
     env: EnvSnapshot,
-) -> napi::Result<api::AnalysisOptions> {
+) -> napi::Result<fallow_engine::programmatic::AnalysisOptions> {
     let threads = input
         .threads
         .map(usize::try_from)
@@ -242,7 +243,7 @@ fn map_common_options(
         })?;
 
     let type_aware = map_type_aware_options(input.type_aware)?;
-    Ok(api::AnalysisOptions {
+    Ok(fallow_engine::programmatic::AnalysisOptions {
         root: input.root.map(std::path::PathBuf::from),
         config_path: input.config_path.map(std::path::PathBuf::from),
         allow_remote_extends: input.allow_remote_extends.unwrap_or(false),
@@ -264,17 +265,19 @@ fn map_common_options(
         }),
         // A JS embedder cannot hold a Rust cancellation token, so the napi
         // surface never carries one.
-        ..api::AnalysisOptions::default()
+        ..fallow_engine::programmatic::AnalysisOptions::default()
     })
 }
 
-fn map_type_aware_options(input: Option<TypeAwareOptions>) -> napi::Result<api::TypeAwareOptions> {
+fn map_type_aware_options(
+    input: Option<TypeAwareOptions>,
+) -> napi::Result<fallow_engine::programmatic::TypeAwareOptions> {
     let Some(input) = input else {
-        return Ok(api::TypeAwareOptions::default());
+        return Ok(fallow_engine::programmatic::TypeAwareOptions::default());
     };
     let require = match input.require.as_deref() {
-        None | Some("best-effort") => api::TypeAwareRequire::BestEffort,
-        Some("complete") => api::TypeAwareRequire::Complete,
+        None | Some("best-effort") => fallow_config::TypeAwareRequire::BestEffort,
+        Some("complete") => fallow_config::TypeAwareRequire::Complete,
         Some(value) => {
             return Err(invalid_enum_value(
                 "typeAware.require",
@@ -283,7 +286,7 @@ fn map_type_aware_options(input: Option<TypeAwareOptions>) -> napi::Result<api::
             ));
         }
     };
-    Ok(api::TypeAwareOptions {
+    Ok(fallow_engine::programmatic::TypeAwareOptions {
         enabled: input.enabled,
         projects: input
             .projects
@@ -301,10 +304,13 @@ fn map_type_aware_options(input: Option<TypeAwareOptions>) -> napi::Result<api::
 /// literal the caller meant. Novel values get no suggestion, because a guess
 /// that is not one edit away is worse than the plain list.
 fn invalid_enum_value(field: &str, value: &str, allowed: &[&str]) -> napi::Error {
-    let suggestion = api::closest_match(&normalize_enum_literal(value), allowed.iter().copied())
-        .map_or_else(String::new, |nearest| {
-            format!(" (did you mean `{nearest}`?)")
-        });
+    let suggestion = fallow_config::levenshtein::closest_match(
+        &normalize_enum_literal(value),
+        allowed.iter().copied(),
+    )
+    .map_or_else(String::new, |nearest| {
+        format!(" (did you mean `{nearest}`?)")
+    });
     napi::Error::new(
         Status::InvalidArg,
         format!(
@@ -318,15 +324,17 @@ fn normalize_enum_literal(value: &str) -> String {
     value.trim().to_ascii_lowercase()
 }
 
-fn parse_duplication_mode(value: Option<String>) -> napi::Result<Option<api::DuplicationMode>> {
+fn parse_duplication_mode(
+    value: Option<String>,
+) -> napi::Result<Option<fallow_config::DetectionMode>> {
     let Some(value) = value else {
         return Ok(None);
     };
     match normalize_enum_literal(&value).as_str() {
-        "exact" | "strict" | "mild" => Ok(Some(api::DuplicationMode::Exact)),
-        "structural" => Ok(Some(api::DuplicationMode::Structural)),
-        "weak" => Ok(Some(api::DuplicationMode::Weak)),
-        "loose" | "semantic" => Ok(Some(api::DuplicationMode::Loose)),
+        "exact" | "strict" | "mild" => Ok(Some(fallow_config::DetectionMode::Exact)),
+        "structural" => Ok(Some(fallow_config::DetectionMode::Structural)),
+        "weak" => Ok(Some(fallow_config::DetectionMode::Weak)),
+        "loose" | "semantic" => Ok(Some(fallow_config::DetectionMode::Loose)),
         _ => Err(invalid_enum_value(
             "mode",
             &value,
@@ -404,34 +412,45 @@ fn parse_target_effort(value: Option<String>) -> napi::Result<Option<api::Target
     }
 }
 
-fn parse_selectors(field: &str, names: &[String]) -> napi::Result<api::SelectorSet> {
+fn parse_selectors(
+    field: &str,
+    names: &[String],
+) -> napi::Result<fallow_types::rules::SelectorSet> {
     use fallow_types::rules::{SELECTORS, SelectorSurface};
 
-    let mut selected = api::SelectorSet::empty();
+    let mut selected = fallow_types::rules::SelectorSet::empty();
     for name in names {
-        let selector = api::Selector::from_registry_selector(name).ok_or_else(|| {
-            let allowed = SELECTORS
-                .iter()
-                .filter(|row| row.surface == SelectorSurface::Registered)
-                .map(|row| row.flag)
-                .collect::<Vec<_>>();
-            invalid_enum_value(field, name, &allowed)
-        })?;
+        let selector =
+            fallow_types::rules::Selector::from_registry_selector(name).ok_or_else(|| {
+                let allowed = SELECTORS
+                    .iter()
+                    .filter(|row| row.surface == SelectorSurface::Registered)
+                    .map(|row| row.flag)
+                    .collect::<Vec<_>>();
+                invalid_enum_value(field, name, &allowed)
+            })?;
         selected.insert(selector);
     }
     Ok(selected)
 }
 
 impl DeadCodeOptions {
-    fn selection(&self) -> napi::Result<api::Selection<api::SelectorSet>> {
+    fn selection(
+        &self,
+    ) -> napi::Result<fallow_types::issue_filter_set::Selection<fallow_types::rules::SelectorSet>>
+    {
         match (&self.only, &self.skip) {
             (Some(_), Some(_)) => Err(napi::Error::new(
                 Status::InvalidArg,
                 "Use either `only` or `skip` for dead-code selectors.",
             )),
-            (Some(names), None) => Ok(api::Selection::Only(parse_selectors("only", names)?)),
-            (None, Some(names)) => Ok(api::Selection::AllExcept(parse_selectors("skip", names)?)),
-            (None, None) => Ok(api::Selection::Default),
+            (Some(names), None) => Ok(fallow_types::issue_filter_set::Selection::Only(
+                parse_selectors("only", names)?,
+            )),
+            (None, Some(names)) => Ok(fallow_types::issue_filter_set::Selection::AllExcept(
+                parse_selectors("skip", names)?,
+            )),
+            (None, None) => Ok(fallow_types::issue_filter_set::Selection::Default),
         }
     }
 }
@@ -719,8 +738,8 @@ impl ToApiOptions for ComplexityOptions {
     }
 }
 
-fn to_napi_error(env: Env, error: api::ProgrammaticError) -> napi::Error {
-    let api::ProgrammaticError {
+fn to_napi_error(env: Env, error: fallow_output::ProgrammaticError) -> napi::Error {
+    let fallow_output::ProgrammaticError {
         message,
         exit_code,
         code,
@@ -754,18 +773,22 @@ fn to_napi_error(env: Env, error: api::ProgrammaticError) -> napi::Error {
 #[derive(Debug)]
 #[doc(hidden)]
 pub enum ProgrammaticOutput {
-    DeadCode(Box<api::DeadCodeProgrammaticOutput>),
-    CircularDependencies(Box<api::CircularDependenciesProgrammaticOutput>),
-    BoundaryViolations(Box<api::BoundaryViolationsProgrammaticOutput>),
-    Architecture(Box<api::ArchitectureProgrammaticOutput>),
-    Duplication(Box<api::DuplicationProgrammaticOutput>),
-    FeatureFlags(Box<api::FeatureFlagsProgrammaticOutput>),
-    Health(Box<api::HealthProgrammaticOutput>),
-    SimilarCode(Box<api::SimilarCodeOutput>),
+    DeadCode(Box<fallow_output::runtime_output::DeadCodeProgrammaticOutput>),
+    CircularDependencies(
+        Box<fallow_output::runtime_output::CircularDependenciesProgrammaticOutput>,
+    ),
+    BoundaryViolations(Box<fallow_output::runtime_output::BoundaryViolationsProgrammaticOutput>),
+    Architecture(Box<fallow_output::runtime_output::ArchitectureProgrammaticOutput>),
+    Duplication(
+        Box<fallow_output::runtime_output::DuplicationProgrammaticOutput<EngineCloneMetadata>>,
+    ),
+    FeatureFlags(Box<fallow_output::runtime_output::FeatureFlagsProgrammaticOutput>),
+    Health(Box<fallow_output::runtime_output::HealthProgrammaticOutput>),
+    SimilarCode(Box<fallow_output::output_contracts::SimilarCodeOutput>),
 }
 
 impl ProgrammaticOutput {
-    fn serialize_json_compat(self) -> Result<serde_json::Value, api::ProgrammaticError> {
+    fn serialize_json_compat(self) -> Result<serde_json::Value, fallow_output::ProgrammaticError> {
         match self {
             Self::DeadCode(output) => api::serialize_dead_code_programmatic_json(*output),
             Self::CircularDependencies(output) => {
@@ -778,31 +801,33 @@ impl ProgrammaticOutput {
             Self::Duplication(output) => api::serialize_duplication_programmatic_json(*output),
             Self::FeatureFlags(output) => api::serialize_feature_flags_programmatic_json(*output),
             Self::Health(output) => api::serialize_health_programmatic_json(*output),
-            Self::SimilarCode(output) => {
-                api::serialize_similar_code_json_output(*output).map_err(|error| {
-                    api::ProgrammaticError::new(
+            Self::SimilarCode(output) => fallow_output::serialize_similar_code_json_output(*output)
+                .map_err(|error| {
+                    fallow_output::ProgrammaticError::new(
                         format!("failed to serialize similar-code output: {error}"),
                         2,
                     )
-                })
-            }
+                }),
         }
     }
 }
 
-type ProgrammaticWork =
-    Box<dyn FnOnce() -> Result<ProgrammaticOutput, api::ProgrammaticError> + Send + 'static>;
+type ProgrammaticWork = Box<
+    dyn FnOnce() -> Result<ProgrammaticOutput, fallow_output::ProgrammaticError> + Send + 'static,
+>;
 
 #[doc(hidden)]
 pub struct ProgrammaticTask {
     task: Option<ProgrammaticWork>,
-    error: Option<api::ProgrammaticError>,
+    error: Option<fallow_output::ProgrammaticError>,
 }
 
 impl ProgrammaticTask {
     fn new<F>(task: F) -> Self
     where
-        F: FnOnce() -> Result<ProgrammaticOutput, api::ProgrammaticError> + Send + 'static,
+        F: FnOnce() -> Result<ProgrammaticOutput, fallow_output::ProgrammaticError>
+            + Send
+            + 'static,
     {
         Self {
             task: Some(Box::new(task)),
@@ -844,9 +869,11 @@ impl<'task> ScopedTask<'task> for ProgrammaticTask {
                     .map(ToString::to_string)
                     .or_else(|| payload.downcast_ref::<String>().cloned())
                     .unwrap_or_else(|| "unknown panic".to_string());
-                let error =
-                    api::ProgrammaticError::new(format!("internal error (panic): {detail}"), 2)
-                        .with_code("FALLOW_PANIC");
+                let error = fallow_output::ProgrammaticError::new(
+                    format!("internal error (panic): {detail}"),
+                    2,
+                )
+                .with_code("FALLOW_PANIC");
                 let message = error.message.clone();
                 self.error = Some(error);
                 Err(napi::Error::new(Status::GenericFailure, message))
@@ -863,7 +890,8 @@ impl<'task> ScopedTask<'task> for ProgrammaticTask {
 
     fn reject(&mut self, env: &'task Env, err: napi::Error) -> napi::Result<Self::JsValue> {
         let error = self.error.take().unwrap_or_else(|| {
-            api::ProgrammaticError::new(err.reason.clone(), 2).with_code("FALLOW_NODE_ERROR")
+            fallow_output::ProgrammaticError::new(err.reason.clone(), 2)
+                .with_code("FALLOW_NODE_ERROR")
         });
         Err(to_napi_error(*env, error))
     }
@@ -1025,16 +1053,19 @@ mod tests {
 
     #[test]
     fn empty_only_selects_nothing_and_skip_does_not_opt_in() {
-        let empty = api::SelectorSet::empty();
+        let empty = fallow_types::rules::SelectorSet::empty();
         assert_eq!(
             DeadCodeOptions::default().selection().unwrap(),
-            api::Selection::Default
+            fallow_types::issue_filter_set::Selection::Default
         );
         let options = DeadCodeOptions {
             only: Some(vec![]),
             ..Default::default()
         };
-        assert_eq!(options.selection().unwrap(), api::Selection::Only(empty));
+        assert_eq!(
+            options.selection().unwrap(),
+            fallow_types::issue_filter_set::Selection::Only(empty)
+        );
         let options = DeadCodeOptions {
             skip: Some(vec!["unused-files".into()]),
             ..Default::default()
@@ -1042,7 +1073,9 @@ mod tests {
         let selection = options.selection().unwrap();
         assert_eq!(
             selection,
-            api::Selection::AllExcept(empty.with(api::Selector::UnusedFiles))
+            fallow_types::issue_filter_set::Selection::AllExcept(
+                empty.with(fallow_types::rules::Selector::UnusedFiles)
+            )
         );
         assert!(selection.explicit().is_empty());
     }
@@ -1101,10 +1134,10 @@ mod tests {
         assert!(options.analysis.explain);
         assert_eq!(
             options.selection,
-            api::Selection::Only(
-                api::SelectorSet::empty()
-                    .with(api::Selector::UnusedFiles)
-                    .with(api::Selector::UnusedDeps)
+            fallow_types::issue_filter_set::Selection::Only(
+                fallow_types::rules::SelectorSet::empty()
+                    .with(fallow_types::rules::Selector::UnusedFiles)
+                    .with(fallow_types::rules::Selector::UnusedDeps)
             )
         );
         assert_eq!(
@@ -1245,7 +1278,10 @@ mod tests {
         })
         .expect("options should map");
 
-        assert!(matches!(options.mode, Some(api::DuplicationMode::Loose)));
+        assert!(matches!(
+            options.mode,
+            Some(fallow_config::DetectionMode::Loose)
+        ));
         assert_eq!(options.near, Some(true));
         assert_eq!(options.min_tokens, Some(30));
         assert_eq!(options.min_lines, Some(4));
@@ -1368,14 +1404,15 @@ mod tests {
     fn programmatic_task_runs_once_and_preserves_compute_errors() {
         let project = tiny_dead_code_project();
         let options = api::DeadCodeOptions {
-            analysis: api::AnalysisOptions {
+            analysis: fallow_engine::programmatic::AnalysisOptions {
                 root: Some(project.path().to_path_buf()),
                 no_cache: true,
                 threads: Some(1),
-                ..api::AnalysisOptions::default()
+                ..fallow_engine::programmatic::AnalysisOptions::default()
             },
-            selection: api::Selection::Only(
-                api::SelectorSet::empty().with(api::Selector::UnusedExports),
+            selection: fallow_types::issue_filter_set::Selection::Only(
+                fallow_types::rules::SelectorSet::empty()
+                    .with(fallow_types::rules::Selector::UnusedExports),
             ),
             ..api::DeadCodeOptions::default()
         };
@@ -1396,7 +1433,8 @@ mod tests {
         assert!(consumed.reason.contains("already consumed"));
 
         let mut failing_task = ProgrammaticTask::new(|| {
-            Err(api::ProgrammaticError::new("analysis failed", 2).with_code("FALLOW_TEST_FAILURE"))
+            Err(fallow_output::ProgrammaticError::new("analysis failed", 2)
+                .with_code("FALLOW_TEST_FAILURE"))
         });
 
         let error = failing_task.compute().expect_err("task should fail");

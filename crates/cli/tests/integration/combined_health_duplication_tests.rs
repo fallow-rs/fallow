@@ -90,10 +90,10 @@ fn health_section(mut envelope: serde_json::Value) -> serde_json::Value {
 
 fn combined_health(root: &Path, score: bool) -> serde_json::Value {
     let api = fallow_api::run_combined(&fallow_api::CombinedOptions {
-        analysis: fallow_api::AnalysisOptions {
+        analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(root.to_path_buf()),
             no_cache: true,
-            ..fallow_api::AnalysisOptions::default()
+            ..fallow_engine::programmatic::AnalysisOptions::default()
         },
         health_options: fallow_api::ComplexityOptions {
             complexity: true,

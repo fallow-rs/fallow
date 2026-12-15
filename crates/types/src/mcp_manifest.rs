@@ -1179,24 +1179,6 @@ pub const CAPABILITY_PARITY: &[CapabilityParityRow] = &[
         ),
     },
     CapabilityParityRow {
-        capability: "project readiness doctor",
-        api_runner: Some("run_doctor"),
-        napi_export: None,
-        mcp_tool: None,
-        omission_note: Some(
-            "Read-only project readiness is available through the CLI and Rust api. The initial contract has no napi export or dedicated MCP tool; agents can invoke `fallow doctor --format json --quiet` as a subprocess.",
-        ),
-    },
-    CapabilityParityRow {
-        capability: "readiness with explicit cache directory",
-        api_runner: Some("run_doctor_with_cache_dir"),
-        napi_export: None,
-        mcp_tool: None,
-        omission_note: Some(
-            "Rust api variant for hosts that supply an explicit cache directory. The value wins over FALLOW_CACHE_DIR and cache.dir, and run_doctor already honors FALLOW_CACHE_DIR. No napi export or dedicated MCP tool.",
-        ),
-    },
-    CapabilityParityRow {
         capability: "mutation testing",
         api_runner: Some("run_mutation"),
         napi_export: None,
@@ -1220,7 +1202,7 @@ pub const CAPABILITY_PARITY: &[CapabilityParityRow] = &[
         napi_export: None,
         mcp_tool: Some("mutation_plan"),
         omission_note: Some(
-            "Static mutation plan that runs no tests. MCP calls fallow_api::plan_mutation in process; plan_mutation is not a run_* runner, and the napi addon has no mutation surface in version 1.",
+            "Static mutation plan that runs no tests. MCP calls fallow_mutation_runner::plan_mutation in process; plan_mutation is not a run_* runner, and the napi addon has no mutation surface in version 1.",
         ),
     },
     CapabilityParityRow {

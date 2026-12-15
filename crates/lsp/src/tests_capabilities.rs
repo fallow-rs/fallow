@@ -52,8 +52,8 @@ fn analysis_complete_params_collapses_boundary_subresults() {
             public_files: vec![],
         })],
         boundary_coverage_violations: vec![
-            fallow_api::editor_results::BoundaryCoverageViolationFinding::with_actions(
-                fallow_api::editor_results::BoundaryCoverageViolation {
+            crate::editor::editor_results::BoundaryCoverageViolationFinding::with_actions(
+                crate::editor::editor_results::BoundaryCoverageViolation {
                     path: "/unzoned.ts".into(),
                     line: 2,
                     col: 0,
@@ -61,8 +61,8 @@ fn analysis_complete_params_collapses_boundary_subresults() {
             ),
         ],
         boundary_call_violations: vec![
-            fallow_api::editor_results::BoundaryCallViolationFinding::with_actions(
-                fallow_api::editor_results::BoundaryCallViolation {
+            crate::editor::editor_results::BoundaryCallViolationFinding::with_actions(
+                crate::editor::editor_results::BoundaryCallViolation {
                     path: "/domain.ts".into(),
                     line: 3,
                     col: 0,
@@ -99,7 +99,7 @@ fn analysis_complete_changed_since_scope_is_additive_and_structured() {
     let _: protocol::AnalysisCompleteParams =
         serde_json::from_value(legacy_json).expect("legacy completion remains accepted");
 
-    let packages = vec![fallow_api::PackageBaselineStatus {
+    let packages = vec![fallow_output::PackageBaselineStatus {
         workspace_root: "packages/web".to_owned(),
         reference: "main".to_owned(),
     }];

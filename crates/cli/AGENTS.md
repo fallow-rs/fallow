@@ -14,7 +14,7 @@ Use this file when editing `crates/cli/**`.
 - `fix/`: mutation logic for auto-fixes.
 - `health/`, `dupes.rs`, `coverage/`, `license/`: CLI-specific command orchestration over engine and API services.
 - `crates/engine/`: reusable analysis orchestration consumed by CLI commands.
-- `crates/api/`: programmatic facade used by the CLI and host integrations.
+- `crates/api/`: typed programmatic runs for the CLI and host integrations.
 - `crates/output/`: shared report and serialization contracts.
 
 ## Rules

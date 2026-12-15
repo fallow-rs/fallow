@@ -72,7 +72,7 @@ test("LSP changes select the save-to-publish lab", () => {
   assert.deepEqual(names(selectFastTargets(["crates/benchmarks/benches/lsp_save_publish.rs"])), [
     "lsp_save_publish",
   ]);
-  assert.deepEqual(names(selectFastTargets(["crates/api/src/editor.rs"])), [
+  assert.deepEqual(names(selectFastTargets(["crates/lsp/src/editor/mod.rs"])), [
     "lsp_save_publish",
     "programmatic_stable",
   ]);

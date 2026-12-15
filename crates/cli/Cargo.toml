@@ -41,7 +41,7 @@ required-features = ["test-sidecar-key"]
 
 [features]
 # Keep the default feature sets identical in CLI and workspace builds.
-mutation = ["dep:fallow-mutation", "fallow-api/mutation", "fallow-engine/mutation"]
+mutation = ["dep:fallow-mutation-runner", "dep:fallow-mutation", "fallow-api/mutation", "fallow-engine/mutation"]
 default = ["mutation", "viz", "connect", "coverage", "fallow-api/default", "fallow-engine/default"]
 connect = ["dep:fallow-connect", "fallow-engine/remote-extends", "fallow-api/remote-extends", "fallow-api/release-signatures"]
 network = ["connect"]
@@ -78,6 +78,7 @@ fallow-connect = { workspace = true, optional = true }
 fallow-api = { workspace = true, default-features = false }
 fallow-engine = { workspace = true, default-features = false, features = ["analysis"] }
 fallow-io = { workspace = true }
+fallow-mutation-runner = { workspace = true, optional = true }
 fallow-mutation = { workspace = true, optional = true }
 fallow-config = { workspace = true }
 fallow-output = { workspace = true, features = ["host-color"] }

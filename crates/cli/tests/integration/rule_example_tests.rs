@@ -1,7 +1,7 @@
 //! Each example project of `fallow explain` reports the rule that it
 //! illustrates, at the same location in each output format.
 //!
-//! The examples are in `crates/api/rule-examples/`. `fallow explain` and the
+//! The examples are in `crates/output/rule-examples/`. `fallow explain` and the
 //! rule pages of the docs show their files, so an example that no longer
 //! reports its rule would teach the wrong code.
 //!
@@ -26,9 +26,8 @@ use std::fmt;
 use std::fs;
 use std::path::Path;
 
-use fallow_api::{
-    ExampleAnchor, ExampleFile, RuleExample, all_rules, bare_rule_id, rule_command, rule_examples,
-};
+use fallow_output::explain::examples::{ExampleAnchor, ExampleFile, RuleExample, rule_examples};
+use fallow_output::explain::{all_rules, bare_rule_id, rule_command};
 use fallow_output::{issue_output_contract_by_code, issue_output_contracts};
 use serde_json::Value;
 use tempfile::TempDir;

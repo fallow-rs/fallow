@@ -6,10 +6,13 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use fallow_api::{
-    AnalysisOptions, DeadCodeOptions, Selection, Selector, SelectorSet, run_boundary_violations,
-    run_circular_dependencies, run_dead_code, serialize_boundary_violations_programmatic_json,
+    DeadCodeOptions, run_boundary_violations, run_circular_dependencies, run_dead_code,
+    serialize_boundary_violations_programmatic_json,
     serialize_circular_dependencies_programmatic_json, serialize_dead_code_programmatic_json,
 };
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_types::issue_filter_set::Selection;
+use fallow_types::rules::{Selector, SelectorSet};
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
 
@@ -26,7 +29,7 @@ use super::{
     run_inputs::{ToolProduction, TypedTool, typed_call},
     run_tool, typed_validation_error_body,
 };
-use fallow_api::run::EnvSnapshot;
+use fallow_engine::programmatic::run::EnvSnapshot;
 
 /// Run `analyze` through the typed API when parameters map cleanly to the
 /// programmatic contract, falling back to the CLI for CLI-only surfaces.

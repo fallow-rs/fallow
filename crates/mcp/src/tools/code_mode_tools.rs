@@ -10,12 +10,14 @@ use crate::params::{
     TraceFileParams,
 };
 
-use fallow_api::run::EnvSnapshot;
 use fallow_api::{
-    AnalysisOptions, CombinedOptions, ComplexityOptions, CoverageInputs, DuplicationMode,
-    DuplicationOptions, run_combined, serialize_combined_programmatic_json,
-    serialize_explain_programmatic_json,
+    CombinedOptions, ComplexityOptions, CoverageInputs, DuplicationOptions, run_combined,
+    serialize_combined_programmatic_json,
 };
+use fallow_config::DetectionMode as DuplicationMode;
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::run::EnvSnapshot;
+use fallow_output::explain::serialize_explain_programmatic_json;
 
 use super::super::{
     VALID_DUPES_MODES,
@@ -141,7 +143,7 @@ impl CodeModeTool {
             .iter()
             .flat_map(|(alias, wire)| [*alias, *wire])
             .collect();
-        fallow_api::closest_match(name, names).map_or_else(
+        fallow_config::levenshtein::closest_match(name, names).map_or_else(
             || format!("unsupported code mode fallow tool '{name}'"),
             |nearest| {
                 format!("unsupported code mode fallow tool '{name}'; did you mean '{nearest}'?")

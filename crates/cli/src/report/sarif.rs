@@ -43,7 +43,7 @@ pub fn api_sarif_document(
     root: &Path,
     rules: &RulesConfig,
 ) -> serde_json::Value {
-    fallow_api::build_sarif(results, root, rules, &sarif_rule)
+    fallow_output::build_dead_code_sarif(results, root, rules, &sarif_rule)
 }
 
 /// The duplication input of a multi-run SARIF document, with the rule
@@ -382,11 +382,14 @@ fn envelope_sarif_document_with_context(
         && let Ok(report) = DuplicationReport::deserialize(envelope)
     {
         let sarif = resolver.map_or_else(
-            || fallow_api::build_duplication_sarif(&report, root, &sarif_rule),
+            || fallow_output::build_duplication_sarif(&report, root, &sarif_rule),
             |resolver| {
-                fallow_api::build_grouped_duplication_sarif(&report, root, &sarif_rule, |group| {
-                    super::dupes_grouping::largest_owner(group, root, resolver)
-                })
+                fallow_output::build_grouped_duplication_sarif(
+                    &report,
+                    root,
+                    &sarif_rule,
+                    |group| super::dupes_grouping::largest_owner(group, root, resolver),
+                )
             },
         );
         return sarif;
@@ -560,8 +563,8 @@ fn saved_audit_sarif(
         .ok()
         .flatten();
     let clone_grades = audit_clone_sarif_grades_of(envelope);
-    Some(fallow_api::build_audit_sarif(
-        fallow_api::AuditSarifOutputInput {
+    Some(fallow_output::audit_output::build_audit_sarif(
+        fallow_output::audit_output::AuditSarifOutputInput {
             dead_code: dead_code.as_ref(),
             duplication: duplication
                 .as_ref()
@@ -647,7 +650,7 @@ fn annotate_saved_sarif_grouping(
         EnvelopeKind::Health | EnvelopeKind::Dupes => "group",
         _ => "owner",
     };
-    fallow_api::annotate_sarif_results(sarif, property, |uri| {
+    fallow_output::annotate_sarif_results(sarif, property, |uri| {
         let decoded = uri.replace("%5B", "[").replace("%5D", "]");
         grouping::resolve_owner(Path::new(&decoded), Path::new(""), resolver)
     });
@@ -751,7 +754,7 @@ fn envelope_sarif_base_with_config(
             api_sarif_document(&AnalysisResults::default(), root, &rules)
         }
         EnvelopeKind::Dupes => {
-            fallow_api::build_duplication_sarif(&DuplicationReport::default(), root, &sarif_rule)
+            fallow_output::build_duplication_sarif(&DuplicationReport::default(), root, &sarif_rule)
         }
         EnvelopeKind::Health => {
             api_health_sarif_document(&fallow_output::HealthReport::default(), root)
@@ -760,7 +763,7 @@ fn envelope_sarif_base_with_config(
             let mut document = api_sarif_document(&AnalysisResults::default(), root, &rules);
             merge_sarif_rules(
                 &mut document,
-                &fallow_api::build_duplication_sarif(
+                &fallow_output::build_duplication_sarif(
                     &DuplicationReport::default(),
                     root,
                     &sarif_rule,
@@ -930,7 +933,7 @@ pub(super) fn print_grouped_sarif(
     let mut sarif = api_sarif_document(results, root, rules);
     annotate_type_aware_sarif(&mut sarif, type_aware);
     annotate_config_pattern_sarif(&mut sarif, workspace_diagnostics);
-    fallow_api::annotate_sarif_results(&mut sarif, "owner", |uri| {
+    fallow_output::annotate_sarif_results(&mut sarif, "owner", |uri| {
         let decoded = uri.replace("%5B", "[").replace("%5D", "]");
         grouping::resolve_owner(Path::new(&decoded), Path::new(""), resolver)
     });
@@ -939,7 +942,7 @@ pub(super) fn print_grouped_sarif(
 }
 
 pub(super) fn print_duplication_sarif(report: &DuplicationReport, root: &Path) -> ExitCode {
-    let sarif = fallow_api::build_duplication_sarif(report, root, &sarif_rule);
+    let sarif = fallow_output::build_duplication_sarif(report, root, &sarif_rule);
     emit_json(&sarif, "SARIF")
 }
 
@@ -948,9 +951,10 @@ pub(super) fn print_grouped_duplication_sarif(
     root: &Path,
     resolver: &OwnershipResolver,
 ) -> ExitCode {
-    let sarif = fallow_api::build_grouped_duplication_sarif(report, root, &sarif_rule, |group| {
-        super::dupes_grouping::largest_owner(group, root, resolver)
-    });
+    let sarif =
+        fallow_output::build_grouped_duplication_sarif(report, root, &sarif_rule, |group| {
+            super::dupes_grouping::largest_owner(group, root, resolver)
+        });
     emit_json(&sarif, "SARIF")
 }
 
@@ -959,7 +963,7 @@ pub fn api_health_sarif_document(
     report: &fallow_output::HealthReport,
     root: &Path,
 ) -> serde_json::Value {
-    fallow_api::build_health_sarif(report, root, &sarif_rule)
+    fallow_output::build_health_sarif(report, root, &sarif_rule)
 }
 
 pub(super) fn print_health_sarif(
@@ -980,7 +984,7 @@ pub(super) fn print_grouped_health_sarif(
 ) -> ExitCode {
     let mut sarif = api_health_sarif_document(report, root);
     annotate_type_aware_sarif(&mut sarif, type_aware);
-    fallow_api::annotate_sarif_results(&mut sarif, "group", |uri| {
+    fallow_output::annotate_sarif_results(&mut sarif, "group", |uri| {
         let decoded = uri.replace("%5B", "[").replace("%5D", "]");
         grouping::resolve_owner(Path::new(&decoded), Path::new(""), resolver)
     });

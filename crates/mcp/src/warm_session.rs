@@ -10,7 +10,7 @@
 use std::ffi::OsString;
 use std::sync::Arc;
 
-use fallow_api::warm_parse::{self, WarmParseLimits, WarmParseStore};
+use fallow_engine::warm_parse::{self, WarmParseLimits, WarmParseStore};
 
 /// Set this variable to `0`, `false`, `off` or `no` to turn the store off.
 pub const WARM_SESSION_ENV: &str = "FALLOW_MCP_WARM_SESSION";

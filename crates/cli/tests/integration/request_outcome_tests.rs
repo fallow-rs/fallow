@@ -874,10 +874,10 @@ fn the_typed_route_publishes_the_cli_changed_since_object() {
         ]));
         let typed = fallow_api::serialize_dead_code_programmatic_json(
             fallow_api::run_dead_code(&fallow_api::DeadCodeOptions {
-                analysis: fallow_api::AnalysisOptions {
+                analysis: fallow_engine::programmatic::AnalysisOptions {
                     root: Some(root_path.to_path_buf()),
                     ambient_changed_since: Some(git_ref.to_owned()),
-                    ..fallow_api::AnalysisOptions::default()
+                    ..fallow_engine::programmatic::AnalysisOptions::default()
                 },
                 ..fallow_api::DeadCodeOptions::default()
             })
@@ -913,11 +913,11 @@ fn the_typed_route_publishes_the_cli_changed_since_object() {
 fn the_typed_route_fails_on_an_explicit_ref_that_does_not_resolve() {
     let repo = committed_project();
     let err = fallow_api::run_dead_code(&fallow_api::DeadCodeOptions {
-        analysis: fallow_api::AnalysisOptions {
+        analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(repo.path().to_path_buf()),
             changed_since: Some("refs/heads/does-not-exist".to_owned()),
             ambient_changed_since: Some("HEAD".to_owned()),
-            ..fallow_api::AnalysisOptions::default()
+            ..fallow_engine::programmatic::AnalysisOptions::default()
         },
         ..fallow_api::DeadCodeOptions::default()
     })

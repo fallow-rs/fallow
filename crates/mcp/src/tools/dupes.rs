@@ -3,10 +3,9 @@ use std::sync::atomic::AtomicBool;
 
 use crate::params::FindDupesParams;
 
-use fallow_api::run::EnvSnapshot;
-use fallow_api::{
-    AnalysisOptions, DuplicationOptions, run_duplication, serialize_duplication_programmatic_json,
-};
+use fallow_api::{DuplicationOptions, run_duplication, serialize_duplication_programmatic_json};
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::run::EnvSnapshot;
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
 
@@ -222,7 +221,7 @@ fn push_dupes_toggle_flags(args: &mut Vec<String>, params: &FindDupesParams) {
 
 #[cfg(test)]
 mod tests {
-    use fallow_api::DuplicationMode;
+    use fallow_config::DetectionMode as DuplicationMode;
     use rmcp::model::ContentBlock;
 
     use super::*;

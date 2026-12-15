@@ -21,7 +21,7 @@ use crate::audit_keys::{
 };
 use crate::audit_moved::{MovedDeadCode, moved_dead_code_keys};
 use crate::diff_risk::clones::{AcceptedCloneGroup, BaseCloneGroup};
-use crate::{AuditAttribution, AuditSummary, AuditVerdict};
+use fallow_output::audit_output::{AuditAttribution, AuditSummary, AuditVerdict};
 
 /// Which diff decided the new-only duplication demotion, so output can name
 /// where a demotion came from (issue #2220).

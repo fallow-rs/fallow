@@ -1,7 +1,7 @@
 //! The example project of each rule: a small project that makes the rule
 //! report a finding.
 //!
-//! The files are in `crates/api/rule-examples/<rule>/`, where `<rule>` is the
+//! The files are in `crates/output/rule-examples/<rule>/`, where `<rule>` is the
 //! rule id without its namespace prefix:
 //!
 //! - `files/` holds the project. For a rule of the `audit` command, it holds
@@ -14,13 +14,13 @@
 //!   `anchor` is `"file-level"` for a rule whose finding is on a whole file.
 //!   Without it, the finding is on a line of the example code.
 //!
-//! `explain_examples_table.rs` embeds the files. The CLI integration test `rule_example_tests`
+//! `examples_table.rs` embeds the files. The CLI integration test `rule_example_tests`
 //! runs fallow on each project and checks that the rule reports it, so an
 //! example cannot go stale.
 
 use crate::explain::{RuleDef, bare_rule_id};
 
-#[path = "explain_examples_table.rs"]
+#[path = "examples_table.rs"]
 mod table;
 
 /// One file of an example project.
@@ -74,11 +74,11 @@ pub fn rule_example(rule: &RuleDef) -> Option<&'static RuleExample> {
     rule_examples().iter().find(|example| example.rule == bare)
 }
 
-fn visible(files: &[ExampleFile]) -> Vec<fallow_output::ExplainExampleFile> {
+fn visible(files: &[ExampleFile]) -> Vec<crate::ExplainExampleFile> {
     files
         .iter()
         .filter(|file| !file.hidden)
-        .map(|file| fallow_output::ExplainExampleFile {
+        .map(|file| crate::ExplainExampleFile {
             path: file.path.to_string(),
             code: file.code.to_string(),
         })
@@ -90,8 +90,8 @@ fn visible(files: &[ExampleFile]) -> Vec<fallow_output::ExplainExampleFile> {
 pub(crate) fn visible_example_files(
     rule: &RuleDef,
 ) -> (
-    Vec<fallow_output::ExplainExampleFile>,
-    Vec<fallow_output::ExplainExampleFile>,
+    Vec<crate::ExplainExampleFile>,
+    Vec<crate::ExplainExampleFile>,
 ) {
     rule_example(rule).map_or_else(
         || (Vec::new(), Vec::new()),
@@ -100,5 +100,5 @@ pub(crate) fn visible_example_files(
 }
 
 #[cfg(test)]
-#[path = "explain_examples_tests.rs"]
+#[path = "examples_tests.rs"]
 mod tests;

@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 use super::*;
 
 /// The session of `root` with the editor setting `production`.
-fn load_session(root: &Path, production: Option<bool>) -> fallow_api::EditorAnalysisSession {
+fn load_session(root: &Path, production: Option<bool>) -> crate::editor::EditorAnalysisSession {
     let options = LspInitializationOptions {
         production,
         ..LspInitializationOptions::default()

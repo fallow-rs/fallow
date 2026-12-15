@@ -104,7 +104,7 @@ pub fn audit_run_notices(result: &crate::audit::AuditResult) -> Vec<WorkspaceDia
             .as_ref()
             .map(|health| health.workspace_diagnostics.as_slice()),
     ];
-    fallow_api::audit_run_notices(sections.into_iter().flatten())
+    fallow_output::audit_output::audit_run_notices(sections.into_iter().flatten())
 }
 
 #[cfg(test)]

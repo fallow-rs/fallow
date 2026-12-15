@@ -15,7 +15,8 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use fallow_api::{AuthoredMutantSpec, ProgrammaticError};
+use fallow_mutation_runner::AuthoredMutantSpec;
+use fallow_output::ProgrammaticError;
 use fallow_output::{
     AuthoredMutantResult, AuthoredNotAppliedReason, MutantStatus, MutationAuthoredOutput,
     MutationRecheck, MutationRecheckMutant, MutationRecheckOutcome, MutationReport,
@@ -337,7 +338,10 @@ pub fn select(
 ) -> Result<Selection, ProgrammaticError> {
     let bytes = read_report_bytes(path)?;
     let report = parse_saved_report(&bytes)?;
-    fallow_api::mutation::id_epoch::require_current(report.id_epoch, "--recheck report")?;
+    fallow_mutation_runner::mutation::id_epoch::require_current(
+        report.id_epoch,
+        "--recheck report",
+    )?;
     if report.kind.as_deref() == Some("mutation-plan") {
         return Err(report_input_error(
             "the file is a mutation plan, which has no test results; pass a saved `fallow mutation --format json` report",

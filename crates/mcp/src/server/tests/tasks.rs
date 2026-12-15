@@ -137,7 +137,7 @@ fn request_meta(tasks: bool) -> serde_json::Value {
 
 fn write_script(dir: &std::path::Path, body: &str) -> std::path::PathBuf {
     let binary = dir.join("fake-fallow");
-    fallow_api::stub_executable::write_stub_executable(&binary, &format!("#!/bin/sh\n{body}\n"));
+    fallow_engine::stub_executable::write_stub_executable(&binary, &format!("#!/bin/sh\n{body}\n"));
     binary
 }
 

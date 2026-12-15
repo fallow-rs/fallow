@@ -1,6 +1,6 @@
 use crate::params::ExplainParams;
 
-use fallow_api::serialize_explain_programmatic_json;
+use fallow_output::explain::serialize_explain_programmatic_json;
 use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 

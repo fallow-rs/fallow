@@ -1,12 +1,16 @@
 //! Schema-side aliases for fallow's top-level JSON output contract.
 
 #[cfg(test)]
-use fallow_api::{CombinedOutput, FallowOutput};
+use fallow_engine::duplicates::EngineCloneMetadata;
 #[cfg(test)]
 use fallow_output::CombinedMeta;
+#[cfg(test)]
+use fallow_output::output_contracts::{CombinedOutput, FallowOutput};
 
 #[cfg(test)]
-fn serialize_root_output(output: FallowOutput) -> Result<serde_json::Value, serde_json::Error> {
+fn serialize_root_output(
+    output: FallowOutput<EngineCloneMetadata>,
+) -> Result<serde_json::Value, serde_json::Error> {
     let mut value = serde_json::to_value(output)?;
     fallow_output::attach_telemetry_meta(
         &mut value,
@@ -43,7 +47,7 @@ mod tests {
         }
     }
 
-    fn combined_output() -> CombinedOutput {
+    fn combined_output() -> CombinedOutput<EngineCloneMetadata> {
         CombinedOutput {
             package_baselines: Vec::new(),
             gate_outcomes: None,

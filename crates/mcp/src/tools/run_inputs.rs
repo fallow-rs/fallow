@@ -12,10 +12,10 @@
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use fallow_api::AnalysisOptions;
+use fallow_engine::programmatic::AnalysisOptions;
 #[cfg(test)]
-use fallow_api::run::ProgrammaticEntry;
-use fallow_api::run::{EnvSnapshot, HostInputs, Surface};
+use fallow_engine::programmatic::run::ProgrammaticEntry;
+use fallow_engine::programmatic::run::{EnvSnapshot, HostInputs, Surface};
 
 use super::api_runtime::{EnvScope, SharedParams, shared_analysis_options};
 

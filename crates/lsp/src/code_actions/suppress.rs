@@ -20,8 +20,8 @@ use std::path::Path;
 use ls_types::*;
 use rustc_hash::FxHashSet;
 
-use fallow_api::EditorAnalysisResults as AnalysisResults;
-use fallow_api::editor_results::SecurityFindingKind;
+use crate::editor::EditorAnalysisResults as AnalysisResults;
+use crate::editor::editor_results::SecurityFindingKind;
 
 use crate::diagnostics::security::{security_diagnostic, security_label, security_token};
 use crate::position::PositionMapper;
@@ -203,7 +203,7 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    use fallow_api::editor_results::{SecurityFinding, SecurityFindingKind, SecuritySeverity};
+    use crate::editor::editor_results::{SecurityFinding, SecurityFindingKind, SecuritySeverity};
 
     fn test_root() -> PathBuf {
         if cfg!(windows) {
@@ -219,7 +219,7 @@ mod tests {
             stable_finding_id: None,
             stable_group_id: None,
             stable_id_input: None,
-            candidate: fallow_api::editor_results::SecurityCandidate::default(),
+            candidate: crate::editor::editor_results::SecurityCandidate::default(),
             taint_flow: None,
             attack_surface: None,
             kind: SecurityFindingKind::TaintedSink,
@@ -246,7 +246,7 @@ mod tests {
             stable_finding_id: None,
             stable_group_id: None,
             stable_id_input: None,
-            candidate: fallow_api::editor_results::SecurityCandidate::default(),
+            candidate: crate::editor::editor_results::SecurityCandidate::default(),
             taint_flow: None,
             attack_surface: None,
             kind: SecurityFindingKind::ClientServerLeak,

@@ -32,15 +32,12 @@ supply engine data, such as clone fingerprints and the audit base snapshot.
 Keep those dependencies in the API. CLI, MCP and Node consumers use the
 same projection at the JSON boundary.
 
-## Text and CodeClimate formats in `fallow-api`
+## Text and CodeClimate formats
 
-| Site | What it builds | Verdict |
-|---|---|---|
-| `crates/api/src/markdown_output.rs:1088` (`build_grouped_markdown`), `:1329`, `:1540`, `:1605` | Markdown | move after the JSON envelopes; no known need |
-| `crates/api/src/compact_output.rs:205` (`build_compact_lines`), `:745`, `:758`, `:803` | the compact lines | move after the JSON envelopes; no known need |
-| `crates/api/src/dead_code_codeclimate.rs:1459` (`build_codeclimate`) and its `dead_code_codeclimate_*.rs` parts | dead-code CodeClimate | move after the JSON envelopes; no known need |
-| `crates/api/src/health_codeclimate.rs:213` (`build_health_codeclimate`) | health CodeClimate | move after the JSON envelopes; no known need |
-| `crates/api/src/dupes_output.rs:448` (`build_duplication_codeclimate`) | duplication CodeClimate | move after the JSON envelopes; no known need |
+`fallow-output` builds Markdown, compact text and CodeClimate reports.
+`crates/engine/src/clone_metadata.rs` supplies fingerprints and names for
+duplication reports. The formatters take this information through the
+`CloneMetadata` trait in `crates/output/src/dupes_output.rs`.
 
 ## Saved-envelope renderers of `fallow report --from`
 

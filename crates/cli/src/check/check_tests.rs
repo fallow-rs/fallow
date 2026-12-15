@@ -93,7 +93,7 @@ fn the_type_aware_decision_applies_the_private_type_leak_default() {
 #[test]
 fn dependency_findings_are_reported_without_filters_or_with_a_dependency_filter() {
     let reports = |filters: &IssueFilters| {
-        fallow_api::Selection::from_flags(filters.selected)
+        fallow_types::issue_filter_set::Selection::from_flags(filters.selected)
             .selected()
             .reports_dependency_findings()
     };
@@ -585,7 +585,7 @@ fn apply_all_filter_types_simultaneously() {
     );
 
     let f = IssueFilters {
-        selected: fallow_api::Selection::Default.selected(),
+        selected: fallow_types::issue_filter_set::Selection::Default.selected(),
         ..IssueFilters::default()
     };
     let total_before = results.total_issues();

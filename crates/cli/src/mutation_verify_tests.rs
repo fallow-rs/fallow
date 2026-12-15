@@ -4,8 +4,9 @@
 use std::fmt::Write as _;
 use std::process::ExitCode;
 
-use fallow_api::{MutationVerifyTestsOptions, ProgrammaticError};
 use fallow_config::OutputFormat;
+use fallow_mutation_runner::MutationVerifyTestsOptions;
+use fallow_output::ProgrammaticError;
 use fallow_output::{
     MutationClaimRunOutcome, MutationClaimSide, MutationVerifyFileRun,
     MutationVerifyTestFileStatus, MutationVerifyTestVerdict, MutationVerifyTestsOutput,
@@ -16,7 +17,7 @@ use super::{INPUT_EXIT_CODE, MutationCliInput, emit_json, run_options};
 
 fn verify(input: &MutationCliInput<'_>) -> Result<MutationVerifyTestsOutput, ProgrammaticError> {
     let options = run_options(input)?;
-    fallow_api::verify_mutation_tests(&MutationVerifyTestsOptions {
+    fallow_mutation_runner::verify_mutation_tests(&MutationVerifyTestsOptions {
         analysis: options.analysis,
         base: input.changed_since.map(str::to_owned),
         runtime: options.runtime,

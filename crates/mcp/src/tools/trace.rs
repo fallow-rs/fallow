@@ -6,16 +6,18 @@ use crate::params::{
     TraceImportPathParams,
 };
 
-use fallow_api::run::EnvSnapshot;
 use fallow_api::{
-    AnalysisOptions, DependencyUsageQuery, DuplicationOptions, SitePageRequest, TraceCloneOptions,
-    TraceCloneTarget, TraceDependencyOptions, TraceErrorOptions, TraceExportOptions,
-    TraceFileOptions, TraceImportPathOptions, run_trace_clone, run_trace_dependency,
-    run_trace_error, run_trace_export, run_trace_file, run_trace_import_path,
-    serialize_trace_clone_programmatic_json, serialize_trace_dependency_programmatic_json,
-    serialize_trace_error_programmatic_json, serialize_trace_export_programmatic_json,
-    serialize_trace_file_programmatic_json, serialize_trace_import_path_programmatic_json,
+    DuplicationOptions, TraceCloneOptions, TraceCloneTarget, TraceDependencyOptions,
+    TraceErrorOptions, TraceExportOptions, TraceFileOptions, TraceImportPathOptions,
+    run_trace_clone, run_trace_dependency, run_trace_error, run_trace_export, run_trace_file,
+    run_trace_import_path, serialize_trace_clone_programmatic_json,
+    serialize_trace_dependency_programmatic_json, serialize_trace_error_programmatic_json,
+    serialize_trace_export_programmatic_json, serialize_trace_file_programmatic_json,
+    serialize_trace_import_path_programmatic_json,
 };
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::run::EnvSnapshot;
+use fallow_types::trace_usage::{DependencyUsageQuery, SitePageRequest};
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
 

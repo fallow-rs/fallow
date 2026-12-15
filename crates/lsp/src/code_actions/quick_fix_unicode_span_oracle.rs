@@ -184,9 +184,9 @@ fn apply(lines: &[String], edits: &[TextEdit]) -> Result<Vec<String>, TestCaseEr
     Ok(result)
 }
 
-fn finding(path: &Path, case: &Case) -> fallow_api::editor_results::UnusedExportFinding {
-    fallow_api::editor_results::UnusedExportFinding::with_actions(
-        fallow_api::editor_results::UnusedExport {
+fn finding(path: &Path, case: &Case) -> crate::editor::editor_results::UnusedExportFinding {
+    crate::editor::editor_results::UnusedExportFinding::with_actions(
+        crate::editor::editor_results::UnusedExport {
             path: path.to_path_buf(),
             export_name: case.name.clone(),
             is_type_only: false,
@@ -238,7 +238,7 @@ fn check_file(case: &Case, disk_prefix: &str) -> Result<(), TestCaseError> {
         &results, &path, &uri, &cursor, &source,
     ));
 
-    if fallow_api::source_edits::SourceEditIndex::parse(&path, &source).is_none() {
+    if fallow_engine::source_edits::SourceEditIndex::parse(&path, &source).is_none() {
         prop_assert!(
             actions.is_empty(),
             "a quick fix for a document that does not parse"

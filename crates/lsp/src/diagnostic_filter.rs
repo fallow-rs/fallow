@@ -1,6 +1,6 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use fallow_api::PackageChangeScope;
+use fallow_engine::package_baselines::PackageChangeScope;
 use ls_types::{Diagnostic, NumberOrString, Uri};
 
 /// Drop diagnostics whose string `code` is in the `disabled` set in place.

@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use fallow_api::AnalysisOptions;
+use fallow_engine::programmatic::AnalysisOptions;
 use serde::de::DeserializeOwned;
 
 /// The production values a call can send: on, an explicit off, and unset.
