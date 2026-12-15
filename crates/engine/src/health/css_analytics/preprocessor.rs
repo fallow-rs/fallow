@@ -66,6 +66,7 @@ pub(super) fn merge_css_analytics(
         registered_custom_properties,
         declared_layers,
         populated_layers,
+        layer_imports,
         defined_font_faces,
         referenced_font_families,
         declaration_blocks,
@@ -107,6 +108,7 @@ pub(super) fn merge_css_analytics(
     );
     union_sorted(&mut into.declared_layers, declared_layers);
     union_sorted(&mut into.populated_layers, populated_layers);
+    into.layer_imports.extend(layer_imports);
     union_sorted(&mut into.defined_font_faces, defined_font_faces);
     union_sorted(&mut into.referenced_font_families, referenced_font_families);
     into.declaration_blocks.extend(declaration_blocks);

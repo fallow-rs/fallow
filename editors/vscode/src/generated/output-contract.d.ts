@@ -13118,8 +13118,9 @@ raw_style_values?: RawStyleValue[]
 /**
  * Unused CSS at-rule entities: an `@property` registered but never read via
  * `var()` in any stylesheet, or an `@layer` declared but never populated by
- * a block. Cleanup candidates (an `@property` can be read from JS; a layer
- * can be populated via `@import layer()`). Located by first definition.
+ * a block or `@import ... layer(...)`. Cleanup candidates (an `@property`
+ * can be read from JS; a layer can be populated dynamically or by an
+ * external stylesheet). Located by first definition.
  */
 unused_at_rules?: UnusedAtRule[]
 /**
@@ -13304,14 +13305,14 @@ referenced_keyframes: string[]
  */
 registered_custom_properties: string[]
 /**
- * Distinct cascade layers declared (via `@layer a, b;` statements or named
- * `@layer a { }` blocks), sorted.
+ * Distinct cascade layers declared (via `@layer a, b;` statements, named
+ * `@layer a { }` blocks, or `@import ... layer(a)` rules), sorted.
  */
 declared_layers: string[]
 /**
- * Distinct cascade layers populated by a named `@layer a { }` block, sorted.
- * A layer declared but never populated (and not imported into) is a
- * cleanup candidate.
+ * Distinct cascade layers directly populated by a named `@layer a { }`
+ * block or `@import ... layer(a)` rule, sorted. A declared layer is
+ * considered used when it or any descendant sublayer is populated.
  */
 populated_layers: string[]
 /**
@@ -13525,7 +13526,8 @@ raw_style_values: number
  */
 unused_property_registrations: number
 /**
- * Cascade layers declared but never populated by a block (located in
+ * Cascade layers declared by an ordering statement but never populated by
+ * a named block or `@import ... layer(...)` rule (located in
  * `unused_at_rules`). Cleanup candidates.
  */
 unused_layers: number

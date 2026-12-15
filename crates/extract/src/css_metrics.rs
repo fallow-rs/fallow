@@ -9,7 +9,7 @@
 //! Sass syntax recovers into a partial, inaccurate result rather than failing).
 //! A hard parse failure yields `None`.
 
-use cssparser::{Delimiter, Parser, ParserInput, parse_important};
+use cssparser::{Delimiter, Parser, ParserInput, parse_important, serialize_identifier};
 use lightningcss::declaration::DeclarationBlock;
 use lightningcss::printer::PrinterOptions;
 use lightningcss::properties::animation::AnimationName;
@@ -33,7 +33,8 @@ use lightningcss::visitor::{VisitTypes, Visitor};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use fallow_types::extract::{
-    CssAnalytics, CssCustomPropertyDefinition, CssDeclarationBlock, CssRawStyleValue, CssRuleMetric,
+    CssAnalytics, CssCustomPropertyDefinition, CssDeclarationBlock, CssImportLayer, CssLayerImport,
+    CssRawStyleValue, CssRuleMetric,
 };
 
 /// Selector component count above which a rule is considered over-complex.
@@ -60,6 +61,11 @@ pub const MAX_DECLARATION_BLOCKS: usize = 2000;
 /// Upper bound on per-file located raw values. One noisy compiled stylesheet
 /// should not dominate health or audit output.
 pub const MAX_RAW_STYLE_VALUES: usize = 200;
+
+/// Upper bound on cumulative cascade-layer name bytes recorded per stylesheet.
+/// Prevents adversarial deeply nested or long-parent `@layer` blocks from
+/// expanding memory quadratically.
+const MAX_LAYER_BYTES: usize = 256 * 1024;
 
 /// Mask for a single 10-bit CSS specificity component.
 const SPECIFICITY_COMPONENT_MASK: u32 = 0x3FF;
@@ -137,6 +143,9 @@ struct Accumulator {
     registered_custom_properties: FxHashSet<String>,
     declared_layers: FxHashSet<String>,
     populated_layers: FxHashSet<String>,
+    layer_bytes: usize,
+    layer_path: Vec<String>,
+    anonymous_layer_depth: usize,
     defined_font_faces: FxHashSet<String>,
     referenced_font_families: FxHashSet<String>,
     raw_style_value_keys: FxHashSet<String>,
@@ -298,13 +307,30 @@ fn walk_rules(rules: &[CssRule<'_>], depth: u8, acc: &mut Accumulator) {
             CssRule::Supports(rule) => walk_rules(&rule.rules.0, depth, acc),
             CssRule::Container(rule) => walk_rules(&rule.rules.0, depth, acc),
             CssRule::LayerBlock(rule) => {
-                // A named `@layer a { }` both declares and populates layer `a`.
+                // A named `@layer a { }` declares and populates `a` (qualified
+                // by any enclosing named layer blocks). Ancestor layers are
+                // matched against full populated paths during project analysis
+                // so deep flat dotted names stay linear in memory.
                 if let Some(name) = &rule.name {
-                    let name = layer_name_string(name);
-                    acc.declared_layers.insert(name.clone());
-                    acc.populated_layers.insert(name);
+                    let prev_len = acc.layer_path.len();
+                    acc.layer_path
+                        .extend(name.0.iter().map(|seg| serialize_layer_segment(seg)));
+                    if acc.anonymous_layer_depth == 0 {
+                        let full = acc.layer_path.join(".");
+                        insert_bounded_layer(
+                            full.clone(),
+                            &mut acc.declared_layers,
+                            &mut acc.layer_bytes,
+                        );
+                        insert_bounded_layer(full, &mut acc.populated_layers, &mut acc.layer_bytes);
+                    }
+                    walk_rules(&rule.rules.0, depth, acc);
+                    acc.layer_path.truncate(prev_len);
+                } else {
+                    acc.anonymous_layer_depth += 1;
+                    walk_rules(&rule.rules.0, depth, acc);
+                    acc.anonymous_layer_depth -= 1;
                 }
-                walk_rules(&rule.rules.0, depth, acc);
             }
             CssRule::MozDocument(rule) => walk_rules(&rule.rules.0, depth, acc),
             CssRule::StartingStyle(rule) => walk_rules(&rule.rules.0, depth, acc),
@@ -324,9 +350,39 @@ fn record_leaf_rule(rule: &CssRule<'_>, acc: &mut Accumulator) {
     match rule {
         CssRule::LayerStatement(stmt) => {
             // `@layer a, b, c;` declares ordering but populates nothing.
-            for name in &stmt.names {
-                acc.declared_layers.insert(layer_name_string(name));
+            if acc.anonymous_layer_depth == 0 {
+                for name in &stmt.names {
+                    let full = format_layer_name(&acc.layer_path, name);
+                    insert_bounded_layer(full, &mut acc.declared_layers, &mut acc.layer_bytes);
+                }
             }
+        }
+        CssRule::Import(import) => {
+            // Top-level `@import` rules populate a named cascade layer when
+            // `layer(name)` is present and carry layer context into imported
+            // local stylesheets during project analysis.
+            let layer = match &import.layer {
+                None => CssImportLayer::Unlayered,
+                Some(None) => CssImportLayer::Anonymous,
+                Some(Some(name)) => {
+                    let full = format_layer_name(&[], name);
+                    insert_bounded_layer(
+                        full.clone(),
+                        &mut acc.declared_layers,
+                        &mut acc.layer_bytes,
+                    );
+                    insert_bounded_layer(
+                        full.clone(),
+                        &mut acc.populated_layers,
+                        &mut acc.layer_bytes,
+                    );
+                    CssImportLayer::Named(full)
+                }
+            };
+            acc.analytics.layer_imports.push(CssLayerImport {
+                url: import.url.to_string(),
+                layer,
+            });
         }
         CssRule::Property(prop) => {
             acc.registered_custom_properties
@@ -350,12 +406,45 @@ fn record_leaf_rule(rule: &CssRule<'_>, acc: &mut Accumulator) {
     }
 }
 
-fn layer_name_string(name: &lightningcss::rules::layer::LayerName<'_>) -> String {
-    name.0
-        .iter()
-        .map(std::string::ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(".")
+fn insert_bounded_layer(name: String, set: &mut FxHashSet<String>, layer_bytes: &mut usize) {
+    if set.contains(&name) {
+        return;
+    }
+    let next = layer_bytes.saturating_add(name.len());
+    if next > MAX_LAYER_BYTES {
+        return;
+    }
+    *layer_bytes = next;
+    set.insert(name);
+}
+
+/// CSS-serialize one cascade-layer identifier segment so literal dots inside
+/// an escaped ident (`vendor\.reset`) stay distinct from hierarchy dots
+/// (`vendor.reset`).
+fn serialize_layer_segment(segment: &str) -> String {
+    let mut out = String::with_capacity(segment.len());
+    let _ = serialize_identifier(segment, &mut out);
+    out
+}
+
+fn format_layer_name(
+    enclosing: &[String],
+    name: &lightningcss::rules::layer::LayerName<'_>,
+) -> String {
+    let mut full = String::new();
+    for segment in enclosing {
+        if !full.is_empty() {
+            full.push('.');
+        }
+        full.push_str(segment);
+    }
+    for segment in &name.0 {
+        if !full.is_empty() {
+            full.push('.');
+        }
+        let _ = serialize_identifier(segment, &mut full);
+    }
+    full
 }
 
 fn keyframes_name_string(name: &KeyframesName<'_>) -> String {
@@ -1513,5 +1602,148 @@ mod tests {
             "distinct hardcoded line-heights counted: {:?}",
             hardcoded.line_heights
         );
+    }
+
+    #[test]
+    fn import_layer_records_named_imports_and_controls() {
+        let a = analytics(
+            "@layer vendor, vendor.unused, remote, conditional, app, empty, anon_target, unlayered_target;\n\
+             @import \"./vendor.css\" layer(vendor.reset);\n\
+             @import url(\"./remote.css\") layer(remote);\n\
+             @import url(./conditional.css) layer(conditional) supports(display: grid) screen;\n\
+             @import \"./anon.css\" layer;\n\
+             @import \"./plain.css\";\n\
+             @layer app { body { margin: 0; } }\n",
+        );
+
+        assert_eq!(
+            a.populated_layers,
+            vec![
+                "app".to_string(),
+                "conditional".to_string(),
+                "remote".to_string(),
+                "vendor.reset".to_string(),
+            ]
+        );
+        assert_eq!(
+            a.layer_imports,
+            vec![
+                CssLayerImport {
+                    url: "./vendor.css".to_string(),
+                    layer: CssImportLayer::Named("vendor.reset".to_string()),
+                },
+                CssLayerImport {
+                    url: "./remote.css".to_string(),
+                    layer: CssImportLayer::Named("remote".to_string()),
+                },
+                CssLayerImport {
+                    url: "./conditional.css".to_string(),
+                    layer: CssImportLayer::Named("conditional".to_string()),
+                },
+                CssLayerImport {
+                    url: "./anon.css".to_string(),
+                    layer: CssImportLayer::Anonymous,
+                },
+                CssLayerImport {
+                    url: "./plain.css".to_string(),
+                    layer: CssImportLayer::Unlayered,
+                },
+            ]
+        );
+
+        // Controls: truly empty layers, sibling sublayers, anonymous `layer`,
+        // and unlayered `@import` rules must stay unpopulated.
+        for expected_unpopulated in ["empty", "vendor.unused", "anon_target", "unlayered_target"] {
+            assert!(
+                a.declared_layers.iter().any(|l| l == expected_unpopulated),
+                "expected `{expected_unpopulated}` in declared_layers: {:?}",
+                a.declared_layers
+            );
+            assert!(
+                !a.populated_layers.iter().any(|l| l == expected_unpopulated),
+                "expected `{expected_unpopulated}` to remain unpopulated: {:?}",
+                a.populated_layers
+            );
+        }
+    }
+
+    #[test]
+    fn escaped_dot_in_layer_ident_stays_distinct_from_sublayer() {
+        let a = analytics(
+            "@layer vendor.reset, vendor\\.reset;\n\
+             @import \"./x.css\" layer(vendor\\.reset);\n",
+        );
+        assert!(
+            a.declared_layers.iter().any(|l| l == "vendor.reset"),
+            "sublayer declared: {:?}",
+            a.declared_layers
+        );
+        assert!(
+            a.declared_layers.iter().any(|l| l == r"vendor\.reset"),
+            "escaped single-segment ident declared: {:?}",
+            a.declared_layers
+        );
+        assert_eq!(a.populated_layers, vec![r"vendor\.reset".to_string()]);
+    }
+
+    #[test]
+    fn deep_dotted_layer_name_does_not_expand_quadratically() {
+        let chain = vec!["a"; 2000].join(".");
+        let source = format!("@import \"./v.css\" layer({chain});\n");
+        let a = analytics(&source);
+        assert_eq!(a.populated_layers.len(), 1);
+        assert_eq!(a.populated_layers[0].len(), chain.len());
+
+        // Long parent name repeated across many child layer statements stays
+        // bounded by `MAX_LAYER_BYTES`.
+        let parent = "p".repeat(16 * 1024);
+        let mut children = String::new();
+        for i in 0..64 {
+            let _ = std::fmt::Write::write_fmt(&mut children, format_args!("@layer c{i};"));
+        }
+        let nested_source = format!("@layer {parent} {{ {children} }}\n");
+        let nested = analytics(&nested_source);
+        let total_bytes: usize = nested
+            .declared_layers
+            .iter()
+            .chain(nested.populated_layers.iter())
+            .map(String::len)
+            .sum();
+        assert!(
+            total_bytes <= MAX_LAYER_BYTES,
+            "layer bytes exceeded cap: {total_bytes} > {MAX_LAYER_BYTES}"
+        );
+    }
+
+    #[test]
+    fn nested_layer_blocks_and_statements_qualify_names() {
+        let a = analytics(
+            "@layer theme, theme.dark, theme.light, isolated;\n\
+             @layer theme {\n\
+               @layer dark, unused_sub;\n\
+               @layer dark { .btn { color: white; } }\n\
+             }\n\
+             @layer {\n\
+               @layer isolated { .x { color: red; } }\n\
+             }\n",
+        );
+
+        assert_eq!(
+            a.populated_layers,
+            vec!["theme".to_string(), "theme.dark".to_string()]
+        );
+
+        for expected_unpopulated in ["theme.light", "theme.unused_sub", "isolated"] {
+            assert!(
+                a.declared_layers.iter().any(|l| l == expected_unpopulated),
+                "expected `{expected_unpopulated}` in declared_layers: {:?}",
+                a.declared_layers
+            );
+            assert!(
+                !a.populated_layers.iter().any(|l| l == expected_unpopulated),
+                "expected `{expected_unpopulated}` to remain unpopulated: {:?}",
+                a.populated_layers
+            );
+        }
     }
 }

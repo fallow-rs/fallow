@@ -19360,7 +19360,7 @@
           "items": {
             "$ref": "#/definitions/UnusedAtRule"
           },
-          "description": "Unused CSS at-rule entities: an `@property` registered but never read via\n`var()` in any stylesheet, or an `@layer` declared but never populated by\na block. Cleanup candidates (an `@property` can be read from JS; a layer\ncan be populated via `@import layer()`). Located by first definition."
+          "description": "Unused CSS at-rule entities: an `@property` registered but never read via\n`var()` in any stylesheet, or an `@layer` declared but never populated by\na block or `@import ... layer(...)`. Cleanup candidates (an `@property`\ncan be read from JS; a layer can be populated dynamically or by an\nexternal stylesheet). Located by first definition."
         },
         "unresolved_class_references": {
           "type": "array",
@@ -19563,14 +19563,14 @@
           "items": {
             "type": "string"
           },
-          "description": "Distinct cascade layers declared (via `@layer a, b;` statements or named\n`@layer a { }` blocks), sorted."
+          "description": "Distinct cascade layers declared (via `@layer a, b;` statements, named\n`@layer a { }` blocks, or `@import ... layer(a)` rules), sorted."
         },
         "populated_layers": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "Distinct cascade layers populated by a named `@layer a { }` block, sorted.\nA layer declared but never populated (and not imported into) is a\ncleanup candidate."
+          "description": "Distinct cascade layers directly populated by a named `@layer a { }`\nblock or `@import ... layer(a)` rule, sorted. A declared layer is\nconsidered used when it or any descendant sublayer is populated."
         },
         "defined_font_faces": {
           "type": "array",
@@ -19783,7 +19783,7 @@
         },
         "unused_layers": {
           "type": "integer",
-          "description": "Cascade layers declared but never populated by a block (located in\n`unused_at_rules`). Cleanup candidates."
+          "description": "Cascade layers declared by an ordering statement but never populated by\na named block or `@import ... layer(...)` rule (located in\n`unused_at_rules`). Cleanup candidates."
         },
         "unresolved_class_references": {
           "type": "integer",
@@ -20147,7 +20147,7 @@
         {
           "type": "string",
           "const": "layer",
-          "description": "An `@layer a` declared (in a statement or named block) but never\npopulated by a `@layer a { }` block."
+          "description": "An `@layer a` ordering declaration never populated by a named\n`@layer a { }` block or `@import ... layer(a)` rule."
         }
       ],
       "description": "Discriminant for [`UnusedAtRule::kind`]."

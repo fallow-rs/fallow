@@ -57,8 +57,9 @@ pub struct CssAnalyticsReport {
     pub raw_style_values: Vec<RawStyleValue>,
     /// Unused CSS at-rule entities: an `@property` registered but never read via
     /// `var()` in any stylesheet, or an `@layer` declared but never populated by
-    /// a block. Cleanup candidates (an `@property` can be read from JS; a layer
-    /// can be populated via `@import layer()`). Located by first definition.
+    /// a block or `@import ... layer(...)`. Cleanup candidates (an `@property`
+    /// can be read from JS; a layer can be populated dynamically or by an
+    /// external stylesheet). Located by first definition.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unused_at_rules: Vec<UnusedAtRule>,
     /// Static `class` / `className` tokens in markup that match no CSS class
@@ -192,8 +193,8 @@ pub struct UnusedAtRule {
 pub enum UnusedAtRuleKind {
     /// An `@property --x { }` registered but never referenced via `var()`.
     PropertyRegistration,
-    /// An `@layer a` declared (in a statement or named block) but never
-    /// populated by a `@layer a { }` block.
+    /// An `@layer a` ordering declaration never populated by a named
+    /// `@layer a { }` block or `@import ... layer(a)` rule.
     Layer,
 }
 
@@ -957,8 +958,8 @@ impl CssCandidateAction {
     }
 
     /// Verify action for an unused CSS at-rule entity: a read-only search for
-    /// any out-of-CSS consumer (JS reading an `@property`; an `@import layer()`
-    /// populating a layer) before removing it.
+    /// any out-of-CSS consumer (JS reading an `@property`; a dynamic or external
+    /// stylesheet populating a layer) before removing it.
     #[must_use]
     pub fn verify_unused_at_rule(kind: UnusedAtRuleKind, name: &str) -> Self {
         let description = match kind {
@@ -966,7 +967,7 @@ impl CssCandidateAction {
                 "Confirm \"{name}\" is not read or set from JavaScript before removing the @property registration."
             ),
             UnusedAtRuleKind::Layer => format!(
-                "Confirm the @layer \"{name}\" is not populated via @import layer() before removing the declaration."
+                "Confirm the @layer \"{name}\" is not populated dynamically or by an external stylesheet before removing the declaration."
             ),
         };
         Self {
@@ -1172,7 +1173,8 @@ pub struct CssAnalyticsSummary {
     /// `@property` registrations never referenced via `var()` in any stylesheet
     /// (located in `unused_at_rules`). Cleanup candidates.
     pub unused_property_registrations: u32,
-    /// Cascade layers declared but never populated by a block (located in
+    /// Cascade layers declared by an ordering statement but never populated by
+    /// a named block or `@import ... layer(...)` rule (located in
     /// `unused_at_rules`). Cleanup candidates.
     pub unused_layers: u32,
     /// Static markup class tokens that match no defined CSS class but are one
