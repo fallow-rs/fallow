@@ -803,11 +803,23 @@ fn check_protocol(binary: &str, stdout: &str) -> Result<(), String> {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(stdout) else {
         return Ok(());
     };
-    // A diagnostic from a failed command can precede report serialization.
-    if value.get("protocol_version").is_none() && value["error"] == true {
+    if value["protocol_version"] == REPORT_PROTOCOL_VERSION {
         return Ok(());
     }
-    if value["protocol_version"] == REPORT_PROTOCOL_VERSION {
+    // Cloud packets and feedback can contain raw JSON. Only Fallow reports
+    // carry the protocol header. Check any explicit version, even on raw data.
+    if value.get("protocol_version").is_none()
+        && ![
+            "kind",
+            "schema_version",
+            "fixes",
+            "findings",
+            "gate_outcomes",
+        ]
+        .iter()
+        .any(|field| value.get(*field).is_some())
+        && (value.get("exit_code").is_none() || value["error"] == true)
+    {
         return Ok(());
     }
     let path = rust::locate(binary, fallow_process::HostPaths::from_env().search_path);
