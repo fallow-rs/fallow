@@ -134,10 +134,13 @@ fn type_aware_dead_code_reports_obsolete_class_member_suppression() {
         "complete"
     );
 
-    // `--stale-suppressions` filter alone still refines suppressed candidates;
-    // unrelated `--unused-class-members` must not emit stale_suppressions.
-    let filtered_stale =
-        run_repro_json(root, "dead-code", &["--type-aware", "--stale-suppressions"]);
+    // The stale-suppression check refines suppressed candidates even when
+    // it runs alone. A class-member check omits suppression findings.
+    let filtered_stale = run_repro_json(
+        root,
+        "dead-code",
+        &["--type-aware", "--only-rules", "stale-suppression"],
+    );
     assert_eq!(
         filtered_stale["stale_suppressions"]
             .as_array()
@@ -149,7 +152,7 @@ fn type_aware_dead_code_reports_obsolete_class_member_suppression() {
     let filtered_members = run_repro_json(
         root,
         "dead-code",
-        &["--type-aware", "--unused-class-members"],
+        &["--type-aware", "--only-rules", "unused-class-member"],
     );
     assert!(
         filtered_members["stale_suppressions"]
