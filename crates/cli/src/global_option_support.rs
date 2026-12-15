@@ -684,7 +684,13 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
     ),
     regression_row(
         "--regression-baseline",
-        &[REGRESSION_COMMANDS, SECURITY, DOCTOR, SIMILAR_CODE],
+        &[
+            REGRESSION_COMMANDS,
+            SECURITY,
+            DOCTOR,
+            SIMILAR_CODE,
+            &[supported("migrate v4")],
+        ],
     ),
     regression_row(
         "--save-regression-baseline",

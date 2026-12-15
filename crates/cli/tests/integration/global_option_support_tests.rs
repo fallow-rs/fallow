@@ -107,6 +107,17 @@ const READ_OPTIONS: &[ReadCase] = &[
     ReadCase::plain("--type-aware-project"),
 ];
 
+/// Commands that read an option of [`READ_OPTIONS`] without the extra
+/// arguments of its case. `migrate v4` upgrades the regression file and has
+/// no regression gate.
+const READ_COMMAND_CASES: &[(&str, ReadCase)] = &[(
+    "migrate v4",
+    ReadCase {
+        require_named: true,
+        ..ReadCase::plain("--regression-baseline")
+    },
+)];
+
 /// One way to run a read option: the environment and the config that the
 /// base command line and the run with the option share, and the extra
 /// arguments of the run with the option.
@@ -805,6 +816,10 @@ fn each_supported_read_option_reads_its_path() {
         .collect();
     let failures = run_bounded_parallel(&tasks, |(case, pair)| {
         let command = &pair.command;
+        let case = READ_COMMAND_CASES
+            .iter()
+            .find(|(name, own)| name == command && own.option == case.option)
+            .map_or(*case, |(_, own)| own);
         let project = committed_fixture();
         if let Some(config) = case.config {
             std::fs::write(project.path().join(".fallowrc.json"), config).expect("config");
