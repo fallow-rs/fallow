@@ -63,6 +63,16 @@ pub use runtime::{
     run_health, run_health_with_runner, run_trace_clone, run_trace_dependency, run_trace_error,
     run_trace_export, run_trace_file, run_trace_import_path,
 };
+pub use runtime::{
+    guard::{self, GuardOptions, GuardReport, serialize_guard_programmatic_json},
+    inspect::{
+        self, InspectHost, InspectOptions, InspectOutput, InspectRun, InspectSemanticEvidence,
+        InspectSymbol, InspectTarget, inspect_symbol, semantic_error_sections,
+    },
+    suppressions::{
+        self, SuppressionInventoryOutput, SuppressionScope, SuppressionsError, SuppressionsOptions,
+    },
+};
 pub use runtime_json::{
     serialize_architecture_programmatic_json, serialize_audit_programmatic_json,
     serialize_boundary_violations_programmatic_json,

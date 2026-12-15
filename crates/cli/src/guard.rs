@@ -3,9 +3,10 @@
 use std::process::ExitCode;
 
 use fallow_config::OutputFormat;
-use fallow_engine::guard::{GuardError, build_guard_report};
+use fallow_engine::programmatic;
 use fallow_types::guard::{GuardFileReport, GuardPolicyRule, GuardReport};
-use serde_json::{Value, json};
+#[cfg(test)]
+use serde_json::Value;
 
 use crate::error::emit_input_error;
 use crate::report::sink::outln;
@@ -30,14 +31,12 @@ pub fn run_guard(opts: &GuardOptions<'_>) -> ExitCode {
         Err(code) => return code,
     };
 
-    let report = match build_guard_report(config, opts.files) {
+    let report = match programmatic::guard::run_guard(&programmatic::GuardOptions {
+        config,
+        files: opts.files,
+    }) {
         Ok(report) => report,
-        Err(GuardError::OutsideRoot(path)) => {
-            return emit_input_error(
-                &format!("guard target is outside project root: {path}"),
-                opts.output,
-            );
-        }
+        Err(error) => return emit_input_error(&error.message, opts.output),
     };
 
     emit_guard_report(&report, opts.output, opts.json_style)
@@ -76,11 +75,7 @@ fn render_guard_json(
     report: &GuardReport,
     json_style: crate::json_style::JsonStyle,
 ) -> Result<String, serde_json::Error> {
-    let mut value = serde_json::to_value(report)?;
-    if let Value::Object(map) = &mut value {
-        map.insert("kind".to_string(), json!("guard"));
-    }
-    json_style.serialize(&value)
+    json_style.serialize(&programmatic::serialize_guard_programmatic_json(report)?)
 }
 
 fn emit_human(report: &GuardReport) {
