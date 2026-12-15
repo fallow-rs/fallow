@@ -20,7 +20,7 @@ pub struct DefinePropsHarvest {
     /// Declared props with their span and `used_in_script` flag. The
     /// `used_in_template` flag is left `false` here and set in `apply_template_usage`.
     pub props: Vec<ComponentProp>,
-    /// Settings for this run.
+    /// Vue prop, model and exposure declarations.
     pub flags: PropFlags,
     /// The `defineProps` return binding name (`const props = defineProps(...)`),
     /// used by the template scanner to credit `props.<name>` member accesses in

@@ -1,5 +1,7 @@
 //! Parse degradation reported for a source file.
 
+use fallow_types::extract::ModuleFlags;
+
 /// How much of the file the parser actually understood.
 ///
 /// oxc reports recoverable errors for valid-but-newer syntax as well as for
@@ -8,7 +10,6 @@
 /// it buys is honesty about the case where a file failed to parse and its
 /// imports therefore never credited anything, which otherwise surfaces as a
 /// confident `unused-file` finding on the file that was in fact imported.
-use fallow_types::extract::ModuleFlags;
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ParseDegradation {
     pub error_count: u32,

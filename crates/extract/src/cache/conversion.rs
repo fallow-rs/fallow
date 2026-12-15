@@ -313,7 +313,6 @@ fn restore(
         react_facts: payload.react_facts,
         resolver_facts: payload.resolver_facts,
         package_facts: payload.package_facts,
-
         line_offsets: Arc::clone(&cached.line_offsets),
         member_accesses: Arc::clone(&cached.member_accesses),
         semantic_facts: shared_or_empty(cached.semantic_facts.as_ref()),

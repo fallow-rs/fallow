@@ -51,7 +51,7 @@ const RANGE_KIND: Rule = Rule::CodeDuplication;
 
 fallow_types::flag_set! {
     /// Flags for [`RangeMarker`].
-    pub struct RangeMarkerFlags {
+    struct RangeMarkerFlags {
         /// `true` for `fallow-ignore-start`, `false` for `fallow-ignore-end`.
         IS_START,
         /// Whether the marker comment is the only content of its lines. A
@@ -67,8 +67,8 @@ fallow_types::flag_set! {
 /// A `fallow-ignore-start` or `fallow-ignore-end` marker before pairing.
 #[derive(Debug, Clone)]
 pub struct RangeMarker {
-    /// Settings for this run.
-    pub flags: RangeMarkerFlags,
+    /// Marker direction, placement and suppression scope.
+    flags: RangeMarkerFlags,
     /// 1-based line of the marker comment.
     pub comment_line: u32,
     /// 1-based line after the end of the marker comment.

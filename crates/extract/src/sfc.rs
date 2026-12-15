@@ -169,7 +169,7 @@ fallow_types::flag_set! {
 pub struct SfcScript {
     /// The script body text.
     pub body: String,
-    /// Settings for this run.
+    /// Script language and component scope.
     pub flags: SfcScriptFlags,
     /// Byte offset of the script body within the full SFC source.
     pub byte_offset: usize,

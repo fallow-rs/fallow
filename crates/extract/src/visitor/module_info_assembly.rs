@@ -292,7 +292,6 @@ impl ModuleInfoExtractor {
                 command_invocations: self.command_invocations,
             }
             .into_option(),
-
             file_id,
             exports: self.exports.into(),
             imports: self.imports,
