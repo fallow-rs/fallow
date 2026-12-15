@@ -79,6 +79,7 @@ const VITE_SUPERSEDING_FRAMEWORK_PLUGINS: &[&str] = &[
     "serverless-framework",
     "solid-start",
     "sveltekit",
+    "vite-ruby",
     "vitepress",
     "waku",
     "wrangler",

@@ -748,46 +748,6 @@ impl PluginResult {
         self.checked_alias_prefixes.push(prefix.clone());
         self.path_aliases.push((prefix, replacement));
     }
-
-    /// Whether this result contributes nothing, so the registry can skip it.
-    /// Diagnostics and bundling verdicts count as non-empty so they are kept.
-    #[must_use]
-    const fn is_empty(&self) -> bool {
-        self.config_diagnostics.is_empty()
-            && self.production_output_bundling.is_empty()
-            && self.has_no_credits()
-            && self.has_no_paths()
-    }
-
-    /// Whether the result adds no entry, export or dependency credit.
-    const fn has_no_credits(&self) -> bool {
-        self.entry_patterns.is_empty()
-            && self.used_exports.is_empty()
-            && self.entry_export_credits.is_empty()
-            && self.used_class_members.is_empty()
-            && self.referenced_dependencies.is_empty()
-            && self.package_referenced_dependencies.is_empty()
-            && self.required_dependencies.is_empty()
-            && self.provided_dependencies.is_empty()
-            && self.jsx_import_sources.is_empty()
-            && self.jsx_package_credits.is_empty()
-    }
-
-    /// Whether the result adds no file, folder or path mapping.
-    const fn has_no_paths(&self) -> bool {
-        self.always_used_files.is_empty()
-            && self.path_aliases.is_empty()
-            && self.wildcard_aliases.is_empty()
-            && self.setup_files.is_empty()
-            && self.fixture_patterns.is_empty()
-            && self.scss_include_paths.is_empty()
-            && self.static_dir_mappings.is_empty()
-            && self.framework_static_dir_mappings.is_empty()
-            && self.federation_sources.is_empty()
-            && self.tsconfig_jsx_dirs.is_empty()
-            && self.tsconfig_references.is_empty()
-            && self.web_server_app_dirs.is_empty()
-    }
 }
 
 /// Brace list of the extensions a bundler tries for a request that names no
