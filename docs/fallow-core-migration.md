@@ -54,6 +54,27 @@ Use these boundaries when adding new product flows:
   implementation details and compatibility shims, but product surfaces should
   depend on `fallow-engine`. Only the engine can depend on `fallow-core`.
 
+## Analysis options in v4
+
+Use the flag type for each set of options in `fallow_engine::programmatic`.
+For example, to switch off duplication and keep the other defaults, use
+`options.flags = options.flags.without(CombinedFlags::DUPLICATION)`.
+To check a selection, use `options.flags.contains(CombinedFlags::HEALTH)`.
+
+| Options | Type of the `flags` field |
+|---|---|
+| `ArchitectureOptions` | `ArchitectureFlags` |
+| `CombinedOptions` | `CombinedFlags` |
+| `ComplexityOptions` | `ComplexityFlags` |
+| `ProjectInfoOptions` | `ProjectInfoFlags` |
+| `HealthSectionOptions` | `fallow_engine::health::HealthSectionFlags` |
+
+For each former switch, use its name in upper case. For example, use
+`ComplexityFlags::FILE_SCORES` for `file_scores`. Start with
+`CombinedFlags::ALL_DOMAINS` to select all three domains. An empty set
+selects none. For `ComplexitySectionOptions`, `DerivedComplexityOptions` and
+`DerivedHealthSections`, call `contains` directly on the set.
+
 ## Function mapping
 
 | Deprecated `fallow_core` function | Replacement |
