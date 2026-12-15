@@ -54,6 +54,7 @@ const SCRIPT_SCOPE_DENYLIST: &[&str] = &[
     ".velite",
     ".vercel",
     ".vinxi",
+    ".vite",
     ".vscode",
     ".wrangler",
     ".wxt",
@@ -466,7 +467,7 @@ fn collect_hidden_dir_scopes(
 
     if let Some(pkg) = root_pkg {
         push_plugin_hidden_dir_scope(&mut scopes, &registry, pkg, &config.root);
-        push_script_hidden_dir_scope(&mut scopes, pkg, &config.root);
+        push_script_hidden_dir_scope(&mut scopes, pkg, &config.root, config);
     }
 
     // Each workspace reads its own manifest and plugin configs, so the
@@ -479,7 +480,7 @@ fn collect_hidden_dir_scopes(
                 let mut ws_scopes = Vec::new();
                 if let Some(pkg) = fallow_config::load_dir_package_json(&ws.root) {
                     push_plugin_hidden_dir_scope(&mut ws_scopes, &registry, &pkg, &ws.root);
-                    push_script_hidden_dir_scope(&mut ws_scopes, &pkg, &ws.root);
+                    push_script_hidden_dir_scope(&mut ws_scopes, &pkg, &ws.root, config);
                 }
                 ws_scopes
             })
@@ -489,8 +490,13 @@ fn collect_hidden_dir_scopes(
     scopes
 }
 
-fn push_script_hidden_dir_scope(scopes: &mut Vec<HiddenDirScope>, pkg: &PackageJson, root: &Path) {
-    if let Some(scope) = build_package_path_scope(pkg, root) {
+fn push_script_hidden_dir_scope(
+    scopes: &mut Vec<HiddenDirScope>,
+    pkg: &PackageJson,
+    root: &Path,
+    config: &ResolvedConfig,
+) {
+    if let Some(scope) = build_package_path_scope(pkg, root, config) {
         scopes.push(scope);
     }
 }
@@ -504,7 +510,11 @@ fn push_script_hidden_dir_scope(scopes: &mut Vec<HiddenDirScope>, pkg: &PackageJ
 /// file is otherwise never parsed, and each module that it imports is
 /// reported as unused. `SCRIPT_SCOPE_DENYLIST` applies to both sources, so an
 /// entry under a build output directory such as `.output/` stays unwalked.
-fn build_package_path_scope(pkg: &PackageJson, root: &Path) -> Option<HiddenDirScope> {
+fn build_package_path_scope(
+    pkg: &PackageJson,
+    root: &Path,
+    config: &ResolvedConfig,
+) -> Option<HiddenDirScope> {
     let mut seen = FxHashSet::default();
     let mut dirs: Vec<String> = Vec::new();
     let mut admit = |path: &str, source: &str| {
@@ -533,8 +543,25 @@ fn build_package_path_scope(pkg: &PackageJson, root: &Path) -> Option<HiddenDirS
             }
         }
     }
+    // The ignore patterns take root-relative paths, and a workspace entry is
+    // relative to the workspace.
+    let package_prefix = root
+        .strip_prefix(&config.root)
+        .unwrap_or_else(|_| Path::new(""));
     for entry in pkg.entry_points() {
-        admit(&entry, "package entry");
+        let Some(dir_path) = entry_dir_path(&entry) else {
+            continue;
+        };
+        // The walk never reaches an ignored entry file, so its hidden
+        // parents stay closed. A `.vite/build/main.js` entry thus does not
+        // open the rest of `.vite/`.
+        if config
+            .ignore_patterns
+            .is_match(package_prefix.join(&dir_path))
+        {
+            continue;
+        }
+        admit(&format!("{dir_path}/_"), "package entry");
     }
 
     if dirs.is_empty() {
@@ -542,6 +569,34 @@ fn build_package_path_scope(pkg: &PackageJson, root: &Path) -> Option<HiddenDirS
     } else {
         Some(HiddenDirScope::new_exact_paths(root.to_path_buf(), dirs))
     }
+}
+
+/// The part of a package entry path that names concrete directories.
+///
+/// The path stops before the first component with a `*` wildcard, because an
+/// exact-path scope cannot match a pattern: `./src/*/.tools/x.js` gives
+/// `src`. A final component stays in the path, because an entry such as
+/// `./.tools` can name a directory that resolves to `.tools/index.js`.
+/// Returns `None` for an absolute path, or when no concrete component
+/// remains.
+fn entry_dir_path(entry: &str) -> Option<String> {
+    if entry.starts_with(['/', '\\']) || Path::new(entry).is_absolute() {
+        return None;
+    }
+    let mut out = String::new();
+    for component in entry.split(['/', '\\']) {
+        if component.contains('*') {
+            break;
+        }
+        if component.is_empty() || component == "." {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push('/');
+        }
+        out.push_str(component);
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 /// Whether the last component of a root-relative hidden directory path is on
@@ -1080,8 +1135,14 @@ mod tests {
         let pkg: PackageJson = serde_json::from_value(serde_json::json!({
             "main": ".lib/index.js",
             "bin": { "x": ".tools/x.js" },
-            "exports": { "./a": "./.dist/.esm/a.js" },
-            "module": ".output/server/index.mjs"
+            "exports": {
+                "./a": "./.dist/.esm/a.js",
+                "./*": "./src/*/.glob/x.js"
+            },
+            "types": "./.typings",
+            "module": ".output/server/index.mjs",
+            "source": ".cfg/build/main.js",
+            "typings": "/abs/.root/x.d.ts"
         }))
         .expect("valid package fixture");
 
@@ -1095,7 +1156,47 @@ mod tests {
             .map(|d| d.replace('\\', "/"))
             .collect();
         dirs.sort();
-        assert_eq!(dirs, [".dist", ".dist/.esm", ".lib", ".tools"]);
+        assert_eq!(dirs, [".dist", ".dist/.esm", ".lib", ".tools", ".typings"]);
+    }
+
+    #[test]
+    fn package_entry_in_hidden_dir_is_discovered() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".tools")).expect("create .tools");
+        std::fs::create_dir_all(root.join(".lib")).expect("create .lib");
+        std::fs::write(
+            root.join("package.json"),
+            r#"{ "name": "h", "private": true, "bin": { "x": ".tools/x.js" }, "main": "./.lib" }"#,
+        )
+        .expect("write package.json");
+        std::fs::write(root.join(".tools/x.js"), "require('../impl.js');").expect("write x.js");
+        std::fs::write(root.join(".lib/index.js"), "module.exports = 1;").expect("write index.js");
+        std::fs::write(root.join("impl.js"), "module.exports = 1;").expect("write impl.js");
+        let config = fallow_config::FallowConfig::default().resolve(
+            root.to_path_buf(),
+            fallow_config::OutputFormat::Human,
+            1,
+            true,
+            true,
+            None,
+        );
+
+        let discovery = super::prepare_analysis_discovery(&config);
+
+        let mut files: Vec<String> = discovery
+            .files()
+            .iter()
+            .map(|file| {
+                file.path
+                    .strip_prefix(root)
+                    .expect("file under root")
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .collect();
+        files.sort();
+        assert_eq!(files, [".lib/index.js", ".tools/x.js", "impl.js"]);
     }
 
     #[test]
