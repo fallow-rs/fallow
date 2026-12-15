@@ -124,6 +124,19 @@ const pushVersionGatedFlag = (
   }
 };
 
+export const appendProductionArgs = (
+  args: string[],
+  skipped: SkippedCliCapability[],
+  production: boolean | undefined,
+  cliVersion: string | null,
+): void => {
+  if (production === true) {
+    args.push("--production");
+  } else if (production === false) {
+    pushVersionGatedFlag(args, skipped, "--no-production", cliVersion);
+  }
+};
+
 /**
  * Build the argument vector for the combined `fallow` analysis run that backs
  * the sidebar. Kept pure (no config/VS Code access) so flag-forwarding rules
@@ -137,11 +150,7 @@ export const buildAnalysisArgs = (
   const args = ["--format", "json", "--quiet", "--skip", "health"];
   const skipped: SkippedCliCapability[] = [];
 
-  if (options.production === true) {
-    args.push("--production");
-  } else if (options.production === false) {
-    pushVersionGatedFlag(args, skipped, "--no-production", options.cliVersion);
-  }
+  appendProductionArgs(args, skipped, options.production, options.cliVersion);
 
   if (!options.packageBaselines) {
     pushVersionGatedFlag(args, skipped, "--no-package-baselines", options.cliVersion);

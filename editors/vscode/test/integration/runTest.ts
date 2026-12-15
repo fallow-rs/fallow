@@ -51,8 +51,25 @@ if (args[0] === "--version" || args[0] === "-V") {
 
 const command = args[0] && !args[0].startsWith("-") ? args[0] : "combined";
 const logPath = ${JSON.stringify(logPath)};
-fs.appendFileSync(logPath, JSON.stringify({ command, args }) + "\\n");
+const stdin = args.includes("--plan") ? fs.readFileSync(0, "utf8") : undefined;
+fs.appendFileSync(logPath, JSON.stringify({ command, args, stdin }) + "\\n");
 
+const hash = (content) => require("node:crypto").createHash("sha256").update(content).digest("hex");
+const planFile = (path) => {
+  const content = fs.readFileSync(path, "utf8");
+  const start = content.indexOf("export ");
+  return {
+    path,
+    content_hash: hash(content),
+    result_hash: hash(content.replace("export ", "")),
+    edits: [{ start, end: start + 7, text: "" }],
+  };
+};
+const approved = stdin === undefined ? undefined : JSON.parse(stdin);
+if (approved?.plan.files.some((file) => file.content_hash !== planFile(file.path).content_hash)) {
+  process.stdout.write(JSON.stringify({ error: true, message: "src/first.ts changed. Preview again.", exit_code: 2 }));
+  process.exit(2);
+}
 const outputs = {
   "security": {
     schema_version: "3",
@@ -162,9 +179,10 @@ const outputs = {
       duplication_percentage: 100,
     },
   },
-  "fix": args.includes("--dry-run")
+  "fix": command === "fix" && args.includes("--dry-run")
     ? {
         dry_run: true,
+        plan: { version: 1, files: ["src/first.ts", "src/second.ts"].map(planFile) },
         fixes: [
           {
             type: "remove_export",
@@ -179,17 +197,12 @@ const outputs = {
             line: 7,
           },
         ],
-        total_fixed: 2,
+        total_fixed: 0,
       }
     : {
         dry_run: false,
-        fixes: [{
-          type: "remove_export",
-          name: "unusedExport",
-          path: "src/index.ts",
-          line: 3,
-        }],
-        total_fixed: 1,
+        fixes: approved?.fixes,
+        total_fixed: approved?.fixes.length,
       },
 };
 
@@ -199,7 +212,13 @@ if (!output) {
   process.exit(2);
 }
 
-process.stdout.write(JSON.stringify(output));
+if (command === "fix" && args.includes("--dry-run")) {
+  const preview = JSON.stringify(output, null, 2) + "\\n";
+  fs.writeFileSync(".preview.json", preview);
+  process.stdout.write(preview);
+} else {
+  process.stdout.write(JSON.stringify(output));
+}
 `,
   );
 };

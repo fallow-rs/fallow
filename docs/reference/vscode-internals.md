@@ -148,6 +148,11 @@ Do not duplicate the full setting list in durable prose.
   not rename these command ids. The menu offers each action of the hover
   (`HOVER_ACTIONS`), so a user who clicks finds the same actions as a user
   who hovers.
+- Both fix commands show the edits from `fallow fix --dry-run --format json`.
+  The editor keeps the original response in memory. After confirmation it
+  passes that response to `fallow fix --plan -` with the same binary,
+  workspace, scope and policy. A partial preview allows navigation only.
+  Unsaved changes stop the apply. A stale plan requires a new review.
 - A `fallow fix` run, apply or preview, shows a progress notification while
   the CLI runs, the same as a manual analysis. After an apply run, the window
   status area shows progress while the language server restarts. Then the

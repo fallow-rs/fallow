@@ -67,11 +67,14 @@ vi.mock("vscode", () => ({
     showInformationMessage: vi.fn(),
     showErrorMessage: vi.fn(async () => undefined),
     showQuickPick: vi.fn(),
-    showTextDocument: vi.fn(),
+    showTextDocument: vi.fn(async () => ({ document: { isClosed: false } })),
     withProgress: vi.fn(async (_options: unknown, task: () => Promise<unknown>) => await task()),
   },
   workspace: {
     workspaceFolders: undefined,
+    textDocuments: [],
+    registerTextDocumentContentProvider: vi.fn(() => ({ dispose: vi.fn() })),
+    onDidCloseTextDocument: vi.fn(() => ({ dispose: vi.fn() })),
     saveAll: vi.fn(async () => true),
     getWorkspaceFolder: vi.fn((uri: { readonly fsPath: string }) => {
       const workspace = mockWorkspace as {
@@ -89,6 +92,7 @@ vi.mock("vscode", () => ({
     executeCommand: vi.fn(),
   },
   Uri: {
+    parse: (value: string) => new URL(value),
     file: (fsPath: string) => ({ fsPath }),
   },
   Range: class {
@@ -1135,6 +1139,13 @@ describe("runAudit type-aware compatibility", () => {
 });
 
 describe("applyFixes", () => {
+  const preview = {
+    dry_run: true,
+    total_fixed: 0,
+    fixes: [{ type: "remove_export", path: "src/a.ts", name: "unused" }],
+    plan: { version: 1, files: [{ path: "src/a.ts" }] },
+  };
+
   const writeFixScript = async (
     dir: string,
     logPath: string,
@@ -1148,8 +1159,10 @@ describe("applyFixes", () => {
         "#!/usr/bin/env node",
         'const fs = require("node:fs");',
         `fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({ args: process.argv.slice(2) }) + "\\n");`,
-        `process.stdout.write(${JSON.stringify(JSON.stringify(result))});`,
-        `process.exitCode = ${exitCode};`,
+        `const preview = process.argv.includes("--dry-run") && ${!("dry_run" in result && result.dry_run)};`,
+        'if (process.argv.includes("--plan")) fs.readFileSync(0);',
+        `process.stdout.write(preview ? ${JSON.stringify(JSON.stringify(preview))} : ${JSON.stringify(JSON.stringify(result))});`,
+        `process.exitCode = preview ? 0 : ${exitCode};`,
       ].join("\n"),
       "utf8",
     );
@@ -1192,8 +1205,11 @@ describe("applyFixes", () => {
     vi.clearAllMocks();
   });
 
-  const DEFAULT_FIX_PREVIEW_PLACEHOLDER =
-    "Review fixes. Select 'Apply all fixes' to apply, or click a fix to navigate";
+  beforeEach(() => {
+    vi.mocked(mockWindow.showQuickPick).mockImplementation(async (items) =>
+      (await items).find((item) => "action" in item && item.action === "apply-all"),
+    );
+  });
 
   const skipped = {
     type: "skipped",
@@ -1281,11 +1297,10 @@ describe("applyFixes", () => {
           expect.arrayContaining([
             expect.objectContaining({ detail: "src/a.ts:1" }),
             expect.objectContaining({ detail: "src/a.ts:4" }),
-            expect.objectContaining({ action: "apply-all", description: "2 fixes" }),
           ]),
           expect.objectContaining({
             title: "Fallow: 2 fixes available, skipped 1",
-            placeHolder: DEFAULT_FIX_PREVIEW_PLACEHOLDER,
+            placeHolder: expect.not.stringContaining("Apply"),
           }),
         );
       },
@@ -1334,58 +1349,70 @@ describe("applyFixes", () => {
         expect(message.toLowerCase()).toContain(change);
       }
       expect(mockWorkspace.saveAll).not.toHaveBeenCalled();
-      expect(await spawnCount(logPath)).toBe(0);
+      expect(await spawnCount(logPath)).toBe(1);
       expect(refresh).not.toHaveBeenCalled();
     });
   });
 
-  it("applies no fix and refreshes nothing when a file cannot be saved", async () => {
+  it("does not offer apply without a bound preview", async () => {
     await withFixWorkspace(async (logPath) => {
-      vi.mocked(mockWindow.showWarningMessage).mockResolvedValueOnce("Yes" as never);
-      vi.mocked(mockWorkspace.saveAll).mockResolvedValueOnce(false);
       const refresh = vi.fn(async () => undefined);
-
       await applyFixes(workspaceContext, refresh);
-
-      expect(await spawnCount(logPath)).toBe(0);
-      expect(refresh).not.toHaveBeenCalled();
-      expect(mockWindow.showWarningMessage).toHaveBeenLastCalledWith(
-        "Fallow: not all files could be saved. No fixes were applied.",
+      expect(mockWindow.showQuickPick).toHaveBeenCalledWith(
+        expect.not.arrayContaining([expect.objectContaining({ action: "apply-all" })]),
+        expect.anything(),
       );
+      expect(await spawnCount(logPath)).toBe(1);
+      expect(refresh).not.toHaveBeenCalled();
+    }, { ...preview, plan: undefined });
+  });
+
+  it("stops if an editor has unsaved changes at confirmation", async () => {
+    await withFixWorkspace(async (logPath) => {
+      const docs = mockWorkspace.textDocuments as vscode.TextDocument[];
+      vi.mocked(mockWindow.showWarningMessage).mockImplementationOnce(async () => {
+        docs.push({
+          isDirty: true,
+          uri: { scheme: "file", fsPath: join(mockWorkspace.workspaceFolders![0]!.uri.fsPath, "src/a.ts") },
+        } as vscode.TextDocument);
+        return "Yes" as never;
+      });
+      const refresh = vi.fn(async () => undefined);
+      try {
+        await applyFixes(workspaceContext, refresh);
+        expect(await spawnCount(logPath)).toBe(1);
+        expect(refresh).not.toHaveBeenCalled();
+        expect(mockWorkspace.saveAll).not.toHaveBeenCalled();
+      } finally {
+        docs.pop();
+      }
     });
   });
 
-  it("refreshes after a fix run that failed, since it can have changed files", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "fallow-vscode-apply-fix-fail-"));
-    try {
-      const script = join(dir, "fallow-cli.js");
-      await writeFile(script, "#!/usr/bin/env node\nprocess.stdout.write('not json');\n", "utf8");
-      await chmod(script, 0o755);
-      mockPathBinary = script;
-      mockBinaryVersions = { [script]: "3.9.2" };
-      setWorkspaceRoot(dir);
+  it("refreshes after a failed apply that could have changed files", async () => {
+    await withFixWorkspace(async () => {
       vi.mocked(mockWindow.showWarningMessage).mockResolvedValueOnce("Yes" as never);
       const refresh = vi.fn(async () => undefined);
-
       await applyFixes(workspaceContext, refresh);
-
       expect(mockWindow.showErrorMessage).toHaveBeenCalledOnce();
       expect(refresh).toHaveBeenCalledOnce();
-    } finally {
-      setWorkspaceRoot(null);
-      await rm(dir, { recursive: true, force: true });
-    }
+    }, { error: true, message: "Failed to write a file." }, 2);
   });
 
-  it("saves, applies the fix, and refreshes after the user confirms", async () => {
+  it("applies the fix and refreshes after the user confirms", async () => {
     await withFixWorkspace(async (logPath) => {
       vi.mocked(mockWindow.showWarningMessage).mockResolvedValueOnce("Yes" as never);
       const refresh = vi.fn(async () => undefined);
 
-      await applyFixes(workspaceContext, refresh);
-
-      expect(mockWorkspace.saveAll).toHaveBeenCalledWith(false);
-      expect(await spawnCount(logPath)).toBe(1);
+      const docs = mockWorkspace.textDocuments as vscode.TextDocument[];
+      docs.push({ isDirty: true, uri: { scheme: "file", fsPath: "/outside/notes.txt" } } as vscode.TextDocument);
+      try {
+        await applyFixes(workspaceContext, refresh);
+      } finally {
+        docs.pop();
+      }
+      expect(mockWindow.showTextDocument).toHaveBeenCalledOnce();
+      expect(await spawnCount(logPath)).toBe(2);
       expect(refresh).toHaveBeenCalledOnce();
     });
   });

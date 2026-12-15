@@ -111,6 +111,8 @@ export interface FixAction {
 }
 
 export interface FallowFixResult {
+  /** The CLI verifies the full plan. The editor forwards the original JSON. */
+  readonly plan?: { readonly version: number; readonly files: readonly unknown[] };
   readonly dry_run: boolean;
   readonly fixes: ReadonlyArray<FixAction>;
   readonly total_fixed: number;

@@ -15,13 +15,25 @@ describe("buildFixArgs", () => {
       "--format",
       "json",
       "--quiet",
+      "--no-production",
     ]);
+  });
+
+  it("omits --no-production on older binaries for both steps", () => {
+    for (const dryRun of [true, false]) {
+      const { args, skipped } = buildFixArgs(dryRun, false, false, "2.89.0");
+      expect(args).not.toContain("--no-production");
+      expect(skipped).toEqual([
+        { flag: "--no-production", requires: "2.90.0", cliVersion: "2.89.0" },
+      ]);
+    }
   });
 
   it("appends production mode when enabled", () => {
     expect(buildFixArgs(false, true, false, null).args).toEqual([
       "fix",
-      "--yes",
+      "--plan",
+      "-",
       "--format",
       "json",
       "--quiet",
@@ -82,7 +94,7 @@ describe("createFixPreviewItems", () => {
     );
     expect(items[2]).toMatchObject({
       action: "apply-all",
-      label: "Apply all fixes",
+      label: "Review JSON before applying",
       description: "2 fixes",
     });
   });

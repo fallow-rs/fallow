@@ -945,25 +945,19 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
     },
   });
 
-  context.subscriptions.push(
-    vscode.commands.registerCommand("fallow.fix", () =>
-      applyFixes(context, async () => {
-        // Restart LSP to force fresh analysis. The fix modified files on disk
-        // bypassing VS Code's editor, so did_save never fires for those files.
-        // The window progress covers the gap between the fix summary and the
-        // analysis notification.
-        await vscode.window.withProgress(
-          { location: vscode.ProgressLocation.Window, title: "Fallow: restarting" },
-          () => restartClient(context, outputChannel, diagnosticFilter, onAnalysisComplete),
-        );
-        cliAnalysisRan = await triggerCliAnalysis({ force: true });
-      }),
-    ),
-  );
+  const refreshAfterFix = async (): Promise<void> => {
+    // The CLI writes to disk, so the language server receives no editor save event.
+    await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Window, title: "Fallow: restarting" },
+      () => restartClient(context, outputChannel, diagnosticFilter, onAnalysisComplete),
+    );
+    cliAnalysisRan = await triggerCliAnalysis({ force: true });
+  };
 
   context.subscriptions.push(
+    vscode.commands.registerCommand("fallow.fix", () => applyFixes(context, refreshAfterFix)),
     vscode.commands.registerCommand("fallow.fixDryRun", async () => {
-      await runFix(context, true);
+      await runFix(context, true, refreshAfterFix);
     }),
   );
 

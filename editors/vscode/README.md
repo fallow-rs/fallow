@@ -51,8 +51,8 @@ code --install-extension fallow-rs.fallow-vscode
 | `Fallow: Load Runtime Coverage` | Analyze a local runtime-coverage capture and populate the Runtime Coverage view with hot paths and cleanup candidates. Prompts for a capture when `fallow.coverage.capturePath` is empty. Requires the fallow-cov sidecar (`fallow coverage setup`). |
 | `Fallow: Reload Runtime Coverage` | Re-run the runtime-coverage analysis against the current capture |
 | `Fallow: Clear Runtime Coverage` | Clear the Runtime Coverage view back to its empty state |
-| `Fallow: Auto-Fix Unused Exports & Dependencies` | Remove unused exports and dependencies |
-| `Fallow: Preview Fixes (Dry Run)` | Show what fixes would be applied without changing files |
+| `Fallow: Auto-Fix Unused Exports & Dependencies` | Review the proposed edits, then confirm to apply the selected plan |
+| `Fallow: Preview Fixes (Dry Run)` | Inspect the proposed fixes or open the read-only JSON preview. You can apply the preview after confirmation |
 | `Fallow: Restart Language Server` | Restart the fallow-lsp process |
 | `Fallow: Show Output Channel` | Open the Fallow output panel for debugging |
 | `Fallow: Toggle Mute Code-Duplication Findings` | Hide or restore Fallow's duplicate-code squiggles in the editor |
@@ -79,6 +79,14 @@ Duplicate-code findings can span many lines and drown out TypeScript / ESLint di
 - The Fallow language status item (right gutter of the status bar) appears with a yellow indicator whenever anything is muted; click it to open the manage picker.
 
 Mute state is stored in the workspace, so it survives reload but does not bleed across projects. Precedence: rules in your `fallow.config.json` and the `fallow.rules` setting take effect server-side; muting is a **local view filter only**, applied client-side. CI and `fallow dead-code` still report every finding.
+
+### Reviewing fixes
+
+Both fix commands start with a dry run. Select a fix to open its location,
+or select **Review JSON before applying** to see the full plan. Save your
+files before you confirm. If a file changes after the preview, run the command
+again and review the new plan. The extension sends only the preview you
+approved to `fallow fix --plan -`.
 
 ## Settings
 
