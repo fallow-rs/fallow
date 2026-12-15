@@ -466,7 +466,7 @@ pub fn compare_check_regression_with_identity(
             || baseline_counts.dev_dependencies_in_production > 0)
     {
         return Err(emit_input_error(
-            "The regression baseline includes misplaced dependencies. Use --unused-deps --misplaced-deps for the v3 selection or save a new baseline with --unused-deps.",
+            "The regression baseline includes misplaced dependencies. Use --only-rules unused-deps,misplaced-deps for the v3 selection or save a new baseline with --only-rules unused-deps.",
             opts.output,
         ));
     }

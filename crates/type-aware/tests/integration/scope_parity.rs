@@ -8,7 +8,7 @@ use fallow_engine::programmatic::{
     AnalysisOptions, DeadCodeOptions, run_dead_code, serialize_dead_code_programmatic_json,
 };
 use fallow_types::issue_filter_set::Selection;
-use fallow_types::rules::{Selector, SelectorSet};
+use fallow_types::rules::Selector;
 
 use crate::common::{commit, git, rerun_with_type_aware_sidecar, write};
 
@@ -63,7 +63,7 @@ fn type_aware_leaks_follow_the_package_scope() {
             no_cache: true,
             ..AnalysisOptions::default()
         },
-        selection: Selection::Only(SelectorSet::empty().with(Selector::PrivateTypeLeaks)),
+        selection: Selection::Only(Selector::PrivateTypeLeaks.rules()),
         ..DeadCodeOptions::default()
     };
     let report = run_dead_code(&options)

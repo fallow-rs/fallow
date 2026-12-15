@@ -138,8 +138,8 @@ const SECURITY_FAMILY_IDS = new Set(["tainted-sink", "client-server-leak", "hard
 const MAX_SEEDED_KEY_FLAGS = 8;
 
 const COMBINED_MODE_FLAGS = [
-  "--only",
-  "--skip",
+  "--only-analyses",
+  "--skip-analyses",
   "--production",
   "--no-production",
   "--production-dead-code",
@@ -409,7 +409,7 @@ const renderIssueTypesSection = (schema, existing) => {
     const seed = issue.note ? `${issue.description}; ${issue.note}` : issue.description;
     return [
       code(issue.id),
-      codeOrDash(issue.filter_flag),
+      codeOrDash(issue.only_rules ? `--only-rules ${issue.only_rules}` : issue.filter_flag),
       yesOrDash(issue.fixable),
       codeOrDash(issue.suppress_comment),
       curatedCell(existing, issue.id, "Description", seed),
@@ -594,29 +594,13 @@ const renderCommandFlagsSection = (sectionId) => (schema, existing) =>
   renderCommandFlags(schema, existing, sectionId);
 
 const renderDeadCodeFiltersSection = (schema, existing) => {
-  const flagsByName = new Map(
-    nonArgumentFlags(commandByName(schema, "dead-code").flags ?? []).map((flag) => [
-      flag.name,
-      flag,
-    ]),
-  );
-  const grouped = new Map();
-  for (const issue of schema.issue_types.filter(
-    (candidate) => candidate.command === "dead-code" && candidate.filter_flag,
-  )) {
-    const list = grouped.get(issue.filter_flag) ?? [];
-    list.push(issue);
-    grouped.set(issue.filter_flag, list);
-  }
-  const flagOrder = [...flagsByName.keys()];
-  const rows = [...grouped]
-    .toSorted(([a], [b]) => flagOrder.indexOf(a) - flagOrder.indexOf(b))
-    .map(([filterFlag, issues]) => {
-      const flag = flagsByName.get(filterFlag) ?? { name: filterFlag };
-      const seed = [...new Set(issues.map((issue) => issue.description))].join("; ");
-      return [flagDisplayCell(flag), curatedCell(existing, filterFlag, "Issue Type", seed)];
+  const rows = schema.issue_types
+    .filter((issue) => issue.command === "dead-code" && issue.only_rules)
+    .map((issue) => {
+      const name = issue.only_rules;
+      return [code(name), curatedCell(existing, name, "Description", issue.description)];
     });
-  return renderTable(["Flag", "Issue Type"], rows);
+  return renderTable(["Rule", "Description"], rows);
 };
 
 const RENDERERS = {

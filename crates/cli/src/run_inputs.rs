@@ -54,7 +54,7 @@ impl CommandRoute {
     }
 }
 
-/// `--only` and `--skip` as a selection input. `architecture` is a part of
+/// `--only-analyses` and `--skip-analyses` as a selection input. `architecture` is a part of
 /// the dead-code analysis.
 fn lists(
     command: CommandKind,
@@ -65,7 +65,11 @@ fn lists(
     SelectionInput::Lists {
         only: only_planned,
         skip: skip_planned,
-        origin: Origin::Flag(if only.is_empty() { "--skip" } else { "--only" }),
+        origin: Origin::Flag(if only.is_empty() {
+            "--skip-analyses"
+        } else {
+            "--only-analyses"
+        }),
     }
 }
 
@@ -74,7 +78,7 @@ const fn all_by_default() -> SelectionInput {
     SelectionInput::Lists {
         only: Vec::new(),
         skip: Vec::new(),
-        origin: Origin::Flag("--only"),
+        origin: Origin::Flag("--only-analyses"),
     }
 }
 

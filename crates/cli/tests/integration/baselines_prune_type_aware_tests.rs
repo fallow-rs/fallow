@@ -129,7 +129,7 @@ fn prune_type_aware_flag_prunes_a_type_aware_baseline() {
     assert_eq!(dead_code_file(&json)["status"], "refused", "{json}");
     assert_eq!(
         json["actions"][0]["command"],
-        "fallow baselines prune --type-aware --only dead-code --dead-code-baseline dead.json",
+        "fallow baselines prune --type-aware --only-analyses dead-code --dead-code-baseline dead.json",
         "{json}"
     );
 }
@@ -261,7 +261,7 @@ fn prune_refuses_a_syntactic_file_in_a_type_aware_run_and_names_its_own_mode() {
     );
     let command = json["actions"][0]["command"].as_str().unwrap();
     assert!(
-        command.starts_with("fallow baselines prune --no-type-aware --only dead-code"),
+        command.starts_with("fallow baselines prune --no-type-aware --only-analyses dead-code"),
         "{json}"
     );
 }

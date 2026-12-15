@@ -154,8 +154,8 @@ analyze`, the coverage uploads, `guard`, `rule-pack list` and `rule-pack test`,
 run:
 
 1. `run_inputs::command_run_inputs` maps the parsed command line to
-   `fallow_config::RunInputs`: the `CommandKind`, the selection of `--only`
-   and `--skip`, the global flags and the production flags that the command
+   `fallow_config::RunInputs`: the `CommandKind`, the selection of `--only-analyses`
+   and `--skip-analyses`, the global flags and the production flags that the command
    reads. `main` captures one `EnvSnapshot` for the inputs.
 2. `DispatchContext::begin_run` calls
    `fallow_engine::resolved_run::resolve_run` once, at the point where the
@@ -601,8 +601,8 @@ incomparable scopes. A valid empty diff passes.
   path that does not exist fails audit with the same structured exit 2 as
   health, and a relative winning root is rejected before analysis starts.
   Resolution is scoped to runs that score health: bare combined mode resolves
-  coverage only when `--only` / `--skip` keep health in the run, so
-  `fallow --only check` neither loads config for coverage nor rejects a
+  coverage only when `--only-analyses` / `--skip-analyses` keep health in the run, so
+  `fallow --only-analyses dead-code` neither loads config for coverage nor rejects a
   `health.coverageRoot` it never reads.
 - Audit base-ref auto-detection is engine-owned.
   `fallow_engine::repo_refs::auto_detect_audit_base_ref` is the single owner of
@@ -1383,7 +1383,7 @@ analysis:
 
 The constructors map each surface to a request:
 
-- `RunRequest::from_lists`: the `--only` and `--skip` lists of the bare run and
+- `RunRequest::from_lists`: the `--only-analyses` and `--skip-analyses` lists of the bare run and
   of `fallow audit`. A non-empty `only` names each listed analysis and
   excludes the others. Otherwise `skip` excludes each listed analysis.
 - `RunRequest::from_booleans`: the options of `fallow_engine::programmatic::run_combined`.
@@ -1396,12 +1396,19 @@ The constructors map each surface to a request:
 `from_lists` and `from_booleans` have different rules for `Named` on purpose.
 Do not merge them. The tests in `run_plan_tests.rs` pin both.
 
+`dead-code` and `architecture` use `--only-rules` and `--skip-rules`.
+`resolve_rule_names` checks each code against the command and expands
+the groups into a `RuleSet`. A positive selection enables the opt-in
+rules it names. An exclusion leaves the other rules at their configured
+severities. Apply the same selection after type-aware analysis because
+that pass can add findings.
+
 `planned_lists` in `crates/cli/src/combined/mod.rs` maps the `AnalysisKind`
 lists to `PlannedAnalysis` lists. The `Architecture` mapping is asymmetric:
 
-- In `--only`, `architecture` maps to the dead-code analysis, because the
+- In `--only-analyses`, `architecture` maps to the dead-code analysis, because the
   architecture findings are a part of it.
-- In `--skip`, `architecture` maps to no analysis. The dead-code analysis
+- In `--skip-analyses`, `architecture` maps to no analysis. The dead-code analysis
   still runs, and `resolve_architecture_selection` removes only its
   architecture findings. That function reads no config key.
 
@@ -1431,7 +1438,7 @@ runtime load the config only when it does.
 The health score and the editor analysis call
 `DuplicatesConfig::runs_by_default`, which is the plan of a `Combined` request
 with every analysis `Default`. The flags of a run do not change that answer:
-`--only dupes,health` prints the clone groups and keeps the score without a
+`--only-analyses dupes,health` prints the clone groups and keeps the score without a
 duplication penalty.
 
 An audit and a bare `fallow` run write an Impact record only for a full
@@ -1443,15 +1450,15 @@ selection. Both commands use one rule, `AuditAnalysisSelection::records_impact`:
   be true. That field holds `!DuplicatesConfig::runs_by_default()`, so it does
   not depend on the flags.
 
-With `duplicates.enabled: false`, `--skip dupes` and `--only dead-code,health`
-narrow nothing, so both commands write a record. When `--only` and `--skip`
+With `duplicates.enabled: false`, `--skip-analyses dupes` and `--only-analyses dead-code,health`
+narrow nothing, so both commands write a record. When `--only-analyses` and `--skip-analyses`
 leave out duplication, the project has duplication on, and Impact writes no
 record in either command. `audit.dupes: false` writes no audit record, because
 the bare run ignores that key and runs duplication.
 
 A record fills the stored clone frontier only when its run executed the
 duplication analysis. With duplication off, a run with
-`--only dead-code,dupes,health` executes it, and so does a run before the
+`--only-analyses dead-code,dupes,health` executes it, and so does a run before the
 config change. `AttributionInput::clones` is `None` when the run did not
 execute duplication. Impact then credits no clone group as resolved and keeps
 the clone frontier. A later run with duplication compares with that frontier:
@@ -1776,13 +1783,13 @@ A command keeps its own check for a rule that depends on more than the
 command and the option. Examples: `similar-code` checks the options of each
 subcommand, `architecture --shared-state` rejects `--sarif-file`, and a bare
 run without the dead-code analysis rejects `--sarif-file` and the regression
-options. With `--only` or `--skip`, a bare run without the duplication analysis
+options. With `--only-analyses` or `--skip-analyses`, a bare run without the duplication analysis
 rejects the global `--dupes-*` options, a bare run without the health
 analysis rejects `--churn-file`, and a bare run without the dead-code and the
 health analysis rejects `--type-aware-project`. With `duplicates.enabled:
 false` in the config, a global `--dupes-*` option gives an inert-flag notice
 and keeps the exit code, as `--dupes-baseline` does. The options of the
-bare run that are not global (`--only`, `--score`, `--dupes-baseline` and the
+bare run that are not global (`--only-analyses`, `--score`, `--dupes-baseline` and the
 others) are not in the table. `doctor` and `similar-code` reject them through
 `first_bare_run_option`.
 

@@ -533,7 +533,7 @@ fn recovery_keeps_the_selected_issue_types_and_entry_exports() {
     let (_, hint) = message.rsplit_once(": fallow ").expect("recovery command");
     assert_eq!(
         hint,
-        "dead-code --save-regression-baseline missing.json --max-file-size 2 --unused-exports --include-entry-exports"
+        "dead-code --save-regression-baseline missing.json --max-file-size 2 --only-rules unused-export --include-entry-exports"
     );
 }
 
@@ -564,5 +564,5 @@ fn unused_deps_rejects_regression_counts_that_include_misplaced_packages() {
     std::fs::write(root.join("src/index.ts"), "import 'express';\n").unwrap();
     let narrow = run(root, &both[..3], &gate);
     assert_eq!(narrow.code, 2, "{}", narrow.stdout);
-    assert!(error_message(&narrow).contains("--unused-deps --misplaced-deps"));
+    assert!(error_message(&narrow).contains("--only-rules unused-deps,misplaced-deps"));
 }

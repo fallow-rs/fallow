@@ -360,7 +360,7 @@ fn only_filters_targets_repeats_flags_and_rejects_conflicting_baseline_flags() {
     assert_eq!(files[0]["kind"], "dead-code");
     assert_eq!(files[0]["status"], "would-prune");
     let expected_replay = format!(
-        "fallow baselines prune --root {} --only dead-code --dead-code-baseline baselines/dead-code.json",
+        "fallow baselines prune --root {} --only-analyses dead-code --dead-code-baseline baselines/dead-code.json",
         fallow_engine::shell_quote::shell_quote(root_arg(&dir))
     );
     assert_eq!(check_json["actions"][0]["command"], expected_replay);
@@ -466,7 +466,9 @@ fn only_reports_matching_missing_flags_and_misplaced_position() {
     ]);
     assert_eq!(misplaced.code, 2, "{}", misplaced.stderr);
     assert!(
-        misplaced.stderr.contains("fallow baselines prune --only"),
+        misplaced
+            .stderr
+            .contains("fallow baselines prune --only-analyses"),
         "{}",
         misplaced.stderr
     );

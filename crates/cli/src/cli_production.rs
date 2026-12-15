@@ -457,13 +457,13 @@ pub fn run_plan(run: &ResolvedRun) -> RunPlan {
 const fn nothing_selected_message(command: CommandKind, cause: EmptyCause) -> Option<&'static str> {
     match (command, cause) {
         (CommandKind::Combined, EmptyCause::Request) => Some(
-            "--skip leaves no analysis to run: keep at least one of dead-code, architecture, dupes and health",
+            "--skip-analyses leaves no analysis to run: keep at least one of dead-code, architecture, duplication and health",
         ),
         (CommandKind::Combined, EmptyCause::Config) => Some(
-            "--skip leaves no analysis to run: duplicates.enabled is false in the config, so dupes does not run. Keep dead-code, architecture or health, or pass --only dupes",
+            "--skip-analyses leaves no analysis to run: duplicates.enabled is false in the config, so dupes does not run. Keep dead-code, architecture or health, or pass --only-analyses duplication",
         ),
         (CommandKind::Audit, _) => Some(
-            "this audit selects no sub-analysis: --skip, the audit.deadCode, audit.health and audit.dupes config keys, and duplicates.enabled leave nothing to run",
+            "this audit selects no sub-analysis: --skip-analyses, the audit.deadCode, audit.health and audit.dupes config keys, and duplicates.enabled leave nothing to run",
         ),
         _ => None,
     }

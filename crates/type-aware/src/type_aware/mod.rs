@@ -21,7 +21,7 @@ use fallow_types::semantic::SemanticCompleteness;
 use fallow_engine::programmatic::TypeAwareOptions;
 use fallow_output::ProgrammaticError;
 use fallow_types::issue_filter_set::Selection;
-use fallow_types::rules::{Selector, SelectorSet};
+use fallow_types::rules::{RuleSet, Selector};
 
 pub use client::{
     SemanticCouplingOutcome, SemanticDeadCodeOutcome, SemanticInspectOutcome,
@@ -48,7 +48,7 @@ pub const DEFAULT_BACKEND_FAMILY: &str = manifest::BACKEND_FAMILY;
 /// their exit policy afterwards.
 pub fn refine_programmatic_dead_code(
     options: &TypeAwareOptions,
-    filters: &Selection<SelectorSet>,
+    filters: &Selection<RuleSet>,
     session: &AnalysisSession,
     results: &mut AnalysisResults,
 ) -> Result<Option<TypeAwareMeta>, ProgrammaticError> {
@@ -125,7 +125,7 @@ pub fn refine_programmatic_dead_code_in_session(
     semantic_session: &mut TypeAwareSession,
     changes: Option<&TypeAwareFileChanges>,
     options: &TypeAwareOptions,
-    filters: &Selection<SelectorSet>,
+    filters: &Selection<RuleSet>,
     session: &AnalysisSession,
     results: &mut AnalysisResults,
 ) -> Result<Option<TypeAwareMeta>, ProgrammaticError> {
@@ -322,7 +322,7 @@ struct DeadCodeCapabilityScope {
 /// requests `ApiSurface` regardless of severity because hosts activate the
 /// opt-in rule for that filter.
 fn dead_code_capability_scope(
-    filters: &Selection<SelectorSet>,
+    filters: &Selection<RuleSet>,
     rules: &fallow_config::RulesConfig,
 ) -> DeadCodeCapabilityScope {
     let selected = filters.selected();
@@ -335,8 +335,8 @@ fn dead_code_capability_scope(
             Selector::StaleSuppressions,
         ]
         .into_iter()
-        .any(|selector| selected.contains(selector)),
-        include_api_surface: selected.contains(Selector::PrivateTypeLeaks)
+        .any(|selector| selected.includes(selector)),
+        include_api_surface: selected.includes(Selector::PrivateTypeLeaks)
             && (matches!(filters, Selection::Only(_))
                 || rules.private_type_leaks != fallow_config::Severity::Off),
     }
@@ -348,7 +348,7 @@ mod tests {
 
     use super::{dead_code_capability_scope, refine_configured_dead_code_results};
     use fallow_types::issue_filter_set::Selection;
-    use fallow_types::rules::{Selector, SelectorSet};
+    use fallow_types::rules::Selector;
 
     fn config_with_api_entry_points(
         root: &std::path::Path,
@@ -464,7 +464,7 @@ mod tests {
 
     #[test]
     fn explicit_private_type_leaks_filter_requests_api_surface() {
-        let filters = Selection::Only(SelectorSet::empty().with(Selector::PrivateTypeLeaks));
+        let filters = Selection::Only(Selector::PrivateTypeLeaks.rules());
         let rules = RulesConfig::default();
 
         let scope = dead_code_capability_scope(&filters, &rules);
@@ -474,7 +474,7 @@ mod tests {
 
     #[test]
     fn unrelated_filter_skips_api_surface_even_with_active_rule() {
-        let filters = Selection::Only(SelectorSet::empty().with(Selector::UnusedExports));
+        let filters = Selection::Only(Selector::UnusedExports.rules());
         let rules = RulesConfig {
             private_type_leaks: Severity::Warn,
             ..RulesConfig::default()

@@ -52,7 +52,7 @@ pub enum ScopeReason {
     Scope,
     /// One or more `--file`.
     File,
-    /// An active issue-type filter such as `--unused-exports`, which drops
+    /// An active issue-type filter such as `--only-rules unused-export`, which drops
     /// whole baseline categories before the comparison.
     IssueTypeFilter,
     /// Production mode, from the flag or the resolved project config. It drops

@@ -813,7 +813,7 @@ fn an_audit_with_an_empty_selection_prints_only_the_error() {
     assert_eq!(human.code, 2, "{}", human.stderr);
     assert_eq!(
         human.stderr,
-        "Error: this audit selects no sub-analysis: --skip, the audit.deadCode, audit.health and audit.dupes config keys, and duplicates.enabled leave nothing to run\n"
+        "Error: this audit selects no sub-analysis: --skip-analyses, the audit.deadCode, audit.health and audit.dupes config keys, and duplicates.enabled leave nothing to run\n"
     );
 }
 

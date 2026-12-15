@@ -19,7 +19,7 @@ impl BaselineKind {
         let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
         let quoted = shell_quote(&absolute.display().to_string());
         format!(
-            "fallow baselines prune{} --only {} --{}-baseline {quoted}",
+            "fallow baselines prune{} --only-analyses {} --{}-baseline {quoted}",
             mode.flags(),
             self.as_str(),
             self.as_str()

@@ -32,20 +32,20 @@ pub struct AuditSummary {
     /// Whether any reported dead-code issue has error severity.
     pub dead_code_has_errors: bool,
     /// True when the audit selection skips the dead-code sub-analysis: by
-    /// `--only`, `--skip`, `audit.deadCode = false` or `AuditOptions`. The
+    /// `--only-analyses`, `--skip-analyses`, `audit.deadCode = false` or `AuditOptions`. The
     /// dead-code counts are then 0 and do not mean a clean result. A skip
     /// sets this field also when `changed_files_count` is 0. Omitted when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dead_code_skipped: bool,
     /// True when the audit selection skips the health sub-analysis: by
-    /// `--only`, `--skip`, `audit.health = false` or `AuditOptions`. The
+    /// `--only-analyses`, `--skip-analyses`, `audit.health = false` or `AuditOptions`. The
     /// complexity and styling counts are then 0 and do not mean a clean
     /// result. A skip sets this field also when `changed_files_count` is 0.
     /// Omitted when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub complexity_skipped: bool,
     /// True when the audit selection skips the duplication sub-analysis: by
-    /// `--only`, `--skip`, `audit.dupes = false` or `AuditOptions`. The
+    /// `--only-analyses`, `--skip-analyses`, `audit.dupes = false` or `AuditOptions`. The
     /// config key `duplicates.enabled = false` also skips it, unless
     /// `audit.dupes`, a flag or an option selects it. The clone-group counts
     /// are then 0 and do not mean a clean result. A skip sets this field also

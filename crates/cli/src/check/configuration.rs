@@ -19,7 +19,10 @@ pub(super) fn prepare_check_config(
         config_override: opts.type_aware_config_override,
         projects: opts.type_aware_projects,
         require: opts.type_aware_require,
-        issue_filters_active: opts.filters.any_active(),
+        issue_filters_active: matches!(
+            opts.filters.selection,
+            fallow_types::issue_filter_set::Selection::Only(_)
+        ),
     };
     let values = type_aware_values(
         Some(opts.run.run()),
@@ -37,7 +40,11 @@ pub(super) fn prepare_check_config(
         type_aware: Some(values.into_section(&config.type_aware)),
         flags: fallow_types::flag_set!(SessionAdjustmentsFlags {
             APPLY_TYPE_AWARE_DEFAULTS: !request.issue_filters_active,
-            SHARED_STATE: opts.filters.selected.contains(Selector::SharedState),
+            SHARED_STATE: opts
+                .filters
+                .selection
+                .explicit()
+                .includes(Selector::SharedState),
             SHOW_CASCADE: opts.flags.contains(CheckFlags::SHOW_CASCADE),
             FAIL_ON_PARSE_ERROR: opts.flags.contains(CheckFlags::FAIL_ON_PARSE_ERROR),
         }),

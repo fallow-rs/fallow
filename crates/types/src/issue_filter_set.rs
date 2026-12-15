@@ -1,7 +1,7 @@
 //! Dead-code selections shared by the CLI, Rust API and Node bindings.
 
 use crate::results::AnalysisResults;
-use crate::rules::{RULES, Selector, SelectorSet};
+use crate::rules::{RULES, Rule, RuleSet, Selector, SelectorSet};
 
 /// A caller can explicitly supply the default value, including `false`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -36,53 +36,79 @@ pub enum Selection<S> {
     AllExcept(S),
 }
 
-impl SelectorSet {
-    /// These selectors report the findings that ignoreDependencies controls.
+impl RuleSet {
+    /// A saved suppression array can contain findings from either check.
+    pub fn for_result_key(key: &str) -> Option<Self> {
+        let rule = crate::issue_meta::rule_for_result_key(key)?;
+        Some(if rule == Rule::StaleSuppression {
+            Selector::StaleSuppressions.rules()
+        } else {
+            Self::empty().with(rule)
+        })
+    }
+
+    /// Whether a rule in a group survives this selection.
+    pub const fn includes(self, selector: Selector) -> bool {
+        !self.intersection(selector.rules()).is_empty()
+    }
+
+    /// These rules report findings controlled by ignoreDependencies.
     pub const fn reports_dependency_findings(self) -> bool {
-        self.contains(Selector::UnusedDeps)
-            || self.contains(Selector::MisplacedDeps)
-            || self.contains(Selector::UnlistedDeps)
+        self.includes(Selector::UnusedDeps)
+            || self.includes(Selector::MisplacedDeps)
+            || self.includes(Selector::UnlistedDeps)
     }
 }
 
-impl Selection<SelectorSet> {
-    const ALL: SelectorSet = {
-        let mut set = SelectorSet::empty();
-        let mut filters = Selector::ALL;
-        while let [filter, rest @ ..] = filters {
-            set.insert(*filter);
-            filters = rest;
+impl Selection<RuleSet> {
+    const ALL: RuleSet = {
+        let mut set = RuleSet::empty();
+        let mut rules = Rule::ALL;
+        while let [rule, rest @ ..] = rules {
+            set.insert(*rule);
+            rules = rest;
         }
         set
     };
 
-    /// Convert a list of positive flags to a selection. No flags means defaults.
-    pub const fn from_flags(flags: SelectorSet) -> Self {
+    /// Translate the architecture switches of legacy adapters.
+    pub fn from_architecture_flags(cycles: bool, boundaries: bool, policy: bool) -> Self {
+        let mut flags = SelectorSet::empty();
+        for row in &crate::rules::SELECTORS {
+            let enabled = match row.selector.architecture_flag() {
+                Some("--cycles") => cycles,
+                Some("--boundaries") => boundaries,
+                Some("--policy") => policy,
+                _ => continue,
+            };
+            flags.insert_if(row.selector, enabled);
+        }
+        Self::from_flags(flags)
+    }
+
+    /// Convert legacy positive flags. No flags means defaults.
+    pub fn from_flags(flags: SelectorSet) -> Self {
         if flags.is_empty() {
             Self::Default
         } else {
-            Self::Only(flags)
+            Self::Only(flags.rules())
         }
     }
 
     /// Only positive requests start opt-in detectors and generate rule-off notes.
-    pub const fn explicit(self) -> SelectorSet {
+    pub const fn explicit(self) -> RuleSet {
         match self {
             Self::Only(set) => set,
-            Self::Default | Self::AllExcept(_) => SelectorSet::empty(),
+            Self::Default | Self::AllExcept(_) => RuleSet::empty(),
         }
     }
 
-    /// Selectors whose findings survive the filter.
-    pub const fn selected(self) -> SelectorSet {
-        self.resolve(Self::ALL)
-    }
-
-    /// An exclusion leaves findings without a selector in the report.
-    pub const fn reports(self, selector: Option<Selector>) -> bool {
-        match selector {
-            Some(selector) => self.selected().contains(selector),
-            None => !matches!(self, Self::Only(_)),
+    /// Rules whose findings survive the filter.
+    pub const fn selected(self) -> RuleSet {
+        match self {
+            Self::Default => Self::ALL,
+            Self::Only(set) => set,
+            Self::AllExcept(excluded) => Self::ALL.difference(excluded),
         }
     }
 
@@ -93,40 +119,27 @@ impl Selection<SelectorSet> {
             return;
         }
         let selected = self.selected();
-        if selected.contains(Selector::UnusedDeps) && !selected.contains(Selector::MisplacedDeps) {
+        if selected.includes(Selector::UnusedDeps) && !selected.includes(Selector::MisplacedDeps) {
             results.misplaced_dependencies_hidden = Some(
                 results.type_only_dependencies.len()
                     + results.test_only_dependencies.len()
                     + results.dev_dependencies_in_production.len(),
             );
         }
+        self.retain_rules(results);
+    }
+
+    /// Reapply the filter after semantic analysis without recounting hidden findings.
+    pub fn retain_rules(self, results: &mut AnalysisResults) {
+        if self == Self::Default {
+            return;
+        }
+        let selected = self.selected();
         for row in &RULES {
-            if !self.reports(row.selector) {
+            if !selected.contains(row.rule) {
                 results.clear_rule(row.rule);
             }
         }
-    }
-
-    /// Resolve the selection over all known selectors.
-    #[must_use]
-    pub const fn resolve(self, defaults: SelectorSet) -> SelectorSet {
-        match self {
-            Self::Default => defaults,
-            Self::Only(set) => set,
-            Self::AllExcept(excluded) => Self::ALL.difference(excluded),
-        }
-    }
-
-    /// Check membership without a conversion to v3 filter semantics.
-    #[must_use]
-    pub const fn contains(self, filter: Selector, defaults: SelectorSet) -> bool {
-        self.resolve(defaults).contains(filter)
-    }
-
-    /// Return true if the selection includes no filter.
-    #[must_use]
-    pub const fn is_empty(self, defaults: SelectorSet) -> bool {
-        self.resolve(defaults).is_empty()
     }
 }
 
@@ -145,19 +158,18 @@ mod tests {
 
     #[test]
     fn selections_distinguish_omission_inclusion_and_exclusion() {
-        let empty = SelectorSet::empty();
-        let defaults = empty.with(Selector::UnusedFiles);
-        let all = Selection::AllExcept(empty).resolve(defaults);
-        assert!(all.iter().eq(Selector::ALL.iter().copied()));
-        assert!(Selection::Only(empty).is_empty(defaults));
-        assert!(Selection::AllExcept(all).is_empty(defaults));
-        let other = empty.with(Selector::SharedState);
-        assert_eq!(Selection::Default.resolve(defaults), defaults);
-        assert_eq!(Selection::Only(other).resolve(defaults), other);
-        for &filter in Selector::ALL {
+        let empty = RuleSet::empty();
+        let all = Selection::AllExcept(empty).selected();
+        assert!(all.iter().eq(Rule::ALL.iter().copied()));
+        assert!(Selection::Only(empty).selected().is_empty());
+        assert!(Selection::AllExcept(all).selected().is_empty());
+        assert_eq!(Selection::Default.selected(), all);
+        let other = empty.with(Rule::UnusedDevDependency);
+        assert_eq!(Selection::Only(other).selected(), other);
+        for &rule in Rule::ALL {
             assert_eq!(
-                Selection::AllExcept(other).contains(filter, defaults),
-                filter != Selector::SharedState
+                Selection::AllExcept(other).selected().contains(rule),
+                rule != Rule::UnusedDevDependency
             );
         }
     }
@@ -202,5 +214,32 @@ mod tests {
                 .iter()
                 .eq(Selector::ALL.iter().copied())
         );
+    }
+}
+
+#[test]
+fn selection_names_round_trip_each_rule_and_group_without_aliases() {
+    use crate::rules::{RuleSurface, resolve_rule_names};
+    for surface in [RuleSurface::DeadCode, RuleSurface::Architecture] {
+        for (name, rules) in surface.names() {
+            assert_eq!(resolve_rule_names([name], surface).unwrap(), rules);
+            assert_eq!(rules.selection_names(), [name]);
+        }
+        let all = surface.rules();
+        assert_eq!(
+            resolve_rule_names(all.selection_names(), surface).unwrap(),
+            all
+        );
+    }
+    for name in [
+        "unused-exports",
+        "stale-suppressions",
+        "boundary-violations",
+        "policy",
+        "shared-state",
+    ] {
+        for surface in [RuleSurface::DeadCode, RuleSurface::Architecture] {
+            assert!(resolve_rule_names([name], surface).is_err(), "{name}");
+        }
     }
 }

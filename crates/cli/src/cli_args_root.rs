@@ -92,7 +92,7 @@ pub const TOP_LEVEL_AFTER_LONG_HELP: &str = concat!(
     top_level_extended_command_groups!(),
     "\n\n",
     "When no command is given, fallow runs dead-code, dupes, and health together.\n",
-    "Use --only or --skip to select specific analyses."
+    "Use --only-analyses or --skip-analyses to select specific analyses."
 );
 
 #[derive(Parser)]
@@ -573,16 +573,26 @@ pub struct GlobalArgs {
 
     /// Run only the specified analyses in bare combined mode (comma-separated).
     ///
-    /// Values: `dead-code`, `dupes`, `health`, `architecture`.
-    /// Use `--only architecture` for cycles, boundaries and policy rules.
-    #[arg(long, value_delimiter = ',', help_heading = "Scope")]
+    /// Values: `dead-code`, `duplication`, `health`, `architecture`.
+    /// Use `--only-analyses architecture` for cycles, boundaries and policy rules.
+    #[arg(
+        long = "only-analyses",
+        alias = "only",
+        value_delimiter = ',',
+        help_heading = "Scope"
+    )]
     pub only: Vec<AnalysisKind>,
 
     /// Skip the specified analyses in bare combined mode (comma-separated).
     ///
-    /// Values: `dead-code`, `dupes`, `health`, `architecture`.
-    /// Use `--skip architecture` to omit cycles, boundaries and policy rules.
-    #[arg(long, value_delimiter = ',', help_heading = "Scope")]
+    /// Values: `dead-code`, `duplication`, `health`, `architecture`.
+    /// Use `--skip-analyses architecture` to omit cycles, boundaries and policy rules.
+    #[arg(
+        long = "skip-analyses",
+        alias = "skip",
+        value_delimiter = ',',
+        help_heading = "Scope"
+    )]
     pub skip: Vec<AnalysisKind>,
 
     /// Report unused exports in entry points instead of marking them as used.

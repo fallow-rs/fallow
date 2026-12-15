@@ -6,13 +6,13 @@ The `dead-code` command excludes these findings. To check both sets of rules, ru
 
 | Flag | Selects |
 |---|---|
-| `--cycles` | Circular dependencies, re-export cycles and package cycles |
-| `--boundaries` | Boundary violations, boundary coverage and forbidden calls |
-| `--policy` | Rule-pack policy violations |
+| `--only-rules cycles` | Circular dependencies, re-export cycles and package cycles |
+| `--only-rules boundaries` | Boundary violations, boundary coverage and forbidden calls |
+| `--only-rules policy-violation` | Rule-pack policy violations |
 | `--file <PATH>` | Only report findings in these files |
 | `--finding-id <ID>` | Only report the findings with these ids |
 
-Without a selection flag, the command reports every architecture issue type.
+Supply one or more rule codes or groups. Repeat the option or use commas. Use `--skip-rules` to exclude rules. Without a rule list the command reports all enabled architecture rules. Use `--shared-state` for the separate inventory.
 
 ```json
 {
@@ -41,7 +41,7 @@ The MCP tool is `check_architecture` and the Node binding is `detectArchitecture
 
 With `--group-by`, each group shows its findings under one "Architecture" heading.
 
-Bare `fallow --only architecture` runs the `dead-code` analysis and reports only these findings in the `architecture` section. Bare `fallow --skip architecture` removes them from the `architecture` section. The health score, the duplication section and the file that `--save-baseline` writes stay the same as in a run without the value. The regression counts follow the narrowed section.
+Bare `fallow --only-analyses architecture` runs the `dead-code` analysis and reports only these findings in the `architecture` section. Bare `fallow --skip-analyses architecture` removes them from the `architecture` section. The health score, the duplication section and the file that `--save-baseline` writes stay the same as in a run without the value. The regression counts follow the narrowed section.
 
 ## Examples
 
@@ -53,5 +53,5 @@ fallow guard src/ui/App.ts --format json --quiet
 fallow architecture --format json --quiet
 
 # Only import cycles on the changed files
-fallow architecture --cycles --changed-since main --format json --quiet
+fallow architecture --only-rules cycles --changed-since main --format json --quiet
 ```

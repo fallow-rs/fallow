@@ -114,7 +114,7 @@ pub fn build_cli_schema(cmd: &clap::Command) -> serde_json::Value {
         "global_flags": global_flags,
         "commands": commands,
         "default_command": null,
-        "default_behavior": "Runs all analyses (dead-code + dupes + health). Use --only/--skip to select.",
+        "default_behavior": "Runs dead code, architecture, duplication and health. Use --only-analyses or --skip-analyses to select.",
         "issue_types": issue_types_schema(),
         "suppression_comments": {
             "next_line": "// fallow-ignore-next-line [issue-type]",
@@ -375,6 +375,7 @@ fn issue_type_row(
         "aliases": meta.aliases,
         "lsp": meta.flags.contains(IssueTypeMetaFlags::LSP),
         "filter_flag": selection.filter_flag,
+        "only_rules": selection.only_rules,
         "result_key": meta.result_key,
         "summary_label": meta.summary_label,
         "summary_docs_anchor": meta.summary_docs_anchor,
@@ -525,14 +526,15 @@ fn apply_dependency_issue_meta(bare_id: &str, m: &mut IssueTypeMeta) -> bool {
     match bare_id {
         "unused-dependency" | "unused-dev-dependency" | "unused-optional-dependency" => {
             m.note = Some(
-                "--unused-deps selects unused packages. Use --unused-deps --misplaced-deps for the v3 selection.",
+                "--only-rules unused-deps selects unused packages. Use --only-rules unused-deps,misplaced-deps for the v3 selection.",
             );
         }
         "type-only-dependency" => {
-            m.note = Some("--misplaced-deps reports this kind only in --production mode");
+            m.note =
+                Some("--only-rules misplaced-deps reports this kind only in --production mode");
         }
         "test-only-dependency" => {
-            m.note = Some("--misplaced-deps excludes this kind in --production mode");
+            m.note = Some("--only-rules misplaced-deps excludes this kind in --production mode");
         }
         "unlisted-dependency" => {}
         "unlisted-binary" => {
@@ -1112,6 +1114,10 @@ mod tests {
             let shared = issue_meta_by_code(id)
                 .unwrap_or_else(|| panic!("dead-code row {id} has no RuleDescriptor"));
 
+            assert_eq!(
+                row["only_rules"].as_str(),
+                shared.surface().map(|_| shared.code)
+            );
             let filter_flag = shared.architecture_flag().or_else(|| shared.filter_flag());
             assert_eq!(
                 row["filter_flag"].as_str(),

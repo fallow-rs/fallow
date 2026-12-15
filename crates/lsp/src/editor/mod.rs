@@ -517,7 +517,7 @@ impl EditorAnalysisSession {
         semantic_session: &mut fallow_type_aware::TypeAwareSession,
         changes: Option<&fallow_type_aware::TypeAwareFileChanges>,
         options: &fallow_engine::programmatic::TypeAwareOptions,
-        filters: &fallow_types::issue_filter_set::Selection<fallow_types::rules::SelectorSet>,
+        filters: &fallow_types::issue_filter_set::Selection<fallow_types::rules::RuleSet>,
         output: &mut EditorDeadCodeAnalysisOutput,
     ) -> Result<Option<fallow_types::envelope::TypeAwareMeta>, fallow_output::ProgrammaticError>
     {

@@ -51,7 +51,7 @@ impl BaselineTargets {
 }
 
 /// The files to prune: each flag wins over the config key of that kind, and
-/// `--only` restricts the selection to the named kinds when non-empty.
+/// `--only-analyses` restricts the selection to the named kinds when non-empty.
 pub fn prune_targets(
     root: &Path,
     keys: crate::config_baselines::BaselineConfigKeys<'_>,
@@ -716,7 +716,7 @@ fn prune_in_saved_mode(
     type_aware: Option<bool>,
 ) -> String {
     let mut command = format!(
-        "fallow baselines prune{}{} --only {}",
+        "fallow baselines prune{}{} --only-analyses {}",
         saved.flags(),
         outcome.type_aware.flags(type_aware),
         outcome.kind.as_str()
@@ -730,7 +730,7 @@ fn prune_in_saved_mode(
 }
 
 /// The command that repeats this prune invocation without `--check`, preserving
-/// project scope, mode flags, `--only` selectors, explicit baseline paths, and
+/// project scope, mode flags, `--only-analyses` selectors, explicit baseline paths, and
 /// health coverage inputs verbatim.
 fn rerun_prune_command(opts: &BaselinesPruneOptions<'_>) -> String {
     use std::fmt::Write as _;
@@ -764,7 +764,7 @@ fn rerun_prune_command(opts: &BaselinesPruneOptions<'_>) -> String {
         append_path(&mut command, "--type-aware-project", project);
     }
     for kind in &opts.only {
-        let _ = write!(command, " --only {}", kind.as_str());
+        let _ = write!(command, " --only-analyses {}", kind.as_str());
     }
     for (flag, path) in [
         ("--dead-code-baseline", replay.dead_code_baseline),

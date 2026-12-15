@@ -35,7 +35,8 @@ const stringFlag = (name, description = `${name} description`, extra = {}) => ({
 const SCHEMA = {
   version: "0.0.0-test",
   manifest_version: "1",
-  default_behavior: "Runs all analyses (check + dupes + health). Use --only/--skip to select.",
+  default_behavior:
+    "Runs all analyses (check + dupes + health). Use --only-analyses/--skip-analyses to select.",
   global_flags: [
     stringFlag("--format", "Output format", {
       short: "-f",
@@ -57,8 +58,8 @@ const SCHEMA = {
     stringFlag("--workspace"),
     stringFlag("--changed-workspaces"),
     boolFlag("--include-entry-exports"),
-    stringFlag("--only"),
-    stringFlag("--skip"),
+    stringFlag("--only-analyses"),
+    stringFlag("--skip-analyses"),
     stringFlag("--dupes-mode"),
     stringFlag("--dupes-threshold"),
     stringFlag("--dupes-min-tokens"),
@@ -171,6 +172,7 @@ const SCHEMA = {
       command: "dead-code",
       description: "File is not reachable from any entry point",
       filter_flag: "--unused-files",
+      only_rules: "unused-file",
       fixable: false,
       suppressible: true,
       suppress_comment: "// fallow-ignore-file unused-file",
@@ -182,6 +184,7 @@ const SCHEMA = {
       command: "dead-code",
       description: "Unused dependency",
       filter_flag: "--unused-deps",
+      only_rules: "unused-dependency",
       fixable: true,
       suppressible: false,
       suppress_comment: null,
@@ -192,6 +195,7 @@ const SCHEMA = {
       command: "dead-code",
       description: "Dependency only used via import type",
       filter_flag: "--misplaced-deps",
+      only_rules: "type-only-dependency",
       fixable: false,
       suppressible: false,
       suppress_comment: null,
@@ -367,7 +371,7 @@ const DOC_CLI_REFERENCE = `# Fallow CLI Reference
 <!-- generated:commands:start -->
 | Command | Purpose | Key Flags |
 |---|---|---|
-| \`fallow\` | Curated combined purpose | \`--only\`, \`--skip\` |
+| \`fallow\` | Curated combined purpose | \`--only-analyses\`, \`--skip-analyses\` |
 | \`dead-code\` | Curated dead code purpose | \`--changed-since\` |
 | \`coverage\` | Coverage helper | \`setup\` |
 | \`coverage upload-source-maps\` | Upload source maps from CI | \`--dir dist\` |
@@ -389,9 +393,9 @@ const DOC_CLI_REFERENCE = `# Fallow CLI Reference
 ### Issue Type Filters
 
 <!-- generated:flags:dead-code-filters:start -->
-| Flag | Issue Type |
+| Rule | Description |
 |---|---|
-| \`--unused-files\` | Curated unused files prose |
+| \`unused-file\` | Curated unused files prose |
 <!-- generated:flags:dead-code-filters:end -->
 
 ## \`dupes\`: Duplication Detection
@@ -422,7 +426,7 @@ Arguments are hand-written here.
 <!-- generated:flags:fallow-combined:start -->
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| \`--only\` | \`string\` | - | Curated only prose |
+| \`--only-analyses\` | \`string\` | - | Curated only prose |
 <!-- generated:flags:fallow-combined:end -->
 `;
 
@@ -588,9 +592,9 @@ test("CLI reference keeps issue filters separate from command flags", () => {
   assert.match(deadCodeBlock, /--type-aware-project/);
   assert.match(deadCodeBlock, /--type-aware-require/);
   assert.match(deadCodeBlock, /--trace/);
-  assert.match(filterBlock, /\| `--unused-files` \| Curated unused files prose \|/);
-  assert.match(filterBlock, /\| `--unused-deps` \|/);
-  assert.match(filterBlock, /\| `--misplaced-deps` \|/);
+  assert.match(filterBlock, /\| `unused-file` \| Curated unused files prose \|/);
+  assert.match(filterBlock, /\| `unused-dependency` \|/);
+  assert.match(filterBlock, /\| `type-only-dependency` \|/);
 });
 
 test("CLI reference combined mode uses the explicit allow-list", () => {
@@ -602,7 +606,7 @@ test("CLI reference combined mode uses the explicit allow-list", () => {
   assert.match(block, /\| `--production-dupes` \|/);
   assert.match(block, /\| `--production-health` \|/);
   assert.match(block, /\| `--production-dead-code` \|/);
-  assert.match(block, /\| `--only` \| `string` \| - \| --only description \|/);
+  assert.match(block, /\| `--only-analyses` \| `string` \| - \| --only-analyses description \|/);
   assert.doesNotMatch(block, /--dupes-|--coverage|--score|--trend|--save-snapshot/);
 });
 
@@ -778,7 +782,7 @@ test("--output-target stages regenerated docs without changing the source target
     assert.notEqual(readFileSync(join(output, "SKILL.md"), "utf8"), DOC);
     assert.ok(
       readFileSync(join(output, "references", "cli-reference.md"), "utf8").includes(
-        "--unused-deps",
+        "unused-dependency",
       ),
     );
     assert.ok(
@@ -824,7 +828,7 @@ test("curated seeds cover every curated column and carry the escaped manifest te
   );
   assert.equal(seedOf(seeds, "mcp-resources", "fallow://tools", "Description"), "Tool manifest");
   assert.equal(
-    seedOf(seeds, "flags:dead-code-filters", "--unused-files", "Issue Type"),
+    seedOf(seeds, "flags:dead-code-filters", "unused-file", "Description"),
     "File is not reachable from any entry point",
   );
 

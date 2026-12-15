@@ -1,5 +1,4 @@
 use super::*;
-use crate::programmatic::ArchitectureFlags;
 
 /// A project with one import cycle and one unused export.
 fn architecture_project() -> tempfile::TempDir {
@@ -60,7 +59,7 @@ fn run_architecture_keeps_only_architecture_findings_and_its_own_envelope() {
 
     let policy_only = run_architecture(&crate::programmatic::ArchitectureOptions {
         analysis: analysis_at(root),
-        flags: ArchitectureFlags::POLICY,
+        selection: Selection::Only(Selector::PolicyViolations.rules()),
         ..crate::programmatic::ArchitectureOptions::default()
     })
     .expect("policy run");
@@ -71,26 +70,26 @@ fn run_architecture_keeps_only_architecture_findings_and_its_own_envelope() {
 fn architecture_selectors_map_onto_the_dead_code_filters() {
     let all = crate::programmatic::ArchitectureOptions::default().dead_code_filters();
     assert!(
-        all.contains(Selector::CircularDeps)
-            && all.contains(Selector::ReExportCycles)
-            && all.contains(Selector::PackageCycles)
+        all.includes(Selector::CircularDeps)
+            && all.includes(Selector::ReExportCycles)
+            && all.includes(Selector::PackageCycles)
     );
-    assert!(all.contains(Selector::BoundaryViolations) && all.contains(Selector::PolicyViolations));
-    assert!(!all.contains(Selector::UnusedExports) && !all.contains(Selector::UnusedFiles));
+    assert!(all.includes(Selector::BoundaryViolations) && all.includes(Selector::PolicyViolations));
+    assert!(!all.includes(Selector::UnusedExports) && !all.includes(Selector::UnusedFiles));
 
     let cycles = crate::programmatic::ArchitectureOptions {
-        flags: ArchitectureFlags::CYCLES,
+        selection: Selection::from_architecture_flags(true, false, false),
         ..crate::programmatic::ArchitectureOptions::default()
     }
     .dead_code_filters();
     assert!(
-        cycles.contains(Selector::CircularDeps)
-            && cycles.contains(Selector::ReExportCycles)
-            && cycles.contains(Selector::PackageCycles)
+        cycles.includes(Selector::CircularDeps)
+            && cycles.includes(Selector::ReExportCycles)
+            && cycles.includes(Selector::PackageCycles)
     );
     assert!(
-        !cycles.contains(Selector::BoundaryViolations)
-            && !cycles.contains(Selector::PolicyViolations)
+        !cycles.includes(Selector::BoundaryViolations)
+            && !cycles.includes(Selector::PolicyViolations)
     );
 }
 
@@ -146,7 +145,7 @@ fn programmatic_dead_code_reports_a_requested_rule_that_is_off_like_the_cli() {
             "private-type-leaks":"off","require-suppression-reason":"error"}}"#,
     );
     let root = project.path();
-    let entries = |selection: Selection<SelectorSet>, production: bool| {
+    let entries = |selection: Selection<RuleSet>, production: bool| {
         requested_rule_off_entries(
             &dead_code_json(&DeadCodeOptions {
                 analysis: AnalysisOptions {
@@ -162,33 +161,20 @@ fn programmatic_dead_code_reports_a_requested_rule_that_is_off_like_the_cli() {
     };
     assert!(entries(Selection::Default, false).is_empty());
     assert_eq!(
-        entries(
-            Selection::Only(SelectorSet::empty().with(Selector::UnusedDeps)),
-            false,
-        ),
-        requested("unused-dependencies", "--unused-deps")
+        entries(Selection::Only(Selector::UnusedDeps.rules()), false,),
+        requested("unused-dependencies", "--only-rules unused-deps")
     );
     assert_eq!(
-        entries(
-            Selection::Only(SelectorSet::empty().with(Selector::UnusedDeps)),
-            true,
-        ),
-        requested("unused-dependencies", "--unused-deps"),
+        entries(Selection::Only(Selector::UnusedDeps.rules()), true,),
+        requested("unused-dependencies", "--only-rules unused-deps"),
         "production mode stays silent about the two rules it forces off"
     );
     assert_eq!(
-        entries(
-            Selection::Only(SelectorSet::empty().with(Selector::StaleSuppressions)),
-            false,
-        ),
-        requested("stale-suppressions", "--stale-suppressions")
+        entries(Selection::Only(Selector::StaleSuppressions.rules()), false,),
+        requested("stale-suppressions", "--only-rules suppressions")
     );
     assert!(
-        entries(
-            Selection::Only(SelectorSet::empty().with(Selector::PrivateTypeLeaks)),
-            false,
-        )
-        .is_empty(),
+        entries(Selection::Only(Selector::PrivateTypeLeaks.rules()), false,).is_empty(),
         "the filter turns the rule on"
     );
 }
@@ -217,7 +203,7 @@ fn programmatic_family_runners_keep_a_requested_rule_that_is_off() {
     let circular = serialize_circular_dependencies_programmatic_json(
         run_circular_dependencies(&DeadCodeOptions {
             analysis: analysis_at(root),
-            selection: Selection::Only(SelectorSet::empty().with(Selector::CircularDeps)),
+            selection: Selection::Only(Selector::CircularDeps.rules()),
             ..DeadCodeOptions::default()
         })
         .expect("circular run"),
@@ -225,12 +211,12 @@ fn programmatic_family_runners_keep_a_requested_rule_that_is_off() {
     .expect("circular json");
     assert_eq!(
         requested_rule_off_entries(&circular),
-        requested("circular-dependencies", "--circular-deps")
+        requested("circular-dependencies", "--only-rules circular-dependency")
     );
     let boundary = serialize_boundary_violations_programmatic_json(
         run_boundary_violations(&DeadCodeOptions {
             analysis: analysis_at(root),
-            selection: Selection::Only(SelectorSet::empty().with(Selector::BoundaryViolations)),
+            selection: Selection::Only(Selector::BoundaryViolations.rules()),
             ..DeadCodeOptions::default()
         })
         .expect("boundary run"),
@@ -238,20 +224,22 @@ fn programmatic_family_runners_keep_a_requested_rule_that_is_off() {
     .expect("boundary json");
     assert_eq!(
         requested_rule_off_entries(&boundary),
-        requested("boundary-violation", "--boundary-violations")
+        requested("boundary-violation", "--only-rules boundaries")
     );
 }
 
 #[test]
 fn programmatic_architecture_reads_the_selectors_not_the_filters() {
-    let project = requested_rule_off_project(r#"{"rules":{"circular-dependencies":"off"}}"#);
+    let project = requested_rule_off_project(
+        r#"{"rules":{"circular-dependencies":"off","unused-files":"off"}}"#,
+    );
     let root = project.path();
-    let entries = |cycles: bool| {
+    let entries = |selection| {
         requested_rule_off_entries(
             &crate::programmatic::runtime_json::serialize_architecture_programmatic_json(
                 run_architecture(&crate::programmatic::ArchitectureOptions {
                     analysis: analysis_at(root),
-                    flags: ArchitectureFlags::empty().with_value(ArchitectureFlags::CYCLES, cycles),
+                    selection,
                     ..crate::programmatic::ArchitectureOptions::default()
                 })
                 .expect("architecture run"),
@@ -259,10 +247,14 @@ fn programmatic_architecture_reads_the_selectors_not_the_filters() {
             .expect("architecture json"),
         )
     };
-    assert!(entries(false).is_empty(), "no selector asks for nothing");
+    assert!(
+        entries(Selection::Default).is_empty(),
+        "no selector asks for nothing"
+    );
+    assert!(entries(Selection::Only(Selector::UnusedFiles.rules())).is_empty());
     assert_eq!(
-        entries(true),
-        requested("circular-dependencies", "--cycles")
+        entries(Selection::from_architecture_flags(true, false, false)),
+        requested("circular-dependencies", "--only-rules cycles")
     );
 }
 

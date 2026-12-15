@@ -5,11 +5,11 @@ use crate::common::{parse_json, run_fallow_raw};
 #[test]
 fn removed_architecture_flags_name_the_replacement() {
     for (flag, replacement) in [
-        ("--circular-deps", "--cycles"),
-        ("--re-export-cycles", "--cycles"),
-        ("--package-cycles", "--cycles"),
-        ("--boundary-violations", "--boundaries"),
-        ("--policy-violations", "--policy"),
+        ("--circular-deps", "--only-rules circular-dependency"),
+        ("--re-export-cycles", "--only-rules re-export-cycle"),
+        ("--package-cycles", "--only-rules package-cycle"),
+        ("--boundary-violations", "--only-rules boundaries"),
+        ("--policy-violations", "--only-rules policy-violation"),
     ] {
         let expected = format!("fallow architecture {replacement}");
         let human = run_fallow_raw(&["dead-code", flag]);

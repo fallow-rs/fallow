@@ -1,6 +1,5 @@
 //! Architecture selector composition and inventory format validation.
 use super::*;
-use fallow_engine::programmatic::ArchitectureFlags;
 
 /// Run the shared analysis with the requested architecture filters.
 pub(super) fn dispatch_architecture_command(
@@ -9,9 +8,7 @@ pub(super) fn dispatch_architecture_command(
 ) -> ExitCode {
     let crate::cli_args::ArchitectureArgs {
         shared_state,
-        cycles,
-        boundaries,
-        policy,
+        selectors,
         file,
         finding_id,
         path,
@@ -58,12 +55,17 @@ pub(super) fn dispatch_architecture_command(
     dispatch_check(
         dispatch,
         &CheckDispatchArgs {
-            filters: architecture_inventory_filters(fallow_types::flag_set!(ArchitectureFlags {
-                CYCLES: cycles,
-                BOUNDARIES: boundaries,
-                POLICY: policy,
-                SHARED_STATE: shared_state,
-            })),
+            filters: IssueFilters {
+                selection: fallow_types::issue_filter_set::Selection::Only(
+                    fallow_engine::programmatic::ArchitectureOptions {
+                        selection: selectors.0,
+                        shared_state,
+                        ..Default::default()
+                    }
+                    .dead_code_filters(),
+                ),
+                ..IssueFilters::default()
+            },
             trace_opts: TraceOptions {
                 trace_export: None,
                 trace_file: None,
@@ -80,28 +82,7 @@ pub(super) fn dispatch_architecture_command(
             file,
             scope,
             finding_ids,
-            surface: check::CheckSurface::architecture(cycles, boundaries, policy),
+            surface: check::CheckSurface::Architecture(selectors.0),
         },
     )
-}
-
-/// With no selector, report every architecture finding.
-#[cfg(test)]
-pub fn architecture_issue_filters(cycles: bool, boundaries: bool, policy: bool) -> IssueFilters {
-    architecture_inventory_filters(fallow_types::flag_set!(ArchitectureFlags {
-        CYCLES: cycles,
-        BOUNDARIES: boundaries,
-        POLICY: policy,
-    }))
-}
-
-fn architecture_inventory_filters(flags: ArchitectureFlags) -> IssueFilters {
-    let options = fallow_engine::programmatic::ArchitectureOptions {
-        flags,
-        ..Default::default()
-    };
-    IssueFilters {
-        selected: options.dead_code_filters(),
-        ..IssueFilters::default()
-    }
 }
