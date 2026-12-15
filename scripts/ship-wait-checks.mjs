@@ -10,10 +10,11 @@
 // ends when they stay complete for a short settle time. GitHub starts no
 // pull_request workflow for a pull request that conflicts with its base, so
 // with --pr the wait also stops when GitHub reports a conflict. With
-// --commit and --follow-main, a cancelled run moves the wait to the newest
-// commit of origin/main when that commit contains the given commit. With
-// --pr, a failed check that also fails on main gets its own exit code, so a
-// ship step can wait for the fix on main instead of a fix on the branch.
+// --commit and --follow <branch>, a cancelled run moves the wait to the
+// newest commit of origin/<branch> when that commit contains the given
+// commit. With --pr, a failed check that also fails on the base branch of
+// the pull request gets its own exit code, so a ship step can wait for the
+// fix on the base branch instead of a fix on the branch.
 // GitHub does not start the workflows of a pull request from a fork until a
 // maintainer approves them. Such a run is complete with the conclusion
 // action_required and has no checks, so with --pr the wait stops at once
@@ -65,17 +66,28 @@ const RUN_BUCKETS = new Map([
   ["skipped", "skipping"],
   ["cancelled", "cancel"],
 ]);
-// --follow-main reads the newest commit of this branch on this remote.
+// --follow reads the newest commit of its branch on this remote.
 const FOLLOW_REMOTE = "origin";
-const FOLLOW_BRANCH = "main";
-const FOLLOW_REF = `${FOLLOW_REMOTE}/${FOLLOW_BRANCH}`;
+// The branch of --follow-main, and the branch that the messages name when
+// the script does not know the base branch.
+const DEFAULT_BRANCH = "main";
+const followRef = (branch) => `${FOLLOW_REMOTE}/${branch}`;
+/**
+ * True when `name` is a literal branch name for --follow. A leading dash
+ * would read as a git option, and `@{...}` is a reference to another branch.
+ * Git checks the other rules of a branch name.
+ */
+const isBranchName = (name) =>
+  !name.startsWith("-") &&
+  !name.includes("@{") &&
+  spawnSync("git", ["check-ref-format", "--branch", name], { stdio: "ignore" }).status === 0;
 // The maximum count of moves to a newer commit. Each move waits for a full
 // CI run, so the --timeout budget usually stops the wait first.
 const MAX_FOLLOW_HOPS = 10;
 const GIT_NOT_ANCESTOR_EXIT = 1;
 // A failed check of a pull request is compared with the newest completed run
-// of the same check name on these newest commits of main. The newest commit
-// can still run, so older commits are a fallback.
+// of the same check name on these newest commits of the base branch. The
+// newest commit can still run, so older commits are a fallback.
 const MAIN_COMMIT_LIMIT = 10;
 const SHORT_SHA_LENGTH = 12;
 const SECOND = 1000;
@@ -148,12 +160,13 @@ Options:
                           40-character SHA (--pr only). Right after a push,
                           GitHub can still report the checks of the old head.
                           Without --head, the script prints a warning.
-  --follow-main           When the only failures are cancelled runs, wait
-                          for the newest commit of ${FOLLOW_REF} instead,
+  --follow <branch>       When the only failures are cancelled runs, wait
+                          for the newest commit of ${FOLLOW_REMOTE}/<branch> instead,
                           if it contains the given commit (--commit only).
+  --follow-main           The same as --follow ${DEFAULT_BRANCH}.
   --interval <seconds>    The time between two reads (default: 30).
   --timeout <minutes>     The maximum wait (default: 60). With
-                          --follow-main, the maximum wait for all commits.
+                          --follow, the maximum wait for all commits.
   --error-window <seconds>
                           The maximum time of failed reads in a row
                           (default: ${READ_ERROR_WINDOW_SECONDS}). After each failed read, the
@@ -179,32 +192,35 @@ workflows skip at once on each pull request, before the CI workflow starts
 its jobs. Such a set never passes. When it stays unchanged for ${SETTLE_MS / MINUTE} minutes,
 the wait ends with exit code 0 and says that no check passed.
 
-With --follow-main, the script runs "git fetch ${FOLLOW_REMOTE} ${FOLLOW_BRANCH}" in the
+With --follow <branch>, the script runs "git fetch ${FOLLOW_REMOTE} <branch>" in the
 working directory, so it does not work with --repo. The wait moves to a
 newer commit at most ${MAX_FOLLOW_HOPS} times. It stops with exit code 0 when all
 runs of a commit that contains the given commit pass or skip.
 
 Exit codes: 0 when all checks pass or skip, 1 when a check fails or is
-cancelled, or when --follow-main reaches the maximum count of moves, 2 for
+cancelled, or when --follow reaches the maximum count of moves, 2 for
 invalid input, failed reads for the full --error-window, a timeout, a failed read
-of ${FOLLOW_REF}, or an ${FOLLOW_REF} that does not contain the given commit,
+of ${FOLLOW_REMOTE}/<branch>, or a ${FOLLOW_REMOTE}/<branch> that does not contain the given commit,
 3 when the pull request conflicts with its base branch, 4 when each failed
-check also fails on ${FOLLOW_BRANCH}, 5 when a workflow run waits for maintainer approval.
+check also fails on the base branch, 5 when a workflow run waits for maintainer approval.
 
-With --pr, the script compares each failed check with the newest completed
-run of the same check name on the newest ${MAIN_COMMIT_LIMIT} commits of ${FOLLOW_BRANCH}. A check that
-also fails on ${FOLLOW_BRANCH} gets the line "FAIL (also on ${FOLLOW_BRANCH} <sha>)". When all failed
-checks fail on ${FOLLOW_BRANCH} too, the exit code is 4: wait for the fix on ${FOLLOW_BRANCH}, merge
-${FOLLOW_BRANCH} into the branch, push, and wait again. A cancelled check, or a failed
-check that ${FOLLOW_BRANCH} does not have, keeps exit code 1.
+With --pr, the script reads the base branch of the pull request. It compares
+each failed check with the newest completed run of the same check name on
+the newest ${MAIN_COMMIT_LIMIT} commits of the base branch. A check that also fails on the base
+branch gets the line "FAIL (also on <base> <sha>)". When all failed checks
+fail on the base branch too, the exit code is 4: wait for the fix on the base
+branch, merge the base branch into the branch, push, and wait again. A
+cancelled check, or a failed check that the base branch does not have, keeps
+exit code 1.
 
 With --commit, the script compares each failed check in the same way with
-the ${MAIN_COMMIT_LIMIT} commits before the given commit. With --follow-main, these are
+the ${MAIN_COMMIT_LIMIT} commits before the given commit. With --follow, these are
 still the commits before the given commit, not before the newer commit that
 the wait moved to. A check that also failed before the commit gets the same
 line, and when all failed checks failed before, the exit code is 4: the
-failure does not come from the commit. A cancelled or running run on ${FOLLOW_BRANCH} does not count,
-so the comparison moves to an older commit.`;
+failure does not come from the commit. The line names the branch of --follow,
+or ${DEFAULT_BRANCH} without --follow. A cancelled or running run on an earlier commit does
+not count, so the comparison moves to an older commit.`;
 
 const formatSeconds = (ms) => {
   const seconds = Math.round(ms / SECOND);
@@ -453,6 +469,7 @@ export const followMain = async ({
   readHead,
   isAncestor,
   timeoutMs,
+  branch = DEFAULT_BRANCH,
   maxHops = MAX_FOLLOW_HOPS,
   now = Date.now,
   log = console.log,
@@ -474,7 +491,7 @@ export const followMain = async ({
     }
     if (head.sha === current) {
       log(
-        `${commitLabel(current)} is the newest commit of ${FOLLOW_REF}, so no newer push cancelled its runs.`,
+        `${commitLabel(current)} is the newest commit of ${followRef(branch)}, so no newer push cancelled its runs.`,
       );
       return done;
     }
@@ -486,7 +503,7 @@ export const followMain = async ({
       return { ...done, status: "diverged", head: head.sha };
     }
     log(
-      `${commitLabel(current)}: runs cancelled (${bucketSummary(result.checks)}). Wait for ${shortSha(head.sha)} of ${FOLLOW_REF} (move ${hops + 1} of ${maxHops}).`,
+      `${commitLabel(current)}: runs cancelled (${bucketSummary(result.checks)}). Wait for ${shortSha(head.sha)} of ${followRef(branch)} (move ${hops + 1} of ${maxHops}).`,
     );
     current = head.sha;
   }
@@ -530,20 +547,25 @@ const REF_LOCK_ERROR = "cannot lock ref";
  * Fetch the base branch, then read its newest commit. Another fetch in the
  * same clone can hold the ref lock, so a lock error gets one more fetch.
  */
-export const gitHeadReader = (git) => () => {
-  const fetch = () => git(["fetch", "--quiet", FOLLOW_REMOTE, FOLLOW_BRANCH]);
-  let fetched = fetch();
-  if (fetched.status !== 0 && fetched.stderr?.includes(REF_LOCK_ERROR)) {
-    fetched = fetch();
-  }
-  if (fetched.error) {
-    return { ok: false, error: fetched.error.message };
-  }
-  if (fetched.status !== 0) {
-    return { ok: false, error: fetched.stderr.trim() || `git exited with ${fetched.status}` };
-  }
-  return parseGitHead(git(["rev-parse", "--verify", `refs/remotes/${FOLLOW_REF}`]));
-};
+export const gitHeadReader =
+  (git, branch = DEFAULT_BRANCH) =>
+  () => {
+    // A bare name can also match a tag, and the fetch then leaves the
+    // remote-tracking branch as it was. The refspec names the branch.
+    const refspec = `+refs/heads/${branch}:refs/remotes/${followRef(branch)}`;
+    const fetch = () => git(["fetch", "--quiet", FOLLOW_REMOTE, refspec]);
+    let fetched = fetch();
+    if (fetched.status !== 0 && fetched.stderr?.includes(REF_LOCK_ERROR)) {
+      fetched = fetch();
+    }
+    if (fetched.error) {
+      return { ok: false, error: fetched.error.message };
+    }
+    if (fetched.status !== 0) {
+      return { ok: false, error: fetched.stderr.trim() || `git exited with ${fetched.status}` };
+    }
+    return parseGitHead(git(["rev-parse", "--verify", `refs/remotes/${followRef(branch)}`]));
+  };
 
 /** Check with git that `descendant` contains `ancestor`. */
 const gitAncestorChecker = (git) => (ancestor, descendant) =>
@@ -1154,6 +1176,32 @@ const validateHead = ({ head, pr }) => {
 const minChecksOption = (value) =>
   value === undefined ? null : positiveInteger("--min-checks", value);
 
+/**
+ * The branch of --follow or --follow-main, or null without them. Throws on
+ * invalid input.
+ */
+const followOption = ({ follow, "follow-main": mainOnly, commit, repo }) => {
+  if (follow !== undefined && mainOnly) {
+    throw new Error("Give only one of --follow and --follow-main.");
+  }
+  const [option, branch] = mainOnly ? ["--follow-main", DEFAULT_BRANCH] : ["--follow", follow];
+  if (branch === undefined) {
+    return null;
+  }
+  if (!isBranchName(branch)) {
+    throw new Error(`--follow must be a branch name, not "${branch}".`);
+  }
+  if (commit === undefined) {
+    throw new Error(`${option} works only with --commit.`);
+  }
+  if (repo !== undefined) {
+    throw new Error(
+      `${option} reads ${followRef(branch)} of the working directory, so it does not work with --repo.`,
+    );
+  }
+  return branch;
+};
+
 const parseOptions = (argv) => {
   const { values } = parseArgs({
     args: argv,
@@ -1164,6 +1212,7 @@ const parseOptions = (argv) => {
       repo: { type: "string" },
       "min-checks": { type: "string" },
       required: { type: "boolean", default: false },
+      follow: { type: "string" },
       "follow-main": { type: "boolean", default: false },
       interval: { type: "string", default: "30" },
       timeout: { type: "string", default: "60" },
@@ -1178,16 +1227,7 @@ const parseOptions = (argv) => {
   if ((values.pr === undefined) === (values.commit === undefined)) {
     throw new Error("Give exactly one of --pr and --commit.");
   }
-  if (values["follow-main"]) {
-    if (values.commit === undefined) {
-      throw new Error("--follow-main works only with --commit.");
-    }
-    if (values.repo !== undefined) {
-      throw new Error(
-        `--follow-main reads ${FOLLOW_REF} of the working directory, so it does not work with --repo.`,
-      );
-    }
-  }
+  const follow = followOption(values);
   if (values.commit !== undefined) {
     if (!FULL_SHA_PATTERN.test(values.commit)) {
       throw new Error(`--commit must be a full 40-character SHA, not "${values.commit}".`);
@@ -1207,7 +1247,7 @@ const parseOptions = (argv) => {
     // Absent stays undefined, and `ghChecksReader` defaults it to null.
     head: values.head,
     required: values.required,
-    followMain: values["follow-main"],
+    follow,
     minChecks: minChecksOption(values["min-checks"]),
     intervalMs: positiveInteger("--interval", values.interval) * SECOND,
     timeoutMs: positiveInteger("--timeout", values.timeout) * MINUTE,
@@ -1308,32 +1348,73 @@ const completedRuns = (sha, name, readRuns) => {
 };
 
 /**
- * The readers of main for `compareWithMain`. With --pr, the comparison reads
- * the job check runs of the newest commits of main. With --commit, it reads
- * the workflow runs of the commits before the given commit, because a commit
- * wait reports workflow runs. So a failure that main had before the merge
- * does not count against the merge. Without --repo, gh fills in the
- * `{owner}/{repo}` placeholder from the repository of the working directory.
+ * Turn the result of a `gh pr view --json baseRefName` run into
+ * `{ ok: true, branch }` or `{ ok: false, error }`.
+ */
+const parseGhBaseBranch = (result) => {
+  const read = parseGhApi(result);
+  if (!read.ok) {
+    return read;
+  }
+  const branch = read.data?.baseRefName;
+  return typeof branch === "string" && branch !== ""
+    ? { ok: true, branch }
+    : { ok: false, error: "gh did not name the base branch of the pull request" };
+};
+
+/** Read the base branch of `pr` with `gh pr view`. */
+const ghBaseBranchReader =
+  ({ pr, repo }) =>
+  () => {
+    const args = ["pr", "view", pr, "--json", "baseRefName"];
+    if (repo !== null) {
+      args.push("--repo", repo);
+    }
+    return parseGhBaseBranch(spawnSync("gh", args, { encoding: "utf8" }));
+  };
+
+/**
+ * The readers of the base branch for `compareWithMain`. With --pr, the
+ * comparison reads the job check runs of the newest commits of the base
+ * branch of the pull request. With --commit, it reads the workflow runs of
+ * the commits before the given commit, because a commit wait reports
+ * workflow runs. So a failure that the branch had before the merge does not
+ * count against the merge. `readMainCommits` also returns the name of the
+ * branch. Without --repo, gh fills in the `{owner}/{repo}` placeholder from
+ * the repository of the working directory.
  */
 export const ghMainReaders = (
-  { repo = null, commit = null },
+  { repo = null, commit = null, pr = null, follow = null },
   api = ghApi,
   readRuns = (sha) => ghRunsReader({ commit: sha, repo })(),
+  readBaseBranch = ghBaseBranchReader({ pr, repo }),
 ) => {
   const base = `repos/${repo ?? "{owner}/{repo}"}`;
   if (commit !== null) {
     return {
-      readMainCommits: () =>
-        parseEarlierCommits(
+      readMainCommits: () => ({
+        ...parseEarlierCommits(
           api(`${base}/commits?sha=${commit}&per_page=${MAIN_COMMIT_LIMIT + 1}`),
           commit,
         ),
+        branch: follow ?? DEFAULT_BRANCH,
+      }),
       readMainChecks: (sha, name) => completedRuns(sha, name, readRuns),
     };
   }
   return {
-    readMainCommits: () =>
-      parseGhCommits(api(`${base}/commits?sha=${FOLLOW_BRANCH}&per_page=${MAIN_COMMIT_LIMIT}`)),
+    readMainCommits: () => {
+      const baseBranch = readBaseBranch();
+      if (!baseBranch.ok) {
+        return baseBranch;
+      }
+      const { branch } = baseBranch;
+      const sha = encodeURIComponent(branch);
+      return {
+        ...parseGhCommits(api(`${base}/commits?sha=${sha}&per_page=${MAIN_COMMIT_LIMIT}`)),
+        branch,
+      };
+    },
     readMainChecks: (sha, name) =>
       parseGhCheckRuns(
         api(
@@ -1365,22 +1446,28 @@ const mainFailure = (name, shas, readMainChecks) => {
 };
 
 /**
- * Compare the failed checks of a failed pull request or commit wait with main.
+ * Compare the failed checks of a failed pull request or commit wait with the
+ * base branch.
  *
- * `readMainCommits()` returns `{ ok: true, shas }`, newest first.
- * `readMainChecks(sha, name)` returns the completed runs of `name` on `sha`
- * as `{ ok: true, checks }`. A check with the bucket `fail` gets `main` (a
- * SHA) when the same check fails on main. The result has the status
- * `shared-with-main` when every failed or cancelled check has `main`. A
- * failed read keeps the result and adds `mainError`.
+ * `readMainCommits()` returns `{ ok: true, shas, branch }`, newest first,
+ * with the name of the base branch. `readMainChecks(sha, name)` returns the
+ * completed runs of `name` on `sha` as `{ ok: true, checks }`. A check with
+ * the bucket `fail` gets `main` (a SHA) when the same check fails on the
+ * base branch. The result has the status `shared-with-main` when every
+ * failed or cancelled check has `main`, and `base`, the branch name, when
+ * the read named it. A failed read keeps the result and adds `mainError`.
  */
 export const compareWithMain = (result, { readMainCommits, readMainChecks }) => {
   if (result.status !== "fail") {
     return result;
   }
   const commits = readMainCommits();
+  const named =
+    commits.branch === undefined
+      ? { ...result, baseKnown: commits.ok }
+      : { ...result, base: commits.branch };
   if (!commits.ok) {
-    return { ...result, mainError: commits.error };
+    return { ...named, mainError: commits.error };
   }
   const checks = [];
   for (const check of result.checks) {
@@ -1389,15 +1476,24 @@ export const compareWithMain = (result, { readMainCommits, readMainChecks }) => 
         ? mainFailure(check.name, commits.shas, readMainChecks)
         : { ok: true, sha: null };
     if (!failure.ok) {
-      return { ...result, mainError: failure.error };
+      return { ...named, mainError: failure.error };
     }
     checks.push(failure.sha === null ? check : { ...check, main: failure.sha });
   }
   const shared = checks
     .filter(({ bucket }) => FAILED_BUCKETS.has(bucket))
     .every(({ main }) => main !== undefined);
-  return { ...result, checks, status: shared ? "shared-with-main" : "fail" };
+  return { ...named, checks, status: shared ? "shared-with-main" : "fail" };
 };
+
+/**
+ * The warning for a failed read of the base branch checks. `baseKnown` is
+ * false when the read of the base branch name failed, so no name exists.
+ */
+const baseReadWarning = ({ base, baseKnown }, error) =>
+  baseKnown
+    ? `Read of the ${base} checks failed, so no check counts as shared with ${base}: ${error}`
+    : `Read of the base branch checks failed, so no check counts as shared with the base branch: ${error}`;
 
 /** The headline for runs that wait for maintainer approval. */
 const approvalHeadline = (label, checks, summary) => {
@@ -1438,8 +1534,10 @@ export const reportChecks = (
     readErrors = 0,
     errorMs = 0,
     mainError = null,
+    base = DEFAULT_BRANCH,
+    baseKnown = true,
   },
-  { label, minChecks, settleMs = SETTLE_MS, commit = null, followMain: following = false },
+  { label, minChecks, settleMs = SETTLE_MS, commit = null, follow = null },
   log = console.log,
   warn = console.error,
 ) => {
@@ -1456,16 +1554,17 @@ export const reportChecks = (
     fail: `${label}: checks failed (${summary}).`,
     "shared-with-main":
       commit === null
-        ? `${label}: checks failed, and each failed check also fails on ${FOLLOW_BRANCH} (${summary}). Wait for the fix on ${FOLLOW_BRANCH}, merge ${FOLLOW_BRANCH} into the branch, push, and wait again.`
-        : `${label}: checks failed, and each failed check also failed on an earlier commit of ${FOLLOW_BRANCH} (${summary}). The failure does not come from this commit.`,
+        ? `${label}: checks failed, and each failed check also fails on ${base} (${summary}). Wait for the fix on ${base}, merge ${base} into the branch, push, and wait again.`
+        : `${label}: checks failed, and each failed check also failed on an earlier commit of ${base} (${summary}). The failure does not come from this commit.`,
     timeout:
       minChecks === null
         ? `${label}: timed out with ${checks.length} checks (${summary}).`
         : `${label}: timed out with ${checks.length} of at least ${minChecks} checks (${summary}).`,
     error: `${label}: stopped after ${readErrors} failed reads of the checks in ${formatSeconds(errorMs)}.`,
     hops: `${label}: runs cancelled again after ${maxHops} moves to a newer commit (${summary}).`,
-    "head-error": `${label}: read of ${FOLLOW_REF} failed: ${error}`,
-    diverged: `${label}: ${FOLLOW_REF} at ${shortSha(head)} does not contain commit ${shortSha(origin)}, so the wait stops.`,
+    // Only a wait with --follow ends with `head-error` or `diverged`.
+    "head-error": `${label}: read of ${followRef(follow)} failed: ${error}`,
+    diverged: `${label}: ${followRef(follow)} at ${shortSha(head)} does not contain commit ${shortSha(origin)}, so the wait stops.`,
     conflict: `${label}: the pull request conflicts with its base branch, so GitHub starts no pull_request workflows (${summary}). Update the branch, push, and wait again.`,
     approval: approvalHeadline(label, checks, summary),
   }[status];
@@ -1473,16 +1572,13 @@ export const reportChecks = (
   for (const check of checks.filter(
     ({ bucket }) => FAILED_BUCKETS.has(bucket) || bucket === APPROVAL_BUCKET,
   )) {
-    const also =
-      check.main === undefined ? "" : ` (also on ${FOLLOW_BRANCH} ${shortSha(check.main)})`;
+    const also = check.main === undefined ? "" : ` (also on ${base} ${shortSha(check.main)})`;
     log(`  ${check.bucket.toUpperCase()}${also}: ${check.name} ${check.link ?? ""}`.trimEnd());
   }
   if (mainError !== null) {
-    warn(
-      `Read of the ${FOLLOW_BRANCH} checks failed, so no check counts as shared with ${FOLLOW_BRANCH}: ${mainError}`,
-    );
+    warn(baseReadWarning({ base, baseKnown }, mainError));
   }
-  if (!following && commit !== null && checks.some(({ bucket }) => bucket === "cancel")) {
+  if (follow === null && commit !== null && checks.some(({ bucket }) => bucket === "cancel")) {
     log(CANCELLED_COMMIT_HINT);
   }
   return EXIT_CODES[status];
@@ -1534,7 +1630,12 @@ const ghChangedPathsReader = (repo, resource, items) => () => {
  * Print the companion sync step when the change touches the released skills.
  * A failed read only warns, so it never changes the exit code of the wait.
  */
-const reportSkillsSync = (read, { label, step }, log = console.log, warn = console.error) => {
+const reportSkillsSync = (
+  read,
+  { label, step, onDefaultBranch = true },
+  log = console.log,
+  warn = console.error,
+) => {
   if (!read.ok) {
     warn(`${label}: read of the changed files failed: ${read.error}`);
     warn(`When the change touches ${SKILLS_PATH_PREFIX}: ${step}`);
@@ -1543,18 +1644,37 @@ const reportSkillsSync = (read, { label, step }, log = console.log, warn = conso
   }
   if (read.paths.some((path) => path.startsWith(SKILLS_PATH_PREFIX))) {
     log(`${label}: the change touches ${SKILLS_PATH_PREFIX}. ${step}`);
-    log(SKILLS_CONTRACT_NOTE);
+    if (onDefaultBranch) {
+      log(SKILLS_CONTRACT_NOTE);
+    }
   }
   if (read.paths.some(isChangelogFragment)) {
     log(`${label}: the change adds a changelog fragment. ${PUBLIC_DOCS_STEP}`);
   }
 };
 
-const reportPrSkillsSync = ({ pr, repo, label }) =>
+/**
+ * The companion sync step for a change on `branch`. The sync workflow and
+ * the hand run accept only a commit of the default branch, so a change on
+ * another branch waits for its merge into the default branch.
+ */
+export const skillsSyncStepOn = (branch, step) =>
+  branch === DEFAULT_BRANCH
+    ? step
+    : `The Skills companion sync runs only for ${DEFAULT_BRANCH}. Do no sync for ${branch}. The sync follows when ${branch} merges into ${DEFAULT_BRANCH}.`;
+
+const reportPrSkillsSync = ({ pr, repo, label }) => {
+  const base = ghBaseBranchReader({ pr, repo })();
+  const branch = base.ok ? base.branch : DEFAULT_BRANCH;
   reportSkillsSync(ghChangedPathsReader(repo, `pulls/${pr}/files`, ".[]")(), {
     label,
-    step: `After the merge, the Skills companion sync workflow opens a ${SKILLS_SYNC_BRANCH} pull request in ${SKILLS_COMPANION_REPO}. Merge that pull request. Only when none opens, run ${SKILLS_SYNC_COMMAND} <merge commit> ${SKILLS_PUBLISH_STEP}`,
+    step: skillsSyncStepOn(
+      branch,
+      `After the merge, the Skills companion sync workflow opens a ${SKILLS_SYNC_BRANCH} pull request in ${SKILLS_COMPANION_REPO}. Merge that pull request. Only when none opens, run ${SKILLS_SYNC_COMMAND} <merge commit> ${SKILLS_PUBLISH_STEP}`,
+    ),
+    onDefaultBranch: branch === DEFAULT_BRANCH,
   });
+};
 
 const SYNC_PIN = /fallow-rs\/fallow@([0-9a-f]{7,40})/u;
 // A hand run of scripts/sync-skills-companion.mjs prints this branch prefix.
@@ -1668,11 +1788,18 @@ const reportReviewRequired = ({ pr, repo }) => {
 
 // The merged commit needs the step on any result: the missing sync is itself
 // a reason for a failed contract job on main.
-const reportCommitSkillsSync = ({ commit, repo }) => {
+const reportCommitSkillsSync = ({ commit, repo, follow }) => {
   const read = ghChangedPathsReader(repo, `commits/${commit}`, ".files[]")();
+  const branch = follow ?? DEFAULT_BRANCH;
+  const onDefaultBranch = branch === DEFAULT_BRANCH;
   const touchesSkills = !read.ok || read.paths.some((path) => path.startsWith(SKILLS_PATH_PREFIX));
-  const step = touchesSkills ? commitSkillsSyncStep(readSkillsSyncPulls(), commit) : "";
-  reportSkillsSync(read, { label: commitLabel(commit), step });
+  const step =
+    touchesSkills && onDefaultBranch ? commitSkillsSyncStep(readSkillsSyncPulls(), commit) : "";
+  reportSkillsSync(read, {
+    label: commitLabel(commit),
+    step: skillsSyncStepOn(branch, step),
+    onDefaultBranch,
+  });
 };
 
 const main = async () => {
@@ -1687,9 +1814,10 @@ const main = async () => {
     console.log(USAGE);
     return 0;
   }
-  if (options.followMain) {
+  if (options.follow !== null) {
     const result = await followMain({
       commit: options.commit,
+      branch: options.follow,
       timeoutMs: options.timeoutMs,
       waitCommit: (sha, timeoutMs) =>
         waitForCommitRuns({
@@ -1700,7 +1828,7 @@ const main = async () => {
             ghRateLimitReset("core"),
           ),
         }),
-      readHead: gitHeadReader(runGit),
+      readHead: gitHeadReader(runGit, options.follow),
       isAncestor: gitAncestorChecker(runGit),
     });
     const code = reportChecks(compareWithMain(result, ghMainReaders(options)), {
