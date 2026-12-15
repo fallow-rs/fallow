@@ -9,7 +9,7 @@ use super::common::{create_config, fixture_path};
 fn credits_starlight_component_overrides_and_custom_css() {
     let root = fixture_path("astro-starlight-config");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files: Vec<String> = results
         .unused_files

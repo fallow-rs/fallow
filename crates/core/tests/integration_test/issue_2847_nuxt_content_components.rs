@@ -38,7 +38,7 @@ fn analyze_unused_files(fixture: &str, auto_imports: bool) -> Vec<String> {
         fallow_config::ResolvedConfigFlags::AUTO_IMPORTS,
         auto_imports,
     );
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     unused_file_paths(&results, &root)
 }
 

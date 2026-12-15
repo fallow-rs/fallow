@@ -4,7 +4,7 @@ use super::common::{create_config, fixture_path};
 fn arrow_wrapped_lazy_imports_make_modules_reachable() {
     let root = fixture_path("arrow-wrapped-dynamic-imports");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_file_names: Vec<String> = results
         .unused_files
@@ -39,7 +39,7 @@ fn arrow_wrapped_lazy_imports_make_modules_reachable() {
 fn arrow_wrapped_lazy_imports_credit_default_exports() {
     let root = fixture_path("arrow-wrapped-dynamic-imports");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_export_names: Vec<(&str, String)> = results
         .unused_exports
@@ -97,7 +97,7 @@ fn arrow_wrapped_lazy_imports_credit_default_exports() {
 fn local_loader_functions_credit_dynamic_import_exports() {
     let root = fixture_path("dynamic-import-local-loader");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused: Vec<(String, String)> = results
         .unused_exports

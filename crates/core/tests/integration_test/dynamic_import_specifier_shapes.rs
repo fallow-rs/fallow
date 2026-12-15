@@ -23,7 +23,7 @@ fn relative_paths(root: &std::path::Path, paths: Vec<&std::path::Path>) -> Vec<S
 #[test]
 fn template_suffix_without_extension_matches_module_files() {
     let config = create_config(fixture_path("dynamic-import-suffix-no-extension"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = relative_paths(
         &config.root,
         results
@@ -48,7 +48,7 @@ fn template_suffix_without_extension_matches_module_files() {
 #[test]
 fn const_string_specifier_credits_its_package() {
     let config = create_config(fixture_path("dynamic-import-const-specifier"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let mut unused_deps: Vec<&str> = results
         .unused_dependencies
         .iter()
@@ -81,7 +81,7 @@ fn const_string_specifier_credits_its_package() {
 #[test]
 fn this_returning_method_chain_credits_each_member() {
     let config = create_config(fixture_path("this-returning-method-chain"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused_members: Vec<String> = results
         .unused_class_members
         .iter()

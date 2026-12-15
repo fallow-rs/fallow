@@ -102,10 +102,11 @@ fn relative(root: &Path, path: &Path) -> String {
 /// The project-relative targets of each import edge of `from`.
 fn imports_of(root: &Path, from: &str) -> Vec<String> {
     let config = create_config(root.to_path_buf());
-    let graph = fallow_core::analyze_with_trace(&config)
+    let graph = crate::common::trace(&config)
         .expect("analysis with graph")
         .graph
         .expect("retained graph");
+    let graph = graph.graph_for_test();
     let source = graph
         .modules()
         .iter()
@@ -122,7 +123,7 @@ fn imports_of(root: &Path, from: &str) -> Vec<String> {
 
 fn unused_files(root: &Path) -> Vec<String> {
     let config = create_config(root.to_path_buf());
-    let mut files: Vec<String> = fallow_core::analyze(&config)
+    let mut files: Vec<String> = crate::run(&config)
         .expect("analysis")
         .unused_files
         .iter()
@@ -135,7 +136,7 @@ fn unused_files(root: &Path) -> Vec<String> {
 /// The `(file, specifier)` pairs of each unresolved-import finding.
 fn unresolved_imports(root: &Path) -> Vec<(String, String)> {
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis");
+    let results = crate::run(&config).expect("analysis");
     assert!(
         results.unlisted_dependencies.is_empty(),
         "an alias import is not a package import"

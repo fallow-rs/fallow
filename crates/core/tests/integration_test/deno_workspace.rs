@@ -8,8 +8,8 @@ use super::common::{create_config, fixture_path};
 #[test]
 fn mixed_bridge_fixture_keeps_deno_surfaces_reachable() {
     let root = fixture_path("deno-workspace");
-    let results = fallow_core::analyze(&create_config(root.clone()))
-        .expect("mixed npm/Deno fixture should analyze");
+    let results =
+        crate::run(&create_config(root.clone())).expect("mixed npm/Deno fixture should analyze");
     let unused: Vec<String> = results
         .unused_files
         .iter()
@@ -91,8 +91,8 @@ fn deno_workspace_exports_imports_and_test_entries_stay_reachable() {
         "Deno.test('works', () => {});\n",
     );
 
-    let results = fallow_core::analyze(&create_config(root.to_path_buf()))
-        .expect("pure Deno analysis should succeed");
+    let results =
+        crate::run(&create_config(root.to_path_buf())).expect("pure Deno analysis should succeed");
     let unused: Vec<String> = results
         .unused_files
         .iter()
@@ -128,7 +128,7 @@ fn malformed_root_deno_config_stops_analysis() {
     fs::write(tmp.path().join("deno.jsonc"), "{ imports: [ }")
         .expect("write malformed Deno config");
 
-    let error = fallow_core::analyze(&create_config(tmp.path().to_path_buf()))
+    let error = crate::run(&create_config(tmp.path().to_path_buf()))
         .expect_err("malformed root Deno config must stop analysis");
 
     assert!(

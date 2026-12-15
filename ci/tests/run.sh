@@ -3660,6 +3660,49 @@ assert_contains "$OUT" "ERROR: Invalid FALLOW_ISSUE_TYPES value for the architec
 assert_not_contains "$(cat "$FALLOW_TEST_LOG")" "fallow architecture " \
   "gitlab architecture: an unknown FALLOW_ISSUE_TYPES value does not run the analysis"
 
+: > "$FALLOW_TEST_LOG"
+run_generated_gitlab_fixture "$ARCH_WORK" \
+  MOCK_GATE_ENVELOPE="$ARCH_FIXTURE" \
+  FALLOW_TEST_LOG="$FALLOW_TEST_LOG" \
+  FALLOW_COMMAND=architecture \
+  FALLOW_ONLY_RULES="cycles, policy-violation" > /dev/null 2>&1 || true
+assert_contains "$(grep '^fallow architecture ' "$FALLOW_TEST_LOG")" "--only-rules=cycles,policy-violation" \
+  "gitlab architecture: FALLOW_ONLY_RULES forwards one --only-rules argument"
+
+: > "$FALLOW_TEST_LOG"
+run_generated_gitlab_fixture "$ARCH_WORK" \
+  MOCK_GATE_ENVELOPE="$ARCH_FIXTURE" \
+  FALLOW_TEST_LOG="$FALLOW_TEST_LOG" \
+  FALLOW_COMMAND=dead-code \
+  FALLOW_SKIP_RULES="unused-deps" > /dev/null 2>&1 || true
+assert_contains "$(grep '^fallow dead-code ' "$FALLOW_TEST_LOG")" "--skip-rules=unused-deps" \
+  "gitlab dead-code: FALLOW_SKIP_RULES forwards one --skip-rules argument"
+
+: > "$FALLOW_TEST_LOG"
+OUT=$(run_generated_gitlab_fixture "$ARCH_WORK" \
+  MOCK_GATE_ENVELOPE="$ARCH_FIXTURE" \
+  FALLOW_TEST_LOG="$FALLOW_TEST_LOG" \
+  FALLOW_COMMAND=architecture \
+  FALLOW_ONLY_RULES="cycles" \
+  FALLOW_ISSUE_TYPES="policy")
+ARCH_STATUS=$?
+if [ "$ARCH_STATUS" = "2" ]; then
+  pass "gitlab architecture: FALLOW_ONLY_RULES with FALLOW_ISSUE_TYPES exits 2"
+else
+  fail "gitlab architecture: FALLOW_ONLY_RULES with FALLOW_ISSUE_TYPES exits 2" "got $ARCH_STATUS: $OUT"
+fi
+assert_contains "$OUT" "ERROR: Set FALLOW_ONLY_RULES or FALLOW_SKIP_RULES instead of FALLOW_ISSUE_TYPES" \
+  "gitlab architecture: the FALLOW_ONLY_RULES conflict names both variables"
+
+: > "$FALLOW_TEST_LOG"
+run_generated_gitlab_fixture "$ARCH_WORK" \
+  MOCK_GATE_ENVELOPE="$ARCH_FIXTURE" \
+  FALLOW_TEST_LOG="$FALLOW_TEST_LOG" \
+  FALLOW_COMMAND= \
+  FALLOW_ONLY_ANALYSES="dead-code, duplication" > /dev/null 2>&1 || true
+assert_contains "$(cat "$FALLOW_TEST_LOG")" "--only-analyses dead-code,duplication" \
+  "gitlab bare run: FALLOW_ONLY_ANALYSES passes the duplication analysis"
+
 OUT=$(run_generated_gitlab_fixture "$ARCH_WORK" \
   MOCK_GATE_ENVELOPE="$ARCH_FIXTURE" \
   FALLOW_COMMAND=architectural)

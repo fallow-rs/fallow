@@ -9,7 +9,7 @@ use super::common::{create_config, fixture_path};
 #[test]
 fn types_entry_resolves_a_package_without_main() {
     let config = create_config(fixture_path("types-only-package-entry"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unresolved: Vec<&str> = results
         .unresolved_imports

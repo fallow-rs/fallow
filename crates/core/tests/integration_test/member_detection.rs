@@ -5,7 +5,7 @@ const DIRECT_OBJECT_TARGET_CAP: usize = 4096;
 #[test]
 fn destructured_class_members_credit_reads_and_opaque_patterns() {
     let config = create_config(fixture_path("destructured-class-members"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let mut unused: Vec<(&str, &str)> = results
         .unused_class_members
         .iter()
@@ -23,7 +23,7 @@ fn destructured_class_members_credit_reads_and_opaque_patterns() {
 #[test]
 fn destructured_fields_of_typed_parameters_credit_their_classes() {
     let config = create_config(fixture_path("typed-destructured-class-members"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let mut unused: Vec<(&str, &str)> = results
         .unused_class_members
         .iter()
@@ -52,7 +52,7 @@ fn destructured_fields_of_typed_parameters_credit_their_classes() {
 #[test]
 fn parameter_and_assignment_destructures_credit_class_members() {
     let config = create_config(fixture_path("parameter-destructured-class-members"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let mut unused: Vec<(&str, &str)> = results
         .unused_class_members
         .iter()
@@ -87,7 +87,7 @@ fn parameter_and_assignment_destructures_credit_class_members() {
 #[test]
 fn imported_instance_and_this_field_destructures_credit_class_members() {
     let config = create_config(fixture_path("instance-path-destructured-class-members"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let mut unused: Vec<(&str, &str)> = results
         .unused_class_members
         .iter()
@@ -116,7 +116,7 @@ fn imported_instance_and_this_field_destructures_credit_class_members() {
 #[test]
 fn nested_non_instance_shadow_gives_no_class_member_credit() {
     let config = create_config(fixture_path("shadowed-class-binding-members"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let mut unused: Vec<(&str, &str)> = results
         .unused_class_members
         .iter()
@@ -185,7 +185,7 @@ fn type_guard_subject_member_access_credits_only_its_predicate_class() {
     .expect("write entry point");
 
     let config = create_config(project.path().to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let mut unused_class_members: Vec<(String, String)> = results
         .unused_class_members
         .iter()
@@ -246,7 +246,7 @@ fn generic_type_predicates_only_credit_members_of_actual_call_arguments() {
         )
         .expect("write entry point");
 
-        let results = fallow_core::analyze(&create_config(project.path().to_path_buf()))
+        let results = crate::run(&create_config(project.path().to_path_buf()))
             .expect("analysis should succeed");
         let mut unused: Vec<&str> = results
             .unused_class_members
@@ -266,7 +266,7 @@ fn generic_type_predicates_only_credit_members_of_actual_call_arguments() {
 fn enum_class_members_detects_unused_members() {
     let root = fixture_path("enum-class-members");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_enum_member_names: Vec<&str> = results
         .unused_enum_members
@@ -354,7 +354,7 @@ fn direct_object_target_cap_conservatively_credits_tail_class() {
     std::fs::write(source_dir.join("index.ts"), source).expect("write source");
 
     let config = create_config(project.path().to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     assert!(
         !results
             .unused_class_members
@@ -373,7 +373,7 @@ fn direct_object_target_cap_conservatively_credits_tail_class() {
 fn exported_instance_class_members_are_credited_to_class() {
     let root = fixture_path("exported-instance-class-members");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_class_members: Vec<String> = results
         .unused_class_members
@@ -399,7 +399,7 @@ fn exported_instance_class_members_are_credited_to_class() {
 fn public_api_class_members_reexported_from_entry_points_are_not_reported() {
     let root = fixture_path("issue-643-public-api-class-members");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_class_members: Vec<(String, String, String)> = results
         .unused_class_members
@@ -489,7 +489,7 @@ fn public_api_class_members_reexported_from_entry_points_are_not_reported() {
 fn cross_package_enum_class_members_credit_re_exported_origin() {
     let root = fixture_path("cross-package-enum-class-members");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_enum_member_names: Vec<&str> = results
         .unused_enum_members
@@ -555,7 +555,7 @@ fn cross_package_enum_class_members_credit_re_exported_origin() {
 fn injected_dependency_object_credits_class_member_usage() {
     let root = fixture_path("injected-dependency-class-members");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_class_members: Vec<(&str, &str)> = results
         .unused_class_members
@@ -577,7 +577,7 @@ fn injected_dependency_object_credits_class_member_usage() {
 fn playwright_fixture_pom_methods_are_credited_from_tests() {
     let root = fixture_path("playwright-pom-fixtures");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_class_members: Vec<String> = results
         .unused_class_members
@@ -607,7 +607,7 @@ fn playwright_fixture_pom_methods_are_credited_from_tests() {
 fn playwright_nested_fixture_pom_methods_are_credited_from_tests() {
     let root = fixture_path("playwright-pom-fixtures-nested");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_class_members: Vec<String> = results
         .unused_class_members
@@ -640,7 +640,7 @@ fn playwright_indexed_access_getter_fixture_credits_target_class_members() {
     // return-type class.
     let root = fixture_path("issue-2070-playwright-indexed-access-getter");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_class_members: Vec<String> = results
         .unused_class_members
@@ -662,7 +662,7 @@ fn playwright_indexed_access_getter_fixture_credits_target_class_members() {
 fn playwright_helper_function_fixture_pom_methods_are_credited() {
     let root = fixture_path("issue-491-playwright-fixture-helper-function");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_class_members: Vec<String> = results
         .unused_class_members
@@ -696,7 +696,7 @@ fn playwright_factory_wrapping_fixture_const_credits_pom_methods() {
     // const's fixture bindings so POM methods used only through it are credited.
     let root = fixture_path("issue-1791-playwright-factory-wraps-fixture-const");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_class_members: Vec<String> = results
         .unused_class_members
@@ -728,7 +728,7 @@ fn playwright_mergetests_wrapping_helper_credits_pom_methods() {
     // (fix b) and the imported `.extend` wrap consumed directly (fix a2).
     let root = fixture_path("issue-1795-playwright-mergetests-helper");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_class_members: Vec<String> = results
         .unused_class_members
@@ -783,7 +783,7 @@ fn playwright_mergetests_wrapping_helper_credits_pom_methods() {
 fn playwright_helper_function_with_local_setup_fixture_pom_methods_are_credited() {
     let root = fixture_path("issue-586-playwright-helper-local-setup");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_class_members: Vec<String> = results
         .unused_class_members
@@ -813,7 +813,7 @@ fn playwright_helper_function_with_local_setup_fixture_pom_methods_are_credited(
 fn playwright_fixture_teardown_credits_factory_getter_member_usage() {
     let root = fixture_path("issue-386-playwright-fixture-teardown");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_class_members: Vec<String> = results
         .unused_class_members
@@ -841,7 +841,7 @@ fn playwright_fixture_teardown_credits_factory_getter_member_usage() {
 fn playwright_fixture_getter_chain_credits_nested_fixture_methods() {
     let root = fixture_path("issue-1190-playwright-fixture-getter-chain");
     let config = create_config_with_ignore_decorators(root, vec!["@step".to_string()]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_class_members: Vec<String> = results
         .unused_class_members
@@ -871,7 +871,7 @@ fn playwright_chained_merge_tests_extend_credits_pom_methods() {
     // a chain of two `.extend<T>` calls on one `mergeTests(...)` call.
     let root = fixture_path("issue-3462-playwright-mergetests-chained-extend");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused_class_members: Vec<String> = results
         .unused_class_members
@@ -903,7 +903,7 @@ fn playwright_extend_of_imported_test_credits_pom_methods() {
     // nothing.
     let root = fixture_path("playwright-imported-base-extend");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused_class_members: Vec<String> = results
         .unused_class_members
@@ -937,7 +937,7 @@ fn playwright_test_subpath_import_credits_pom_methods() {
     // source must credit fixture methods the same as `@playwright/test`.
     let root = fixture_path("playwright-test-subpath-import");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused_class_members: Vec<String> = results
         .unused_class_members
@@ -960,7 +960,7 @@ fn playwright_test_subpath_import_credits_pom_methods() {
 fn playwright_wrapper_fixtures_credit_nested_fixture_methods() {
     let root = fixture_path("issue-1210-playwright-wrapper-fixtures");
     let config = create_config_with_ignore_decorators(root, vec!["@step".to_string()]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_class_members: Vec<String> = results
         .unused_class_members
@@ -1010,7 +1010,7 @@ fn playwright_wrapper_fixtures_credit_nested_fixture_methods() {
 fn playwright_branch_selected_fixture_aliases_are_credited() {
     let root = fixture_path("issue-1270-playwright-fixture-branch-aliases");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_class_members: Vec<String> = results
         .unused_class_members
@@ -1050,7 +1050,7 @@ fn playwright_branch_selected_fixture_aliases_are_credited() {
 fn fluent_builder_chain_credits_intermediate_setters() {
     let root = fixture_path("issue-387-fluent-builder");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_class_members: Vec<String> = results
         .unused_class_members
@@ -1085,7 +1085,7 @@ fn long_new_rooted_fluent_chain_credits_every_step() {
     const STEPS: usize = 70;
     let root = fixture_path("long-fluent-builder-chain");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_class_members: Vec<String> = results
         .unused_class_members
@@ -1104,7 +1104,7 @@ fn long_new_rooted_fluent_chain_credits_every_step() {
 fn generic_constrained_param_credits_base_class_member() {
     let root = fixture_path("issue-388-generic-constraint");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_class_members: Vec<String> = results
         .unused_class_members
@@ -1126,7 +1126,7 @@ fn generic_constrained_param_credits_base_class_member() {
 fn angular_inject_fields_credit_service_member_usage() {
     let root = fixture_path("angular-inject-class-members");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_class_members: Vec<String> = results
         .unused_class_members
@@ -1152,7 +1152,7 @@ fn angular_inject_fields_credit_service_member_usage() {
 fn enum_whole_object_uses_no_false_positives() {
     let root = fixture_path("enum-whole-object");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_enum_member_names: Vec<&str> = results
         .unused_enum_members
@@ -1205,7 +1205,7 @@ fn enum_whole_object_uses_no_false_positives() {
 fn enum_type_level_usage_no_false_positives() {
     let root = fixture_path("enum-type-level");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_enum_member_names: Vec<&str> = results
         .unused_enum_members
@@ -1259,7 +1259,7 @@ fn enum_type_level_usage_no_false_positives() {
 fn typed_binding_through_nullable_unions_credits_class_methods() {
     let root = fixture_path("typed-binding-wrappers");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused: Vec<String> = results
         .unused_class_members
@@ -1287,7 +1287,7 @@ fn typed_binding_through_nullable_unions_credits_class_methods() {
 fn ignore_decorators_unlocks_only_listed_decorators() {
     let root = fixture_path("ignore-decorators-mixed");
     let config = create_config_with_ignore_decorators(root, vec!["@step".to_string()]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused: Vec<String> = results
         .unused_class_members
@@ -1321,7 +1321,7 @@ fn ignore_decorators_unlocks_only_listed_decorators() {
 fn ignore_decorators_dotted_entry_matches_exact_path() {
     let root = fixture_path("ignore-decorators-namespaced");
     let config = create_config_with_ignore_decorators(root, vec!["decorators.log".to_string()]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused: Vec<String> = results
         .unused_class_members
@@ -1347,7 +1347,7 @@ fn ignore_decorators_dotted_entry_matches_exact_path() {
 fn ignore_decorators_bare_entry_collapses_namespace() {
     let root = fixture_path("ignore-decorators-namespaced");
     let config = create_config_with_ignore_decorators(root, vec!["decorators".to_string()]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused: Vec<String> = results
         .unused_class_members
@@ -1369,7 +1369,7 @@ fn ignore_decorators_bare_entry_collapses_namespace() {
 fn ignore_decorators_applies_to_declaring_class_only() {
     let root = fixture_path("ignore-decorators-inheritance");
     let config = create_config_with_ignore_decorators(root, vec!["@step".to_string()]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused: Vec<String> = results
         .unused_class_members
@@ -1394,7 +1394,7 @@ fn ignore_decorators_applies_to_declaring_class_only() {
 #[test]
 fn nullish_fallback_and_nullable_ternary_inits_credit_class_members() {
     let config = create_config(fixture_path("fallback-init-class-members"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let mut unused: Vec<(&str, &str)> = results
         .unused_class_members
         .iter()
@@ -1421,7 +1421,7 @@ fn nullish_fallback_and_nullable_ternary_inits_credit_class_members() {
 fn map_value_type_credits_class_members_read_through_get() {
     let root = fixture_path("map-value-class-members");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused: Vec<String> = results
         .unused_class_members
@@ -1446,7 +1446,7 @@ fn map_value_type_credits_class_members_read_through_get() {
 fn map_iteration_credits_values_without_crediting_keys_or_other_receivers() {
     let root = fixture_path("map-iteration-class-members");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let mut unused: Vec<String> = results
         .unused_class_members
         .iter()

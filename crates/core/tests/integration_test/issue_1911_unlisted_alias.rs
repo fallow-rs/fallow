@@ -105,7 +105,7 @@ fn issue_1911_paths_alias_not_reported_as_unlisted_dependency() {
     create_project(dir.path(), "");
 
     let config = create_config(dir.path().to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert_alias_resolution(&results);
 }
@@ -119,7 +119,7 @@ fn issue_1911_nested_paths_alias_activates_in_production_without_typescript_depe
     config.runtime = config
         .runtime
         .with(fallow_config::ResolvedConfigFlags::PRODUCTION);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert_alias_resolution(&results);
 }
@@ -157,7 +157,7 @@ fn issue_1942_ignored_paths_alias_not_reported_as_unlisted_dependency() {
 
     let config =
         create_config_with_ignore_patterns(root.to_path_buf(), &["sparta/api/local-module.ts"]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unlisted: Vec<&str> = results
         .unlisted_dependencies
@@ -241,7 +241,7 @@ fn issue_1942_guard_still_credits_workspace_package_resolved_outside_root() {
     }
 
     let config = create_config(app);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused: Vec<&str> = results
         .unused_dependencies

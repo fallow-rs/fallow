@@ -166,13 +166,14 @@ impl Project {
         self.observe(true)
     }
 
-    #[expect(
-        deprecated,
-        reason = "the graph cache lives behind fallow_core::analyze, the path that the cache oracle must drive"
-    )]
     fn observe(&self, no_cache: bool) -> Observation {
         let config = self.config(no_cache);
-        let analysis = fallow_core::analyze(&config).expect("analysis succeeds");
+        let analysis =
+            fallow_engine::session::AnalysisSession::from_resolved_config(config.clone())
+                .unwrap()
+                .analyze_dead_code()
+                .expect("analysis succeeds")
+                .results;
         let files = fallow_core::discover::discover_files(&config);
         let cache_dir = (!no_cache).then_some(config.cache_dir.as_path());
         let dupes = fallow_engine::duplicates::find_duplicates_with_defaults(

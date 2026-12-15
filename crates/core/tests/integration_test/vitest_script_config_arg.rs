@@ -20,7 +20,7 @@ fn script_config_arg_includes_become_entry_points() {
     config.runtime = config
         .runtime
         .with(fallow_config::ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused_files: Vec<String> = results
         .unused_files

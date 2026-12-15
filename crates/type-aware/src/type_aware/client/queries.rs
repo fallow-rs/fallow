@@ -261,7 +261,7 @@ fn append_symbol_use_queries(
                 protocol_path(root, &export.path)?,
                 &export.export_name,
                 (export.line, export.col),
-                SemanticNamespace::Value,
+                test_only_namespace(export.is_type_only),
             ),
             framework_contracts: Vec::new(),
         });
@@ -358,6 +358,7 @@ fn suppressed_candidate_query(
         SuppressedSemanticCandidate::TestOnlyExport {
             path,
             export_name,
+            is_type_only,
             line,
             col,
         } => Ok(SemanticQuery::SymbolUse {
@@ -366,10 +367,18 @@ fn suppressed_candidate_query(
                 protocol_path(root, path)?,
                 export_name,
                 (*line, *col),
-                SemanticNamespace::Value,
+                test_only_namespace(*is_type_only),
             ),
             framework_contracts: Vec::new(),
         }),
+    }
+}
+
+fn test_only_namespace(is_type_only: bool) -> SemanticNamespace {
+    if is_type_only {
+        SemanticNamespace::Type
+    } else {
+        SemanticNamespace::Value
     }
 }
 

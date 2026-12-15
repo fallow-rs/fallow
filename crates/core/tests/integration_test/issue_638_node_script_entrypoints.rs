@@ -29,7 +29,7 @@ fn issue_638_node_script_directory_index_and_fork_runner_are_reachable() {
     config.runtime = config
         .runtime
         .with(fallow_config::ResolvedConfigFlags::PRODUCTION);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_paths = unused_file_paths(&root, &results);
 

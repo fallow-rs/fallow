@@ -6,7 +6,7 @@ use super::common::{create_config, fixture_path};
 fn biome_extends_credits_shared_config_packages() {
     let root = fixture_path("biome-extends-packages");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_dev_dependencies: Vec<&str> = results
         .unused_dev_dependencies

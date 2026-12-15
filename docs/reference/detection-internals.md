@@ -1228,6 +1228,22 @@ Package entries (`main`, `bin`, `exports`) resolve through
 `probe_source_file`: the exact file, or the path with its extension replaced
 by any source extension, then the directory index.
 
+Source discovery admits files by extension. A `bin` target without an
+extension, such as `bin/cli`, is the exception. `BinScripts` in
+`crates/core/src/discover/bin_scripts.rs` reads the `bin` field of the root
+package and of each workspace package. It keeps each extensionless target
+whose first line is a shebang that runs `node` or `nodejs`. For `env`, the
+interpreter is the first word that is not an option or a variable. The walk
+then admits these exact paths, and the parser reads them as JavaScript with
+content-based module detection. A shell script target stays out of the
+graph (issue #6475).
+
+The probe reads only a regular file inside the project. It does not open a
+FIFO, and it does not follow a symlink, because Node.js resolves the imports
+of a linked script from the directory of the target. `fallow watch` reruns
+when a declared extensionless target changes, also when the file is created
+or deleted.
+
 Before that probe, `output_entry_to_source_path_where` in
 `crates/graph/src/resolve/output_entry.rs` maps build output to source. Entry
 discovery, the plugin entry mapping and the public API entry set use it. The
@@ -1836,13 +1852,18 @@ production mode analyzes cannot import it, and a file that only a user
 
 The `test-only-export` rule runs in a default-scope run only. The graph of
 that run has the test edges, so it needs no second scan.
-`analyze/unused_exports_test_only.rs` asks each value export of a reachable,
-non-test-side file that a test-side file references as a value. It runs the
+`analyze/unused_exports_test_only.rs` checks reachable production modules.
+A test-side file must reference a value export as a value. With
+`testOnlyExports.includeTypes`, a type reference also qualifies a type-only
+export. A type import alone never qualifies a runtime value. Declaration entry
+files need no runtime importer, so with this option only a test pattern or
+`production.ignore` makes them test-side. The pass runs the
 unused-export rules again with `ReferenceView::Without(test_side)`, so the
 references from test-side files do not count. An export that this run
-reports is test-only. Each other rule of the unused-export pass applies
-unchanged, so entry exports, `keepExportTags`, `ignoreExports` and plugin
-`usedExports` rules keep the export.
+reports is test-only. The pass reads `ignoreExportsUsedInFile.testOnlyExports`
+independently of `unusedExports`. A boolean applies to both passes. Entry
+exports, `keepExportTags`, `ignoreExports` and plugin `usedExports` rules
+keep the export in both passes.
 
 Preserve these properties:
 
@@ -1854,7 +1875,9 @@ Preserve these properties:
   unused, so its tag is not stale in a default-scope run.
 - A production-scope run never reports the kind, so one export is never a
   `test-only-export` and an `unused-export` finding in one run.
-- Type exports are not checked in this version.
+- The unused-type results can contain Effect schemas. Only entries with
+  `is_type_only` qualify as type declarations. Both reported and suppressed
+  candidates use the declaration namespace for type-aware queries.
 
 ## The plugin stage as a diagnostic stage
 

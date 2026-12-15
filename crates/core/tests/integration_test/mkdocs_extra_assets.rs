@@ -4,7 +4,7 @@ use super::framework_convention_coverage_common::collect_unused_files;
 fn assert_used_and_unused(fixture: &str, used: &[&str], unused: &[&str]) {
     let root = fixture_path(fixture);
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files = collect_unused_files(&root, &results);
     for path in used {
@@ -63,7 +63,7 @@ fn workspace_package_site_configs_resolve_against_their_package() {
 fn production_workspace_site_config_resolves_against_its_package() {
     let root = fixture_path("mkdocs-workspace-sites");
     let config = create_production_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files = collect_unused_files(&root, &results);
     assert!(

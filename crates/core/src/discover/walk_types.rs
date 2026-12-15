@@ -214,12 +214,19 @@ mod tests {
             true,
             None,
         );
-        let plain = crate::discover::discover_files_config_candidates_and_diagnostics(&config, &[]);
+        let plain = crate::discover::discover_files_config_candidates_and_diagnostics(
+            &config,
+            &[],
+            &crate::discover::BinScripts::default(),
+        );
         assert!(!plain.symlinks.has_symlinks());
 
         std::os::unix::fs::symlink(src.join("real.ts"), src.join("alias.ts")).expect("symlink");
-        let with_link =
-            crate::discover::discover_files_config_candidates_and_diagnostics(&config, &[]);
+        let with_link = crate::discover::discover_files_config_candidates_and_diagnostics(
+            &config,
+            &[],
+            &crate::discover::BinScripts::default(),
+        );
         assert!(with_link.symlinks.has_symlinks());
         assert_eq!(
             with_link.symlinks,

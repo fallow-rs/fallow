@@ -52,7 +52,7 @@ fn eslint_relative_extends_config_is_not_reported_unused() {
         .expect("source file");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files: Vec<String> = results
         .unused_files
@@ -115,7 +115,7 @@ fn extensionless_import_prefers_directory_index_over_non_module_sibling() {
         std::fs::write(root.join(format!("src/Widget.{sibling}")), "{}\n").expect("sibling");
 
         let config = create_config(root.to_path_buf());
-        let results = fallow_core::analyze(&config).expect("analysis should succeed");
+        let results = crate::run(&config).expect("analysis should succeed");
 
         let unused_files: Vec<String> = results
             .unused_files
@@ -145,7 +145,7 @@ fn extensionless_import_prefers_directory_index_over_non_module_sibling() {
 fn type_only_bidirectional_import_not_reported_as_cycle() {
     let root = fixture_path("type-only-cycle");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.circular_dependencies.is_empty(),
@@ -162,7 +162,7 @@ fn type_only_bidirectional_import_not_reported_as_cycle() {
 fn type_only_cycle_still_detects_unused_exports() {
     let root = fixture_path("type-only-cycle");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_file_names: Vec<String> = results
         .unused_files
@@ -190,7 +190,7 @@ fn type_only_cycle_still_detects_unused_exports() {
 fn unrelated_route_files_not_flagged_as_duplicate_exports() {
     let root = fixture_path("route-duplicate-exports");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let route_dupes: Vec<&str> = results
         .duplicate_exports
@@ -208,7 +208,7 @@ fn unrelated_route_files_not_flagged_as_duplicate_exports() {
 fn shared_util_duplicates_with_common_importer_still_flagged() {
     let root = fixture_path("route-duplicate-exports");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let format_date_dupe = results
         .duplicate_exports
@@ -229,7 +229,7 @@ fn shared_util_duplicates_with_common_importer_still_flagged() {
 fn broken_tsconfig_extends_does_not_poison_sibling_resolution() {
     let root = fixture_path("tsconfig-broken-extends");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unresolved_imports.is_empty(),
@@ -247,7 +247,7 @@ fn broken_tsconfig_extends_does_not_poison_sibling_resolution() {
 fn broken_tsconfig_path_alias_is_not_misclassified_as_unlisted_dependency() {
     let root = fixture_path("tsconfig-broken-path-alias").join("app");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unlisted_names: Vec<&str> = results
         .unlisted_dependencies
@@ -312,7 +312,7 @@ console.log(missing, external, React);
     .expect("index");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unlisted_names: Vec<&str> = results
         .unlisted_dependencies
@@ -347,7 +347,7 @@ console.log(missing, external, React);
 fn bun_bare_runtime_module_is_not_unlisted() {
     let root = fixture_path("issue-642-bun-builtin");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unresolved_specifiers: Vec<&str> = results
         .unresolved_imports
@@ -374,7 +374,7 @@ fn bun_bare_runtime_module_is_not_unlisted() {
 fn bun_test_discovery_uses_default_patterns_scoped_by_test_root() {
     let root = fixture_path("issue-951-bun-test-discovery");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files: Vec<String> = results
         .unused_files
@@ -416,7 +416,7 @@ fn bun_test_discovery_uses_default_patterns_scoped_by_test_root() {
 fn wildcard_tsconfig_paths_do_not_misclassify_bare_imports() {
     let root = fixture_path("issue-327-wildcard-paths-node-builtins");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unresolved_specifiers: Vec<&str> = results
         .unresolved_imports
@@ -535,7 +535,7 @@ export const app = Button;
     .expect("generic button");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unresolved_specifiers: Vec<&str> = results
         .unresolved_imports
@@ -608,7 +608,7 @@ export const app = UserMenu;
     .expect("orphan control");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files: Vec<String> = results
         .unused_files
@@ -682,7 +682,7 @@ export const app = UserMenu;
     .expect("ios variant");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files: Vec<String> = results
         .unused_files
@@ -765,7 +765,7 @@ fn react_native_platform_family_is_not_a_duplicate_export() {
     );
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert_eq!(
         duplicate_locations(&results, "UserMenu"),
@@ -798,7 +798,7 @@ fn react_native_web_platform_family_is_not_a_duplicate_export() {
     );
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert_eq!(
         duplicate_locations(&results, "UserMenu"),
@@ -835,7 +835,7 @@ fn react_native_platform_family_still_reports_unrelated_duplicate() {
     );
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let locations = duplicate_locations(&results, "UserMenu")
         .expect("a genuine duplicate outside the family must still be reported");
@@ -877,7 +877,7 @@ fn platform_suffix_siblings_without_mobile_plugin_stay_duplicate_exports() {
     );
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let locations = duplicate_locations(&results, "Foo")
         .expect("without the React Native or Expo plugin a `.ios` suffix is just a file name");
@@ -937,7 +937,7 @@ export const app = Button;
     .expect("ios button");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unresolved_imports.is_empty(),
@@ -1007,7 +1007,7 @@ export const app = Screen;
     .expect("generic screen");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unresolved_imports.is_empty(),
@@ -1074,7 +1074,7 @@ export const app = Button;
     .expect("generic button");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unresolved_imports.is_empty(),
@@ -1165,7 +1165,7 @@ export const app = [env, feature, nested, theme, api, shared].join("-");
     std::fs::write(root.join("src/theme.ts"), "export const theme = 'theme';\n").expect("theme");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unresolved_imports.is_empty(),
@@ -1245,7 +1245,7 @@ export const app = [staticValue, requiredValue].join("-");
     }
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unresolved_imports.is_empty(),
@@ -1322,7 +1322,7 @@ export const app = value;
     .expect("package shared value");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unresolved_imports.is_empty(),
@@ -1381,7 +1381,7 @@ export const app = date;
     .expect("date");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unlisted_names: Vec<&str> = results
         .unlisted_dependencies
@@ -1448,7 +1448,7 @@ export const app = Button;
     .expect("wild");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files: Vec<String> = results
         .unused_files
@@ -1522,7 +1522,7 @@ export const app = theme;
     .expect("theme");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unresolved_imports.is_empty(),
@@ -1614,7 +1614,7 @@ export const app = message;
     .expect("spec message");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unresolved_imports.is_empty(),
@@ -1709,7 +1709,7 @@ export const app = child + base;
     .expect("base value");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unresolved_specifiers: Vec<&str> = results
         .unresolved_imports
@@ -1795,7 +1795,7 @@ export const view = generated;
     .expect("generated");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unresolved_imports.is_empty(),
@@ -1867,7 +1867,7 @@ export const app = value;
     .expect("shared value");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unresolved_imports.is_empty(),
@@ -1936,7 +1936,7 @@ export const app = value;
     .expect("lib value");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unresolved_imports.is_empty(),
@@ -2005,7 +2005,7 @@ export const app = pkg;
     .expect("pkg index");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unresolved_imports.is_empty(),
@@ -2065,7 +2065,7 @@ export const view = generated;
     .expect("generated");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unresolved_imports.is_empty(),
@@ -2089,7 +2089,7 @@ export const view = generated;
 fn glimmer_typescript_imports_use_tsconfig_path_aliases() {
     let root = fixture_path("glimmer-path-aliases");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_file_paths: Vec<String> = results
         .unused_files
@@ -2125,7 +2125,7 @@ fn glimmer_typescript_imports_use_tsconfig_path_aliases() {
 fn interface_member_usage_does_not_flag_implementer_members() {
     let root = fixture_path("interface-member-usage");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_members: Vec<String> = results
         .unused_class_members
@@ -2218,7 +2218,7 @@ export default defineConfig({
     .expect("prisma.config.ts");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused: Vec<String> = results
         .unused_files
@@ -2301,7 +2301,7 @@ generator json {
     .expect("tsconfig");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_dev: Vec<String> = results
         .unused_dev_dependencies
@@ -2375,7 +2375,7 @@ model User {
     .expect("tsconfig");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_dev: Vec<String> = results
         .unused_dev_dependencies
@@ -2447,7 +2447,7 @@ generator erd {
     .expect("tsconfig");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_dev: Vec<String> = results
         .unused_dev_dependencies
@@ -2510,7 +2510,7 @@ model User {
     .expect("tsconfig");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_dev: Vec<String> = results
         .unused_dev_dependencies
@@ -2586,7 +2586,7 @@ model User {
     .expect("tsconfig");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_dev: Vec<String> = results
         .unused_dev_dependencies
@@ -2634,7 +2634,7 @@ fn node_module_register_loader_is_credited_as_used_dependency() {
     std::fs::write(root.join("src/index.ts"), "export const hello = 'world';\n").expect("entry");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_dev: Vec<&str> = results
         .unused_dev_dependencies
@@ -2685,7 +2685,7 @@ fn node_module_register_new_url_loader_hooks_are_used_exports() {
     .expect("loader file");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused_exports: Vec<(String, String)> = results
         .unused_exports
         .iter()
@@ -2759,7 +2759,7 @@ fn node_module_register_legacy_loader_hook_exports_are_used() {
     .expect("loader file");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused_exports: Vec<(String, String)> = results
         .unused_exports
         .iter()
@@ -2823,7 +2823,7 @@ fn dangerfile_ts_is_recognized_as_tooling_entry() {
     .expect("dangerfile");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files = unused_file_paths(&results);
     assert!(
@@ -2878,7 +2878,7 @@ fn stryker_config_mjs_credits_runner_checker_and_plugin_packages() {
     .expect("stryker config");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files = unused_file_paths(&results);
     assert!(
@@ -2936,7 +2936,7 @@ fn stryker_json_config_credits_known_runner_without_js_parsing() {
     .expect("stryker json config");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files = unused_file_paths(&results);
     assert!(
@@ -3000,7 +3000,7 @@ fn stryker_workspace_config_is_recognized_from_root_dev_dependency() {
     .expect("workspace stryker config");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files = unused_file_paths(&results);
     assert!(
@@ -3067,7 +3067,7 @@ fn wuchale_workspace_config_is_recognized_from_root_dependency() {
     .expect("wuchale config");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files = unused_file_paths(&results);
     assert!(
@@ -3118,7 +3118,7 @@ fn wuchale_config_file_activates_plugin_without_enabler_dependency() {
     .expect("wuchale config");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files = unused_file_paths(&results);
     assert!(
@@ -3193,7 +3193,7 @@ fn wuchale_vite_config_file_keeps_custom_js_config_reachable() {
     .expect("custom wuchale config");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files = unused_file_paths(&results);
     assert!(
@@ -3244,7 +3244,7 @@ fn wuchale_unsupported_ts_config_remains_reportable() {
     .expect("unsupported config");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files = unused_file_paths(&results);
     assert!(
@@ -3275,7 +3275,7 @@ fn unused_dev_dependencies(results: &fallow_core::results::AnalysisResults) -> V
 fn wildcard_subpath_export_target_matches_nested_directories() {
     let root = fixture_path("wildcard-subpath-export-nested");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files: Vec<String> = unused_file_paths(&results)
         .into_iter()

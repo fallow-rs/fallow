@@ -7,7 +7,7 @@ use crate::common::{create_config, fixture_path};
 #[test]
 fn namespace_qualified_static_member_read_is_credited() {
     let root = fixture_path("namespace-class-static-member");
-    let results = fallow_core::analyze(&create_config(root)).expect("analysis should succeed");
+    let results = crate::run(&create_config(root)).expect("analysis should succeed");
 
     let unused_members: Vec<String> = results
         .unused_class_members
@@ -94,7 +94,7 @@ fn namespace_qualified_new_instance_member_call_credits_only_called_methods() {
 
     let mut config = create_config(dir.path().to_path_buf());
     config.rules.unused_class_members = fallow_config::Severity::Error;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused: Vec<String> = results
         .unused_class_members
         .iter()
@@ -121,7 +121,7 @@ fn namespace_qualified_new_instance_member_call_credits_only_called_methods() {
 #[test]
 fn namespace_new_instance_bound_to_a_local_is_credited() {
     let root = fixture_path("namespace-new-instance-binding");
-    let results = fallow_core::analyze(&create_config(root)).expect("analysis should succeed");
+    let results = crate::run(&create_config(root)).expect("analysis should succeed");
 
     let unused: Vec<String> = results
         .unused_class_members

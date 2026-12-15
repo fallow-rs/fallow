@@ -32,7 +32,7 @@ fn key_names(results: &fallow_core::results::AnalysisResults) -> Vec<String> {
 #[test]
 fn dead_load_key_is_flagged_and_anchored() {
     let config = fixture_config("sveltekit-load-data");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let keys = key_names(&results);
     assert!(
@@ -64,7 +64,7 @@ fn dead_load_key_is_flagged_and_anchored() {
 #[test]
 fn consumed_load_key_is_not_flagged() {
     let config = fixture_config("sveltekit-load-data");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let keys = key_names(&results);
     // `used` is read via data.used in the sibling +page.svelte.
@@ -77,7 +77,7 @@ fn consumed_load_key_is_not_flagged() {
 #[test]
 fn global_page_data_channel_credits_the_key() {
     let config = fixture_config("sveltekit-load-data");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let keys = key_names(&results);
     // `globalKey` is read ONLY via page.data.globalKey in a shared Header.svelte,
@@ -91,7 +91,7 @@ fn global_page_data_channel_credits_the_key() {
 #[test]
 fn server_load_key_consumed_by_universal_sibling_is_not_flagged() {
     let config = fixture_config("sveltekit-load-data");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let keys = key_names(&results);
     // `serverKey` is returned by +page.server.ts and read only by the sibling
@@ -109,7 +109,7 @@ fn typed_data_prop_component_attribute_consumer_is_credited() {
     // a key through a component attribute (`<Widget value={data.shown} />`). The
     // typed binding must NOT cause the consumer read to be missed.
     let config = fixture_config("sveltekit-load-data");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let keys = key_names(&results);
     assert!(
@@ -125,7 +125,7 @@ fn typed_data_prop_component_attribute_consumer_is_credited() {
 #[test]
 fn rule_off_produces_no_findings() {
     let config = fixture_config_rule_off("sveltekit-load-data");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unused_load_data_keys.is_empty(),
@@ -142,7 +142,7 @@ fn global_page_data_whole_object_use_abstains_project_wide() {
     // `unused_load_data_keys_global_abstain` flag, distinguishing a real zero
     // from a project-wide abstain.
     let config = fixture_config("sveltekit-load-data-global-abstain");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unused_load_data_keys.is_empty(),
@@ -154,7 +154,7 @@ fn global_page_data_whole_object_use_abstains_project_wide() {
 #[test]
 fn mixed_sveltekit_project_does_not_suppress_route_loader_keys() {
     let config = fixture_config("mixed-route-loader-global-sveltekit-abstain");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let keys = key_names(&results);
     assert!(
@@ -170,7 +170,7 @@ fn mixed_sveltekit_project_does_not_suppress_route_loader_keys() {
 #[test]
 fn no_findings_when_sveltekit_is_absent() {
     let config = fixture_config("sveltekit-load-data-no-dep");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unused_load_data_keys.is_empty(),
@@ -182,7 +182,7 @@ fn no_findings_when_sveltekit_is_absent() {
 #[test]
 fn react_router_loader_key_is_flagged_and_consumers_are_credited() {
     let config = fixture_config("react-router-loader-data");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let keys = key_names(&results);
     assert!(
@@ -206,7 +206,7 @@ fn react_router_loader_key_is_flagged_and_consumers_are_credited() {
 #[test]
 fn remix_json_loader_key_is_flagged_and_consumed_key_is_credited() {
     let config = fixture_config("remix-loader-data");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let keys = key_names(&results);
     assert!(
@@ -222,7 +222,7 @@ fn remix_json_loader_key_is_flagged_and_consumed_key_is_credited() {
 #[test]
 fn route_loader_data_rule_does_not_fire_without_framework_dependency() {
     let config = fixture_config("route-loader-data-no-dep");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unused_load_data_keys.is_empty(),
@@ -232,10 +232,6 @@ fn route_loader_data_rule_does_not_fire_without_framework_dependency() {
 }
 
 #[test]
-#[expect(
-    deprecated,
-    reason = "regression covers the direct core compatibility path"
-)]
 fn direct_core_route_loader_abstention_matches_cold_and_warm_cache() {
     let project = tempfile::tempdir().expect("create project");
     let root = project.path();
@@ -260,8 +256,8 @@ export default function Home() {
     .expect("write route module");
     let config = create_config_with_cache(root.to_path_buf(), root.join("cache"));
 
-    let cold = fallow_core::analyze_with_trace(&config).expect("cold analysis succeeds");
-    let warm = fallow_core::analyze_with_trace(&config).expect("warm analysis succeeds");
+    let cold = crate::common::trace(&config).expect("cold analysis succeeds");
+    let warm = crate::common::trace(&config).expect("warm analysis succeeds");
 
     let cold_timings = cold.timings.expect("cold timings retained");
     let warm_timings = warm.timings.expect("warm timings retained");
@@ -309,7 +305,7 @@ fn sveltekit_shorthand_data_attribute_abstains_route_load_keys() {
     .expect("write route page");
     let config = create_config_with_cache(root.to_path_buf(), root.join("cache"));
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     assert!(
         results.unused_load_data_keys.is_empty(),
         "<View {{data}} /> shorthand pass in +page.svelte must abstain route load keys: {:?}",
@@ -320,7 +316,7 @@ fn sveltekit_shorthand_data_attribute_abstains_route_load_keys() {
 #[test]
 fn resource_route_and_response_body_keys_are_not_flagged() {
     let config = fixture_config("remix-resource-route-loader");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let keys = key_names(&results);
     for key in ["status", "timestamp", "checks", "version"] {

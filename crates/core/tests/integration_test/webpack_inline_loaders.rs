@@ -4,7 +4,7 @@ use super::common::{create_config, fixture_path};
 fn webpack_inline_loader_requests_resolve_resource_and_credit_loaders() {
     let root = fixture_path("webpack-inline-loaders");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unresolved: Vec<&str> = results
         .unresolved_imports
@@ -107,7 +107,7 @@ fn webpack_inline_loader_request_with_missing_resource_reports_the_full_request(
     .expect("write index.js");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unresolved: Vec<&str> = results
         .unresolved_imports
@@ -142,7 +142,7 @@ fn plain_path_with_a_bang_resolves_as_a_plain_path() {
     std::fs::write(root.join("src/a!b/c.js"), "export default 2;\n").expect("write c.js");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unresolved: Vec<&str> = results
         .unresolved_imports
@@ -200,7 +200,7 @@ fn write_bang_subpath_project(root: &std::path::Path, installed: bool) {
 
 fn unlisted_and_unused(root: &std::path::Path) -> (Vec<String>, Vec<String>) {
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unlisted = results
         .unlisted_dependencies
         .iter()
@@ -261,7 +261,7 @@ fn webpack_1_short_loader_name_credits_the_loader_package() {
         .expect("write template.js");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unused_dev_dependencies.is_empty(),
@@ -338,7 +338,7 @@ fn webpack_inline_loader_re_export_credits_the_whole_resource() {
     let root = tmp.path();
     write_loader_re_export_project(root);
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unresolved: Vec<&str> = results
         .unresolved_imports
@@ -422,7 +422,7 @@ fn webpack_raw_loader_resource_re_export_does_not_credit_its_source() {
         )
         .expect("write reex.js");
         let config = create_config(root.to_path_buf());
-        let results = fallow_core::analyze(&config).expect("analysis should succeed");
+        let results = crate::run(&config).expect("analysis should succeed");
 
         let local_unused = results
             .unused_files
@@ -469,7 +469,7 @@ fn write_thread_loader_project(root: &std::path::Path) {
 fn project_cycles(root: &std::path::Path, ignore_lazy_imports: bool) -> Vec<Vec<String>> {
     let mut config = create_config(root.to_path_buf());
     config.circular_dependencies.ignore_lazy_imports = ignore_lazy_imports;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let mut cycles: Vec<Vec<String>> = results
         .circular_dependencies
         .iter()
@@ -521,8 +521,12 @@ fn thread_loader_resources_load_out_of_thread() {
     let root = tmp.path();
     write_thread_loader_project(root);
     let config = create_config(root.to_path_buf());
-    let output = fallow_core::analyze_with_trace(&config).expect("analysis should succeed");
-    let graph = output.graph.as_ref().expect("graph is retained");
+    let output = crate::common::trace(&config).expect("analysis should succeed");
+    let graph = output
+        .graph
+        .as_ref()
+        .expect("graph is retained")
+        .graph_for_test();
     let module_path = |id: fallow_types::discover::FileId| -> String {
         let path = &graph.modules()[id.0 as usize].path;
         path.strip_prefix(&config.root)
@@ -620,7 +624,7 @@ fn loader_resource_type_exports_follow_the_dynamic_import_pattern_rule() {
     std::fs::write(root.join("src/pages/home.ts"), resource).expect("write home.ts");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let findings = |names: Vec<(String, String)>| -> Vec<(String, String)> {
         let mut names = names;
         names.sort();

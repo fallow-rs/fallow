@@ -29,7 +29,7 @@ fn scoped_used_class_members_respect_class_heritage() {
         }),
     ];
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused_members: Vec<String> = results
         .unused_class_members
         .iter()
@@ -97,7 +97,7 @@ fn scoped_used_class_members_support_glob_patterns() {
         ],
     })];
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused_members: Vec<String> = results
         .unused_class_members
         .iter()
@@ -152,7 +152,7 @@ fn scoped_used_class_members_match_project_ancestors() {
         scoped(Some("WorkerHost"), None, "handle*"),
     ];
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused_members: Vec<String> = results
         .unused_class_members
         .iter()
@@ -199,7 +199,7 @@ fn semantic_framework_rules_match_project_ancestors() {
     let mut config = create_config(root);
     config.type_aware.enabled = true;
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let candidate = |name: &str| {
         results
             .unused_class_members

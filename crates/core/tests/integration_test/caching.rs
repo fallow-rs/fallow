@@ -283,8 +283,7 @@ export async function load(flag: boolean) {
     assert!(!parsed_index.dynamic_imports.is_empty());
     assert!(!parsed_index.require_calls.is_empty());
 
-    let output =
-        fallow_core::analyze_retaining_modules(&config, true, false).expect("analysis succeeds");
+    let output = crate::common::artifacts(&config, true, false).expect("analysis succeeds");
     let retained_modules = output.modules.expect("retained modules");
     let retained_files = output.files.expect("retained files");
     let retained_index = retained_modules
@@ -344,22 +343,17 @@ fn incremental_with_cache_all_hits() {
 /// the complexity a `health` run computed was thrown away every time, and each
 /// later `health` run paid a full cold parse forever.
 #[test]
-#[expect(
-    deprecated,
-    reason = "fallow_core is the internal surface that exposes parse-cache counters"
-)]
 fn health_after_dead_code_stops_reparsing_once_complexity_is_cached() {
     let temp = tempfile::tempdir().expect("create temp dir");
     let root = temp.path().join("project");
     copy_fixture_tree(&fixture_path("basic-project"), &root);
     let config = create_config_with_cache(root, temp.path().join("cache"));
 
-    let _ = fallow_core::analyze_retaining_modules(&config, false, true)
-        .expect("dead-code style run succeeds");
-    let first_health = fallow_core::analyze_retaining_modules(&config, true, true)
-        .expect("first complexity run succeeds");
-    let second_health = fallow_core::analyze_retaining_modules(&config, true, true)
-        .expect("second complexity run succeeds");
+    let _ = crate::common::artifacts(&config, false, true).expect("dead-code style run succeeds");
+    let first_health =
+        crate::common::artifacts(&config, true, true).expect("first complexity run succeeds");
+    let second_health =
+        crate::common::artifacts(&config, true, true).expect("second complexity run succeeds");
 
     assert!(
         cache_misses(&first_health) > 0,
@@ -381,25 +375,19 @@ fn health_after_dead_code_stops_reparsing_once_complexity_is_cached() {
 /// empty by design, so one touch plus one `dead-code` run degraded a rich cache
 /// permanently.
 #[test]
-#[expect(
-    deprecated,
-    reason = "fallow_core is the internal surface that exposes parse-cache counters"
-)]
 fn a_complexity_blind_run_does_not_strip_cached_complexity() {
     let temp = tempfile::tempdir().expect("create temp dir");
     let root = temp.path().join("project");
     copy_fixture_tree(&fixture_path("basic-project"), &root);
     let config = create_config_with_cache(root.clone(), temp.path().join("cache"));
 
-    let _ = fallow_core::analyze_retaining_modules(&config, true, true)
-        .expect("complexity run succeeds");
+    let _ = crate::common::artifacts(&config, true, true).expect("complexity run succeeds");
 
     touch_every_source(&root);
-    let _ = fallow_core::analyze_retaining_modules(&config, false, true)
-        .expect("dead-code style run succeeds");
+    let _ = crate::common::artifacts(&config, false, true).expect("dead-code style run succeeds");
 
-    let health = fallow_core::analyze_retaining_modules(&config, true, true)
-        .expect("complexity run after touch succeeds");
+    let health =
+        crate::common::artifacts(&config, true, true).expect("complexity run after touch succeeds");
     assert_eq!(
         cache_misses(&health),
         0,
@@ -468,7 +456,7 @@ fn retain_paths_keeps_entries_for_files_that_still_exist() {
     );
 }
 
-fn cache_misses(output: &fallow_core::AnalysisOutput) -> usize {
+fn cache_misses(output: &fallow_engine::dead_code::DeadCodeAnalysisArtifacts) -> usize {
     output
         .timings
         .as_ref()

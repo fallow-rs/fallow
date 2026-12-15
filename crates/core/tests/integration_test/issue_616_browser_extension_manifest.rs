@@ -23,7 +23,7 @@ fn unused_file_paths(
 fn issue_616_browser_extension_manifest_entries_are_reachable_without_dependency() {
     let root = fixture_path("issue-616-browser-extension-manifest");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_paths = unused_file_paths(&root, &results);
     for path in [
@@ -50,7 +50,7 @@ fn issue_616_browser_extension_manifest_entries_are_reachable_without_dependency
 fn issue_616_plain_web_manifest_does_not_activate_browser_extension_plugin() {
     let root = fixture_path("issue-616-web-manifest");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_paths = unused_file_paths(&root, &results);
     assert!(

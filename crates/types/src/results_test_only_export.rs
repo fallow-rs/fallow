@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::output_dead_code::TestImporters;
 use crate::serde_path;
 
-/// An exported value that production code does not use, while at least one
+/// An export that production code does not use, while at least one
 /// reachable test-side file does.
 ///
 /// Test-side files are the files that production mode leaves out: test,
@@ -21,6 +21,9 @@ pub struct TestOnlyExport {
     pub path: PathBuf,
     /// Name of the export.
     pub export_name: String,
+    /// True for a type-only export. Absent for values and in older reports.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_type_only: bool,
     /// 1-based line number of the export.
     pub line: u32,
     /// 0-based byte column offset.
@@ -41,8 +44,13 @@ impl TestOnlyExport {
     pub fn message(&self) -> String {
         let count = self.test_importers.files.len() + self.test_importers.remaining;
         let noun = if count == 1 { "file" } else { "files" };
+        let kind = if self.is_type_only {
+            "type export"
+        } else {
+            "export"
+        };
         format!(
-            "export {} is used only by {count} test-side {noun}",
+            "{kind} {} is used only by {count} test-side {noun}",
             self.export_name
         )
     }
@@ -57,6 +65,7 @@ mod tests {
     fn export(files: usize) -> TestOnlyExport {
         TestOnlyExport {
             path: PathBuf::from("src/lib.ts"),
+            is_type_only: false,
             export_name: "seam".to_string(),
             line: 3,
             col: 13,

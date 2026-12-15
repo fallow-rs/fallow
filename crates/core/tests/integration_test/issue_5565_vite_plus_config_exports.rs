@@ -9,7 +9,7 @@ use super::common::{create_config, fixture_path};
 fn vite_plus_config_named_export_needs_an_importer() {
     let root = fixture_path("issue-5565-vite-plus-config-exports");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused: Vec<(String, &str)> = results
         .unused_exports

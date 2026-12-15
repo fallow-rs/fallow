@@ -3,7 +3,7 @@ use crate::common::{create_config, fixture_path};
 #[test]
 fn convex_json_custom_functions_directory_replaces_the_default_entry_root() {
     let root = fixture_path("issue-2387-convex-custom-functions");
-    let results = fallow_core::analyze(&create_config(root)).expect("analysis should succeed");
+    let results = crate::run(&create_config(root)).expect("analysis should succeed");
     let unused_files: Vec<_> = results
         .unused_files
         .iter()

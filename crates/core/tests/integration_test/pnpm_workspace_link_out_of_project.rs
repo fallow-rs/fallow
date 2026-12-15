@@ -23,8 +23,8 @@ fn a_pnpm_workspace_file_that_links_out_of_the_project_is_not_read() {
     .expect("create link");
 
     let entries = |root: &std::path::Path| -> Vec<String> {
-        let results = fallow_core::analyze(&create_config(root.to_path_buf()))
-            .expect("analysis should succeed");
+        let results =
+            crate::run(&create_config(root.to_path_buf())).expect("analysis should succeed");
         results
             .unused_catalog_entries
             .iter()

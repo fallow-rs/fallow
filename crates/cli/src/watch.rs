@@ -60,6 +60,9 @@ struct WatchConfig {
 impl WatchConfig {
     fn event_filter(&self) -> WatchFilter {
         let mut filter = WatchFilter::new(&self.config);
+        filter.bin_scripts = fallow_engine::discover::declared_bin_script_paths(&self.config)
+            .into_iter()
+            .collect();
         if let Some(path) = self.run.config_file().value() {
             // The resolver joins a relative --config with the invocation cwd.
             // Keep this spelling even while an editor replaces the file.
@@ -151,6 +154,9 @@ fn build_production_glob_set(user_patterns: &[String]) -> Option<globset::GlobSe
 struct WatchFilter {
     root: PathBuf,
     selected_configs: FxHashSet<PathBuf>,
+    /// Declared extensionless package `bin` targets. A change to one can add
+    /// it to discovery or remove it, so the filter admits it by path.
+    bin_scripts: FxHashSet<PathBuf>,
     ignore_patterns: fallow_config::IgnorePatternSet,
     production_excludes: Option<globset::GlobSet>,
     gitignores: Vec<ignore::gitignore::Gitignore>,
@@ -170,6 +176,7 @@ impl WatchFilter {
         Self {
             root: config.root.clone(),
             selected_configs: FxHashSet::default(),
+            bin_scripts: FxHashSet::default(),
             ignore_patterns: config.ignore_patterns.clone(),
             production_excludes: config
                 .production()
@@ -229,7 +236,10 @@ impl WatchFilter {
                 }
             }
         }
-        is_relevant_source(path) || is_relevant_config(path) || is_ignore_file(path)
+        is_relevant_source(path)
+            || is_relevant_config(path)
+            || is_ignore_file(path)
+            || self.bin_scripts.contains(path)
     }
 
     fn project_gitignore_match(&self, path: &Path, is_dir: bool) -> Option<bool> {
@@ -1131,6 +1141,26 @@ mod tests {
     }
 
     #[test]
+    fn watch_filter_admits_a_declared_extensionless_bin_script() {
+        let dir = tempfile::tempdir().expect("temp project");
+        let root = dir.path().to_path_buf();
+        std::fs::write(
+            root.join("package.json"),
+            r#"{ "name": "cli", "bin": { "cli": "./bin/cli" } }"#,
+        )
+        .expect("write package.json");
+        let config = make_config(&root, OutputFormat::Human, 1, false);
+        let mut filter = WatchFilter::new(&config);
+        filter.bin_scripts = fallow_engine::discover::declared_bin_script_paths(&config)
+            .into_iter()
+            .collect();
+        // The script does not exist yet: its creation must trigger a rerun.
+        let event = make_event(&[&root.join("bin/cli"), &root.join("LICENSE")]);
+        let paths = filter_event_paths(event, &filter);
+        assert_eq!(display_changed_paths(paths, &root), vec!["bin/cli"]);
+    }
+
+    #[test]
     fn watch_filter_includes_config() {
         let root = PathBuf::from("/project");
         let config = make_config(&root, OutputFormat::Human, 1, false);
@@ -1582,6 +1612,7 @@ mod tests {
             unused_component_props: fallow_config::UnusedComponentPropsConfig::default(),
             circular_dependencies: fallow_config::CircularDependenciesConfig::default(),
             effect: fallow_config::EffectConfig::default(),
+            test_only_exports: fallow_config::TestOnlyExportsConfig::default(),
             low_signal_tests: fallow_config::LowSignalTestsConfig::default(),
             duplicates: fallow_config::DuplicatesConfig::default(),
             similar_code: fallow_config::SimilarCodeConfig::default(),

@@ -22,7 +22,7 @@ fn file_name(path: &std::path::Path) -> String {
 fn require_resolve_relative_path_references_the_file() {
     let root = fixture_path("require-resolve-relative");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files: Vec<String> = results
         .unused_files
@@ -78,7 +78,7 @@ fn require_resolve_edge_does_not_close_a_cycle() {
     let root = fixture_path("require-resolve-relative");
     let config = create_config(root);
     assert!(!config.circular_dependencies.ignore_lazy_imports);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let cycles: Vec<Vec<String>> = results
         .circular_dependencies
@@ -107,10 +107,13 @@ fn require_resolve_edge_does_not_close_a_cycle() {
 #[cfg_attr(miri, ignore)]
 #[test]
 fn require_resolve_target_is_outside_the_entry_load_closure() {
-    let output =
-        fallow_core::analyze_with_trace(&create_config(fixture_path("require-resolve-relative")))
-            .expect("analysis should succeed");
-    let graph = output.graph.as_ref().expect("graph is retained");
+    let output = crate::common::trace(&create_config(fixture_path("require-resolve-relative")))
+        .expect("analysis should succeed");
+    let graph = output
+        .graph
+        .as_ref()
+        .expect("graph is retained")
+        .graph_for_test();
     let entry = graph
         .modules()
         .iter()
@@ -150,7 +153,7 @@ fn require_resolve_target_is_outside_the_entry_load_closure() {
 fn create_require_function_scope_credits_the_package() {
     let root = fixture_path("create-require-function-scope");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_deps: Vec<&str> = results
         .unused_dependencies

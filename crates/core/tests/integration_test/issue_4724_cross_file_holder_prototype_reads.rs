@@ -8,7 +8,7 @@ fn unused_member_names() -> Vec<String> {
     let root = fixture_path("issue-4724-cross-file-holder-prototype-reads");
     let mut config = create_config(root);
     config.rules.unused_class_members = fallow_config::Severity::Error;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     results
         .unused_class_members
         .iter()

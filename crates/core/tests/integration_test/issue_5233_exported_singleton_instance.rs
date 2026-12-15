@@ -8,7 +8,7 @@ fn exported_singleton_instance_credits_called_members() {
     let root = fixture_path("issue-5233-exported-singleton-instance");
     let mut config = create_config(root);
     config.rules.unused_class_members = fallow_config::Severity::Error;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused: Vec<String> = results
         .unused_class_members

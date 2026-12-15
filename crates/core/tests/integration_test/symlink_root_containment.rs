@@ -41,8 +41,7 @@ fn symlink_root_containment() {
         &src.join("outside-link.ts"),
     );
 
-    let results =
-        fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis should succeed");
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis should succeed");
     assert!(
         results.unresolved_imports.is_empty(),
         "the in-root symlink must remain analyzable: {:?}",

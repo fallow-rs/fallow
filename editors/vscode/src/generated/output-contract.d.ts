@@ -4779,7 +4779,7 @@ unused_protected_class_members?: number
  */
 namespace_escapes?: number
 /**
- * Exported values that only test-side files use. Omitted when zero,
+ * Exports that only test-side files use. Omitted when zero,
  * because the rule is `off` by default.
  */
 test_only_exports?: number
@@ -6438,7 +6438,7 @@ effective_severity?: (EffectiveSeverity | null)
  * Wire-shape envelope for a [`TestOnlyExport`] finding under the
  * `test_only_exports` key.
  *
- * Both fix actions are manual. A removal of the export also breaks the
+ * Fix actions are manual. A removal of the export also breaks the
  * test-side files that import it, so `fallow fix` never applies one.
  */
 export interface TestOnlyExportFindingDetails {
@@ -6450,6 +6450,10 @@ path: string
  * Name of the export.
  */
 export_name: string
+/**
+ * True for a type-only export. Absent for values and in older reports.
+ */
+is_type_only?: boolean
 /**
  * 1-based line number of the export.
  */
@@ -19584,7 +19588,7 @@ unused_protected_class_members?: number
  */
 namespace_escapes?: number
 /**
- * Exported values that only test-side files use. Omitted when zero,
+ * Exports that only test-side files use. Omitted when zero,
  * because the rule is `off` by default.
  */
 test_only_exports?: number
@@ -30498,7 +30502,7 @@ effective_severity?: (EffectiveSeverity | null)
  * Wire-shape envelope for a [`TestOnlyExport`] finding under the
  * `test_only_exports` key.
  *
- * Both fix actions are manual. A removal of the export also breaks the
+ * Fix actions are manual. A removal of the export also breaks the
  * test-side files that import it, so `fallow fix` never applies one.
  */
 export interface TestOnlyExportFinding {
@@ -30510,6 +30514,10 @@ path: string
  * Name of the export.
  */
 export_name: string
+/**
+ * True for a type-only export. Absent for values and in older reports.
+ */
+is_type_only?: boolean
 /**
  * 1-based line number of the export.
  */

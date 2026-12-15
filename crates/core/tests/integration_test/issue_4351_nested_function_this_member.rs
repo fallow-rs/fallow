@@ -13,7 +13,7 @@ fn nested_function_this_gives_no_class_member_credit() {
     let root = fixture_path("issue-4351-nested-function-this-member");
     let mut config = create_config(root);
     config.rules.unused_class_members = fallow_config::Severity::Error;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused: Vec<String> = results
         .unused_class_members
         .iter()

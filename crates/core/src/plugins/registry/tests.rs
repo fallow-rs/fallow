@@ -1,6 +1,5 @@
 use super::super::{PathRule, PluginResult, PluginUsedExportRule, UsedExportRule};
 use super::*;
-use crate::AnalysisFlags;
 use fallow_config::{
     ExternalPluginDef, ExternalUsedExport, PluginDetection, ScopedUsedClassMemberRule,
     UsedClassMemberRule,
@@ -2991,9 +2990,7 @@ fn production_mode_discovers_root_vite_config_when_workspace_vite_config_resolve
         None,
     );
 
-    let output =
-        crate::analyze_full(&resolved, AnalysisFlags::empty()).expect("analysis should succeed");
-    let results = output.results;
+    let results = crate::test_config::analyze(resolved);
     let unused_rel: Vec<String> = results
         .unused_files
         .iter()
@@ -3081,9 +3078,7 @@ fn production_mode_keeps_root_and_workspace_docusaurus_replacement_rules() {
         None,
     );
 
-    let output =
-        crate::analyze_full(&resolved, AnalysisFlags::empty()).expect("analysis should succeed");
-    let results = output.results;
+    let results = crate::test_config::analyze(resolved);
     let unused_rel: Vec<String> = results
         .unused_files
         .iter()

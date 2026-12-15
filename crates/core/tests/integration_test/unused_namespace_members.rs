@@ -3,7 +3,7 @@ use super::common::{create_config, fixture_path};
 fn unused_namespace_members(fixture: &str) -> Vec<String> {
     let root = fixture_path(fixture);
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let mut members: Vec<String> = results
         .unused_namespace_members
         .iter()
@@ -54,7 +54,7 @@ fn reports_only_unread_namespace_members() {
 fn declaration_merge_with_namespace_is_not_a_duplicate_export() {
     let root = fixture_path("unused-namespace-members");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let duplicates: Vec<&str> = results
         .duplicate_exports
         .iter()

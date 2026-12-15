@@ -52,7 +52,7 @@ fn flag_off_keeps_all_components_alive() {
     let config = create_config(root.clone());
     assert!(!config.auto_imports(), "default is additive (flag off)");
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
 
     assert!(
@@ -67,7 +67,7 @@ fn flag_on_reports_unreferenced_component_and_keeps_referenced_ones() {
     let mut config = create_config(root.clone());
     config.runtime = config.runtime.with(ResolvedConfigFlags::AUTO_IMPORTS);
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
 
     assert!(
@@ -93,7 +93,7 @@ fn disabled_auto_import_config_reports_unreferenced_convention_files() {
     let mut config = create_config(root.clone());
     config.runtime = config.runtime.with(ResolvedConfigFlags::AUTO_IMPORTS);
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
 
     for dead in ["app/components/DeadCard.vue", "app/composables/useDead.ts"] {
@@ -117,7 +117,7 @@ fn injection_only_opt_out_keeps_composable_entry_patterns() {
     let mut config = create_config(root.clone());
     config.runtime = config.runtime.with(ResolvedConfigFlags::AUTO_IMPORTS);
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
 
     assert!(
@@ -133,7 +133,7 @@ fn custom_component_dirs_keep_component_entry_patterns() {
     let mut config = create_config(root.clone());
     config.runtime = config.runtime.with(ResolvedConfigFlags::AUTO_IMPORTS);
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
 
     for kept in ["app/components/KeptByGuard.vue", "app/ui/Card.vue"] {
@@ -150,7 +150,7 @@ fn global_and_island_components_are_named_after_their_own_directory() {
     let mut config = create_config(root.clone());
     config.runtime = config.runtime.with(ResolvedConfigFlags::AUTO_IMPORTS);
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
 
     assert!(
@@ -173,7 +173,7 @@ fn computed_config_key_keeps_composable_entry_patterns() {
     let mut config = create_config(root.clone());
     config.runtime = config.runtime.with(ResolvedConfigFlags::AUTO_IMPORTS);
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
 
     assert!(
@@ -194,7 +194,7 @@ fn each_workspace_root_is_classified_on_its_own() {
     let mut config = create_config(root.clone());
     config.runtime = config.runtime.with(ResolvedConfigFlags::AUTO_IMPORTS);
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
 
     assert!(
@@ -214,7 +214,7 @@ fn components_true_counts_as_the_nuxt_default() {
     let mut config = create_config(root.clone());
     config.runtime = config.runtime.with(ResolvedConfigFlags::AUTO_IMPORTS);
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
 
     assert!(
@@ -234,7 +234,7 @@ fn empty_imports_object_counts_as_the_nuxt_default() {
     let mut config = create_config(root.clone());
     config.runtime = config.runtime.with(ResolvedConfigFlags::AUTO_IMPORTS);
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
 
     assert!(
@@ -254,7 +254,7 @@ fn empty_import_dirs_count_as_the_nuxt_default() {
     let mut config = create_config(root.clone());
     config.runtime = config.runtime.with(ResolvedConfigFlags::AUTO_IMPORTS);
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
 
     assert!(
@@ -274,7 +274,7 @@ fn named_imports_from_nuxt_virtual_modules_credit_their_convention_files() {
     let mut config = create_config(root.clone());
     config.runtime = config.runtime.with(ResolvedConfigFlags::AUTO_IMPORTS);
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
 
     for reachable in [

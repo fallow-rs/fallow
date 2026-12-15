@@ -7,10 +7,6 @@
     clippy::significant_drop_tightening,
     reason = "the external Criterion macro owns the benchmark lifecycle"
 )]
-#![expect(
-    deprecated,
-    reason = "Core-internal policy: benchmark exercises the workspace path-dep fallow_core::analyze surface"
-)]
 
 use std::path::PathBuf;
 
@@ -183,7 +179,7 @@ fn full_pipeline_10_files(c: &mut Criterion) {
     c.bench_function("full_pipeline_10_files", |bencher| {
         bencher.iter_batched_ref(
             create_full_pipeline_input,
-            |input| fallow_core::analyze(&input.config),
+            |input| helpers::analyze(&input.config),
             BatchSize::LargeInput,
         );
     });
@@ -203,7 +199,7 @@ fn full_pipeline_plugin_workspace_60_packages(c: &mut Criterion) {
                     config,
                 }
             },
-            |input| fallow_core::analyze(&input.config),
+            |input| helpers::analyze(&input.config),
             BatchSize::LargeInput,
         );
     });
@@ -221,7 +217,7 @@ fn full_pipeline_100_files(c: &mut Criterion) {
     c.bench_function("full_pipeline_100_files", |bencher| {
         bencher.iter_batched_ref(
             || create_synthetic_config_input("100", 100),
-            |input| fallow_core::analyze(&input.config),
+            |input| helpers::analyze(&input.config),
             BatchSize::LargeInput,
         );
     });
@@ -231,7 +227,7 @@ fn full_pipeline_1000_files(c: &mut Criterion) {
     c.bench_function("full_pipeline_1000_files", |bencher| {
         bencher.iter_batched_ref(
             || create_synthetic_config_input("1000", 1000),
-            |input| fallow_core::analyze(&input.config),
+            |input| helpers::analyze(&input.config),
             BatchSize::LargeInput,
         );
     });
@@ -292,7 +288,7 @@ fn full_pipeline_multi_binding_imports(c: &mut Criterion) {
     c.bench_function("full_pipeline_multi_binding_imports", |bencher| {
         bencher.iter_batched_ref(
             create_multi_binding_input,
-            |input| fallow_core::analyze(&input.config),
+            |input| helpers::analyze(&input.config),
             BatchSize::LargeInput,
         );
     });
@@ -1624,7 +1620,7 @@ fn full_pipeline_workspace_plugin_rules(c: &mut Criterion) {
     c.bench_function("full_pipeline_workspace_plugin_rules", |bencher| {
         bencher.iter_batched_ref(
             create_plugin_rule_monorepo_input,
-            |input| fallow_core::analyze(&input.config),
+            |input| helpers::analyze(&input.config),
             BatchSize::LargeInput,
         );
     });
@@ -1712,7 +1708,7 @@ fn create_unscoped_banned_effect_input() -> ConfigInput {
 
 fn full_pipeline_unscoped_banned_effect(c: &mut Criterion) {
     let input = create_unscoped_banned_effect_input();
-    let warmup = fallow_core::analyze(&input.config).unwrap();
+    let warmup = helpers::analyze(&input.config).unwrap();
     assert_eq!(
         warmup.policy_violations.len(),
         BANNED_EFFECT_FILES * 2,
@@ -1721,7 +1717,7 @@ fn full_pipeline_unscoped_banned_effect(c: &mut Criterion) {
     c.bench_function("full_pipeline_unscoped_banned_effect", |bencher| {
         bencher.iter_batched_ref(
             create_unscoped_banned_effect_input,
-            |input| fallow_core::analyze(&input.config),
+            |input| helpers::analyze(&input.config),
             BatchSize::LargeInput,
         );
     });

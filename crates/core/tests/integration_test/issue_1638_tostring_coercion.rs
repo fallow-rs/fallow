@@ -8,7 +8,7 @@ use crate::common::{create_config, fixture_path};
 fn class_to_string_is_runtime_protocol() {
     let root = fixture_path("issue-1638-tostring-coercion");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_members: Vec<String> = results
         .unused_class_members

@@ -21,15 +21,19 @@ const KIND: &str = "excluded-by-default-ignore";
 /// Every `excluded-by-default-ignore` entry this walk recorded, serialized and
 /// with `path` rewritten project-relative with forward slashes.
 fn exclusion_diagnostics(config: &ResolvedConfig) -> Vec<serde_json::Value> {
-    fallow_core::discover::discover_files_config_candidates_and_diagnostics(config, &[])
-        .diagnostics
-        .into_iter()
-        .filter(|diagnostic| diagnostic.kind.id() == KIND)
-        .map(|diagnostic| {
-            let relative = diagnostic.into_root_relative(&config.root);
-            serde_json::to_value(&relative).expect("diagnostic serializes")
-        })
-        .collect()
+    fallow_core::discover::discover_files_config_candidates_and_diagnostics(
+        config,
+        &[],
+        &fallow_core::discover::BinScripts::default(),
+    )
+    .diagnostics
+    .into_iter()
+    .filter(|diagnostic| diagnostic.kind.id() == KIND)
+    .map(|diagnostic| {
+        let relative = diagnostic.into_root_relative(&config.root);
+        serde_json::to_value(&relative).expect("diagnostic serializes")
+    })
+    .collect()
 }
 
 fn write_file(root: &Path, relative: &str, contents: &str) {
@@ -310,9 +314,12 @@ fn a_nested_match_anchors_where_re_rooting_recovers_the_files() {
     // own leaves no `build` segment in the relative path, so the file is
     // discovered.
     let rerooted = create_config(root.join("build/tools/build"));
-    let discovered =
-        fallow_core::discover::discover_files_config_candidates_and_diagnostics(&rerooted, &[])
-            .files;
+    let discovered = fallow_core::discover::discover_files_config_candidates_and_diagnostics(
+        &rerooted,
+        &[],
+        &fallow_core::discover::BinScripts::default(),
+    )
+    .files;
     assert_eq!(
         discovered.len(),
         1,

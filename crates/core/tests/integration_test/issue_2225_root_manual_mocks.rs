@@ -35,7 +35,7 @@ fn unused_files(root: &PathBuf, results: &fallow_core::results::AnalysisResults)
 fn vitest_root_manual_mocks_credited_by_factory_less_vi_mock() {
     let root = fixture_path("issue-2225-vitest-root-mocks");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused = unused_files(&root, &results);
     assert!(
@@ -76,7 +76,7 @@ fn vitest_root_manual_mocks_credited_by_factory_less_vi_mock() {
 fn jest_root_manual_mocks_stay_used_with_and_without_mock_calls() {
     let root = fixture_path("issue-2225-jest-root-mocks");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused = unused_files(&root, &results);
     for mock in [

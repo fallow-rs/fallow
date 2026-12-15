@@ -189,8 +189,8 @@ pub struct AnalysisResults {
     /// is `off` by default, so this array is empty unless a config turns it on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub namespace_escapes: Vec<NamespaceEscapeFinding>,
-    /// Exported values that only test-side files use. Default-scope runs
-    /// only: a production run reports such an export as an unused export.
+    /// Exports that only test-side files use. Default-scope runs
+    /// only: a production run can report unused exports or unused types.
     /// The rule is `off` by default, so this array is empty unless a config
     /// turns it on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

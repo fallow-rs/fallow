@@ -23,7 +23,7 @@ fn analyze(fixture: &str, include_entry_exports: bool) -> (Vec<String>, Vec<(Str
         fallow_config::ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS,
         include_entry_exports,
     );
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused_files: Vec<String> = results
         .unused_files

@@ -589,7 +589,7 @@ fn analyze_cases(files: &[(String, String)]) -> Findings {
         include: Some(categories),
         exclude: None,
     });
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut out: Findings = BTreeMap::new();
     for finding in &results.security_findings {
@@ -767,7 +767,7 @@ fn analyze_module(dependencies: &str, source: &str) -> BTreeSet<String> {
     let config = create_config_with_rules(root.to_path_buf(), |rules| {
         rules.security_sink = Severity::Warn;
     });
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     results
         .security_findings
         .iter()

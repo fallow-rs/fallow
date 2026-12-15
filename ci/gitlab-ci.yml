@@ -113,6 +113,7 @@ variables:
   # the same as the CLI exit code. A 'warn' finding is reported and does not
   # fail. Audit gates on its verdict.
   FALLOW_FAIL_ON_ISSUES: "true"
+  FALLOW_FAIL_ON_FINDINGS: ""   # Version 4 name of FALLOW_FAIL_ON_ISSUES. When set, it replaces FALLOW_FAIL_ON_ISSUES.
   # health command only: fail when a complexity finding reaches this severity
   # ('moderate'|'high'|'critical'). FALLOW_FAIL_ON_ISSUES is a separate count
   # gate and still counts every finding.
@@ -166,7 +167,9 @@ variables:
   FALLOW_CHANGED_WORKSPACES: ""  # Git-derived monorepo scoping: set to a git ref (e.g. "origin/main") to scope analysis to workspaces containing any changed file. Requires full git history. Mutually exclusive with FALLOW_WORKSPACE.
 
   # Dead-code specific
-  FALLOW_ISSUE_TYPES: ""        # Comma-separated. dead-code: unused-deps,misplaced-deps,... architecture: cycles,boundaries,policy
+  FALLOW_ISSUE_TYPES: ""        # Comma-separated. dead-code: unused-deps,misplaced-deps,... architecture: cycles,boundaries,policy. Use FALLOW_ONLY_RULES to select rules by code
+  FALLOW_ONLY_RULES: ""         # Comma-separated report codes or groups for dead-code and architecture
+  FALLOW_SKIP_RULES: ""         # dead-code and architecture. Every rule of the command except these. Same names as FALLOW_ONLY_RULES. Needs fallow 3.59 or newer
   FALLOW_FAIL_ON_REGRESSION: "false"   # Exit with code 1 if the total finding count is higher than the regression baseline by more than FALLOW_TOLERANCE (dead-code and architecture commands)
   FALLOW_TOLERANCE: "0"                # Allowed regression tolerance before failing (e.g. "2%" or "5")
   FALLOW_REGRESSION_BASELINE: ""       # Path to a regression baseline file for comparison
@@ -224,6 +227,8 @@ variables:
   # Bare invocation selectors
   FALLOW_ONLY: ""               # Bare run and audit. Comma-separated: dead-code,architecture,dupes,health
   FALLOW_SKIP: ""               # Bare run and audit. Same values as FALLOW_ONLY. With audit, a FALLOW_AUDIT_*_BASELINE for a skipped analysis fails the run
+  FALLOW_ONLY_ANALYSES: ""      # Version 4 name of FALLOW_ONLY. duplication is the version 4 name of dupes
+  FALLOW_SKIP_ANALYSES: ""      # Version 4 name of FALLOW_SKIP. duplication is the version 4 name of dupes
 
   # Mutation testing. The run executes the project tests, so the job must
   # install the dependencies first (see the example above). A merge request
@@ -524,6 +529,44 @@ variables:
         ""|dead-code|check|architecture|dupes|health|audit|security|fix) ;;
         *) echo "ERROR: Invalid command: ${FALLOW_COMMAND}. Must be dead-code, architecture, dupes, health, audit, security, fix, or empty (the combined run of dead-code, dupes and health)."; exit 2 ;;
       esac
+      if [ -n "${FALLOW_ONLY_ANALYSES:-}" ]; then
+        if [ -n "${FALLOW_ONLY:-}" ]; then
+          echo "ERROR: Set FALLOW_ONLY_ANALYSES or FALLOW_ONLY, not both. FALLOW_ONLY_ANALYSES is the version 4 name of FALLOW_ONLY."
+          exit 2
+        fi
+        FALLOW_ONLY_ANALYSES="${FALLOW_ONLY_ANALYSES// /}"
+      fi
+      if [ -n "${FALLOW_SKIP_ANALYSES:-}" ]; then
+        if [ -n "${FALLOW_SKIP:-}" ]; then
+          echo "ERROR: Set FALLOW_SKIP_ANALYSES or FALLOW_SKIP, not both. FALLOW_SKIP_ANALYSES is the version 4 name of FALLOW_SKIP."
+          exit 2
+        fi
+        FALLOW_SKIP_ANALYSES="${FALLOW_SKIP_ANALYSES// /}"
+      fi
+      if [ -n "${FALLOW_FAIL_ON_FINDINGS:-}" ]; then
+        FALLOW_FAIL_ON_ISSUES="$FALLOW_FAIL_ON_FINDINGS"
+      fi
+      RULE_LIST_FLAG=""
+      FALLOW_ONLY_RULES="${FALLOW_ONLY_RULES:-}"
+      FALLOW_ONLY_RULES="${FALLOW_ONLY_RULES// /}"
+      FALLOW_SKIP_RULES="${FALLOW_SKIP_RULES:-}"
+      FALLOW_SKIP_RULES="${FALLOW_SKIP_RULES// /}"
+      if [ -n "${FALLOW_ONLY_RULES}${FALLOW_SKIP_RULES}" ]; then
+        if [ -n "$FALLOW_ONLY_RULES" ] && [ -n "$FALLOW_SKIP_RULES" ]; then
+          echo "ERROR: Set FALLOW_ONLY_RULES or FALLOW_SKIP_RULES, not both."
+          exit 2
+        fi
+        if [ -n "${FALLOW_ISSUE_TYPES:-}" ]; then
+          echo "ERROR: Set FALLOW_ONLY_RULES or FALLOW_SKIP_RULES instead of FALLOW_ISSUE_TYPES, not together."
+          exit 2
+        fi
+        # One argument, so that the stale-baseline gate drops it as one filter.
+        if [ -n "$FALLOW_ONLY_RULES" ]; then
+          RULE_LIST_FLAG="--only-rules=${FALLOW_ONLY_RULES}"
+        else
+          RULE_LIST_FLAG="--skip-rules=${FALLOW_SKIP_RULES}"
+        fi
+      fi
       if [ "$FALLOW_COMMAND" = "audit" ] && { [ -n "$FALLOW_BASELINE" ] || [ -n "$FALLOW_SAVE_BASELINE" ]; }; then
         echo "ERROR: The audit command does not support FALLOW_BASELINE/FALLOW_SAVE_BASELINE. Use FALLOW_AUDIT_DEAD_CODE_BASELINE, FALLOW_AUDIT_HEALTH_BASELINE, or FALLOW_AUDIT_DUPES_BASELINE instead."
         exit 2
@@ -625,10 +668,13 @@ variables:
       # config baseline for a skipped analysis.
       bare_run_skips() {
         local name=$1 only skip
-        only=$(printf '%s,%s' "${FALLOW_ONLY:-}" "$(args_flag_values only | tr '\n' ',')")
-        skip=$(printf '%s,%s' "${FALLOW_SKIP:-}" "$(args_flag_values skip | tr '\n' ',')")
+        only=$(printf '%s,%s,%s,%s' "${FALLOW_ONLY:-}" "${FALLOW_ONLY_ANALYSES:-}" "$(args_flag_values only | tr '\n' ',')" "$(args_flag_values only-analyses | tr '\n' ',')")
+        skip=$(printf '%s,%s,%s,%s' "${FALLOW_SKIP:-}" "${FALLOW_SKIP_ANALYSES:-}" "$(args_flag_values skip | tr '\n' ',')" "$(args_flag_values skip-analyses | tr '\n' ',')")
         only=${only// /}
         skip=${skip// /}
+        [ "$name" = "dupes" ] && name="duplication"
+        only=${only//dupes/duplication}
+        skip=${skip//dupes/duplication}
         if [ -n "${only//,/}" ]; then
           case ",${only}," in
             *",${name},"*) return 1 ;;
@@ -943,7 +989,9 @@ variables:
 
       if [ -z "$FALLOW_COMMAND" ]; then
         [ -n "$FALLOW_ONLY" ] && ARGS+=(--only "$FALLOW_ONLY")
+        [ -n "${FALLOW_ONLY_ANALYSES:-}" ] && ARGS+=(--only-analyses "$FALLOW_ONLY_ANALYSES")
         [ -n "$FALLOW_SKIP" ] && ARGS+=(--skip "$FALLOW_SKIP")
+        [ -n "${FALLOW_SKIP_ANALYSES:-}" ] && ARGS+=(--skip-analyses "$FALLOW_SKIP_ANALYSES")
       fi
 
       case "$FALLOW_COMMAND" in
@@ -968,6 +1016,10 @@ variables:
               # unscoped re-run can drop exactly what the template added.
               ISSUE_TYPE_FLAGS+=("--${t}")
             done
+          fi
+          if [ -n "$RULE_LIST_FLAG" ]; then
+            ARGS+=("$RULE_LIST_FLAG")
+            ISSUE_TYPE_FLAGS+=("$RULE_LIST_FLAG")
           fi
           [ "$FALLOW_INCLUDE_ENTRY_EXPORTS" = "true" ] && ARGS+=(--include-entry-exports)
           [ "$FALLOW_FAIL_ON_REGRESSION" = "true" ] && ARGS+=(--fail-on-regression)
@@ -995,6 +1047,10 @@ variables:
               ARGS+=("--${t}")
               ISSUE_TYPE_FLAGS+=("--${t}")
             done
+          fi
+          if [ -n "$RULE_LIST_FLAG" ]; then
+            ARGS+=("$RULE_LIST_FLAG")
+            ISSUE_TYPE_FLAGS+=("$RULE_LIST_FLAG")
           fi
           [ "$FALLOW_FAIL_ON_REGRESSION" = "true" ] && ARGS+=(--fail-on-regression)
           [ -n "$FALLOW_TOLERANCE" ] && [ "$FALLOW_TOLERANCE" != "0" ] && ARGS+=(--tolerance "$FALLOW_TOLERANCE")
@@ -1064,7 +1120,9 @@ variables:
           [ -n "$FALLOW_AUDIT_WORSENED" ]     && ARGS+=(--worsened "$FALLOW_AUDIT_WORSENED")
           [ "$FALLOW_INCLUDE_ENTRY_EXPORTS" = "true" ] && ARGS+=(--include-entry-exports)
           [ -n "$FALLOW_ONLY" ]               && ARGS+=(--only "$FALLOW_ONLY")
+          [ -n "${FALLOW_ONLY_ANALYSES:-}" ] && ARGS+=(--only-analyses "$FALLOW_ONLY_ANALYSES")
           [ -n "$FALLOW_SKIP" ]               && ARGS+=(--skip "$FALLOW_SKIP")
+          [ -n "${FALLOW_SKIP_ANALYSES:-}" ] && ARGS+=(--skip-analyses "$FALLOW_SKIP_ANALYSES")
           ;;
         security)
           [ -n "$FALLOW_SECURITY_GATE" ] && ARGS+=(--gate "$FALLOW_SECURITY_GATE")

@@ -142,6 +142,7 @@ mod entry_point_field_tests;
 mod entry_point_script_tests;
 mod exit_code_tests;
 mod export_assignment_forward_tests;
+mod extensionless_bin_tests;
 #[cfg(feature = "connect")]
 mod feedback_tests;
 mod file_lines_tests;
@@ -256,6 +257,7 @@ mod requested_rule_off_tests;
 mod rule_example_tests;
 mod rule_pack_gdp_tests;
 mod rule_pack_tests;
+mod rule_selection_tests;
 mod run_notice_tests;
 mod sarif_run_category_tests;
 mod saved_file_read_tests;

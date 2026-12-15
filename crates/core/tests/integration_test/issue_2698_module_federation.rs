@@ -67,7 +67,7 @@ fn contains_suffix(paths: &[String], suffix: &str) -> bool {
 #[test]
 fn exposed_targets_are_entry_points_and_unexposed_files_stay_unused() {
     let config = create_config(fixture_path("module-federation-producer"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results);
 
     for exposed in [
@@ -95,7 +95,7 @@ fn exposed_entry_exports_follow_the_entry_export_setting() {
     let exposed_default = "src/components/Button.tsx:default";
 
     let default_results =
-        fallow_core::analyze(&create_config(root.clone())).expect("analysis should succeed");
+        crate::run(&create_config(root.clone())).expect("analysis should succeed");
     let reported = unused_exports(&default_results);
     assert!(
         !contains_suffix(&reported, exposed_default),
@@ -106,7 +106,7 @@ fn exposed_entry_exports_follow_the_entry_export_setting() {
     config.runtime = config
         .runtime
         .with(fallow_config::ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let reported = unused_exports(&results);
     assert!(
         contains_suffix(&reported, exposed_default),
@@ -117,7 +117,7 @@ fn exposed_entry_exports_follow_the_entry_export_setting() {
 #[test]
 fn exposed_targets_survive_production_discovery() {
     let config = create_production_config(fixture_path("module-federation-producer"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results);
 
     assert!(
@@ -132,7 +132,7 @@ fn exposed_targets_survive_production_discovery() {
 #[test]
 fn declared_remote_alias_is_not_an_unlisted_dependency() {
     let config = create_config(fixture_path("module-federation-consumer"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unlisted = unlisted_packages(&results);
 
     assert!(
@@ -187,7 +187,7 @@ fn installed_package_with_the_alias_name_is_neither_unlisted_nor_unused() {
     );
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         !unlisted_packages(&results).contains(&"checkout"),
@@ -242,7 +242,7 @@ fn a_nested_config_file_is_not_reported_as_unused() {
     );
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results);
 
     assert!(
@@ -298,7 +298,7 @@ fn analyze_shape(shape: &Shape) -> fallow_types::results::AnalysisResults {
     write(&root.join("src/orphan.ts"), "export const x = 1;");
 
     let config = create_config(root.to_path_buf());
-    fallow_core::analyze(&config).expect("analysis should succeed")
+    crate::run(&config).expect("analysis should succeed")
 }
 
 /// Assert both halves for one shape: the exposed target is an entry point and
@@ -520,7 +520,7 @@ fn remotes_array_form_still_reports_the_unlisted_alias() {
     );
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         unlisted_packages(&results).contains(&"checkout"),
@@ -558,7 +558,7 @@ fn a_call_named_like_a_federation_plugin_registers_nothing() {
     write(&root.join("src/orphan.ts"), "export const x = 1;");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         unlisted_packages(&results).contains(&"checkout"),
@@ -626,7 +626,7 @@ fn a_workspace_reads_each_next_config_on_its_own() {
     }
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results);
 
     for exposed in [
@@ -698,7 +698,7 @@ fn remote_alias_does_not_leak_to_a_sibling_workspace_package() {
     );
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let sites: Vec<String> = results
         .unlisted_dependencies

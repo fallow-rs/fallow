@@ -45,7 +45,7 @@ fn eve_agent_slot_files_and_evals_are_entry_points() {
     // each `evals/*.eval.ts` file. Modules under `lib/` are import-only.
     let root = fixture_path("eve-agent-plugin");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_paths = unused_file_paths(&root, &results);
     for path in [

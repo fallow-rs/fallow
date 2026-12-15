@@ -6293,7 +6293,7 @@
         },
         "test_only_exports": {
           "type": "integer",
-          "description": "Exported values that only test-side files use. Omitted when zero,\nbecause the rule is `off` by default."
+          "description": "Exports that only test-side files use. Omitted when zero,\nbecause the rule is `off` by default."
         },
         "low_signal_tests": {
           "type": "integer",
@@ -7258,7 +7258,7 @@
           "items": {
             "$ref": "#/definitions/TestOnlyExportFinding"
           },
-          "description": "Exported values that only test-side files use. Default-scope runs\nonly: a production run reports such an export as an unused export.\nThe rule is `off` by default, so this array is empty unless a config\nturns it on."
+          "description": "Exports that only test-side files use. Default-scope runs\nonly: a production run can report unused exports or unused types.\nThe rule is `off` by default, so this array is empty unless a config\nturns it on."
         },
         "low_signal_tests": {
           "type": "array",
@@ -8443,7 +8443,7 @@
         {
           "type": "string",
           "const": "remove_dead_code",
-          "description": "Majority of exports are unused: reduce surface area."
+          "description": "Majority of exports are unused: reduce surface area. When no entry\npoint reaches the file, delete the file."
         },
         {
           "type": "string",
@@ -42170,6 +42170,10 @@
           "type": "string",
           "description": "Name of the export."
         },
+        "is_type_only": {
+          "type": "boolean",
+          "description": "True for a type-only export. Absent for values and in older reports."
+        },
         "line": {
           "type": "integer",
           "description": "1-based line number of the export."
@@ -42232,7 +42236,7 @@
         "colocated_only",
         "actions"
       ],
-      "description": "Wire-shape envelope for a [`TestOnlyExport`] finding under the\n`test_only_exports` key.\n\nBoth fix actions are manual. A removal of the export also breaks the\ntest-side files that import it, so `fallow fix` never applies one."
+      "description": "Wire-shape envelope for a [`TestOnlyExport`] finding under the\n`test_only_exports` key.\n\nFix actions are manual. A removal of the export also breaks the\ntest-side files that import it, so `fallow fix` never applies one."
     },
     "MutationTasksScope": {
       "type": "object",
@@ -47327,6 +47331,10 @@
           "type": "string",
           "description": "Name of the export."
         },
+        "is_type_only": {
+          "type": "boolean",
+          "description": "True for a type-only export. Absent for values and in older reports."
+        },
         "line": {
           "type": "integer",
           "description": "1-based line number of the export."
@@ -47374,7 +47382,7 @@
         "test_importers",
         "colocated_only"
       ],
-      "description": "Wire-shape envelope for a [`TestOnlyExport`] finding under the\n`test_only_exports` key.\n\nBoth fix actions are manual. A removal of the export also breaks the\ntest-side files that import it, so `fallow fix` never applies one."
+      "description": "Wire-shape envelope for a [`TestOnlyExport`] finding under the\n`test_only_exports` key.\n\nFix actions are manual. A removal of the export also breaks the\ntest-side files that import it, so `fallow fix` never applies one."
     },
     "LowSignalTestFindingDetails": {
       "type": "object",
@@ -53437,7 +53445,7 @@
         },
         "test_only_exports": {
           "type": "integer",
-          "description": "Exported values that only test-side files use. Omitted when zero,\nbecause the rule is `off` by default."
+          "description": "Exports that only test-side files use. Omitted when zero,\nbecause the rule is `off` by default."
         },
         "low_signal_tests": {
           "type": "integer",

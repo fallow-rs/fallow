@@ -13,7 +13,7 @@ fn alchemy_stacks_and_worker_mains_are_credited() {
     // each resource names in `main`. No module imports either one.
     let root = fixture_path("alchemy-plugin");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files: Vec<String> = results
         .unused_files

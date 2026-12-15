@@ -147,6 +147,7 @@ impl ProcessSpawner {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        fallow_process::close_inherited_descriptors(&mut command);
         command
     }
 }

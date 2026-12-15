@@ -6,8 +6,7 @@ use super::common::{create_config, fixture_path};
 #[test]
 fn shell_helpers_run_by_scripts_and_ci_credit_their_commands() {
     let root = fixture_path("issue-3886-shell-helper-scripts");
-    let results =
-        fallow_core::analyze(&create_config(root.clone())).expect("analysis should succeed");
+    let results = crate::run(&create_config(root.clone())).expect("analysis should succeed");
 
     let unused_deps: Vec<&str> = results
         .unused_dev_dependencies

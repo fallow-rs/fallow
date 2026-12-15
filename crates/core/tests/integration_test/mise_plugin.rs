@@ -35,7 +35,7 @@ fn mise_task_commands_credit_packages_and_files() {
     // `.config/mise/config.toml`, and from `.mise/conf.d/*.toml`.
     let root = fixture_path("mise-plugin");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_paths = unused_file_paths(&root, &results);
     for path in [
@@ -78,7 +78,7 @@ fn mise_tasks_credit_build_output_sources_and_email_templates() {
     // `email dev --dir src/emails` reads each template in that folder.
     let root = fixture_path("mise-task-sources");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_paths = unused_file_paths(&root, &results);
     for path in [

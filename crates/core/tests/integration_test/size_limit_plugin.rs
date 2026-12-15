@@ -34,7 +34,7 @@ fn size_limit_config_file_and_preset_are_credited() {
     // as an unused file when the plugin fails to keep it reachable.
     let root = fixture_path("size-limit-plugin");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_paths = unused_file_paths(&root, &results);
     assert!(
@@ -73,7 +73,7 @@ fn size_limit_package_json_config_activates_plugin() {
     // convention must still be credited.
     let root = fixture_path("size-limit-plugin-package-json");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_dev_dependencies = unused_dev_dependency_names(&results);
     for dep in ["@size-limit/file", "size-limit"] {
@@ -96,7 +96,7 @@ fn size_limit_workspace_config_is_credited_when_tool_is_hoisted() {
     // there, so the workspace config depends on the config-file predicate.
     let root = fixture_path("size-limit-plugin-workspace");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_paths = unused_file_paths(&root, &results);
     assert!(

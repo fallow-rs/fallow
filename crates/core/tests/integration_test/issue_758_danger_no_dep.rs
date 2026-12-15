@@ -23,7 +23,7 @@ fn unused_file_paths(
 fn issue_758_root_dangerfile_is_credited_without_danger_dependency() {
     let root = fixture_path("issue-758-danger-no-dep");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_paths = unused_file_paths(&root, &results);
     assert!(

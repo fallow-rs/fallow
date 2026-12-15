@@ -69,7 +69,7 @@ fn config(root: &Path, cache_dir: Option<PathBuf>) -> fallow_config::ResolvedCon
 /// Return the unused files and unused exports below `sub/`, as
 /// `path` or `path:name` with `/` separators.
 fn sub_findings(root: &Path, config: &fallow_config::ResolvedConfig) -> Vec<String> {
-    let results = fallow_core::analyze(config).expect("analysis should succeed");
+    let results = crate::run(config).expect("analysis should succeed");
     let relative = |path: &Path| {
         path.strip_prefix(root)
             .unwrap_or(path)

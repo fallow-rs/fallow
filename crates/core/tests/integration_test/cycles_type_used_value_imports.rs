@@ -13,7 +13,7 @@ const FIXTURE: &str = "cycles-type-used-value-imports";
 fn cycle_groups() -> Vec<String> {
     let root = fixture_path(FIXTURE);
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let mut groups: Vec<String> = results
         .circular_dependencies
         .iter()

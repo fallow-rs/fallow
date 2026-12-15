@@ -40,9 +40,13 @@ fn size_of(graph: &ModuleGraph, id: FileId) -> u64 {
 
 #[test]
 fn entry_closure_splits_eager_deferred_and_out_of_thread_modules() {
-    let output = fallow_core::analyze_with_trace(&create_config(fixture_path(FIXTURE)))
+    let output = crate::common::trace(&create_config(fixture_path(FIXTURE)))
         .expect("analysis should succeed");
-    let graph = output.graph.as_ref().expect("graph is retained");
+    let graph = output
+        .graph
+        .as_ref()
+        .expect("graph is retained")
+        .graph_for_test();
     let entry = module_named(graph.modules(), "src/index.ts").file_id;
 
     let closure = graph.entry_load_closure(entry);
@@ -86,9 +90,13 @@ fn entry_closure_splits_eager_deferred_and_out_of_thread_modules() {
 
 #[test]
 fn dominating_imports_rank_single_edges_by_exclusive_weight() {
-    let output = fallow_core::analyze_with_trace(&create_config(fixture_path(FIXTURE)))
+    let output = crate::common::trace(&create_config(fixture_path(FIXTURE)))
         .expect("analysis should succeed");
-    let graph = output.graph.as_ref().expect("graph is retained");
+    let graph = output
+        .graph
+        .as_ref()
+        .expect("graph is retained")
+        .graph_for_test();
     let entry = module_named(graph.modules(), "src/index.ts").file_id;
     let closure = graph.entry_load_closure(entry);
 

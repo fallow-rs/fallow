@@ -590,8 +590,11 @@ mod tests {
         let mut warnings = Vec::new();
         migrate_jscpd(&jscpd, &mut config, &mut warnings);
 
+        let mut config = serde_json::Value::Object(config);
+        crate::migrate::duplication::pin_duplication_mode(&mut config);
         let dupes = config.get("duplicates").unwrap().as_object().unwrap();
         assert_eq!(dupes.get("threshold").unwrap(), 10.0);
+        assert_eq!(dupes["mode"], "exact");
     }
 
     #[test]

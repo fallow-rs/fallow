@@ -6,7 +6,7 @@ use crate::common::{create_config, fixture_path};
 #[test]
 fn fixture_read_in_new_receiver_arguments_is_credited() {
     let root = fixture_path("playwright-fixture-new-receiver-arguments");
-    let results = fallow_core::analyze(&create_config(root)).expect("analysis should succeed");
+    let results = crate::run(&create_config(root)).expect("analysis should succeed");
 
     let unused: Vec<String> = results
         .unused_class_members

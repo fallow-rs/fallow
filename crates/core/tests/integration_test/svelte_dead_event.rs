@@ -11,7 +11,7 @@ use super::common::{create_config, fixture_path};
 fn flags_unlistened_dispatch_but_credits_listened_forwarded_and_abstains_on_dynamic() {
     let root = fixture_path("svelte-dead-event");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let flagged: Vec<&str> = results
         .unused_svelte_events
         .iter()

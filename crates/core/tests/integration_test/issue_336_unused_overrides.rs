@@ -40,7 +40,7 @@ fn config_for_fixture(
 fn detects_unused_overrides_across_both_sources() {
     let root = fixture_path("issue-336-unused-overrides");
     let config = config_for_fixture(root, vec![]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let actual: FxHashSet<(&str, DependencyOverrideSource)> = results
         .unused_dependency_overrides
@@ -65,7 +65,7 @@ fn detects_unused_overrides_across_both_sources() {
 fn parent_chain_with_declared_parent_is_used() {
     let root = fixture_path("issue-336-unused-overrides");
     let config = config_for_fixture(root, vec![]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let any_react_dom = results
         .unused_dependency_overrides
@@ -82,7 +82,7 @@ fn parent_chain_with_declared_parent_is_used() {
 fn target_with_version_selector_is_resolved() {
     let root = fixture_path("issue-336-unused-overrides");
     let config = config_for_fixture(root, vec![]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let any_types_react = results
         .unused_dependency_overrides
@@ -140,7 +140,7 @@ snapshots:
         true,
         None,
     );
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let actual: FxHashSet<&str> = results
         .unused_dependency_overrides
@@ -231,7 +231,7 @@ snapshots:
     .expect("write pnpm lockfile");
 
     let config = config_for_fixture(root.to_path_buf(), vec![]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let actual: FxHashSet<&str> = results
         .unused_dependency_overrides
@@ -304,7 +304,7 @@ fn transitive_only_targets_in_bun_lockfile_are_used() {
     fs::write(root.join("bun.lock"), BUN_LOCK_TRANSITIVE_WS).expect("write bun.lock");
 
     let config = config_for_fixture(root.to_path_buf(), vec![]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unused_dependency_overrides.is_empty(),
@@ -321,7 +321,7 @@ fn unresolved_override_in_bun_repo_is_flagged_with_bun_hint() {
     fs::write(root.join("bun.lock"), BUN_LOCK_TRANSITIVE_WS).expect("write bun.lock");
 
     let config = config_for_fixture(root.to_path_buf(), vec![]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let flagged: Vec<&str> = results
         .unused_dependency_overrides
@@ -355,7 +355,7 @@ fn bun_lockb_without_text_lockfile_suppresses_unused_overrides() {
     fs::write(root.join("bun.lockb"), b"\x00binary lockfile\x01\x02").expect("write bun.lockb");
 
     let config = config_for_fixture(root.to_path_buf(), vec![]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unused_dependency_overrides.is_empty(),
@@ -403,7 +403,7 @@ snapshots:
     fs::write(root.join("bun.lockb"), b"\x00binary lockfile\x01\x02").expect("write bun.lockb");
 
     let config = config_for_fixture(root.to_path_buf(), vec![]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let flagged: Vec<&str> = results
         .unused_dependency_overrides
@@ -449,7 +449,7 @@ fn transitive_only_targets_in_npm_shrinkwrap_are_used() {
     .expect("write npm shrinkwrap");
 
     let config = config_for_fixture(root.to_path_buf(), vec![]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let flagged: Vec<&str> = results
         .unused_dependency_overrides
@@ -482,7 +482,7 @@ fn malformed_bun_lock_skips_removal_advice_with_a_diagnostic() {
     fs::write(root.join("bun.lock"), "not json {{{").expect("write bun.lock");
 
     let config = config_for_fixture(root.to_path_buf(), vec![]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let flagged: Vec<&str> = results
         .unused_dependency_overrides
@@ -515,7 +515,7 @@ fn package_manager_field_selects_bun_hint_without_lockfile() {
     write_bun_repro_package_json(root, r#"{ "left-pad": "^1.3.0" }"#);
 
     let config = config_for_fixture(root.to_path_buf(), vec![]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let hint = results
         .unused_dependency_overrides
@@ -548,7 +548,7 @@ fn yarn_repo_gets_resolutions_hint() {
     fs::write(root.join("yarn.lock"), "# yarn lockfile v1\n").expect("write yarn.lock");
 
     let config = config_for_fixture(root.to_path_buf(), vec![]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let hint = results
         .unused_dependency_overrides
@@ -614,7 +614,7 @@ fn bun_workspace_member_transitive_targets_are_used() {
     .expect("write bun.lock");
 
     let config = config_for_fixture(root.to_path_buf(), vec![]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unused_dependency_overrides.is_empty(),
@@ -633,7 +633,7 @@ fn bun_lockb_does_not_suppress_misconfigured_overrides() {
     fs::write(root.join("bun.lockb"), b"\x00binary lockfile\x01\x02").expect("write bun.lockb");
 
     let config = config_for_fixture(root.to_path_buf(), vec![]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let any_empty_value = results.misconfigured_dependency_overrides.iter().any(|f| {
         f.entry.raw_key == "ws" && f.entry.reason == DependencyOverrideMisconfigReason::EmptyValue
@@ -649,7 +649,7 @@ fn bun_lockb_does_not_suppress_misconfigured_overrides() {
 fn detects_misconfigured_overrides() {
     let root = fixture_path("issue-336-unused-overrides");
     let config = config_for_fixture(root, vec![]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let actual: FxHashSet<(String, DependencyOverrideMisconfigReason)> = results
         .misconfigured_dependency_overrides
@@ -681,7 +681,7 @@ fn ignore_rule_suppresses_unused_override() {
         source: None,
     }];
     let config = config_for_fixture(root, ignore);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let any_lodash = results
         .unused_dependency_overrides
@@ -702,7 +702,7 @@ fn ignore_rule_scoped_by_source_only_affects_matching_source() {
         source: Some("package.json".to_string()),
     }];
     let config = config_for_fixture(root, ignore);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let any_lodash = results
         .unused_dependency_overrides
@@ -728,7 +728,7 @@ fn severity_off_short_circuits() {
         ..Default::default()
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unused_dependency_overrides.is_empty(),
@@ -765,7 +765,7 @@ fn unused_overrides_carry_transitive_hint_on_every_shape() {
         true,
         None,
     );
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert_eq!(results.unused_dependency_overrides.len(), 2);
     for finding in &results.unused_dependency_overrides {
@@ -836,7 +836,7 @@ fn skip_diagnostics(
 
 fn flagged_override_targets(root: &std::path::Path) -> Vec<String> {
     let config = config_for_fixture(root.to_path_buf(), vec![]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     results
         .unused_dependency_overrides
         .iter()

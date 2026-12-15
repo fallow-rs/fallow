@@ -20,7 +20,7 @@ fn analyze_with_category(include: bool, exclude: bool) -> AnalysisResults {
         }),
         request_receivers: Vec::new(),
     };
-    fallow_core::analyze(&config).expect("analysis should succeed")
+    crate::run(&config).expect("analysis should succeed")
 }
 
 fn category_findings(results: &AnalysisResults) -> Vec<&fallow_core::results::SecurityFinding> {

@@ -30,7 +30,7 @@ fn findings_by_file(results: &fallow_core::results::AnalysisResults) -> Vec<(Str
 #[test]
 fn reports_one_binding_exported_under_two_names() {
     let config = create_config(fixture_path("duplicate-export-aliases"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let findings = findings_by_file(&results);
     let names = |list: &[&str]| list.iter().map(ToString::to_string).collect::<Vec<_>>();
 
@@ -71,7 +71,7 @@ fn reports_one_binding_exported_under_two_names() {
 #[test]
 fn finding_carries_local_name_and_locations() {
     let config = create_config(fixture_path("duplicate-export-aliases"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let worker = results
         .duplicate_export_aliases
         .iter()
@@ -87,14 +87,14 @@ fn finding_carries_local_name_and_locations() {
 fn rule_off_reports_nothing() {
     let mut config = create_config(fixture_path("duplicate-export-aliases"));
     config.rules.duplicate_export_aliases = fallow_config::Severity::Off;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     assert!(results.duplicate_export_aliases.is_empty());
 }
 
 #[test]
 fn line_suppression_is_consumed_and_not_stale() {
     let config = create_config(fixture_path("duplicate-export-aliases"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     assert!(
         !results
             .stale_suppressions

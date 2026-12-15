@@ -12,8 +12,17 @@ pub(super) fn push_test_only_export_issues(
         let level = finding_codeclimate(entry, severity);
         let export = &entry.export;
         let path = cc_path(&export.path, root);
-        let fp =
-            codeclimate_fingerprint_hash(&["fallow/test-only-export", &path, &export.export_name]);
+        let parts = [
+            "fallow/test-only-export",
+            &path,
+            &export.export_name,
+            "type",
+        ];
+        let fp = codeclimate_fingerprint_hash(if export.is_type_only {
+            &parts
+        } else {
+            &parts[..3]
+        });
         issues.push(dead_code_issue(
             entry.finding_id.as_deref(),
             entry.introduced,

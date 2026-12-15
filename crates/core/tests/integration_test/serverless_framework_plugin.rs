@@ -36,7 +36,7 @@ fn serverless_handlers_plugins_and_esbuild_references_are_credited() {
     // `${file(...)}` variable names.
     let root = fixture_path("serverless-framework-plugin");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_paths = unused_file_paths(&root, &results);
     for path in [
@@ -85,7 +85,7 @@ fn serverless_handler_exports_are_credited_under_include_entry_exports() {
     config.runtime = config
         .runtime
         .with(fallow_config::ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_exports: Vec<(String, String)> = results
         .unused_exports
@@ -124,7 +124,7 @@ fn serverless_handler_files_keep_their_default_entry_point_skip() {
     // of its exports report. The handler credit must not change that.
     let root = fixture_path("serverless-framework-plugin");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let names: Vec<&str> = results
         .unused_exports
@@ -144,7 +144,7 @@ fn nested_script_config_is_a_service_config_only_in_a_service_directory() {
     // are service configs. `src/lib/serverless.ts` is an ordinary module.
     let root = fixture_path("serverless-nested-config");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_paths = unused_file_paths(&root, &results);
     assert!(

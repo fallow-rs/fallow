@@ -4,7 +4,7 @@ use crate::common::{create_config, fixture_path};
 fn react_class_component_statics_are_used_by_react() {
     let root = fixture_path("react-class-statics");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_members: Vec<String> = results
         .unused_class_members

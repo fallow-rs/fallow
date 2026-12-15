@@ -3,10 +3,6 @@
     clippy::expect_used,
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
-#![expect(
-    deprecated,
-    reason = "Core-internal policy: integration tests exercise the workspace path-dep fallow_core::analyze* surface; the deprecation warning targets external crates.io consumers"
-)]
 
 #[path = "integration_test/bom_package_json.rs"]
 mod bom_package_json;
@@ -14,6 +10,7 @@ mod bom_package_json;
 mod command_file_references;
 #[path = "integration_test/common.rs"]
 mod common;
+use common::analyze as run;
 #[path = "integration_test/fixture_file_exports.rs"]
 mod fixture_file_exports;
 

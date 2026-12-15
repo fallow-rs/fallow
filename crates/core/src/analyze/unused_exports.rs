@@ -3,7 +3,9 @@ use std::sync::LazyLock;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use fallow_config::{CompiledIgnoreExportRule, ResolvedConfig, Severity};
+use fallow_config::{
+    CompiledIgnoreExportRule, IgnoreExportsUsedInFileConfig, ResolvedConfig, Severity,
+};
 use fallow_types::extract::{ExportInfo, ExportName, ModuleInfo};
 
 use crate::discover::FileId;
@@ -66,6 +68,7 @@ struct UnusedExportModuleContext<'a> {
     ignore_matchers: &'a [CompiledIgnoreExportRule],
     plugin_matchers: &'a PluginMatchers<'a>,
     config_export_credit: &'a ConfigExportCredit<'a>,
+    ignore_exports_used_in_file: IgnoreExportsUsedInFileConfig,
     module_info_by_id: Option<&'a FxHashMap<FileId, &'a ModuleInfo>>,
     suppressions: &'a SuppressionContext<'a>,
     line_offsets_by_file: &'a LineOffsetsMap<'a>,
@@ -545,12 +548,13 @@ fn with_unused_export_context<'a, R>(
         plugin_result,
         config.include_entry_exports() || config.workspace_settings.any_include_entry_exports(),
     );
-    let module_info_by_id: Option<FxHashMap<FileId, &ModuleInfo>> =
-        if config.ignore_exports_used_in_file.is_enabled() {
-            Some(modules.iter().map(|m| (m.file_id, m)).collect())
-        } else {
-            None
-        };
+    let ignore_exports_used_in_file = match references {
+        ReferenceView::Without(_) => config.ignore_exports_used_in_file.for_test_only_exports(),
+        ReferenceView::All | ReferenceView::None => config.ignore_exports_used_in_file,
+    };
+    let module_info_by_id: Option<FxHashMap<FileId, &ModuleInfo>> = ignore_exports_used_in_file
+        .is_enabled()
+        .then(|| modules.iter().map(|m| (m.file_id, m)).collect());
 
     let schema_exports = types::schema_exports_by_file(config, graph, modules);
 
@@ -570,6 +574,7 @@ fn with_unused_export_context<'a, R>(
         ignore_matchers,
         plugin_matchers: &plugin_matchers,
         config_export_credit: &config_export_credit,
+        ignore_exports_used_in_file,
         module_info_by_id: module_info_by_id.as_ref(),
         suppressions,
         line_offsets_by_file,
@@ -750,6 +755,18 @@ fn unused_export_for_module(
         return None;
     }
 
+    // An Effect schema reported under unused-types is a runtime value, so
+    // neither the unusedExports switch nor the type-only keys apply to it.
+    let ignore_local_use = if is_schema {
+        ctx.ignore_exports_used_in_file == IgnoreExportsUsedInFileConfig::Bool(true)
+    } else {
+        ctx.ignore_exports_used_in_file
+            .suppresses(export.is_type_only)
+    };
+    if ignore_local_use && match_ctx.same_file_used_exports.contains(export_str) {
+        return None;
+    }
+
     let (line, col) =
         byte_offset_to_line_col(ctx.line_offsets_by_file, module.file_id, export.span.start);
     let is_type = export.is_type_only || is_schema;
@@ -865,15 +882,6 @@ fn unused_export_candidate_is_skipped(
     if ctx
         .ambiguity
         .contains_declaration(module.file_id, export_str, export.is_type_only)
-    {
-        return true;
-    }
-
-    if ctx
-        .config
-        .ignore_exports_used_in_file
-        .suppresses(export.is_type_only)
-        && match_ctx.same_file_used_exports.contains(export_str)
     {
         return true;
     }

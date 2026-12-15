@@ -75,7 +75,7 @@ struct Findings {
 
 fn analyze(root: &Path) -> Findings {
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let relative = |path: &Path| {
         path.strip_prefix(&config.root)
             .unwrap_or(path)

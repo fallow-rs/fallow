@@ -29,7 +29,7 @@ fn kibana_manifests_seed_plugin_entries_without_external_plugin() {
         config.external_plugins.is_empty(),
         "the fixture must not load an external plugin"
     );
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&root, &results);
 
     for reachable in [
@@ -70,7 +70,7 @@ fn kibana_manifests_seed_plugin_entries_without_external_plugin() {
 fn kibana_plugin_lifecycle_members_are_used() {
     let root = fixture_path("kibana-framework-plugin");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused_members: Vec<String> = results
         .unused_class_members
         .iter()

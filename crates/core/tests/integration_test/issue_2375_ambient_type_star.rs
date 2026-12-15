@@ -88,8 +88,8 @@ fn holds(findings: &[(String, String)], suffix: &str, name: &str) -> bool {
 
 #[test]
 fn ambient_type_star_credits_the_target_type_surface() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let unused_exports = unused_export_pairs(&results);
     let unused_types = unused_type_pairs(&results);
 
@@ -141,8 +141,8 @@ fn ambient_type_star_credits_the_target_type_surface() {
 
 #[test]
 fn ambient_type_star_leaves_the_value_meaning_reporting() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let unused_exports = unused_export_pairs(&results);
 
     // A type-only star does not forward the value half of a same-name pair.
@@ -169,12 +169,13 @@ fn ambient_type_star_leaves_the_value_meaning_reporting() {
 
 #[test]
 fn ambient_type_star_leaves_no_surface_on_the_declaring_file() {
-    let output = fallow_core::analyze_with_trace(&create_config(fixture_path(FIXTURE)))
+    let output = crate::common::trace(&create_config(fixture_path(FIXTURE)))
         .expect("analysis should succeed");
     let graph = output
         .graph
         .as_ref()
-        .expect("analyze_with_trace retains the graph");
+        .expect("analyze_with_trace retains the graph")
+        .graph_for_test();
 
     let ambient = module_named(graph.modules(), "src/ambient.d.ts");
     assert!(
@@ -216,12 +217,13 @@ fn ambient_type_star_leaves_no_surface_on_the_declaring_file() {
 
 #[test]
 fn ambient_type_star_references_land_in_the_type_namespace() {
-    let output = fallow_core::analyze_with_trace(&create_config(fixture_path(FIXTURE)))
+    let output = crate::common::trace(&create_config(fixture_path(FIXTURE)))
         .expect("analysis should succeed");
     let graph = output
         .graph
         .as_ref()
-        .expect("analyze_with_trace retains the graph");
+        .expect("analyze_with_trace retains the graph")
+        .graph_for_test();
 
     let entry_pair = module_named(graph.modules(), "src/entry-pair.ts");
     assert_eq!(

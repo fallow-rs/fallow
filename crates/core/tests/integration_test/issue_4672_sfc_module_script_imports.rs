@@ -2,7 +2,7 @@ use super::common::{create_config, fixture_path};
 
 fn unused_export_names(fixture: &str) -> Vec<String> {
     let config = create_config(fixture_path(fixture));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let mut names: Vec<String> = results
         .unused_exports
         .iter()

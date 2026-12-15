@@ -228,13 +228,13 @@ mod tests {
         assert!(!plugin.is_enabled_with_deps(&["next".to_string()], tmp.path()));
 
         for ext in CONFIG_EXTENSIONS {
-            let cfg = tmp.path().join(format!("velite.config.{ext}"));
-            std::fs::write(&cfg, "export default {};\n").expect("config");
+            let config_dir = tempfile::tempdir().expect("config dir");
+            let cfg = config_dir.path().join(format!("velite.config.{ext}"));
+            std::fs::write(cfg, "export default {};\n").expect("config");
             assert!(
-                plugin.is_enabled_with_deps(&[], tmp.path()),
+                plugin.is_enabled_with_deps(&[], config_dir.path()),
                 "velite.config.{ext} should activate the plugin"
             );
-            std::fs::remove_file(&cfg).expect("remove config");
         }
     }
 

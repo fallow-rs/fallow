@@ -13,7 +13,7 @@ use crate::common::{create_config, fixture_path};
 fn module_scope_read_does_not_credit_nested_class_binding() {
     let root = fixture_path("issue-4603-nested-class-binding-shadow");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused_class: Vec<String> = results
         .unused_class_members

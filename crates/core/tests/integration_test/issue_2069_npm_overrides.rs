@@ -38,7 +38,7 @@ fn config_for_fixture(
 fn detects_unused_npm_overrides() {
     let root = fixture_path("issue-2069-npm-overrides");
     let config = config_for_fixture(root, vec![]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let actual: FxHashSet<(&str, DependencyOverrideSource)> = results
         .unused_dependency_overrides
@@ -63,7 +63,7 @@ fn detects_unused_npm_overrides() {
 fn nested_override_with_declared_parent_is_used() {
     let root = fixture_path("issue-2069-npm-overrides");
     let config = config_for_fixture(root, vec![]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let any_react_dom = results
         .unused_dependency_overrides
@@ -80,7 +80,7 @@ fn nested_override_with_declared_parent_is_used() {
 fn nested_unused_override_reports_parent_chain() {
     let root = fixture_path("issue-2069-npm-overrides");
     let config = config_for_fixture(root, vec![]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let finding = results
         .unused_dependency_overrides
@@ -101,7 +101,7 @@ fn nested_unused_override_reports_parent_chain() {
 fn dollar_reference_value_is_credited_not_reported() {
     let root = fixture_path("issue-2069-npm-overrides");
     let config = config_for_fixture(root, vec![]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let any_typescript = results
         .unused_dependency_overrides
@@ -118,7 +118,7 @@ fn dollar_reference_value_is_credited_not_reported() {
 fn detects_misconfigured_npm_overrides() {
     let root = fixture_path("issue-2069-npm-overrides");
     let config = config_for_fixture(root, vec![]);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let actual: FxHashSet<(String, DependencyOverrideMisconfigReason)> = results
         .misconfigured_dependency_overrides
@@ -150,7 +150,7 @@ fn ignore_rule_suppresses_unused_npm_override() {
         source: Some("package.json".to_string()),
     }];
     let config = config_for_fixture(root, ignore);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let any_sanitize_html = results
         .unused_dependency_overrides
@@ -211,7 +211,7 @@ fn transitive_only_targets_in_npm_lockfile_are_used() {
         true,
         None,
     );
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let actual: FxHashSet<&str> = results
         .unused_dependency_overrides

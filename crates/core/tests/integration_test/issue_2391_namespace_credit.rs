@@ -30,8 +30,8 @@ fn unused_type_pairs(results: &fallow_core::results::AnalysisResults) -> Vec<(St
 
 #[test]
 fn require_bindings_use_semantic_lanes_and_unused_binding_rules() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let exports = unused_export_pairs(&results);
     let types = unused_type_pairs(&results);
 
@@ -63,7 +63,7 @@ fn require_bindings_use_semantic_lanes_and_unused_binding_rules() {
 fn namespace_handover_credits_type_and_member_surfaces() {
     let mut config = create_config(fixture_path(FIXTURE));
     config.rules.unused_class_members = fallow_config::Severity::Error;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let types = unused_type_pairs(&results);
 
     for (path, name) in [
@@ -98,8 +98,8 @@ fn namespace_handover_credits_type_and_member_surfaces() {
 
 #[test]
 fn require_dynamic_and_vue_template_handover_credit_sibling_exports() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let exports = unused_export_pairs(&results);
 
     for (path, sibling) in [

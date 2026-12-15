@@ -10,7 +10,7 @@ const FIXTURE: &str = "playwright-reporter-global-setup";
 #[test]
 fn conditional_reporter_and_global_setup_files_are_used() {
     let root = fixture_path(FIXTURE);
-    let results = fallow_core::analyze(&create_config(root.clone())).expect("analysis");
+    let results = crate::run(&create_config(root.clone())).expect("analysis");
     let unused = collect_unused_files(&root, &results);
 
     for file in [
@@ -37,7 +37,7 @@ fn reporter_and_global_setup_default_exports_are_used() {
     config.runtime = config
         .runtime
         .with(fallow_config::ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
-    let results = fallow_core::analyze(&config).expect("analysis");
+    let results = crate::run(&config).expect("analysis");
     let unused = collect_unused_exports(&root, &results);
 
     for file in [

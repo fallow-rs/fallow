@@ -6,7 +6,7 @@ fn rules_off_disables_unused_files() {
     let root = fixture_path("detect-config");
     let mut config = create_config(root);
     config.rules.unused_files = fallow_config::Severity::Off;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unused_files.is_empty(),
@@ -19,7 +19,7 @@ fn rules_off_disables_unused_exports() {
     let root = fixture_path("detect-config");
     let mut config = create_config(root);
     config.rules.unused_exports = fallow_config::Severity::Off;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unused_exports.is_empty(),
@@ -32,7 +32,7 @@ fn rules_off_disables_unused_types() {
     let root = fixture_path("detect-config");
     let mut config = create_config(root);
     config.rules.unused_types = fallow_config::Severity::Off;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unused_types.is_empty(),
@@ -45,7 +45,7 @@ fn rules_off_disables_unused_dependencies() {
     let root = fixture_path("detect-config");
     let mut config = create_config(root);
     config.rules.unused_dependencies = fallow_config::Severity::Off;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unused_dependencies.is_empty(),
@@ -58,7 +58,7 @@ fn rules_off_disables_duplicate_exports() {
     let root = fixture_path("duplicate-exports");
     let mut config = create_config(root);
     config.rules.duplicate_exports = fallow_config::Severity::Off;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.duplicate_exports.is_empty(),
@@ -98,6 +98,7 @@ fn ignore_exports_wildcard() {
         unused_component_props: fallow_config::UnusedComponentPropsConfig::default(),
         circular_dependencies: fallow_config::CircularDependenciesConfig::default(),
         effect: fallow_config::EffectConfig::default(),
+        test_only_exports: fallow_config::TestOnlyExportsConfig::default(),
         low_signal_tests: fallow_config::LowSignalTestsConfig::default(),
         duplicates: fallow_config::DuplicatesConfig::default(),
         similar_code: fallow_config::SimilarCodeConfig::default(),
@@ -130,7 +131,7 @@ fn ignore_exports_wildcard() {
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None);
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_export_names: Vec<&str> = results
         .unused_exports
@@ -180,6 +181,7 @@ fn ignore_exports_specific() {
         unused_component_props: fallow_config::UnusedComponentPropsConfig::default(),
         circular_dependencies: fallow_config::CircularDependenciesConfig::default(),
         effect: fallow_config::EffectConfig::default(),
+        test_only_exports: fallow_config::TestOnlyExportsConfig::default(),
         low_signal_tests: fallow_config::LowSignalTestsConfig::default(),
         duplicates: fallow_config::DuplicatesConfig::default(),
         similar_code: fallow_config::SimilarCodeConfig::default(),
@@ -212,7 +214,7 @@ fn ignore_exports_specific() {
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None);
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_export_names: Vec<&str> = results
         .unused_exports
@@ -235,7 +237,7 @@ fn exports_used_only_in_file_are_reported_by_default() {
     let root = fixture_path("ignore-exports-used-in-file");
     let config = create_config(root);
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results
@@ -259,7 +261,7 @@ fn ignore_exports_used_in_file_boolean_suppresses_local_references() {
     let mut config = create_config(root);
     config.ignore_exports_used_in_file = true.into();
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_export_names: Vec<&str> = results
         .unused_exports
@@ -296,11 +298,11 @@ fn ignore_exports_used_in_file_kind_form_can_target_types_only() {
     let mut config = create_config(root);
     config.ignore_exports_used_in_file = fallow_config::IgnoreExportsUsedInFileByKind {
         type_: true,
-        interface: false,
+        ..Default::default()
     }
     .into();
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results
@@ -318,6 +320,36 @@ fn ignore_exports_used_in_file_kind_form_can_target_types_only() {
     );
 }
 
+#[test]
+fn ignore_exports_used_in_file_separates_unused_and_test_only_exports() {
+    let root = fixture_path("ignore-exports-used-in-file");
+    let mut config = create_config(root);
+    config.rules.test_only_exports = fallow_config::Severity::Error;
+
+    for (policy, report_unused, report_tested) in [
+        (r#"{"testOnlyExports":true}"#, true, false),
+        (r#"{"unusedExports":true}"#, false, true),
+        ("true", false, false),
+        ("false", true, true),
+    ] {
+        config.ignore_exports_used_in_file = serde_json::from_str(policy).unwrap();
+        let results = crate::run(&config).unwrap();
+        let unused = results
+            .unused_exports
+            .iter()
+            .any(|e| e.export.export_name == "usedOnlyHere");
+        let test_only = |name: &str| {
+            results
+                .test_only_exports
+                .iter()
+                .any(|e| e.export.export_name == name)
+        };
+        assert_eq!(unused, report_unused, "{policy}");
+        assert_eq!(test_only("usedHereAndInTests"), report_tested, "{policy}");
+        assert!(test_only("usedOnlyInTests"), "{policy}");
+    }
+}
+
 /// Issue #3347: a type used by a Vue compiler macro in the same SFC is a
 /// same-file use.
 #[test]
@@ -326,7 +358,7 @@ fn ignore_exports_used_in_file_covers_vue_sfc_macro_type_arguments() {
     let mut config = create_config(root);
     config.ignore_exports_used_in_file = true.into();
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused_type_names: Vec<&str> = results
         .unused_types
         .iter()
@@ -358,7 +390,7 @@ fn ignore_exports_used_in_file_does_not_suppress_export_specifier_self_reference
     let mut config = create_config(root);
     config.ignore_exports_used_in_file = true.into();
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused_export_names: Vec<&str> = results
         .unused_exports
         .iter()
@@ -411,6 +443,7 @@ fn ignore_dependencies_config() {
         unused_component_props: fallow_config::UnusedComponentPropsConfig::default(),
         circular_dependencies: fallow_config::CircularDependenciesConfig::default(),
         effect: fallow_config::EffectConfig::default(),
+        test_only_exports: fallow_config::TestOnlyExportsConfig::default(),
         low_signal_tests: fallow_config::LowSignalTestsConfig::default(),
         duplicates: fallow_config::DuplicatesConfig::default(),
         similar_code: fallow_config::SimilarCodeConfig::default(),
@@ -443,7 +476,7 @@ fn ignore_dependencies_config() {
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None);
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         !results

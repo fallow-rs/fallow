@@ -38,7 +38,7 @@ fn pinia_store_auto_imports_keep_direct_store_files_reachable() {
     let root = fixture_path("nuxt-pinia-store-auto-imports");
     let config = create_config(root.clone());
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
 
     for reachable in ["stores/user.ts", "app/stores/settings.ts"] {
@@ -62,7 +62,7 @@ fn include_entry_exports_credits_pinia_store_exports() {
         .runtime
         .with(fallow_config::ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_exports(&results, &root);
 
     for used in [
@@ -89,7 +89,7 @@ fn package_without_pinia_nuxt_does_not_credit_store_files() {
     let root = fixture_path("nuxt-pinia-store-auto-imports-disabled");
     let config = create_config(root.clone());
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
 
     assert!(

@@ -9,7 +9,7 @@ use crate::common::{create_config, fixture_path};
 #[test]
 fn external_override_members_are_credited() {
     let root = fixture_path("external-override-class-members");
-    let results = fallow_core::analyze(&create_config(root)).expect("analysis should succeed");
+    let results = crate::run(&create_config(root)).expect("analysis should succeed");
 
     let unused_members: Vec<String> = results
         .unused_class_members

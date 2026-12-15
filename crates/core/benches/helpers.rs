@@ -49,6 +49,7 @@ pub fn make_config(root: PathBuf, no_cache: bool) -> fallow_config::ResolvedConf
         unused_component_props: fallow_config::UnusedComponentPropsConfig::default(),
         circular_dependencies: fallow_config::CircularDependenciesConfig::default(),
         effect: fallow_config::EffectConfig::default(),
+        test_only_exports: fallow_config::TestOnlyExportsConfig::default(),
         low_signal_tests: fallow_config::LowSignalTestsConfig::default(),
         duplicates: fallow_config::DuplicatesConfig::default(),
         similar_code: fallow_config::SimilarCodeConfig::default(),
@@ -236,4 +237,12 @@ pub fn create_plugin_workspace_project(
     }
     let config = make_config(root, true);
     (temp_dir, config)
+}
+
+pub fn analyze(
+    config: &fallow_config::ResolvedConfig,
+) -> fallow_engine::EngineResult<fallow_core::results::AnalysisResults> {
+    fallow_engine::session::AnalysisSession::from_resolved_config(config.clone())?
+        .analyze_dead_code()
+        .map(|analysis| analysis.results)
 }

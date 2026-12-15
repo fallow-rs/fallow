@@ -8,7 +8,7 @@ use crate::common::{create_config, fixture_path};
 fn usememo_bound_instance_method_credits_class_member() {
     let root = fixture_path("issue-844-usememo-instance");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_members: Vec<String> = results
         .unused_class_members
@@ -33,7 +33,7 @@ fn usememo_bound_instance_method_credits_class_member() {
 fn usememo_bound_instance_method_credits_across_monorepo_path_alias() {
     let root = fixture_path("issue-844-typed-instance-monorepo-alias");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused: Vec<String> = results
         .unused_class_members

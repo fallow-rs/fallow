@@ -23,7 +23,7 @@ fn analyze(root: &Path) -> fallow_types::results::AnalysisResults {
         true,
         None,
     );
-    fallow_core::analyze(&config).expect("analysis should succeed")
+    crate::run(&config).expect("analysis should succeed")
 }
 
 fn unused_export_names(results: &fallow_types::results::AnalysisResults) -> Vec<String> {
@@ -240,7 +240,7 @@ fn fixture_that_an_entry_rule_also_matches_keeps_its_exports() {
     let config = fallow_config::FallowConfig::load(&root.join(".fallowrc.json"))
         .expect("config")
         .resolve(root.to_path_buf(), OutputFormat::Human, 1, true, true, None);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(unused_export_names(&results).is_empty());
 }

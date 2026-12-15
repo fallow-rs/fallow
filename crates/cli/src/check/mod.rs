@@ -851,7 +851,7 @@ fn warn_test_side_filters_in_production(filters: &IssueFilters) {
         .includes(Selector::TestOnlyExports)
     {
         eprintln!(
-            "Warning: --only-rules test-only-export finds nothing in production mode. A production run reports these exports as unused exports."
+            "Warning: --only-rules test-only-export finds nothing in production mode. A production run can report unused exports and unused types."
         );
     }
     if filters

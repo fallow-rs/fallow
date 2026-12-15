@@ -178,6 +178,7 @@ impl CodeModeWorker {
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         configure_std_command(&mut command);
+        fallow_process::close_inherited_descriptors(&mut command);
         let mut child = spawn_child(command).map_err(|err| {
             format!(
                 "code mode could not start the snippet process '{}': {err}; {RESTART_HINT}",

@@ -15,7 +15,7 @@ fn rule_off_reports_no_private_type_leaks() {
         fallow_config::Severity::Off
     );
 
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.private_type_leaks.is_empty(),
@@ -28,7 +28,7 @@ fn rule_off_reports_no_private_type_leaks() {
 fn exported_signatures_report_same_file_private_types() {
     let root = fixture_path("private-type-leaks");
     let config = create_private_type_leak_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let leaks: Vec<(&str, &str)> = results
         .private_type_leaks
@@ -58,7 +58,7 @@ fn exported_signatures_report_same_file_private_types() {
 fn exported_signature_backing_types_are_not_unused_type_exports() {
     let root = fixture_path("private-type-leaks");
     let config = create_private_type_leak_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_types: Vec<&str> = results
         .unused_types
@@ -73,7 +73,7 @@ fn exported_signature_backing_types_are_not_unused_type_exports() {
 }
 
 fn unused_type_names(config: &fallow_config::ResolvedConfig) -> Vec<String> {
-    let results = fallow_core::analyze(config).expect("analysis should succeed");
+    let results = crate::run(config).expect("analysis should succeed");
     let mut names: Vec<String> = results
         .unused_types
         .iter()
@@ -139,7 +139,7 @@ fn signature_backing_types_follow_the_per_file_private_type_leak_rule() {
 fn storybook_story_files_are_skipped() {
     let root = fixture_path("private-type-leaks");
     let config = create_private_type_leak_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let storybook_leaks: Vec<&str> = results
         .private_type_leaks
@@ -158,7 +158,7 @@ fn storybook_story_files_are_skipped() {
 fn route_convention_files_are_skipped() {
     let root = fixture_path("private-type-leaks");
     let config = create_private_type_leak_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let convention_paths = [
         "app/blog/[slug]/page.tsx", // Next.js App Router
@@ -226,7 +226,7 @@ fn route_convention_files_are_skipped() {
 fn wrapper_call_and_type_assertion_initializers_back_exported_types() {
     let root = fixture_path("signature-wrapper-initializers");
     let config = create_private_type_leak_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_types: Vec<&str> = results
         .unused_types
@@ -261,7 +261,7 @@ fn wrapper_call_and_type_assertion_initializers_back_exported_types() {
 fn inferred_factory_return_types_are_not_unused_type_exports() {
     let root = fixture_path("inferred-factory-return-types");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_types: Vec<&str> = results
         .unused_types
@@ -285,7 +285,7 @@ fn inferred_factory_return_types_are_not_unused_type_exports() {
 fn satisfies_clause_types_are_used_but_do_not_leak() {
     let root = fixture_path("signature-satisfies-clause");
     let config = create_private_type_leak_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_types: Vec<&str> = results
         .unused_types
@@ -357,7 +357,7 @@ export function runMerged(t: MergedPrivate): void {
     .expect("write src/merged-fn.ts");
 
     let config = create_private_type_leak_config(dir.path().to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let mut leaks: Vec<(&str, &str)> = results
         .private_type_leaks
         .iter()

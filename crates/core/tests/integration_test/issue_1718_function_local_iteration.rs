@@ -6,7 +6,7 @@ use super::common::{create_config, fixture_path};
 fn function_local_array_iteration_credits_class_member_accesses() {
     let root = fixture_path("issue-1718-function-local-iteration");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_members: Vec<String> = results
         .unused_class_members

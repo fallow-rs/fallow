@@ -28,7 +28,8 @@ fn unlisted_sites(results: &AnalysisResults, root: &Path) -> Vec<(String, String
 #[test]
 fn nested_standalone_manifest_owns_dependencies_without_workspace_membership() {
     let root = fixture_path("issue-3324-nested-package");
-    let results = fallow_core::analyze(&create_config(root.clone())).expect("analysis succeeds");
+    let (results, diagnostics) =
+        super::common::analyze_with_diagnostics(create_config(root.clone()));
     assert_eq!(
         unlisted_sites(&results, &root),
         vec![
@@ -39,14 +40,10 @@ fn nested_standalone_manifest_owns_dependencies_without_workspace_membership() {
         ],
         "nested declarations apply only to their own files; root and sibling imports stay unlisted"
     );
-    assert!(
-        fallow_config::workspace_diagnostics_for(&root)
-            .iter()
-            .any(|diagnostic| {
-                diagnostic.kind == fallow_config::WorkspaceDiagnosticKind::UndeclaredWorkspace
-                    && diagnostic.path == root.join("scripts/tool")
-            })
-    );
+    assert!(diagnostics.iter().any(|diagnostic| {
+        diagnostic.kind == fallow_config::WorkspaceDiagnosticKind::UndeclaredWorkspace
+            && diagnostic.path == root.join("scripts/tool")
+    }));
 }
 
 fn write(path: &Path, contents: &str) {
@@ -97,8 +94,7 @@ fn nearest_standalone_owner_preserves_private_and_publishable_inheritance() {
             &root.join("standalone/child/src/vite.config.ts"),
             "import '@repro/ancestor'; import '@repro/rootdep';\n",
         );
-        let results =
-            fallow_core::analyze(&create_config(root.clone())).expect("analysis succeeds");
+        let results = crate::run(&create_config(root.clone())).expect("analysis succeeds");
         let expected = if private {
             vec![("@repro/missing".into(), "index.ts".into())]
         } else {
@@ -178,7 +174,7 @@ fn symlink_ignored_malformed_and_outside_manifests_do_not_credit_imports() {
             config.ignore_patterns =
                 fallow_config::IgnorePatternSet::new(patterns.build().expect("glob set"), &[]);
         }
-        let results = fallow_core::analyze(&config).expect("analysis succeeds");
+        let results = crate::run(&config).expect("analysis succeeds");
         assert_eq!(
             unlisted_sites(&results, &root),
             vec![
@@ -215,7 +211,7 @@ fn nameless_nested_manifests_do_not_block_root_declarations() {
         &root.join("src/local/util.ts"),
         "import 'react'; import '@repro/local';\n",
     );
-    let results = fallow_core::analyze(&create_config(root.clone())).expect("analysis succeeds");
+    let results = crate::run(&create_config(root.clone())).expect("analysis succeeds");
     assert_eq!(
         unlisted_sites(&results, &root),
         Vec::<(String, String)>::new(),
@@ -255,7 +251,7 @@ fn metadata_only_nested_manifests_inherit_ancestor_declarations() {
         &root.join("examples/demo/app/owned/Bar.ts"),
         "import 'egg';\n",
     );
-    let results = fallow_core::analyze(&create_config(root.clone())).expect("analysis succeeds");
+    let results = crate::run(&create_config(root.clone())).expect("analysis succeeds");
     assert_eq!(
         unlisted_sites(&results, &root),
         vec![

@@ -15,7 +15,7 @@ fn vercel_api_directory_files_are_function_entry_points() {
     config.runtime = config
         .runtime
         .with(fallow_config::ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused_files = unused_file_paths(&results, &root);
     let unused_exports = unused_export_names(&results, &root);
 

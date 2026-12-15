@@ -20,8 +20,7 @@ fn relative_paths<'a>(root: &Path, paths: impl Iterator<Item = &'a Path>) -> Vec
 }
 
 fn unused_file_paths(root: &Path) -> Vec<String> {
-    let results =
-        fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis should succeed");
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis should succeed");
     relative_paths(
         root,
         results.unused_files.iter().map(|f| f.file.path.as_path()),
@@ -31,8 +30,7 @@ fn unused_file_paths(root: &Path) -> Vec<String> {
 #[test]
 fn missing_lib_output_maps_package_entries_and_imports_to_source() {
     let root = fixture_path("issue-3208-lib-output-source");
-    let results =
-        fallow_core::analyze(&create_config(root.clone())).expect("analysis should succeed");
+    let results = crate::run(&create_config(root.clone())).expect("analysis should succeed");
 
     assert_eq!(
         relative_paths(

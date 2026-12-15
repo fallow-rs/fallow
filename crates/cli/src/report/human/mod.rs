@@ -198,7 +198,7 @@ fn section_dead_code_footer_text(title: &str) -> Option<(&'static str, &'static 
             "https://fallow.tools/docs/rules/namespace-escape/",
         )),
         "Test-only exports" => Some((
-            "Exported values that only test, story, fixture or other test-side files use",
+            "Exports that only test, story, fixture or other test-side files use",
             "https://fallow.tools/docs/rules/test-only-export/",
         )),
         "Low-signal tests" => Some((

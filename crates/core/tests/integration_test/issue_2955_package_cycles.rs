@@ -23,7 +23,7 @@ fn cycle_with_packages<'a>(cycles: &'a [PackageCycle], packages: &[&str]) -> &'a
 #[test]
 fn reproduction_reports_package_cycle_without_file_cycle() {
     let config = create_config(fixture_path("package-cycle-workspace"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.circular_dependencies.is_empty(),
@@ -64,7 +64,7 @@ fn reproduction_reports_package_cycle_without_file_cycle() {
 #[test]
 fn acyclic_workspace_reports_no_package_cycle() {
     let config = create_config(fixture_path("package-cycle-acyclic"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     assert!(
         results.package_cycles.is_empty(),
         "{:#?}",
@@ -75,14 +75,14 @@ fn acyclic_workspace_reports_no_package_cycle() {
 #[test]
 fn project_without_workspaces_reports_no_package_cycle() {
     let config = create_config(fixture_path("re-export-cycle-2-node"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     assert!(results.package_cycles.is_empty());
 }
 
 #[test]
 fn three_package_cycle_and_type_only_hop_are_reported() {
     let config = create_config(fixture_path("package-cycle-3-node"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let cycles: Vec<PackageCycle> = results
         .package_cycles
         .iter()
@@ -110,7 +110,7 @@ fn three_package_cycle_and_type_only_hop_are_reported() {
 #[test]
 fn suppressing_every_import_on_a_hop_removes_the_cycle() {
     let config = create_config(fixture_path("package-cycle-suppressed"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     assert!(
         results.package_cycles.is_empty(),
         "{:#?}",
@@ -130,7 +130,7 @@ fn suppressing_every_import_on_a_hop_removes_the_cycle() {
 fn duplicate_package_names_carry_the_package_root() {
     let root = fixture_path("package-cycle-duplicate-names");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let cycles: Vec<PackageCycle> = results
         .package_cycles
         .iter()
@@ -163,7 +163,7 @@ fn duplicate_package_names_carry_the_package_root() {
 fn unique_package_names_stay_plain() {
     let root = fixture_path("package-cycle-workspace");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let cycle = &results.package_cycles[0].cycle;
     assert_eq!(cycle.packages, ["@repro/a", "@repro/b"]);
     let roots: Vec<std::path::PathBuf> = cycle
@@ -245,7 +245,7 @@ fn vitest_project_custom_test_extension_does_not_create_package_cycle() {
     );
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let reported_packages: Vec<&[String]> = results
         .package_cycles
         .iter()
@@ -261,8 +261,7 @@ fn vitest_project_custom_test_extension_does_not_create_package_cycle() {
     // build source and its cross-package edge participates in package-cycle.
     let mut runtime_entry_config = create_config(root.to_path_buf());
     runtime_entry_config.entry_patterns = vec!["**/*.simtest.ts".to_owned()];
-    let runtime_results =
-        fallow_core::analyze(&runtime_entry_config).expect("analysis should succeed");
+    let runtime_results = crate::run(&runtime_entry_config).expect("analysis should succeed");
     let runtime_packages: Vec<&[String]> = runtime_results
         .package_cycles
         .iter()

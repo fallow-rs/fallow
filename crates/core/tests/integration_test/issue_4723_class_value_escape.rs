@@ -18,7 +18,7 @@ use crate::common::{create_config, fixture_path};
 fn static_members_of_a_class_passed_as_a_value_are_used() {
     let root = fixture_path("issue-4723-class-value-escape");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused: Vec<String> = results
         .unused_class_members

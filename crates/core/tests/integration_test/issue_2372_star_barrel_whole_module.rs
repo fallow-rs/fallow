@@ -71,8 +71,8 @@ fn assert_reported(unused: &[(String, String)], path: &str, name: &str, why: &st
 
 #[test]
 fn whole_object_namespace_use_credits_star_and_namespace_chains() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let unused = unused_export_pairs(&results);
 
     // `Object.values(ns)` in index.ts observes barrel.ts's namespace object:
@@ -135,8 +135,8 @@ fn whole_object_namespace_use_credits_star_and_namespace_chains() {
 
 #[test]
 fn every_unnarrowed_namespace_import_seeds_the_closure() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let unused = unused_export_pairs(&results);
 
     // shim.ts (reachable, not an entry point): `Object.keys(shimNs)`.
@@ -207,8 +207,8 @@ fn every_unnarrowed_namespace_import_seeds_the_closure() {
 
 #[test]
 fn dynamic_import_pattern_targets_credit_their_chains() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let unused = unused_export_pairs(&results);
 
     // `import.meta.glob('./mods/*.ts')` hands the consumer each matched
@@ -299,8 +299,8 @@ fn dynamic_import_pattern_targets_credit_their_chains() {
 fn member_narrowed_namespace_imports_do_not_seed_the_closure() {
     // Regression pin: `narrow.one()` keeps narrowing to the accessed member,
     // so nothing else behind narrow-barrel.ts is credited.
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let unused = unused_export_pairs(&results);
 
     assert_credited(
@@ -338,8 +338,8 @@ fn alias_sourced_namespace_bindings_do_not_seed_the_closure() {
     // still fires for that unnarrowed binding (as before), but the namespace
     // object alias phase follows `aliasApi.aliasNs.aliasOne` precisely, so the
     // star chain behind the aliased barrel stays narrowed.
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let unused = unused_export_pairs(&results);
 
     assert_credited(
@@ -368,8 +368,8 @@ fn star_chains_that_re_export_themselves_terminate() {
     // from './cycle-a'`. `Object.keys(cyc)` on cycle-a.ts sees `cycleA`,
     // `cycleB`, and `cycleNs`; cycle-b.ts's default is on neither namespace
     // object.
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let unused = unused_export_pairs(&results);
 
     assert_credited(&unused, "src/cycle-a.ts", "cycleA", "a direct export");
@@ -391,12 +391,13 @@ fn star_chains_that_re_export_themselves_terminate() {
 
 #[test]
 fn whole_module_credit_is_routed_through_the_chain() {
-    let output = fallow_core::analyze_with_trace(&create_config(fixture_path(FIXTURE)))
+    let output = crate::common::trace(&create_config(fixture_path(FIXTURE)))
         .expect("analysis should succeed");
     let graph = output
         .graph
         .as_ref()
-        .expect("analyze_with_trace retains the graph");
+        .expect("analyze_with_trace retains the graph")
+        .graph_for_test();
 
     // The `export *` source is credited through the barrel's star chain, the
     // `export * as sub` source through the namespace object the barrel
@@ -456,8 +457,8 @@ fn whole_module_credit_is_routed_through_the_chain() {
 
 #[test]
 fn plain_star_members_of_the_closure_do_not_forward_a_default_namespace() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let unused = unused_export_pairs(&results);
 
     // barrel.ts `export * from './star-default'`: the star carries
@@ -492,8 +493,8 @@ fn plain_star_members_of_the_closure_do_not_forward_a_default_namespace() {
 
 #[test]
 fn a_whole_object_use_in_an_unreachable_file_credits_no_chain() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let unused = unused_export_pairs(&results);
     let unused_files: Vec<String> = results
         .unused_files
@@ -531,8 +532,8 @@ fn a_whole_object_use_in_an_unreachable_file_credits_no_chain() {
 
 #[test]
 fn an_ambient_star_chain_stops_at_a_plain_star_hop_before_a_default_namespace() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let unused = unused_export_pairs(&results);
 
     // ambient-shim.ts declares `export * from './ambient-barrel'` inside a
@@ -579,8 +580,8 @@ fn an_ambient_star_chain_stops_at_a_plain_star_hop_before_a_default_namespace() 
 
 #[test]
 fn an_unreachable_ambient_shim_credits_a_chain_that_re_enters_reachable_modules() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let unused = unused_export_pairs(&results);
     let unused_files: Vec<String> = results
         .unused_files
@@ -630,8 +631,8 @@ fn an_unreachable_ambient_shim_credits_a_chain_that_re_enters_reachable_modules(
 
 #[test]
 fn a_named_import_used_as_a_whole_object_credits_the_namespace_chain() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let unused = unused_export_pairs(&results);
 
     // index.ts `import { wholeSub } from './whole-barrel'` plus
@@ -674,8 +675,8 @@ fn a_named_import_used_as_a_whole_object_credits_the_namespace_chain() {
 
 #[test]
 fn an_alias_source_exported_under_its_own_name_credits_the_namespace_chain() {
-    let results = fallow_core::analyze(&create_config(fixture_path(FIXTURE)))
-        .expect("analysis should succeed");
+    let results =
+        crate::run(&create_config(fixture_path(FIXTURE))).expect("analysis should succeed");
     let unused = unused_export_pairs(&results);
 
     // alias-reexport.ts puts `aliasReNs` in an exported object literal and

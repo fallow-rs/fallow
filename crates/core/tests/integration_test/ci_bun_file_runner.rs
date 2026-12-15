@@ -15,7 +15,7 @@ fn unused_file_paths(results: &fallow_types::results::AnalysisResults) -> Vec<St
 fn ci_bun_file_runner_forms_seed_entries() {
     let root = fixture_path("ci-bun-file-runner");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let paths = unused_file_paths(&results);
 
     for file in [

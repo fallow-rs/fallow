@@ -13,6 +13,8 @@ use fallow_types::workspace::glob_first_literal_segment;
 use ignore::WalkBuilder;
 use rustc_hash::FxHashMap;
 
+use super::bin_scripts::BinScripts;
+use super::hidden_dir_scope::HiddenDirScope;
 use super::source_partition::{
     SizedFile, excluded_zone_file, excluded_zone_probe, is_declaration_file, partition_by_size,
     partition_minified_generated_js, record_excluded_zones,
@@ -738,104 +740,6 @@ fn note_largest_files(config: &ResolvedConfig, files: &[DiscoveredFile]) {
     }
 }
 
-/// How a [`HiddenDirScope`] matches a hidden directory during the walk.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HiddenDirMatch {
-    /// Match by directory NAME at any depth beneath the scope root.
-    ///
-    /// Framework plugins declare bundle-boundary conventions like `.client`
-    /// and `.server` that a project may place under any route directory, so
-    /// the name is the whole rule and the depth is not knowable in advance.
-    AnyDepth,
-    /// Match the exact root-relative directory PATH.
-    ///
-    /// A `package.json` script naming `.a/.b/build.mjs` states where the file
-    /// it needs actually lives, so the scope admits `<root>/.a` and
-    /// `<root>/.a/.b` and nothing else. An unrelated `packages/x/.b` stays
-    /// untraversed (issue #461).
-    ExactPath,
-}
-
-/// Package-scoped hidden directories that source discovery should traverse.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HiddenDirScope {
-    root: PathBuf,
-    dirs: Vec<String>,
-    match_mode: HiddenDirMatch,
-}
-
-impl HiddenDirScope {
-    /// Build a scope rooted at a package directory that admits the given
-    /// hidden directory names at any depth beneath it.
-    ///
-    /// This is the plugin-contributed shape. For a scope inferred from a
-    /// concrete path, use [`HiddenDirScope::new_exact_paths`], which does not
-    /// admit the same name elsewhere in the tree.
-    #[must_use]
-    pub fn new(root: PathBuf, dirs: Vec<String>) -> Self {
-        Self {
-            root,
-            dirs,
-            match_mode: HiddenDirMatch::AnyDepth,
-        }
-    }
-
-    /// Build a scope rooted at a package directory that admits exactly the
-    /// given root-relative directory paths.
-    #[must_use]
-    pub fn new_exact_paths(root: PathBuf, dirs: Vec<String>) -> Self {
-        Self {
-            root,
-            dirs,
-            match_mode: HiddenDirMatch::ExactPath,
-        }
-    }
-
-    /// Rebuild a scope with an explicit match mode.
-    ///
-    /// Used when a scope crosses a crate boundary and must arrive with the
-    /// same semantics it left with.
-    #[must_use]
-    pub fn with_match_mode(root: PathBuf, dirs: Vec<String>, match_mode: HiddenDirMatch) -> Self {
-        Self {
-            root,
-            dirs,
-            match_mode,
-        }
-    }
-
-    #[must_use]
-    pub fn root(&self) -> &Path {
-        &self.root
-    }
-
-    #[must_use]
-    pub fn dirs(&self) -> &[String] {
-        &self.dirs
-    }
-
-    #[must_use]
-    pub fn match_mode(&self) -> HiddenDirMatch {
-        self.match_mode
-    }
-
-    fn allows(&self, path: &Path, name: &OsStr) -> bool {
-        match self.match_mode {
-            HiddenDirMatch::AnyDepth => {
-                path.starts_with(&self.root) && self.dirs.iter().any(|dir| OsStr::new(dir) == name)
-            }
-            HiddenDirMatch::ExactPath => {
-                // `Path` compares component-wise, so a `/`-separated entry
-                // from a script string matches on every platform.
-                let Ok(relative) = path.strip_prefix(&self.root) else {
-                    return false;
-                };
-                self.dirs.iter().any(|dir| Path::new(dir) == relative)
-            }
-        }
-    }
-}
-
 /// Per-thread file collector for the parallel walker.
 ///
 /// Source files (by extension) flow to `shared`; when `config_shared` is set,
@@ -855,6 +759,7 @@ struct FileVisitor<'a> {
     /// the project wrote a `!` exception, to tell a hidden directory that the
     /// exception opened from one the walk always opens.
     hidden_dir_scopes: &'a [HiddenDirScope],
+    bin_scripts: &'a BinScripts,
     production_excludes: &'a Option<globset::GlobSet>,
     shared: &'a WalkCollector,
     config_shared: Option<&'a Mutex<Vec<std::path::PathBuf>>>,
@@ -969,7 +874,7 @@ impl ignore::ParallelVisitor for FileVisitor<'_> {
             ));
             return ignore::WalkState::Continue;
         }
-        if has_source_extension(entry.path()) {
+        if has_source_extension(entry.path()) || self.bin_scripts.admits(relative) {
             let size_bytes = super::walk_types::record_source_entry_size(
                 &entry,
                 symlink_info,
@@ -1024,6 +929,7 @@ struct FileVisitorBuilder<'a> {
     ignore_patterns: &'a IgnorePatternSet,
     user_ignore_pattern_count: usize,
     hidden_dir_scopes: &'a [HiddenDirScope],
+    bin_scripts: &'a BinScripts,
     production_excludes: &'a Option<globset::GlobSet>,
     shared: &'a WalkCollector,
     config_shared: Option<&'a Mutex<Vec<std::path::PathBuf>>>,
@@ -1040,6 +946,7 @@ impl<'s> ignore::ParallelVisitorBuilder<'s> for FileVisitorBuilder<'s> {
             ignore_patterns: self.ignore_patterns,
             user_ignore_pattern_count: self.user_ignore_pattern_count,
             hidden_dir_scopes: self.hidden_dir_scopes,
+            bin_scripts: self.bin_scripts,
             production_excludes: self.production_excludes,
             shared: self.shared,
             config_shared: self.config_shared,
@@ -1157,6 +1064,7 @@ fn has_source_extension(path: &Path) -> bool {
 fn build_source_walk_builder(
     config: &ResolvedConfig,
     additional_hidden_dir_scopes: &[HiddenDirScope],
+    bin_scripts: &BinScripts,
     skipped_dotdirs: &SkippedDotdirSink,
 ) -> WalkBuilder {
     // One filter, not two: `filter_entry` replaces rather than chains, and the
@@ -1164,12 +1072,20 @@ fn build_source_walk_builder(
     // the skip so the allowlist and every plugin- or script-contributed scope
     // are excluded by construction (issue #461).
     let scopes = additional_hidden_dir_scopes.to_vec();
+    let bin_scripts = bin_scripts.clone();
     let sink = Arc::clone(skipped_dotdirs);
     let root = config.root.clone();
     let ignore_patterns = config.ignore_patterns.clone();
     let file_types = walk_file_types(!config.production());
     let mut walk_builder = fallow_config::parallel_walk_builder(&config.root, move |entry| {
-        if walk_skips_file(file_types, entry) {
+        if walk_skips_file(file_types, entry)
+            && !bin_scripts.admits(
+                entry
+                    .path()
+                    .strip_prefix(&root)
+                    .unwrap_or_else(|_| entry.path()),
+            )
+        {
             return false;
         }
         if is_allowed_hidden_with_scopes(entry, &scopes) {
@@ -1231,8 +1147,11 @@ pub fn discover_files_and_config_candidates(
     config: &ResolvedConfig,
     additional_hidden_dir_scopes: &[HiddenDirScope],
 ) -> (Vec<DiscoveredFile>, Vec<PathBuf>) {
-    let discovered =
-        discover_files_config_candidates_and_diagnostics(config, additional_hidden_dir_scopes);
+    let discovered = discover_files_config_candidates_and_diagnostics(
+        config,
+        additional_hidden_dir_scopes,
+        &BinScripts::default(),
+    );
     (discovered.files, discovered.config_candidates)
 }
 
@@ -1259,6 +1178,9 @@ pub struct DiscoveredSources {
 /// diagnostics this walk recorded, for callers that must carry a per-analysis
 /// snapshot instead of reading the shared registry back (issue #2366).
 ///
+/// The walk also admits the extensionless package `bin` scripts in
+/// `bin_scripts`.
+///
 /// # Panics
 ///
 /// Panics if the file type glob or progress template is invalid (compile-time constants).
@@ -1270,13 +1192,18 @@ pub struct DiscoveredSources {
 pub fn discover_files_config_candidates_and_diagnostics(
     config: &ResolvedConfig,
     additional_hidden_dir_scopes: &[HiddenDirScope],
+    bin_scripts: &BinScripts,
 ) -> DiscoveredSources {
     let _span = tracing::info_span!("discover_files").entered();
 
     let capture_config = !config.production();
     let skipped_dotdirs: SkippedDotdirSink = Arc::new(Mutex::new(Vec::new()));
-    let walk_builder =
-        build_source_walk_builder(config, additional_hidden_dir_scopes, &skipped_dotdirs);
+    let walk_builder = build_source_walk_builder(
+        config,
+        additional_hidden_dir_scopes,
+        bin_scripts,
+        &skipped_dotdirs,
+    );
     let production_excludes = super::production_excludes::build_production_excludes(config);
     let canonical_root = config.root.canonicalize().ok();
 
@@ -1291,6 +1218,7 @@ pub fn discover_files_config_candidates_and_diagnostics(
         ignore_patterns: &config.ignore_patterns,
         user_ignore_pattern_count: config.user_ignore_pattern_count,
         hidden_dir_scopes: additional_hidden_dir_scopes,
+        bin_scripts,
         production_excludes: &production_excludes,
         shared: &collected,
         config_shared: capture_config.then_some(&config_collected),

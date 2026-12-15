@@ -9,7 +9,7 @@ use super::common::{create_config, fixture_path};
 fn command_inputs_of_a_known_action_make_entry_points() {
     let root = fixture_path("ci-action-command-inputs");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused_files: Vec<String> = results
         .unused_files

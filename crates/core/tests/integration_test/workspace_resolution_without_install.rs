@@ -75,7 +75,7 @@ fn types_package_path_alias_of_one_workspace_keeps_package_imports_resolved() {
         ],
     );
 
-    let results = fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis");
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis");
 
     assert!(
         unresolved_specifiers(&results).is_empty(),
@@ -132,7 +132,7 @@ fn package_path_alias_of_one_workspace_does_not_redirect_other_workspaces() {
         ],
     );
 
-    let results = fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis");
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis");
 
     assert!(
         unresolved_specifiers(&results).is_empty(),
@@ -181,7 +181,7 @@ fn project_alias_onto_missing_package_of_an_install_stays_unresolved() {
         ],
     );
 
-    let results = fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis");
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis");
 
     assert_eq!(unresolved_specifiers(&results), vec!["lodash".to_string()]);
 }
@@ -214,7 +214,7 @@ fn emit_declaration_only_output_import_maps_to_source() {
         ],
     );
 
-    let results = fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis");
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis");
 
     let unused_files: Vec<String> = results
         .unused_files
@@ -264,7 +264,7 @@ fn unbuilt_types_branch_falls_through_to_source_condition() {
 
     let mut config = create_config(root.to_path_buf());
     config.resolve.conditions = vec!["source".to_string()];
-    let results = fallow_core::analyze(&config).expect("analysis");
+    let results = crate::run(&config).expect("analysis");
 
     assert!(
         unresolved_specifiers(&results).is_empty(),

@@ -38,7 +38,7 @@ fn multi_line_re_export_finding_anchors_on_the_specifier_line() {
     write_project(tmp.path(), MULTI_LINE_RE_EXPORT);
 
     let config = create_config(tmp.path().to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let findings: Vec<_> = results
         .unresolved_imports
@@ -63,7 +63,7 @@ fn one_suppression_above_the_statement_yields_zero_issues_and_zero_stale() {
     write_project(tmp.path(), &source);
 
     let config = create_config(tmp.path().to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unresolved_imports.is_empty(),
@@ -86,7 +86,7 @@ fn single_line_unresolved_import_line_and_suppression_unchanged() {
     );
 
     let config = create_config(tmp.path().to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let findings: Vec<_> = results
         .unresolved_imports
@@ -103,7 +103,7 @@ fn single_line_unresolved_import_line_and_suppression_unchanged() {
     );
 
     let config = create_config(tmp.path().to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unresolved_imports.is_empty(),

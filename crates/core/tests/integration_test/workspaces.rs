@@ -26,7 +26,7 @@ fn workspace_project_discovers_workspace_packages() {
     force_symlink(&root.join("packages/utils"), &nm.join("@workspace/utils"));
 
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_file_names: Vec<String> = results
         .unused_files
@@ -84,7 +84,7 @@ fn public_packages_suppress_exported_class_and_enum_members() {
 
     let mut config = create_config(root);
     config.public_packages = vec!["@workspace/public-lib".to_string()];
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_class_members: Vec<String> = results
         .unused_class_members
@@ -112,7 +112,7 @@ fn public_package_glob_suppresses_exported_members() {
     let root = fixture_path("public-package-members");
     let mut config = create_config(root);
     config.public_packages = vec!["@workspace/*".to_string()];
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(!results.unused_class_members.iter().any(|member| {
         member.member.parent_name == "WorkspaceService"
@@ -128,7 +128,7 @@ fn non_public_packages_still_report_unused_class_and_enum_members() {
     let root = fixture_path("public-package-members");
 
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_class_members: Vec<String> = results
         .unused_class_members
@@ -227,7 +227,7 @@ fn workspace_exports_map_resolves_subpath_imports() {
     force_symlink(&root.join("packages/ui"), &nm.join("@workspace/ui"));
 
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_file_names: Vec<String> = results
         .unused_files
@@ -293,7 +293,7 @@ fn workspace_exports_map_resolves_subpath_imports() {
 fn workspace_missing_dist_exports_resolve_to_source() {
     let root = fixture_path("workspace-missing-dist-exports");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results
@@ -389,7 +389,7 @@ fn workspace_missing_dist_exports_resolve_to_source() {
 fn workspace_package_without_exports_resolves_missing_dist_to_source() {
     let root = fixture_path("workspace-no-exports-missing-dist");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unresolved_specifiers: Vec<&str> = results
         .unresolved_imports
@@ -436,7 +436,7 @@ fn workspace_nested_exports_resolves_dist_to_source() {
     force_symlink(&root.join("packages/ui"), &nm.join("@workspace/ui"));
 
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_file_names: Vec<String> = results
         .unused_files
@@ -519,7 +519,7 @@ fn workspace_package_export_star_barrel_chain_marks_leaf_export_used() {
     let root = fixture_path("workspace-nested-barrel-exports");
 
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_exports: Vec<String> = results
         .unused_exports
@@ -575,7 +575,7 @@ fn tsconfig_references_discovers_workspaces() {
 fn tsconfig_references_analysis_detects_unused() {
     let root = fixture_path("tsconfig-references");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_file_names: Vec<String> = results
         .unused_files
@@ -609,7 +609,7 @@ fn tsconfig_references_analysis_detects_unused() {
 fn shallow_nested_package_scripts_become_entry_points_without_workspace_config() {
     let root = fixture_path("shallow-package-scripts");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_file_names: Vec<String> = results
         .unused_files
@@ -652,7 +652,7 @@ fn shallow_nested_package_scripts_become_entry_points_without_workspace_config()
 fn workspace_tsconfig_path_alias_to_unbuilt_dist_resolves_to_source() {
     let root = fixture_path("issue-757-workspace-dist-path-alias");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unresolved: Vec<&str> = results
         .unresolved_imports
@@ -725,7 +725,7 @@ fn workspace_tsconfig_path_alias_to_unbuilt_dist_resolves_to_source() {
 fn workspace_declaration_exports_with_dotted_names_resolve_to_source() {
     let root = fixture_path("workspace-declaration-dotted-exports");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unresolved_specifiers: Vec<&str> = results
         .unresolved_imports
@@ -760,7 +760,7 @@ fn workspace_declaration_exports_with_dotted_names_resolve_to_source() {
 fn workspace_package_json_import_credits_the_workspace_dependency() {
     let root = fixture_path("workspace-package-json-import");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unresolved: Vec<&str> = results
         .unresolved_imports
@@ -794,7 +794,7 @@ fn workspace_package_json_import_credits_the_workspace_dependency() {
 fn relative_package_root_dot_dot_resolves_to_the_source_entry() {
     let root = fixture_path("relative-package-root-dot-dot");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unresolved: Vec<&str> = results
         .unresolved_imports
@@ -818,7 +818,7 @@ fn relative_package_root_dot_dot_resolves_to_the_source_entry() {
 fn workspace_output_subpath_resolves_through_tsconfig_output_map() {
     let root = fixture_path("workspace-dist-subpath-tsconfig-output");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unresolved: Vec<&str> = results
         .unresolved_imports
@@ -848,7 +848,7 @@ fn workspace_output_subpath_resolves_through_tsconfig_output_map() {
 fn relative_package_root_resolves_main_through_tsconfig_output_map() {
     let root = fixture_path("relative-package-root-tsconfig-output");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unresolved: Vec<&str> = results
         .unresolved_imports

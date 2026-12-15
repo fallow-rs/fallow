@@ -14,7 +14,7 @@ fn cycle_paths(ignore_lazy_imports: bool) -> Vec<Vec<String>> {
     let root = fixture_path(FIXTURE);
     let mut config = create_config(root.clone());
     config.circular_dependencies.ignore_lazy_imports = ignore_lazy_imports;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let mut cycles: Vec<Vec<String>> = results
         .circular_dependencies
         .iter()
@@ -114,12 +114,13 @@ fn module_named<'a>(modules: &'a [ModuleNode], suffix: &str) -> &'a ModuleNode {
 
 #[test]
 fn top_level_await_import_loads_eagerly() {
-    let output = fallow_core::analyze_with_trace(&create_config(fixture_path(FIXTURE)))
+    let output = crate::common::trace(&create_config(fixture_path(FIXTURE)))
         .expect("analysis should succeed");
     let graph = output
         .graph
         .as_ref()
-        .expect("analyze_with_trace retains the graph");
+        .expect("analyze_with_trace retains the graph")
+        .graph_for_test();
     let kinds = |from: &str, to: &str| -> Vec<ImportLoadKind> {
         let source = module_named(graph.modules(), from).file_id;
         let target = module_named(graph.modules(), to).file_id;
@@ -144,7 +145,7 @@ fn mixed_edge_anchors_on_the_static_import() {
     let root = fixture_path(FIXTURE);
     let mut config = create_config(root.clone());
     config.circular_dependencies.ignore_lazy_imports = true;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let mixed_b = root.join("src/mixed/b.ts");
     let anchor = results
         .circular_dependencies

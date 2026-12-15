@@ -32,7 +32,7 @@ fn unused_files(
 fn vite_plus_config_blocks_credit_dependencies_and_entries() {
     let root = fixture_path("vite-plus-config");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_deps = unused_dev_dependencies(&results);
     for credited in [
@@ -97,7 +97,7 @@ fn vite_plus_config_blocks_credit_dependencies_and_entries() {
 fn vite_plus_dependency_enables_vitest_test_and_bench_entries() {
     let root = fixture_path("vite-plus-enabler");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let files = unused_files(&results, &root);
     assert!(
@@ -115,7 +115,7 @@ fn vite_plus_dependency_enables_vitest_test_and_bench_entries() {
 fn plain_vite_config_pack_block_is_not_read() {
     let root = fixture_path("vite-plus-plain-vite");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let files = unused_files(&results, &root);
     assert!(
@@ -131,7 +131,7 @@ fn plain_vite_config_pack_block_is_not_read() {
 fn vite_plus_conditional_pack_entry_reads_each_branch() {
     let root = fixture_path("vite-plus-conditional-entry");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert_eq!(
         unused_files(&results, &root),
@@ -204,7 +204,7 @@ fn vite_plus_lazy_plugins_and_remote_cache_flags_credit_dependencies_and_scripts
     std::fs::write(root.join("scripts/gen.ts"), "console.log('gen');\n").expect("write gen.ts");
 
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_deps = unused_dev_dependencies(&results);
     for credited in [

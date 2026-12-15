@@ -960,6 +960,7 @@ mod tests {
     fn results_with_test_only_export(test_side: &[&str]) -> AnalysisResults {
         let export = fallow_types::results::TestOnlyExport {
             path: PathBuf::from("src/api.ts"),
+            is_type_only: false,
             export_name: "helper".to_string(),
             line: 1,
             col: 13,

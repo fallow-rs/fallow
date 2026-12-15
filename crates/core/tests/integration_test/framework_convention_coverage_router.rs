@@ -57,7 +57,7 @@ fn assert_bundle_boundary_modules_are_traversed(
 fn react_router_route_config_root_and_route_exports_are_covered() {
     let root = fixture_path("react-router-conventions");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     assert_bundle_boundary_modules_are_traversed(&root, &results);
 
     let unused_files = collect_unused_files(&root, &results);
@@ -99,7 +99,7 @@ fn react_router_route_config_root_and_route_exports_are_covered() {
 fn react_router_generated_route_type_imports_are_not_unresolved() {
     let root = fixture_path("react-router-conventions");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unresolved = collect_unresolved_imports(&root, &results);
 
     assert!(
@@ -120,7 +120,7 @@ fn react_router_generated_route_type_imports_are_not_unresolved() {
 fn remix_root_and_client_data_exports_are_covered() {
     let root = fixture_path("remix-conventions");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     assert_bundle_boundary_modules_are_traversed(&root, &results);
 
     let unused_exports = collect_unused_exports(&root, &results);
@@ -156,7 +156,7 @@ fn remix_root_and_client_data_exports_are_covered() {
 fn remix_generated_route_type_imports_are_not_unresolved() {
     let root = fixture_path("remix-conventions");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unresolved = collect_unresolved_imports(&root, &results);
 
     assert!(
@@ -171,7 +171,7 @@ fn remix_generated_route_type_imports_are_not_unresolved() {
 fn react_router_route_config_discovers_modules_outside_routes_dir() {
     let root = fixture_path("react-router-config-routes");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files = collect_unused_files(&root, &results);
     for expected_used_file in [
@@ -224,7 +224,7 @@ fn react_router_route_config_discovers_modules_outside_routes_dir() {
 fn react_router_route_config_follows_imported_route_arrays() {
     let root = fixture_path("react-router-split-route-config");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files = collect_unused_files(&root, &results);
     for expected_used_file in [
@@ -252,7 +252,7 @@ fn react_router_route_config_follows_imported_route_arrays() {
 fn react_router_custom_app_directory_keeps_src_routes_alive() {
     let root = fixture_path("react-router-src-app");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files = collect_unused_files(&root, &results);
     for expected_used_file in [
@@ -301,7 +301,7 @@ fn react_router_custom_app_directory_keeps_src_routes_alive() {
 fn react_router_flat_routes_custom_root_is_framework_used() {
     let root = fixture_path("react-router-flat-routes-root");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files = collect_unused_files(&root, &results);
     assert!(
@@ -344,7 +344,7 @@ fn collect_unused_dependency_names(results: &fallow_core::results::AnalysisResul
 fn react_router_default_entry_server_credits_isbot() {
     let root = fixture_path("react-router-default-entry-server");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_deps = collect_unused_dependency_names(&results);
     assert!(
@@ -357,7 +357,7 @@ fn react_router_default_entry_server_credits_isbot() {
 fn react_router_authored_entry_server_does_not_credit_isbot() {
     let root = fixture_path("react-router-authored-entry-server");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_deps = collect_unused_dependency_names(&results);
     assert!(
@@ -372,7 +372,7 @@ fn collect_unused_exports_with_entry_exports(fixture: &str) -> Vec<(String, Stri
     config.runtime = config
         .runtime
         .with(fallow_config::ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     collect_unused_exports(&root, &results)
 }
 
@@ -456,7 +456,7 @@ export default function Page(props: Route.ComponentProps & Missing) {
     );
 
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let mut unresolved: Vec<String> = collect_unresolved_imports(&root, &results)
         .into_iter()
         .filter(|(path, _)| path == "app/settings/[tab]/page.tsx")

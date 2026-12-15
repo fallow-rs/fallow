@@ -41,7 +41,7 @@ fn export_names(results: &fallow_core::results::AnalysisResults) -> Vec<String> 
 #[test]
 fn dead_action_is_flagged_and_anchored() {
     let config = fixture_config("unused-server-action");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let actions = action_names(&results);
     assert!(
@@ -68,7 +68,7 @@ fn dead_action_is_flagged_and_anchored() {
 #[test]
 fn referenced_actions_are_not_flagged() {
     let config = fixture_config("unused-server-action");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let actions = action_names(&results);
     // formAction (<form action={...}>), callAction (import-and-call), and
@@ -84,7 +84,7 @@ fn referenced_actions_are_not_flagged() {
 #[test]
 fn reclassification_removes_dead_action_from_unused_exports() {
     let config = fixture_config("unused-server-action");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     // With the rule active, deadAction is reclassified out of unused_exports.
     let exports = export_names(&results);
@@ -97,7 +97,7 @@ fn reclassification_removes_dead_action_from_unused_exports() {
 #[test]
 fn non_use_server_dead_export_stays_unused_export() {
     let config = fixture_config("unused-server-action");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     // deadUtil lives in a plain module (no "use server"); it must stay an
     // ordinary unused-export and never be reclassified.
@@ -116,7 +116,7 @@ fn non_use_server_dead_export_stays_unused_export() {
 #[test]
 fn suppressed_action_is_in_neither_bucket() {
     let config = fixture_config("unused-server-action");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let actions = action_names(&results);
     let exports = export_names(&results);
@@ -143,7 +143,7 @@ fn suppressed_action_is_in_neither_bucket() {
 #[test]
 fn rule_off_keeps_dead_action_as_unused_export() {
     let config = fixture_config_rule_off("unused-server-action");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     // Neuter check: with the rule off, no reclassification happens.
     assert!(
@@ -164,7 +164,7 @@ fn dead_inline_use_server_action_is_reclassified() {
     // file, referenced nowhere, is reclassified from unused-export into
     // unused-server-action.
     let config = fixture_config("unused-server-action");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let actions = action_names(&results);
     let exports = export_names(&results);
@@ -202,7 +202,7 @@ fn used_inline_use_server_action_is_not_flagged() {
     // W4.4: a USED inline server action (import-and-call from the page) is
     // credited as referenced and must not be flagged in either bucket.
     let config = fixture_config("unused-server-action");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let actions = action_names(&results);
     let exports = export_names(&results);
@@ -219,7 +219,7 @@ fn used_inline_use_server_action_is_not_flagged() {
 #[test]
 fn no_findings_when_next_is_absent() {
     let config = fixture_config("unused-server-action-no-next");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unused_server_actions.is_empty(),

@@ -18,7 +18,7 @@ fn analyze_fixture() -> (AnalysisResults, Vec<String>) {
     let config = create_config_with_rules(root, |rules| {
         rules.security_client_server_leak = Severity::Warn;
     });
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let ids = fallow_config::workspace_diagnostics_for(&config.root)
         .iter()
         .map(|diagnostic: &WorkspaceDiagnostic| diagnostic.kind.id().to_string())
@@ -294,7 +294,7 @@ fn analyze_workspace_fixture() -> AnalysisResults {
     let config = create_config_with_rules(root, |rules| {
         rules.security_client_server_leak = Severity::Warn;
     });
-    fallow_core::analyze(&config).expect("analysis should succeed")
+    crate::run(&config).expect("analysis should succeed")
 }
 
 #[test]
@@ -343,7 +343,7 @@ fn a_request_in_a_client_module_is_not_an_ssrf_candidate() {
     let config = create_config_with_rules(root, |rules| {
         rules.security_sink = Severity::Warn;
     });
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     assert!(
         findings_on(&results, "app/lib/beacon.client.ts", "ssrf").is_empty(),
         "{:#?}",

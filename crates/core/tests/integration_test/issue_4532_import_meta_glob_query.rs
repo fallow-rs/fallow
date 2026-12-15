@@ -18,7 +18,7 @@ fn rel(path: &std::path::Path, root: &std::path::Path) -> String {
 
 fn findings() -> Findings {
     let config = create_config(fixture_path("issue-4532-import-meta-glob-query"));
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let mut unused_files: Vec<String> = results
         .unused_files
         .iter()

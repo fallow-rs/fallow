@@ -10,7 +10,7 @@ pub use low_signal_test::LowSignalTestFinding;
 /// Wire-shape envelope for a [`TestOnlyExport`] finding under the
 /// `test_only_exports` key.
 ///
-/// Both fix actions are manual. A removal of the export also breaks the
+/// Fix actions are manual. A removal of the export also breaks the
 /// test-side files that import it, so `fallow fix` never applies one.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -45,23 +45,33 @@ pub struct TestOnlyExportFinding {
 }
 
 impl TestOnlyExportFinding {
-    /// Build the wrapper with the two manual fixes and a line-level
-    /// suppress.
+    /// Suggest manual fixes and a line-level suppression.
     #[must_use]
     pub fn with_actions(export: TestOnlyExport) -> Self {
-        let actions = vec![
-            manual_framework_fix(
-                FixActionType::RemoveExportAndTests,
-                "Remove the export and the tests that use it",
-                "Production code does not use this export. When it is dead code that its tests keep alive, remove the export together with those tests. A removal of the export alone breaks the test-side files in test_importers.",
-            ),
-            manual_framework_fix(
-                FixActionType::TestThroughInterface,
-                "Test the behavior through the public interface of the module",
-                "When the export is a seam for tests only, change the tests to use the public functions of the module, then make the item internal.",
-            ),
-            suppress_line("// fallow-ignore-next-line test-only-export"),
-        ];
+        let actions = if export.is_type_only {
+            vec![
+                manual_framework_fix(
+                    FixActionType::TestThroughInterface,
+                    "Derive the type from the public API or move it into test code",
+                    "Update the test imports before removing the type export. Keep the tests that exercise production behavior.",
+                ),
+                suppress_line("// fallow-ignore-next-line test-only-export"),
+            ]
+        } else {
+            vec![
+                manual_framework_fix(
+                    FixActionType::RemoveExportAndTests,
+                    "Remove the export and the tests that use it",
+                    "Production code does not use this export. When it is dead code that its tests keep alive, remove the export together with those tests. A removal of the export alone breaks the test-side files in test_importers.",
+                ),
+                manual_framework_fix(
+                    FixActionType::TestThroughInterface,
+                    "Test the behavior through the public interface of the module",
+                    "When the export is a seam for tests only, change the tests to use the public functions of the module, then make the item internal.",
+                ),
+                suppress_line("// fallow-ignore-next-line test-only-export"),
+            ]
+        };
         Self {
             export,
             finding_id: None,

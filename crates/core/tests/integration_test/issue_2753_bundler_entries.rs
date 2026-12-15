@@ -31,7 +31,7 @@ fn unused_files(dev_dependencies: &str, files: &[(&str, &str)]) -> Vec<String> {
         write(&root.join(path), contents);
     }
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     results
         .unused_files
         .iter()
@@ -308,7 +308,7 @@ fn a_webpack_config_js_in_the_build_directory_is_not_read() {
     write(&root.join("src/index.ts"), "export const index = 1;");
     write(&root.join("src/old.ts"), "export const old = 1;");
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused: Vec<String> = results
         .unused_files
         .iter()
@@ -343,7 +343,7 @@ fn unused_files_and_dependencies(
         write(&root.join(path), contents);
     }
     let config = create_config(root.to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused_files = results
         .unused_files
         .iter()

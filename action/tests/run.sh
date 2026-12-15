@@ -4636,6 +4636,14 @@ assert_not_contains "$GATE_ARGV" "--save-baseline" \
   "stale gate: the unscoped re-run never rewrites the baseline"
 assert_not_contains "$GATE_ARGV" "--unused-files" \
   "stale gate: the unscoped re-run drops the issue-type filter"
+
+run_stale_analyze INPUT_COMMAND="dead-code" INPUT_BASELINE="baseline.json" \
+  INPUT_CHANGED_SINCE="abc123" INPUT_ONLY_RULES="unused-file" INPUT_FAIL_ON_STALE_BASELINE="true"
+GATE_ARGV=$(printf '%s\n' "$STALE_ANALYSIS_LOG" | grep '^analysis ' | sed -n '2p')
+assert_contains "$STALE_ANALYSIS_LOG" "--only-rules=unused-file" \
+  "stale gate: the primary run keeps the only-rules filter"
+assert_not_contains "$GATE_ARGV" "--only-rules" \
+  "stale gate: the unscoped re-run drops the only-rules filter"
 assert_contains "$GATE_ARGV" "--baseline baseline.json" \
   "stale gate: the unscoped re-run still loads the baseline"
 assert_contains "$STALE_STDOUT" "::error::Fallow baseline gate failed" \
@@ -6569,6 +6577,41 @@ assert_not_contains "$ARCH_ARGV" "--unused-exports" \
 run_architecture_analyze "$ARCH_FIXTURE" INPUT_ISSUE_TYPES="policy"
 assert_contains "$ARCH_ARGV" "--policy" \
   "architecture: issue-types accepts policy"
+
+run_architecture_analyze "$ARCH_FIXTURE" INPUT_ONLY_RULES="cycles, policy-violation"
+assert_contains "$ARCH_ARGV" "--only-rules=cycles,policy-violation" \
+  "architecture: only-rules forwards one --only-rules argument"
+
+run_architecture_analyze "$ARCH_FIXTURE" INPUT_COMMAND="dead-code" INPUT_SKIP_RULES="unused-deps"
+assert_contains "$ARCH_ARGV" "--skip-rules=unused-deps" \
+  "dead-code: skip-rules forwards one --skip-rules argument"
+
+run_architecture_analyze "$ARCH_FIXTURE" INPUT_ONLY_RULES="cycles" INPUT_ISSUE_TYPES="policy"
+if [ "$ARCH_EXIT" -eq 2 ]; then
+  pass "architecture: only-rules with issue-types exits 2"
+else
+  fail "architecture: only-rules with issue-types exits 2" "exit $ARCH_EXIT"
+fi
+assert_contains "$ARCH_STDOUT" "::error::Set only-rules or skip-rules instead of issue-types, not together." \
+  "architecture: the only-rules conflict names both inputs"
+
+run_architecture_analyze "$ARCH_FIXTURE" INPUT_ONLY_RULES="cycles" INPUT_SKIP_RULES="policy-violation"
+if [ "$ARCH_EXIT" -eq 2 ]; then
+  pass "architecture: only-rules with skip-rules exits 2"
+else
+  fail "architecture: only-rules with skip-rules exits 2" "exit $ARCH_EXIT"
+fi
+
+run_architecture_analyze "$ARCH_FIXTURE" INPUT_COMMAND="" INPUT_ONLY_ANALYSES="dead-code, duplication"
+assert_contains "$ARCH_ARGV" "--only-analyses dead-code,duplication" \
+  "bare run: only-analyses passes the duplication analysis"
+
+run_architecture_analyze "$ARCH_FIXTURE" INPUT_COMMAND="" INPUT_SKIP_ANALYSES="health" INPUT_SKIP="dupes"
+if [ "$ARCH_EXIT" -eq 2 ]; then
+  pass "bare run: skip-analyses with skip exits 2"
+else
+  fail "bare run: skip-analyses with skip exits 2" "exit $ARCH_EXIT"
+fi
 
 run_architecture_analyze "$ARCH_FIXTURE" INPUT_FORMAT="sarif"
 assert_contains "$ARCH_ARGV" "--sarif-file" \

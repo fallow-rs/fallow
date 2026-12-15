@@ -46,7 +46,7 @@ fn unused_dependency_keys(
 fn egg_load_units_and_tegg_modules_are_entry_points() {
     let root = fixture_path("egg-framework-plugin");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&root, &results);
 
     for reachable in [
@@ -97,7 +97,7 @@ fn egg_load_units_and_tegg_modules_are_entry_points() {
 fn egg_plugin_packages_are_credited_to_the_owning_manifest() {
     let root = fixture_path("egg-framework-plugin");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_dependency_keys(&root, &results);
     let key = |manifest: &str, name: &str| (manifest.to_string(), name.to_string());
 

@@ -28,6 +28,7 @@ fn create_production_config(root: std::path::PathBuf) -> fallow_config::Resolved
         unused_component_props: fallow_config::UnusedComponentPropsConfig::default(),
         circular_dependencies: fallow_config::CircularDependenciesConfig::default(),
         effect: fallow_config::EffectConfig::default(),
+        test_only_exports: fallow_config::TestOnlyExportsConfig::default(),
         low_signal_tests: fallow_config::LowSignalTestsConfig::default(),
         duplicates: fallow_config::DuplicatesConfig::default(),
         similar_code: fallow_config::SimilarCodeConfig::default(),
@@ -65,7 +66,7 @@ fn create_production_config(root: std::path::PathBuf) -> fallow_config::Resolved
 fn production_mode_excludes_test_files() {
     let root = fixture_path("production-mode");
     let config = create_production_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let all_file_names: Vec<String> = results
         .unused_files
@@ -90,7 +91,7 @@ fn production_mode_excludes_test_files() {
 fn production_mode_disables_dev_dependency_checking() {
     let root = fixture_path("production-mode");
     let config = create_production_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
         results.unused_dev_dependencies.is_empty(),
@@ -107,7 +108,7 @@ fn production_mode_disables_dev_dependency_checking() {
 fn production_mode_still_detects_unused_exports() {
     let root = fixture_path("production-mode");
     let config = create_production_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_export_names: Vec<&str> = results
         .unused_exports
@@ -125,7 +126,7 @@ fn production_mode_still_detects_unused_exports() {
 fn production_mode_does_not_exclude_nested_config_files() {
     let root = fixture_path("angular-production-config");
     let config = create_production_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_file_names: Vec<String> = results
         .unused_files
@@ -154,7 +155,7 @@ fn production_mode_does_not_exclude_nested_config_files() {
 fn non_production_mode_includes_test_files() {
     let root = fixture_path("production-mode");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_file_names: Vec<String> = results
         .unused_files
@@ -179,7 +180,7 @@ fn non_production_mode_includes_test_files() {
 fn production_mode_still_parses_vite_config_aliases() {
     let root = fixture_path("vite-alias-project");
     let config = create_production_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unresolved_specs: Vec<&str> = results
         .unresolved_imports
@@ -197,7 +198,7 @@ fn production_mode_still_parses_vite_config_aliases() {
 fn production_mode_resolves_solution_style_tsconfig_paths() {
     let root = fixture_path("vite-solution-tsconfig-paths");
     let config = create_production_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unresolved_specs: Vec<&str> = results
         .unresolved_imports
@@ -255,7 +256,7 @@ fn analyze_project_honors_per_analysis_dead_code_production() {
         .for_analysis(fallow_config::ProductionAnalysis::DeadCode)
         .into();
     let config = loaded.resolve(root.to_path_buf(), OutputFormat::Human, 4, true, true, None);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_file_names: Vec<String> = results
         .unused_files
@@ -283,7 +284,7 @@ fn analyze_project_honors_per_analysis_dead_code_production() {
 fn production_mode_does_not_follow_indirection_into_filtered_scripts() {
     let root = fixture_path("production-script-indirection");
     let config = create_production_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused: Vec<&str> = results
         .unused_dependencies
@@ -310,7 +311,7 @@ fn production_mode_does_not_follow_indirection_into_filtered_scripts() {
 fn non_production_mode_follows_indirection_into_dev_scripts() {
     let root = fixture_path("production-script-indirection");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused: Vec<&str> = results
         .unused_dependencies

@@ -5,7 +5,7 @@ use super::framework_convention_coverage_common::collect_unused_files;
 fn node_action_manifest_pre_main_and_post_files_are_entry_points() {
     let root = fixture_path("github-action-node-entries");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files = collect_unused_files(&root, &results);
     for path in [
@@ -29,7 +29,7 @@ fn node_action_manifest_pre_main_and_post_files_are_entry_points() {
 fn composite_action_manifest_adds_no_entry_points() {
     let root = fixture_path("github-action-composite");
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files = collect_unused_files(&root, &results);
     assert!(

@@ -105,6 +105,7 @@ impl ExtensionClient {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        crate::close_inherited_descriptors(&mut command);
         let mut child = ScopedChild::spawn_process_tree(&mut command)?;
         let started = Instant::now();
         let stdin = child.take_stdin().ok_or_else(missing_pipe)?;

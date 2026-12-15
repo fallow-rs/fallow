@@ -32,7 +32,7 @@ fn workspace_pm2_dependency_credits_root_ecosystem_config() {
     write(&root, "ecosystem.config.cjs", config_source);
     write(&root, "web/ecosystem.config.cjs", config_source);
 
-    let results = fallow_core::analyze(&create_config(root.clone())).expect("analysis");
+    let results = crate::run(&create_config(root.clone())).expect("analysis");
     let unused: Vec<String> = results
         .unused_files
         .iter()

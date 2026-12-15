@@ -364,7 +364,7 @@ pub struct ResolvedConfig {
     pub compiled_ignore_catalog_references: Vec<CompiledIgnoreCatalogReferenceRule>,
     /// `ignoreDependencyOverrides` rules ready for matching.
     pub compiled_ignore_dependency_overrides: Vec<CompiledIgnoreDependencyOverrideRule>,
-    /// Same-file-use suppression setting for `unused-export`.
+    /// Same-file uses to ignore for unused and test-only exports.
     pub ignore_exports_used_in_file: IgnoreExportsUsedInFileConfig,
     /// JSDoc visibility tags that keep an export out of `unused-export`.
     pub keep_export_tags: super::KeepExportTags,
@@ -386,6 +386,8 @@ pub struct ResolvedConfig {
     pub circular_dependencies: super::CircularDependenciesConfig,
     /// Effect library options, passed through unchanged.
     pub effect: super::EffectConfig,
+    /// Options for the `test-only-exports` rule.
+    pub test_only_exports: super::TestOnlyExportsConfig,
     /// Options for the `low-signal-tests` rule, passed through unchanged.
     pub low_signal_tests: super::LowSignalTestsConfig,
     /// Clone-detection settings, passed through unchanged.
@@ -1225,6 +1227,7 @@ impl FallowConfig {
             tailwind_ignore_patterns: compile_tailwind_ignores(&self.health),
             circular_dependencies: self.circular_dependencies,
             effect: self.effect,
+            test_only_exports: self.test_only_exports,
             low_signal_tests: self.low_signal_tests,
             duplicates: self.duplicates,
             similar_code: self.similar_code,

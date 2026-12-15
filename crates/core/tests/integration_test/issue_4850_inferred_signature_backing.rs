@@ -10,7 +10,7 @@ use super::common::{create_config, fixture_path};
 fn types_of_a_typed_binding_in_an_exported_initializer_are_not_unused() {
     let root = fixture_path("issue-4850-inferred-signature-backing");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused_types: Vec<&str> = results
         .unused_types
@@ -30,7 +30,7 @@ fn private_type_of_a_held_binding_is_a_private_type_leak() {
     let root = fixture_path("issue-4850-inferred-signature-backing");
     let mut config = create_config(root);
     config.rules.private_type_leaks = fallow_config::Severity::Warn;
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let leaks: Vec<(&str, &str)> = results
         .private_type_leaks
@@ -47,7 +47,7 @@ fn private_type_of_a_held_binding_is_a_private_type_leak() {
 fn types_that_flow_into_an_inferred_type_through_other_shapes_are_not_unused() {
     let root = fixture_path("issue-4850-inferred-type-flow");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused_types: Vec<&str> = results
         .unused_types

@@ -32,7 +32,7 @@ fn unused_dev_dependency_names(results: &fallow_types::results::AnalysisResults)
 fn analyze(fixture: &str) -> (std::path::PathBuf, fallow_types::results::AnalysisResults) {
     let root = fixture_path(fixture);
     let config = create_config(root.clone());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     (root, results)
 }
 

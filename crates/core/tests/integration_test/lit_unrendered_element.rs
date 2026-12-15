@@ -23,7 +23,7 @@ fn analyze_lit_project(files: &[(&str, &str)]) -> Vec<String> {
         fs::write(&path, content).expect("write source file");
     }
     let config = create_config(dir.path().to_path_buf());
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
     results
         .unrendered_components
         .into_iter()
@@ -35,7 +35,7 @@ fn analyze_lit_project(files: &[(&str, &str)]) -> Vec<String> {
 fn flags_unrendered_lit_element_but_credits_rendered_and_imperative() {
     let root = fixture_path("lit-unrendered-element");
     let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let results = crate::run(&config).expect("analysis should succeed");
 
     let flagged: Vec<(&str, &str)> = results
         .unrendered_components

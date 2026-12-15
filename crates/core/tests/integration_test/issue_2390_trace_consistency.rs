@@ -3,7 +3,7 @@ use crate::common::{create_config, fixture_path};
 #[test]
 fn dead_code_verdicts_cover_merge_and_unreachable_reference_shapes() {
     let root = fixture_path("issue-2390-trace-consistency");
-    let results = fallow_core::analyze(&create_config(root)).expect("analysis should succeed");
+    let results = crate::run(&create_config(root)).expect("analysis should succeed");
     let unused: Vec<_> = results
         .unused_exports
         .iter()

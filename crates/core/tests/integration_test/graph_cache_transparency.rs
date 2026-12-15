@@ -35,7 +35,7 @@ fn assert_cold_warm_identical(fixture: &str) {
     let config = create_config_with_cache(root, cache_dir.clone());
 
     // Cold: no cache exists yet, graph is built fresh and persisted.
-    let cold = fallow_core::analyze(&config).expect("cold analysis succeeds");
+    let cold = crate::run(&config).expect("cold analysis succeeds");
     assert!(
         cache_dir.join("graph-cache.bin").exists(),
         "{fixture}: cold run must persist graph-cache.bin"
@@ -43,7 +43,7 @@ fn assert_cold_warm_identical(fixture: &str) {
 
     // Warm: graph-cache.bin exists; the graph build is skipped and the cached
     // graph is loaded (with namespace_imported reconstructed).
-    let warm = fallow_core::analyze(&config).expect("warm analysis succeeds");
+    let warm = crate::run(&config).expect("warm analysis succeeds");
 
     // Full structural equality: serialize both and compare every issue vec.
     let cold_json = serde_json::to_value(&cold).expect("serialize cold results");
@@ -119,10 +119,6 @@ fn basic_project_cold_vs_warm_identical() {
 }
 
 #[test]
-#[expect(
-    deprecated,
-    reason = "trace timings are still the internal contract for this cache performance gate"
-)]
 fn warm_graph_cache_hit_skips_import_resolution() {
     let temp = tempfile::tempdir().expect("create temp dir");
     let root = temp.path().join("project");
@@ -131,8 +127,8 @@ fn warm_graph_cache_hit_skips_import_resolution() {
 
     let config = create_config_with_cache(root, cache_dir);
 
-    let cold = fallow_core::analyze_with_trace(&config).expect("cold analysis");
-    let warm = fallow_core::analyze_with_trace(&config).expect("warm analysis");
+    let cold = crate::common::trace(&config).expect("cold analysis");
+    let warm = crate::common::trace(&config).expect("warm analysis");
 
     let cold_json = serde_json::to_value(&cold.results).expect("serialize cold results");
     let warm_json = serde_json::to_value(&warm.results).expect("serialize warm results");
@@ -154,10 +150,6 @@ fn warm_graph_cache_hit_skips_import_resolution() {
 /// modules, and still names the reason that the persisted graph was refused.
 /// An edit of an import statement resolves the imports again.
 #[test]
-#[expect(
-    deprecated,
-    reason = "trace timings are still the internal contract for this cache performance gate"
-)]
 fn body_edit_reuses_the_resolver_payload_and_matches_the_cache_free_run() {
     let temp = tempfile::tempdir().expect("create temp dir");
     let root = temp.path().join("project");
@@ -168,7 +160,7 @@ fn body_edit_reuses_the_resolver_payload_and_matches_the_cache_free_run() {
     let entry = root.join("src/index.ts");
     let original = std::fs::read_to_string(&entry).expect("read the entry file");
 
-    let cold = fallow_core::analyze_with_trace(&config).expect("cold analysis");
+    let cold = crate::common::trace(&config).expect("cold analysis");
     let cold_calls = cold
         .timings
         .expect("trace timings retained")
@@ -179,8 +171,8 @@ fn body_edit_reuses_the_resolver_payload_and_matches_the_cache_free_run() {
     let body_edit = original.replace("console.log(foo);", "console.log('foo');");
     assert_ne!(body_edit, original, "the fixture entry must use `foo`");
     std::fs::write(&entry, &body_edit).expect("edit below the imports");
-    let warm = fallow_core::analyze_with_trace(&config).expect("warm analysis");
-    let expected = fallow_core::analyze(&cache_free).expect("cache-free analysis");
+    let warm = crate::common::trace(&config).expect("warm analysis");
+    let expected = crate::run(&cache_free).expect("cache-free analysis");
     assert_eq!(
         serde_json::to_value(&warm.results).expect("serialize warm results"),
         serde_json::to_value(&expected).expect("serialize cache-free results"),
@@ -205,14 +197,14 @@ fn body_edit_reuses_the_resolver_payload_and_matches_the_cache_free_run() {
     let reused_cache = std::fs::read(temp.path().join("cache/graph-cache.bin"))
         .expect("the run that reused the resolver payload wrote the graph cache");
     let fresh = create_config_with_cache(root, temp.path().join("fresh-cache"));
-    fallow_core::analyze(&fresh).expect("first run with an empty cache");
+    crate::run(&fresh).expect("first run with an empty cache");
     let fresh_cache = std::fs::read(temp.path().join("fresh-cache/graph-cache.bin"))
         .expect("the first run wrote the graph cache");
     assert!(
         reused_cache == fresh_cache,
         "the cache written after a resolver payload reuse must equal the cache of a first run"
     );
-    let unchanged = fallow_core::analyze_with_trace(&config).expect("run with no change");
+    let unchanged = crate::common::trace(&config).expect("run with no change");
     assert_eq!(
         unchanged
             .timings
@@ -224,8 +216,8 @@ fn body_edit_reuses_the_resolver_payload_and_matches_the_cache_free_run() {
 
     std::fs::write(&entry, format!("import './missing-module';\n{original}"))
         .expect("edit an import statement");
-    let resolved_again = fallow_core::analyze_with_trace(&config).expect("warm analysis");
-    let expected = fallow_core::analyze(&cache_free).expect("cache-free analysis");
+    let resolved_again = crate::common::trace(&config).expect("warm analysis");
+    let expected = crate::run(&cache_free).expect("cache-free analysis");
     assert_eq!(
         serde_json::to_value(&resolved_again.results).expect("serialize warm results"),
         serde_json::to_value(&expected).expect("serialize cache-free results"),
@@ -246,10 +238,6 @@ fn body_edit_reuses_the_resolver_payload_and_matches_the_cache_free_run() {
 /// graph is rebuilt from the cached `ResolvedProject` alone. Every import field
 /// the graph reads must survive that mirror, so the rebuilt output has to match
 /// the cold output exactly.
-#[expect(
-    deprecated,
-    reason = "trace timings are still the internal contract for this cache performance gate"
-)]
 fn assert_resolver_cache_hit_matches_cold(fixture: &str) {
     let temp = tempfile::tempdir().expect("create temp dir");
     let root = temp.path().join("project");
@@ -258,7 +246,7 @@ fn assert_resolver_cache_hit_matches_cold(fixture: &str) {
 
     let config = create_config_with_cache(root, cache_dir.clone());
 
-    let cold = fallow_core::analyze_with_trace(&config).expect("cold analysis");
+    let cold = crate::common::trace(&config).expect("cold analysis");
     let mut store = fallow_core::graph_cache::GraphCacheStore::load(
         fallow_io::path_guard::CacheTarget::inside(&cache_dir),
     )
@@ -289,7 +277,7 @@ fn assert_resolver_cache_hit_matches_cold(fixture: &str) {
     );
     store.save(fallow_io::path_guard::CacheTarget::inside(&cache_dir));
 
-    let warm = fallow_core::analyze_with_trace(&config).expect("resolver-cache analysis");
+    let warm = crate::common::trace(&config).expect("resolver-cache analysis");
     let cold_json = serde_json::to_value(&cold.results).expect("serialize cold results");
     let warm_json = serde_json::to_value(&warm.results).expect("serialize warm results");
     assert_eq!(
@@ -322,7 +310,7 @@ fn exact_cache_hit_rebuilds_when_a_module_path_is_outside_the_root() {
     let outside = temp.path().join("elsewhere").join("other.ts");
 
     let config = create_config_with_cache(root, cache_dir.clone());
-    let cold = fallow_core::analyze(&config).expect("cold analysis");
+    let cold = crate::run(&config).expect("cold analysis");
     let mut store = fallow_core::graph_cache::GraphCacheStore::load(
         fallow_io::path_guard::CacheTarget::inside(&cache_dir),
     )
@@ -332,7 +320,7 @@ fn exact_cache_hit_rebuilds_when_a_module_path_is_outside_the_root() {
     }
     store.save(fallow_io::path_guard::CacheTarget::inside(&cache_dir));
 
-    let warm = fallow_core::analyze(&config).expect("warm analysis");
+    let warm = crate::run(&config).expect("warm analysis");
     let warm_json = serde_json::to_string(&warm).expect("serialize warm results");
     assert!(
         !warm_json.contains("elsewhere"),
@@ -353,7 +341,7 @@ fn assert_edited_cache_rebuilds(edit: impl FnOnce(&mut fallow_core::graph::Modul
     copy_fixture_tree(&fixture_path("basic-project"), &root);
     let cache_dir = temp.path().join("cache");
     let config = create_config_with_cache(root, cache_dir.clone());
-    let cold = fallow_core::analyze(&config).expect("cold analysis");
+    let cold = crate::run(&config).expect("cold analysis");
     let mut store = fallow_core::graph_cache::GraphCacheStore::load(
         fallow_io::path_guard::CacheTarget::inside(&cache_dir),
     )
@@ -361,7 +349,7 @@ fn assert_edited_cache_rebuilds(edit: impl FnOnce(&mut fallow_core::graph::Modul
     edit(&mut store.graph);
     store.save(fallow_io::path_guard::CacheTarget::inside(&cache_dir));
 
-    let warm = fallow_core::analyze(&config).expect("warm analysis");
+    let warm = crate::run(&config).expect("warm analysis");
     assert_eq!(
         serde_json::to_value(&cold).expect("serialize cold results"),
         serde_json::to_value(&warm).expect("serialize warm results"),
@@ -467,12 +455,12 @@ fn a_graph_cache_from_another_root_never_reuses_original_checkout_paths() {
     )
     .unwrap();
     let original_config = create_config_with_cache(original.clone(), cache.clone());
-    fallow_core::analyze(&original_config).expect("prime original cache");
+    crate::run(&original_config).expect("prime original cache");
     copy_fixture_tree(&original, &relocated);
     let mut relocated_config = create_config_with_cache(relocated.clone(), cache);
-    let warm = fallow_core::analyze(&relocated_config).expect("relocated warm analysis");
+    let warm = crate::run(&relocated_config).expect("relocated warm analysis");
     relocated_config.runtime = relocated_config.runtime.with(ResolvedConfigFlags::NO_CACHE);
-    let cold = fallow_core::analyze(&relocated_config).expect("relocated uncached analysis");
+    let cold = crate::run(&relocated_config).expect("relocated uncached analysis");
     assert_eq!(format!("{warm:#?}"), format!("{cold:#?}"));
     assert!(
         warm.unused_exports
