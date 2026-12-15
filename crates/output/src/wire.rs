@@ -686,42 +686,40 @@ pub fn read_similar_code(bytes: &[u8]) -> Result<crate::SimilarCodeOutput, Strin
 // Inspect report fields only. An arbitrary path, rule name or metadata
 // key in the report can have the same spelling as a removed field.
 fn read_finding_names(body: &mut Object, legacy: bool) -> Result<(), String> {
-    for (old, new) in [
-        ("total_issues", "total_findings"),
-        ("dead_code_issues", "dead_code_findings"),
-        ("project_wide_issues", "project_wide_findings"),
-        ("issue_kind", "finding_kind"),
-    ] {
-        if let Some(count) = body.remove(old)
-            && (!legacy || body.insert(new.into(), count).is_some())
+    let mut renames = Vec::new();
+    for (key, value) in body.iter_mut() {
+        let new = match (key.as_str(), value) {
+            ("total_issues", _) => "total_findings",
+            ("dead_code_issues", _) => "dead_code_findings",
+            ("project_wide_issues", _) => "project_wide_findings",
+            ("issue_kind", _) => "finding_kind",
+            (
+                "summary" | "dead_code" | "architecture" | "check" | "health" | "duplication"
+                | "impact" | "surfacing" | "project" | "totals" | "blocked_counts" | "origin"
+                | "details",
+                Value::Object(section),
+            ) => {
+                read_finding_names(section, legacy)?;
+                continue;
+            }
+            ("groups" | "stale_suppressions" | "containment" | "findings", Value::Array(rows)) => {
+                for row in rows.iter_mut().filter_map(Value::as_object_mut) {
+                    read_finding_names(row, legacy)?;
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        if !legacy {
+            return Err(format!("The report uses `{key}`. Use `{new}`."));
+        }
+        renames.push((key.clone(), new));
+    }
+    for (old, new) in renames {
+        if let Some(value) = body.remove(&old)
+            && body.insert(new.into(), value).is_some()
         {
             return Err(format!("The report uses `{old}`. Use `{new}`."));
-        }
-    }
-    for key in [
-        "summary",
-        "dead_code",
-        "architecture",
-        "check",
-        "health",
-        "duplication",
-        "impact",
-        "surfacing",
-        "project",
-        "totals",
-        "blocked_counts",
-        "origin",
-        "details",
-    ] {
-        if let Some(section) = body.get_mut(key).and_then(Value::as_object_mut) {
-            read_finding_names(section, legacy)?;
-        }
-    }
-    for key in ["groups", "stale_suppressions", "containment", "findings"] {
-        if let Some(rows) = body.get_mut(key).and_then(Value::as_array_mut) {
-            for row in rows.iter_mut().filter_map(Value::as_object_mut) {
-                read_finding_names(row, legacy)?;
-            }
         }
     }
     Ok(())

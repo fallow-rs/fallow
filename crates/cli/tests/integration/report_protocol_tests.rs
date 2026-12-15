@@ -153,6 +153,29 @@ fn combined_report_cannot_lose_findings_through_legacy_fallback() {
 }
 
 #[test]
+fn saved_finding_names_are_versioned_and_scoped_to_report_fields() {
+    let mut report = serde_json::json!({
+        "kind": "combined",
+        "dead_code": {"summary": {"total_issues": 1}},
+        "metadata": {"total_issues": "user data"}
+    });
+    let mut current = report.clone();
+    current["protocol_version"] = 1.into();
+    assert_eq!(
+        fallow_output::wire::read_report(&mut current).unwrap_err(),
+        "The report uses `total_issues`. Use `total_findings`."
+    );
+    let mut conflict = report.clone();
+    conflict["dead_code"]["summary"]["total_findings"] = 2.into();
+    assert!(fallow_output::wire::read_report(&mut conflict).is_err());
+    fallow_output::wire::read_report(&mut report).unwrap();
+    let summary = &report["dead_code"]["summary"];
+    assert_eq!(summary["total_findings"], 1);
+    assert!(summary.get("total_issues").is_none());
+    assert_eq!(report["metadata"]["total_issues"], "user data");
+}
+
+#[test]
 fn legacy_duplication_names_are_only_valid_in_v3_reports() {
     for mut report in [
         serde_json::json!({"kind":"dupes","clone_groups":[]}),
