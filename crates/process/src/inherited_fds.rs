@@ -44,15 +44,15 @@ mod apple {
     /// the parent and the scan in the child.
     const LIST_HEADROOM: usize = 256;
 
-    /// Scan limit for the fallback when the soft descriptor limit is
-    /// unlimited.
-    const UNLIMITED_SCAN_LIMIT: libc::c_int = 1 << 20;
+    /// Upper bound of the fallback scan. It does not use the soft descriptor
+    /// limit, because a descriptor can stay open above a limit that the
+    /// process lowered later.
+    const FALLBACK_SCAN_LIMIT: libc::c_int = 1 << 20;
 
     pub(super) fn install(command: &mut Command) {
         let mut listing = vec![EMPTY_FDINFO; open_descriptor_count() + LIST_HEADROOM];
-        let scan_limit = descriptor_scan_limit();
         let hook = move || {
-            mark_all_close_on_exec(&mut listing, scan_limit);
+            mark_all_close_on_exec(&mut listing);
             Ok(())
         };
         // SAFETY: the hook runs in the child between `fork` and `exec`. It
@@ -83,24 +83,11 @@ mod apple {
         unsafe { libc::getpid() }
     }
 
-    fn descriptor_scan_limit() -> libc::c_int {
-        let mut limit = libc::rlimit {
-            rlim_cur: 0,
-            rlim_max: 0,
-        };
-        // SAFETY: `limit` is a valid, writable `rlimit`.
-        if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut limit) } != 0 {
-            return UNLIMITED_SCAN_LIMIT;
-        }
-        libc::c_int::try_from(limit.rlim_cur)
-            .map_or(UNLIMITED_SCAN_LIMIT, |cur| cur.min(UNLIMITED_SCAN_LIMIT))
-    }
-
     /// Runs in the child after `fork`. It must not allocate or take a lock.
-    fn mark_all_close_on_exec(listing: &mut [libc::proc_fdinfo], scan_limit: libc::c_int) {
+    fn mark_all_close_on_exec(listing: &mut [libc::proc_fdinfo]) {
         let capacity = size_of_val(listing);
         let Ok(capacity_arg) = libc::c_int::try_from(capacity) else {
-            mark_range_close_on_exec(scan_limit);
+            mark_range_close_on_exec();
             return;
         };
         let pid = current_pid();
@@ -115,12 +102,12 @@ mod apple {
             )
         };
         let Ok(bytes) = usize::try_from(bytes) else {
-            mark_range_close_on_exec(scan_limit);
+            mark_range_close_on_exec();
             return;
         };
         // A full buffer can mean that the listing did not fit.
         if bytes == 0 || bytes >= capacity {
-            mark_range_close_on_exec(scan_limit);
+            mark_range_close_on_exec();
             return;
         }
         let count = bytes / size_of::<libc::proc_fdinfo>();
@@ -129,8 +116,8 @@ mod apple {
         }
     }
 
-    fn mark_range_close_on_exec(scan_limit: libc::c_int) {
-        for fd in 3..scan_limit {
+    fn mark_range_close_on_exec() {
+        for fd in 3..FALLBACK_SCAN_LIMIT {
             mark_close_on_exec(fd);
         }
     }
@@ -159,11 +146,9 @@ mod apple {
 )]
 mod tests {
     use std::fs::File;
-    use std::io::Read;
-    use std::os::fd::FromRawFd;
+    use std::io::{ErrorKind, Read};
+    use std::os::fd::{AsRawFd, FromRawFd};
     use std::process::{Command, Stdio};
-    use std::sync::mpsc;
-    use std::time::Duration;
 
     use super::close_inherited_descriptors;
 
@@ -182,8 +167,12 @@ mod tests {
     }
 
     /// Spawn a child that waits on stdin while an inheritable pipe is open,
-    /// close the parent's write end, and report whether the reader sees
+    /// close the parent's write end, and report whether the read end is at
     /// end-of-file while the child is still alive.
+    ///
+    /// The read end is nonblocking, so the answer does not depend on timing:
+    /// a read gives end-of-file when no process holds a write end, and
+    /// `WouldBlock` when the child holds one.
     fn reader_sees_eof(isolate: bool) -> bool {
         let (mut read_end, write_end) = inheritable_pipe();
         let mut command = Command::new("/bin/cat");
@@ -197,13 +186,20 @@ mod tests {
         let mut child = command.spawn().expect("spawn cat");
         drop(write_end);
 
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            let _ = read_end.read_to_end(&mut buf);
-            let _ = tx.send(());
-        });
-        let eof = rx.recv_timeout(Duration::from_secs(2)).is_ok();
+        // SAFETY: `read_end` owns an open descriptor, and `F_SETFL` changes
+        // only its status flags.
+        let result = unsafe { libc::fcntl(read_end.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) };
+        assert_eq!(result, 0, "fcntl O_NONBLOCK failed");
+        let mut byte = [0u8; 1];
+        let eof = match read_end.read(&mut byte) {
+            Ok(0) => true,
+            Err(error) if error.kind() == ErrorKind::WouldBlock => false,
+            other => panic!("unexpected read result: {other:?}"),
+        };
+        assert!(
+            child.try_wait().expect("query cat").is_none(),
+            "cat must still run when the pipe is read"
+        );
 
         drop(child.stdin.take());
         let _ = child.wait();
