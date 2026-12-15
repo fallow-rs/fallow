@@ -10,9 +10,8 @@
 
 use std::fs;
 
-use fallow_api::{
-    AnalysisOptions, TraceDependencyOptions, TraceFileOptions, run_trace_dependency, run_trace_file,
-};
+use fallow_api::{TraceDependencyOptions, TraceFileOptions, run_trace_dependency, run_trace_file};
+use fallow_engine::programmatic::AnalysisOptions;
 
 fn write_fixture() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("tempdir");

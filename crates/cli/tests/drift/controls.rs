@@ -691,11 +691,11 @@ fn i5_control_audit_options_and_cli_fallback_agree_across_surfaces() {
     let root = &project.root;
 
     let base_api_options = || fallow_api::AuditOptions {
-        analysis: fallow_api::AnalysisOptions {
+        analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(root.clone()),
             no_cache: true,
             explain: true,
-            ..fallow_api::AnalysisOptions::default()
+            ..fallow_engine::programmatic::AnalysisOptions::default()
         },
         base: Some(BASE_REF.to_string()),
         min_invocations_hot: 100,
@@ -736,7 +736,7 @@ fn i5_control_audit_options_and_cli_fallback_agree_across_surfaces() {
             &["--gate", "all"],
             json!({ "gate": "all" }),
             fallow_api::AuditOptions {
-                gate: Some(fallow_api::AuditGate::All),
+                gate: Some(fallow_config::AuditGate::All),
                 ..base_api_options()
             },
         ),
@@ -745,7 +745,7 @@ fn i5_control_audit_options_and_cli_fallback_agree_across_surfaces() {
             &["--workspace", "pkg-a"],
             json!({ "workspace": "pkg-a" }),
             fallow_api::AuditOptions {
-                analysis: fallow_api::AnalysisOptions {
+                analysis: fallow_engine::programmatic::AnalysisOptions {
                     workspace: Some(vec!["pkg-a".to_string()]),
                     ..base_api_options().analysis
                 },
@@ -757,7 +757,7 @@ fn i5_control_audit_options_and_cli_fallback_agree_across_surfaces() {
             &["--production"],
             json!({ "production": true }),
             fallow_api::AuditOptions {
-                analysis: fallow_api::AnalysisOptions {
+                analysis: fallow_engine::programmatic::AnalysisOptions {
                     production: true,
                     production_override: Some(true),
                     ..base_api_options().analysis
@@ -782,12 +782,12 @@ fn assert_worsened_flag_flips_verdict(
 ) {
     let mut verdicts = Vec::new();
     for (mode, api_mode) in [
-        ("warn", fallow_api::AuditWorsened::Warn),
-        ("error", fallow_api::AuditWorsened::Error),
+        ("warn", fallow_config::AuditWorsened::Warn),
+        ("error", fallow_config::AuditWorsened::Error),
     ] {
         let mut opts = base_api_options();
         opts.analysis.workspace = Some(vec!["pkg-b".to_string()]);
-        opts.gate = Some(fallow_api::AuditGate::NewOnly);
+        opts.gate = Some(fallow_config::AuditGate::NewOnly);
         opts.worsened = Some(api_mode);
         let verdict = assert_audit_surfaces_agree(
             project,

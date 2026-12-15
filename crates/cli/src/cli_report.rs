@@ -275,7 +275,7 @@ fn join_mutation_evidence(
 fn load_mutation_evidence(
     request: MutationRequest<'_>,
     root: &Path,
-) -> Result<MutationEvidence, fallow_api::ProgrammaticError> {
+) -> Result<MutationEvidence, fallow_output::ProgrammaticError> {
     let evidence = match request.input {
         MutationInput::Report(path) => MutationEvidence::load(path, root)?,
         MutationInput::NotRun(reason) => MutationEvidence::not_run(reason),
@@ -1229,7 +1229,7 @@ fn load_envelope(from: &Path, output: OutputFormat) -> Result<serde_json::Value,
             .filter(|code| *code >= 2)
             .unwrap_or(2);
         let label = code.map_or_else(String::new, |code| format!(" [{code}]"));
-        let mut error = fallow_api::ProgrammaticError::new(
+        let mut error = fallow_output::ProgrammaticError::new(
             format!("saved Fallow run failed{label}: {message}"),
             exit_code,
         );

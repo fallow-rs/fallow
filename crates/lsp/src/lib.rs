@@ -17,6 +17,7 @@ mod diagnostic_filter;
 mod diagnostics;
 mod disk_fingerprints;
 mod document_state;
+pub mod editor;
 mod hover;
 mod initialization;
 mod markdown;
@@ -165,6 +166,17 @@ fn record_type_aware_file_change(
     }
 }
 
+#[cfg(test)]
+use crate::editor::EditorAnalysisOutput;
+#[cfg(test)]
+use crate::editor::EditorAnalysisResults as AnalysisResults;
+#[cfg(test)]
+use crate::editor::EditorDuplicationReport as DuplicationReport;
+#[cfg(test)]
+use crate::editor::EditorInlineComplexityExceeded as InlineComplexityExceeded;
+#[cfg(test)]
+use crate::editor::EditorInlineComplexityFinding as InlineComplexityFinding;
+use crate::editor::resolve_git_toplevel;
 use analysis::{
     BlockingAnalysisInput, BlockingAnalysisOutput, LspAnalysisSnapshot, ProjectAnalysisError,
     SharedSessionStore, run_blocking_analysis,
@@ -180,20 +192,10 @@ use document_state::uri_is_stale;
 use document_state::{DocumentSnapshot, partition_document_snapshot};
 use document_state::{DocumentState, VersionSnapshot};
 #[cfg(test)]
-use fallow_api::EditorAnalysisOutput;
-#[cfg(test)]
-use fallow_api::EditorAnalysisResults as AnalysisResults;
-#[cfg(test)]
-use fallow_api::EditorDuplicationReport as DuplicationReport;
-#[cfg(test)]
-use fallow_api::EditorInlineComplexityExceeded as InlineComplexityExceeded;
-#[cfg(test)]
-use fallow_api::EditorInlineComplexityFinding as InlineComplexityFinding;
-use fallow_api::{package_baseline_statuses, resolve_git_toplevel};
-#[cfg(test)]
 use fallow_config::DetectionMode;
 #[cfg(test)]
 use fallow_config::DuplicatesConfig;
+use fallow_engine::change_scope::package_baseline_statuses;
 #[cfg(test)]
 use initialization::LspTypeAwareOptions;
 use initialization::{
@@ -234,7 +236,10 @@ const WATCHED_FILE_GLOBS: &[&str] = &[
 ///
 /// Discovery, session invalidation and the config loader own the lists of inputs.
 fn watched_file_globs() -> Vec<String> {
-    let sources = format!("**/*.{{{}}}", fallow_api::SOURCE_EXTENSIONS.join(","));
+    let sources = format!(
+        "**/*.{{{}}}",
+        fallow_engine::discover::SOURCE_EXTENSIONS.join(",")
+    );
     std::iter::once(sources)
         .chain(
             WATCHED_FILE_GLOBS
@@ -1155,8 +1160,8 @@ impl FallowLspServer {
             .await;
         if self.analysis.write().await.take().is_some() {
             let empty = analysis_complete_params(AnalysisCompleteInput::new(
-                &fallow_api::EditorAnalysisResults::default(),
-                &fallow_api::EditorDuplicationReport::default(),
+                &crate::editor::EditorAnalysisResults::default(),
+                &crate::editor::EditorDuplicationReport::default(),
             ));
             self.client
                 .send_notification::<AnalysisComplete>(empty)
@@ -1867,7 +1872,7 @@ fn config_requirement_met(options: &LspInitializationOptions, root: &Path) -> bo
             .config_path
             .as_deref()
             .is_some_and(|path| !path.trim().is_empty())
-        || fallow_api::find_config_file(root).is_some()
+        || fallow_engine::project_config::find_config_file(root).is_some()
 }
 
 /// Resolve the single analysis root for an LSP run: the canonicalized

@@ -3,11 +3,11 @@ use std::sync::atomic::AtomicBool;
 
 use crate::params::ListBoundariesParams;
 
-use fallow_api::run::EnvSnapshot;
 use fallow_api::{
     ListBoundariesOptions, run_list_boundaries as run_api_list_boundaries,
     serialize_list_boundaries_programmatic_json,
 };
+use fallow_engine::programmatic::run::EnvSnapshot;
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
 

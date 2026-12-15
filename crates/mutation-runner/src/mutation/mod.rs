@@ -62,9 +62,10 @@ use std::path::{Path, PathBuf};
 use fallow_io::path_guard::CacheTarget;
 use std::time::Duration;
 
+pub(crate) use authored::validate_authored_mutants;
 pub use authored::{
     AuthoredMutantSpec, MAX_AUTHORED_INPUT_BYTES, authored_patch_sha256, authored_region,
-    parse_authored_mutants, validate_authored_mutants,
+    parse_authored_mutants,
 };
 pub use claims::MAX_CLAIMS_INPUT_BYTES;
 pub use fallow_engine::mutation::Operator;

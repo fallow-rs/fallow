@@ -4,6 +4,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use fallow_engine::programmatic::run;
 use fallow_engine::source::similar_code::SimilarCodeSourceDigest;
 use rustc_hash::FxHashMap;
 
@@ -454,17 +455,14 @@ pub fn clear_project_cache(
     config_path: Option<&Path>,
     allow_remote_extends: bool,
 ) -> Result<bool, String> {
-    let analysis = crate::AnalysisOptions {
+    let analysis = fallow_engine::programmatic::AnalysisOptions {
         root: Some(root.to_path_buf()),
         config_path: config_path.map(Path::to_path_buf),
         allow_remote_extends,
-        ..crate::AnalysisOptions::default()
+        ..fallow_engine::programmatic::AnalysisOptions::default()
     };
-    let run = crate::run::resolve_programmatic_run(
-        &analysis,
-        &crate::run::ProgrammaticEntry::SimilarCode,
-    )
-    .map_err(|error| error.message)?;
+    let run = run::resolve_programmatic_run(&analysis, &run::ProgrammaticEntry::SimilarCode)
+        .map_err(|error| error.message)?;
     let provider = status()?;
     clear_vector_cache(Path::new(&provider.cache_dir), run.root().value())
 }

@@ -258,7 +258,7 @@ fn human_output_without_a_shared_mutant_does_not_claim_a_clean_compare() {
 
 #[test]
 fn a_narrow_run_against_a_wide_report_is_refused() {
-    use fallow_api::mutation::RetryScope;
+    use fallow_mutation_runner::mutation::RetryScope;
     let (_dir, path) = write_report(&[saved("a", 1, "killed", &[])], Some("complete"));
     let wide = load(&path).unwrap();
     assert!(wide.guard_retry_scope(RetryScope::File).is_ok());

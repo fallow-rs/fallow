@@ -9,9 +9,9 @@
 )]
 
 use fallow_api::{
-    AnalysisOptions, CombinedOptions, ComplexityOptions, run_combined,
-    serialize_combined_programmatic_json,
+    CombinedOptions, ComplexityOptions, run_combined, serialize_combined_programmatic_json,
 };
+use fallow_engine::programmatic::AnalysisOptions;
 
 use crate::common::write;
 

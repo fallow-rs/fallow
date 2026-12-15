@@ -373,7 +373,7 @@ fn feature_flags_typed_route_reads_fallow_production() {
     assert_eq!(typed["total_flags"], cli["total_flags"], "{typed}");
 }
 
-use fallow_api::git_fixture::fixture_git as git;
+use fallow_engine::git_fixture::fixture_git as git;
 
 fn unused_file_paths(section: &serde_json::Value) -> Vec<String> {
     section["findings"]

@@ -14,7 +14,7 @@
 
 use std::sync::LazyLock;
 
-use fallow_api::{
+use fallow_output::explain::{
     RuleDef, all_rules, bare_rule_id, explain_issue_type, rule_command, rule_config_key,
     rule_docs_url, rule_severity_key, serialize_explain_programmatic_json,
 };
@@ -71,12 +71,10 @@ fn render_static_payload(uri: &str) -> Value {
         "fallow://issue-types" => issue_types_payload(),
         EXPLAIN_INDEX_URI => explain_index_payload(),
         "fallow://task-matrix" => task_matrix_payload(),
-        "fallow://schema/config" => fallow_api::schemas::config_schema(),
-        "fallow://schema/plugin" => fallow_api::schemas::plugin_schema(),
-        "fallow://schema/rule-pack" => fallow_api::schemas::rule_pack_schema(),
-        "fallow://schema/similar-code-snapshot" => {
-            fallow_api::schemas::similar_code_snapshot_schema()
-        }
+        "fallow://schema/config" => crate::schemas::config_schema(),
+        "fallow://schema/plugin" => crate::schemas::plugin_schema(),
+        "fallow://schema/rule-pack" => crate::schemas::rule_pack_schema(),
+        "fallow://schema/similar-code-snapshot" => crate::schemas::similar_code_snapshot_schema(),
         other => unreachable!(
             "MCP_RESOURCES lists {other} but crates/mcp/src/resources.rs has no renderer for it"
         ),
@@ -108,7 +106,7 @@ fn explain_uri(rule: &RuleDef) -> String {
 }
 
 fn issue_types_payload() -> Value {
-    let defaults = fallow_api::schemas::default_rule_severities();
+    let defaults = fallow_output::explain::default_rule_severities();
     let rows: Vec<Value> = all_rules()
         .map(|rule| {
             let bare = bare_rule_id(rule);
@@ -361,7 +359,7 @@ fn unknown_uri_error(uri: &str) -> McpError {
         .filter(|info| info.template)
         .map(|info| info.uri)
         .collect();
-    let suggestion = fallow_api::closest_match(uri, known.iter().copied())
+    let suggestion = fallow_config::levenshtein::closest_match(uri, known.iter().copied())
         .map_or_else(String::new, |nearest| {
             format!("; did you mean '{nearest}'?")
         });

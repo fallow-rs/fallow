@@ -15,7 +15,11 @@ readme = "../../README.md"
 [lib]
 doctest = false
 
+[build-dependencies]
+flate2 = { workspace = true }
+
 [dependencies]
+flate2 = { workspace = true }
 fallow-config = { workspace = true }
 fallow-io = { workspace = true }
 fallow-types = { workspace = true }

@@ -64,13 +64,13 @@ pub struct AuditMutationReport {
 /// large, does not parse, or is not a `mutation` report.
 pub fn read_audit_mutation_report(
     path: &Path,
-) -> Result<AuditMutationReport, fallow_api::ProgrammaticError> {
+) -> Result<AuditMutationReport, fallow_output::ProgrammaticError> {
     parse_audit_mutation_report(&read_report_bytes(path)?)
 }
 
 fn parse_audit_mutation_report(
     bytes: &[u8],
-) -> Result<AuditMutationReport, fallow_api::ProgrammaticError> {
+) -> Result<AuditMutationReport, fallow_output::ProgrammaticError> {
     let run: SavedRun = serde_json::from_slice(bytes).map_err(|error| {
         report_input_error(format!(
             "the file is not a `fallow mutation --format json` report: {error}"

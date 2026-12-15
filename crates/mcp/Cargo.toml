@@ -21,6 +21,9 @@ name = "fallow-mcp"
 path = "src/main.rs"
 
 [dependencies]
+fallow-mutation-runner = { workspace = true }
+fallow-config = { workspace = true }
+fallow-engine = { workspace = true }
 rmcp = { version = "3.10", features = ["transport-io", "elicitation"] }
 rquickjs = { version = "0.15", features = ["allocator"] }
 fallow-api = { workspace = true, default-features = true }

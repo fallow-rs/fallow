@@ -1,7 +1,7 @@
 //! Line-level suppression of low-signal test findings.
 
+use crate::editor::EditorAnalysisResults as AnalysisResults;
 use crate::{diagnostics::low_signal_tests::low_signal_test_diagnostic, position::PositionMapper};
-use fallow_api::EditorAnalysisResults as AnalysisResults;
 use ls_types::{
     CodeAction, CodeActionKind, CodeActionOrCommand, Position, Range, TextEdit, Uri, WorkspaceEdit,
 };

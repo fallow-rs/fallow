@@ -454,7 +454,7 @@ fn emit_flag_state_error(
     error: fallow_engine::flag_vendor::FlagStateError,
     opts: &FlagsOptions<'_>,
 ) -> ExitCode {
-    let error = fallow_api::ProgrammaticError::new(error.message, 2)
+    let error = fallow_output::ProgrammaticError::new(error.message, 2)
         .with_code(FLAG_STATE_ERROR_CODE)
         .with_help(error.help);
     crate::error::emit_programmatic_error(&error, opts.output, opts.json_style)

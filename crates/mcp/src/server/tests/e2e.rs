@@ -1396,12 +1396,13 @@ async fn e2e_mutation_inspect_without_a_report_reads_the_last_run_report() {
     assert_eq!(body["code"], "FALLOW_MUTATION_NO_REPORT", "{body}");
 
     let plan_text = plan_text_for_math(root).await;
-    let last_report =
-        fallow_api::mutation::last_mutation_report_path(&fallow_api::AnalysisOptions {
+    let last_report = fallow_mutation_runner::mutation::last_mutation_report_path(
+        &fallow_engine::programmatic::AnalysisOptions {
             root: Some(root.to_path_buf()),
-            ..fallow_api::AnalysisOptions::default()
-        })
-        .expect("last report path");
+            ..fallow_engine::programmatic::AnalysisOptions::default()
+        },
+    )
+    .expect("last report path");
     std::fs::create_dir_all(last_report.parent().expect("cache dir")).expect("cache dir");
     std::fs::write(&last_report, &plan_text).expect("last report");
     let plan: serde_json::Value = serde_json::from_str(&plan_text).expect("plan JSON");

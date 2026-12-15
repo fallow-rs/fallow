@@ -7,9 +7,9 @@ lifecycle behavior.
 
 - `crates/lsp/src/main.rs` is a thin binary delegator.
 - `crates/lsp/src/lib.rs` owns the language server and request lifecycle.
-- `crates/lsp/src/analysis.rs` calls the shared editor API and assembles an LSP
+- `crates/lsp/src/analysis.rs` calls the editor session and assembles an LSP
   snapshot.
-- `crates/api/src/editor.rs` is the editor-facing analysis facade.
+- `crates/lsp/src/editor/mod.rs` defines analysis sessions and editor results.
 - `crates/lsp/src/diagnostics/` maps issue families to diagnostics.
 - `crates/lsp/src/code_actions/`, `code_lens.rs`, and `hover.rs` own their
   protocol features.
@@ -25,7 +25,7 @@ lifecycle behavior.
   to protocol objects.
 - Analysis runs in `spawn_blocking` and on the global Rayon pool, not inside
   `ProgrammaticAnalysisContext::install`. `runtime.rs` gives both the analysis
-  worker stack (`fallow_api::WORKER_STACK_SIZE`), because the
+  worker stack (`fallow_engine::thread_pool::WORKER_STACK_SIZE`), because the
   default 2 MiB stack overflows on deeply nested sources. The stack probe
   runs in a child process to isolate a stack overflow.
 - A watched-file event starts a run only when the content of the file
@@ -77,7 +77,7 @@ lifecycle behavior.
   `Surface::Lsp`, `CommandKind::Editor` and the environment snapshot of the
   server process. The snapshot has the project root as its current
   directory, so a relative `configPath` resolves from the root. For each
-  project root, `load_project_session` calls `fallow_api::run::resolve_run`
+  project root, `load_project_session` calls `fallow_engine::resolved_run::resolve_run`
   once and opens the session with `EditorAnalysisSession::open`. The
   duplication options and `changedSince` apply per run and are not run
   inputs.
@@ -142,7 +142,7 @@ lifecycle behavior.
   name.
 - Code actions must be safe, scoped, and derived from the current issue.
 - The remove-export quick fix parses the live document text with
-  `fallow_api::source_edits::SourceEditIndex`. It offers the edit only for an
+  `fallow_engine::source_edits::SourceEditIndex`. It offers the edit only for an
   export statement that the parser finds, and only when each name that the
   `export` keyword of the statement exports is an unused finding. A document
   with a syntax error gets no remove-export quick fix.

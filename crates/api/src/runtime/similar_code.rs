@@ -4,7 +4,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use fallow_engine::session::AnalysisSession;
 use fallow_engine::similar_code::{
     FunctionVector, SimilarCodeCorpusSelection, SimilarCodeLimits as EngineLimits,
     SimilarCodeSelectionInput, SimilarCodeSkipReason as EngineSkipReason,
@@ -17,23 +16,25 @@ use fallow_engine::source::similar_code::{
 use fallow_engine::test_paths::is_test_code_path_str;
 use fallow_engine::{
     codeowners::CodeOwners,
+    programmatic::{AnalysisOptions, run},
     project_analysis::ProjectAnalysisArtifactOptions,
+    session::AnalysisSession,
     trace::{trace_file, trace_impact_closure_without_search},
 };
 use fallow_output::{
-    SimilarCodeAction, SimilarCodeActionType, SimilarCodeCacheStatus, SimilarCodeCacheSummary,
-    SimilarCodeCandidate, SimilarCodeCandidateSnapshot, SimilarCodeCompletion,
-    SimilarCodeCompletionStatus, SimilarCodeDiagnostic, SimilarCodeDiagnosticDomain,
-    SimilarCodeDomainOutcome, SimilarCodeEnrichmentAvailability, SimilarCodeEnrichmentState,
-    SimilarCodeGeneration, SimilarCodeGenerationParameters, SimilarCodeInspectOutput,
-    SimilarCodeInspectPacket, SimilarCodeInspectSchemaVersion, SimilarCodeLimits,
-    SimilarCodeLocation, SimilarCodeModelProvenance, SimilarCodeNamedReference, SimilarCodeOutput,
-    SimilarCodePhase, SimilarCodePhaseCompletion, SimilarCodePhaseStatus, SimilarCodeProvider,
-    SimilarCodeProviderProvenance, SimilarCodeReviewOutput, SimilarCodeReviewProvenance,
-    SimilarCodeReviewSchemaVersion, SimilarCodeReviewedCandidate, SimilarCodeSchemaVersion,
-    SimilarCodeScopeProvenance, SimilarCodeSideEffectHint, SimilarCodeSideEvidence,
-    SimilarCodeSimilarityBand, SimilarCodeSkip, SimilarCodeSkipReason, SimilarCodeVerdictInput,
-    SimilarCodeVerdictMatch, SimilarCodeVerificationStatus,
+    ProgrammaticError, SimilarCodeAction, SimilarCodeActionType, SimilarCodeCacheStatus,
+    SimilarCodeCacheSummary, SimilarCodeCandidate, SimilarCodeCandidateSnapshot,
+    SimilarCodeCompletion, SimilarCodeCompletionStatus, SimilarCodeDiagnostic,
+    SimilarCodeDiagnosticDomain, SimilarCodeDomainOutcome, SimilarCodeEnrichmentAvailability,
+    SimilarCodeEnrichmentState, SimilarCodeGeneration, SimilarCodeGenerationParameters,
+    SimilarCodeInspectOutput, SimilarCodeInspectPacket, SimilarCodeInspectSchemaVersion,
+    SimilarCodeLimits, SimilarCodeLocation, SimilarCodeModelProvenance, SimilarCodeNamedReference,
+    SimilarCodeOutput, SimilarCodePhase, SimilarCodePhaseCompletion, SimilarCodePhaseStatus,
+    SimilarCodeProvider, SimilarCodeProviderProvenance, SimilarCodeReviewOutput,
+    SimilarCodeReviewProvenance, SimilarCodeReviewSchemaVersion, SimilarCodeReviewedCandidate,
+    SimilarCodeSchemaVersion, SimilarCodeScopeProvenance, SimilarCodeSideEffectHint,
+    SimilarCodeSideEvidence, SimilarCodeSimilarityBand, SimilarCodeSkip, SimilarCodeSkipReason,
+    SimilarCodeVerdictInput, SimilarCodeVerdictMatch, SimilarCodeVerificationStatus,
 };
 use fallow_types::envelope::{ElapsedMs, ToolVersion};
 use globset::{GlobSet, GlobSetBuilder};
@@ -42,6 +43,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use super::ProgrammaticResult;
 use crate::analysis_context::{
     ProgrammaticAnalysisContext, changed_files_for_run, resolve_programmatic_analysis_context,
     workspace_roots_for_session,
@@ -49,9 +51,7 @@ use crate::analysis_context::{
 use crate::similar_code::{
     self, EmbeddingInput, EmbeddingResult, ProviderError, ReadyProvider, SimilarCodeProviderStatus,
 };
-use crate::{ProgrammaticError, SimilarCodeInspectOptions, SimilarCodeOptions};
-
-use super::ProgrammaticResult;
+use crate::{SimilarCodeInspectOptions, SimilarCodeOptions};
 use fallow_engine::programmatic::similar_code::{
     function_matches_snapshot_location, hex, output_location, raw_enrichment_availability,
     read_inspect_source,
@@ -1483,10 +1483,9 @@ fn finite_f64_to_u64(value: f64) -> u64 {
     }
 }
 
-fn load_session(analysis: &crate::AnalysisOptions) -> ProgrammaticResult<AnalysisSession> {
-    let entry = crate::run::ProgrammaticEntry::SimilarCode;
-    let run = crate::run::resolve_programmatic_run(analysis, &entry)?;
-    Ok(crate::run::runnable(&run, fallow_config::PlannedAnalysis::DeadCode)?.open_session())
+fn load_session(analysis: &AnalysisOptions) -> ProgrammaticResult<AnalysisSession> {
+    let run = run::resolve_programmatic_run(analysis, &run::ProgrammaticEntry::SimilarCode)?;
+    Ok(run::runnable(&run, fallow_config::PlannedAnalysis::DeadCode)?.open_session())
 }
 
 fn build_ignore_set(patterns: &[String]) -> ProgrammaticResult<GlobSet> {
@@ -2086,9 +2085,9 @@ mod tests {
 
     fn fixture_options(project: &Path) -> SimilarCodeOptions {
         SimilarCodeOptions {
-            analysis: crate::AnalysisOptions {
+            analysis: AnalysisOptions {
                 root: Some(project.to_path_buf()),
-                ..crate::AnalysisOptions::default()
+                ..AnalysisOptions::default()
             },
             threshold: Some(0.9),
             min_lines: Some(2),
@@ -2224,9 +2223,9 @@ mod tests {
         );
 
         let inspect_options = SimilarCodeInspectOptions {
-            analysis: crate::AnalysisOptions {
+            analysis: AnalysisOptions {
                 root: Some(project.clone()),
-                ..crate::AnalysisOptions::default()
+                ..AnalysisOptions::default()
             },
             snapshot: snapshot.clone(),
         };
@@ -2466,9 +2465,9 @@ mod tests {
     #[test]
     fn similar_code_scope_requires_one_endpoint_to_match_every_active_filter() {
         let root = tempfile::tempdir().unwrap();
-        let resolved = resolve_programmatic_analysis_context(&crate::AnalysisOptions {
+        let resolved = resolve_programmatic_analysis_context(&AnalysisOptions {
             root: Some(root.path().to_path_buf()),
-            ..crate::AnalysisOptions::default()
+            ..AnalysisOptions::default()
         })
         .unwrap();
         let options = SimilarCodeOptions {

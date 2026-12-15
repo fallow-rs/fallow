@@ -9,7 +9,8 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_api::{AnalysisOptions, AuditOptions, serialize_audit_programmatic_json};
+use fallow_api::{AuditOptions, serialize_audit_programmatic_json};
+use fallow_engine::programmatic::AnalysisOptions;
 
 use crate::common::{commit, git, run_audit, write};
 

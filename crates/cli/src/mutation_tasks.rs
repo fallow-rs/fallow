@@ -45,7 +45,7 @@ pub fn tasks(
     root: &Path,
     document: &AuthoredDocument,
     witness_values: &dyn Fn(&str, &str) -> Option<WitnessValues>,
-) -> Result<MutationTasksOutput, fallow_api::ProgrammaticError> {
+) -> Result<MutationTasksOutput, fallow_output::ProgrammaticError> {
     if report.kind.as_deref() == Some("mutation-plan") {
         return Err(report_input_error(
             "the file is a mutation plan, which has no test results; pass a saved `fallow mutation --format json` report",
@@ -286,7 +286,7 @@ fn task(
 fn authored_task(
     report: &SavedReport,
     entry: &fallow_output::AuthoredMutantResult,
-    spec: Option<&fallow_api::AuthoredMutantSpec>,
+    spec: Option<&fallow_mutation_runner::AuthoredMutantSpec>,
     current: Option<&(Vec<u8>, String)>,
 ) -> Option<MutationTask> {
     let result = entry.result.as_ref()?;

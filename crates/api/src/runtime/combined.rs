@@ -1,3 +1,4 @@
+use fallow_engine::duplicates::EngineCloneMetadata;
 use std::{path::PathBuf, time::Instant};
 
 use fallow_config::{PlannedAnalysis, WorkspaceInfo};
@@ -12,19 +13,20 @@ use fallow_output::{
 };
 use rustc_hash::FxHashSet;
 
-use crate::{
-    AnalysisOptions, CombinedOptions, CombinedProgrammaticOutput, ComplexityOptions,
-    DeadCodeOptions, DuplicationOptions, ProgrammaticError, Selection,
-    analysis_context::{changed_files_for_run, resolve_programmatic_analysis_context},
-    next_steps::{
-        audit_changed_applicable, default_workspace_ref, default_workspace_ref_for_workspaces,
-        setup_pointer_applicable, suggestions_enabled,
-    },
-    run::{
-        AnalysisSlot, ProgrammaticEntry, ResolveError, ResolvedRun, RouteSettings,
-        resolve_route_run_raw,
-    },
+use crate::analysis_context::{changed_files_for_run, resolve_programmatic_analysis_context};
+use crate::next_steps::{
+    audit_changed_applicable, default_workspace_ref, default_workspace_ref_for_workspaces,
+    setup_pointer_applicable, suggestions_enabled,
 };
+use crate::{CombinedOptions, ComplexityOptions, DeadCodeOptions, DuplicationOptions};
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::run::{
+    self, AnalysisSlot, ProgrammaticEntry, ResolveError, ResolvedRun, RouteSettings,
+    resolve_route_run_raw,
+};
+use fallow_output::ProgrammaticError;
+use fallow_output::runtime_output::CombinedProgrammaticOutput;
+use fallow_types::issue_filter_set::Selection;
 
 use super::{
     ProgrammaticResult, health_may_consume_dead_code_artifacts,
@@ -39,9 +41,10 @@ struct PreparedCombinedOptions {
 }
 
 struct CombinedSectionRun {
-    dead_code: Option<crate::DeadCodeProgrammaticOutput>,
-    duplication: Option<crate::DuplicationProgrammaticOutput>,
-    health: Option<crate::HealthProgrammaticOutput>,
+    dead_code: Option<fallow_output::runtime_output::DeadCodeProgrammaticOutput>,
+    duplication:
+        Option<fallow_output::runtime_output::DuplicationProgrammaticOutput<EngineCloneMetadata>>,
+    health: Option<fallow_output::runtime_output::HealthProgrammaticOutput>,
     root: PathBuf,
     workspaces: Option<Vec<WorkspaceInfo>>,
 }
@@ -63,14 +66,14 @@ struct DeadCodeSessionRun<'a> {
 /// failures, or analysis failures. When the dead-code or health section runs
 /// and the environment or `typeAware.enabled` turns on type-aware analysis
 /// that the options leave off, it returns
-/// [`super::TYPE_AWARE_CONFIG_UNSUPPORTED`].
-pub fn run_combined(options: &CombinedOptions) -> ProgrammaticResult<CombinedProgrammaticOutput> {
+/// [`fallow_engine::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED`].
+pub fn run_combined(
+    options: &CombinedOptions,
+) -> ProgrammaticResult<CombinedProgrammaticOutput<EngineCloneMetadata>> {
     if !(options.dead_code || options.duplication || options.health) {
-        return Err(
-            ProgrammaticError::new(crate::run::COMBINED_EMPTY_MESSAGE, 2)
-                .with_code("FALLOW_COMBINED_EMPTY")
-                .with_context("combined"),
-        );
+        return Err(ProgrammaticError::new(run::COMBINED_EMPTY_MESSAGE, 2)
+            .with_code("FALLOW_COMBINED_EMPTY")
+            .with_context("combined"));
     }
 
     let start = Instant::now();
@@ -170,7 +173,7 @@ fn resolve_combined_run(
         {
             super::health_config_load_error()
         }
-        _ => crate::run::programmatic_error(&err),
+        _ => run::programmatic_error(&err),
     })
 }
 
@@ -431,7 +434,9 @@ fn run_project_artifact_duplication(
     run: &CombinedProjectArtifactRun<'_>,
     duplication: super::duplication::DuplicationRunReport,
     section_start: Instant,
-) -> ProgrammaticResult<Option<crate::DuplicationProgrammaticOutput>> {
+) -> ProgrammaticResult<
+    Option<fallow_output::runtime_output::DuplicationProgrammaticOutput<EngineCloneMetadata>>,
+> {
     let CombinedProjectArtifactRun {
         options,
         resolved,
@@ -500,7 +505,7 @@ fn run_dead_code_with_optional_artifacts(
     ctx: &DeadCodeSessionRun<'_>,
     share_health: bool,
 ) -> ProgrammaticResult<(
-    Option<crate::DeadCodeProgrammaticOutput>,
+    Option<fallow_output::runtime_output::DeadCodeProgrammaticOutput>,
     Option<DeadCodeAnalysisArtifacts>,
 )> {
     let retain_artifacts = share_health
@@ -533,7 +538,9 @@ fn run_dead_code_with_optional_artifacts(
 fn run_combined_duplication(
     ctx: &DeadCodeSessionRun<'_>,
     share_dupes: bool,
-) -> ProgrammaticResult<Option<crate::DuplicationProgrammaticOutput>> {
+) -> ProgrammaticResult<
+    Option<fallow_output::runtime_output::DuplicationProgrammaticOutput<EngineCloneMetadata>>,
+> {
     if !ctx.options.duplication {
         return Ok(None);
     }
@@ -560,7 +567,7 @@ fn run_combined_health(
     share_health: bool,
     dead_code_artifacts: Option<DeadCodeAnalysisArtifacts>,
     pre_computed_duplication: Option<fallow_engine::duplicates::DuplicationReport>,
-) -> ProgrammaticResult<Option<crate::HealthProgrammaticOutput>> {
+) -> ProgrammaticResult<Option<fallow_output::runtime_output::HealthProgrammaticOutput>> {
     if !ctx.options.health {
         return Ok(None);
     }
@@ -655,9 +662,11 @@ fn analysis_with_effective_production(
 }
 
 fn combined_next_steps(
-    dead_code: Option<&crate::DeadCodeProgrammaticOutput>,
-    duplication: Option<&crate::DuplicationProgrammaticOutput>,
-    health: Option<&crate::HealthProgrammaticOutput>,
+    dead_code: Option<&fallow_output::runtime_output::DeadCodeProgrammaticOutput>,
+    duplication: Option<
+        &fallow_output::runtime_output::DuplicationProgrammaticOutput<EngineCloneMetadata>,
+    >,
+    health: Option<&fallow_output::runtime_output::HealthProgrammaticOutput>,
     root: &std::path::Path,
     workspaces: Option<&[WorkspaceInfo]>,
 ) -> Vec<fallow_types::output::NextStep> {
@@ -707,7 +716,7 @@ fn combined_next_steps(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::DuplicationMode;
+    use fallow_config::DetectionMode as DuplicationMode;
 
     #[test]
     fn health_reuses_combined_duplication_only_without_detector_overrides() {

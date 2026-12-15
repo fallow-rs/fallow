@@ -40,16 +40,19 @@
 use std::path::{Path, PathBuf};
 
 use fallow_api::{
-    AnalysisOptions, ArchitectureOptions, CombinedOptions, ComplexityOptions, DeadCodeOptions,
-    DuplicationOptions, FeatureFlagsOptions, Selection, Selector, SelectorSet, TraceExportOptions,
-    run_architecture, run_boundary_violations, run_circular_dependencies, run_combined,
-    run_dead_code, run_duplication, run_feature_flags, run_health, run_trace_export,
-    serialize_architecture_programmatic_json, serialize_boundary_violations_programmatic_json,
+    ArchitectureOptions, CombinedOptions, ComplexityOptions, DeadCodeOptions, DuplicationOptions,
+    FeatureFlagsOptions, TraceExportOptions, run_architecture, run_boundary_violations,
+    run_circular_dependencies, run_combined, run_dead_code, run_duplication, run_feature_flags,
+    run_health, run_trace_export, serialize_architecture_programmatic_json,
+    serialize_boundary_violations_programmatic_json,
     serialize_circular_dependencies_programmatic_json, serialize_combined_programmatic_json,
     serialize_dead_code_programmatic_json, serialize_duplication_programmatic_json,
     serialize_feature_flags_programmatic_json, serialize_health_programmatic_json,
     serialize_trace_export_programmatic_json,
 };
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_types::issue_filter_set::Selection;
+use fallow_types::rules::{Selector, SelectorSet};
 use serde_json::Value;
 
 /// Path to the committed schema, resolved from this crate's manifest dir so the

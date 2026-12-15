@@ -1,12 +1,11 @@
+use fallow_engine::duplicates::EngineCloneMetadata;
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use fallow_api::{
-    DupesReportPayload, DuplicationGrouping, DuplicationJsonOutputInput,
-    GroupedDuplicationJsonOutputInput,
-};
 use fallow_config::WorkspaceDiagnostic;
+use fallow_output::dupes_output::{DupesReportPayload, DuplicationGrouping};
+use fallow_output::json_output::{DuplicationJsonOutputInput, GroupedDuplicationJsonOutputInput};
 use fallow_types::duplicates::DuplicationReport;
 
 use crate::exit_codes::exit_invalid_input;
@@ -17,7 +16,7 @@ use crate::report::{emit_report_json, sink};
 /// they travel as one argument through the render chain.
 #[derive(Debug, Clone)]
 pub(super) struct DuplicationJsonRender<'a> {
-    pub(super) package_baselines: &'a [fallow_api::PackageBaselineStatus],
+    pub(super) package_baselines: &'a [fallow_output::PackageBaselineStatus],
     /// This run's view of the loaded duplication baseline, for baseline runs.
     pub(super) baseline_staleness: Option<fallow_output::BaselineStaleness>,
     /// Every gate this run evaluated, for the envelope's `gate_outcomes`.
@@ -35,7 +34,10 @@ pub(super) fn api_duplication_json_document(
     render: &DuplicationJsonRender<'_>,
     workspace_diagnostics: &[WorkspaceDiagnostic],
 ) -> Result<serde_json::Value, serde_json::Error> {
-    let payload = DupesReportPayload::from_report_with_fragments(report, render.include_fragments);
+    let payload = DupesReportPayload::<EngineCloneMetadata>::from_report_with_fragments(
+        report,
+        render.include_fragments,
+    );
     let next_steps = crate::report::suggestions::build_dupes_next_steps(
         &payload,
         root,
@@ -72,7 +74,10 @@ pub(super) fn print_duplication_json(
     workspace_diagnostics: &[WorkspaceDiagnostic],
     json_style: JsonStyle,
 ) -> ExitCode {
-    let payload = DupesReportPayload::from_report_with_fragments(report, render.include_fragments);
+    let payload = DupesReportPayload::<EngineCloneMetadata>::from_report_with_fragments(
+        report,
+        render.include_fragments,
+    );
     let next_steps = crate::report::suggestions::build_dupes_next_steps(
         &payload,
         root,
@@ -109,7 +114,9 @@ pub(super) fn print_duplication_json(
 
     let pretty = matches!(json_style, JsonStyle::Pretty);
     match sink::write_streamed_line(|writer| {
-        fallow_api::write_duplication_json_with_payload(writer, input, payload, pretty)
+        fallow_output::json_output::write_duplication_json_with_payload(
+            writer, input, payload, pretty,
+        )
     }) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -121,13 +128,16 @@ pub(super) fn print_duplication_json(
 
 pub(super) fn api_grouped_duplication_json_document(
     report: &DuplicationReport,
-    grouping: &DuplicationGrouping,
+    grouping: &DuplicationGrouping<EngineCloneMetadata>,
     root: &Path,
     elapsed: Duration,
     render: &DuplicationJsonRender<'_>,
     workspace_diagnostics: &[WorkspaceDiagnostic],
 ) -> Result<serde_json::Value, serde_json::Error> {
-    let payload = DupesReportPayload::from_report_with_fragments(report, render.include_fragments);
+    let payload = DupesReportPayload::<EngineCloneMetadata>::from_report_with_fragments(
+        report,
+        render.include_fragments,
+    );
     let next_steps = crate::report::suggestions::build_dupes_next_steps(
         &payload,
         root,

@@ -147,9 +147,9 @@ fn api_child() {
         return;
     };
     let options = fallow_api::DeadCodeOptions {
-        analysis: fallow_api::AnalysisOptions {
+        analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(PathBuf::from(root)),
-            ..fallow_api::AnalysisOptions::default()
+            ..fallow_engine::programmatic::AnalysisOptions::default()
         },
         ..fallow_api::DeadCodeOptions::default()
     };

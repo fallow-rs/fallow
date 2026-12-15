@@ -18,6 +18,9 @@ crate-type = ["cdylib"]
 doctest = false
 
 [dependencies]
+fallow-output = { workspace = true }
+fallow-config = { workspace = true }
+fallow-engine = { workspace = true }
 fallow-types = { workspace = true }
 fallow-api = { workspace = true, default-features = true }
 napi = { version = "3", features = ["serde-json", "tokio_rt"] }

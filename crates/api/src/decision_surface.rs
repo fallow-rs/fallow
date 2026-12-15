@@ -38,12 +38,10 @@
 //! true iff an id is in that set. An agent-proposed decision whose `signal_id` was
 //! never emitted is REJECTED. The agent proposes; the graph disposes.
 
-pub use fallow_output::{
-    Decision, DecisionCategory, DecisionSurface, TruncationNote, build_decision_surface_output,
+use fallow_output::{
+    Decision, DecisionCategory, DecisionSurface, ReviewDeltas, RoutingFacts, TruncationNote,
 };
 use xxhash_rust::xxh3::xxh3_64;
-
-use fallow_output::{ReviewDeltas, RoutingFacts};
 
 /// Default decision-surface cap (the working-memory limit). The surface holds at
 /// most this many ranked decisions; the rest collapse into a truncation note.

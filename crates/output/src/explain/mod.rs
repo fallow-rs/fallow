@@ -6,6 +6,15 @@
 
 use serde_json::Value;
 
+mod defaults;
+pub mod examples;
+mod guides;
+mod mirrored_directory;
+mod rationale;
+mod shared_state;
+
+pub use defaults::{default_rule_severities, is_rule_severity_key};
+
 /// Rule definition for SARIF `fullDescription` and JSON `_meta`.
 pub struct RuleDef {
     /// Canonical rule id, such as `fallow/unused-export` or
@@ -601,7 +610,7 @@ pub fn rule_config_key(rule: &RuleDef) -> Option<&'static str> {
 /// metrics, refactoring targets, runtime-coverage verdicts); a suppression
 /// token that is not a `rules.*` key (`code-duplication`, `feature-flag`)
 /// yields `None` too, so every returned key resolves in
-/// [`crate::schemas::default_rule_severities`].
+/// [`default_rule_severities`].
 ///
 /// Shared by `fallow schema` and the `fallow://issue-types` MCP resource so
 /// the two never disagree on which default severity a finding inherits.
@@ -624,14 +633,14 @@ pub fn rule_severity_key(rule: &RuleDef) -> Option<&'static str> {
             }
             _ => None,
         })?;
-    crate::schemas::is_rule_severity_key(candidate).then_some(candidate)
+    is_rule_severity_key(candidate).then_some(candidate)
 }
 
 /// Build the docs URL for a rule.
 #[must_use]
 pub fn rule_docs_url(rule: &RuleDef) -> String {
     let docs_path = rule_result_meta(rule).map_or(rule.docs_path, |meta| meta.meta_docs_path);
-    fallow_output::rule_docs_url(docs_path)
+    crate::rule_docs_url(docs_path)
 }
 
 fn rule_result_meta(rule: &RuleDef) -> Option<&'static fallow_types::issue_meta::IssueResultMeta> {
@@ -796,7 +805,7 @@ fn security_alias_id(normalized: &str) -> Option<&'static str> {
 /// stays. A rule without a text of its own uses its full description.
 #[must_use]
 pub fn rule_rationale(rule: &RuleDef) -> &'static str {
-    crate::explain_rationale::rule_rationale(rule.id).unwrap_or(rule.full)
+    rationale::rule_rationale(rule.id).unwrap_or(rule.full)
 }
 
 /// Return worked-example and fix guidance for a rule.
@@ -1077,8 +1086,8 @@ fn architecture_rule_guide(id: &str) -> Option<RuleGuide> {
             example: "`// fallow-ignore-next-line unused-export` appears above an export that another module imports, leaving no `unused-export` finding to suppress.",
             how_to_fix: "Remove the unused suppression comment. If a different finding is still intentional, replace it with a specific suppression for that rule.",
         },
-        id if crate::explain_guides::is_structure_rule(id) => {
-            return crate::explain_guides::structure_rule_guide(id);
+        id if guides::is_structure_rule(id) => {
+            return guides::structure_rule_guide(id);
         }
         "fallow/missing-suppression-reason" => RuleGuide {
             example: "`// fallow-ignore-next-line unused-export` omits a reason while `requireSuppressionReason` is enabled.",
@@ -1159,10 +1168,10 @@ fn health_runtime_rule_guide(id: &str) -> Option<RuleGuide> {
             how_to_fix: UNTESTED_FIX,
         },
         id if id.starts_with("fallow/runtime-") || id.starts_with("fallow/css-") => {
-            return crate::explain_guides::health_rule_guide(id);
+            return guides::health_rule_guide(id);
         }
         id if id.starts_with("fallow/coverage-intelligence-") => {
-            return crate::explain_guides::health_rule_guide(id);
+            return guides::health_rule_guide(id);
         }
         _ => return None,
     })
@@ -1193,7 +1202,7 @@ fn security_rule_guide(id: &str) -> Option<RuleGuide> {
             how_to_fix: "Rotate any real credentials, move them to a secret manager or environment variable, and make test placeholders clearly fake so they do not resemble real provider tokens.",
         },
         id if id.starts_with("security/") => RuleGuide {
-            example: crate::explain_rationale::security_category_example(id).unwrap_or(
+            example: rationale::security_category_example(id).unwrap_or(
                 "A `fallow security` candidate using this category as its SARIF rule ID, such as `security/sql-injection` for a matched SQL sink.",
             ),
             how_to_fix: "Inspect the trace before acting. Verify attacker control, missing sanitization, and runtime reachability, then switch to a safer API or add a reviewed suppression with a reason.",
@@ -1227,7 +1236,7 @@ fn fallback_rule_guide() -> RuleGuide {
 /// registered rule.
 pub fn explain_issue_type(
     issue_type: &str,
-) -> Result<fallow_output::ExplainOutput, crate::ProgrammaticError> {
+) -> Result<crate::ExplainOutput, crate::ProgrammaticError> {
     explain_with_labels(issue_type, |rule| {
         (rule_explain_name(rule), rule_explain_summary(rule))
     })
@@ -1240,27 +1249,27 @@ pub fn explain_issue_type(
 /// Returns a structured error for an unknown issue token.
 pub fn explain_issue_type_for_display(
     issue_type: &str,
-) -> Result<fallow_output::ExplainOutput, crate::ProgrammaticError> {
+) -> Result<crate::ExplainOutput, crate::ProgrammaticError> {
     explain_with_labels(issue_type, |rule| (rule.name, rule.short))
 }
 
 fn explain_with_labels(
     issue_type: &str,
     labels: impl FnOnce(&RuleDef) -> (&'static str, &'static str),
-) -> Result<fallow_output::ExplainOutput, crate::ProgrammaticError> {
+) -> Result<crate::ExplainOutput, crate::ProgrammaticError> {
     if matches!(issue_type, "shared-state" | "fallow/shared-state") {
-        return Ok(crate::shared_state_explain::explain());
+        return Ok(shared_state::explain());
     }
     if is_mirrored_directory_token(issue_type) {
-        return Ok(crate::mirrored_directory_explain::explain());
+        return Ok(mirrored_directory::explain());
     }
     let Some(rule) = rule_by_token(issue_type) else {
         return Err(unknown_explain_error(issue_type));
     };
     let guide = rule_guide(rule);
-    let (example_files, example_base_files) = crate::explain_examples::visible_example_files(rule);
+    let (example_files, example_base_files) = examples::visible_example_files(rule);
     let (name, summary) = labels(rule);
-    Ok(fallow_output::ExplainOutput {
+    Ok(crate::ExplainOutput {
         id: rule.id.to_string(),
         name: name.to_string(),
         summary: summary.to_string(),
@@ -1304,12 +1313,12 @@ pub fn serialize_explain_programmatic_json(
     analysis_run_id: Option<&str>,
 ) -> Result<serde_json::Value, crate::ProgrammaticError> {
     let output = explain_issue_type(issue_type)?;
-    fallow_output::serialize_explain_json_output(output, analysis_run_id)
+    crate::serialize_explain_json_output(output, analysis_run_id)
         .map_err(|error| {
             crate::ProgrammaticError::new(format!("JSON serialization error: {error}"), 2)
                 .with_code("json_serialization")
         })
-        .map(fallow_output::wire::into_report)
+        .map(crate::wire::into_report)
 }
 
 /// Structured error for an unrecognized `fallow explain` issue type, with
@@ -1799,26 +1808,24 @@ pub const SECURITY_RULES: &[RuleDef] = &[
 /// Build the `_meta` object for `fallow security --format json --explain`.
 #[must_use]
 pub fn security_meta() -> fallow_types::envelope::Meta {
-    fallow_output::security_meta(SECURITY_RULES.iter().map(|rule| {
-        fallow_output::SecurityRuleMeta {
-            id: rule.id,
-            name: rule.name,
-            description: rule.full,
-            docs_path: rule.docs_path,
-        }
+    crate::security_meta(SECURITY_RULES.iter().map(|rule| crate::SecurityRuleMeta {
+        id: rule.id,
+        name: rule.name,
+        description: rule.full,
+        docs_path: rule.docs_path,
     }))
 }
 
 /// Build the `_meta` object for `fallow coverage setup --json --explain`.
 #[must_use]
 pub fn coverage_setup_meta() -> Value {
-    fallow_output::coverage_setup_meta()
+    crate::coverage_setup_meta()
 }
 
 /// Build the `_meta` object for `fallow coverage analyze --format json --explain`.
 #[must_use]
 pub fn coverage_analyze_meta() -> Value {
-    fallow_output::coverage_analyze_meta()
+    crate::coverage_analyze_meta()
 }
 
 #[cfg(test)]
@@ -1826,5 +1833,4 @@ pub fn coverage_analyze_meta() -> Value {
     clippy::unwrap_used,
     reason = "registry tests intentionally index fixture JSON"
 )]
-#[path = "explain_tests.rs"]
 mod tests;

@@ -1,6 +1,18 @@
 //! Trusted discovery and canonicalization of the version-matched companion.
 
 use super::*;
+use fallow_engine::type_aware_setup::{installed_bundles, select_bundle, store_root};
+
+/// Find the companion for this version or the newest compatible installation.
+pub(super) fn find_setup_companion(store: &Path) -> Option<PathBuf> {
+    let bundles = installed_bundles(store);
+    let selected = select_bundle(
+        &bundles,
+        env!("CARGO_PKG_VERSION"),
+        TYPE_AWARE_PROTOCOL_VERSION,
+    )?;
+    find_sidecar_in(&selected.dir)
+}
 
 pub(super) fn canonicalize_root(root: &Path) -> Result<PathBuf, TypeAwareError> {
     dunce::canonicalize(root).map_err(|err| {
@@ -55,7 +67,7 @@ pub(super) fn discover_type_aware_sidecar_with_source(
     root: &Path,
 ) -> Result<Discovered, DiscoveryError> {
     let current_exe = std::env::current_exe().ok();
-    let store = crate::type_aware::setup_store::store_root();
+    let store = store_root();
     discover_type_aware_sidecar_from(
         non_empty_env("FALLOW_TYPE_AWARE_BIN").as_deref(),
         current_exe.as_deref(),
@@ -94,7 +106,7 @@ pub(super) fn discover_type_aware_sidecar_from(
         });
     }
 
-    if let Some(path) = setup_store.and_then(crate::type_aware::setup_store::find_setup_companion) {
+    if let Some(path) = setup_store.and_then(find_setup_companion) {
         return Ok(Discovered {
             path,
             from_setup_directory: true,
@@ -192,7 +204,7 @@ pub(super) fn find_installed_sidecar(current_exe: &Path) -> Option<PathBuf> {
     clippy::filetype_is_file,
     reason = "security-sensitive sidecar discovery accepts regular files only"
 )]
-pub fn find_sidecar_in(dir: &Path) -> Option<PathBuf> {
+fn find_sidecar_in(dir: &Path) -> Option<PathBuf> {
     let install_dir = dunce::canonicalize(dir).ok()?;
     binary_names(SIDECAR_BINARY).into_iter().find_map(|name| {
         let candidate = install_dir.join(name);

@@ -4,11 +4,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use fallow_api::run::{EnvSnapshot, EnvVar};
-use fallow_api::{
-    AnalysisOptions, CoverageInputs, ProgrammaticError, TYPE_AWARE_CONFIG_UNSUPPORTED,
-    load_health_config, resolve_coverage_inputs,
-};
+use fallow_api::{CoverageInputs, load_health_config, resolve_coverage_inputs};
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED;
+use fallow_engine::programmatic::run::{EnvSnapshot, EnvVar};
+use fallow_output::ProgrammaticError;
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
 use tokio_util::sync::CancellationToken;
@@ -322,10 +322,12 @@ fn json_success_with_limit(
 /// The type-aware choice of a typed call. The typed route runs only when the
 /// parameter does not request type-aware analysis, so it passes `false` on as
 /// an explicit opt-out, and `None` leaves the choice to the config.
-pub(super) fn typed_type_aware(param: Option<bool>) -> fallow_api::TypeAwareOptions {
-    fallow_api::TypeAwareOptions {
+pub(super) fn typed_type_aware(
+    param: Option<bool>,
+) -> fallow_engine::programmatic::TypeAwareOptions {
+    fallow_engine::programmatic::TypeAwareOptions {
         enabled: param,
-        ..fallow_api::TypeAwareOptions::default()
+        ..fallow_engine::programmatic::TypeAwareOptions::default()
     }
 }
 
@@ -413,7 +415,7 @@ pub(super) fn baselines_config_project(baselines: &str) -> tempfile::TempDir {
         format!(r#"{{"baselines":{baselines}}}"#),
     )
     .expect("write config");
-    let dead = fallow_api::BaselineData::from_results_with_identity(
+    let dead = fallow_engine::baseline::BaselineData::from_results_with_identity(
         &fallow_types::results::AnalysisResults::default(),
         project.path(),
         fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
@@ -423,8 +425,10 @@ pub(super) fn baselines_config_project(baselines: &str) -> tempfile::TempDir {
         serde_json::json!({"version": 4, "dead_code": dead}).to_string(),
     )
     .expect("write dead-code baseline");
-    let settings =
-        fallow_api::BaselineSettings::dupes(&fallow_api::DuplicatesConfig::default(), false);
+    let settings = fallow_engine::baseline::BaselineSettings::dupes(
+        &fallow_config::DuplicatesConfig::default(),
+        false,
+    );
     let dupes = serde_json::json!({
         "version": 4,
         "dupes": {"settings": settings, "normalized_clone_fingerprints": []}

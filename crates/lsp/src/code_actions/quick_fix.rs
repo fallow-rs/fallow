@@ -1,11 +1,8 @@
 use crate::diagnostics::FIRST_LINE_RANGE;
-use fallow_api::{
-    EditorAnalysisResults as AnalysisResults,
-    fix_plan::{
-        AppliedFix, EditPlan, FixSelection, PlanRequest, catalog::CatalogTarget,
-        exports::ExportKind, plan_at,
-    },
-};
+use crate::editor::EditorAnalysisResults as AnalysisResults;
+use fallow_engine::fix_plan::catalog::CatalogTarget;
+use fallow_engine::fix_plan::exports::ExportKind;
+use fallow_engine::fix_plan::{AppliedFix, EditPlan, FixSelection, PlanRequest, plan_at};
 use ls_types::*;
 use std::path::Path;
 
@@ -233,7 +230,7 @@ pub(super) fn catalog_actions(
         })
         .collect()
 }
-fn catalog_entry_action_title(entry: &fallow_api::editor_results::UnusedCatalogEntry) -> String {
+fn catalog_entry_action_title(entry: &crate::editor::editor_results::UnusedCatalogEntry) -> String {
     if entry.catalog_name == "default" {
         format!("Remove unused catalog entry `{}`", entry.entry_name)
     } else {
@@ -245,7 +242,7 @@ fn catalog_entry_action_title(entry: &fallow_api::editor_results::UnusedCatalogE
 }
 
 fn catalog_entry_diagnostic_message(
-    entry: &fallow_api::editor_results::UnusedCatalogEntry,
+    entry: &crate::editor::editor_results::UnusedCatalogEntry,
 ) -> String {
     if entry.catalog_name == "default" {
         format!(
@@ -335,7 +332,7 @@ mod tests {
     }
     use std::path::PathBuf;
 
-    use fallow_api::editor_results::{
+    use crate::editor::editor_results::{
         UnusedExport, UnusedFile, UnusedFileFinding, UnusedTypeFinding,
     };
 
@@ -365,8 +362,8 @@ mod tests {
         name: &str,
         line: u32,
         col: u32,
-    ) -> fallow_api::editor_results::UnusedExportFinding {
-        fallow_api::editor_results::UnusedExportFinding::with_actions(UnusedExport {
+    ) -> crate::editor::editor_results::UnusedExportFinding {
+        crate::editor::editor_results::UnusedExportFinding::with_actions(UnusedExport {
             path: path.to_path_buf(),
             export_name: name.to_string(),
             is_type_only: false,
@@ -896,7 +893,7 @@ mod tests {
         assert!(delete_ca.title.contains("Delete"));
     }
 
-    use fallow_api::editor_results::{UnusedCatalogEntry, UnusedCatalogEntryFinding};
+    use crate::editor::editor_results::{UnusedCatalogEntry, UnusedCatalogEntryFinding};
 
     fn make_catalog_entry(
         name: &str,
@@ -1275,7 +1272,7 @@ mod tests {
         assert_eq!(edits[1].new_text, "catalog: {}");
     }
 
-    use fallow_api::editor_results::{EmptyCatalogGroup, EmptyCatalogGroupFinding};
+    use crate::editor::editor_results::{EmptyCatalogGroup, EmptyCatalogGroupFinding};
 
     fn make_empty_group(name: &str, line: u32) -> EmptyCatalogGroupFinding {
         make_empty_group_in_file(name, PathBuf::from("pnpm-workspace.yaml"), line)

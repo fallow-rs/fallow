@@ -13,7 +13,9 @@ use fallow_types::workspace::WorkspaceDiagnostic;
 
 use super::ProgrammaticResult;
 use crate::analysis_context::ProgrammaticAnalysisContext;
-use crate::{ProgrammaticError, Selection, SelectorSet};
+use fallow_output::ProgrammaticError;
+use fallow_types::issue_filter_set::Selection;
+use fallow_types::rules::SelectorSet;
 
 /// What the run learned from its dead-code baseline.
 pub(super) struct LoadedDeadCodeBaseline {

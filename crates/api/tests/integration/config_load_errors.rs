@@ -11,10 +11,11 @@
 use std::path::{Path, PathBuf};
 
 use fallow_api::{
-    AnalysisOptions, CombinedOptions, DeadCodeOptions, ProgrammaticError, TypeAwareOptions,
-    load_health_config, run_combined, run_dead_code,
+    CombinedOptions, DeadCodeOptions, load_health_config, run_combined, run_dead_code,
 };
 use fallow_config::FallowConfig;
+use fallow_engine::programmatic::{AnalysisOptions, TypeAwareOptions};
+use fallow_output::ProgrammaticError;
 
 use crate::common::{rerun_without_env, write};
 

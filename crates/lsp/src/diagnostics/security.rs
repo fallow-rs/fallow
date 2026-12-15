@@ -17,8 +17,8 @@ use ls_types::{
     CodeDescription, Diagnostic, DiagnosticSeverity, NumberOrString, Position, Range, Uri,
 };
 
-use fallow_api::EditorAnalysisResults as AnalysisResults;
-use fallow_api::editor_results::{SecurityFinding, SecurityFindingKind};
+use crate::editor::EditorAnalysisResults as AnalysisResults;
+use crate::editor::editor_results::{SecurityFinding, SecurityFindingKind};
 
 use crate::position::PositionMapper;
 
@@ -42,7 +42,7 @@ pub fn security_label(finding: &SecurityFinding) -> String {
             let title = finding
                 .category
                 .as_deref()
-                .and_then(fallow_api::editor_security::security_catalogue_title)
+                .and_then(fallow_engine::dead_code::security_catalogue_title)
                 .or(finding.category.as_deref())
                 .unwrap_or("tainted-sink");
             match finding.cwe {
@@ -152,7 +152,7 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    use fallow_api::editor_results::{
+    use crate::editor::editor_results::{
         SecurityFinding, SecurityFindingKind, SecurityReachability, SecuritySeverity,
         TaintConfidence,
     };
@@ -171,7 +171,7 @@ mod tests {
             stable_finding_id: None,
             stable_group_id: None,
             stable_id_input: None,
-            candidate: fallow_api::editor_results::SecurityCandidate::default(),
+            candidate: crate::editor::editor_results::SecurityCandidate::default(),
             taint_flow: None,
             attack_surface: None,
             kind: SecurityFindingKind::TaintedSink,
@@ -206,7 +206,7 @@ mod tests {
             stable_finding_id: None,
             stable_group_id: None,
             stable_id_input: None,
-            candidate: fallow_api::editor_results::SecurityCandidate::default(),
+            candidate: crate::editor::editor_results::SecurityCandidate::default(),
             taint_flow: None,
             attack_surface: None,
             kind: SecurityFindingKind::ClientServerLeak,

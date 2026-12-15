@@ -29,7 +29,7 @@ const CAPABILITY_SCHEMA_PATH = "npm/fallow/capabilities.json";
 const ISSUE_REGISTRY_PATH = "npm/fallow/issue-registry.json";
 const OUTPUT_SCHEMA_PATH = "docs/output-schema.json";
 const CLI_REFERENCE_PATH = "docs/cli-reference.json";
-const SIMILAR_CODE_SNAPSHOT_SCHEMA_PATH = "crates/api/similar-code-snapshot-schema.json";
+const SIMILAR_CODE_SNAPSHOT_SCHEMA_PATH = "crates/mcp/similar-code-snapshot-schema.json";
 /**
  * The maintainer copy in `.agents/skills/fallow` is not a target here. The
  * adapter generator mirrors it from the released tree, so the released tree

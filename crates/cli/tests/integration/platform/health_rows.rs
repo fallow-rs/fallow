@@ -41,7 +41,7 @@ proptest! {
                 "findings": [{ "path": path, "line": line, "name": "work" }]
             }]
         });
-        let markdown = fallow_api::build_health_groups_markdown(&envelope, &root);
+        let markdown = fallow_output::build_health_groups_markdown(&envelope, &root);
         let row = format!("| `{}:{line}` | `work` |", segments.join("/"));
         prop_assert!(markdown.contains(&row), "root {} path {}:\n{}", root, path, markdown);
     }

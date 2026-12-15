@@ -1,4 +1,5 @@
 use fallow_config::{AuditGate, FallowConfig, HealthConfig};
+use fallow_engine::duplicates::EngineCloneMetadata;
 use fallow_types::output_format::OutputFormat;
 
 use super::*;
@@ -441,7 +442,7 @@ fn workspace_modes_audit_options(root: &Path) -> AuditOptions {
 }
 
 fn assert_audit_sections_follow_modes(
-    output: AuditProgrammaticOutput,
+    output: AuditProgrammaticOutput<EngineCloneMetadata>,
     modes: ProductionModesMask,
     mask: u8,
 ) {

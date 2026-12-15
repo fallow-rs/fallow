@@ -69,13 +69,13 @@ pub struct MutationEvidence {
 /// results, so it is refused.
 pub fn read_mutation_evidence(
     path: &Path,
-) -> Result<MutationEvidence, fallow_api::ProgrammaticError> {
+) -> Result<MutationEvidence, fallow_output::ProgrammaticError> {
     parse_mutation_evidence(&read_report_bytes(path)?)
 }
 
 fn parse_mutation_evidence(
     bytes: &[u8],
-) -> Result<MutationEvidence, fallow_api::ProgrammaticError> {
+) -> Result<MutationEvidence, fallow_output::ProgrammaticError> {
     let run: SavedRun = serde_json::from_slice(bytes).map_err(|error| {
         report_input_error(format!(
             "the file is not a `fallow mutation --format json` report: {error}"

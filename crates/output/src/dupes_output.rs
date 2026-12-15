@@ -803,15 +803,15 @@ const CODECLIMATE_FRAGMENT_PREFIX_CHARS: usize = 64;
     clippy::cast_possible_truncation,
     reason = "line numbers are bounded by source size"
 )]
-pub fn build_duplication_codeclimate(
+pub fn build_duplication_codeclimate<M: CloneMetadata>(
     report: &DuplicationReport,
     root: &Path,
-    fingerprint_for: impl Fn(&CloneGroup) -> String,
 ) -> Vec<CodeClimateIssue> {
+    let (fingerprints, _) = M::fingerprints(&report.clone_groups);
     let mut issues = Vec::new();
 
     for group in &report.clone_groups {
-        let clone_fingerprint = fingerprint_for(group);
+        let clone_fingerprint = M::fingerprint_for_group(&fingerprints, group);
         let token_str = group.token_count.to_string();
         let line_count_str = group.line_count.to_string();
         let fragment_prefix: String = group

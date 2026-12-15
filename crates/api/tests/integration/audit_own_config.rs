@@ -8,7 +8,9 @@
     reason = "tests use expect to keep fixture setup concise"
 )]
 
-use fallow_api::{AnalysisOptions, AuditGate, AuditOptions, serialize_audit_programmatic_json};
+use fallow_api::{AuditOptions, serialize_audit_programmatic_json};
+use fallow_config::AuditGate;
+use fallow_engine::programmatic::AnalysisOptions;
 use serde_json::Value;
 
 use crate::common::{commit, git, run_audit, write};

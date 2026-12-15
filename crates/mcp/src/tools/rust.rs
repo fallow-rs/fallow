@@ -29,7 +29,7 @@ use crate::params::{
     AnalyzeParams, ArchitectureParams, FindDupesParams, HealthParams, MutationInspectParams,
     MutationPlanParams,
 };
-use fallow_api::MutationRunScope;
+use fallow_mutation_runner::MutationRunScope;
 
 use super::mutation::plan_scope;
 use super::{run_tool, typed_validation_error_body, validation_error_body};
@@ -622,7 +622,7 @@ mod tests {
         let report = dir.join("report.json");
         std::fs::write(&report, stdout).expect("write report");
         let stub = dir.join("cargo-fallow");
-        fallow_api::stub_executable::write_stub_executable(
+        fallow_engine::stub_executable::write_stub_executable(
             &stub,
             &format!(
                 "#!/bin/sh\ncat '{}'\nexit {exit_code}\n",

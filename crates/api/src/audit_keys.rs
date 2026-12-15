@@ -17,6 +17,7 @@ pub use styling::{
 use collection::AuditCollection;
 
 use fallow_config::{ResolvedConfig, Severity};
+use fallow_engine::module_graph::relative_key_path;
 use fallow_types::envelope::AuditIntroduced;
 use fallow_types::identity::{IdentifiedFinding, IdentityPaths, dead_code_occurrence_keys};
 
@@ -570,10 +571,6 @@ pub(crate) fn unescape_key_part(part: &str) -> String {
 fn escape_key_part(path: &str) -> String {
     path.replace('%', "%25").replace(':', "%3A")
 }
-
-/// Canonical path form used inside attribution keys. The engine owns the one
-/// implementation, because its module-graph maps use the same keys.
-pub use fallow_engine::module_graph::relative_key_path;
 
 /// The audit keys of one finding collection, in collection order.
 ///
@@ -1762,9 +1759,7 @@ pub fn set_stale_suppression_audit_attribution(
         .iter_mut()
         .filter(|issue| STALE_SUPPRESSION_CHECK_NAMES.contains(&issue.check_name.as_str()));
     for (issue, introduced) in stale_issues.zip(introduced) {
-        issue.audit = Some(crate::dead_code_codeclimate::audit_review_context(
-            introduced,
-        ));
+        issue.audit = Some(fallow_output::audit_review_context(introduced));
     }
 }
 
@@ -1850,7 +1845,7 @@ pub fn annotate_domain_demotions_json(
     json: &mut serde_json::Value,
     collection: &str,
     demoted: impl IntoIterator<Item = bool>,
-    reason: crate::CloneDemotionReason,
+    reason: fallow_output::dupes_output::CloneDemotionReason,
 ) {
     let Some(items) = json
         .get_mut(collection)

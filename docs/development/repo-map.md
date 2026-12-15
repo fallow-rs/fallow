@@ -21,13 +21,13 @@ Use this file for a fast architectural map before editing or reviewing.
   helpers.
 - `crates/report-protocol/`: language-neutral report contract (error document,
   gate outcomes, exit codes). It depends on no workspace crate.
-- `crates/api/`: workspace programmatic facade and typed run entry points.
+- `crates/api/`: typed programmatic runs and semantic companion support.
 - `crates/connect/`: HTTP clients, cloud authentication, CI posting, telemetry, feedback, and type-aware setup.
 - `crates/cli/`: CLI commands, fixes, terminal output, and format dispatch.
 - `crates/lsp/`: diagnostics, code actions, code lens, and hover.
 - `crates/mcp/`: agent-facing MCP tools over shared APIs with explicit CLI
   fallbacks.
-- `crates/napi/`: Node.js bindings over the workspace programmatic facade.
+- `crates/napi/`: Node.js bindings for programmatic runs.
 - `crates/multicall/`: packaged binary entry that dispatches CLI, LSP, and MCP
   modes.
 - `packaging/crates-io/fallow/`: the `fallow` crate on crates.io. It is outside
@@ -64,8 +64,7 @@ Find the first incorrect stage before editing:
 - Reachability and re-export propagation belong in `crates/graph/src/graph/`.
 - Detection and cross-reference behavior belongs in `crates/core/src/analyze/`
   or command-neutral engine code.
-- Contract shape belongs in `crates/output/` and format assembly in
-  `crates/api/` or `crates/cli/`.
+- Report contracts and shared formatters belong in `crates/output/`.
 - Host-specific behavior belongs in MCP, LSP, editor, action, or CI adapters.
 
 ## High-value paths
@@ -119,11 +118,17 @@ Find the first incorrect stage before editing:
   use it. Do not add a private copy. A caller that must also skip other paths
   adds them on top.
 - `crates/api/src/runtime/`: typed programmatic run entry points.
+- `crates/output/src/explain/` contains rule descriptions and examples.
+- `crates/output/src/released_skills.rs` reads the skills that
+  `crates/output/build/embed_skills.rs` embeds for the CLI and MCP.
 - `crates/output/src/issue_contract.rs`: output-facing issue metadata.
 - `crates/output/src/root_envelopes.rs`: root envelope policy.
 
 ### Integrations
 
+- `crates/cli/src/doctor/` checks project readiness and renders the report.
+- `crates/lsp/src/editor/` manages analysis sessions and editor results.
+- `crates/mcp/src/schemas.rs` supplies schema resources.
 - `crates/cli/src/report/`: CLI output formats.
 - `crates/mcp/src/tools/`: MCP tools and adapters.
 - `crates/mcp/src/tools/run_inputs.rs`: the API call of each typed tool, with

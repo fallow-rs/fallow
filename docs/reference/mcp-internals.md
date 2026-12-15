@@ -45,7 +45,7 @@ task route too. A tool without `root`, such as `explain`, needs no roots.
   with the same missing-root rule.
 - An existing regular file at `save_baseline`, `save_regression_baseline` or
   `save_snapshot`, also behind a symlink, must be a file that fallow saves:
-  `fallow_api::is_saved_baseline`, a `VitalSignsSnapshot`, or a regression
+  `fallow_engine::baseline::saved_file::is_saved_baseline`, a `VitalSignsSnapshot`, or a regression
   baseline. An empty or unreadable file is refused.
 - `FALLOW_MCP_ALLOW_ANY_ROOT=1` turns the root check off. The save-target
   check stays on.
@@ -78,9 +78,9 @@ Sources of truth:
   strings served by the `fallow://tools/{name}` guide template.
 - Catalogue, explanation, task-matrix, and schema payloads use shared crates:
   `fallow_types::mcp_manifest`
-  (tools), `fallow_api::explain` plus `fallow_types::issue_meta` (issue types,
+  (tools), `fallow_output::explain` plus `fallow_types::issue_meta` (issue types,
   explain index, explain documents), `fallow_types::task_matrix` (task
-  matrix), and `fallow_api::schemas` (config, plugin, and rule-pack JSON
+  matrix), and `crates/mcp/src/schemas.rs` (config, plugin, and rule-pack JSON
   Schemas, plus zero-config rule severities). `fallow schema` reads the same
   sources, so the `mcp_resources`, `mcp_tools`, `issue_types`, and
   `task_matrix` manifest blocks and the resources agree by construction.
@@ -134,7 +134,7 @@ The server serves the released skills (`npm/fallow/skills/<name>/`) through
 the skills extension (`io.modelcontextprotocol/skills`, SEP-2640). A client
 gets the skill of the same version as the tools, with no separate install.
 
-- `crates/api/build/embed_skills.rs` embeds the skill files at build time.
+- `crates/output/build/embed_skills.rs` embeds the skill files at build time.
   `fallow agent install` writes the same table to disk.
 - `crates/mcp/src/skills.rs` answers `skills/list` and `skills/get`, and
   serves each file through `resources/read` at `skill://<name>/<path>`. Each
@@ -318,7 +318,7 @@ gets the skill of the same version as the tools, with no separate install.
   `kind: "dead-code"` result. Drift invariant I2 compares the CLI,
   `fallow_api` and both MCP paths for this command.
 - `mutation_plan` and `mutation_inspect` are the read-only halves of
-  `fallow mutation`. `mutation_plan` calls `fallow_api::plan_mutation` in
+  `fallow mutation`. `mutation_plan` calls `fallow_mutation_runner::plan_mutation` in
   process and serializes with
   `fallow_output::serialize_mutation_plan_json_output`, so its envelope is the
   `fallow mutation --plan` JSON, with `kind: "mutation-plan"`. Its

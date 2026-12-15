@@ -46,7 +46,7 @@ use fallow_output::{
 #[cfg(test)]
 use survivors_input::load_candidate_map;
 
-pub use fallow_api::SecurityGateMode;
+pub use fallow_output::security_output::SecurityGateMode;
 
 #[path = "security_base_cache.rs"]
 mod base_cache;

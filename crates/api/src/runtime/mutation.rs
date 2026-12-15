@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use super::ProgrammaticResult;
-use crate::{MutationProgressSink, MutationRunOptions};
 use fallow_mutation_runner::type_aware::{TypecheckFile, TypecheckOutcome, Typechecker};
+use fallow_mutation_runner::{MutationProgressSink, MutationRunOptions};
 use fallow_output::MutationReport;
 
 struct SemanticCompanion;
@@ -40,7 +40,7 @@ pub fn run_mutation(options: &MutationRunOptions) -> ProgrammaticResult<Mutation
     run_mutation_with_progress(options, &|_| {})
 }
 
-/// [`run_mutation`] that sends a [`crate::MutationProgress`] event at the start of
+/// [`run_mutation`] that sends a [`fallow_mutation_runner::MutationProgress`] event at the start of
 /// each run phase and after each finished mutant.
 ///
 /// The events arrive on the calling thread and on the scheduler worker

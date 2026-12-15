@@ -3733,7 +3733,7 @@ mod tests {
     #[cfg(unix)]
     fn stub_binary(dir: &std::path::Path, name: &str, script: &str) -> String {
         let path = dir.join(name);
-        fallow_api::stub_executable::write_stub_executable(&path, script);
+        fallow_engine::stub_executable::write_stub_executable(&path, script);
         path.display().to_string()
     }
 

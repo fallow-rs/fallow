@@ -3,6 +3,8 @@
 mod discovery;
 mod process;
 mod session;
+#[cfg(test)]
+mod setup_store_tests;
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -27,11 +29,11 @@ use discovery::canonical_sidecar_path;
 use discovery::discover_type_aware_sidecar_from;
 #[cfg(all(test, unix))]
 use discovery::find_installed_sidecar;
+pub use discovery::protocol_mismatch_hint;
 use discovery::{
     canonicalize_root, discover_type_aware_sidecar, discover_type_aware_sidecar_with_source,
     non_empty_env,
 };
-pub use discovery::{find_sidecar_in, protocol_mismatch_hint};
 #[cfg(all(test, windows))]
 use process::sidecar_command_with_script;
 use process::{
@@ -222,7 +224,7 @@ fn discovery_source_label(
     from_setup_directory: bool,
 ) -> &'static str {
     if from_setup_directory {
-        return super::setup_store::SETUP_DIRECTORY_SOURCE;
+        return fallow_engine::type_aware_setup::SETUP_DIRECTORY_SOURCE;
     }
     if !override_set {
         return "installed-sibling";
@@ -562,7 +564,7 @@ mod tests {
 
     #[test]
     fn discovery_checks_the_override_then_the_sibling_then_the_setup_directory() {
-        use crate::type_aware::setup_store::tests::write_install;
+        use super::setup_store_tests::write_install;
 
         let store = tempfile::tempdir().expect("temporary setup directory");
         let installed = write_install(

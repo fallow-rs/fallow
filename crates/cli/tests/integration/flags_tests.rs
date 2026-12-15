@@ -1026,10 +1026,10 @@ fn retirement_output_snapshots_for_every_format() {
 fn the_api_route_builds_the_same_retirement_block_as_the_cli() {
     let cli = vendor_json(&[]);
     let options = fallow_api::FeatureFlagsOptions {
-        analysis: fallow_api::AnalysisOptions {
+        analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(fixture_path("flags-vendor")),
             no_cache: true,
-            ..fallow_api::AnalysisOptions::default()
+            ..fallow_engine::programmatic::AnalysisOptions::default()
         },
         top: None,
         retirement: Some(fallow_api::FeatureFlagsRetirementOptions {

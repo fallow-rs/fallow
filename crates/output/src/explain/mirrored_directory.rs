@@ -1,7 +1,7 @@
 //! Explain the mirrored directory pairs of `fallow dupes`. A pair is a
 //! grouping of clone families, not a rule with a severity of its own.
-pub fn explain() -> fallow_output::ExplainOutput {
-    fallow_output::ExplainOutput {
+pub fn explain() -> crate::ExplainOutput {
+    crate::ExplainOutput {
         id: "fallow/mirrored-directory".to_owned(),
         name: "Mirrored directory".to_owned(),
         summary: "Two directories whose same-named files are mostly copies".to_owned(),

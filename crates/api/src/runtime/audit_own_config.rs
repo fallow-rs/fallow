@@ -6,7 +6,8 @@ use fallow_config::{PlannedAnalysis, ResolvedConfig, Severity};
 use fallow_types::results::AnalysisResults;
 use rustc_hash::FxHashSet;
 
-use crate::{AnalysisOptions, AuditOptions, TypeAwareOptions};
+use crate::AuditOptions;
+use fallow_engine::programmatic::{AnalysisOptions, TypeAwareOptions, run};
 
 /// The inputs of one base pass under the config of the base commit.
 pub(super) struct BaseOwnConfigInput<'a> {
@@ -108,10 +109,8 @@ fn base_config_reporting_unused_code(
         config_path: base_config_path.map(Path::to_path_buf),
         ..input.base_analysis.clone()
     };
-    let run =
-        crate::run::resolve_programmatic_run(&analysis, &crate::run::ProgrammaticEntry::DeadCode)
-            .ok()?;
-    let config = crate::run::runnable(&run, PlannedAnalysis::DeadCode)
+    let run = run::resolve_programmatic_run(&analysis, &run::ProgrammaticEntry::DeadCode).ok()?;
+    let config = run::runnable(&run, PlannedAnalysis::DeadCode)
         .ok()?
         .config();
     let rules = &config.rules;

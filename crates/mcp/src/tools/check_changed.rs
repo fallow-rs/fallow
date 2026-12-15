@@ -1,11 +1,10 @@
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use fallow_api::run::EnvSnapshot;
-use fallow_api::{
-    AnalysisOptions, DeadCodeOptions, Selection, run_dead_code,
-    serialize_dead_code_programmatic_json,
-};
+use fallow_api::{DeadCodeOptions, run_dead_code, serialize_dead_code_programmatic_json};
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::run::EnvSnapshot;
+use fallow_types::issue_filter_set::Selection;
 use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 

@@ -41,7 +41,7 @@ use fallow_types::sourced::Sourced;
 pub use pick::{PerAnalysis, ProductionInputs, decide_production};
 
 use crate::project_config::{
-    ConfigChainSnapshot, DuplicationScope, ProductionModes, ResolveOptions,
+    ConfigChainSnapshot, DuplicationScope, ProductionModes, ProjectConfig, ResolveOptions,
 };
 use crate::session::AnalysisSession;
 use steps::{GivenSettings, ModeEntry};
@@ -429,18 +429,14 @@ impl<'run> Runnable<'run> {
         let entry = self.entry();
         let mut config = entry.config.clone();
         adjustments.apply(&mut config);
-        let project = ModeEntry {
+        let project = ProjectConfig {
             config,
-            inputs: entry.inputs.clone(),
-            inputs_before_resolve: entry.inputs_before_resolve.clone(),
+            path: self.run.config_file.value().clone(),
             workspaces: entry.workspaces.clone(),
             workspace_diagnostics: entry.workspace_diagnostics.clone(),
-            workspace_discovery_ms: entry.workspace_discovery_ms,
-        }
-        .into_project_config(
-            self.run.config_file.value().clone(),
-            self.duplication_scope(),
-        );
+            workspace_discovery_ms: Some(entry.workspace_discovery_ms),
+            duplication: self.duplication_scope(),
+        };
         AnalysisSession::from_project_config(project, walked)
     }
 

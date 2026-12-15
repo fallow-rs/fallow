@@ -16,7 +16,7 @@ fn stub(dir: &Path, name: &str, stdout: &str) -> PathBuf {
     let report = dir.join(format!("{name}.json"));
     std::fs::write(&report, stdout).expect("write report");
     let binary = dir.join(name);
-    fallow_api::stub_executable::write_stub_executable(
+    fallow_engine::stub_executable::write_stub_executable(
         &binary,
         &format!(
             "#!/bin/sh\necho \"$@\" > '{}'\ncat '{}'\n",

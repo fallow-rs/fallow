@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use fallow_api::{
+use fallow_output::explain::{
     AUDIT_RULES, CHECK_RULES, DUPES_RULES, FLAGS_RULES, HEALTH_RULES, MUTATION_RULES,
     SECURITY_RULES, bare_rule_id,
 };
@@ -247,7 +247,7 @@ fn explain_index_lists_every_rule_with_its_template_uri() {
     assert_eq!(json["template"], "fallow://explain/{issue_type}");
     let rows = json["issue_types"].as_array().expect("issue_types array");
     let listed: BTreeSet<&str> = rows.iter().filter_map(|r| r["uri"].as_str()).collect();
-    for rule in fallow_api::all_rules() {
+    for rule in fallow_output::explain::all_rules() {
         let uri = format!("fallow://explain/{}", bare_rule_id(rule));
         assert!(listed.contains(uri.as_str()), "index missing {uri}");
     }
@@ -273,21 +273,15 @@ fn task_matrix_resource_projects_rows_without_probe() {
 #[test]
 fn schema_resources_equal_the_cli_schema_documents_plus_version() {
     for (uri, expected) in [
-        (
-            "fallow://schema/config",
-            fallow_api::schemas::config_schema(),
-        ),
-        (
-            "fallow://schema/plugin",
-            fallow_api::schemas::plugin_schema(),
-        ),
+        ("fallow://schema/config", crate::schemas::config_schema()),
+        ("fallow://schema/plugin", crate::schemas::plugin_schema()),
         (
             "fallow://schema/rule-pack",
-            fallow_api::schemas::rule_pack_schema(),
+            crate::schemas::rule_pack_schema(),
         ),
         (
             "fallow://schema/similar-code-snapshot",
-            fallow_api::schemas::similar_code_snapshot_schema(),
+            crate::schemas::similar_code_snapshot_schema(),
         ),
     ] {
         let json = read_json(uri);
@@ -536,7 +530,7 @@ fn a_typo_and_an_undocumented_tool_are_distinguishable() {
 
 #[test]
 fn every_registered_rule_resolves_through_the_explain_template() {
-    for rule in fallow_api::all_rules() {
+    for rule in fallow_output::explain::all_rules() {
         for token in [bare_rule_id(rule), rule.id] {
             let uri = format!("fallow://explain/{token}");
             let json = read_json(&uri);
@@ -562,7 +556,7 @@ fn every_registered_rule_resolves_through_the_explain_template() {
 #[test]
 fn explain_template_matches_the_fallow_explain_tool_payload() {
     let resource = read_json("fallow://explain/unused-export");
-    let tool = fallow_api::serialize_explain_programmatic_json("unused-export", None)
+    let tool = fallow_output::explain::serialize_explain_programmatic_json("unused-export", None)
         .expect("tool payload");
     assert_eq!(resource, tool);
 }

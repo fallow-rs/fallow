@@ -1,3 +1,4 @@
+use fallow_engine::duplicates::EngineCloneMetadata;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -230,13 +231,15 @@ fn saved_native_codeclimate_issues(
             // analyzer's canonical order before building any presentation surface
             // so owner/section grouping cannot reorder otherwise identical findings.
             results.sort();
-            let mut issues = fallow_api::build_codeclimate(&results, root, &rules);
+            let mut issues = fallow_output::build_dead_code_codeclimate(&results, root, &rules);
             annotate_dead_code_owner(&mut issues, resolver);
             Ok(issues)
         }
         EnvelopeKind::Dupes => {
             let report = parse_saved_section::<DuplicationReport>(envelope, "dupes envelope")?;
-            let mut issues = fallow_api::build_duplication_codeclimate(&report, root);
+            let mut issues = fallow_output::dupes_output::build_duplication_codeclimate::<
+                EngineCloneMetadata,
+            >(&report, root);
             annotate_duplication_groups(&mut issues, &report, root, resolver);
             Ok(issues)
         }
@@ -245,7 +248,7 @@ fn saved_native_codeclimate_issues(
                 fallow_output::health_report_from_saved_value(envelope).ok_or_else(|| {
                     "saved health envelope is incompatible with this Fallow version".to_owned()
                 })?;
-            let mut issues = fallow_api::build_health_codeclimate(&report, root);
+            let mut issues = fallow_output::build_health_codeclimate(&report, root);
             annotate_health_groups(&mut issues, resolver);
             Ok(issues)
         }
@@ -263,7 +266,9 @@ fn saved_native_codeclimate_issues(
             if let Some(diff_risk) =
                 parse_optional_section::<fallow_output::DiffRiskReport>(envelope, "/diff_risk")?
             {
-                issues.extend(fallow_api::build_diff_risk_codeclimate(&diff_risk));
+                issues.extend(fallow_output::audit_output::build_diff_risk_codeclimate(
+                    &diff_risk,
+                ));
             }
             Ok(issues)
         }
@@ -829,25 +834,32 @@ fn saved_multi_analysis_codeclimate(
 
     let mut issues = Vec::new();
     if let Some(results) = dead_code {
-        let mut dead_code_issues = fallow_api::build_codeclimate(&results, root, rules);
+        let mut dead_code_issues =
+            fallow_output::build_dead_code_codeclimate(&results, root, rules);
         annotate_saved_dead_code(&mut dead_code_issues, envelope, dead_code_pointer, resolver);
         issues.extend(dead_code_issues);
     }
     if let Some(report) = duplication {
-        let mut duplication_issues = fallow_api::build_duplication_codeclimate(&report, root);
+        let mut duplication_issues = fallow_output::dupes_output::build_duplication_codeclimate::<
+            EngineCloneMetadata,
+        >(&report, root);
         if let Some(introduced) = saved_clone_group_flags(envelope, duplication_pointer) {
-            fallow_api::set_duplication_audit_attribution(
+            fallow_output::dupes_output::set_duplication_audit_attribution(
                 &mut duplication_issues,
                 &report,
                 introduced,
             );
         }
-        fallow_api::set_duplication_audit_grades(&mut duplication_issues, &report, clone_grades);
+        fallow_output::dupes_output::set_duplication_audit_grades(
+            &mut duplication_issues,
+            &report,
+            clone_grades,
+        );
         annotate_duplication_groups(&mut duplication_issues, &report, root, resolver);
         issues.extend(duplication_issues);
     }
     if let Some(report) = health {
-        let mut health_issues = fallow_api::build_health_codeclimate(&report, root);
+        let mut health_issues = fallow_output::build_health_codeclimate(&report, root);
         annotate_health_groups(&mut health_issues, resolver);
         issues.extend(health_issues);
     }
@@ -937,12 +949,14 @@ pub(super) fn print_codeclimate(
     root: &Path,
     rules: &RulesConfig,
 ) -> ExitCode {
-    emit_codeclimate(fallow_api::build_codeclimate(results, root, rules))
+    emit_codeclimate(fallow_output::build_dead_code_codeclimate(
+        results, root, rules,
+    ))
 }
 
 /// Print CodeClimate output with owner properties added to each issue.
 ///
-/// Calls `fallow_api::build_codeclimate` to produce the standard CodeClimate issues, then
+/// Calls `fallow_output::build_dead_code_codeclimate` to produce the standard CodeClimate issues, then
 /// annotates each entry with `"owner": "@team"` by resolving the
 /// issue's location path through the `OwnershipResolver`.
 pub(super) fn print_grouped_codeclimate(
@@ -951,14 +965,14 @@ pub(super) fn print_grouped_codeclimate(
     rules: &RulesConfig,
     resolver: &OwnershipResolver,
 ) -> ExitCode {
-    let mut issues = fallow_api::build_codeclimate(results, root, rules);
+    let mut issues = fallow_output::build_dead_code_codeclimate(results, root, rules);
     annotate_dead_code_owner(&mut issues, Some(resolver));
     emit_codeclimate(issues)
 }
 
 /// Print health analysis results in CodeClimate format.
 pub(super) fn print_health_codeclimate(report: &HealthReport, root: &Path) -> ExitCode {
-    emit_codeclimate(fallow_api::build_health_codeclimate(report, root))
+    emit_codeclimate(fallow_output::build_health_codeclimate(report, root))
 }
 
 /// Print health CodeClimate output with a per-issue `group` field.
@@ -974,14 +988,18 @@ pub(super) fn print_grouped_health_codeclimate(
     root: &Path,
     resolver: &OwnershipResolver,
 ) -> ExitCode {
-    let mut issues = fallow_api::build_health_codeclimate(report, root);
+    let mut issues = fallow_output::build_health_codeclimate(report, root);
     annotate_health_groups(&mut issues, Some(resolver));
     emit_codeclimate(issues)
 }
 
 /// Print duplication analysis results in CodeClimate format.
 pub(super) fn print_duplication_codeclimate(report: &DuplicationReport, root: &Path) -> ExitCode {
-    emit_codeclimate(fallow_api::build_duplication_codeclimate(report, root))
+    emit_codeclimate(
+        fallow_output::dupes_output::build_duplication_codeclimate::<EngineCloneMetadata>(
+            report, root,
+        ),
+    )
 }
 
 /// Print duplication CodeClimate output with a per-issue `group` field.
@@ -997,7 +1015,9 @@ pub(super) fn print_grouped_duplication_codeclimate(
     root: &Path,
     resolver: &OwnershipResolver,
 ) -> ExitCode {
-    let mut issues = fallow_api::build_duplication_codeclimate(report, root);
+    let mut issues = fallow_output::dupes_output::build_duplication_codeclimate::<
+        EngineCloneMetadata,
+    >(report, root);
     annotate_duplication_groups(&mut issues, report, root, Some(resolver));
     emit_codeclimate(issues)
 }

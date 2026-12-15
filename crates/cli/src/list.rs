@@ -4,8 +4,9 @@ use fallow_config::OutputFormat;
 
 use crate::exit_codes::{exit_gate_failed, exit_invalid_input};
 use crate::report::format_display_path;
-use fallow_api::{BoundaryData, ListJsonEnvelope, ListJsonOutputInput};
+use fallow_api::BoundaryData;
 use fallow_output::host::format_entry_weight_bytes as format_bytes;
+use fallow_output::{ListJsonEnvelope, ListJsonOutputInput};
 use fallow_output::{WorkspaceInfo, display_text};
 
 #[path = "list_affected_tests.rs"]
@@ -608,7 +609,7 @@ fn render_list_json(input: &ListJsonInput<'_>) -> Result<String, String> {
     };
 
     let mut output =
-        fallow_api::serialize_list_json_output(build_list_json_output_input(input), envelope)
+        fallow_output::serialize_list_json_output(build_list_json_output_input(input), envelope)
             .map_err(|err| err.to_string())?;
 
     if input.gate_failed {
@@ -625,7 +626,10 @@ fn render_list_json(input: &ListJsonInput<'_>) -> Result<String, String> {
 /// active listing mode.
 fn build_list_json_output_input(
     input: &ListJsonInput<'_>,
-) -> ListJsonOutputInput<fallow_api::BoundariesListing, fallow_config::WorkspaceDiagnostic> {
+) -> ListJsonOutputInput<
+    fallow_output::output_contracts::BoundariesListing,
+    fallow_config::WorkspaceDiagnostic,
+> {
     let opts = input.opts;
     let show_all = input.show_all;
 
@@ -651,11 +655,13 @@ fn build_list_json_output_input(
     let entry_points = input.entry_points.map(|entries| {
         entries
             .iter()
-            .map(|entry| fallow_api::ListEntryPointOutput {
-                path: format_display_path(&entry.path, opts.root),
-                source: entry.source.to_string(),
-                script: entry.source.script().map(str::to_string),
-            })
+            .map(
+                |entry| fallow_output::output_contracts::ListEntryPointOutput {
+                    path: format_display_path(&entry.path, opts.root),
+                    source: entry.source.to_string(),
+                    script: entry.source.script().map(str::to_string),
+                },
+            )
             .collect()
     });
 
@@ -692,7 +698,7 @@ fn build_list_json_output_input(
 fn workspace_data_to_output(
     root: &std::path::Path,
     ws: &WorkspaceData,
-) -> fallow_api::WorkspacesOutput {
+) -> fallow_output::output_contracts::WorkspacesOutput {
     let workspaces = ws
         .workspaces
         .iter()
@@ -705,7 +711,7 @@ fn workspace_data_to_output(
             }
         })
         .collect::<Vec<_>>();
-    fallow_api::WorkspacesOutput {
+    fallow_output::output_contracts::WorkspacesOutput {
         workspace_count: workspaces.len(),
         workspaces,
         // Project-relative like the sibling `workspaces[].path` and like every

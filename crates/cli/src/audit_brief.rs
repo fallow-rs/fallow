@@ -15,6 +15,7 @@
 use std::process::ExitCode;
 
 use fallow_config::OutputFormat;
+use fallow_output::audit_output::{attach_audit_wire_attribution, build_review_brief_header};
 pub use fallow_output::{
     CoordinationGapFact, DiffTriage, GraphFacts, ImpactClosureFacts, PartitionFacts,
     ReviewBriefSchemaVersion, ReviewBriefSubtractSections, ReviewDeltas, ReviewEffort,
@@ -494,8 +495,7 @@ pub fn build_brief_json(
     diff_index: Option<&fallow_output::DiffIndex>,
 ) -> Result<serde_json::Value, ExitCode> {
     let brief = build_brief_output_with_diff(result, diff_index);
-    let audit_header =
-        fallow_api::build_review_brief_header(crate::audit::audit_json_header_input(result));
+    let audit_header = build_review_brief_header(crate::audit::audit_json_header_input(result));
     let subtract = build_brief_subtract_sections(result)?;
     let mut output = fallow_output::build_review_brief_json_output(brief, audit_header, subtract)
         .map_err(|err| {
@@ -504,7 +504,7 @@ pub fn build_brief_json(
             fallow_config::OutputFormat::Json,
         )
     })?;
-    fallow_api::attach_audit_wire_attribution(&mut output);
+    attach_audit_wire_attribution(&mut output);
     Ok(output)
 }
 
@@ -1279,7 +1279,7 @@ fn print_weakening_human(signals: &[crate::audit::weakening::WeakeningSignal]) {
 }
 
 /// Print the ownership routing (6.D): per-unit expert + bus-factor flag.
-fn print_routing_human(routing: &crate::audit::routing::RoutingFacts) {
+fn print_routing_human(routing: &fallow_output::RoutingFacts) {
     for unit in &routing.units {
         if unit.expert.is_empty() {
             continue;
@@ -1462,7 +1462,7 @@ const JSON_NAME_ROUTE: &str = "  (--format json for every collapsed name)";
 /// around it wraps under a hanging indent rather than being cut. The question IS
 /// the judgment the brief exists to pose, so the ask at the end of the sentence
 /// always survives.
-fn decision_surface_lines(surface: &crate::audit_decision_surface::DecisionSurface) -> Vec<String> {
+fn decision_surface_lines(surface: &fallow_output::DecisionSurface) -> Vec<String> {
     if surface.decisions.is_empty() {
         return vec![
             "Decisions: none (no consequential structural decision in this change)".to_string(),
@@ -1571,7 +1571,7 @@ fn decision_surface_lines(surface: &crate::audit_decision_surface::DecisionSurfa
 }
 
 /// Print the decision surface. Caller has already gated on `!quiet`.
-fn print_decision_surface_human(surface: &crate::audit_decision_surface::DecisionSurface) {
+fn print_decision_surface_human(surface: &fallow_output::DecisionSurface) {
     for line in decision_surface_lines(surface) {
         eprintln!("{line}");
     }
@@ -1642,7 +1642,7 @@ pub fn print_decision_surface_result(
     let surface = result.decision_surface.clone().unwrap_or_default();
     match result.output {
         OutputFormat::Json => {
-            let output = crate::audit_decision_surface::build_decision_surface_output(&surface);
+            let output = fallow_output::build_decision_surface_output(&surface);
             match fallow_output::serialize_decision_surface_json_output(
                 output,
                 crate::output_runtime::telemetry_analysis_run_id().as_deref(),
@@ -1778,7 +1778,7 @@ pub fn print_walkthrough_human_result(
 
     if matches!(result.output, OutputFormat::Markdown) {
         let viewed_files = crate::report::walkthrough_viewed_files(&guide, &viewed);
-        let markdown = fallow_api::build_walkthrough_markdown(&guide, root, &viewed_files);
+        let markdown = fallow_output::build_walkthrough_markdown(&guide, root, &viewed_files);
         outln!("{markdown}");
         return ExitCode::SUCCESS;
     }
@@ -2716,12 +2716,8 @@ mod tests {
         );
     }
 
-    fn decision(
-        question: &str,
-        tradeoff: &str,
-        experts: &[&str],
-    ) -> crate::audit_decision_surface::Decision {
-        use crate::audit_decision_surface::{Decision, DecisionCategory};
+    fn decision(question: &str, tradeoff: &str, experts: &[&str]) -> fallow_output::Decision {
+        use fallow_output::{Decision, DecisionCategory};
         Decision {
             signal_id: "sig".to_string(),
             category: DecisionCategory::PublicApiContract,
@@ -2751,7 +2747,7 @@ mod tests {
              ({exports}) imported by 312 files outside this PR. Does this change break \
              or alter what those callers expect?"
         );
-        let surface = crate::audit_decision_surface::DecisionSurface {
+        let surface = fallow_output::DecisionSurface {
             decisions: vec![decision(
                 &question,
                 "312 modules outside the diff consume this contract; changing its shape \
@@ -2762,7 +2758,7 @@ mod tests {
                     "third-handle",
                 ],
             )],
-            truncated: Some(crate::audit_decision_surface::TruncationNote {
+            truncated: Some(fallow_output::TruncationNote {
                 collapsed: 9,
                 reason: "9 more structural decisions collapsed below the cap of 4".to_string(),
             }),
@@ -2852,7 +2848,7 @@ mod tests {
     #[test]
     fn a_capped_member_list_keeps_the_path_and_the_ask() {
         let question = zod_shaped_question();
-        let lines = decision_surface_lines(&crate::audit_decision_surface::DecisionSurface {
+        let lines = decision_surface_lines(&fallow_output::DecisionSurface {
             decisions: vec![decision(&question, "", &[])],
             truncated: None,
             emitted_signal_ids: vec!["sig".to_string()],
@@ -2889,13 +2885,13 @@ mod tests {
         // count below measures the cap rather than a short fixture.
         let head = format!(
             "  1. [{}] ",
-            crate::audit_decision_surface::DecisionCategory::PublicApiContract.tag()
+            fallow_output::DecisionCategory::PublicApiContract.tag()
         );
         assert!(
             wrap_prose(&question, 80 - head.chars().count(), 73, elide_path).len() > 5,
             "the fixture must be one the cap actually shortens: {question}"
         );
-        let lines = decision_surface_lines(&crate::audit_decision_surface::DecisionSurface {
+        let lines = decision_surface_lines(&fallow_output::DecisionSurface {
             decisions: vec![decision(&question, "", &[])],
             truncated: None,
             emitted_signal_ids: vec!["sig".to_string()],
@@ -2941,7 +2937,7 @@ mod tests {
             "packages/zod/src/v4/core/parse.ts",
             "app/(marketing)/lib/api.ts",
         );
-        let lines = decision_surface_lines(&crate::audit_decision_surface::DecisionSurface {
+        let lines = decision_surface_lines(&fallow_output::DecisionSurface {
             decisions: vec![decision(&question, "", &[])],
             truncated: None,
             emitted_signal_ids: vec!["sig".to_string()],
@@ -2963,7 +2959,7 @@ mod tests {
 
     #[test]
     fn an_uncapped_question_is_promised_no_route_it_does_not_need() {
-        let lines = decision_surface_lines(&crate::audit_decision_surface::DecisionSurface {
+        let lines = decision_surface_lines(&fallow_output::DecisionSurface {
             decisions: vec![decision(
                 "`src/core.ts` changes exports (parse, decode) imported by 3 files outside \
                  this PR. Does this change break or alter what those callers expect?",
@@ -2981,7 +2977,7 @@ mod tests {
 
     #[test]
     fn a_decision_with_no_experts_omits_the_ask_line() {
-        let lines = decision_surface_lines(&crate::audit_decision_surface::DecisionSurface {
+        let lines = decision_surface_lines(&fallow_output::DecisionSurface {
             decisions: vec![decision("Widens the public surface. Intended?", "", &[])],
             truncated: None,
             emitted_signal_ids: vec!["sig".to_string()],
@@ -2992,8 +2988,7 @@ mod tests {
 
     #[test]
     fn an_empty_decision_surface_still_says_so() {
-        let lines =
-            decision_surface_lines(&crate::audit_decision_surface::DecisionSurface::default());
+        let lines = decision_surface_lines(&fallow_output::DecisionSurface::default());
         assert_eq!(
             lines.first().map(String::as_str),
             Some("Decisions: none (no consequential structural decision in this change)")

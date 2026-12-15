@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use rustc_hash::FxHashSet;
 
-use super::keys;
 use crate::check::CheckResult;
+use fallow_engine::module_graph::relative_key_path;
 
 /// Compute the owner-group reach of the change from the CODEOWNERS file.
 /// `None` when no CODEOWNERS file is found or the file cannot be read. A
@@ -25,7 +25,7 @@ pub(super) fn compute_ownership(
     };
     let mut changed: Vec<String> = changed_files
         .iter()
-        .map(|path| keys::relative_key_path(path, root))
+        .map(|path| relative_key_path(path, root))
         .collect();
     changed.sort_unstable();
     changed.dedup();

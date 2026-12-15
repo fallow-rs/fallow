@@ -14,7 +14,7 @@ use fallow_types::sourced::{Given, Origin};
 const ROOT_LINK_REFUSED: &str = "Project root passes through a link that resolves outside the checkout or the project. Pass the resolved absolute path with --root, or cd -P to it.";
 
 /// Inputs for a deterministic doctor run.
-pub struct DoctorOptions<'a> {
+pub(super) struct DoctorOptions<'a> {
     /// Project root, before canonical validation.
     pub root: &'a Path,
     /// Optional explicit fallow config path.
@@ -28,27 +28,8 @@ pub struct DoctorOptions<'a> {
 /// Inspect project-local readiness without analysis, cache writes, telemetry,
 /// network access, or third-party execution.
 #[must_use]
-pub fn run_doctor(options: &DoctorOptions<'_>) -> DoctorOutput {
-    run_doctor_with_discovery(options, &crate::type_aware::discover_companion)
-}
-
-/// Inspect readiness using an explicit cache-directory override.
-///
-/// The override takes precedence over `FALLOW_CACHE_DIR` and `cache.dir`;
-/// relative paths resolve from the validated project root. Empty paths are
-/// ignored. [`run_doctor`] already honors `FALLOW_CACHE_DIR`, so use this
-/// variant only for a directory that the host selects itself. Inspection
-/// never writes caches.
-#[must_use]
-pub fn run_doctor_with_cache_dir(
-    options: &DoctorOptions<'_>,
-    cache_dir: Option<&Path>,
-) -> DoctorOutput {
-    run_doctor_with_cache_dir_and_discovery(
-        options,
-        cache_dir,
-        &crate::type_aware::discover_companion,
-    )
+pub(super) fn run_doctor(options: &DoctorOptions<'_>) -> DoctorOutput {
+    run_doctor_with_discovery(options, &fallow_api::discover_companion)
 }
 
 fn run_doctor_with_discovery<F>(options: &DoctorOptions<'_>, discover_companion: &F) -> DoctorOutput
@@ -142,17 +123,17 @@ fn resolve_doctor_run(
     config_path: Option<&Path>,
     cache_dir: Option<&Path>,
 ) -> Result<ResolvedRun, fallow_engine::resolved_run::ResolveError> {
-    let analysis = crate::AnalysisOptions {
+    let analysis = fallow_engine::programmatic::AnalysisOptions {
         root: Some(root.to_path_buf()),
         config_path: config_path.map(Path::to_path_buf),
         no_cache: true,
         threads: Some(1),
-        ..crate::AnalysisOptions::default()
+        ..fallow_engine::programmatic::AnalysisOptions::default()
     };
-    let mut inputs = crate::run::run_inputs(
+    let mut inputs = fallow_engine::programmatic::run::run_inputs(
         &analysis,
-        &crate::run::ProgrammaticEntry::Doctor,
-        crate::run::RouteSettings::default(),
+        &fallow_engine::programmatic::run::ProgrammaticEntry::Doctor,
+        fallow_engine::programmatic::run::RouteSettings::default(),
     );
     inputs.cache_dir = cache_dir
         .filter(|path| !path.as_os_str().is_empty())
@@ -451,8 +432,8 @@ fn graph_cache_check(config: &fallow_config::ResolvedConfig) -> DoctorCheck {
 /// applies to the runtime that a run selects.
 #[cfg(feature = "mutation")]
 fn mutation_runner_check(root: &Path, configured: fallow_config::MutationRunner) -> DoctorCheck {
-    use crate::mutation::runner_select::{Runner, declares_vitest, select_runner};
-    use crate::mutation::runner_version::{
+    use fallow_mutation_runner::mutation::runner_select::{Runner, declares_vitest, select_runner};
+    use fallow_mutation_runner::mutation::runner_version::{
         check_runner_version, installs_package, runner_range, runner_version_help, supported_range,
         unsupported_message,
     };
@@ -981,5 +962,5 @@ fn relative_path(root: &Path, path: &Path) -> Option<String> {
 }
 
 #[cfg(test)]
-#[path = "doctor_tests.rs"]
+#[path = "tests.rs"]
 mod tests;

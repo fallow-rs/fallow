@@ -690,6 +690,11 @@ Each gate fails the run:
     entry with `require = ["parse_bounded("]` must also call `parse_bounded`.
   - cargo-fallow counts the uses in the `fuzz/` workspace, so an item that a
     fuzz target calls keeps its `pub`.
+  - `hosts-use-engine` rejects dependencies on the CLI and core from LSP,
+    MCP and Node. `no-facade-reexports` checks all of `crates/api/src/` for
+    public imports from upstream crates, including absolute and grouped
+    imports. `no-facade-type-aliases` permits one local alias in each of
+    `audit_complexity.rs` and `audit_run/mod.rs`.
   - `explicit-type-reexports` rejects a glob re-export of the internal type
     modules from `fallow-engine` and `fallow-api`.
   - `miri-build-compiles` finds a path from `cfg(test)` code to an item that

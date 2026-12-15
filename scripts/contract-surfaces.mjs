@@ -137,7 +137,7 @@ export const contractSurfaces = Object.freeze([
   {
     id: "similar-code-snapshot-schema",
     owner: "fallow-schema-emit --similar-code-snapshot",
-    generatedPaths: ["crates/api/similar-code-snapshot-schema.json"],
+    generatedPaths: ["crates/mcp/similar-code-snapshot-schema.json"],
     checkCommand: "npm run generate:contracts:check",
     docs: ["docs/similar-code-analysis.md"],
     publicStability: "stable",

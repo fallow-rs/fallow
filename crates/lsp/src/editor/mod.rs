@@ -1,4 +1,4 @@
-//! Editor-facing analysis contracts shared by LSP and future editor adapters.
+//! Analysis sessions and result types for the language server.
 
 use std::path::{Path, PathBuf};
 
@@ -6,84 +6,14 @@ use rustc_hash::FxHashSet;
 
 use fallow_types::{discover::DiscoveredFile, extract::ModuleInfo};
 
-use crate::{ChangeScope, ChangeScopeRequest, PackageBaselineError};
+use fallow_engine::change_scope::{ChangeScope, ChangeScopeRequest};
+use fallow_engine::package_baselines::PackageBaselineError;
 
-/// Editor-boundary alias for the clone-family payload.
-pub type EditorCloneFamily = fallow_types::duplicates::CloneFamily;
-/// Editor-boundary alias for the clone-group payload.
-pub type EditorCloneGroup = fallow_types::duplicates::CloneGroup;
-/// Editor-boundary alias for one clone occurrence within a group.
-pub type EditorCloneInstance = fallow_types::duplicates::CloneInstance;
 /// Editor-boundary alias for the full duplication report.
 pub type EditorDuplicationReport = fallow_types::duplicates::DuplicationReport;
-/// Editor-boundary alias for aggregate duplication statistics.
-pub type EditorDuplicationStats = fallow_types::duplicates::DuplicationStats;
-/// Editor-boundary alias for a mirrored-directory finding.
-pub type EditorMirroredDirectory = fallow_types::duplicates::MirroredDirectory;
-/// Editor-boundary alias for the refactoring-suggestion kind.
-pub type EditorRefactoringKind = fallow_types::duplicates::RefactoringKind;
-/// Editor-boundary alias for a refactoring suggestion.
-pub type EditorRefactoringSuggestion = fallow_types::duplicates::RefactoringSuggestion;
-
-/// Report-scoped clone fingerprint assignment for editor-facing duplication output.
-#[derive(Debug, Clone)]
-pub struct EditorCloneFingerprintSet {
-    inner: fallow_engine::duplicates::CloneFingerprintSet,
-}
-
-impl EditorCloneFingerprintSet {
-    /// Assign collision-free fingerprints for clone groups in one report.
-    #[must_use]
-    pub fn from_groups(groups: &[EditorCloneGroup]) -> Self {
-        Self {
-            inner: fallow_engine::duplicates::CloneFingerprintSet::from_groups(groups),
-        }
-    }
-
-    /// Return the assigned fingerprint for a clone group.
-    #[must_use]
-    pub fn fingerprint_for_group(&self, group: &EditorCloneGroup) -> String {
-        self.inner.fingerprint_for_group(group)
-    }
-
-    /// Return the assigned fingerprint for clone-group parts.
-    #[must_use]
-    pub fn fingerprint_for_parts(
-        &self,
-        instances: &[EditorCloneInstance],
-        token_count: usize,
-        line_count: usize,
-    ) -> String {
-        self.inner
-            .fingerprint_for_parts(instances, token_count, line_count)
-    }
-
-    /// Find the group addressed by an assigned fingerprint.
-    #[must_use]
-    pub fn find_group<'a>(
-        &self,
-        groups: &'a [EditorCloneGroup],
-        fingerprint: &str,
-    ) -> Option<&'a EditorCloneGroup> {
-        self.inner.find_group(groups, fingerprint)
-    }
-}
-
-/// Duplication contracts re-exported under their unprefixed names so editor
-/// adapters can import them as a module namespace.
-pub mod editor_duplicates {
-    pub use crate::editor::{
-        EditorCloneFamily as CloneFamily, EditorCloneFingerprintSet as CloneFingerprintSet,
-        EditorCloneGroup as CloneGroup, EditorCloneInstance as CloneInstance,
-        EditorDuplicationReport as DuplicationReport, EditorDuplicationStats as DuplicationStats,
-        EditorMirroredDirectory as MirroredDirectory, EditorRefactoringKind as RefactoringKind,
-        EditorRefactoringSuggestion as RefactoringSuggestion,
-    };
-}
-
 /// Classification of a changed-file git failure for editor integrations.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ChangedFilesError {
+pub(crate) enum ChangedFilesError {
     /// Git ref failed validation before invoking `git`.
     InvalidRef(String),
     /// `git` binary not found or not executable.
@@ -97,7 +27,7 @@ pub enum ChangedFilesError {
 impl ChangedFilesError {
     /// Human-readable clause suitable for embedding in an error message.
     #[must_use]
-    pub fn describe(&self) -> String {
+    pub(crate) fn describe(&self) -> String {
         match self {
             Self::InvalidRef(err) => format!("invalid git ref: {err}"),
             Self::GitMissing(err) => format!("failed to run git: {err}"),
@@ -141,9 +71,9 @@ impl From<fallow_engine::changed_files::ChangedFilesError> for ChangedFilesError
 ///
 /// # Errors
 ///
-/// Returns an API-owned changed-file error when git cannot inspect the
+/// Returns [`ChangedFilesError`] when git cannot inspect the
 /// repository.
-pub fn resolve_git_toplevel(cwd: &Path) -> Result<PathBuf, ChangedFilesError> {
+pub(crate) fn resolve_git_toplevel(cwd: &Path) -> Result<PathBuf, ChangedFilesError> {
     fallow_engine::changed_files::resolve_git_toplevel(cwd).map_err(ChangedFilesError::from)
 }
 
@@ -151,9 +81,9 @@ pub fn resolve_git_toplevel(cwd: &Path) -> Result<PathBuf, ChangedFilesError> {
 ///
 /// # Errors
 ///
-/// Returns an API-owned changed-file error when git cannot resolve the ref or
+/// Returns [`ChangedFilesError`] when git cannot resolve the ref or
 /// repository state.
-pub fn try_get_changed_files_with_toplevel(
+pub(crate) fn try_get_changed_files_with_toplevel(
     cwd: &Path,
     toplevel: &Path,
     git_ref: &str,
@@ -252,15 +182,6 @@ pub mod editor_results {
     };
 }
 
-/// Security catalogue lookups exposed at the editor boundary.
-pub mod editor_security {
-    /// Return the human-readable security catalogue title for a finding kind.
-    #[must_use]
-    pub fn security_catalogue_title(kind: &str) -> Option<&'static str> {
-        fallow_engine::dead_code::security_catalogue_title(kind)
-    }
-}
-
 /// Inline-suppression contracts re-exported for editor adapters.
 pub mod editor_suppress {
     pub use fallow_types::suppress::{Rule, is_suppressed};
@@ -271,8 +192,7 @@ pub type EditorAnalysisResults = fallow_types::results::AnalysisResults;
 
 /// Dead-code output retained for editor integrations.
 ///
-/// The engine produces the data, but the editor API owns this public contract
-/// so LSP and future editor adapters do not depend on engine result structs.
+/// The editor retains the findings and the parse data it needs for follow-up requests.
 #[derive(Debug)]
 pub struct EditorDeadCodeAnalysisOutput {
     /// Typed dead-code findings from the analysis.
@@ -296,9 +216,7 @@ impl EditorDeadCodeAnalysisOutput {
 
 /// Editor-facing inline complexity signal for code lens and similar surfaces.
 ///
-/// The finding is derived from retained typed engine parse artifacts, but the
-/// editor API owns the stable shape so LSP and future editor adapters do not
-/// need to inspect raw modules directly.
+/// The session extracts the signal from the parse data it keeps for each module.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EditorInlineComplexityFinding {
     /// Absolute path of the file declaring the function.
@@ -334,7 +252,7 @@ pub enum EditorInlineComplexityExceeded {
 /// health findings use, so the code lens and `fallow health` flag the same
 /// functions, also under `health.thresholdOverrides`.
 #[must_use]
-pub fn collect_inline_complexity(
+pub(crate) fn collect_inline_complexity(
     config: &fallow_config::ResolvedConfig,
     output: &EditorDeadCodeAnalysisOutput,
 ) -> Vec<EditorInlineComplexityFinding> {
@@ -360,11 +278,7 @@ pub fn collect_inline_complexity(
 }
 
 /// Filter inline complexity findings to the changed-file set.
-#[expect(
-    clippy::implicit_hasher,
-    reason = "editor analysis changed-file sets use the workspace FxHashSet convention"
-)]
-pub fn filter_inline_complexity_by_changed_files(
+pub(crate) fn filter_inline_complexity_by_changed_files(
     findings: &mut Vec<EditorInlineComplexityFinding>,
     changed_files: &FxHashSet<PathBuf>,
 ) {
@@ -372,7 +286,7 @@ pub fn filter_inline_complexity_by_changed_files(
 }
 
 /// Retain the inline complexity findings in a resolved change scope.
-pub fn filter_inline_complexity_by_change_scope(
+pub(crate) fn filter_inline_complexity_by_change_scope(
     findings: &mut Vec<EditorInlineComplexityFinding>,
     scope: &ChangeScope,
 ) {
@@ -383,7 +297,7 @@ pub fn filter_inline_complexity_by_change_scope(
 /// [`fallow_engine::session::SessionParseCounts`].
 pub type EditorSessionParseCounts = fallow_engine::session::SessionParseCounts;
 
-/// Reusable editor analysis session owned by the API boundary.
+/// An analysis session that the language server can reuse.
 #[derive(Debug)]
 pub struct EditorAnalysisSession {
     inner: fallow_engine::session::AnalysisSession,
@@ -407,33 +321,36 @@ impl EditorAnalysisSession {
     /// Returns an error when the run skips the dead-code analysis, or when a
     /// type-aware variable that the surface reads has a value that the run
     /// cannot use.
-    pub fn open(run: &crate::run::ResolvedRun) -> Result<Self, crate::ProgrammaticError> {
-        use crate::run::AnalysisSlot;
+    pub fn open(
+        run: &fallow_engine::programmatic::run::ResolvedRun,
+    ) -> Result<Self, fallow_output::ProgrammaticError> {
         use fallow_config::PlannedAnalysis;
+        use fallow_engine::programmatic::run::AnalysisSlot;
         let AnalysisSlot::Runs(dead_code) = run.analysis(PlannedAnalysis::DeadCode) else {
-            return Err(crate::ProgrammaticError::new(
+            return Err(fallow_output::ProgrammaticError::new(
                 "an editor session needs a run that plans the dead-code analysis",
                 2,
             ));
         };
         let type_aware = run
             .type_aware()
-            .map_err(|err| crate::ProgrammaticError::new(err.message(), 2))?;
-        let inner = dead_code.open_session_adjusted(crate::run::SessionAdjustments {
-            apply_type_aware_defaults: true,
-            type_aware: Some(fallow_config::TypeAwareConfig {
-                enabled: *type_aware.enabled.value(),
-                projects: type_aware
-                    .projects
-                    .value()
-                    .iter()
-                    .map(|path| path.to_string_lossy().into_owned())
-                    .collect(),
-                require: *type_aware.require.value(),
-                api_entry_points: dead_code.config().type_aware.api_entry_points.clone(),
-            }),
-            ..Default::default()
-        });
+            .map_err(|err| fallow_output::ProgrammaticError::new(err.message(), 2))?;
+        let inner =
+            dead_code.open_session_adjusted(fallow_engine::programmatic::run::SessionAdjustments {
+                apply_type_aware_defaults: true,
+                type_aware: Some(fallow_config::TypeAwareConfig {
+                    enabled: *type_aware.enabled.value(),
+                    projects: type_aware
+                        .projects
+                        .value()
+                        .iter()
+                        .map(|path| path.to_string_lossy().into_owned())
+                        .collect(),
+                    require: *type_aware.require.value(),
+                    api_entry_points: dead_code.config().type_aware.api_entry_points.clone(),
+                }),
+                ..Default::default()
+            });
         Ok(Self {
             inner,
             runs_duplication: matches!(
@@ -446,13 +363,15 @@ impl EditorAnalysisSession {
     /// The options of the type-aware refinement of the session, or `None`
     /// when the session runs no type-aware analysis.
     #[must_use]
-    pub fn type_aware_options(&self) -> Option<crate::TypeAwareOptions> {
+    pub fn type_aware_options(&self) -> Option<fallow_engine::programmatic::TypeAwareOptions> {
         let section = &self.inner.config().type_aware;
-        section.enabled.then(|| crate::TypeAwareOptions {
-            enabled: Some(true),
-            projects: section.projects.iter().map(PathBuf::from).collect(),
-            require: section.require,
-        })
+        section
+            .enabled
+            .then(|| fallow_engine::programmatic::TypeAwareOptions {
+                enabled: Some(true),
+                projects: section.projects.iter().map(PathBuf::from).collect(),
+                require: section.require,
+            })
     }
 
     /// Load config and discover files for an editor project root.
@@ -465,43 +384,6 @@ impl EditorAnalysisSession {
         fallow_engine::session::AnalysisSession::load(root, config_path).map(Self::from_engine)
     }
 
-    /// Load config, apply one editor-specific adjustment, then discover files.
-    ///
-    /// # Errors
-    ///
-    /// Returns an engine error when project config loading fails.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn load_with_config(
-        root: &Path,
-        config_path: Option<&Path>,
-        configure: impl FnOnce(&mut fallow_config::ResolvedConfig),
-    ) -> fallow_engine::EngineResult<Self> {
-        fallow_engine::session::AnalysisSession::load_with_config(root, config_path, configure)
-            .map(Self::from_engine)
-    }
-
-    /// Load config with an explicit inheritance trust policy, apply one
-    /// editor-specific adjustment, then discover files.
-    ///
-    /// # Errors
-    ///
-    /// Returns an engine error when project config loading fails.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn load_with_config_options(
-        root: &Path,
-        config_path: Option<&Path>,
-        load_options: fallow_config::ConfigLoadOptions,
-        configure: impl FnOnce(&mut fallow_config::ResolvedConfig),
-    ) -> fallow_engine::EngineResult<Self> {
-        fallow_engine::session::AnalysisSession::load_with_config_options(
-            root,
-            config_path,
-            load_options,
-            configure,
-        )
-        .map(Self::from_engine)
-    }
-
     /// Load config with an explicit inheritance trust policy and the editor
     /// production override, apply one editor-specific adjustment, then
     /// discover files. The override decides the production mode before
@@ -511,8 +393,8 @@ impl EditorAnalysisSession {
     /// # Errors
     ///
     /// Returns an engine error when project config loading fails.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn load_with_production(
+    #[cfg(test)]
+    fn load_with_production(
         root: &Path,
         config_path: Option<&Path>,
         load_options: fallow_config::ConfigLoadOptions,
@@ -537,46 +419,14 @@ impl EditorAnalysisSession {
     }
 
     /// Build a session from built-in defaults, ignoring project config files.
-    #[cfg(any(test, feature = "testing"))]
+    #[cfg(test)]
     #[must_use]
-    pub fn load_default(root: &Path) -> Self {
+    pub(crate) fn load_default(root: &Path) -> Self {
         Self::from_engine(fallow_engine::session::AnalysisSession::load_default(root))
     }
 
-    /// Build a session from built-in defaults, apply one editor-specific
-    /// adjustment, then discover files.
-    #[cfg(any(test, feature = "testing"))]
-    #[must_use]
-    pub fn load_default_with_config(
-        root: &Path,
-        configure: impl FnOnce(&mut fallow_config::ResolvedConfig),
-    ) -> Self {
-        Self::from_engine(
-            fallow_engine::session::AnalysisSession::load_default_with_config(root, configure),
-        )
-    }
-
-    /// Attach a caller-owned cancellation token to this session.
-    ///
-    /// The analyses of the session check the token at each pipeline stage
-    /// boundary and in the per-file parse loop. Once the token is set, they
-    /// return an engine error whose `is_cancelled()` is true, never a partial
-    /// result. See
-    /// [`fallow_engine::session::AnalysisSession::with_cancellation`] for the
-    /// limits of the cooperative stop.
-    #[must_use]
-    pub fn with_cancellation(
-        self,
-        cancellation: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    ) -> Self {
-        Self {
-            inner: self.inner.with_cancellation(cancellation),
-            runs_duplication: self.runs_duplication,
-        }
-    }
-
     /// Replace the cancellation token of a session that serves several runs.
-    pub fn set_cancellation(
+    pub(crate) fn set_cancellation(
         &mut self,
         cancellation: std::sync::Arc<std::sync::atomic::AtomicBool>,
     ) {
@@ -587,35 +437,20 @@ impl EditorAnalysisSession {
     /// parsed modules stay when the file set did not change. Returns whether
     /// the file set changed. See
     /// [`fallow_engine::session::AnalysisSession::refresh_discovery`].
-    pub fn refresh_discovery(&mut self) -> bool {
+    pub(crate) fn refresh_discovery(&mut self) -> bool {
         self.inner.refresh_discovery()
-    }
-
-    /// The plugin files, rule packs and `autoDiscover` directories that
-    /// config resolution read for this session. A long-lived caller compares
-    /// two snapshots of them to see that the config is out of date.
-    #[must_use]
-    pub fn config_inputs(&self) -> &fallow_config::ConfigInputs {
-        self.inner.config_inputs()
-    }
-
-    /// The content of [`Self::config_inputs`] just before config resolution
-    /// read them.
-    #[must_use]
-    pub fn config_inputs_before_resolve(&self) -> &fallow_config::ConfigInputsSnapshot {
-        self.inner.config_inputs_before_resolve()
     }
 
     /// The estimated heap memory of the parsed modules that the session
     /// keeps between runs. Zero before the first parse.
     #[must_use]
-    pub fn retained_bytes_estimate(&self) -> u64 {
+    pub(crate) fn retained_bytes_estimate(&self) -> u64 {
         self.inner.retained_bytes_estimate()
     }
 
     /// Write the modules of incremental parses to the persisted parse cache.
     /// Call it before the session is dropped.
-    pub fn flush_parse_cache(&self) {
+    pub(crate) fn flush_parse_cache(&self) {
         self.inner.flush_parse_cache();
     }
 
@@ -625,14 +460,17 @@ impl EditorAnalysisSession {
     /// # Errors
     ///
     /// Returns a cancelled engine error when the token of the session is set.
-    pub fn prewarm(&self, retain_complexity_artifacts: bool) -> fallow_engine::EngineResult<()> {
+    pub(crate) fn prewarm(
+        &self,
+        retain_complexity_artifacts: bool,
+    ) -> fallow_engine::EngineResult<()> {
         self.inner
             .prewarm_parsed_modules(retain_complexity_artifacts)
     }
 
     /// The parse work of this session since it was created.
     #[must_use]
-    pub fn parse_counts(&self) -> EditorSessionParseCounts {
+    pub(crate) fn parse_counts(&self) -> EditorSessionParseCounts {
         self.inner.parse_counts()
     }
 
@@ -649,7 +487,7 @@ impl EditorAnalysisSession {
     ///
     /// Returns a typed error when the package map names an invalid or unknown
     /// workspace root, or a Git ref that does not resolve.
-    pub fn change_scope(
+    pub(crate) fn change_scope(
         &self,
         request: ChangeScopeRequest<'_>,
     ) -> Result<ChangeScope, PackageBaselineError> {
@@ -661,52 +499,27 @@ impl EditorAnalysisSession {
     /// latest analysis of this session. The CLI and the programmatic API
     /// build the same entries with the same engine function.
     #[must_use]
-    pub fn unmatched_config_patterns(&self) -> Vec<fallow_config::WorkspaceDiagnostic> {
+    pub(crate) fn unmatched_config_patterns(&self) -> Vec<fallow_config::WorkspaceDiagnostic> {
         fallow_engine::dead_code::config_pattern_diagnostics(self.inner.config(), true)
     }
 
     /// Config file path when one was loaded.
     #[must_use]
-    pub fn config_path(&self) -> Option<&Path> {
+    pub(crate) fn config_path(&self) -> Option<&Path> {
         self.inner.config_path()
-    }
-
-    /// Refine this editor session's dead-code findings with exact TypeScript
-    /// symbol evidence.
-    ///
-    /// # Errors
-    ///
-    /// Returns a programmatic error when the semantic companion cannot provide
-    /// the requested analysis contract.
-    pub fn refine_type_aware_dead_code(
-        &self,
-        options: &crate::TypeAwareOptions,
-        filters: &crate::Selection<crate::SelectorSet>,
-        output: &mut EditorDeadCodeAnalysisOutput,
-    ) -> Result<Option<fallow_types::envelope::TypeAwareMeta>, crate::ProgrammaticError> {
-        let meta = crate::type_aware::refine_programmatic_dead_code(
-            options,
-            filters,
-            &self.inner,
-            &mut output.results,
-        )?;
-        // Reconciliation can add findings, so rule severities are resolved
-        // again over the refined set. The pass removes findings and writes
-        // each gate severity again, so repeating it is idempotent.
-        fallow_engine::dead_code::apply_rule_severities(&mut output.results, self.inner.config());
-        Ok(meta)
     }
 
     /// Refine editor findings through a root-bound persistent semantic session.
     pub fn refine_type_aware_dead_code_in_session(
         &self,
-        semantic_session: &mut crate::TypeAwareSession,
-        changes: Option<&crate::TypeAwareFileChanges>,
-        options: &crate::TypeAwareOptions,
-        filters: &crate::Selection<crate::SelectorSet>,
+        semantic_session: &mut fallow_api::TypeAwareSession,
+        changes: Option<&fallow_api::TypeAwareFileChanges>,
+        options: &fallow_engine::programmatic::TypeAwareOptions,
+        filters: &fallow_types::issue_filter_set::Selection<fallow_types::rules::SelectorSet>,
         output: &mut EditorDeadCodeAnalysisOutput,
-    ) -> Result<Option<fallow_types::envelope::TypeAwareMeta>, crate::ProgrammaticError> {
-        let meta = crate::type_aware::refine_programmatic_dead_code_in_session(
+    ) -> Result<Option<fallow_types::envelope::TypeAwareMeta>, fallow_output::ProgrammaticError>
+    {
+        let meta = fallow_api::refine_programmatic_dead_code_in_session(
             semantic_session,
             changes,
             options,
@@ -839,7 +652,7 @@ impl EditorAnalysisSession {
     }
 }
 
-/// Dead-code and duplication project output owned by the editor API boundary.
+/// Dead-code and duplication results for an editor project.
 #[derive(Debug)]
 pub struct EditorProjectAnalysisOutput {
     /// Dead-code findings plus optionally retained parse artifacts.
@@ -869,7 +682,11 @@ pub struct EditorAnalysisOutput {
 impl EditorAnalysisOutput {
     /// Pair dead-code results with a duplication report.
     #[must_use]
-    pub const fn new(results: EditorAnalysisResults, duplication: EditorDuplicationReport) -> Self {
+    #[cfg(test)]
+    pub(crate) const fn new(
+        results: EditorAnalysisResults,
+        duplication: EditorDuplicationReport,
+    ) -> Self {
         Self {
             results,
             duplication,
@@ -877,19 +694,19 @@ impl EditorAnalysisOutput {
     }
 
     /// Merge another project analysis output into this accumulated output.
-    pub fn merge_project_output(&mut self, output: EditorProjectAnalysisOutput) {
+    pub(crate) fn merge_project_output(&mut self, output: EditorProjectAnalysisOutput) {
         self.merge_results(output.dead_code.results);
         self.merge_duplication(output.duplication);
     }
 
     /// Merge another dead-code results set into this one.
-    pub fn merge_results(&mut self, source: EditorAnalysisResults) {
+    fn merge_results(&mut self, source: EditorAnalysisResults) {
         self.results.merge_into(source);
     }
 
     /// Merge another duplication report into this one, summing the aggregate
     /// stats and recomputing the duplication percentage over the union.
-    pub fn merge_duplication(&mut self, source: EditorDuplicationReport) {
+    fn merge_duplication(&mut self, source: EditorDuplicationReport) {
         self.duplication.clone_groups.extend(source.clone_groups);
         self.duplication
             .near_clone_groups
@@ -929,7 +746,11 @@ impl EditorAnalysisOutput {
     /// Each project scopes dead-code findings with its own config in
     /// [`EditorAnalysisSession::apply_change_scope`]. This merged-output filter
     /// narrows clone groups and preserves the already scoped findings.
-    pub fn filter_by_changed_files(&mut self, changed_files: &FxHashSet<PathBuf>, root: &Path) {
+    pub(crate) fn filter_by_changed_files(
+        &mut self,
+        changed_files: &FxHashSet<PathBuf>,
+        root: &Path,
+    ) {
         fallow_engine::changed_files::filter_results_by_changed_files(
             &mut self.results,
             changed_files,
@@ -943,5 +764,6 @@ impl EditorAnalysisOutput {
 }
 
 #[cfg(test)]
-#[path = "editor_tests.rs"]
-pub(crate) mod tests;
+mod grouping_tests;
+#[cfg(test)]
+mod tests;

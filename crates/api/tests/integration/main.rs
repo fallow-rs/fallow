@@ -21,7 +21,6 @@ mod config_baselines;
 mod config_load_errors;
 mod config_type_aware;
 mod dead_code_baseline;
-mod editor_type_aware_scope_order;
 mod health_rerun_diagnostics;
 mod mutation_explicit_diff;
 mod programmatic_run;

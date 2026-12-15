@@ -8,6 +8,8 @@ mod analysis_stage;
 mod audit_routes;
 #[path = "architecture_boundaries_next_steps.rs"]
 mod next_steps;
+#[path = "architecture_boundaries_sarif.rs"]
+mod sarif;
 
 #[test]
 fn contributor_project_map_lists_workspace_crates() {
@@ -99,8 +101,8 @@ fn engine_owns_parse_cache_size_policy() {
 }
 
 #[test]
-fn api_editor_contracts_do_not_route_type_contracts_through_engine_facade() {
-    let source_path = "crates/api/src/editor.rs";
+fn lsp_editor_contracts_do_not_route_type_contracts_through_engine_facade() {
+    let source_path = "crates/lsp/src/editor/mod.rs";
     let source = std::fs::read_to_string(workspace_root().join(source_path)).expect("read source");
     for forbidden in [
         "pub use fallow_engine::",
@@ -392,66 +394,6 @@ fn cli_audit_styling_rendering_uses_output_contract_helpers() {
         assert!(
             !source.contains(forbidden),
             "{source_path} must not re-own shared audit styling render fact `{forbidden}`"
-        );
-    }
-}
-
-#[test]
-fn api_does_not_own_sarif_family_assembly() {
-    for source_path in [
-        "crates/api/src/dead_code_sarif.rs",
-        "crates/api/src/sarif_output.rs",
-    ] {
-        let source = read_source_without_line_comments(source_path)
-            .unwrap_or_else(|error| panic!("read {source_path}: {error}"));
-        for forbidden in [
-            "SarifFindingFields",
-            "SarifSourceSnippetCache",
-            "SarifDocumentInput",
-            "build_sarif_document",
-            "build_sarif_result_with_snippet",
-            "append_sarif_findings",
-            "struct SarifCtx",
-            "type SarifRuleBuilder",
-            "fn sarif_",
-            "fn push_",
-        ] {
-            assert!(
-                !source.contains(forbidden),
-                "{source_path} must delegate SARIF-family assembly to fallow-output instead of owning `{forbidden}`"
-            );
-        }
-    }
-}
-
-#[test]
-fn output_owns_sarif_family_assembly() {
-    let dead_code = read_source_without_line_comments("crates/output/src/dead_code_sarif.rs")
-        .expect("read output dead-code SARIF module");
-    for required in [
-        "pub fn build_dead_code_sarif",
-        "SarifFindingFields",
-        "SarifSourceSnippetCache",
-        "append_sarif_findings",
-        "build_sarif_document",
-    ] {
-        assert!(
-            dead_code.contains(required),
-            "fallow-output must own dead-code SARIF assembly: {required}"
-        );
-    }
-
-    let analysis = read_source_without_line_comments("crates/output/src/analysis_sarif.rs")
-        .expect("read output analysis SARIF module");
-    for required in [
-        "pub fn build_duplication_sarif",
-        "pub fn build_grouped_duplication_sarif",
-        "pub fn build_health_sarif",
-        "pub fn annotate_sarif_results",
-    ] {
-        assert!(
-            analysis.contains(required),
-            "fallow-output must own analysis SARIF assembly: {required}"
         );
     }
 }
@@ -980,7 +922,7 @@ fn framework_health_reuses_pipeline_workspaces() {
 
 #[test]
 fn explain_dead_code_aliases_route_through_issue_registry() {
-    let source = read_source_without_line_comments("crates/api/src/explain.rs")
+    let source = read_source_without_line_comments("crates/output/src/explain/mod.rs")
         .expect("read explain source");
     assert!(
         source.contains("issue_meta_for_contract_token"),
@@ -1495,13 +1437,11 @@ fn core_legacy_orchestration_wrappers_stay_out_of_production_call_paths() {
 }
 
 #[test]
-fn api_consumers_do_not_reference_engine_core_or_cli_sources() {
-    for source_path in rust_sources_under(["crates/lsp/src", "crates/mcp/src", "crates/napi/src"]) {
+fn hosts_do_not_reference_core_or_cli_sources() {
+    for source_path in rust_sources_under(["crates/lsp", "crates/mcp", "crates/napi"]) {
         let source = read_source_without_line_comments(&source_path)
             .unwrap_or_else(|error| panic!("read {source_path}: {error}"));
         for forbidden in [
-            "fallow_engine::",
-            "use fallow_engine",
             "fallow_core::",
             "use fallow_core",
             "fallow_cli::",
@@ -1509,7 +1449,7 @@ fn api_consumers_do_not_reference_engine_core_or_cli_sources() {
         ] {
             assert!(
                 !source.contains(forbidden),
-                "{source_path} must consume fallow-api instead of {forbidden}"
+                "{source_path} must not import {forbidden}"
             );
         }
     }

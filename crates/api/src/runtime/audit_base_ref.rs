@@ -5,9 +5,11 @@ use std::path::PathBuf;
 use fallow_engine::repo_refs::ResolvedAuditBase;
 
 use super::ProgrammaticResult;
-use crate::audit_run::{AuditBaseError, AuditBaseOrigin};
-use crate::run::{ProgrammaticEntry, RouteSettings, named_audit_base};
-use crate::{AuditOptions, ProgrammaticError};
+use crate::AuditOptions;
+use crate::run::named_audit_base;
+use fallow_engine::programmatic::audit_base::{AuditBaseError, AuditBaseOrigin};
+use fallow_engine::programmatic::run::{self, ProgrammaticEntry, RouteSettings};
+use fallow_output::ProgrammaticError;
 
 /// Resolve the base ref of `options`: the base that the caller names, then
 /// `FALLOW_AUDIT_BASE`, then the detected base, then `FALLOW_CHANGED_SINCE`
@@ -16,7 +18,7 @@ use crate::{AuditOptions, ProgrammaticError};
 pub(super) fn resolve_audit_base_ref(
     options: &AuditOptions,
 ) -> ProgrammaticResult<ResolvedAuditBase> {
-    let inputs = crate::run::run_inputs(
+    let inputs = run::run_inputs(
         &options.analysis,
         &ProgrammaticEntry::Audit {
             dead_code: options.dead_code,
@@ -38,23 +40,25 @@ pub(super) fn resolve_audit_base_ref(
         .root
         .clone()
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-    crate::audit_run::resolve_audit_base_decided(&root, &decision).map_err(|error| match error {
-        AuditBaseError::InvalidRef {
-            origin,
-            value,
-            reason,
-        } => ProgrammaticError::new(format!("invalid git ref `{value}`: {reason}"), 2)
-            .with_code("FALLOW_INVALID_GIT_REF")
-            .with_context(match origin {
-                AuditBaseOrigin::Environment => "FALLOW_AUDIT_BASE",
-                AuditBaseOrigin::ChangedSince => "FALLOW_CHANGED_SINCE",
-                AuditBaseOrigin::Explicit | AuditBaseOrigin::Detected => "audit.base",
-            }),
-        AuditBaseError::NotDetected => ProgrammaticError::new(
-            "could not detect base branch. Set audit.base to specify the comparison target",
-            2,
-        )
-        .with_code("FALLOW_AUDIT_BASE_NOT_FOUND")
-        .with_context("audit.base"),
-    })
+    fallow_engine::programmatic::audit_base::resolve_audit_base_decided(&root, &decision).map_err(
+        |error| match error {
+            AuditBaseError::InvalidRef {
+                origin,
+                value,
+                reason,
+            } => ProgrammaticError::new(format!("invalid git ref `{value}`: {reason}"), 2)
+                .with_code("FALLOW_INVALID_GIT_REF")
+                .with_context(match origin {
+                    AuditBaseOrigin::Environment => "FALLOW_AUDIT_BASE",
+                    AuditBaseOrigin::ChangedSince => "FALLOW_CHANGED_SINCE",
+                    AuditBaseOrigin::Explicit | AuditBaseOrigin::Detected => "audit.base",
+                }),
+            AuditBaseError::NotDetected => ProgrammaticError::new(
+                "could not detect base branch. Set audit.base to specify the comparison target",
+                2,
+            )
+            .with_code("FALLOW_AUDIT_BASE_NOT_FOUND")
+            .with_context("audit.base"),
+        },
+    )
 }

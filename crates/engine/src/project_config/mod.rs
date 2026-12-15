@@ -1,11 +1,12 @@
 //! Project config resolution owned by the engine boundary.
 
+#[cfg(any(test, feature = "testing"))]
 use std::path::PathBuf;
 
 use fallow_config::{EnvSnapshot, FallowConfig, ProductionAnalysis, ResolvedConfig};
 use fallow_types::output_format::OutputFormat;
 
-use crate::resolved_run::steps::{GivenSettings, ModeEntry};
+use crate::resolved_run::steps::GivenSettings;
 pub(crate) use crate::resolved_run::steps::{collect_workspace_metadata, resolve_with_env_from};
 
 #[cfg(any(test, feature = "testing"))]
@@ -118,11 +119,6 @@ mod project {
         pub workspace_diagnostics: Vec<WorkspaceDiagnostic>,
         /// Workspace discovery wall time in milliseconds, when measured.
         pub(crate) workspace_discovery_ms: Option<f64>,
-        /// The plugin files, rule packs and `autoDiscover` directories that
-        /// config resolution read.
-        pub inputs: fallow_config::ConfigInputs,
-        /// The content of [`Self::inputs`] just before resolution read them.
-        pub(crate) inputs_before_resolve: fallow_config::ConfigInputsSnapshot,
         /// The files that duplication analyzes.
         pub(crate) duplication: DuplicationScope,
     }
@@ -166,9 +162,10 @@ pub struct ResolveOptions {
     pub quiet: bool,
 }
 
-impl ModeEntry {
+#[cfg(any(test, feature = "testing"))]
+impl crate::resolved_run::steps::ModeEntry {
     /// The project config of this mode entry.
-    pub(crate) fn into_project_config(
+    fn into_project_config(
         self,
         path: Option<PathBuf>,
         duplication: DuplicationScope,
@@ -179,8 +176,6 @@ impl ModeEntry {
             workspaces: self.workspaces,
             workspace_diagnostics: self.workspace_diagnostics,
             workspace_discovery_ms: Some(self.workspace_discovery_ms),
-            inputs: self.inputs,
-            inputs_before_resolve: self.inputs_before_resolve,
             duplication,
         }
     }

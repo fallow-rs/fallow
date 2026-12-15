@@ -1132,7 +1132,6 @@ dependencies = [
  "fallow-output",
  "fallow-process",
  "fallow-types",
- "flate2",
  "globset",
  "jsonschema",
  "ml-dsa",
@@ -1184,6 +1183,7 @@ dependencies = [
  "fallow-io",
  "fallow-license",
  "fallow-mutation",
+ "fallow-mutation-runner",
  "fallow-output",
  "fallow-process",
  "fallow-security",
@@ -1477,6 +1477,8 @@ dependencies = [
  "dunce",
  "fallow-api",
  "fallow-config",
+ "fallow-engine",
+ "fallow-output",
  "fallow-types",
  "futures",
  "ls-types",
@@ -1501,6 +1503,9 @@ name = "fallow-mcp"
 version = "3.58.0"
 dependencies = [
  "fallow-api",
+ "fallow-config",
+ "fallow-engine",
+ "fallow-mutation-runner",
  "fallow-output",
  "fallow-process",
  "fallow-types",
@@ -1527,8 +1532,8 @@ dependencies = [
 name = "fallow-multicall"
 version = "3.58.0"
 dependencies = [
- "fallow-api",
  "fallow-cli",
+ "fallow-engine",
  "fallow-lsp",
  "fallow-mcp",
  "mimalloc",
@@ -1579,6 +1584,9 @@ name = "fallow-node"
 version = "3.58.0"
 dependencies = [
  "fallow-api",
+ "fallow-config",
+ "fallow-engine",
+ "fallow-output",
  "fallow-types",
  "napi",
  "napi-build",
@@ -1596,6 +1604,7 @@ dependencies = [
  "fallow-io",
  "fallow-report-protocol",
  "fallow-types",
+ "flate2",
  "insta",
  "memchr",
  "proptest",

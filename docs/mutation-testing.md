@@ -683,7 +683,7 @@ so the run measured nothing.
 - This check uses the statuses before `--verdicts`. An `equivalent`
   verdict for a survivor does not change the exit code to `2`. The
   `--min-score` check uses the statuses after the verdicts.
-- `fallow_api::mutation::baseline_blocked_run_error` gives the same error
+- `fallow_mutation_runner::mutation::baseline_blocked_run_error` gives the same error
   to a caller of the programmatic API. MCP does not run mutants.
 
 ## Mutant limit
@@ -3977,7 +3977,7 @@ The lifecycle of the journal:
 - The scheduler talks to the journal through the `OutcomeJournal` trait in
   `crates/mutation-runner/src/mutation/scheduler`. The file lives in
   `crates/mutation-runner/src/mutation/journal`. The CLI removes a finished journal
-  through `fallow_api::mutation::remove_finished_mutation_journal`. MCP does
+  through `fallow_mutation_runner::mutation::remove_finished_mutation_journal`. MCP does
   not run mutants, so it has no resume option.
 
 ## Run directory
@@ -4240,8 +4240,8 @@ A verdict document replaces an inline suppression comment:
   document can serve many scoped runs.
 - A malformed document, an empty `review_key` or a duplicate `review_key` stops
   the command with exit code 2 before any test runs. Unknown fields are
-  refused. The check is `fallow_api::validate_mutation_verdicts`.
-- The join is `fallow_api::apply_mutation_verdicts`. The report records the
+  refused. The check is `fallow_mutation_runner::validate_mutation_verdicts`.
+- The join is `fallow_mutation_runner::apply_mutation_verdicts`. The report records the
   document digest and each list under `verdicts`. A run without `--verdicts`
   has no `verdicts` key.
 - Version 1 still runs the mutants that a verdict marks. The join happens after
@@ -4270,7 +4270,7 @@ A verdict document replaces an inline suppression comment:
   unknown field, an empty or repeated `id`, an empty `find`, a `source` that
   is absolute or leaves the root, and a `source_sha256` that is not 64 hex
   digits exit 2 with `FALLOW_MUTATION_AUTHORED_INVALID`. The check is
-  `fallow_api::parse_authored_mutants`.
+  `fallow_mutation_runner::parse_authored_mutants`.
 - The plan binds each edit to its file. `find` must occur exactly once,
   also when two matches overlap (`aa` occurs twice in `aaa`), and the
   patched file must parse. Otherwise the entry is `does_not_apply` with the
@@ -4367,9 +4367,8 @@ A verdict document replaces an inline suppression comment:
   same bytes. The report never holds the `find` or `replace` text.
   `authored.counts` gives `total`, `detected`, `survived`,
   `does_not_apply` and `other`.
-- `fallow_api::validate_authored_mutants` applies the document rules to
-  entries that an API caller builds, and a run applies it too. The API plan
-  refuses authored entries.
+- The runner applies the same document rules to entries that a Rust caller
+  builds. The API plan refuses authored entries.
 - `--mutants` conflicts with `--plan`.
 
 ### Tasks, inspect and recheck of authored mutants
@@ -4448,7 +4447,7 @@ judge the authority. It decides only facts that a run shows.
   the root (also through a symbolic link), a missing test file, a ref that
   is not a commit, a patch that does not apply, and a patch that changes the
   test file exit 2 with `FALLOW_MUTATION_CLAIMS_INVALID`. The check is
-  `fallow_api::validate_mutation_claims`, and the document schema is
+  `fallow_mutation_runner::validate_mutation_claims`, and the document schema is
   `MutationClaimsInput`.
 - The command needs a git repository. It accepts a dirty worktree, because a
   new claim test is often not committed.
@@ -4657,7 +4656,7 @@ inputs. It decides only what the calls show.
   argument can hold, a path that leaves the root, a missing target
   or challenge file, and a challenge entry that gives no mutant exit 2 with
   `FALLOW_MUTATION_LAWS_INVALID`. The check is
-  `fallow_api::validate_mutation_laws`, and the document schema is
+  `fallow_mutation_runner::validate_mutation_laws`, and the document schema is
   `MutationLawsInput`.
 
 Each observation is one replay request of the runner companion: the export
@@ -5384,7 +5383,7 @@ reads files only. It runs no test.
 - `--format json` and `--quiet` print no progress lines. Stdout never gets
   a progress line.
 - `fallow_api::run_mutation_with_progress` sends the same phases as
-  `fallow_api::MutationProgress` events to a caller of the programmatic
+  `fallow_mutation_runner::MutationProgress` events to a caller of the programmatic
   API.
 
 ## Human output
@@ -6212,7 +6211,7 @@ Fallow 3.55.0 on 2026-12-09. Each rate has a Wilson 95% interval.
 | Node companion and runner adapters | `tools/mutation-runner` |
 | Runner selection | `crates/mutation-runner/src/mutation/runner_select.rs` |
 | Score gate entry | `crates/cli/src/gates.rs` (`mutation_gate_outcomes`) |
-| Rule `fallow/mutation-survived` | `crates/api/src/explain.rs` (`MUTATION_RULES`) |
+| Rule `fallow/mutation-survived` | `crates/output/src/explain/mod.rs` (`MUTATION_RULES`) |
 | CI section, decision row and survivor text | `crates/output/src/mutation_ci.rs` |
 | Report reader for `report --mutation-report` | `crates/cli/src/report/mutation_evidence.rs` |
 | Join of the mutation evidence to the render | `crates/cli/src/cli_report.rs` |

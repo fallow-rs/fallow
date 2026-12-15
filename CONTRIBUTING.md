@@ -168,20 +168,20 @@ The workspace follows the ownership boundaries in
 | `crates/extract/` | Parser-facing facts for JavaScript, TypeScript, framework files, MDX, and CSS. |
 | `crates/graph/` | Module graph construction, import resolution, dependency traversal, cycles, and impact facts. |
 | `crates/security/` | Shared security matcher catalogue and candidate helpers. |
-| `crates/core/` | Internal detector backend used by `fallow-engine` for private detector phases. Product adapters use the workspace facade instead. |
+| `crates/core/` | Internal detector backend used by `fallow-engine` for private detector phases. |
 | `crates/mutation/` | Mutant site discovery and mutation-switching instrumentation used by the mutation engine. |
 | `crates/mutation-runner/` | Mutation test scheduling, the result cache, the JavaScript companion and the `fallow-mutation` Wire v1 extension. |
 | `crates/engine/` | Analysis sessions, discovery, parsing, graph construction, and typed analysis orchestration. |
 | `crates/report-protocol/` | Language-neutral report contract: the error envelope, gate outcomes, and exit codes. |
 | `crates/output/` | Shared output contracts, action builders, summaries, SARIF builders, and reusable formatter pieces. |
-| `crates/api/` | Workspace Rust facade and programmatic workflow adapters. Its crate API is not an external semver contract. |
+| `crates/api/` | Typed programmatic runs and semantic companion support. Its crate API is not an external semver contract. |
 | `crates/viz/` | HTML, DOT and Mermaid renderer, browser assets and the Wire v1 extension. |
 | `crates/connect/` | Network commands, cloud clients, telemetry delivery, and the signed interactive extension. |
 | `crates/cli/` | CLI protocol adapter, command dispatch, terminal interaction, and protocol-specific serialization. |
 | `crates/lsp/` | LSP adapter for diagnostics, code actions, hover, and code lens. |
 | `crates/mcp/` | MCP adapter exposing fallow as typed tools for AI agents. |
 | `crates/multicall/` | Unpublished binary crate bundling the CLI, LSP, and MCP servers into the single `fallow` binary shipped by the npm platform packages. |
-| `crates/napi/` | NAPI adapter and Node.js bindings over the workspace Rust facade. |
+| `crates/napi/` | NAPI adapter and Node.js bindings for programmatic runs. |
 | `crates/license/` | Offline signed-license verification used by licensed CLI capabilities. |
 | `crates/v8-coverage/` | V8 coverage parsing and source-offset mapping. |
 | `crates/benchmarks/` | CodSpeed and Criterion benchmark suites for the Rust workspace. |
@@ -194,10 +194,10 @@ The workspace follows the ownership boundaries in
 
 Dependency direction is deliberate. Foundation and analysis crates do not
 depend on protocol adapters. `fallow-core` remains an internal detector backend
-behind `fallow-engine`; `fallow-output` shapes reusable contracts without
-starting analysis; `fallow-api` provides the workspace Rust facade. The CLI,
-LSP, MCP, and NAPI adapters translate their protocol options and call
-`fallow-api` or `fallow-engine` rather than calling `fallow-core` directly.
+behind `fallow-engine`. The CLI, LSP, MCP, and Node.js adapters can call
+`fallow-engine` directly or use a typed run from `fallow-api`. Each adapter
+imports shared types and formatters from the crate that owns them.
+`fallow-output` builds reports and cannot start analysis.
 
 ## Adding a framework plugin
 

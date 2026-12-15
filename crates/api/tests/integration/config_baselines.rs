@@ -13,11 +13,12 @@
 use std::path::{Path, PathBuf};
 
 use fallow_api::{
-    AnalysisOptions, CombinedOptions, ComplexityOptions, DeadCodeOptions, DuplicationOptions,
-    run_combined, run_dead_code, run_dead_code_with_baseline, run_duplication, run_health,
+    CombinedOptions, ComplexityOptions, DeadCodeOptions, DuplicationOptions, run_combined,
+    run_dead_code, run_dead_code_with_baseline, run_duplication, run_health,
     serialize_combined_programmatic_json, serialize_dead_code_programmatic_json,
     serialize_duplication_programmatic_json, serialize_health_programmatic_json,
 };
+use fallow_engine::programmatic::AnalysisOptions;
 use serde_json::Value;
 
 use crate::common::write;

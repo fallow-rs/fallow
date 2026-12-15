@@ -57,7 +57,7 @@ fn an_in_process_call_and_a_cli_call_each_give_one_event() {
 fn every_counted_tool_reports_a_count_from_its_real_output() {
     let project = tempfile::tempdir().expect("project");
     write_project(project.path());
-    let git = |args: &[&str]| fallow_api::git_fixture::fixture_git(project.path(), args);
+    let git = |args: &[&str]| fallow_engine::git_fixture::fixture_git(project.path(), args);
     git(&["init", "-q"]);
     git(&["add", "."]);
     git(&[
@@ -211,7 +211,7 @@ fn a_failed_in_process_call_gives_a_failed_event() {
 fn logging_binary(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
     let log = dir.join("calls.log");
     let script = dir.join("fallow-logged");
-    fallow_api::stub_executable::write_stub_executable(
+    fallow_engine::stub_executable::write_stub_executable(
         &script,
         &format!(
             "#!/bin/sh\necho \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
@@ -267,7 +267,7 @@ fn a_slow_status_read_does_not_delay_the_answer() {
     write_project(project.path());
     let home = tempfile::tempdir().expect("home");
     let script = home.path().join("fallow-slow-status");
-    fallow_api::stub_executable::write_stub_executable(
+    fallow_engine::stub_executable::write_stub_executable(
         &script,
         &format!(
             "#!/bin/sh\nif [ \"$1\" = telemetry ]; then sleep 4; fi\nexec '{}' \"$@\"\n",

@@ -30,7 +30,7 @@ impl IssueFilters {
     }
 
     pub fn apply(&self, results: &mut AnalysisResults) {
-        fallow_api::Selection::from_flags(self.selected).apply(results);
+        fallow_types::issue_filter_set::Selection::from_flags(self.selected).apply(results);
     }
 }
 

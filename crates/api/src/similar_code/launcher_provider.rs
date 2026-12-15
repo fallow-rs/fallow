@@ -13,7 +13,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use super::protocol::SIDECAR_BINARY;
-use crate::release_signature::{
+use fallow_engine::release_signature::{
     DetachedSignatures, MLDSA65_SIGNATURE_BYTES, MLDSA65_SIGNATURE_SUFFIX, RELEASE_KEYS,
     ReleaseKeys, SIGNATURE_BYTES, verify_release_signatures,
 };

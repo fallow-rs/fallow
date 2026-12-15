@@ -5,14 +5,14 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use fallow_api::{
-    AnalysisOptions, CombinedOptions, ComplexityOptions, DuplicationMode, DuplicationOptions,
-    EditorAnalysisSession, run_combined,
-};
+use fallow_api::{CombinedOptions, ComplexityOptions, DuplicationOptions, run_combined};
+use fallow_config::DetectionMode as DuplicationMode;
+use fallow_engine::programmatic::AnalysisOptions;
 use fallow_extract::{
     cache::{CacheStore, module_to_cached},
     parse_single_file,
 };
+use fallow_lsp::editor::EditorAnalysisSession;
 use fallow_types::discover::{DiscoveredFile, FileId};
 use tempfile::TempDir;
 

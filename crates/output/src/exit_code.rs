@@ -77,7 +77,7 @@ pub const NETWORK_FAILURE: ErrorExitCode = ErrorExitCode(NETWORK_EXIT_CODE);
 
 impl ErrorExitCode {
     /// Keep an exit code that a lower layer decided, for example the code of
-    /// a `fallow_api::ProgrammaticError`, an engine error or a `clap` error.
+    /// a `crate::ProgrammaticError`, an engine error or a `clap` error.
     ///
     /// Do not give a literal here. The CLI guard test rejects one.
     #[must_use]

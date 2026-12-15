@@ -264,7 +264,7 @@ fn resolve_validated_root(
             facts.note_failure_reason(telemetry::FailureReason::Config);
         });
         crate::error::emit_programmatic_error(
-            &fallow_api::ProgrammaticError::new(e, 2)
+            &fallow_output::ProgrammaticError::new(e, 2)
                 .with_code("FALLOW_INVALID_ROOT")
                 .with_help("Pass --root with an existing, readable project directory."),
             output,
@@ -816,7 +816,7 @@ fn handle_cli_parse_error(err: &clap::Error) -> ExitCode {
             .and_then(|row| row.architecture_flag())
     {
         return crate::error::emit_programmatic_error(
-            &fallow_api::ProgrammaticError::new(
+            &fallow_output::ProgrammaticError::new(
                 format!(
                     "Removed `fallow dead-code {flag}`. Use `fallow architecture {replacement}`."
                 ),
@@ -847,7 +847,7 @@ fn handle_cli_parse_error(err: &clap::Error) -> ExitCode {
     ) {
         if exit_code != 0 {
             return crate::error::emit_programmatic_error(
-                &fallow_api::ProgrammaticError::new(err.to_string().trim(), exit_code)
+                &fallow_output::ProgrammaticError::new(err.to_string().trim(), exit_code)
                     .with_code("FALLOW_INVALID_CLI_ARGUMENTS")
                     .with_help(
                         "Run `fallow --help` or `fallow <command> --help` to check accepted arguments and required values.",

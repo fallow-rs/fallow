@@ -39,8 +39,6 @@ use crate::{
 pub struct AnalysisSession {
     pub(crate) config: ResolvedConfig,
     config_path: Option<PathBuf>,
-    config_inputs: fallow_config::ConfigInputs,
-    config_inputs_before_resolve: fallow_config::ConfigInputsSnapshot,
     pub(crate) discovery: crate::discover::AnalysisDiscovery,
     workspaces: Vec<WorkspaceInfo>,
     workspace_diagnostics: Vec<WorkspaceDiagnostic>,
@@ -172,8 +170,6 @@ impl AnalysisSession {
         Self {
             config: project_config.config,
             config_path: project_config.path,
-            config_inputs: project_config.inputs,
-            config_inputs_before_resolve: project_config.inputs_before_resolve,
             discovery,
             workspaces,
             workspace_diagnostics,
@@ -399,8 +395,6 @@ impl AnalysisSession {
             crate::project_config::collect_workspace_metadata(&config)?;
         Ok(Self::from_project_config(
             ProjectConfig {
-                inputs: fallow_config::ConfigInputs::default(),
-                inputs_before_resolve: fallow_config::ConfigInputsSnapshot::default(),
                 config,
                 path: None,
                 workspaces,
@@ -428,22 +422,6 @@ impl AnalysisSession {
     #[must_use]
     pub fn config_path(&self) -> Option<&Path> {
         self.config_path.as_deref()
-    }
-
-    /// The plugin files, rule packs and `autoDiscover` directories that
-    /// config resolution read. A session built from a resolved config
-    /// lists none.
-    #[must_use]
-    pub const fn config_inputs(&self) -> &fallow_config::ConfigInputs {
-        &self.config_inputs
-    }
-
-    /// The content of [`Self::config_inputs`] just before config resolution
-    /// read them. A snapshot after the load that differs from this one tells
-    /// that an input changed during the load.
-    #[must_use]
-    pub const fn config_inputs_before_resolve(&self) -> &fallow_config::ConfigInputsSnapshot {
-        &self.config_inputs_before_resolve
     }
 
     /// The estimated heap memory of the parsed modules that the session

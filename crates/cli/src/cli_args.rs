@@ -14,7 +14,8 @@ use crate::health::SortBy;
 use crate::runtime_support::{AnalysisKind, GroupBy};
 #[path = "cli_args_min_occurrences.rs"]
 mod min_occurrences;
-use crate::{audit_decision_surface, doctor, flags, mutation_cli, security, similar_code_cli, viz};
+use crate::{doctor, flags, mutation_cli, security, similar_code_cli, viz};
+use fallow_api::decision_surface as audit_decision_surface;
 use min_occurrences::parse_min_occurrences;
 
 #[path = "cli_args_root.rs"]

@@ -13,7 +13,8 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
-use fallow_api::{AnalysisOptions, AuditOptions, serialize_audit_programmatic_json};
+use fallow_api::{AuditOptions, serialize_audit_programmatic_json};
+use fallow_engine::programmatic::AnalysisOptions;
 use serde_json::Value;
 
 use crate::common::{commit, git, run_audit, write};

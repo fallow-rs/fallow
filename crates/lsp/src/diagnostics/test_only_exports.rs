@@ -1,6 +1,6 @@
 //! Diagnostics for exported values that only test-side files use.
 
-use fallow_api::EditorAnalysisResults as AnalysisResults;
+use crate::editor::EditorAnalysisResults as AnalysisResults;
 use fallow_types::output_dead_code::{EffectiveSeverity, TestOnlyExportFinding};
 use ls_types::{Diagnostic, DiagnosticSeverity, NumberOrString, Uri};
 use rustc_hash::FxHashMap;

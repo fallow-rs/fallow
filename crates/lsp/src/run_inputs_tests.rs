@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
-use fallow_api::{EditorAnalysisOutput, EditorAnalysisResults};
+use crate::editor::{EditorAnalysisOutput, EditorAnalysisResults};
 use ls_types::MessageType;
 use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
@@ -89,7 +89,7 @@ fn analyze_in(root: &Path, options: &Value, sessions: &SharedSessionStore) -> Ou
     let parsed = parse_initialization_options(Some(options));
     let mut output = EditorAnalysisOutput::new(
         EditorAnalysisResults::default(),
-        fallow_api::EditorDuplicationReport::default(),
+        crate::editor::EditorDuplicationReport::default(),
     );
     let mut messages = Vec::new();
     let cancellation = Arc::new(AtomicBool::new(false));
@@ -256,7 +256,7 @@ fn dupes_do_not_run_when_the_plan_skips_them() {
     let (_on_dir, on_root) = project();
     assert_eq!(analyze(&on_root, &json!({})).result, Ok(()));
     assert_eq!(
-        fallow_api::run::testing::duplication_runs::count(&on_root),
+        fallow_engine::programmatic::run::testing::duplication_runs::count(&on_root),
         1,
         "the counter sees the duplication run of a default plan"
     );
@@ -273,7 +273,7 @@ fn dupes_do_not_run_when_the_plan_skips_them() {
     assert_eq!(outcome.result, Ok(()));
     assert!(outcome.output.duplication.clone_groups.is_empty());
     assert_eq!(
-        fallow_api::run::testing::duplication_runs::count(&root),
+        fallow_engine::programmatic::run::testing::duplication_runs::count(&root),
         0,
         "the plan skips duplication, so no session runs it"
     );
@@ -453,7 +453,7 @@ fn a_relative_config_path_resolves_from_the_workspace_root() {
     let (_dir, root) = project();
     std::fs::create_dir_all(root.join("config")).expect("config dir");
     std::fs::write(root.join("config/fallow.json"), "{}").expect("config");
-    let run = fallow_api::run::resolve_run(&translated(
+    let run = fallow_engine::programmatic::run::resolve_run(&translated(
         &json!({ "configPath": "config/fallow.json" }),
         &root,
     ))

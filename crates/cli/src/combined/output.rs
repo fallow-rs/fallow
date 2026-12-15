@@ -1,12 +1,14 @@
 use crate::exit_codes::INVALID_INPUT;
 use crate::report::sink::outln;
+use fallow_engine::duplicates::EngineCloneMetadata;
 use std::io::IsTerminal;
 use std::path::Path;
 use std::process::ExitCode;
 
 use crate::report::colorize::Colorize;
-use fallow_api::{CombinedCheckJsonSection, CombinedJsonOutputInput, DupesReportPayload};
 use fallow_config::OutputFormat;
+use fallow_output::combined_output::{CombinedCheckJsonSection, CombinedJsonOutputInput};
+use fallow_output::dupes_output::DupesReportPayload;
 use fallow_output::{CodeClimateIssue, codeclimate_issues_to_value};
 
 use crate::check::CheckResult;
@@ -415,7 +417,8 @@ fn print_combined_hints(
     );
     println!();
 
-    let dupes_payload = dupes_result.map(|result| DupesReportPayload::from_report(&result.report));
+    let dupes_payload = dupes_result
+        .map(|result| DupesReportPayload::<EngineCloneMetadata>::from_report(&result.report));
     if let Some(step) = crate::report::suggestions::top_combined_next_step(
         check_result.map(|result| &result.results),
         dupes_payload.as_ref(),
@@ -908,7 +911,7 @@ fn build_combined_json_output(
 ) -> Result<serde_json::Value, ExitCode> {
     let dupes_payload = input
         .dupes_result
-        .map(|result| DupesReportPayload::from_report(&result.report));
+        .map(|result| DupesReportPayload::<EngineCloneMetadata>::from_report(&result.report));
     let next_steps = combined_next_steps(
         input.check_result,
         dupes_payload.as_ref(),
@@ -918,7 +921,7 @@ fn build_combined_json_output(
     let workspace_diagnostics = combined_workspace_diagnostics(&input);
 
     fallow_output::combined_output::combined_render_model(CombinedJsonOutputInput {
-        package_baselines: fallow_api::first_package_baselines([
+        package_baselines: fallow_engine::change_scope::first_package_baselines([
             input
                 .check_result
                 .map(|run| run.package_baselines.as_slice()),
@@ -969,7 +972,7 @@ fn build_combined_json_output(
 
 fn combined_next_steps(
     check: Option<&CheckResult>,
-    dupes_payload: Option<&DupesReportPayload>,
+    dupes_payload: Option<&DupesReportPayload<EngineCloneMetadata>>,
     health: Option<&HealthResult>,
     root: &std::path::Path,
 ) -> Vec<fallow_types::output::NextStep> {
@@ -1198,7 +1201,9 @@ fn combined_type_aware_requested(
         == Some(fallow_config::TypeAwareRequire::Complete)
 }
 
-fn check_json_extras_for_combined(result: &CheckResult) -> fallow_api::CheckJsonExtraOutputs {
+fn check_json_extras_for_combined(
+    result: &CheckResult,
+) -> fallow_output::json_output::CheckJsonExtraOutputs {
     let baseline_deltas = result.baseline_deltas.as_ref().map(|deltas| {
         report::build_baseline_deltas_output(
             deltas.total_delta,
@@ -1324,7 +1329,7 @@ fn build_combined_codeclimate_issues(
 ) -> Vec<CodeClimateIssue> {
     let mut all_issues: Vec<CodeClimateIssue> = Vec::new();
     if let Some(result) = check {
-        all_issues.extend(fallow_api::build_codeclimate(
+        all_issues.extend(fallow_output::build_dead_code_codeclimate(
             &result.results,
             &result.config.root,
             &result.config.rules,
@@ -1332,14 +1337,16 @@ fn build_combined_codeclimate_issues(
     }
 
     if let Some(result) = dupes {
-        all_issues.extend(fallow_api::build_duplication_codeclimate(
-            &result.report,
-            &result.config.root,
-        ));
+        all_issues.extend(
+            fallow_output::dupes_output::build_duplication_codeclimate::<EngineCloneMetadata>(
+                &result.report,
+                &result.config.root,
+            ),
+        );
     }
 
     if let Some(result) = health {
-        all_issues.extend(fallow_api::build_health_codeclimate(
+        all_issues.extend(fallow_output::build_health_codeclimate(
             &result.report,
             &result.config.root,
         ));
@@ -1389,10 +1396,15 @@ mod tests {
 
     #[test]
     fn insert_empty_optional_sections_leaves_combined_map_unchanged() {
-        let dupes = fallow_api::serialize_combined_dupes_json(None, std::path::Path::new("."))
-            .expect("empty dupes section should serialize");
-        let health = fallow_api::serialize_combined_health_json(None, std::path::Path::new("."))
-            .expect("empty health section should serialize");
+        let dupes = fallow_output::combined_output::serialize_combined_dupes_json::<
+            fallow_engine::duplicates::EngineCloneMetadata,
+        >(None, std::path::Path::new("."))
+        .expect("empty dupes section should serialize");
+        let health = fallow_output::combined_output::serialize_combined_health_json(
+            None,
+            std::path::Path::new("."),
+        )
+        .expect("empty health section should serialize");
 
         assert!(dupes.is_none());
         assert!(health.is_none());

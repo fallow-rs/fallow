@@ -279,8 +279,8 @@ pub const VALID_DUPES_MODES: &[&str] = &[
 /// keeps the configured default.
 fn duplication_mode_from_param(
     mode: Option<&str>,
-) -> Result<Option<fallow_api::DuplicationMode>, String> {
-    use fallow_api::DuplicationMode;
+) -> Result<Option<fallow_config::DetectionMode>, String> {
+    use fallow_config::DetectionMode as DuplicationMode;
     match mode {
         None | Some("") => Ok(None),
         Some("exact" | "strict" | "mild") => Ok(Some(DuplicationMode::Exact)),

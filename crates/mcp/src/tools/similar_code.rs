@@ -95,10 +95,10 @@ pub async fn run_inspect_similar_code(
 /// pointing at the published schema rather than a raw serde parser message.
 pub fn parse_candidate_snapshot(
     snapshot: &serde_json::Value,
-) -> Result<fallow_api::SimilarCodeCandidateSnapshot, String> {
+) -> Result<fallow_output::output_contracts::SimilarCodeCandidateSnapshot, String> {
     serde_json::from_value(snapshot.clone()).map_err(|error| {
         programmatic_error_body(
-            &fallow_api::ProgrammaticError::new(
+            &fallow_output::ProgrammaticError::new(
                 format!("snapshot is not a similar-code candidate snapshot: {error}"),
                 2,
             )
@@ -112,7 +112,7 @@ pub fn parse_candidate_snapshot(
 /// Build CLI arguments for `inspect_similar_code`.
 pub fn build_inspect_similar_code_args(
     params: &InspectSimilarCodeParams,
-    snapshot: &fallow_api::SimilarCodeCandidateSnapshot,
+    snapshot: &fallow_output::output_contracts::SimilarCodeCandidateSnapshot,
 ) -> Result<Vec<String>, String> {
     if params.candidate_id.trim().is_empty() {
         return Err(validation_error_body("candidate_id must not be empty"));

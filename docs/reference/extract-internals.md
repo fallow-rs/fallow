@@ -104,7 +104,7 @@ Shared extraction result types live in `crates/types/src/extract.rs` and its
     (`crates/cli/src/rayon_pool.rs`), from the soft `RLIMIT_STACK` on Unix
     and from `GetCurrentThreadStackLimits` on Windows. The LSP and MCP
     Tokio threads register in `on_thread_start`
-    (`fallow_api::register_thread_stack`). Any other thread counts as having
+    (`fallow_engine::thread_pool::register_thread_stack`). Any other thread counts as having
     no stack to spare, so its parse runs on a scoped thread
     of the needed size. When that thread cannot start, the parse runs on the
     current thread.

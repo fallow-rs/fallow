@@ -82,7 +82,7 @@ impl CloneFingerprintSet {
     /// Assign collision-free fingerprints for the report's clone groups and
     /// return the assigned handle for each input group in order.
     #[must_use]
-    pub fn from_groups_with_ordered(groups: &[CloneGroup]) -> (Self, Vec<String>) {
+    pub(crate) fn from_groups_with_ordered(groups: &[CloneGroup]) -> (Self, Vec<String>) {
         let entries: Vec<_> = groups
             .par_iter()
             .map(|group| {
@@ -134,7 +134,7 @@ impl CloneFingerprintSet {
 
     /// Return the assigned fingerprint for clone-group parts.
     #[must_use]
-    pub fn fingerprint_for_parts(
+    pub(crate) fn fingerprint_for_parts(
         &self,
         instances: &[CloneInstance],
         token_count: usize,
@@ -153,7 +153,7 @@ impl CloneFingerprintSet {
     /// absent from the lookup table, so callers get `None` instead of the first
     /// matching group.
     #[must_use]
-    pub fn find_group<'a>(
+    pub(crate) fn find_group<'a>(
         &self,
         groups: &'a [CloneGroup],
         fingerprint: &str,

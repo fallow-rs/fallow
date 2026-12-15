@@ -6,15 +6,15 @@ fn meta_value(meta: fallow_types::envelope::Meta) -> Value {
 }
 
 fn check_meta() -> Value {
-    meta_value(fallow_output::check_meta())
+    meta_value(crate::check_meta())
 }
 
 fn health_meta() -> Value {
-    meta_value(fallow_output::health_meta())
+    meta_value(crate::health_meta())
 }
 
 fn dupes_meta() -> Value {
-    meta_value(fallow_output::dupes_meta())
+    meta_value(crate::dupes_meta())
 }
 
 #[test]
@@ -98,7 +98,7 @@ fn severity_key_follows_the_gating_rule() {
         None,
         "a suppression token that is not a rules.* key never becomes a severity key"
     );
-    let defaults = crate::schemas::default_rule_severities();
+    let defaults = default_rule_severities();
     for rule in all_rules() {
         if let Some(key) = rule_severity_key(rule) {
             assert!(
@@ -128,10 +128,7 @@ fn explain_output_prefers_issue_result_registry_contract_fields() {
     let meta = fallow_types::issue_meta::issue_result_meta_by_code("unused-type").unwrap();
     assert_eq!(output.name, meta.meta_name);
     assert_eq!(output.summary, meta.sarif_description);
-    assert_eq!(
-        output.docs,
-        fallow_output::rule_docs_url(meta.meta_docs_path)
-    );
+    assert_eq!(output.docs, crate::rule_docs_url(meta.meta_docs_path));
 }
 
 #[test]
@@ -151,7 +148,7 @@ fn dependency_override_explanations_cover_supported_package_managers() {
 
 #[test]
 fn result_sarif_rule_ids_have_explain_metadata() {
-    for contract in fallow_output::issue_output_contracts() {
+    for contract in crate::issue_output_contracts() {
         for rule_id in contract.sarif_rule_ids {
             assert!(
                 rule_by_id(&rule_id).is_some(),
@@ -278,11 +275,11 @@ fn health_and_dupes_meta_share_actions_field_definitions() {
         let defs = meta["field_definitions"].as_object().unwrap();
         assert_eq!(
             defs["actions[]"].as_str().unwrap(),
-            fallow_output::ACTIONS_FIELD_DEFINITION,
+            crate::ACTIONS_FIELD_DEFINITION,
         );
         assert_eq!(
             defs["actions[].auto_fixable"].as_str().unwrap(),
-            fallow_output::ACTIONS_AUTO_FIXABLE_FIELD_DEFINITION,
+            crate::ACTIONS_AUTO_FIXABLE_FIELD_DEFINITION,
         );
     }
 }
@@ -315,7 +312,7 @@ fn dupes_meta_has_metrics() {
 #[test]
 fn coverage_setup_meta_has_docs_fields_enums_and_warnings() {
     let meta = coverage_setup_meta();
-    assert_eq!(meta["docs_url"], fallow_output::COVERAGE_SETUP_DOCS);
+    assert_eq!(meta["docs_url"], crate::COVERAGE_SETUP_DOCS);
     assert!(
         meta["field_definitions"]
             .as_object()
@@ -363,7 +360,7 @@ fn coverage_setup_meta_has_docs_fields_enums_and_warnings() {
 #[test]
 fn coverage_analyze_meta_documents_data_source_and_action_vocabulary() {
     let meta = coverage_analyze_meta();
-    assert_eq!(meta["docs_url"], fallow_output::COVERAGE_ANALYZE_DOCS);
+    assert_eq!(meta["docs_url"], crate::COVERAGE_ANALYZE_DOCS);
     let fields = meta["field_definitions"].as_object().unwrap();
     assert!(fields.contains_key("runtime_coverage.summary.data_source"));
     assert!(fields.contains_key("runtime_coverage.summary.last_received_at"));
@@ -593,19 +590,19 @@ fn dupes_meta_all_metrics_have_name_and_description() {
 #[test]
 fn check_meta_docs_url_matches_constant() {
     let meta = check_meta();
-    assert_eq!(meta["docs"].as_str().unwrap(), fallow_output::CHECK_DOCS);
+    assert_eq!(meta["docs"].as_str().unwrap(), crate::CHECK_DOCS);
 }
 
 #[test]
 fn health_meta_docs_url_matches_constant() {
     let meta = health_meta();
-    assert_eq!(meta["docs"].as_str().unwrap(), fallow_output::HEALTH_DOCS);
+    assert_eq!(meta["docs"].as_str().unwrap(), crate::HEALTH_DOCS);
 }
 
 #[test]
 fn dupes_meta_docs_url_matches_constant() {
     let meta = dupes_meta();
-    assert_eq!(meta["docs"].as_str().unwrap(), fallow_output::DUPES_DOCS);
+    assert_eq!(meta["docs"].as_str().unwrap(), crate::DUPES_DOCS);
 }
 
 #[test]
@@ -706,7 +703,7 @@ struct MatcherEntry {
 }
 
 fn matcher_entries_from_security_catalogue() -> Vec<MatcherEntry> {
-    let toml = include_str!("../../security/data/security_matchers.toml");
+    let toml = include_str!("../../../security/data/security_matchers.toml");
     let mut entries = Vec::new();
     let mut in_matcher = false;
     let mut id = None;

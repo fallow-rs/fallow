@@ -11,7 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
-pub use fallow_output::{RoutingFacts, RoutingUnit};
+use fallow_output::{RoutingFacts, RoutingUnit};
 use rustc_hash::FxHashSet;
 
 use fallow_config::ResolvedConfig;

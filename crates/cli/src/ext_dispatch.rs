@@ -180,8 +180,7 @@ fn failure(message: impl std::fmt::Display) -> ExtensionError {
 
 pub fn find(extension: &str, command: &str) -> Result<VerifiedExtension, ExtensionError> {
     let host = std::env::current_exe().map_err(failure)?;
-    let verifier =
-        Ed25519Verifier::new(fallow_api::type_aware_setup::release_signing_keys().ed25519);
+    let verifier = Ed25519Verifier::new(fallow_engine::release_signature::RELEASE_KEYS.ed25519);
     find_in(&host, &verifier, extension, command)
 }
 

@@ -14,7 +14,7 @@ version: 2
 projectIgnorePaths:
   - tests/fixtures/
   - tests/conformance/
-  - crates/api/rule-examples/
+  - crates/output/rule-examples/
   - assets/demo-project/
   - examples/
 

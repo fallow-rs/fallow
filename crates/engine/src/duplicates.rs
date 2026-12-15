@@ -6,6 +6,7 @@ use fallow_config::DuplicatesConfig;
 use fallow_types::discover::DiscoveredFile;
 use rustc_hash::FxHashSet;
 
+pub use crate::clone_metadata::EngineCloneMetadata;
 pub use crate::results::DuplicationAnalysis;
 use crate::workspace_scope::WorkspaceScope;
 
@@ -43,9 +44,11 @@ pub type RefactoringSuggestion = fallow_types::duplicates::RefactoringSuggestion
 
 pub use detector::{
     CloneFingerprintKey, CloneFingerprintSet, FINGERPRINT_PREFIX, clone_fingerprint,
-    clone_fingerprints, dominant_identifier,
+    clone_fingerprints,
 };
-pub(crate) use detector::{group_refactoring_suggestion, is_unparsed_collision_key};
+pub(crate) use detector::{
+    dominant_identifier, group_refactoring_suggestion, is_unparsed_collision_key,
+};
 
 /// Refresh clone-family and mirrored-directory fields after clone groups change.
 pub fn refresh_clone_families(report: &mut DuplicationReport, root: &Path) {

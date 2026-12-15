@@ -1208,20 +1208,20 @@ fn assert_trace_export_agrees(config: &str, root: &std::path::Path) {
     );
 }
 
-fn api_analysis(root: &std::path::Path) -> fallow_api::AnalysisOptions {
-    fallow_api::AnalysisOptions {
+fn api_analysis(root: &std::path::Path) -> fallow_engine::programmatic::AnalysisOptions {
+    fallow_engine::programmatic::AnalysisOptions {
         root: Some(root.to_path_buf()),
         no_cache: true,
-        ..fallow_api::AnalysisOptions::default()
+        ..fallow_engine::programmatic::AnalysisOptions::default()
     }
 }
 
 #[track_caller]
-fn assert_api_refuses(config: &str, result: Result<(), fallow_api::ProgrammaticError>) {
+fn assert_api_refuses(config: &str, result: Result<(), fallow_output::ProgrammaticError>) {
     let err = result.expect_err("fallow_api must refuse config type-aware analysis");
     assert_eq!(
         err.code.as_deref(),
-        Some(fallow_api::TYPE_AWARE_CONFIG_UNSUPPORTED),
+        Some(fallow_engine::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED),
         "{config}: {err:?}"
     );
 }

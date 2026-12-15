@@ -746,7 +746,7 @@ mod tests {
 
     #[test]
     fn explain_text_names_every_detected_suppression_token() {
-        let full = crate::explain::AUDIT_RULES
+        let full = fallow_output::explain::AUDIT_RULES
             .iter()
             .find(|rule| rule.id == "fallow/added-suppression")
             .map(|rule| rule.full)

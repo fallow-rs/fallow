@@ -25,12 +25,13 @@ pub(crate) mod suggestions;
 #[cfg(test)]
 mod test_helpers;
 
+use fallow_engine::duplicates::EngineCloneMetadata;
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use fallow_api::DuplicationGrouping;
 use fallow_config::{OutputFormat, RulesConfig, Severity};
+use fallow_output::dupes_output::DuplicationGrouping;
 #[cfg(test)]
 use fallow_output::normalize_uri;
 use fallow_types::duplicates::DuplicationReport;
@@ -107,7 +108,7 @@ pub(crate) fn build_walkthrough_human(
 /// Bundles the common parameters that every format renderer needs,
 /// replacing per-parameter threading through the dispatch match arms.
 pub(crate) struct ReportContext<'a> {
-    pub(crate) package_baselines: &'a [fallow_api::PackageBaselineStatus],
+    pub(crate) package_baselines: &'a [fallow_output::PackageBaselineStatus],
     pub(crate) root: &'a Path,
     pub(crate) rules: &'a RulesConfig,
     /// Workspace diagnostics captured by the analysis that owns this report.
@@ -287,7 +288,7 @@ pub(crate) fn emit_json(value: &serde_json::Value, kind: &str) -> ExitCode {
 pub(crate) use fallow_output::host::emit_report_json;
 
 pub(crate) struct CheckJsonRenderInput<'a> {
-    pub(crate) package_baselines: &'a [fallow_api::PackageBaselineStatus],
+    pub(crate) package_baselines: &'a [fallow_output::PackageBaselineStatus],
     pub(crate) results: &'a AnalysisResults,
     pub(crate) root: &'a Path,
     pub(crate) elapsed: Duration,
@@ -586,7 +587,7 @@ fn print_check_github_format(
         // `Gate outcomes:` line and the baseline advisory reachable only through
         // `fallow report --from`, so a direct run and a re-render of its own
         // envelope disagreed (issue #2734).
-        fallow_api::CheckJsonExtraOutputs {
+        fallow_output::json_output::CheckJsonExtraOutputs {
             request_outcomes: crate::requests::request_outcomes(),
             baseline_staleness: ctx.baseline_staleness,
             gate_outcomes: ctx.gate_outcomes.clone(),
@@ -664,7 +665,7 @@ fn print_results_ci_comment(
     // Analysis-root-relative on purpose: the review renderer applies the
     // presentation prefix after its diff lookups, and rebasing here would
     // prefix twice and key the filter in the wrong namespace.
-    let issues = fallow_api::build_codeclimate(results, ctx.root, ctx.rules);
+    let issues = fallow_output::build_dead_code_codeclimate(results, ctx.root, ctx.rules);
     let incomplete = ci::required_type_aware_incomplete(ctx.type_aware);
     let conclusion = incomplete.then_some(fallow_output::PrDecisionConclusion::Failure);
     let advisory =
@@ -890,7 +891,9 @@ fn print_duplication_ci_comment(
     ctx: &ReportContext<'_>,
     grouping_dropped: Option<&str>,
 ) -> ExitCode {
-    let issues = fallow_api::build_duplication_codeclimate(report, root);
+    let issues = fallow_output::dupes_output::build_duplication_codeclimate::<EngineCloneMetadata>(
+        report, root,
+    );
     let advisory =
         baseline_advisory_text::advisory_line_for_staleness(ctx.baseline_staleness.as_ref());
     let requests = crate::requests::request_outcomes();
@@ -921,7 +924,7 @@ fn print_duplication_ci_comment(
 /// Render grouped duplication results across all output formats.
 fn print_grouped_duplication_report(
     report: &DuplicationReport,
-    grouping: &DuplicationGrouping,
+    grouping: &DuplicationGrouping<EngineCloneMetadata>,
     ctx: &ReportContext<'_>,
     output: OutputFormat,
     resolver: &OwnershipResolver,
@@ -1268,7 +1271,7 @@ fn print_health_ci_comment(
     ctx: &ReportContext<'_>,
     grouping_dropped: Option<&str>,
 ) -> ExitCode {
-    let issues = fallow_api::build_health_codeclimate(report, root);
+    let issues = fallow_output::build_health_codeclimate(report, root);
     // Health's own summary is the carrier on the envelope, and the report in
     // hand is the same object, so read it from there rather than from the
     // context: a grouped render rebuilds the report but not the context.
@@ -1521,10 +1524,10 @@ pub(crate) fn print_health_performance(
     }
 }
 
-pub use fallow_api::build_compact_lines;
-pub use fallow_api::build_duplication_markdown;
-pub use fallow_api::build_health_markdown;
-pub use fallow_api::build_markdown;
+pub use fallow_output::build_duplication_markdown;
+pub use fallow_output::build_health_markdown;
+pub use fallow_output::build_markdown;
+pub use fallow_output::compact_output::build_compact_lines;
 pub(crate) use json::api_check_json_payload_with_config_fixable;
 pub(crate) use json::{build_baseline_deltas_output, check_json_extras};
 pub(crate) use sarif::api_duplication_sarif_input;

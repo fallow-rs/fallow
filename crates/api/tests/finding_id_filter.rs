@@ -11,9 +11,10 @@ use std::fs;
 use std::path::Path;
 
 use fallow_api::{
-    AnalysisOptions, DeadCodeOptions, run_circular_dependencies, run_dead_code,
-    run_dead_code_with_baseline, serialize_dead_code_programmatic_json,
+    DeadCodeOptions, run_circular_dependencies, run_dead_code, run_dead_code_with_baseline,
+    serialize_dead_code_programmatic_json,
 };
+use fallow_engine::programmatic::AnalysisOptions;
 use serde_json::Value;
 
 const UNKNOWN_ID: &str = "dc1:unused-export:0000000000000000";
@@ -93,7 +94,9 @@ fn finding_ids_keep_only_the_requested_findings() {
     assert_eq!(query["missing"], serde_json::json!([UNKNOWN_ID]));
     assert_eq!(query["conclusive"], true);
     let mut unfiltered = options(root, &[&wanted, UNKNOWN_ID]);
-    unfiltered.selection = fallow_api::Selection::AllExcept(fallow_api::SelectorSet::empty());
+    unfiltered.selection = fallow_types::issue_filter_set::Selection::AllExcept(
+        fallow_types::rules::SelectorSet::empty(),
+    );
     assert_eq!(&run(&unfiltered, None)["finding_id_query"], query);
     assert!(full.get("finding_id_query").is_none());
 }

@@ -8,11 +8,14 @@ use fallow_types::discover::{DiscoveredFile, EntryPoint};
 use fallow_types::path_util::display_relative;
 use rustc_hash::FxHashMap;
 
-use crate::{
-    AnalysisOptions, BoundariesListLogicalGroup, BoundariesListRule, BoundariesListZone,
-    BoundariesListing, ListJsonEnvelope, ListJsonOutputInput, ProgrammaticError,
-    analysis_context::{changed_files_for_run, validate_workspace_selection},
-    resolve_programmatic_analysis_context, serialize_list_json_output,
+use crate::analysis_context::{changed_files_for_run, validate_workspace_selection};
+use crate::resolve_programmatic_analysis_context;
+use fallow_engine::programmatic::{AnalysisOptions, run};
+use fallow_output::output_contracts::{
+    BoundariesListLogicalGroup, BoundariesListRule, BoundariesListZone, BoundariesListing,
+};
+use fallow_output::{
+    ListJsonEnvelope, ListJsonOutputInput, ProgrammaticError, serialize_list_json_output,
 };
 
 type ProgrammaticResult<T> = Result<T, ProgrammaticError>;
@@ -330,10 +333,10 @@ fn scoped_discovered_files(
 /// Open the session of a listing. The listing route opens the dead-code
 /// session of its run.
 fn load_list_session(
-    analysis: &crate::AnalysisOptions,
+    analysis: &fallow_engine::programmatic::AnalysisOptions,
 ) -> ProgrammaticResult<fallow_engine::session::AnalysisSession> {
-    let run = crate::run::resolve_programmatic_run(analysis, &crate::run::ProgrammaticEntry::List)?;
-    Ok(crate::run::runnable(&run, fallow_config::PlannedAnalysis::DeadCode)?.open_session())
+    let run = run::resolve_programmatic_run(analysis, &run::ProgrammaticEntry::List)?;
+    Ok(run::runnable(&run, fallow_config::PlannedAnalysis::DeadCode)?.open_session())
 }
 
 const fn project_info_should_show_all(options: &ProjectInfoOptions) -> bool {

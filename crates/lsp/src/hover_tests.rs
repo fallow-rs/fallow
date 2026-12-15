@@ -1,14 +1,14 @@
 use super::*;
 use std::path::PathBuf;
 
-use fallow_api::editor_duplicates::{CloneGroup, CloneInstance, DuplicationStats};
-use fallow_api::editor_extract::MemberKind;
-use fallow_api::editor_results::{
+use crate::editor::editor_extract::MemberKind;
+use crate::editor::editor_results::{
     ExportUsage, ReactComponentIntel, ReactHookSummary, ReactPropDrill, ReactPropIntel,
     ReferenceLocation, SecuritySeverity, UnresolvedImport, UnresolvedImportFinding,
     UnusedClassMemberFinding, UnusedEnumMemberFinding, UnusedExport, UnusedExportFinding,
     UnusedFile, UnusedFileFinding, UnusedMember, UnusedStoreMemberFinding, UnusedTypeFinding,
 };
+use fallow_types::duplicates::{CloneGroup, CloneInstance, DuplicationStats};
 
 /// Extract the markdown text from a Hover's contents.
 ///
@@ -38,7 +38,7 @@ fn test_root() -> PathBuf {
 /// One finding per named-anchor kind, each in its own file, at 1-based
 /// line 3 and column 4. The Lit component checks the custom-element text.
 fn named_anchor_results(root: &Path) -> AnalysisResults {
-    use fallow_api::editor_results as r;
+    use crate::editor::editor_results as r;
     let mut results = AnalysisResults::default();
     for (file, name, framework) in [
         ("Card.vue", "Card", "vue"),
@@ -1251,16 +1251,16 @@ fn hover_on_different_file_returns_none() {
     assert!(build_hover_for_test(&results, &duplication, &path_b, pos).is_none());
 }
 
-fn tainted_sink_finding(path: PathBuf) -> fallow_api::editor_results::SecurityFinding {
-    fallow_api::editor_results::SecurityFinding {
+fn tainted_sink_finding(path: PathBuf) -> crate::editor::editor_results::SecurityFinding {
+    crate::editor::editor_results::SecurityFinding {
         finding_id: String::new(),
         stable_finding_id: None,
         stable_group_id: None,
         stable_id_input: None,
-        candidate: fallow_api::editor_results::SecurityCandidate::default(),
+        candidate: crate::editor::editor_results::SecurityCandidate::default(),
         taint_flow: None,
         attack_surface: None,
-        kind: fallow_api::editor_results::SecurityFindingKind::TaintedSink,
+        kind: crate::editor::editor_results::SecurityFindingKind::TaintedSink,
         category: Some("dangerous-html".to_string()),
         cwe: Some(79),
         path,
@@ -1273,7 +1273,7 @@ fn tainted_sink_finding(path: PathBuf) -> fallow_api::editor_results::SecurityFi
         trace: vec![],
         actions: vec![],
         dead_code: None,
-        reachability: Some(fallow_api::editor_results::SecurityReachability {
+        reachability: Some(crate::editor::editor_results::SecurityReachability {
             reachable_from_entry: true,
             reachable_from_untrusted_source: false,
             taint_confidence: None,
@@ -1370,8 +1370,8 @@ fn hover_on_unrendered_component_wrong_line_returns_none() {
     let path = root.join("src/components/MyCard.vue");
     let mut results = AnalysisResults::default();
     results.unrendered_components.push(
-        fallow_api::editor_results::UnrenderedComponentFinding::with_actions(
-            fallow_api::editor_results::UnrenderedComponent {
+        crate::editor::editor_results::UnrenderedComponentFinding::with_actions(
+            crate::editor::editor_results::UnrenderedComponent {
                 path: path.clone(),
                 component_name: "MyCard".to_string(),
                 framework: "vue".to_string(),
@@ -1397,15 +1397,15 @@ fn hover_on_unrendered_component_wrong_line_returns_none() {
 fn hover_on_client_server_leak_security_candidate() {
     let root = test_root();
     let path = root.join("src/client/Secrets.tsx");
-    let finding = fallow_api::editor_results::SecurityFinding {
+    let finding = crate::editor::editor_results::SecurityFinding {
         finding_id: String::new(),
         stable_finding_id: None,
         stable_group_id: None,
         stable_id_input: None,
-        candidate: fallow_api::editor_results::SecurityCandidate::default(),
+        candidate: crate::editor::editor_results::SecurityCandidate::default(),
         taint_flow: None,
         attack_surface: None,
-        kind: fallow_api::editor_results::SecurityFindingKind::ClientServerLeak,
+        kind: crate::editor::editor_results::SecurityFindingKind::ClientServerLeak,
         category: None,
         cwe: None,
         path: path.clone(),
@@ -1414,7 +1414,7 @@ fn hover_on_client_server_leak_security_candidate() {
         evidence: "process.env.SECRET_KEY imported into client bundle".to_string(),
         source_backed: false,
         source_read: None,
-        severity: fallow_api::editor_results::SecuritySeverity::High,
+        severity: crate::editor::editor_results::SecuritySeverity::High,
         trace: vec![],
         actions: vec![],
         dead_code: None,
@@ -1443,8 +1443,8 @@ fn hover_on_tainted_sink_with_dead_code_context() {
     let root = test_root();
     let path = root.join("src/utils/xss.ts");
     let mut finding = tainted_sink_finding(path.clone());
-    finding.dead_code = Some(fallow_api::editor_results::SecurityDeadCodeContext {
-        kind: fallow_api::editor_results::SecurityDeadCodeKind::UnusedExport,
+    finding.dead_code = Some(crate::editor::editor_results::SecurityDeadCodeContext {
+        kind: crate::editor::editor_results::SecurityDeadCodeKind::UnusedExport,
         export_name: Some("renderHtml".to_string()),
         line: Some(8),
         guidance: "Verify the dead-code finding and delete the code if safe before hardening."
@@ -1504,8 +1504,8 @@ fn unused_file_takes_priority_over_unrendered_component() {
             path: path.clone(),
         }));
     results.unrendered_components.push(
-        fallow_api::editor_results::UnrenderedComponentFinding::with_actions(
-            fallow_api::editor_results::UnrenderedComponent {
+        crate::editor::editor_results::UnrenderedComponentFinding::with_actions(
+            crate::editor::editor_results::UnrenderedComponent {
                 path: path.clone(),
                 component_name: "Dead".to_string(),
                 framework: "vue".to_string(),
@@ -1765,8 +1765,8 @@ fn hover_react_prop_finding_wins_over_intel() {
     let path = root.join("src/Card.tsx");
     let mut results = AnalysisResults::default();
     results.unused_component_props.push(
-        fallow_api::editor_results::UnusedComponentPropFinding::with_actions(
-            fallow_api::editor_results::UnusedComponentProp {
+        crate::editor::editor_results::UnusedComponentPropFinding::with_actions(
+            crate::editor::editor_results::UnusedComponentProp {
                 path: path.clone(),
                 component_name: "Card".to_string(),
                 prop_name: "subtitle".to_string(),

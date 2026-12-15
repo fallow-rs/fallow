@@ -2,7 +2,7 @@
 //!
 //! The CLI turns type-aware analysis on from `FALLOW_TYPE_AWARE`,
 //! `audit.typeAware` (audit only) and `typeAware.enabled`. The typed routes
-//! read only [`crate::TypeAwareOptions::enabled`], and they cannot reproduce
+//! read only [`fallow_engine::programmatic::TypeAwareOptions::enabled`], and they cannot reproduce
 //! the CLI result for these layers: the CLI degrades a failed companion run to
 //! a warning, and health adds type coupling. A typed run that ignored the
 //! layers would report syntactic results where `fallow` reports type-aware
@@ -15,12 +15,12 @@ use fallow_config::{EnvSnapshot, EnvVar, FallowConfig};
 use fallow_types::sourced::Source;
 
 use super::{ProgrammaticResult, load_config_file};
-use crate::{
-    AnalysisOptions, ProgrammaticError, TypeAwareOptions,
-    analysis_context::ProgrammaticAnalysisContext, run::ResolvedRun,
-};
+use crate::analysis_context::ProgrammaticAnalysisContext;
+use fallow_engine::programmatic::{AnalysisOptions, TypeAwareOptions, run};
+use fallow_engine::resolved_run::ResolvedRun;
+use fallow_output::ProgrammaticError;
 
-pub use fallow_engine::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED;
+use fallow_engine::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED;
 
 const TYPE_AWARE_ENV: &str = EnvVar::TypeAware.name();
 
@@ -161,7 +161,9 @@ pub fn layers_turn_on_type_aware(analysis: &AnalysisOptions) -> bool {
     if analysis.type_aware.enabled.is_some() {
         return false;
     }
-    let Ok(root) = crate::analysis_context::resolve_analysis_root(analysis.root.as_deref()) else {
+    let Ok(root) =
+        fallow_engine::programmatic::context::resolve_analysis_root(analysis.root.as_deref())
+    else {
         return false;
     };
     let location = ConfigLocation {
@@ -211,7 +213,7 @@ fn config_layer_decides(analysis: &AnalysisOptions) -> ProgrammaticResult<bool> 
     if analysis.type_aware.enabled.is_some() {
         return Ok(false);
     }
-    match env_layer(&crate::run::host_env(analysis)) {
+    match env_layer(&run::host_env(analysis)) {
         EnvLayer::Off => Ok(false),
         EnvLayer::On => Err(layer_refusal(TYPE_AWARE_ENV)),
         EnvLayer::Unset => Ok(true),
@@ -313,9 +315,9 @@ mod tests {
         root: &Path,
         env: &[(&str, &str)],
         enabled: Option<bool>,
-    ) -> ProgrammaticResult<crate::DeadCodeProgrammaticOutput> {
+    ) -> ProgrammaticResult<fallow_output::runtime_output::DeadCodeProgrammaticOutput> {
         let options = crate::DeadCodeOptions {
-            analysis: crate::AnalysisOptions {
+            analysis: fallow_engine::programmatic::AnalysisOptions {
                 root: Some(root.to_path_buf()),
                 threads: Some(1),
                 no_cache: true,
@@ -327,7 +329,7 @@ mod tests {
                     surface: fallow_config::Surface::Api,
                     env: fallow_config::EnvSnapshot::from_pairs(env, Some(root)),
                 }),
-                ..crate::AnalysisOptions::default()
+                ..fallow_engine::programmatic::AnalysisOptions::default()
             },
             ..crate::DeadCodeOptions::default()
         };

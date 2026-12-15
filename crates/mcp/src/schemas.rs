@@ -1,20 +1,8 @@
-//! JSON Schema documents and zero-config rule defaults, re-exported from
-//! `fallow-config` for embedders that must not depend on the config crate
-//! directly (the MCP server's `fallow://schema/*` and `fallow://issue-types`
-//! resources). Each function returns the exact document the matching CLI
-//! command prints (`fallow schema config`, `fallow schema plugin`,
-//! `fallow schema rule-pack`), so a cached resource and a CLI dump agree.
+//! JSON schemas for the MCP resources.
 
 use std::sync::LazyLock;
 
-use fallow_config::{ExternalPluginDef, FallowConfig, RulePackDef, RulesConfig};
-
-/// `RulesConfig::default()` serialized once; the struct is compile-time
-/// constant, so the map never changes within a process.
-static DEFAULT_RULE_SEVERITIES: LazyLock<serde_json::Value> = LazyLock::new(|| {
-    serde_json::to_value(RulesConfig::default())
-        .unwrap_or_else(|_| serde_json::Value::Object(serde_json::Map::new()))
-});
+use fallow_config::{ExternalPluginDef, FallowConfig, RulePackDef};
 
 /// JSON Schema of the fallow config file (`fallow schema config`).
 #[must_use]
@@ -53,30 +41,10 @@ pub fn similar_code_snapshot_schema() -> serde_json::Value {
     SIMILAR_CODE_SNAPSHOT_SCHEMA.clone()
 }
 
-/// The zero-config `rules.*` severities as a flat JSON object keyed by config
-/// key (`unused-exports`, `security-sink`, ...), serialized once from
-/// `RulesConfig::default()`. This is the single source of default severities
-/// for `fallow schema` and the MCP issue-type resource. Infallible in
-/// practice (a flat struct of `Severity` enums); the empty-object fallback
-/// keeps callers panic-free and simply yields no default severity if
-/// serialization ever changed shape.
-#[must_use]
-pub fn default_rule_severities() -> serde_json::Value {
-    DEFAULT_RULE_SEVERITIES.clone()
-}
-
-/// Whether `key` names a `rules.*` config field (a kebab-case key of
-/// [`default_rule_severities`]).
-#[must_use]
-pub fn is_rule_severity_key(key: &str) -> bool {
-    DEFAULT_RULE_SEVERITIES
-        .get(key)
-        .is_some_and(serde_json::Value::is_string)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fallow_output::explain::{default_rule_severities, is_rule_severity_key};
 
     #[test]
     fn schemas_are_json_objects_with_properties() {
@@ -110,7 +78,7 @@ mod tests {
 
 #[cfg(test)]
 mod precision {
-    use crate::explain::{all_rules, bare_rule_id, rule_command, rule_severity_key};
+    use fallow_output::explain::{all_rules, bare_rule_id, rule_command, rule_severity_key};
     use serde::Deserialize;
 
     #[derive(Deserialize)]
@@ -173,7 +141,7 @@ mod precision {
         let ledger: Ledger =
             serde_json::from_str(include_str!("../../../benchmarks/rule-precision.json"))
                 .expect("precision ledger");
-        let defaults = super::default_rule_severities();
+        let defaults = fallow_output::explain::default_rule_severities();
         for (key, severity) in defaults.as_object().expect("rule defaults") {
             if severity != "error" {
                 continue;

@@ -17,9 +17,9 @@ use fallow_output::{
 use super::{
     AuditDomainLedger, annotate_dead_code_json, annotate_dupes_json, annotate_health_json,
     annotate_stale_suppressions_json, dead_code_audit_ledger, dead_code_keys, dupe_group_key,
-    dupes_keys, health_keys, relative_key_path, remap_keys_for_renames,
-    retain_introduced_dead_code,
+    dupes_keys, health_keys, remap_keys_for_renames, retain_introduced_dead_code,
 };
+use fallow_engine::module_graph::relative_key_path;
 
 fn root() -> PathBuf {
     PathBuf::from("/repo")
@@ -1411,7 +1411,7 @@ fn annotate_domain_demotions_json_marks_only_demoted_entries() {
         &mut json_val,
         "clone_groups",
         [false, true],
-        crate::CloneDemotionReason::NoAddedLines,
+        fallow_output::dupes_output::CloneDemotionReason::NoAddedLines,
     );
 
     assert!(json_val["clone_groups"][0].get("demotion_reason").is_none());

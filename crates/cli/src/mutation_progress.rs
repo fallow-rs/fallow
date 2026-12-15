@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use fallow_api::MutationProgress;
+use fallow_mutation_runner::MutationProgress;
 
 /// The shortest time between two progress lines on a terminal.
 const TERMINAL_INTERVAL: Duration = Duration::from_secs(5);

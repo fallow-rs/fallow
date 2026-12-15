@@ -4,11 +4,12 @@ use std::sync::atomic::AtomicBool;
 
 use crate::params::ArchitectureParams;
 
-use fallow_api::run::EnvSnapshot;
 use fallow_api::{
-    AnalysisOptions, ArchitectureOptions, run_architecture as run_api_architecture,
+    ArchitectureOptions, run_architecture as run_api_architecture,
     serialize_architecture_programmatic_json,
 };
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::run::EnvSnapshot;
 use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 

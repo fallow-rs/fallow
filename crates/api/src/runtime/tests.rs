@@ -1,3 +1,4 @@
+use fallow_engine::duplicates::EngineCloneMetadata;
 use std::path::{Path, PathBuf};
 
 use fallow_output::{CHECK_SCHEMA_VERSION, DiffIndex, HealthReport};
@@ -11,11 +12,14 @@ use crate::runtime_json::{
     serialize_dead_code_programmatic_json, serialize_duplication_programmatic_json,
     serialize_feature_flags_programmatic_json, serialize_health_programmatic_json,
 };
-use crate::runtime_output::HEALTH_SCHEMA_VERSION;
-use crate::{
-    AnalysisOptions, CombinedOptions, DeadCodeOptions, DuplicationOptions, FeatureFlagsOptions,
-    Selection, Selector, SelectorSet,
+use crate::{CombinedOptions, DeadCodeOptions, DuplicationOptions, FeatureFlagsOptions};
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_output::runtime_output::{
+    DeadCodeProgrammaticOutput, HEALTH_SCHEMA_VERSION, HealthJsonReportInput,
+    serialize_health_report_json,
 };
+use fallow_types::issue_filter_set::Selection;
+use fallow_types::rules::{Selector, SelectorSet};
 
 struct FakeHealthRunner {
     root: PathBuf,
@@ -249,7 +253,7 @@ fn runtime_entrypoint_modules_return_typed_outputs_before_json() {
     let json_result = concat!("Result<serde_json::", "Value");
     let programmatic_json_result = concat!("ProgrammaticResult<serde_json::", "Value");
     let detect_inner = concat!("detect_", "_inner");
-    let typed_output_source = include_str!("../runtime_output.rs");
+    let typed_output_source = include_str!("../../../output/src/runtime_output.rs");
 
     assert!(
         !typed_output_source.contains("fn into_json"),
@@ -936,7 +940,7 @@ fn run_duplication_returns_typed_output_before_json() {
     })
     .expect("duplication succeeds");
 
-    let _: &crate::DuplicationOutput = &run.output;
+    let _: &fallow_output::runtime_output::DuplicationOutput<EngineCloneMetadata> = &run.output;
     assert_eq!(
         run.output.schema_version.0,
         fallow_output::DUPES_SCHEMA_VERSION
@@ -1028,7 +1032,7 @@ fn run_dead_code_returns_typed_output_before_json() {
     })
     .expect("dead-code succeeds");
 
-    let _: &crate::DeadCodeOutput = &run.output;
+    let _: &fallow_output::runtime_output::DeadCodeOutput = &run.output;
     assert_eq!(run.output.schema_version.0, CHECK_SCHEMA_VERSION);
     assert_eq!(run.results().unused_exports.len(), 2);
     assert_eq!(run.root(), canonical_root(root));
@@ -1301,8 +1305,8 @@ fn run_dead_code_family_helpers_return_typed_filtered_output() {
     let circular = run_circular_dependencies(&options).expect("circular helper");
     let boundary = run_boundary_violations(&options).expect("boundary helper");
 
-    let _: &crate::CircularDependenciesOutput = &circular.output;
-    let _: &crate::BoundaryViolationsOutput = &boundary.output;
+    let _: &fallow_output::runtime_output::CircularDependenciesOutput = &circular.output;
+    let _: &fallow_output::runtime_output::BoundaryViolationsOutput = &boundary.output;
     assert!(circular.results().unused_exports.is_empty());
     assert!(boundary.results().unused_exports.is_empty());
     assert!(circular.circular_dependencies().is_empty());
@@ -1942,7 +1946,7 @@ fn run_architecture_keeps_only_architecture_findings_and_its_own_envelope() {
         ..crate::ArchitectureOptions::default()
     })
     .expect("architecture run");
-    let _: &crate::ArchitectureOutput = &output.output;
+    let _: &fallow_output::runtime_output::ArchitectureOutput = &output.output;
     assert_eq!(output.results().circular_dependencies.len(), 1);
     assert!(output.results().unused_exports.is_empty());
     assert_eq!(

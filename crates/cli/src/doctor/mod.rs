@@ -1,5 +1,7 @@
 //! Read-only project readiness command.
 
+mod checks;
+use checks::{DoctorOptions, run_doctor};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -38,7 +40,7 @@ pub fn collect_report(
     config_path: Option<&Path>,
     root_is_current_dir: bool,
 ) -> DoctorOutput {
-    fallow_api::run_doctor(&fallow_api::DoctorOptions {
+    run_doctor(&DoctorOptions {
         root,
         config_path,
         root_is_current_dir,
@@ -150,7 +152,7 @@ mod tests {
 
     #[test]
     fn required_failure_uses_execution_error_exit() {
-        let report = fallow_api::run_doctor(&fallow_api::DoctorOptions {
+        let report = run_doctor(&DoctorOptions {
             root: Path::new("/definitely/missing/fallow-doctor-root"),
             config_path: None,
             root_is_current_dir: false,

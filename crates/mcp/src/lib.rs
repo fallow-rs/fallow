@@ -26,6 +26,7 @@ mod nearest;
 mod params;
 mod resources;
 mod root_scope;
+pub mod schemas;
 mod server;
 mod skills;
 mod tasks;
@@ -83,8 +84,12 @@ pub fn run_stdio_server() -> ExitCode {
     // Tool calls run analysis on per-call worker pools. A blocking thread
     // that reaches a parse another way still gets the worker stack.
     let runtime = match tokio::runtime::Builder::new_multi_thread()
-        .thread_stack_size(fallow_api::WORKER_STACK_SIZE)
-        .on_thread_start(|| fallow_api::register_thread_stack(fallow_api::WORKER_STACK_SIZE))
+        .thread_stack_size(fallow_engine::thread_pool::WORKER_STACK_SIZE)
+        .on_thread_start(|| {
+            fallow_engine::thread_pool::register_thread_stack(
+                fallow_engine::thread_pool::WORKER_STACK_SIZE,
+            );
+        })
         .enable_all()
         .build()
     {

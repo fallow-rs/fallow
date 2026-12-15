@@ -11,8 +11,8 @@ use rustc_hash::FxHashSet;
 
 use super::AuditOptions;
 use crate::audit_brief::ReviewDeltas;
-use crate::audit_decision_surface::DependencyAnchor;
 use crate::check::CheckResult;
+use fallow_api::decision_surface::DependencyAnchor;
 
 /// The workspace selection of the audit (`--workspace`,
 /// `--changed-workspaces`). The head run already reported an invalid

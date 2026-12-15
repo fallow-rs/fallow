@@ -6,7 +6,8 @@ use std::path::Path;
 use fallow_config::AuditGate;
 
 use super::audit::run_fixture_audit;
-use crate::{AnalysisOptions, AuditOptions};
+use crate::AuditOptions;
+use fallow_engine::programmatic::AnalysisOptions;
 
 use fallow_engine::git_fixture::fixture_git as git;
 

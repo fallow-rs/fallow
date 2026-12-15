@@ -1,12 +1,13 @@
 use crate::report::sink::outln;
+use fallow_engine::duplicates::EngineCloneMetadata;
 use std::path::Path;
 use std::time::Duration;
 
 use crate::report::colorize::Colorize;
-use fallow_api::{
+use fallow_engine::duplicates::CloneFingerprintSet;
+use fallow_output::dupes_output::{
     AttributedCloneGroupFinding, AttributedInstance, DuplicationGroup, DuplicationGrouping,
 };
-use fallow_engine::duplicates::CloneFingerprintSet;
 use fallow_types::duplicates::{
     CloneFamily, CloneGroup, CloneInstance, CloneLocation, DuplicationReport,
 };
@@ -633,7 +634,7 @@ fn print_duplication_summary_scope_note(report: &DuplicationReport) {
 /// project headline even when consuming grouped output.
 pub(in crate::report) fn print_grouped_duplication_human(
     report: &DuplicationReport,
-    grouping: &DuplicationGrouping,
+    grouping: &DuplicationGrouping<EngineCloneMetadata>,
     root: &Path,
     elapsed: Duration,
     quiet: bool,
@@ -655,7 +656,7 @@ pub(in crate::report) fn print_grouped_duplication_human(
 }
 
 fn print_empty_grouped_duplication(
-    grouping: &DuplicationGrouping,
+    grouping: &DuplicationGrouping<EngineCloneMetadata>,
     elapsed: Duration,
     quiet: bool,
 ) -> bool {
@@ -676,7 +677,7 @@ fn print_empty_grouped_duplication(
     true
 }
 
-fn print_grouped_duplication_header(grouping: &DuplicationGrouping) {
+fn print_grouped_duplication_header(grouping: &DuplicationGrouping<EngineCloneMetadata>) {
     outln!(
         "{} {}",
         "\u{25cf}".cyan(),
@@ -685,7 +686,7 @@ fn print_grouped_duplication_header(grouping: &DuplicationGrouping) {
     outln!();
 }
 
-fn print_grouped_duplication_bucket(bucket: &DuplicationGroup, root: &Path) {
+fn print_grouped_duplication_bucket(bucket: &DuplicationGroup<EngineCloneMetadata>, root: &Path) {
     let total_groups = bucket.clone_groups.len();
     let dup_lines = bucket.stats.duplicated_lines;
     outln!(
@@ -708,9 +709,9 @@ fn print_grouped_duplication_bucket(bucket: &DuplicationGroup, root: &Path) {
 }
 
 fn print_grouped_duplication_finding(
-    bucket: &DuplicationGroup,
+    bucket: &DuplicationGroup<EngineCloneMetadata>,
     root: &Path,
-    finding: &AttributedCloneGroupFinding,
+    finding: &AttributedCloneGroupFinding<EngineCloneMetadata>,
 ) {
     let cg = &finding.group;
     let spread_label = format!("  spread {}", finding.spread).dimmed().to_string();
@@ -779,7 +780,10 @@ fn colored_clone_line_count(line_count: usize) -> String {
     }
 }
 
-fn grouped_duplication_owner_tag(bucket: &DuplicationGroup, inst: &AttributedInstance) -> String {
+fn grouped_duplication_owner_tag(
+    bucket: &DuplicationGroup<EngineCloneMetadata>,
+    inst: &AttributedInstance,
+) -> String {
     if inst.owner == bucket.key {
         String::new()
     } else {
@@ -801,7 +805,10 @@ fn print_grouped_duplication_bucket_overflow(total_groups: usize) {
     }
 }
 
-fn print_grouped_duplication_bucket_stats(bucket: &DuplicationGroup, dup_lines: usize) {
+fn print_grouped_duplication_bucket_stats(
+    bucket: &DuplicationGroup<EngineCloneMetadata>,
+    dup_lines: usize,
+) {
     outln!(
         "  {}",
         format!(
@@ -817,7 +824,7 @@ fn print_grouped_duplication_bucket_stats(bucket: &DuplicationGroup, dup_lines: 
 
 fn print_grouped_duplication_footer(
     report: &DuplicationReport,
-    grouping: &DuplicationGrouping,
+    grouping: &DuplicationGrouping<EngineCloneMetadata>,
     elapsed: Duration,
     quiet: bool,
     run_fails: bool,

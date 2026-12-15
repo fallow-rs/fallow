@@ -10,11 +10,13 @@
 use std::path::Path;
 
 use fallow_api::{
-    AnalysisOptions, CombinedOptions, DeadCodeOptions, DuplicationOptions, Selection, Selector,
-    SelectorSet, run_combined, run_dead_code, run_duplication,
-    serialize_combined_programmatic_json, serialize_dead_code_programmatic_json,
+    CombinedOptions, DeadCodeOptions, DuplicationOptions, run_combined, run_dead_code,
+    run_duplication, serialize_combined_programmatic_json, serialize_dead_code_programmatic_json,
     serialize_duplication_programmatic_json,
 };
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_types::issue_filter_set::Selection;
+use fallow_types::rules::{Selector, SelectorSet};
 use serde_json::Value;
 
 use crate::common::{commit, git, rerun_with_type_aware_sidecar, write};
@@ -518,10 +520,10 @@ fn type_aware_leaks_follow_the_package_scope() {
 
     let options = DeadCodeOptions {
         analysis: AnalysisOptions {
-            type_aware: fallow_api::TypeAwareOptions {
+            type_aware: fallow_engine::programmatic::TypeAwareOptions {
                 enabled: Some(true),
                 projects: Vec::new(),
-                require: fallow_api::TypeAwareRequire::Complete,
+                require: fallow_config::TypeAwareRequire::Complete,
             },
             ..analysis(root)
         },

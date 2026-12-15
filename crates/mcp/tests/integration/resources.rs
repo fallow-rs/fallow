@@ -19,6 +19,24 @@ use std::time::Duration;
 const RESPONSE_TIMEOUT: Duration = Duration::from_mins(1);
 
 #[test]
+fn schema_resources_match_the_public_rust_schemas() {
+    let mut server = McpServer::start();
+    for (id, name, expected) in [
+        (2, "config", fallow_mcp::schemas::config_schema()),
+        (3, "plugin", fallow_mcp::schemas::plugin_schema()),
+        (4, "rule-pack", fallow_mcp::schemas::rule_pack_schema()),
+        (
+            5,
+            "similar-code-snapshot",
+            fallow_mcp::schemas::similar_code_snapshot_schema(),
+        ),
+    ] {
+        let uri = format!("fallow://schema/{name}");
+        assert_eq!(server.read(id, &uri), expected, "{uri}");
+    }
+}
+
+#[test]
 fn resources_are_listed_and_read_over_stdio() {
     let mut server = McpServer::start();
 

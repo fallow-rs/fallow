@@ -1,6 +1,6 @@
 //! Explain the optional inventory separately from finding severity metadata.
-pub fn explain() -> fallow_output::ExplainOutput {
-    fallow_output::ExplainOutput {
+pub fn explain() -> crate::ExplainOutput {
+    crate::ExplainOutput {
         id: "fallow/shared-state".to_owned(),
         name: "Shared-state inventory".to_owned(),
         summary: "Direct imported property writes and custom global access sites".to_owned(),

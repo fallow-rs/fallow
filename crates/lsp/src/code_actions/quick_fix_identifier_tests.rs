@@ -6,7 +6,7 @@ use super::build_remove_export_actions_for_test;
 use super::tests::{
     apply_single_line_edit, make_range, make_unused_export, test_root, unwrap_code_action,
 };
-use fallow_api::EditorAnalysisResults as AnalysisResults;
+use crate::editor::EditorAnalysisResults as AnalysisResults;
 
 #[test]
 fn generates_action_for_export_name_with_combining_mark() {

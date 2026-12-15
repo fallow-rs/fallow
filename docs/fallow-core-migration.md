@@ -4,11 +4,11 @@
 top-level `fallow_core::analyze*` entry points plus the detector helpers under
 `fallow_core::analyze::*` emit deprecation warnings. `fallow-core` is published
 only because `fallow-engine` uses it as a private detector backend. Within the
-workspace, use the `fallow-api` facade or the typed `fallow-engine` layer
+workspace, use the `fallow-api` runners or the typed `fallow-engine` layer
 instead. These Rust crate APIs are integration seams for Fallow's own adapters,
 not semver-stable external consumer surfaces.
 
-Use the preferred workspace facade in `fallow_api`. Product adapters should
+Import options and results from their owning crates. Product adapters should
 call the typed `run_*` functions (`run_dead_code`, `run_duplication`,
 `run_feature_flags`, `run_health`, `run_circular_dependencies`,
 `run_boundary_violations`) and serialize only at their own protocol boundary
@@ -25,7 +25,7 @@ For the contributor-facing crate rules, IO boundaries, contract rules, and
 final ownership policy, see [`architecture-invariants.md`](architecture-invariants.md).
 
 Fallow is a deterministic repo-intelligence engine. New analysis flows should
-start in `fallow-engine`, expose typed contracts through `fallow-api`, and serialize
+start in `fallow-engine`, provide typed runs in `fallow-api`, and serialize
 only at CLI, LSP, MCP, NAPI, CI, or other protocol boundaries.
 
 Use these boundaries when adding new product flows:
@@ -80,7 +80,8 @@ protocol boundary.
 ## Minimal example
 
 ```rust
-use fallow_api::{AnalysisOptions, DeadCodeOptions, run_dead_code};
+use fallow_api::{DeadCodeOptions, run_dead_code};
+use fallow_engine::programmatic::AnalysisOptions;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let options = DeadCodeOptions {

@@ -11,10 +11,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use fallow_api::{
-    AnalysisOptions, AuditGate, AuditOptions, CONFIG_BASELINE_MISSING,
-    serialize_audit_programmatic_json,
-};
+use fallow_api::{AuditOptions, CONFIG_BASELINE_MISSING, serialize_audit_programmatic_json};
+use fallow_config::AuditGate;
+use fallow_engine::programmatic::AnalysisOptions;
 use serde_json::Value;
 
 use crate::common::{commit, git, run_audit, write};

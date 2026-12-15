@@ -14,7 +14,7 @@ use std::path::Path;
 
 use ls_types::{CodeDescription, Diagnostic, Position, Range, Uri};
 
-use fallow_api::{
+use crate::editor::{
     EditorAnalysisResults as AnalysisResults, EditorDuplicationReport as DuplicationReport,
 };
 use fallow_types::issue_meta::issue_meta_by_code;
@@ -41,7 +41,7 @@ fn doc_link_for_code(code: &str) -> Option<CodeDescription> {
 /// Build a `CodeDescription` with the rule page URL of a registry rule id,
 /// such as `fallow/code-duplication` or `security/sql-injection`.
 fn doc_link_for_rule(rule_id: &str) -> Option<CodeDescription> {
-    let url = fallow_api::rule_docs_url(fallow_api::rule_by_id(rule_id)?);
+    let url = fallow_output::explain::rule_docs_url(fallow_output::explain::rule_by_id(rule_id)?);
     url.parse::<Uri>().ok().map(|href| CodeDescription { href })
 }
 
@@ -77,7 +77,7 @@ fn with_finding_id(
     }
 }
 
-/// LSP range covering the entire first line — used for file-level and package.json diagnostics.
+/// File and package.json diagnostics cover the full first line.
 pub const FIRST_LINE_RANGE: Range = Range {
     start: Position {
         line: 0,
@@ -168,11 +168,11 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    use fallow_api::editor_duplicates::{DuplicationReport, DuplicationStats};
-    use fallow_api::editor_results::{
+    use crate::editor::editor_results::{
         AnalysisResults, SecuritySeverity, UnresolvedImport, UnresolvedImportFinding, UnusedExport,
         UnusedExportFinding, UnusedFile, UnusedFileFinding,
     };
+    use fallow_types::duplicates::{DuplicationReport, DuplicationStats};
 
     #[test]
     fn finding_id_merges_into_an_existing_data_object() {
@@ -384,15 +384,15 @@ mod tests {
         let mut results = AnalysisResults::default();
         results
             .security_findings
-            .push(fallow_api::editor_results::SecurityFinding {
+            .push(crate::editor::editor_results::SecurityFinding {
                 finding_id: String::new(),
                 stable_finding_id: None,
                 stable_group_id: None,
                 stable_id_input: None,
-                candidate: fallow_api::editor_results::SecurityCandidate::default(),
+                candidate: crate::editor::editor_results::SecurityCandidate::default(),
                 taint_flow: None,
                 attack_surface: None,
-                kind: fallow_api::editor_results::SecurityFindingKind::TaintedSink,
+                kind: crate::editor::editor_results::SecurityFindingKind::TaintedSink,
                 category: Some("dangerous-html".to_string()),
                 cwe: Some(79),
                 path: path.clone(),
@@ -453,7 +453,7 @@ mod tests {
 ///    in [`severity_gate_emits_expected_severity_per_kind`]) or a
 ///    destructured-and-ignored non-diagnostic field (metadata / counts /
 ///    advisory). `AnalysisResults` is NOT `#[non_exhaustive]` (defined in
-///    `fallow_types::results`, re-exported via `fallow_api::editor_results`), so the
+///    `fallow_types::results`, re-exported via `crate::editor::editor_results`), so the
 ///    exhaustive destructure compiles cross-crate -- the preferred mechanism.
 ///
 /// 2. [`severity_gate_emits_expected_severity_per_kind`] builds a synthetic
@@ -465,9 +465,9 @@ mod tests {
 mod severity_gate {
     use std::path::PathBuf;
 
-    use fallow_api::editor_duplicates::{DuplicationReport, DuplicationStats};
-    use fallow_api::editor_results::AnalysisResults;
+    use crate::editor::editor_results::AnalysisResults;
     use fallow_config::{RulesConfig, Severity};
+    use fallow_types::duplicates::{DuplicationReport, DuplicationStats};
     use ls_types::Diagnostic;
 
     use crate::diagnostics::build_diagnostics_for_test;
@@ -704,8 +704,8 @@ mod severity_gate {
                 S::WARNING,
                 Box::new(|root, r| {
                     r.unused_files.push(
-                        fallow_api::editor_results::UnusedFileFinding::with_actions(
-                            fallow_api::editor_results::UnusedFile {
+                        crate::editor::editor_results::UnusedFileFinding::with_actions(
+                            crate::editor::editor_results::UnusedFile {
                                 path: root.join("a.ts"),
                             },
                         ),
@@ -717,8 +717,8 @@ mod severity_gate {
                 S::HINT,
                 Box::new(|root, r| {
                     r.unused_exports.push(
-                        fallow_api::editor_results::UnusedExportFinding::with_actions(
-                            fallow_api::editor_results::UnusedExport {
+                        crate::editor::editor_results::UnusedExportFinding::with_actions(
+                            crate::editor::editor_results::UnusedExport {
                                 path: root.join("a.ts"),
                                 export_name: "x".to_string(),
                                 is_type_only: false,
@@ -743,8 +743,8 @@ mod severity_gate {
                 S::HINT,
                 Box::new(|root, r| {
                     r.unused_types.push(
-                        fallow_api::editor_results::UnusedTypeFinding::with_actions(
-                            fallow_api::editor_results::UnusedExport {
+                        crate::editor::editor_results::UnusedTypeFinding::with_actions(
+                            crate::editor::editor_results::UnusedExport {
                                 path: root.join("a.ts"),
                                 export_name: "T".to_string(),
                                 is_type_only: true,
@@ -764,8 +764,8 @@ mod severity_gate {
                 S::WARNING,
                 Box::new(|root, r| {
                     r.private_type_leaks.push(
-                        fallow_api::editor_results::PrivateTypeLeakFinding::with_actions(
-                            fallow_api::editor_results::PrivateTypeLeak {
+                        crate::editor::editor_results::PrivateTypeLeakFinding::with_actions(
+                            crate::editor::editor_results::PrivateTypeLeak {
                                 path: root.join("a.ts"),
                                 export_name: "pub_fn".to_string(),
                                 type_name: "Secret".to_string(),
@@ -783,11 +783,11 @@ mod severity_gate {
                 S::WARNING,
                 Box::new(|root, r| {
                     r.unused_dependencies.push(
-                        fallow_api::editor_results::UnusedDependencyFinding::with_actions(
-                            fallow_api::editor_results::UnusedDependency {
+                        crate::editor::editor_results::UnusedDependencyFinding::with_actions(
+                            crate::editor::editor_results::UnusedDependency {
                                 package_name: "dep".to_string(),
                                 location:
-                                    fallow_api::editor_results::DependencyLocation::Dependencies,
+                                    crate::editor::editor_results::DependencyLocation::Dependencies,
                                 path: root.join("package.json"),
                                 line: 3,
                                 used_in_workspaces: Vec::new(),
@@ -802,11 +802,11 @@ mod severity_gate {
                 S::WARNING,
                 Box::new(|root, r| {
                     r.unused_dev_dependencies.push(
-                        fallow_api::editor_results::UnusedDevDependencyFinding::with_actions(
-                            fallow_api::editor_results::UnusedDependency {
+                        crate::editor::editor_results::UnusedDevDependencyFinding::with_actions(
+                            crate::editor::editor_results::UnusedDependency {
                                 package_name: "dev-dep".to_string(),
                                 location:
-                                    fallow_api::editor_results::DependencyLocation::DevDependencies,
+                                    crate::editor::editor_results::DependencyLocation::DevDependencies,
                                 path: root.join("package.json"),
                                 line: 4,
                                 used_in_workspaces: Vec::new(),
@@ -821,11 +821,11 @@ mod severity_gate {
                 S::WARNING,
                 Box::new(|root, r| {
                     r.unused_optional_dependencies.push(
-                        fallow_api::editor_results::UnusedOptionalDependencyFinding::with_actions(
-                            fallow_api::editor_results::UnusedDependency {
+                        crate::editor::editor_results::UnusedOptionalDependencyFinding::with_actions(
+                            crate::editor::editor_results::UnusedDependency {
                                 package_name: "opt-dep".to_string(),
                                 location:
-                                    fallow_api::editor_results::DependencyLocation::OptionalDependencies,
+                                    crate::editor::editor_results::DependencyLocation::OptionalDependencies,
                                 path: root.join("package.json"),
                                 line: 5,
                                 used_in_workspaces: Vec::new(),
@@ -840,12 +840,12 @@ mod severity_gate {
                 S::HINT,
                 Box::new(|root, r| {
                     r.unused_enum_members.push(
-                        fallow_api::editor_results::UnusedEnumMemberFinding::with_actions(
-                            fallow_api::editor_results::UnusedMember {
+                        crate::editor::editor_results::UnusedEnumMemberFinding::with_actions(
+                            crate::editor::editor_results::UnusedMember {
                                 path: root.join("a.ts"),
                                 parent_name: "E".to_string(),
                                 member_name: "A".to_string(),
-                                kind: fallow_api::editor_extract::MemberKind::EnumMember,
+                                kind: crate::editor::editor_extract::MemberKind::EnumMember,
                                 line: 6,
                                 col: 0,
                             },
@@ -858,12 +858,12 @@ mod severity_gate {
                 S::HINT,
                 Box::new(|root, r| {
                     r.unused_class_members.push(
-                        fallow_api::editor_results::UnusedClassMemberFinding::with_actions(
-                            fallow_api::editor_results::UnusedMember {
+                        crate::editor::editor_results::UnusedClassMemberFinding::with_actions(
+                            crate::editor::editor_results::UnusedMember {
                                 path: root.join("a.ts"),
                                 parent_name: "C".to_string(),
                                 member_name: "m".to_string(),
-                                kind: fallow_api::editor_extract::MemberKind::ClassMethod,
+                                kind: crate::editor::editor_extract::MemberKind::ClassMethod,
                                 line: 7,
                                 col: 0,
                             },
@@ -876,12 +876,12 @@ mod severity_gate {
                 S::HINT,
                 Box::new(|root, r| {
                     r.unused_protected_class_members.push(
-                        fallow_api::editor_results::UnusedProtectedClassMemberFinding::with_actions(
-                            fallow_api::editor_results::UnusedMember {
+                        crate::editor::editor_results::UnusedProtectedClassMemberFinding::with_actions(
+                            crate::editor::editor_results::UnusedMember {
                                 path: root.join("a.ts"),
                                 parent_name: "P".to_string(),
                                 member_name: "h".to_string(),
-                                kind: fallow_api::editor_extract::MemberKind::ClassMethod,
+                                kind: crate::editor::editor_extract::MemberKind::ClassMethod,
                                 line: 10,
                                 col: 0,
                             },
@@ -894,15 +894,15 @@ mod severity_gate {
                 S::WARNING,
                 Box::new(|root, r| {
                     r.namespace_escapes.push(
-                        fallow_api::editor_results::NamespaceEscapeFinding::with_actions(
-                            fallow_api::editor_results::NamespaceEscape {
+                        crate::editor::editor_results::NamespaceEscapeFinding::with_actions(
+                            crate::editor::editor_results::NamespaceEscape {
                                 path: root.join("a.ts"),
                                 line: 11,
                                 col: 0,
                                 local_name: "Ns".to_string(),
                                 module: root.join("b.ts"),
                                 hidden_exports: 2,
-                                reason: fallow_api::editor_results::NamespaceEscapeReason::WholeObjectUse,
+                                reason: crate::editor::editor_results::NamespaceEscapeReason::WholeObjectUse,
                             },
                         ),
                     );
@@ -913,12 +913,12 @@ mod severity_gate {
                 S::HINT,
                 Box::new(|root, r| {
                     r.unused_namespace_members.push(
-                        fallow_api::editor_results::UnusedNamespaceMemberFinding::with_actions(
-                            fallow_api::editor_results::UnusedMember {
+                        crate::editor::editor_results::UnusedNamespaceMemberFinding::with_actions(
+                            crate::editor::editor_results::UnusedMember {
                                 path: root.join("a.ts"),
                                 parent_name: "N".to_string(),
                                 member_name: "a".to_string(),
-                                kind: fallow_api::editor_extract::MemberKind::NamespaceMember,
+                                kind: crate::editor::editor_extract::MemberKind::NamespaceMember,
                                 line: 9,
                                 col: 0,
                             },
@@ -931,12 +931,12 @@ mod severity_gate {
                 S::HINT,
                 Box::new(|root, r| {
                     r.unused_store_members.push(
-                        fallow_api::editor_results::UnusedStoreMemberFinding::with_actions(
-                            fallow_api::editor_results::UnusedMember {
+                        crate::editor::editor_results::UnusedStoreMemberFinding::with_actions(
+                            crate::editor::editor_results::UnusedMember {
                                 path: root.join("a.ts"),
                                 parent_name: "S".to_string(),
                                 member_name: "a".to_string(),
-                                kind: fallow_api::editor_extract::MemberKind::StoreMember,
+                                kind: crate::editor::editor_extract::MemberKind::StoreMember,
                                 line: 8,
                                 col: 0,
                             },
@@ -949,8 +949,8 @@ mod severity_gate {
                 S::WARNING,
                 Box::new(|root, r| {
                     r.unresolved_imports.push(
-                        fallow_api::editor_results::UnresolvedImportFinding::with_actions(
-                            fallow_api::editor_results::UnresolvedImport {
+                        crate::editor::editor_results::UnresolvedImportFinding::with_actions(
+                            crate::editor::editor_results::UnresolvedImport {
                                 path: root.join("a.ts"),
                                 specifier: "./gone".to_string(),
                                 line: 1,
@@ -966,8 +966,8 @@ mod severity_gate {
                 S::WARNING,
                 Box::new(|_root, r| {
                     r.unlisted_dependencies.push(
-                        fallow_api::editor_results::UnlistedDependencyFinding::with_actions(
-                            fallow_api::editor_results::UnlistedDependency {
+                        crate::editor::editor_results::UnlistedDependencyFinding::with_actions(
+                            crate::editor::editor_results::UnlistedDependency {
                                 package_name: "unlisted".to_string(),
                                 imported_from: vec![],
                             },
@@ -999,10 +999,10 @@ mod severity_gate {
                 S::WARNING,
                 Box::new(|root, r| {
                     r.duplicate_exports.push(
-                        fallow_api::editor_results::DuplicateExportFinding::with_actions(
-                            fallow_api::editor_results::DuplicateExport {
+                        crate::editor::editor_results::DuplicateExportFinding::with_actions(
+                            crate::editor::editor_results::DuplicateExport {
                                 export_name: "dup".to_string(),
-                                locations: vec![fallow_api::editor_results::DuplicateLocation {
+                                locations: vec![crate::editor::editor_results::DuplicateLocation {
                                     path: root.join("a.ts"),
                                     line: 1,
                                     col: 0,
@@ -1017,15 +1017,15 @@ mod severity_gate {
                 S::WARNING,
                 Box::new(|root, r| {
                     r.duplicate_export_aliases.push(
-                        fallow_api::editor_results::DuplicateExportAliasFinding::with_actions(
-                            fallow_api::editor_results::DuplicateExportAlias {
+                        crate::editor::editor_results::DuplicateExportAliasFinding::with_actions(
+                            crate::editor::editor_results::DuplicateExportAlias {
                                 path: root.join("a.ts"),
                                 local_name: "a".to_string(),
                                 export_names: vec!["a".to_string(), "b".to_string()],
                                 line: 1,
                                 col: 0,
                                 locations: vec![
-                                    fallow_api::editor_results::DuplicateExportAliasLocation {
+                                    crate::editor::editor_results::DuplicateExportAliasLocation {
                                         export_name: "a".to_string(),
                                         line: 1,
                                         col: 0,
@@ -1041,8 +1041,8 @@ mod severity_gate {
                 S::INFORMATION,
                 Box::new(|root, r| {
                     r.type_only_dependencies.push(
-                        fallow_api::editor_results::TypeOnlyDependencyFinding::with_actions(
-                            fallow_api::editor_results::TypeOnlyDependency {
+                        crate::editor::editor_results::TypeOnlyDependencyFinding::with_actions(
+                            crate::editor::editor_results::TypeOnlyDependency {
                                 package_name: "type-only".to_string(),
                                 path: root.join("package.json"),
                                 line: 9,
@@ -1057,8 +1057,8 @@ mod severity_gate {
                 S::INFORMATION,
                 Box::new(|root, r| {
                     r.test_only_dependencies.push(
-                        fallow_api::editor_results::TestOnlyDependencyFinding::with_actions(
-                            fallow_api::editor_results::TestOnlyDependency {
+                        crate::editor::editor_results::TestOnlyDependencyFinding::with_actions(
+                            crate::editor::editor_results::TestOnlyDependency {
                                 package_name: "test-only".to_string(),
                                 path: root.join("package.json"),
                                 line: 10,
@@ -1072,8 +1072,8 @@ mod severity_gate {
                 S::INFORMATION,
                 Box::new(|root, r| {
                     r.dev_dependencies_in_production.push(
-                        fallow_api::editor_results::DevDependencyInProductionFinding::with_actions(
-                            fallow_api::editor_results::DevDependencyInProduction {
+                        crate::editor::editor_results::DevDependencyInProductionFinding::with_actions(
+                            crate::editor::editor_results::DevDependencyInProduction {
                                 package_name: "dev-in-prod".to_string(),
                                 path: root.join("package.json"),
                                 line: 11,
@@ -1087,8 +1087,8 @@ mod severity_gate {
                 S::WARNING,
                 Box::new(|root, r| {
                     r.circular_dependencies.push(
-                        fallow_api::editor_results::CircularDependencyFinding::with_actions(
-                            fallow_api::editor_results::CircularDependency {
+                        crate::editor::editor_results::CircularDependencyFinding::with_actions(
+                            crate::editor::editor_results::CircularDependency {
                                 files: vec![root.join("a.ts"), root.join("b.ts")],
                                 length: 2,
                                 line: 1,
@@ -1105,14 +1105,14 @@ mod severity_gate {
                 S::WARNING,
                 Box::new(|root, r| {
                     r.package_cycles.push(
-                        fallow_api::editor_results::PackageCycleFinding::with_actions(
-                            fallow_api::editor_results::PackageCycle {
+                        crate::editor::editor_results::PackageCycleFinding::with_actions(
+                            crate::editor::editor_results::PackageCycle {
                                 packages: vec!["a".into(), "b".into()],
                                 package_roots: Vec::new(),
                                 length: 2,
                                 // One hop keeps the fixture to one
                                 // diagnostic; each hop emits its own.
-                                edges: vec![fallow_api::editor_results::PackageCycleEdge {
+                                edges: vec![crate::editor::editor_results::PackageCycleEdge {
                                     from_package: "a".into(),
                                     to_package: "b".into(),
                                     path: root.join("a/x.ts"),
@@ -1132,10 +1132,10 @@ mod severity_gate {
                 S::WARNING,
                 Box::new(|root, r| {
                     r.re_export_cycles.push(
-                        fallow_api::editor_results::ReExportCycleFinding::with_actions(
-                            fallow_api::editor_results::ReExportCycle {
+                        crate::editor::editor_results::ReExportCycleFinding::with_actions(
+                            crate::editor::editor_results::ReExportCycle {
                                 files: vec![root.join("barrel.ts")],
-                                kind: fallow_api::editor_results::ReExportCycleKind::SelfLoop,
+                                kind: crate::editor::editor_results::ReExportCycleKind::SelfLoop,
                                 line: 0,
                                 col: 0,
                             },
@@ -1148,8 +1148,8 @@ mod severity_gate {
                 S::WARNING,
                 Box::new(|root, r| {
                     r.boundary_violations.push(
-                        fallow_api::editor_results::BoundaryViolationFinding::with_actions(
-                            fallow_api::editor_results::BoundaryViolation {
+                        crate::editor::editor_results::BoundaryViolationFinding::with_actions(
+                            crate::editor::editor_results::BoundaryViolation {
                                 from_path: root.join("a.ts"),
                                 to_path: root.join("b.ts"),
                                 from_zone: "ui".to_string(),
@@ -1173,8 +1173,8 @@ mod severity_gate {
                 S::WARNING,
                 Box::new(|root, r| {
                     r.boundary_coverage_violations.push(
-                        fallow_api::editor_results::BoundaryCoverageViolationFinding::with_actions(
-                            fallow_api::editor_results::BoundaryCoverageViolation {
+                        crate::editor::editor_results::BoundaryCoverageViolationFinding::with_actions(
+                            crate::editor::editor_results::BoundaryCoverageViolation {
                                 path: root.join("unzoned.ts"),
                                 line: 1,
                                 col: 0,
@@ -1188,8 +1188,8 @@ mod severity_gate {
                 S::WARNING,
                 Box::new(|root, r| {
                     r.boundary_call_violations.push(
-                        fallow_api::editor_results::BoundaryCallViolationFinding::with_actions(
-                            fallow_api::editor_results::BoundaryCallViolation {
+                        crate::editor::editor_results::BoundaryCallViolationFinding::with_actions(
+                            crate::editor::editor_results::BoundaryCallViolation {
                                 path: root.join("zoned.ts"),
                                 line: 1,
                                 col: 0,
@@ -1209,16 +1209,17 @@ mod severity_gate {
                 S::WARNING,
                 Box::new(|root, r| {
                     r.policy_violations.push(
-                        fallow_api::editor_results::PolicyViolationFinding::with_actions(
-                            fallow_api::editor_results::PolicyViolation {
+                        crate::editor::editor_results::PolicyViolationFinding::with_actions(
+                            crate::editor::editor_results::PolicyViolation {
                                 path: root.join("zoned.ts"),
                                 line: 1,
                                 col: 0,
                                 pack: "team-policy".to_string(),
                                 rule_id: "no-console".to_string(),
-                                kind: fallow_api::editor_results::PolicyRuleKind::BannedCall,
+                                kind: crate::editor::editor_results::PolicyRuleKind::BannedCall,
                                 matched: "console.log".to_string(),
-                                severity: fallow_api::editor_results::PolicyViolationSeverity::Warn,
+                                severity:
+                                    crate::editor::editor_results::PolicyViolationSeverity::Warn,
                                 message: None,
                             },
                         ),
@@ -1230,12 +1231,12 @@ mod severity_gate {
                 S::HINT,
                 Box::new(|root, r| {
                     r.stale_suppressions
-                        .push(fallow_api::editor_results::StaleSuppression {
+                        .push(crate::editor::editor_results::StaleSuppression {
                             finding_id: None,
                             path: root.join("a.ts"),
                             line: 1,
                             col: 0,
-                            origin: fallow_api::editor_results::SuppressionOrigin::Comment {
+                            origin: crate::editor::editor_results::SuppressionOrigin::Comment {
                                 issue_kind: None,
                                 reason: None,
                                 is_file_level: false,
@@ -1246,7 +1247,7 @@ mod severity_gate {
                             next_line_kinds: Vec::new(),
                             next_line_blank: false,
                             evidence: None,
-                            actions: fallow_api::editor_results::StaleSuppression::actions_for(
+                            actions: crate::editor::editor_results::StaleSuppression::actions_for(
                                 false,
                             ),
                             effective_severity: None,
@@ -1258,8 +1259,8 @@ mod severity_gate {
                 S::WARNING,
                 Box::new(|root, r| {
                     r.unused_catalog_entries.push(
-                        fallow_api::editor_results::UnusedCatalogEntryFinding::with_actions(
-                            fallow_api::editor_results::UnusedCatalogEntry {
+                        crate::editor::editor_results::UnusedCatalogEntryFinding::with_actions(
+                            crate::editor::editor_results::UnusedCatalogEntry {
                                 entry_name: "react".to_string(),
                                 catalog_name: "default".to_string(),
                                 path: root.join("pnpm-workspace.yaml"),
@@ -1275,8 +1276,8 @@ mod severity_gate {
                 S::WARNING,
                 Box::new(|root, r| {
                     r.empty_catalog_groups.push(
-                        fallow_api::editor_results::EmptyCatalogGroupFinding::with_actions(
-                            fallow_api::editor_results::EmptyCatalogGroup {
+                        crate::editor::editor_results::EmptyCatalogGroupFinding::with_actions(
+                            crate::editor::editor_results::EmptyCatalogGroup {
                                 catalog_name: "ui".to_string(),
                                 path: root.join("pnpm-workspace.yaml"),
                                 line: 1,
@@ -1290,8 +1291,8 @@ mod severity_gate {
                 S::WARNING,
                 Box::new(|root, r| {
                     r.unresolved_catalog_references.push(
-                        fallow_api::editor_results::UnresolvedCatalogReferenceFinding::with_actions(
-                            fallow_api::editor_results::UnresolvedCatalogReference {
+                        crate::editor::editor_results::UnresolvedCatalogReferenceFinding::with_actions(
+                            crate::editor::editor_results::UnresolvedCatalogReference {
                                 entry_name: "vue".to_string(),
                                 catalog_name: "default".to_string(),
                                 path: root.join("package.json"),
@@ -1307,15 +1308,15 @@ mod severity_gate {
                 S::WARNING,
                 Box::new(|root, r| {
                     r.unused_dependency_overrides.push(
-                        fallow_api::editor_results::UnusedDependencyOverrideFinding::with_actions(
-                            fallow_api::editor_results::UnusedDependencyOverride {
+                        crate::editor::editor_results::UnusedDependencyOverrideFinding::with_actions(
+                            crate::editor::editor_results::UnusedDependencyOverride {
                                 raw_key: "react".to_string(),
                                 target_package: "react".to_string(),
                                 parent_package: None,
                                 version_constraint: None,
                                 version_range: "18".to_string(),
                                 source:
-                                    fallow_api::editor_results::DependencyOverrideSource::PnpmWorkspaceYaml,
+                                    crate::editor::editor_results::DependencyOverrideSource::PnpmWorkspaceYaml,
                                 path: root.join("pnpm-workspace.yaml"),
                                 line: 1,
                                 hint: None,
@@ -1329,15 +1330,15 @@ mod severity_gate {
                 S::WARNING,
                 Box::new(|root, r| {
                     r.misconfigured_dependency_overrides.push(
-                        fallow_api::editor_results::MisconfiguredDependencyOverrideFinding::with_actions(
-                            fallow_api::editor_results::MisconfiguredDependencyOverride {
+                        crate::editor::editor_results::MisconfiguredDependencyOverrideFinding::with_actions(
+                            crate::editor::editor_results::MisconfiguredDependencyOverride {
                                 raw_key: "bad>".to_string(),
                                 target_package: None,
                                 raw_value: String::new(),
                                 reason:
-                                    fallow_api::editor_results::DependencyOverrideMisconfigReason::EmptyValue,
+                                    crate::editor::editor_results::DependencyOverrideMisconfigReason::EmptyValue,
                                 source:
-                                    fallow_api::editor_results::DependencyOverrideSource::PnpmPackageJson,
+                                    crate::editor::editor_results::DependencyOverrideSource::PnpmPackageJson,
                                 path: root.join("package.json"),
                                 line: 1,
                             },
@@ -1350,8 +1351,8 @@ mod severity_gate {
                 S::WARNING,
                 Box::new(|root, r| {
                     r.invalid_client_exports.push(
-                        fallow_api::editor_results::InvalidClientExportFinding::with_actions(
-                            fallow_api::editor_results::InvalidClientExport {
+                        crate::editor::editor_results::InvalidClientExportFinding::with_actions(
+                            crate::editor::editor_results::InvalidClientExport {
                                 path: root.join("app/page.tsx"),
                                 export_name: "metadata".to_string(),
                                 directive: "use client".to_string(),
@@ -1367,8 +1368,8 @@ mod severity_gate {
                 S::WARNING,
                 Box::new(|root, r| {
                     r.mixed_client_server_barrels.push(
-                        fallow_api::editor_results::MixedClientServerBarrelFinding::with_actions(
-                            fallow_api::editor_results::MixedClientServerBarrel {
+                        crate::editor::editor_results::MixedClientServerBarrelFinding::with_actions(
+                            crate::editor::editor_results::MixedClientServerBarrel {
                                 path: root.join("app/index.ts"),
                                 client_origin: "./Button".to_string(),
                                 server_origin: "./fetchUser".to_string(),
@@ -1384,8 +1385,8 @@ mod severity_gate {
                 S::WARNING,
                 Box::new(|root, r| {
                     r.misplaced_directives.push(
-                        fallow_api::editor_results::MisplacedDirectiveFinding::with_actions(
-                            fallow_api::editor_results::MisplacedDirective {
+                        crate::editor::editor_results::MisplacedDirectiveFinding::with_actions(
+                            crate::editor::editor_results::MisplacedDirective {
                                 path: root.join("app/widget.tsx"),
                                 directive: "use client".to_string(),
                                 line: 1,
@@ -1400,8 +1401,8 @@ mod severity_gate {
                 S::WARNING,
                 Box::new(|root, r| {
                     r.unprovided_injects.push(
-                        fallow_api::editor_results::UnprovidedInjectFinding::with_actions(
-                            fallow_api::editor_results::UnprovidedInject {
+                        crate::editor::editor_results::UnprovidedInjectFinding::with_actions(
+                            crate::editor::editor_results::UnprovidedInject {
                                 path: root.join("Comp.vue"),
                                 key_name: "ApiKey".to_string(),
                                 framework: "vue".to_string(),
@@ -1417,8 +1418,8 @@ mod severity_gate {
                 S::HINT,
                 Box::new(|root, r| {
                     r.unrendered_components.push(
-                        fallow_api::editor_results::UnrenderedComponentFinding::with_actions(
-                            fallow_api::editor_results::UnrenderedComponent {
+                        crate::editor::editor_results::UnrenderedComponentFinding::with_actions(
+                            crate::editor::editor_results::UnrenderedComponent {
                                 path: root.join("Widget.vue"),
                                 component_name: "Widget".to_string(),
                                 framework: "vue".to_string(),
@@ -1435,8 +1436,8 @@ mod severity_gate {
                 S::HINT,
                 Box::new(|root, r| {
                     r.unused_component_props.push(
-                        fallow_api::editor_results::UnusedComponentPropFinding::with_actions(
-                            fallow_api::editor_results::UnusedComponentProp {
+                        crate::editor::editor_results::UnusedComponentPropFinding::with_actions(
+                            crate::editor::editor_results::UnusedComponentProp {
                                 path: root.join("Widget.vue"),
                                 component_name: "Widget".to_string(),
                                 prop_name: "size".to_string(),
@@ -1472,8 +1473,8 @@ mod severity_gate {
                 S::HINT,
                 Box::new(|root, r| {
                     r.unused_component_emits.push(
-                        fallow_api::editor_results::UnusedComponentEmitFinding::with_actions(
-                            fallow_api::editor_results::UnusedComponentEmit {
+                        crate::editor::editor_results::UnusedComponentEmitFinding::with_actions(
+                            crate::editor::editor_results::UnusedComponentEmit {
                                 path: root.join("Widget.vue"),
                                 component_name: "Widget".to_string(),
                                 emit_name: "change".to_string(),
@@ -1489,8 +1490,8 @@ mod severity_gate {
                 S::HINT,
                 Box::new(|root, r| {
                     r.unused_component_inputs.push(
-                        fallow_api::editor_results::UnusedComponentInputFinding::with_actions(
-                            fallow_api::editor_results::UnusedComponentInput {
+                        crate::editor::editor_results::UnusedComponentInputFinding::with_actions(
+                            crate::editor::editor_results::UnusedComponentInput {
                                 path: root.join("widget.component.ts"),
                                 component_name: "WidgetComponent".to_string(),
                                 input_name: "size".to_string(),
@@ -1506,8 +1507,8 @@ mod severity_gate {
                 S::HINT,
                 Box::new(|root, r| {
                     r.unused_component_outputs.push(
-                        fallow_api::editor_results::UnusedComponentOutputFinding::with_actions(
-                            fallow_api::editor_results::UnusedComponentOutput {
+                        crate::editor::editor_results::UnusedComponentOutputFinding::with_actions(
+                            crate::editor::editor_results::UnusedComponentOutput {
                                 path: root.join("widget.component.ts"),
                                 component_name: "WidgetComponent".to_string(),
                                 output_name: "change".to_string(),
@@ -1523,8 +1524,8 @@ mod severity_gate {
                 S::HINT,
                 Box::new(|root, r| {
                     r.unused_svelte_events.push(
-                        fallow_api::editor_results::UnusedSvelteEventFinding::with_actions(
-                            fallow_api::editor_results::UnusedSvelteEvent {
+                        crate::editor::editor_results::UnusedSvelteEventFinding::with_actions(
+                            crate::editor::editor_results::UnusedSvelteEvent {
                                 path: root.join("Child.svelte"),
                                 component_name: "Child".to_string(),
                                 event_name: "dead".to_string(),
@@ -1540,11 +1541,11 @@ mod severity_gate {
                 S::HINT,
                 Box::new(|root, r| {
                     r.unused_effect_layers.push(
-                        fallow_api::editor_results::UnusedEffectLayerFinding::with_actions(
-                            fallow_api::editor_results::UnusedEffectLayer {
+                        crate::editor::editor_results::UnusedEffectLayerFinding::with_actions(
+                            crate::editor::editor_results::UnusedEffectLayer {
                                 path: root.join("services.ts"),
                                 name: "CacheLive".to_string(),
-                                kind: fallow_api::editor_results::EffectLayerKind::TopLevel,
+                                kind: crate::editor::editor_results::EffectLayerKind::TopLevel,
                                 line: 1,
                                 col: 0,
                                 dead_consumers: vec!["OrphanLive".to_string()],
@@ -1558,8 +1559,8 @@ mod severity_gate {
                 S::HINT,
                 Box::new(|root, r| {
                     r.unused_tagged_errors.push(
-                        fallow_api::editor_results::UnusedTaggedErrorFinding::with_actions(
-                            fallow_api::editor_results::UnusedTaggedError {
+                        crate::editor::editor_results::UnusedTaggedErrorFinding::with_actions(
+                            crate::editor::editor_results::UnusedTaggedError {
                                 path: root.join("errors.ts"),
                                 name: "Expired".to_string(),
                                 tag: "Expired".to_string(),
@@ -1576,8 +1577,8 @@ mod severity_gate {
                 S::HINT,
                 Box::new(|root, r| {
                     r.unproduced_catch_tags.push(
-                        fallow_api::editor_results::UnproducedCatchTagFinding::with_actions(
-                            fallow_api::editor_results::UnproducedCatchTag {
+                        crate::editor::editor_results::UnproducedCatchTagFinding::with_actions(
+                            crate::editor::editor_results::UnproducedCatchTag {
                                 path: root.join("main.ts"),
                                 tag: "Expired".to_string(),
                                 line: 1,
@@ -1593,8 +1594,8 @@ mod severity_gate {
                 S::HINT,
                 Box::new(|root, r| {
                     r.unused_server_actions.push(
-                        fallow_api::editor_results::UnusedServerActionFinding::with_actions(
-                            fallow_api::editor_results::UnusedServerAction {
+                        crate::editor::editor_results::UnusedServerActionFinding::with_actions(
+                            crate::editor::editor_results::UnusedServerAction {
                                 path: root.join("app/actions.ts"),
                                 action_name: "createUser".to_string(),
                                 line: 1,
@@ -1609,8 +1610,8 @@ mod severity_gate {
                 S::HINT,
                 Box::new(|root, r| {
                     r.unused_load_data_keys.push(
-                        fallow_api::editor_results::UnusedLoadDataKeyFinding::with_actions(
-                            fallow_api::editor_results::UnusedLoadDataKey {
+                        crate::editor::editor_results::UnusedLoadDataKeyFinding::with_actions(
+                            crate::editor::editor_results::UnusedLoadDataKey {
                                 path: root.join("src/routes/blog/+page.server.ts"),
                                 key_name: "posts".to_string(),
                                 line: 1,
@@ -1626,8 +1627,8 @@ mod severity_gate {
                 S::WARNING,
                 Box::new(|root, r| {
                     r.route_collisions.push(
-                        fallow_api::editor_results::RouteCollisionFinding::with_actions(
-                            fallow_api::editor_results::RouteCollision {
+                        crate::editor::editor_results::RouteCollisionFinding::with_actions(
+                            crate::editor::editor_results::RouteCollision {
                                 path: root.join("app/(a)/about/page.tsx"),
                                 url: "/about".to_string(),
                                 conflicting_paths: vec![root.join("app/(b)/about/page.tsx")],
@@ -1645,22 +1646,22 @@ mod severity_gate {
                 S::HINT,
                 Box::new(|root, r| {
                     r.prop_drilling_chains.push(
-                        fallow_api::editor_results::PropDrillingChainFinding::with_actions(
-                            fallow_api::editor_results::PropDrillingChain {
+                        crate::editor::editor_results::PropDrillingChainFinding::with_actions(
+                            crate::editor::editor_results::PropDrillingChain {
                                 prop: "user".to_string(),
                                 depth: 3,
                                 hops: vec![
-                                    fallow_api::editor_results::PropDrillHop {
+                                    crate::editor::editor_results::PropDrillHop {
                                         file: root.join("App.tsx"),
                                         line: 1,
                                         component: "App".to_string(),
                                     },
-                                    fallow_api::editor_results::PropDrillHop {
+                                    crate::editor::editor_results::PropDrillHop {
                                         file: root.join("Page.tsx"),
                                         line: 1,
                                         component: "Page".to_string(),
                                     },
-                                    fallow_api::editor_results::PropDrillHop {
+                                    crate::editor::editor_results::PropDrillHop {
                                         file: root.join("Avatar.tsx"),
                                         line: 1,
                                         component: "Avatar".to_string(),
@@ -1676,8 +1677,8 @@ mod severity_gate {
                 S::HINT,
                 Box::new(|root, r| {
                     r.thin_wrappers.push(
-                        fallow_api::editor_results::ThinWrapperFinding::with_actions(
-                            fallow_api::editor_results::ThinWrapper {
+                        crate::editor::editor_results::ThinWrapperFinding::with_actions(
+                            crate::editor::editor_results::ThinWrapper {
                                 file: root.join("Wrapper.tsx"),
                                 line: 1,
                                 component: "Wrapper".to_string(),
@@ -1692,8 +1693,8 @@ mod severity_gate {
                 S::HINT,
                 Box::new(|root, r| {
                     r.duplicate_prop_shapes.push(
-                        fallow_api::editor_results::DuplicatePropShapeFinding::with_actions(
-                            fallow_api::editor_results::DuplicatePropShape {
+                        crate::editor::editor_results::DuplicatePropShapeFinding::with_actions(
+                            crate::editor::editor_results::DuplicatePropShape {
                                 file: root.join("Card.tsx"),
                                 line: 1,
                                 component: "Card".to_string(),
@@ -1710,8 +1711,8 @@ mod severity_gate {
                 S::WARNING,
                 Box::new(|root, r| {
                     r.dynamic_segment_name_conflicts.push(
-                        fallow_api::editor_results::DynamicSegmentNameConflictFinding::with_actions(
-                            fallow_api::editor_results::DynamicSegmentNameConflict {
+                        crate::editor::editor_results::DynamicSegmentNameConflictFinding::with_actions(
+                            crate::editor::editor_results::DynamicSegmentNameConflict {
                                 path: root.join("app/blog/[id]/page.tsx"),
                                 position: "/blog".to_string(),
                                 conflicting_segments: vec![

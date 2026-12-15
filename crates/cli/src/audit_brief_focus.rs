@@ -43,7 +43,10 @@ pub(super) fn build_focus_map(
             continue;
         }
         boundary_files.push(BoundaryZoneFile {
-            from_file: crate::audit::keys::relative_key_path(&finding.violation.from_path, root),
+            from_file: fallow_engine::module_graph::relative_key_path(
+                &finding.violation.from_path,
+                root,
+            ),
         });
     }
 
@@ -134,7 +137,7 @@ fn focus_worsened_files(
             .findings
             .iter()
             .filter(|finding| !finding.worsened_metrics.is_empty())
-            .map(|finding| crate::audit::keys::relative_key_path(&finding.path, root)),
+            .map(|finding| fallow_engine::module_graph::relative_key_path(&finding.path, root)),
     )
 }
 
@@ -217,7 +220,7 @@ fn build_runtime_focus(
         .iter()
         .map(|hot| {
             (
-                crate::audit::keys::relative_key_path(&hot.path, root),
+                fallow_engine::module_graph::relative_key_path(&hot.path, root),
                 hot.invocations,
             )
         })
@@ -228,7 +231,7 @@ fn build_runtime_focus(
     let mut safe_to_delete: FxHashSet<String> = FxHashSet::default();
     let mut other_verdict: FxHashSet<String> = FxHashSet::default();
     for finding in &report.findings {
-        let file = crate::audit::keys::relative_key_path(&finding.path, root);
+        let file = fallow_engine::module_graph::relative_key_path(&finding.path, root);
         if matches!(
             finding.verdict,
             fallow_output::RuntimeCoverageVerdict::SafeToDelete
@@ -301,9 +304,14 @@ fn taint_touched_files(check: Option<&crate::check::CheckResult>) -> Vec<String>
     let root = &check.config.root;
     let mut touched: FxHashSet<String> = FxHashSet::default();
     for finding in &check.results.security_findings {
-        touched.insert(crate::audit::keys::relative_key_path(&finding.path, root));
+        touched.insert(fallow_engine::module_graph::relative_key_path(
+            &finding.path,
+            root,
+        ));
         for hop in &finding.trace {
-            touched.insert(crate::audit::keys::relative_key_path(&hop.path, root));
+            touched.insert(fallow_engine::module_graph::relative_key_path(
+                &hop.path, root,
+            ));
         }
     }
     let mut files: Vec<String> = touched.into_iter().collect();

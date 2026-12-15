@@ -55,7 +55,7 @@ fn examples_root() -> PathBuf {
 }
 
 fn table_path() -> PathBuf {
-    crate_root().join("src/explain_examples_table.rs")
+    crate_root().join("src/explain/examples_table.rs")
 }
 
 fn sorted_entries(dir: &Path) -> Vec<PathBuf> {
@@ -160,13 +160,13 @@ fn render_files(out: &mut String, rule: &str, part: &str, files: &[String], meta
     writeln!(out, "        ],").expect("write to a string");
 }
 
-/// The text of `explain_examples_table.rs` for the examples on disk.
+/// The text of `examples_table.rs` for the examples on disk.
 fn render_table() -> String {
     let mut out = String::from(
-        "//! The example projects of `crates/api/rule-examples/`, embedded.\n\
+        "//! The example projects of `crates/output/rule-examples/`, embedded.\n\
          //!\n\
          //! Generated from that directory. Do not edit by hand. To write the file again, run\n\
-         //! `FALLOW_UPDATE_RULE_EXAMPLES=1 cargo test -p fallow-api --lib explain_examples`.\n\
+         //! `FALLOW_UPDATE_RULE_EXAMPLES=1 cargo test -p fallow-output --lib explain::examples`.\n\
          \n\
          use super::{ExampleAnchor, ExampleFile, RuleExample};\n\
          \n\
@@ -174,7 +174,14 @@ fn render_table() -> String {
          \x20   ($rule:literal, $part:literal, $path:literal, $hidden:literal) => {\n\
          \x20       ExampleFile {\n\
          \x20           path: $path,\n\
-         \x20           code: include_str!(concat!(\"../rule-examples/\", $rule, \"/\", $part, \"/\", $path)),\n\
+         \x20           code: include_str!(concat!(\n\
+         \x20               \"../../rule-examples/\",\n\
+         \x20               $rule,\n\
+         \x20               \"/\",\n\
+         \x20               $part,\n\
+         \x20               \"/\",\n\
+         \x20               $path\n\
+         \x20           )),\n\
          \x20           hidden: $hidden,\n\
          \x20       }\n\
          \x20   };\n\
@@ -225,8 +232,8 @@ fn table_matches_the_examples_on_disk() {
     let actual = fs::read_to_string(table_path()).expect("read the table");
     assert!(
         actual.replace("\r\n", "\n") == expected,
-        "explain_examples_table.rs does not match crates/api/rule-examples/. \
-         Run `{UPDATE_ENV}=1 cargo test -p fallow-api --lib explain_examples`."
+        "examples_table.rs does not match crates/output/rule-examples/. \
+         Run `{UPDATE_ENV}=1 cargo test -p fallow-output --lib explain::examples`."
     );
 }
 
@@ -291,7 +298,7 @@ fn each_rule_has_an_example_or_a_reason() {
         let has_example = rule_example(rule).is_some();
         assert!(
             has_example != without.contains(bare),
-            "{bare}: add an example project in crates/api/rule-examples/{bare}/, or list the \
+            "{bare}: add an example project in crates/output/rule-examples/{bare}/, or list the \
              rule in RULES_WITHOUT_EXAMPLE with the reason. A rule cannot have both."
         );
     }

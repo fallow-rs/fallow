@@ -217,7 +217,7 @@ MCP exposes two read-only tools:
   `candidate`, `completion`, and `diagnostics`, then returns its inspect packet.
 
 The `fallow://schema/similar-code-snapshot` resource serves
-`crates/api/similar-code-snapshot-schema.json`. `npm run generate:contracts`
+`crates/mcp/similar-code-snapshot-schema.json`. `npm run generate:contracts`
 regenerates the file from the `schema` derive, and a schema-emit test fails when
 the file is stale. The MCP server therefore builds without the `schema` feature.
 

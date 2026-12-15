@@ -77,9 +77,8 @@ const PRODUCTION_ROWS: [ProductionRow; 9] = [
         cli: false,
         mcp: true,
     },
-    // Config only, a production flag is an error: `crates/cli/src/lib.rs:216`
-    // (security), `crates/cli/src/lib.rs:980` with `crates/api/src/doctor.rs:90`
-    // (doctor).
+    // Security and doctor read the production setting from the config.
+    // The CLI rejects the production flag for both commands.
     ProductionRow {
         commands: &[CommandKind::Security, CommandKind::Doctor],
         cli: false,
@@ -156,8 +155,7 @@ pub fn applies(var: EnvVar, surface: Surface, command: CommandKind) -> bool {
         EnvVar::TypeAware => surface != Surface::Lsp,
         // `crates/cli/src/check/mod.rs:906`, `crates/cli/src/health/mod.rs:541`.
         EnvVar::TypeAwareProjects => surface == Surface::Cli,
-        // `crates/cli/src/check/mod.rs:914`, `crates/cli/src/health/mod.rs:553`,
-        // and the doctor of the API (`crates/api/src/doctor.rs:713`).
+        // The CLI doctor checks use programmatic inputs with Surface::Api.
         EnvVar::TypeAwareRequire => {
             surface == Surface::Cli || (surface == Surface::Api && command == CommandKind::Doctor)
         }

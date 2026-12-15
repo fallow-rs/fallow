@@ -675,26 +675,30 @@ fn the_cli_and_the_typed_route_report_the_same_entries() {
             "circular-dependencies": "off",
         }}),
     );
-    let typed = |selection: fallow_api::Selection<fallow_api::SelectorSet>, production: bool| {
-        entries(
-            &fallow_api::serialize_dead_code_programmatic_json(
-                fallow_api::run_dead_code(&fallow_api::DeadCodeOptions {
-                    analysis: fallow_api::AnalysisOptions {
-                        root: Some(root.to_path_buf()),
-                        production_override: production.then_some(true),
-                        ..fallow_api::AnalysisOptions::default()
-                    },
-                    selection,
-                    ..fallow_api::DeadCodeOptions::default()
-                })
-                .expect("typed run"),
+    let typed =
+        |selection: fallow_types::issue_filter_set::Selection<fallow_types::rules::SelectorSet>,
+         production: bool| {
+            entries(
+                &fallow_api::serialize_dead_code_programmatic_json(
+                    fallow_api::run_dead_code(&fallow_api::DeadCodeOptions {
+                        analysis: fallow_engine::programmatic::AnalysisOptions {
+                            root: Some(root.to_path_buf()),
+                            production_override: production.then_some(true),
+                            ..fallow_engine::programmatic::AnalysisOptions::default()
+                        },
+                        selection,
+                        ..fallow_api::DeadCodeOptions::default()
+                    })
+                    .expect("typed run"),
+                )
+                .expect("typed JSON"),
             )
-            .expect("typed JSON"),
-        )
-    };
+        };
     let filters = |name: &str| {
-        let selector = fallow_api::Selector::from_registry_selector(name).expect(name);
-        fallow_api::Selection::Only(fallow_api::SelectorSet::empty().with(selector))
+        let selector = fallow_types::rules::Selector::from_registry_selector(name).expect(name);
+        fallow_types::issue_filter_set::Selection::Only(
+            fallow_types::rules::SelectorSet::empty().with(selector),
+        )
     };
     for (selector, args, production) in [
         ("unused-deps", vec!["dead-code", "--unused-deps"], false),
@@ -713,15 +717,15 @@ fn the_cli_and_the_typed_route_report_the_same_entries() {
         assert!(!cli.is_empty(), "{args:?}: positive control");
         assert_eq!(typed(filters(selector), production), cli, "{args:?}");
     }
-    assert!(typed(fallow_api::Selection::Default, false).is_empty());
+    assert!(typed(fallow_types::issue_filter_set::Selection::Default, false).is_empty());
 
     let architecture = |cycles: bool| {
         entries(
             &fallow_api::serialize_architecture_programmatic_json(
                 fallow_api::run_architecture(&fallow_api::ArchitectureOptions {
-                    analysis: fallow_api::AnalysisOptions {
+                    analysis: fallow_engine::programmatic::AnalysisOptions {
                         root: Some(root.to_path_buf()),
-                        ..fallow_api::AnalysisOptions::default()
+                        ..fallow_engine::programmatic::AnalysisOptions::default()
                     },
                     cycles,
                     ..fallow_api::ArchitectureOptions::default()

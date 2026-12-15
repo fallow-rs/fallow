@@ -8,6 +8,7 @@
 //! or the drive root `C:/work`) and a tail below it with backslashes. Each key
 //! must be the same as for the tail with forward slashes.
 
+use fallow_engine::duplicates::EngineCloneMetadata;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -230,10 +231,13 @@ fn codeclimate_clone_fingerprints_ignore_line_endings() {
     let files = vec![vec!["a.ts".to_owned()], vec!["b.ts".to_owned()]];
     let fingerprints = |crlf: bool| -> Vec<String> {
         let report = clone_report("/work/repo", &files, false, 3, crlf);
-        fallow_api::build_duplication_codeclimate(&report, Path::new("/work/repo"))
-            .into_iter()
-            .map(|issue| issue.fingerprint)
-            .collect()
+        fallow_output::dupes_output::build_duplication_codeclimate::<EngineCloneMetadata>(
+            &report,
+            Path::new("/work/repo"),
+        )
+        .into_iter()
+        .map(|issue| issue.fingerprint)
+        .collect()
     };
     assert_eq!(fingerprints(false), fingerprints(true));
 }

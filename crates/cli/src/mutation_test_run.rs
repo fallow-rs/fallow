@@ -13,9 +13,9 @@ use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::process::{Command, ExitCode, ExitStatus};
 
-#[cfg(feature = "mutation")]
-use fallow_api::prepare_mutation_test_run;
 use fallow_engine::programmatic::mutation::{MutationTestRunPreparation, TEST_RUN_PLAN_ENV};
+#[cfg(feature = "mutation")]
+use fallow_mutation_runner::prepare_mutation_test_run;
 #[cfg(any(feature = "mutation", test))]
 use fallow_output::{MutationTestRunFactsOutput, test_run_reason};
 #[cfg(not(feature = "mutation"))]

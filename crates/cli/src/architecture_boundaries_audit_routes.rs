@@ -34,13 +34,13 @@ fn audit_repo_ref_orchestration_routes_through_engine() {
 
     // The copy that drifted and caused #2699 lived on the CLI side, so the
     // same rule holds for the CLI entry point into the detection. Both routes
-    // use the engine resolver that fallow-api exports.
+    // call the same engine resolver.
     let resolver_path = "crates/engine/src/programmatic/audit_base.rs";
     let resolver = read_source_without_line_comments(resolver_path).expect("read base resolver");
     assert!(
         read_source_without_line_comments("crates/api/src/audit_run/mod.rs")
-            .is_ok_and(|api| api.contains("pub use fallow_engine::programmatic::audit_base::")),
-        "the API must export the shared audit resolver"
+            .is_ok_and(|api| !api.contains("pub use fallow_engine::programmatic::audit_base::")),
+        "the API must not re-export the shared audit resolver"
     );
     assert!(
         resolver.contains("repo_refs::auto_detect_audit_base_ref")
@@ -49,13 +49,14 @@ fn audit_repo_ref_orchestration_routes_through_engine() {
     );
     assert!(
         read_source_without_line_comments("crates/api/src/runtime/audit_base_ref.rs")
-            .is_ok_and(|typed| typed.contains("crate::audit_run::resolve_audit_base")),
+            .is_ok_and(|typed| typed
+                .contains("fallow_engine::programmatic::audit_base::resolve_audit_base_decided")),
         "the typed audit must resolve the base through the shared audit resolver"
     );
     let cli_path = "crates/cli/src/audit_base_ref.rs";
     let cli_source = read_source_without_line_comments(cli_path).expect("read cli base-ref source");
     assert!(
-        cli_source.contains("fallow_api::audit_run::resolve_audit_base"),
+        cli_source.contains("fallow_engine::programmatic::audit_base::resolve_audit_base"),
         "{cli_path} must resolve the base through the shared audit resolver"
     );
     for forbidden in [

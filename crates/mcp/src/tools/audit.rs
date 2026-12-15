@@ -3,11 +3,13 @@ use std::sync::atomic::AtomicBool;
 
 use crate::params::AuditParams;
 
-use fallow_api::run::EnvSnapshot;
 use fallow_api::{
-    AnalysisOptions, AuditGate, AuditOptions, AuditWorsened, CoverageInputs, ProgrammaticError,
-    run_audit as run_audit_api, serialize_audit_programmatic_json,
+    AuditOptions, CoverageInputs, run_audit as run_audit_api, serialize_audit_programmatic_json,
 };
+use fallow_config::{AuditGate, AuditWorsened};
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::run::EnvSnapshot;
+use fallow_output::ProgrammaticError;
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
 
@@ -87,7 +89,7 @@ fn run_audit_api_value_with_env(
         return Ok(None);
     }
     let options = audit_options_from_params(params, None, EnvSnapshot::capture())?;
-    fallow_api::in_audit_pool(|| {
+    fallow_engine::thread_pool::in_audit_pool(|| {
         super::api_runtime::typed_api_value(audit_typed_value(options, env))
     })
 }

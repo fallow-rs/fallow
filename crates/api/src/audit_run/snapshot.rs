@@ -4,17 +4,17 @@
 use std::path::Path;
 
 use fallow_engine::changed_files::RenamedFile;
+use fallow_engine::module_graph::relative_key_path;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{AuditAnalysesView, DeadCodeView, UnscopedKeys};
-use crate::AuditProgrammaticKeySnapshot;
 use crate::audit_keys::{
     ComplexityBaseline, collection_keys, complexity_baseline, complexity_baseline_keys,
-    dead_code_audit_ledger, dead_code_keys, relative_key_path,
-    remap_complexity_baseline_for_renames, remap_keys_for_renames, remap_public_export_key,
-    remap_unscoped_dead_code_keys, styling_keys,
+    dead_code_audit_ledger, dead_code_keys, remap_complexity_baseline_for_renames,
+    remap_keys_for_renames, remap_public_export_key, remap_unscoped_dead_code_keys, styling_keys,
 };
 use crate::public_signature_coverage::PublicSignatureSide;
+use fallow_output::runtime_output::AuditProgrammaticKeySnapshot;
 
 /// Attribution keys of one audit side (the base commit, or the head run when
 /// the base pass is skipped).

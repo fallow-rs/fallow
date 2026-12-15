@@ -255,10 +255,9 @@ pub const DUPES_SUPPRESS_RANGE_DESCRIPTION: &str = "Suppress only this clone: pu
 pub const DUPES_SUPPRESS_DESCRIPTION: &str =
     "Suppress with an inline comment above the duplicated code";
 
-/// Per-action wire shape attached to each `CloneGroupFinding` and
-/// `AttributedCloneGroupFinding` (see `crates/api/src/dupes_output.rs`):
-/// `extract-shared`, `suppress-line`, and `suppress-range`. The typed wrappers replaced the
-/// legacy JSON post-pass injection that used to live in the CLI report layer.
+/// Actions for each `CloneGroupFinding` and `AttributedCloneGroupFinding` in
+/// `crates/output/src/dupes_output.rs`. The action types are `extract-shared`,
+/// `suppress-line`, and `suppress-range`.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CloneGroupAction {

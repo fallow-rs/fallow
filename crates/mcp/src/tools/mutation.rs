@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use fallow_api::mutation::Operator;
-use fallow_api::run::EnvSnapshot;
-use fallow_api::{MutationRunOptions, MutationRunScope, plan_mutation};
+use fallow_engine::programmatic::run::EnvSnapshot;
+use fallow_mutation_runner::mutation::Operator;
+use fallow_mutation_runner::{MutationRunOptions, MutationRunScope, plan_mutation};
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
 
@@ -53,7 +53,7 @@ pub async fn run_mutation_plan(
     let result = run_api_blocking("mutation_plan", cancellation, move || {
         plan_mutation(&options).and_then(|plan| {
             fallow_output::serialize_mutation_plan_json_output(plan).map_err(|error| {
-                fallow_api::ProgrammaticError::new(
+                fallow_output::ProgrammaticError::new(
                     format!("failed to serialize the mutation plan: {error}"),
                     2,
                 )

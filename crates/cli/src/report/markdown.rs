@@ -1,7 +1,7 @@
 use crate::report::sink::outln;
 use std::path::Path;
 
-use fallow_api::ResultGroup;
+use fallow_output::grouped_output::ResultGroup;
 use fallow_types::duplicates::DuplicationReport;
 use fallow_types::results::AnalysisResults;
 
@@ -9,22 +9,25 @@ use super::OwnershipResolver;
 use super::github_annotations::EnvelopeKind;
 
 pub(super) fn print_markdown(results: &AnalysisResults, root: &Path) {
-    outln!("{}", fallow_api::build_markdown(results, root));
+    outln!("{}", fallow_output::build_markdown(results, root));
 }
 
 pub(super) fn print_grouped_markdown(groups: &[ResultGroup], root: &Path, cascade_hidden: usize) {
     outln!(
         "{}",
-        fallow_api::build_grouped_markdown(groups, root, cascade_hidden)
+        fallow_output::build_grouped_markdown(groups, root, cascade_hidden)
     );
 }
 
 pub(super) fn print_duplication_markdown(report: &DuplicationReport, root: &Path) {
-    outln!("{}", fallow_api::build_duplication_markdown(report, root));
+    outln!(
+        "{}",
+        fallow_output::build_duplication_markdown(report, root)
+    );
 }
 
 pub(super) fn print_health_markdown(report: &fallow_output::HealthReport, root: &Path) {
-    outln!("{}", fallow_api::build_health_markdown(report, root));
+    outln!("{}", fallow_output::build_health_markdown(report, root));
 }
 
 /// Print the `## Health by <mode>` section of a grouped health run.
@@ -40,7 +43,7 @@ pub(super) fn print_health_grouping_markdown(
         "groups": grouping.groups,
         "group_filter": grouping.filter,
     });
-    let section = fallow_api::build_health_groups_markdown(&envelope, &root.to_string_lossy());
+    let section = fallow_output::build_health_groups_markdown(&envelope, &root.to_string_lossy());
     if !section.is_empty() {
         outln!("{section}");
     }
@@ -166,7 +169,7 @@ impl SavedMarkdown {
             EnvelopeKind::Dupes => Ok(Self::Dupes(parse_saved(envelope, "dupes envelope")?)),
             EnvelopeKind::Health => Ok(Self::Health(SavedHealth {
                 report: Box::new(parse_saved(envelope, "health envelope")?),
-                groups: fallow_api::build_health_groups_markdown(envelope, ""),
+                groups: fallow_output::build_health_groups_markdown(envelope, ""),
                 type_aware: saved_type_aware(envelope)?,
             })),
             EnvelopeKind::Combined => parse_saved_combined(envelope, root),

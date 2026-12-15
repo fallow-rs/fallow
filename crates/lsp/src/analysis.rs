@@ -2,13 +2,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use fallow_api::{ChangeScope, ChangeScopeOwner, ChangeScopeRequest};
-use fallow_api::{
+use crate::editor::{
     EditorAnalysisOutput, EditorAnalysisResults as AnalysisResults,
     EditorAnalysisSession as AnalysisSession, EditorDuplicationReport as DuplicationReport,
-    EditorInlineComplexityFinding as InlineComplexityFinding, PackageChangeScope,
+    EditorInlineComplexityFinding as InlineComplexityFinding,
 };
 use fallow_config::{DuplicatesConfig, EnvSnapshot, RunInputs};
+use fallow_engine::change_scope::{ChangeScope, ChangeScopeOwner, ChangeScopeRequest};
+use fallow_engine::package_baselines::PackageChangeScope;
 use ls_types::MessageType;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -28,12 +29,12 @@ pub struct RunParseWork {
     /// Project sessions that loaded their config and walked the project for
     /// this run, as opposed to kept sessions.
     pub sessions_loaded: usize,
-    /// Parse counts of the run. See [`fallow_api::EditorSessionParseCounts`].
-    pub parse: fallow_api::EditorSessionParseCounts,
+    /// Parse counts of the run. See [`crate::editor::EditorSessionParseCounts`].
+    pub parse: crate::editor::EditorSessionParseCounts,
 }
 
 impl RunParseWork {
-    fn add(&mut self, parse: fallow_api::EditorSessionParseCounts) {
+    fn add(&mut self, parse: crate::editor::EditorSessionParseCounts) {
         self.parse.modules_parsed += parse.modules_parsed;
         self.parse.disk_cache_hits += parse.disk_cache_hits;
         self.parse.modules_reused += parse.modules_reused;
@@ -77,7 +78,7 @@ pub fn load_project_session(
     project_root: &Path,
     inputs: &RunInputs,
 ) -> Result<LoadedSession, String> {
-    let run = fallow_api::run::resolve_run(inputs).map_err(|err| {
+    let run = fallow_engine::programmatic::run::resolve_run(inputs).map_err(|err| {
         let explicit = inputs.config_path.as_ref().map(|given| {
             err.config_file()
                 .map_or_else(|| project_root.join(&given.value), Path::to_path_buf)
@@ -474,8 +475,8 @@ fn run_typed_project_analysis(
     session.apply_change_scope(&mut output, &change_scope);
     if input.inline_complexity_enabled {
         let mut findings =
-            fallow_api::collect_inline_complexity(session.config(), &output.dead_code);
-        fallow_api::filter_inline_complexity_by_change_scope(&mut findings, &change_scope);
+            crate::editor::collect_inline_complexity(session.config(), &output.dead_code);
+        crate::editor::filter_inline_complexity_by_change_scope(&mut findings, &change_scope);
         input.merged_inline_complexity.extend(findings);
     }
     input.merged_analysis.merge_project_output(output);
@@ -526,8 +527,8 @@ struct TypeAwareProjectRefinement<'a> {
     cancellation: &'a Arc<AtomicBool>,
     session: &'a AnalysisSession,
     changes: Option<&'a fallow_api::TypeAwareFileChanges>,
-    options: &'a fallow_api::TypeAwareOptions,
-    output: &'a mut fallow_api::EditorDeadCodeAnalysisOutput,
+    options: &'a fallow_engine::programmatic::TypeAwareOptions,
+    output: &'a mut crate::editor::EditorDeadCodeAnalysisOutput,
 }
 
 fn refine_type_aware_project(
@@ -566,7 +567,7 @@ fn refine_type_aware_project(
         semantic_session,
         changes,
         options,
-        &fallow_api::Selection::Default,
+        &fallow_types::issue_filter_set::Selection::Default,
         output,
     );
     if let Err(error) = result {
@@ -653,7 +654,7 @@ pub fn run_blocking_analysis(
 
     if let Some(changed_files) = changed_scope.files.as_ref() {
         analysis.filter_by_changed_files(changed_files, &input.root);
-        fallow_api::filter_inline_complexity_by_changed_files(
+        crate::editor::filter_inline_complexity_by_changed_files(
             &mut inline_complexity,
             changed_files,
         );
@@ -709,7 +710,7 @@ fn resolve_changed_since_scope(
         };
     };
 
-    match fallow_api::try_get_changed_files_with_toplevel(root, toplevel, git_ref) {
+    match crate::editor::try_get_changed_files_with_toplevel(root, toplevel, git_ref) {
         Ok(changed) => {
             let count = changed.len();
             ChangedSinceScope {

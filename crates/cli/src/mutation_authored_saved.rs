@@ -11,7 +11,8 @@ use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::path::Path;
 
-use fallow_api::{AuthoredMutantSpec, ProgrammaticError, authored_patch_sha256, authored_region};
+use fallow_mutation_runner::{AuthoredMutantSpec, authored_patch_sha256, authored_region};
+use fallow_output::ProgrammaticError;
 use fallow_output::{
     AuthoredMutantResult, AuthoredMutantStatus, MutantStatus, MutationAuthoredRef,
     MutationInspectCode, MutationStaleReason,
@@ -63,10 +64,10 @@ pub fn read_authored_document(path: &Path) -> Result<Vec<AuthoredMutantSpec>, Pr
     let file = std::fs::File::open(path)
         .map_err(|e| error(format!("failed to read {}: {e}", path.display())))?;
     let mut bytes = Vec::new();
-    file.take(fallow_api::MAX_AUTHORED_INPUT_BYTES as u64 + 1)
+    file.take(fallow_mutation_runner::MAX_AUTHORED_INPUT_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| error(format!("failed to read {}: {e}", path.display())))?;
-    fallow_api::parse_authored_mutants(&bytes)
+    fallow_mutation_runner::parse_authored_mutants(&bytes)
 }
 
 /// The document of `path` by `id`, or an empty map without a path.

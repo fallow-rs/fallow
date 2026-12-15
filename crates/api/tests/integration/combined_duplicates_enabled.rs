@@ -13,9 +13,9 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use fallow_api::{
-    AnalysisOptions, CombinedOptions, ComplexityOptions, run_combined,
-    serialize_combined_programmatic_json,
+    CombinedOptions, ComplexityOptions, run_combined, serialize_combined_programmatic_json,
 };
+use fallow_engine::programmatic::AnalysisOptions;
 use serde_json::Value;
 
 use crate::common::write;

@@ -13,14 +13,15 @@ use fallow_output::{
 };
 use fallow_types::results::FeatureFlag;
 
-use crate::{
-    AnalysisOptions, FeatureFlagsOptions, FeatureFlagsProgrammaticOutput, ProgrammaticError,
-    analysis_context::{
-        ProgrammaticAnalysisContext, changed_files_for_run, resolve_programmatic_analysis_context,
-        workspace_roots_for_session,
-    },
-    run::{ProgrammaticEntry, resolve_programmatic_run},
+use crate::FeatureFlagsOptions;
+use crate::analysis_context::{
+    ProgrammaticAnalysisContext, changed_files_for_run, resolve_programmatic_analysis_context,
+    workspace_roots_for_session,
 };
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::run::{self, ProgrammaticEntry, resolve_programmatic_run};
+use fallow_output::ProgrammaticError;
+use fallow_output::runtime_output::FeatureFlagsProgrammaticOutput;
 
 use super::ProgrammaticResult;
 
@@ -146,8 +147,8 @@ fn load_feature_flags_session(
     analysis: &AnalysisOptions,
 ) -> ProgrammaticResult<AnalysisSession> {
     let run = resolve_programmatic_run(analysis, &ProgrammaticEntry::FeatureFlags)?;
-    let runnable = crate::run::runnable(&run, PlannedAnalysis::DeadCode)?;
-    let session = runnable.open_session_adjusted(crate::run::SessionAdjustments {
+    let runnable = run::runnable(&run, PlannedAnalysis::DeadCode)?;
+    let session = runnable.open_session_adjusted(run::SessionAdjustments {
         feature_flags_requested: true,
         ..Default::default()
     });

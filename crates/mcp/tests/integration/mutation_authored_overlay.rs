@@ -13,7 +13,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use fallow_api::{AuthoredMutantSpec, authored_patch_sha256};
+use fallow_mutation_runner::{AuthoredMutantSpec, authored_patch_sha256};
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 

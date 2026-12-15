@@ -8,23 +8,57 @@
     reason = "tests use unwrap and expect to keep fixture setup concise"
 )]
 
+use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
-use fallow_api::run::{CommandKind, EnvSnapshot, SelectionInput, Surface};
-use fallow_api::{
-    EditorAnalysisSession, Selection, TypeAwareOptions, TypeAwareRequire, TypeAwareSession,
-};
-use fallow_config::DuplicatesConfig;
+use fallow_api::TypeAwareSession;
+use fallow_config::{DuplicatesConfig, TypeAwareRequire};
+use fallow_engine::programmatic::TypeAwareOptions;
+use fallow_engine::programmatic::run::{CommandKind, EnvSnapshot, SelectionInput, Surface};
+use fallow_lsp::editor::EditorAnalysisSession;
+use fallow_types::issue_filter_set::Selection;
 use fallow_types::semantic::SemanticCandidateDecisionKind;
 use fallow_types::sourced::{Given, Origin};
 use rustc_hash::FxHashSet;
 
-use crate::common::{rerun_with_type_aware_sidecar, write};
+/// Write `content` to `path` below `root`, and create the parent directories.
+fn write(root: &Path, path: &str, content: &str) {
+    let target = root.join(path);
+    fs::create_dir_all(target.parent().unwrap()).unwrap();
+    fs::write(target, content).unwrap();
+}
 
-/// The full test name in the `integration` binary. The child run filters on
-/// it with `--exact`, so it includes the module path.
-const TEST_NAME: &str =
-    "editor_type_aware_scope_order::changed_files_scope_after_type_aware_pass_keeps_real_finding";
+/// Run this test in a child so the sidecar settings stay local to the test.
+fn rerun_with_type_aware_sidecar() {
+    let manifest = std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo sets the manifest path");
+    let sidecar = Path::new(&manifest).join("../../tools/type-aware-sidecar/fallow-type-aware.mjs");
+    let mut command = Command::new(std::env::current_exe().expect("test binary path"));
+    command.args(["--exact", TEST_NAME, "--nocapture", "--test-threads=1"]);
+    #[cfg(windows)]
+    {
+        let path = std::env::var_os("PATH").expect("PATH must contain the Node.js runtime");
+        let node = std::env::split_paths(&path)
+            .map(|entry| entry.join("node.exe"))
+            .find(|candidate| candidate.is_file())
+            .expect("Node.js executable must be available for type-aware tests");
+        command
+            .env("FALLOW_TYPE_AWARE_BIN", node)
+            .env("FALLOW_TYPE_AWARE_SCRIPT", &sidecar);
+    }
+    #[cfg(not(windows))]
+    command.env("FALLOW_TYPE_AWARE_BIN", &sidecar);
+
+    let output = command.output().expect("run the test in a child process");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "child run failed:\n{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+const TEST_NAME: &str = "changed_files_scope_after_type_aware_pass_keeps_real_finding";
 
 fn fixture() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
@@ -88,13 +122,14 @@ fn editor_run_inputs(root: &Path) -> fallow_config::RunInputs {
 #[test]
 fn changed_files_scope_after_type_aware_pass_keeps_real_finding() {
     if std::env::var_os("FALLOW_TYPE_AWARE_BIN").is_none() {
-        rerun_with_type_aware_sidecar(TEST_NAME);
+        rerun_with_type_aware_sidecar();
         return;
     }
     let (_dir, root) = fixture();
     let changed: FxHashSet<PathBuf> = std::iter::once(root.join("src/lonely.ts")).collect();
 
-    let run = fallow_api::run::resolve_run(&editor_run_inputs(&root)).expect("resolve the run");
+    let run = fallow_engine::programmatic::run::resolve_run(&editor_run_inputs(&root))
+        .expect("resolve the run");
     let session = EditorAnalysisSession::open(&run).expect("open the editor session");
     let mut output = session
         .analyze_project_with_changed_files(&DuplicatesConfig::default(), false, Some(&changed))
@@ -115,7 +150,7 @@ fn changed_files_scope_after_type_aware_pass_keeps_real_finding() {
         .expect("type-aware pass completes");
     session.apply_change_scope(
         &mut output,
-        &fallow_api::ChangeScope::changed_files(&changed),
+        &fallow_engine::change_scope::ChangeScope::changed_files(&changed),
     );
 
     let results = &output.dead_code.results;

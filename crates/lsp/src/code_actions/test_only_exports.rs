@@ -1,9 +1,9 @@
 //! Line-level suppression of test-only exports.
 
+use crate::editor::EditorAnalysisResults as AnalysisResults;
 use crate::{
     diagnostics::test_only_exports::test_only_export_diagnostic, position::PositionMapper,
 };
-use fallow_api::EditorAnalysisResults as AnalysisResults;
 use ls_types::{
     CodeAction, CodeActionKind, CodeActionOrCommand, Position, Range, TextEdit, Uri, WorkspaceEdit,
 };

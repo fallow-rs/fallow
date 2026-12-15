@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 use fallow_config::HealthConfig;
 
-use crate::ProgrammaticError;
+use fallow_output::ProgrammaticError;
 
 /// Istanbul coverage inputs from one resolution layer, or the resolved result.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

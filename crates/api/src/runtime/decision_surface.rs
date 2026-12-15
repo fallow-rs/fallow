@@ -5,19 +5,19 @@ use fallow_engine::repo_refs::{self, TemporaryBaseWorktree};
 use fallow_output::ReviewDeltas;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::{
-    AnalysisOptions, AuditOptions, DecisionSurfaceOptions, DecisionSurfaceProgrammaticOutput,
-    ProgrammaticError,
-    analysis_context::{
-        ProgrammaticAnalysisContext, changed_files_for_run, resolve_programmatic_analysis_context,
-        workspace_roots_for_session,
-    },
-    audit_run::{AuditKeySnapshot, renamed_files},
-    decision_surface::{
-        BoundaryAnchor, CoordinationAnchor, DEFAULT_DECISION_CAP, DecisionInputs,
-        extract_decision_surface,
-    },
+use crate::analysis_context::{
+    ProgrammaticAnalysisContext, changed_files_for_run, resolve_programmatic_analysis_context,
+    workspace_roots_for_session,
 };
+use crate::audit_run::{AuditKeySnapshot, renamed_files};
+use crate::decision_surface::{
+    BoundaryAnchor, CoordinationAnchor, DEFAULT_DECISION_CAP, DecisionInputs,
+    extract_decision_surface,
+};
+use crate::{AuditOptions, DecisionSurfaceOptions};
+use fallow_engine::programmatic::{AnalysisOptions, run};
+use fallow_output::ProgrammaticError;
+use fallow_output::runtime_output::DecisionSurfaceProgrammaticOutput;
 
 use super::ProgrammaticResult;
 
@@ -158,8 +158,8 @@ fn renamed_old_paths(
         .iter()
         .map(|rename| {
             (
-                crate::audit_keys::relative_key_path(&rename.to, root),
-                crate::audit_keys::relative_key_path(&rename.from, root),
+                fallow_engine::module_graph::relative_key_path(&rename.to, root),
+                fallow_engine::module_graph::relative_key_path(&rename.from, root),
             )
         })
         .filter(|(to, from)| to != from)
@@ -206,7 +206,7 @@ pub(super) fn run_decision_analysis(
     let options = super::dead_code::default_dead_code_options(analysis);
     let run = super::dead_code::resolve_dead_code_run(
         &options,
-        &crate::run::ProgrammaticEntry::DecisionSurface,
+        &run::ProgrammaticEntry::DecisionSurface,
     )?;
     let session = super::dead_code::load_dead_code_session(&options, resolved, &run)?;
     let root = session.root().to_path_buf();
@@ -547,7 +547,7 @@ fn boundary_anchors(head: &DecisionAnalysis, deltas: &ReviewDeltas) -> Vec<Bound
         }
         boundary_anchors.push(BoundaryAnchor {
             zone_pair_key: key,
-            from_file: crate::audit_keys::relative_key_path(
+            from_file: fallow_engine::module_graph::relative_key_path(
                 &finding.violation.from_path,
                 &head.root,
             ),
@@ -612,7 +612,8 @@ mod tests {
     use std::path::Path;
     use std::process::Command;
 
-    use crate::{AnalysisOptions, DecisionSurfaceOptions};
+    use crate::DecisionSurfaceOptions;
+    use fallow_engine::programmatic::AnalysisOptions;
 
     const STACK_PROBE_ENV: &str = "FALLOW_DECISION_SURFACE_STACK_PROBE_CHILD";
     const STACK_PROBE_TEST: &str =

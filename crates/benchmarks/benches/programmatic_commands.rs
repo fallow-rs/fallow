@@ -15,9 +15,10 @@ use std::process::Command;
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use fallow_api::{
-    AuditOptions, ComplexityOptions, DeadCodeOptions, DuplicationMode, DuplicationOptions,
-    EngineHealthRunner, run_audit, run_dead_code, run_duplication, run_health_with_runner,
+    AuditOptions, ComplexityOptions, DeadCodeOptions, DuplicationOptions, EngineHealthRunner,
+    run_audit, run_dead_code, run_duplication, run_health_with_runner,
 };
+use fallow_config::DetectionMode as DuplicationMode;
 use fallow_extract::parse_all_files;
 use tempfile::TempDir;
 

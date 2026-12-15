@@ -220,7 +220,7 @@ pub fn exceeds_threshold(threshold: f64, duplication_percentage: f64) -> bool {
 
 /// Result of executing duplication analysis without printing.
 pub struct DupesResult {
-    pub package_baselines: Vec<fallow_api::PackageBaselineStatus>,
+    pub package_baselines: Vec<fallow_output::PackageBaselineStatus>,
     pub report: DuplicationReport,
     pub default_ignore_skips: DefaultIgnoreSkips,
     /// The clone groups that `duplicates.ignoredClones` hid from `report`.

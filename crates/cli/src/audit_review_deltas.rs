@@ -170,8 +170,8 @@ pub(super) fn public_api_consumers_from_check(
 /// file for deterministic output.
 pub(super) fn aggregate_coordination_gaps(
     gaps: &[fallow_engine::module_graph::CoordinationGapPaths],
-) -> Vec<crate::audit_decision_surface::CoordinationAnchor> {
-    use crate::audit_decision_surface::CoordinationAnchor;
+) -> Vec<fallow_api::decision_surface::CoordinationAnchor> {
+    use fallow_api::decision_surface::CoordinationAnchor;
     let mut by_file: FxHashMap<String, (u64, FxHashSet<String>)> = FxHashMap::default();
     for gap in gaps {
         let entry = by_file

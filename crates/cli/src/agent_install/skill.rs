@@ -14,7 +14,7 @@ use super::{
 };
 use crate::state_file::read_optional_text;
 
-pub use fallow_api::released_skills::{EMBEDDED_SKILLS, EmbeddedSkill};
+pub use fallow_output::released_skills::{EMBEDDED_SKILLS, EmbeddedSkill};
 
 const NODE_MODULES_PACKAGE: &str = "node_modules/fallow";
 const NODE_MODULES_SKILLS: &str = "node_modules/fallow/skills";

@@ -3,11 +3,11 @@
 
 use std::process::ExitCode;
 
-use fallow_api::ProgrammaticError;
 use fallow_config::OutputFormat;
 use fallow_engine::programmatic::mutation::{
     MutationTestRunPreparation, Operation, Request, Response, RunOptions,
 };
+use fallow_output::ProgrammaticError;
 use fallow_process::extension::{ClientOptions, ExtensionEnv, VerifiedExtension};
 use serde_json::Value;
 

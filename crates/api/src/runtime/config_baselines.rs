@@ -15,8 +15,8 @@ use fallow_engine::baseline::{
 };
 
 use super::ProgrammaticResult;
-use crate::ProgrammaticError;
 use crate::analysis_context::ProgrammaticAnalysisContext;
+use fallow_output::ProgrammaticError;
 
 /// Error code of a typed run when a config key names a baseline file that
 /// does not exist. `fallow` CLI commands fail on the same file.

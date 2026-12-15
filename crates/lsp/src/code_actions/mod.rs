@@ -11,7 +11,7 @@ mod unicode_span_oracle;
 
 use std::path::Path;
 
-use fallow_api::EditorAnalysisResults as AnalysisResults;
+use crate::editor::EditorAnalysisResults as AnalysisResults;
 use ls_types::*;
 
 pub use absent_props::*;

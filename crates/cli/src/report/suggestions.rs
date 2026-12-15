@@ -4,9 +4,10 @@
 //! `fallow-output`. This module keeps the CLI-specific probes: environment
 //! toggles, project setup state, git refs, and changed-branch applicability.
 
+use fallow_engine::duplicates::EngineCloneMetadata;
 use std::path::Path;
 
-use fallow_api::DupesReportPayload;
+use fallow_output::dupes_output::DupesReportPayload;
 use fallow_output::{
     CombinedNextStepsInput, DeadCodeNextStepsInput, DupesNextStepsInput, HealthNextStepsInput,
     ImpactDigestCounts, build_combined_next_steps as build_combined_next_steps_contract,
@@ -252,7 +253,7 @@ pub fn loaded_health_baseline() -> Option<crate::output_runtime::LoadedBaselineR
 /// for the `offer_setup` parameter contract.
 #[must_use]
 pub fn build_dupes_next_steps(
-    payload: &DupesReportPayload,
+    payload: &DupesReportPayload<EngineCloneMetadata>,
     root: &Path,
     offer_setup: bool,
     digest: Option<crate::impact::ImpactDigest>,
@@ -282,7 +283,7 @@ pub fn build_dupes_next_steps(
 #[must_use]
 pub fn build_combined_next_steps(
     results: Option<&AnalysisResults>,
-    dupes: Option<&DupesReportPayload>,
+    dupes: Option<&DupesReportPayload<EngineCloneMetadata>>,
     health: Option<&HealthReport>,
     root: &Path,
     offer_setup: bool,
@@ -346,7 +347,7 @@ fn build_audit_next_steps(
 #[must_use]
 pub fn top_combined_next_step(
     results: Option<&AnalysisResults>,
-    dupes: Option<&DupesReportPayload>,
+    dupes: Option<&DupesReportPayload<EngineCloneMetadata>>,
     health: Option<&HealthReport>,
     root: &Path,
 ) -> Option<NextStep> {
@@ -459,7 +460,7 @@ mod tests {
         }
     }
 
-    fn dupes_payload() -> DupesReportPayload {
+    fn dupes_payload() -> DupesReportPayload<EngineCloneMetadata> {
         let group = CloneGroup {
             instances: vec![
                 clone_instance("/project/src/a.ts", "export const shared = 1;"),
@@ -470,7 +471,7 @@ mod tests {
             similarity: None,
             location: fallow_types::duplicates::CloneLocation::Source,
         };
-        DupesReportPayload::from_report(&DuplicationReport {
+        DupesReportPayload::<EngineCloneMetadata>::from_report(&DuplicationReport {
             clone_groups: vec![group],
             near_clone_groups: Vec::new(),
             clone_families: Vec::new(),

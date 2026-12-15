@@ -1,12 +1,15 @@
 //! `run_audit` reports the unused code that a change creates outside the
 //! changed files, as `fallow audit --gate new-only` does.
 
+use fallow_engine::duplicates::EngineCloneMetadata;
 use std::path::Path;
 
 use fallow_config::AuditGate;
 
 use super::run_fixture_audit;
-use crate::{AnalysisOptions, AuditOptions, AuditVerdict};
+use crate::AuditOptions;
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_output::audit_output::AuditVerdict;
 
 use fallow_engine::git_fixture::fixture_git as git;
 
@@ -61,7 +64,10 @@ fn orphan_fixture() -> tempfile::TempDir {
     project
 }
 
-fn audit(root: &Path, gate: AuditGate) -> crate::AuditProgrammaticOutput {
+fn audit(
+    root: &Path,
+    gate: AuditGate,
+) -> fallow_output::runtime_output::AuditProgrammaticOutput<EngineCloneMetadata> {
     run_fixture_audit(&AuditOptions {
         analysis: AnalysisOptions {
             root: Some(root.to_path_buf()),
@@ -78,7 +84,9 @@ fn audit(root: &Path, gate: AuditGate) -> crate::AuditProgrammaticOutput {
     .expect("audit output")
 }
 
-fn unused_file_paths(output: &crate::AuditProgrammaticOutput) -> Vec<String> {
+fn unused_file_paths(
+    output: &fallow_output::runtime_output::AuditProgrammaticOutput<EngineCloneMetadata>,
+) -> Vec<String> {
     let dead_code = output.dead_code.as_ref().expect("dead code");
     dead_code
         .output
