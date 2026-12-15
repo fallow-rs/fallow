@@ -2524,7 +2524,9 @@
       "label": "Weakened Tests",
       "config_key": "weakened-tests",
       "registry_index": 71,
-      "aliases": [],
+      "aliases": [
+        "weakened-test"
+      ],
       "lsp": false,
       "filter_flag": null,
       "deprecated_filter_flag": null,
