@@ -5,13 +5,13 @@
 
 use std::path::Path;
 
-use fallow_engine::resolved_run::parity::{Case, RowFailure, RowResult, assert_rows, load_cases};
+use crate::resolved_run::parity::{Case, RowFailure, RowResult, assert_rows, load_cases};
 use serde::Deserialize;
 
+use crate::programmatic::AnalysisOptions;
+use crate::programmatic::run::{ProgrammaticEntry, resolve_programmatic_run};
+use crate::resolved_run::ResolvedRun;
 use fallow_config::{EnvSnapshot, HostInputs, Surface};
-use fallow_engine::programmatic::AnalysisOptions;
-use fallow_engine::programmatic::run::{ProgrammaticEntry, resolve_programmatic_run};
-use fallow_engine::resolved_run::ResolvedRun;
 
 const ROW: &str = "api";
 
@@ -76,8 +76,11 @@ fn entry(name: &str, options: &ApiOptions) -> Option<ProgrammaticEntry> {
 }
 
 /// The audit options of an `audit` input.
-fn audit_options(analysis: AnalysisOptions, options: &ApiOptions) -> crate::AuditOptions {
-    crate::AuditOptions {
+fn audit_options(
+    analysis: AnalysisOptions,
+    options: &ApiOptions,
+) -> crate::programmatic::AuditOptions {
+    crate::programmatic::AuditOptions {
         analysis,
         dead_code: options.dead_code,
         duplication: options.duplication,
@@ -87,7 +90,7 @@ fn audit_options(analysis: AnalysisOptions, options: &ApiOptions) -> crate::Audi
         production_health: options.production_health,
         production_dupes: options.production_dupes,
         base: options.base.clone(),
-        ..crate::AuditOptions::default()
+        ..crate::programmatic::AuditOptions::default()
     }
 }
 
@@ -101,8 +104,8 @@ fn resolve(
 ) -> Result<ResolvedRun, String> {
     let result = if name == "audit" {
         let audit = audit_options(analysis, options);
-        let folded = crate::runtime::analysis_options_for_audit(&audit, "HEAD");
-        crate::runtime::resolve_audit_run(&audit, &folded)
+        let folded = crate::programmatic::runtime::analysis_options_for_audit(&audit, "HEAD");
+        crate::programmatic::runtime::resolve_audit_run(&audit, &folded)
     } else {
         let Some(entry) = entry(name, options) else {
             return Err(format!("the row has no entry `{name}`"));
@@ -135,9 +138,9 @@ fn translate_with(
         no_package_baselines: input.options.no_package_baselines,
         no_cache: input.options.no_cache,
         threads: input.options.threads.or(Some(1)),
-        type_aware: fallow_engine::programmatic::TypeAwareOptions {
+        type_aware: crate::programmatic::TypeAwareOptions {
             enabled: input.options.type_aware,
-            ..fallow_engine::programmatic::TypeAwareOptions::default()
+            ..crate::programmatic::TypeAwareOptions::default()
         },
         host: Some(HostInputs {
             surface: Surface::Api,

@@ -7,15 +7,15 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::changed_files::RenamedFile;
+use crate::module_graph::PackageImporters;
+use crate::workspace_scope::WorkspaceScope;
 use fallow_config::WorkspaceInfo;
-use fallow_engine::changed_files::RenamedFile;
-use fallow_engine::module_graph::PackageImporters;
-use fallow_engine::workspace_scope::WorkspaceScope;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{BaseFileReader, BaseRead};
-use crate::decision_surface::DependencyAnchor;
-use crate::dependency_deltas::{
+use crate::programmatic::decision_surface::DependencyAnchor;
+use crate::programmatic::dependency_deltas::{
     ManifestDependencyDeltas, ManifestPair, WorkspaceLookup, is_manifest_path,
     manifest_dependency_deltas_with_workspaces, push_manifest_anchors,
     workspace_package_deltas_from_manifests,
@@ -85,10 +85,8 @@ impl AuditManifestDeltas {
         if manifests.is_empty() {
             return Self::default();
         }
-        let workspaces = fallow_engine::discover::discover_workspace_packages_with_patterns(
-            root,
-            &workspace_patterns(),
-        );
+        let workspaces =
+            crate::discover::discover_workspace_packages_with_patterns(root, &workspace_patterns());
         if let Some(scope) = workspace_scope(&workspaces) {
             manifests.retain(|(_, abs)| scope.contains(abs));
         }
@@ -96,7 +94,7 @@ impl AuditManifestDeltas {
             return Self::default();
         }
         manifests.sort();
-        let Ok(git_root) = fallow_engine::changed_files::resolve_git_toplevel(root) else {
+        let Ok(git_root) = crate::changed_files::resolve_git_toplevel(root) else {
             return Self::default();
         };
         let Some(mut reader) = BaseFileReader::spawn(root) else {

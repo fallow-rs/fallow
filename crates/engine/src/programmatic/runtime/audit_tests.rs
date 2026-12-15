@@ -1,5 +1,5 @@
+use crate::duplicates::EngineCloneMetadata;
 use fallow_config::{AuditGate, FallowConfig, HealthConfig};
-use fallow_engine::duplicates::EngineCloneMetadata;
 use fallow_types::output_format::OutputFormat;
 
 use super::*;
@@ -134,7 +134,7 @@ fn run_audit_default_new_only_marks_untracked_added_file_introduced() {
     assert_eq!(output.attribution.dead_code_introduced, 1);
     assert!(output.base_snapshot.is_some());
 
-    let json = crate::serialize_audit_programmatic_json(output).expect("audit json");
+    let json = crate::programmatic::serialize_audit_programmatic_json(output).expect("audit json");
     assert_eq!(json["schema_version"], fallow_output::AUDIT_SCHEMA_VERSION);
     assert_eq!(
         json["dead_code"]["findings"][0]["details"]["path"],
@@ -167,7 +167,7 @@ fn run_audit_reports_diff_risk_findings_on_the_typed_route() {
     .expect("audit output");
 
     assert_eq!(output.diff_risk.findings.len(), 1);
-    let json = crate::serialize_audit_programmatic_json(output).expect("audit json");
+    let json = crate::programmatic::serialize_audit_programmatic_json(output).expect("audit json");
     assert_eq!(
         json["diff_risk"]["findings"][0]["rule"],
         "added-suppression"
@@ -238,8 +238,8 @@ fn run_audit_styling_error_matches_cli_for_new_only_and_all_gates() {
     .expect("new-only inherited audit");
     assert_eq!(inherited_only.verdict, AuditVerdict::Pass);
     assert!(inherited_only.base_snapshot.is_some());
-    let inherited_json =
-        crate::serialize_audit_programmatic_json(inherited_only).expect("inherited audit JSON");
+    let inherited_json = crate::programmatic::serialize_audit_programmatic_json(inherited_only)
+        .expect("inherited audit JSON");
     assert_eq!(
         inherited_json["health"]["findings"][0]["details"]["introduced"],
         false
@@ -262,8 +262,8 @@ fn run_audit_styling_error_matches_cli_for_new_only_and_all_gates() {
     })
     .expect("new-only introduced audit");
     assert_eq!(introduced.verdict, AuditVerdict::Fail);
-    let introduced_json =
-        crate::serialize_audit_programmatic_json(introduced).expect("introduced audit JSON");
+    let introduced_json = crate::programmatic::serialize_audit_programmatic_json(introduced)
+        .expect("introduced audit JSON");
     let styling = introduced_json["health"]["findings"]
         .as_array()
         .expect("styling findings");
@@ -362,7 +362,7 @@ fn run_audit_coverage_keeps_unchanged_function_inherited() {
     assert_eq!(output.attribution.complexity_introduced, 0);
     assert_eq!(output.attribution.complexity_inherited, 1);
     assert_eq!(output.verdict, AuditVerdict::Pass);
-    let json = crate::serialize_audit_programmatic_json(output).expect("audit json");
+    let json = crate::programmatic::serialize_audit_programmatic_json(output).expect("audit json");
     let findings = json["health"]["findings"]
         .as_array()
         .expect("complexity findings");
@@ -446,7 +446,7 @@ fn assert_audit_sections_follow_modes(
     modes: ProductionModesMask,
     mask: u8,
 ) {
-    let json = crate::serialize_audit_programmatic_json(output)
+    let json = crate::programmatic::serialize_audit_programmatic_json(output)
         .unwrap_or_else(|error| panic!("serialize mask {mask:03b}: {error}"));
 
     let dead_code = json["dead_code"].to_string();
@@ -676,7 +676,7 @@ fn audit_workspace_modes_fixture(extra_config: &str) -> tempfile::TempDir {
     project
 }
 
-use fallow_engine::git_fixture::fixture_git as git;
+use crate::git_fixture::fixture_git as git;
 
 /// #2699: the auto-detect fallthrough gets the same ref validation as the
 /// explicit and environment paths, so a malformed detection surfaces as a
@@ -722,7 +722,7 @@ fn resolve_audit_base_ref_validates_the_auto_detected_ref() {
     let resolved = resolve_audit_base_ref(&options).expect("base ref resolves");
 
     assert!(
-        fallow_engine::validate::validate_git_ref(&resolved.git_ref).is_ok(),
+        crate::validate::validate_git_ref(&resolved.git_ref).is_ok(),
         "auto-detected ref must be usable as a git ref: {:?}",
         resolved.git_ref
     );
@@ -733,7 +733,7 @@ fn resolve_audit_base_ref_validates_the_auto_detected_ref() {
 }
 
 fn registered_worktree_count(root: &Path) -> usize {
-    let output = fallow_engine::git_fixture::fixture_git_command(root)
+    let output = crate::git_fixture::fixture_git_command(root)
         .args(["worktree", "list", "--porcelain"])
         .output()
         .expect("git worktree list");
@@ -748,7 +748,7 @@ fn registered_worktree_count(root: &Path) -> usize {
 /// uses, is not registered with Git while the base analysis reads it.
 #[test]
 fn programmatic_base_snapshot_is_unregistered_during_base_analysis() {
-    use crate::audit_run::AuditBackend as _;
+    use crate::audit::audit_run::AuditBackend as _;
 
     let project = tempfile::tempdir().expect("temp dir");
     let root = project.path();
@@ -892,7 +892,7 @@ fn audit_never_runs_a_git_config_from_the_base_commit() {
 #[test]
 fn audit_removes_snapshots_of_dead_owners_only() {
     const DEAD_PID: u32 = 99_999_998;
-    assert!(!fallow_engine::repo_refs::process_is_alive(DEAD_PID));
+    assert!(!crate::repo_refs::process_is_alive(DEAD_PID));
     let project = tempfile::tempdir().expect("temp dir");
     let root = project.path().join("repo");
     std::fs::create_dir_all(&root).expect("create repo");
@@ -934,7 +934,7 @@ fn audit_removes_snapshots_of_dead_owners_only() {
         ],
     );
     let old = std::time::SystemTime::now()
-        - fallow_engine::repo_refs::ORPHAN_MIN_AGE
+        - crate::repo_refs::ORPHAN_MIN_AGE
         - std::time::Duration::from_secs(60);
     for dir in [&dead, &dead_registered, &alive] {
         std::fs::File::open(dir)

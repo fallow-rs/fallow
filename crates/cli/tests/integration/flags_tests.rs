@@ -1025,21 +1025,21 @@ fn retirement_output_snapshots_for_every_format() {
 #[test]
 fn the_api_route_builds_the_same_retirement_block_as_the_cli() {
     let cli = vendor_json(&[]);
-    let options = fallow_api::FeatureFlagsOptions {
+    let options = fallow_engine::programmatic::FeatureFlagsOptions {
         analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(fixture_path("flags-vendor")),
             no_cache: true,
             ..fallow_engine::programmatic::AnalysisOptions::default()
         },
         top: None,
-        retirement: Some(fallow_api::FeatureFlagsRetirementOptions {
+        retirement: Some(fallow_engine::programmatic::FeatureFlagsRetirementOptions {
             flag_age: fallow_types::flag_retirement::FlagAgeMode::Off,
             flag_state: Some(std::path::PathBuf::from(vendor_state_path())),
-            ..fallow_api::FeatureFlagsRetirementOptions::default()
+            ..fallow_engine::programmatic::FeatureFlagsRetirementOptions::default()
         }),
     };
-    let api = fallow_api::run_feature_flags(&options)
-        .and_then(fallow_api::serialize_feature_flags_programmatic_json)
+    let api = fallow_engine::programmatic::run_feature_flags(&options)
+        .and_then(fallow_engine::programmatic::serialize_feature_flags_programmatic_json)
         .expect("API run");
     assert_eq!(api["retirement"], cli["retirement"]);
     assert_eq!(api["feature_flags"], cli["feature_flags"]);

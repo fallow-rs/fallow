@@ -1,21 +1,21 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use fallow_engine::repo_refs::{self, TemporaryBaseWorktree};
+use crate::repo_refs::{self, TemporaryBaseWorktree};
 use fallow_output::ReviewDeltas;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::analysis_context::{
+use crate::audit::audit_run::{AuditKeySnapshot, renamed_files};
+use crate::programmatic::analysis_context::{
     ProgrammaticAnalysisContext, changed_files_for_run, resolve_programmatic_analysis_context,
     workspace_roots_for_session,
 };
-use crate::audit_run::{AuditKeySnapshot, renamed_files};
-use crate::decision_surface::{
+use crate::programmatic::decision_surface::{
     BoundaryAnchor, CoordinationAnchor, DEFAULT_DECISION_CAP, DecisionInputs,
     extract_decision_surface,
 };
-use crate::{AuditOptions, DecisionSurfaceOptions};
-use fallow_engine::programmatic::{AnalysisOptions, run};
+use crate::programmatic::{AnalysisOptions, run};
+use crate::programmatic::{AuditOptions, DecisionSurfaceOptions};
 use fallow_output::ProgrammaticError;
 use fallow_output::runtime_output::DecisionSurfaceProgrammaticOutput;
 
@@ -73,18 +73,21 @@ pub fn run_decision_surface(
         &mut base.keys,
     );
     let manifest_pairs = manifest_pairs(&resolved.root, &manifests, &base);
-    let workspaces =
-        crate::dependency_deltas::WorkspaceLookup::new(&head.workspaces, &resolved.root);
+    let workspaces = crate::programmatic::dependency_deltas::WorkspaceLookup::new(
+        &head.workspaces,
+        &resolved.root,
+    );
     let dependency_anchors =
-        crate::dependency_deltas::dependency_anchors_from_manifests_with_workspaces(
+        crate::programmatic::dependency_deltas::dependency_anchors_from_manifests_with_workspaces(
             &manifest_pairs,
             head.package_importers.as_ref(),
             Some(&workspaces),
         );
-    let workspace_packages = crate::dependency_deltas::workspace_package_deltas_from_manifests(
-        &manifest_pairs,
-        Some(&workspaces),
-    );
+    let workspace_packages =
+        crate::programmatic::dependency_deltas::workspace_package_deltas_from_manifests(
+            &manifest_pairs,
+            Some(&workspaces),
+        );
     let deltas = build_decision_deltas(&head, &base, &dependency_anchors, workspace_packages);
     let surface = build_surface(
         options,
@@ -115,10 +118,10 @@ pub(super) struct DecisionAnalysis {
     pub(super) results: fallow_types::results::AnalysisResults,
     public_api: FxHashSet<String>,
     public_api_consumers: FxHashMap<String, Vec<String>>,
-    impact_closure: Option<fallow_engine::module_graph::ImpactClosurePaths>,
+    impact_closure: Option<crate::module_graph::ImpactClosurePaths>,
     export_lines: Option<FxHashMap<String, Vec<(String, u32)>>>,
     internal_consumers: Option<FxHashMap<String, u64>>,
-    package_importers: Option<FxHashMap<String, fallow_engine::module_graph::PackageImporters>>,
+    package_importers: Option<FxHashMap<String, crate::module_graph::PackageImporters>>,
     routing: fallow_output::RoutingFacts,
     workspaces: Vec<fallow_config::WorkspaceInfo>,
     /// The configuration the analysis session loaded, kept so the base
@@ -129,10 +132,10 @@ pub(super) struct DecisionAnalysis {
 struct DecisionGraphSignals {
     public_api: FxHashSet<String>,
     public_api_consumers: FxHashMap<String, Vec<String>>,
-    impact_closure: Option<fallow_engine::module_graph::ImpactClosurePaths>,
+    impact_closure: Option<crate::module_graph::ImpactClosurePaths>,
     export_lines: Option<FxHashMap<String, Vec<(String, u32)>>>,
     internal_consumers: Option<FxHashMap<String, u64>>,
-    package_importers: Option<FxHashMap<String, fallow_engine::module_graph::PackageImporters>>,
+    package_importers: Option<FxHashMap<String, crate::module_graph::PackageImporters>>,
 }
 
 /// Root-relative, forward-slashed paths of the changed `package.json`
@@ -142,7 +145,7 @@ fn changed_manifests(root: &Path, changed_files: &FxHashSet<PathBuf>) -> Vec<Str
         .iter()
         .filter_map(|abs| abs.strip_prefix(root).ok())
         .map(|rel| rel.to_string_lossy().replace('\\', "/"))
-        .filter(|rel| crate::dependency_deltas::is_manifest_path(rel))
+        .filter(|rel| crate::programmatic::dependency_deltas::is_manifest_path(rel))
         .collect();
     manifests.sort();
     manifests
@@ -152,14 +155,14 @@ fn changed_manifests(root: &Path, changed_files: &FxHashSet<PathBuf>) -> Vec<Str
 /// root-relative head path.
 fn renamed_old_paths(
     root: &Path,
-    renames: &[fallow_engine::changed_files::RenamedFile],
+    renames: &[crate::changed_files::RenamedFile],
 ) -> FxHashMap<String, String> {
     renames
         .iter()
         .map(|rename| {
             (
-                fallow_engine::module_graph::relative_key_path(&rename.to, root),
-                fallow_engine::module_graph::relative_key_path(&rename.from, root),
+                crate::module_graph::relative_key_path(&rename.to, root),
+                crate::module_graph::relative_key_path(&rename.from, root),
             )
         })
         .filter(|(to, from)| to != from)
@@ -179,12 +182,12 @@ fn manifest_pairs(
     root: &Path,
     manifests: &[String],
     base: &DecisionSnapshot,
-) -> Vec<crate::dependency_deltas::ManifestPair> {
+) -> Vec<crate::programmatic::dependency_deltas::ManifestPair> {
     manifests
         .iter()
         .filter_map(|manifest| {
             let head = std::fs::read_to_string(root.join(manifest)).ok()?;
-            Some(crate::dependency_deltas::ManifestPair {
+            Some(crate::programmatic::dependency_deltas::ManifestPair {
                 manifest: manifest.clone(),
                 base: base.manifests.get(manifest).cloned(),
                 head,
@@ -217,7 +220,7 @@ pub(super) fn run_decision_analysis(
                 .with_code("FALLOW_DECISION_SURFACE_FAILED")
                 .with_context("decision-surface")
         })?;
-    let fallow_engine::session::AnalysisSessionArtifacts {
+    let crate::session::AnalysisSessionArtifacts {
         analysis: mut output,
         changed_files,
         ..
@@ -228,7 +231,7 @@ pub(super) fn run_decision_analysis(
     // rule or a per-path override that turns a finding off also removes the
     // decision built from it. The CLI reaches the same state through `check`.
     let severity = severity_config.unwrap_or_else(|| session.config());
-    fallow_engine::dead_code::apply_rule_severities(&mut output.results, severity);
+    crate::dead_code::apply_rule_severities(&mut output.results, severity);
 
     let workspace_roots = workspace_roots_for_session(resolved, session.workspaces())?;
     filter_decision_results(&mut output.results, workspace_roots.as_ref(), changed_files);
@@ -236,7 +239,7 @@ pub(super) fn run_decision_analysis(
     let graph_signals =
         decision_graph_signals(output.graph.as_ref(), &session, &root, changed_files);
     let routing = changed_files.map_or_else(fallow_output::RoutingFacts::default, |files| {
-        crate::routing::compute_routing(&root, session.config(), files)
+        crate::programmatic::routing::compute_routing(&root, session.config(), files)
     });
 
     Ok(DecisionAnalysis {
@@ -255,13 +258,13 @@ pub(super) fn run_decision_analysis(
 }
 
 fn decision_graph_signals(
-    graph: Option<&fallow_engine::module_graph::RetainedModuleGraph>,
-    session: &fallow_engine::session::AnalysisSession,
+    graph: Option<&crate::module_graph::RetainedModuleGraph>,
+    session: &crate::session::AnalysisSession,
     root: &Path,
     changed_files: Option<&FxHashSet<PathBuf>>,
 ) -> DecisionGraphSignals {
     let public_api = graph.map_or_else(FxHashSet::default, |graph| {
-        crate::review_deltas::public_export_keys_for(
+        crate::programmatic::review_deltas::public_export_keys_for(
             graph,
             session.config(),
             session.workspaces(),
@@ -274,7 +277,7 @@ fn decision_graph_signals(
         graph
             .filter(|_| changed_files.is_none())
             .map_or_else(FxHashMap::default, |graph| {
-                crate::review_deltas::public_export_consumers_for(
+                crate::programmatic::review_deltas::public_export_consumers_for(
                     graph,
                     session.config(),
                     session.workspaces(),
@@ -283,17 +286,17 @@ fn decision_graph_signals(
             });
     let impact_closure = graph.and_then(|graph| {
         changed_files.and_then(|files| {
-            fallow_engine::module_graph::impact_closure_for_changed_paths(graph, root, files)
+            crate::module_graph::impact_closure_for_changed_paths(graph, root, files)
         })
     });
     let export_lines = graph.and_then(|graph| {
         changed_files.and_then(|files| {
-            fallow_engine::module_graph::export_lines_for_changed_paths(graph, root, files)
+            crate::module_graph::export_lines_for_changed_paths(graph, root, files)
         })
     });
     let internal_consumers = graph.and_then(|graph| {
         changed_files.and_then(|files| {
-            fallow_engine::module_graph::internal_consumers_for_changed_paths(
+            crate::module_graph::internal_consumers_for_changed_paths(
                 graph,
                 root,
                 files,
@@ -303,7 +306,7 @@ fn decision_graph_signals(
     });
     let package_importers = graph.and_then(|graph| {
         changed_files.and_then(|files| {
-            fallow_engine::module_graph::package_importers_for_changed_paths(graph, files)
+            crate::module_graph::package_importers_for_changed_paths(graph, files)
         })
     });
 
@@ -319,14 +322,14 @@ fn decision_graph_signals(
 
 fn filter_decision_results(
     results: &mut fallow_types::results::AnalysisResults,
-    workspace_roots: Option<&fallow_engine::workspace_scope::WorkspaceScope>,
+    workspace_roots: Option<&crate::workspace_scope::WorkspaceScope>,
     changed_files: Option<&FxHashSet<PathBuf>>,
 ) {
     if let Some(workspace_roots) = workspace_roots {
-        fallow_engine::dead_code::filter_to_workspaces(results, workspace_roots);
+        crate::dead_code::filter_to_workspaces(results, workspace_roots);
     }
     if let Some(changed_files) = changed_files {
-        fallow_engine::dead_code::filter_by_changed_files(results, changed_files);
+        crate::dead_code::filter_by_changed_files(results, changed_files);
     }
 }
 
@@ -427,10 +430,10 @@ struct DecisionSnapshot {
 fn snapshot_from_decision_analysis(analysis: &DecisionAnalysis) -> DecisionSnapshot {
     DecisionSnapshot {
         keys: AuditKeySnapshot {
-            boundary_edges: crate::review_deltas::boundary_edge_keys(
+            boundary_edges: crate::programmatic::review_deltas::boundary_edge_keys(
                 &analysis.results.boundary_violations,
             ),
-            cycles: crate::review_deltas::cycle_keys(
+            cycles: crate::programmatic::review_deltas::cycle_keys(
                 &analysis.results.circular_dependencies,
                 &analysis.root,
             ),
@@ -445,25 +448,25 @@ fn snapshot_from_decision_analysis(analysis: &DecisionAnalysis) -> DecisionSnaps
 fn build_decision_deltas(
     head: &DecisionAnalysis,
     base: &DecisionSnapshot,
-    dependency_anchors: &[crate::decision_surface::DependencyAnchor],
+    dependency_anchors: &[crate::programmatic::decision_surface::DependencyAnchor],
     workspace_packages: Vec<String>,
 ) -> ReviewDeltas {
     let head_snapshot = snapshot_from_decision_analysis(head).keys;
     let base = &base.keys;
     let mut deltas = fallow_output::ReviewDeltas {
-        boundary_introduced: crate::review_deltas::introduced_keys(
+        boundary_introduced: crate::programmatic::review_deltas::introduced_keys(
             &head_snapshot.boundary_edges,
             &base.boundary_edges,
         ),
-        cycle_introduced: crate::review_deltas::introduced_keys(
+        cycle_introduced: crate::programmatic::review_deltas::introduced_keys(
             &head_snapshot.cycles,
             &base.cycles,
         ),
-        public_api_added: crate::review_deltas::introduced_keys(
+        public_api_added: crate::programmatic::review_deltas::introduced_keys(
             &head_snapshot.public_api,
             &base.public_api,
         ),
-        public_api_removed: crate::review_deltas::public_api_removals(
+        public_api_removed: crate::programmatic::review_deltas::public_api_removals(
             &head_snapshot.public_api,
             base.public_api_removal_base(),
             &base.public_api_consumers,
@@ -475,8 +478,14 @@ fn build_decision_deltas(
         workspace_dependency_added: Vec::new(),
         workspace_package_added: Vec::new(),
     };
-    crate::dependency_deltas::fill_dependency_delta_keys(&mut deltas, dependency_anchors);
-    crate::dependency_deltas::fill_workspace_package_delta_keys(&mut deltas, workspace_packages);
+    crate::programmatic::dependency_deltas::fill_dependency_delta_keys(
+        &mut deltas,
+        dependency_anchors,
+    );
+    crate::programmatic::dependency_deltas::fill_workspace_package_delta_keys(
+        &mut deltas,
+        workspace_packages,
+    );
     deltas
 }
 
@@ -484,7 +493,7 @@ fn build_surface(
     options: &DecisionSurfaceOptions,
     head: &DecisionAnalysis,
     deltas: &ReviewDeltas,
-    dependency_anchors: &[crate::decision_surface::DependencyAnchor],
+    dependency_anchors: &[crate::programmatic::decision_surface::DependencyAnchor],
     old_paths: &FxHashMap<String, String>,
     changed_files: &FxHashSet<PathBuf>,
 ) -> fallow_output::DecisionSurface {
@@ -541,13 +550,13 @@ fn boundary_anchors(head: &DecisionAnalysis, deltas: &ReviewDeltas) -> Vec<Bound
     let mut boundary_anchors = Vec::new();
     let mut seen_pairs = FxHashSet::default();
     for finding in &head.results.boundary_violations {
-        let key = crate::review_deltas::boundary_edge_key(finding);
+        let key = crate::programmatic::review_deltas::boundary_edge_key(finding);
         if !deltas.boundary_introduced.contains(&key) || !seen_pairs.insert(key.clone()) {
             continue;
         }
         boundary_anchors.push(BoundaryAnchor {
             zone_pair_key: key,
-            from_file: fallow_engine::module_graph::relative_key_path(
+            from_file: crate::module_graph::relative_key_path(
                 &finding.violation.from_path,
                 &head.root,
             ),
@@ -560,7 +569,7 @@ fn boundary_anchors(head: &DecisionAnalysis, deltas: &ReviewDeltas) -> Vec<Bound
 }
 
 fn coordination_anchors(
-    closure: Option<&fallow_engine::module_graph::ImpactClosurePaths>,
+    closure: Option<&crate::module_graph::ImpactClosurePaths>,
 ) -> Vec<CoordinationAnchor> {
     let Some(closure) = closure else {
         return Vec::new();
@@ -612,12 +621,11 @@ mod tests {
     use std::path::Path;
     use std::process::Command;
 
-    use crate::DecisionSurfaceOptions;
-    use fallow_engine::programmatic::AnalysisOptions;
+    use crate::programmatic::AnalysisOptions;
+    use crate::programmatic::DecisionSurfaceOptions;
 
     const STACK_PROBE_ENV: &str = "FALLOW_DECISION_SURFACE_STACK_PROBE_CHILD";
-    const STACK_PROBE_TEST: &str =
-        "runtime::decision_surface::tests::decision_surface_parses_on_the_worker_stack";
+    const STACK_PROBE_TEST: &str = "programmatic::runtime::decision_surface::tests::decision_surface_parses_on_the_worker_stack";
     /// Deep enough to overflow a 2 MiB thread in a release build and to fit
     /// the 16 MiB worker stack in a debug build. An assignment chain has no
     /// brackets, so the pre-parse bracket guard does not stop it.
@@ -713,7 +721,7 @@ mod tests {
             &["update-ref", "refs/remotes/origin/feature", "feature"],
         );
         git(root, &["branch", "--set-upstream-to", "origin/feature"]);
-        let pushed = fallow_engine::git_fixture::fixture_git_capture(root, &["rev-parse", "HEAD"]);
+        let pushed = crate::git_fixture::fixture_git_capture(root, &["rev-parse", "HEAD"]);
 
         git(root, &["checkout", "main"]);
         std::fs::write(
@@ -789,5 +797,5 @@ mod tests {
         );
     }
 
-    use fallow_engine::git_fixture::fixture_git as git;
+    use crate::git_fixture::fixture_git as git;
 }

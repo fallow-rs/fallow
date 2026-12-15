@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use super::ProgrammaticResult;
+use crate::ProgrammaticResult;
 use fallow_mutation_runner::type_aware::{TypecheckFile, TypecheckOutcome, Typechecker};
 use fallow_mutation_runner::{MutationProgressSink, MutationRunOptions};
 use fallow_output::MutationReport;

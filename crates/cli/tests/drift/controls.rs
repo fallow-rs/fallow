@@ -239,7 +239,7 @@ fn i14_and_i2_control_covers_all_architecture_kinds() {
             .unwrap_or_else(|err| panic!("all-architecture I14 (grouped={grouped}): {err}"));
     }
 
-    // I2 + I10: CLI, `fallow_api::run_architecture`, MCP Typed and MCP CliFallback
+    // I2 + I10: CLI, `fallow_engine::programmatic::run_architecture`, MCP Typed and MCP CliFallback
     // agree on keys and finding ids, and every architecture category is present.
     let empty_baseline = write_empty_dead_code_baseline(&project.scratch);
     let envelopes =
@@ -648,7 +648,7 @@ fn assert_audit_surfaces_agree(
     label: &str,
     cli_extra: &[&str],
     mcp_extra: &Value,
-    api_opts: &fallow_api::AuditOptions,
+    api_opts: &fallow_engine::programmatic::AuditOptions,
 ) -> String {
     let root = &project.root;
     let mut cli_fallback_extra = mcp_extra.clone();
@@ -690,7 +690,7 @@ fn i5_control_audit_options_and_cli_fallback_agree_across_surfaces() {
     let project = Project::from_files(audit_options_control_files());
     let root = &project.root;
 
-    let base_api_options = || fallow_api::AuditOptions {
+    let base_api_options = || fallow_engine::programmatic::AuditOptions {
         analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(root.clone()),
             no_cache: true,
@@ -699,7 +699,7 @@ fn i5_control_audit_options_and_cli_fallback_agree_across_surfaces() {
         },
         base: Some(BASE_REF.to_string()),
         min_invocations_hot: 100,
-        ..fallow_api::AuditOptions::default()
+        ..fallow_engine::programmatic::AuditOptions::default()
     };
 
     // 1. `--gate-test-files` vs `--no-gate-test-files` scoped to `pkg-a`
@@ -730,12 +730,17 @@ fn i5_control_audit_options_and_cli_fallback_agree_across_surfaces() {
     assert_worsened_flag_flips_verdict(&project, &base_api_options);
 
     // 3. `--gate all`, `--workspace pkg-a`, and `--production`.
-    let scenarios: [(&str, &[&str], Value, fallow_api::AuditOptions); 3] = [
+    let scenarios: [(
+        &str,
+        &[&str],
+        Value,
+        fallow_engine::programmatic::AuditOptions,
+    ); 3] = [
         (
             "gate=all",
             &["--gate", "all"],
             json!({ "gate": "all" }),
-            fallow_api::AuditOptions {
+            fallow_engine::programmatic::AuditOptions {
                 gate: Some(fallow_config::AuditGate::All),
                 ..base_api_options()
             },
@@ -744,7 +749,7 @@ fn i5_control_audit_options_and_cli_fallback_agree_across_surfaces() {
             "workspace=pkg-a",
             &["--workspace", "pkg-a"],
             json!({ "workspace": "pkg-a" }),
-            fallow_api::AuditOptions {
+            fallow_engine::programmatic::AuditOptions {
                 analysis: fallow_engine::programmatic::AnalysisOptions {
                     workspace: Some(vec!["pkg-a".to_string()]),
                     ..base_api_options().analysis
@@ -756,7 +761,7 @@ fn i5_control_audit_options_and_cli_fallback_agree_across_surfaces() {
             "production=true",
             &["--production"],
             json!({ "production": true }),
-            fallow_api::AuditOptions {
+            fallow_engine::programmatic::AuditOptions {
                 analysis: fallow_engine::programmatic::AnalysisOptions {
                     production: true,
                     production_override: Some(true),
@@ -778,7 +783,7 @@ fn i5_control_audit_options_and_cli_fallback_agree_across_surfaces() {
 /// warn and `error` must fail, with every surface agreeing.
 fn assert_worsened_flag_flips_verdict(
     project: &Project,
-    base_api_options: &impl Fn() -> fallow_api::AuditOptions,
+    base_api_options: &impl Fn() -> fallow_engine::programmatic::AuditOptions,
 ) {
     let mut verdicts = Vec::new();
     for (mode, api_mode) in [

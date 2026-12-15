@@ -261,10 +261,11 @@ fn scope_audit_check_result(
     keep_unused_code: bool,
 ) {
     if matches!(pass.snapshot, fallow_config::AnalysisSnapshot::Base) {
-        result.unscoped_base_keys = Some(fallow_api::audit_run::UnscopedKeys::from_results(
-            &result.results,
-            &result.config.root,
-        ));
+        result.unscoped_base_keys =
+            Some(fallow_engine::audit::audit_run::UnscopedKeys::from_results(
+                &result.results,
+                &result.config.root,
+            ));
     }
     scope_audit_dead_code(opts, &mut result.results, changed_files, keep_unused_code);
 }
@@ -326,7 +327,7 @@ pub(super) struct BaseOwnConfigInput<'a> {
 
 /// The keys of the unused files and unused exports of the base under the
 /// config of the base commit (see
-/// `fallow_api::audit_run::AuditKeySnapshot::own_config_unused_code`).
+/// `fallow_engine::audit::audit_run::AuditKeySnapshot::own_config_unused_code`).
 ///
 /// This second dead-code pass runs only when the change touched the config
 /// file of the head run, with the dead-code production mode of the head run.
@@ -335,7 +336,7 @@ pub(super) struct BaseOwnConfigInput<'a> {
 /// `unused-exports` rule off. Then the base pass with the head config is the
 /// only evidence. A finding of that pass in code that the
 /// base config ignores also counts as unused under the base config (see
-/// `fallow_api::audit_run::own_config_unused_code_keys`).
+/// `fallow_engine::audit::audit_run::own_config_unused_code_keys`).
 pub(super) fn base_own_config_unused_code(
     input: &BaseOwnConfigInput<'_>,
 ) -> Option<FxHashSet<String>> {
@@ -350,7 +351,8 @@ pub(super) fn base_own_config_unused_code(
         base_check,
     } = *input;
     let (focus, base_check) = (focus?, base_check?);
-    let relative = fallow_api::audit_run::config_path_under_root(current_config_path?, opts.root)?;
+    let relative =
+        fallow_engine::audit::audit_run::config_path_under_root(current_config_path?, opts.root)?;
     if !focus.contains(&base_root.join(&relative)) {
         return None;
     }
@@ -382,12 +384,14 @@ pub(super) fn base_own_config_unused_code(
     {
         return None;
     }
-    Some(fallow_api::audit_run::own_config_unused_code_keys(
-        &check.results,
-        &check.config,
-        &base_check.results,
-        &check.config.root,
-    ))
+    Some(
+        fallow_engine::audit::audit_run::own_config_unused_code_keys(
+            &check.results,
+            &check.config,
+            &base_check.results,
+            &check.config.root,
+        ),
+    )
 }
 
 /// Run duplication analysis for the audit pipeline.

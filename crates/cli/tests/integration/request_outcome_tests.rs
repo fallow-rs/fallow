@@ -872,15 +872,17 @@ fn the_typed_route_publishes_the_cli_changed_since_object() {
             "json",
             "--quiet",
         ]));
-        let typed = fallow_api::serialize_dead_code_programmatic_json(
-            fallow_api::run_dead_code(&fallow_api::DeadCodeOptions {
-                analysis: fallow_engine::programmatic::AnalysisOptions {
-                    root: Some(root_path.to_path_buf()),
-                    ambient_changed_since: Some(git_ref.to_owned()),
-                    ..fallow_engine::programmatic::AnalysisOptions::default()
+        let typed = fallow_engine::programmatic::serialize_dead_code_programmatic_json(
+            fallow_engine::programmatic::run_dead_code(
+                &fallow_engine::programmatic::DeadCodeOptions {
+                    analysis: fallow_engine::programmatic::AnalysisOptions {
+                        root: Some(root_path.to_path_buf()),
+                        ambient_changed_since: Some(git_ref.to_owned()),
+                        ..fallow_engine::programmatic::AnalysisOptions::default()
+                    },
+                    ..fallow_engine::programmatic::DeadCodeOptions::default()
                 },
-                ..fallow_api::DeadCodeOptions::default()
-            })
+            )
             .expect("an ambient ref never fails the call"),
         )
         .expect("typed JSON");
@@ -912,16 +914,17 @@ fn the_typed_route_publishes_the_cli_changed_since_object() {
 #[test]
 fn the_typed_route_fails_on_an_explicit_ref_that_does_not_resolve() {
     let repo = committed_project();
-    let err = fallow_api::run_dead_code(&fallow_api::DeadCodeOptions {
-        analysis: fallow_engine::programmatic::AnalysisOptions {
-            root: Some(repo.path().to_path_buf()),
-            changed_since: Some("refs/heads/does-not-exist".to_owned()),
-            ambient_changed_since: Some("HEAD".to_owned()),
-            ..fallow_engine::programmatic::AnalysisOptions::default()
-        },
-        ..fallow_api::DeadCodeOptions::default()
-    })
-    .expect_err("an explicit bad ref is the caller's mistake");
+    let err =
+        fallow_engine::programmatic::run_dead_code(&fallow_engine::programmatic::DeadCodeOptions {
+            analysis: fallow_engine::programmatic::AnalysisOptions {
+                root: Some(repo.path().to_path_buf()),
+                changed_since: Some("refs/heads/does-not-exist".to_owned()),
+                ambient_changed_since: Some("HEAD".to_owned()),
+                ..fallow_engine::programmatic::AnalysisOptions::default()
+            },
+            ..fallow_engine::programmatic::DeadCodeOptions::default()
+        })
+        .expect_err("an explicit bad ref is the caller's mistake");
     assert_eq!(err.code.as_deref(), Some("FALLOW_CHANGED_FILES_FAILED"));
 }
 

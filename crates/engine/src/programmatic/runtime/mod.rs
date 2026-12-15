@@ -2,13 +2,13 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_config::{FallowConfig, HealthConfig, PlannedAnalysis};
-use fallow_engine::{
+use crate::{
     dead_code::DeadCodeAnalysisArtifacts,
     duplicates::DuplicationReport,
     project_config::{self, ConfigFileOptions, ConfigLoadError},
     session::AnalysisSession,
 };
+use fallow_config::{FallowConfig, HealthConfig, PlannedAnalysis};
 use fallow_output::{HealthGrouping, HealthReport};
 use fallow_types::output_format::OutputFormat;
 use fallow_types::workspace::WorkspaceDiagnostic;
@@ -25,9 +25,6 @@ mod dead_code_baseline;
 mod decision_surface;
 mod duplication;
 mod feature_flags;
-#[cfg(feature = "mutation")]
-mod mutation;
-mod similar_code;
 mod trace;
 mod type_aware_config;
 
@@ -46,12 +43,6 @@ pub use duplication::run_duplication;
 use fallow_output::runtime_output::HealthProgrammaticOutput;
 
 pub use feature_flags::run_feature_flags;
-#[cfg(feature = "mutation")]
-pub use mutation::{run_mutation, run_mutation_with_progress};
-pub use similar_code::{
-    inspect_similar_code, parse_similar_code_candidate_snapshot, review_similar_code,
-    run_similar_code, select_similar_code_candidate_snapshot,
-};
 pub use trace::{
     TraceCloneBenchmarkResult, benchmark_trace_clone_compact_json,
     benchmark_trace_graph_family_compact_json, run_trace_clone, run_trace_dependency,
@@ -59,21 +50,21 @@ pub use trace::{
 };
 pub use type_aware_config::layers_turn_on_type_aware;
 
-use crate::analysis_context::{
+use crate::programmatic::analysis_context::{
     ProgrammaticAnalysisContext, resolve_programmatic_analysis_context, workspace_roots_for_session,
 };
-use crate::next_steps::{audit_changed_applicable, setup_pointer_applicable, suggestions_enabled};
-use crate::{ComplexityOptions, derive_complexity_options};
-use fallow_engine::programmatic::run::{
-    self, ProgrammaticEntry, ResolvedRun, resolve_programmatic_run,
+use crate::programmatic::next_steps::{
+    audit_changed_applicable, setup_pointer_applicable, suggestions_enabled,
 };
+use crate::programmatic::run::{self, ProgrammaticEntry, ResolvedRun, resolve_programmatic_run};
+use crate::programmatic::{ComplexityOptions, derive_complexity_options};
 use fallow_output::ProgrammaticError;
 
 type ProgrammaticResult<T> = Result<T, ProgrammaticError>;
 
 /// Load the `health` section of the project config for adapters that layer
 /// config-sourced coverage inputs before building options (the MCP typed
-/// route; see [`crate::coverage`]). The root and config path resolve exactly
+/// route; see [`crate::programmatic::coverage`]). The root and config path resolve exactly
 /// as they do for the analysis itself. Returns `None` when the project has no
 /// config file. The function parses the config file and does not validate
 /// the rest of the config, so the health analysis reports such errors.
@@ -83,13 +74,10 @@ type ProgrammaticResult<T> = Result<T, ProgrammaticError>;
 /// Returns the analysis-context errors for an invalid root or config path,
 /// and `FALLOW_CONFIG_LOAD_FAILED` when the config cannot be loaded.
 pub fn load_health_config(
-    options: &fallow_engine::programmatic::AnalysisOptions,
+    options: &crate::programmatic::AnalysisOptions,
 ) -> ProgrammaticResult<Option<HealthConfig>> {
-    let root =
-        fallow_engine::programmatic::context::resolve_analysis_root(options.root.as_deref())?;
-    fallow_engine::programmatic::context::validate_analysis_config_path(
-        options.config_path.as_deref(),
-    )?;
+    let root = crate::programmatic::context::resolve_analysis_root(options.root.as_deref())?;
+    crate::programmatic::context::validate_analysis_config_path(options.config_path.as_deref())?;
     let loaded = load_config_file(
         &root,
         options.config_path.as_deref(),
@@ -174,7 +162,7 @@ pub struct ProgrammaticHealthAnalysis {
 
 impl ProgrammaticHealthAnalysis {
     fn from_engine<GroupResolver>(
-        analysis: fallow_engine::health::HealthAnalysisResult<GroupResolver>,
+        analysis: crate::health::HealthAnalysisResult<GroupResolver>,
     ) -> Self {
         Self {
             root: analysis.config.root,
@@ -287,7 +275,7 @@ impl ProgrammaticHealthRunner for EngineHealthRunner {
 pub(super) fn health_config_load_error() -> ProgrammaticError {
     programmatic_health_error(
         "health",
-        fallow_engine::health::HealthError::Message {
+        crate::health::HealthError::Message {
             message: "failed to load health project config".to_owned(),
             exit_code: 2,
         },
@@ -305,7 +293,7 @@ fn run_programmatic_health_on_engine(
 ) -> ProgrammaticResult<ProgrammaticHealthRun> {
     let health_options = derive_programmatic_health_execution_options(resolved, options);
     let health = run::runnable(run, PlannedAnalysis::Health)?;
-    let loaded = fallow_engine::health::UngroupedHealthSession::load(&health_options, &health)
+    let loaded = crate::health::UngroupedHealthSession::load(&health_options, &health)
         .map_err(|error| programmatic_health_error("health", error))?;
     let workspace_roots = workspace_roots_for_session(resolved, loaded.workspaces())?;
     let mut result = loaded
@@ -313,8 +301,7 @@ fn run_programmatic_health_on_engine(
         .map_err(|error| programmatic_health_error("health", error))?;
     if standalone {
         // The result holds no file list, so the project walk checks each glob.
-        let stale =
-            fallow_engine::ignore_list_notes::health_ignore_diagnostics(&result.config, &[]);
+        let stale = crate::ignore_list_notes::health_ignore_diagnostics(&result.config, &[]);
         result.workspace_diagnostics.extend(stale);
     }
     resolved.record_changed_since_from_runner(result.changed_files_analyzed.as_deref());
@@ -323,7 +310,7 @@ fn run_programmatic_health_on_engine(
 }
 
 fn programmatic_health_run_from_engine_result<GroupResolver>(
-    mut result: fallow_engine::health::HealthAnalysisResult<GroupResolver>,
+    mut result: crate::health::HealthAnalysisResult<GroupResolver>,
     resolved: &ProgrammaticAnalysisContext,
 ) -> ProgrammaticHealthRun {
     annotate_health_baseline(resolved, &mut result.report);
@@ -362,10 +349,10 @@ pub(super) fn run_health_with_session_artifacts(
     pre_computed_analysis: Option<DeadCodeAnalysisArtifacts>,
     pre_computed_duplication: Option<DuplicationReport>,
 ) -> ProgrammaticResult<HealthProgrammaticOutput> {
-    crate::validate_complexity_options(options)?;
+    crate::programmatic::validate_complexity_options(options)?;
     let health_options = derive_programmatic_health_execution_options(resolved, options);
     let workspace_roots = workspace_roots_for_session(resolved, session.workspaces())?;
-    let result = fallow_engine::health::run_ungrouped_health_with_session_artifacts(
+    let result = crate::health::run_ungrouped_health_with_session_artifacts(
         &health_options,
         workspace_roots,
         session,
@@ -389,7 +376,7 @@ fn annotate_health_baseline(
     resolved: &ProgrammaticAnalysisContext,
     report: &mut fallow_output::HealthReport,
 ) {
-    use fallow_engine::baseline::BaselineKind;
+    use crate::baseline::BaselineKind;
 
     let Some(baseline) = resolved.baseline(BaselineKind::Health) else {
         return;
@@ -402,13 +389,11 @@ fn annotate_health_baseline(
 
 fn programmatic_health_error(
     command: &str,
-    error: fallow_engine::health::HealthError,
+    error: crate::health::HealthError,
 ) -> ProgrammaticError {
     let (message, exit_code) = match error {
-        fallow_engine::health::HealthError::Message { message, exit_code } => (message, exit_code),
-        fallow_engine::health::HealthError::Printed(exit_code) => {
-            (format!("{command} failed"), exit_code)
-        }
+        crate::health::HealthError::Message { message, exit_code } => (message, exit_code),
+        crate::health::HealthError::Printed(exit_code) => (format!("{command} failed"), exit_code),
     };
     let code = format!(
         "FALLOW_{}_FAILED",
@@ -436,10 +421,10 @@ pub fn run_health(options: &ComplexityOptions) -> ProgrammaticResult<HealthProgr
 fn derive_programmatic_health_execution_options<'a>(
     resolved: &'a ProgrammaticAnalysisContext,
     options: &'a ComplexityOptions,
-) -> fallow_engine::health::HealthExecutionOptions<'a> {
-    let run = crate::derive_complexity_run_options(options);
+) -> crate::health::HealthExecutionOptions<'a> {
+    let run = crate::programmatic::derive_complexity_run_options(options);
 
-    fallow_engine::health::HealthExecutionOptions {
+    crate::health::HealthExecutionOptions {
         root: resolved.root(),
         config_path: resolved.config_path(),
         output: OutputFormat::Human,
@@ -447,9 +432,9 @@ fn derive_programmatic_health_execution_options<'a>(
         threads: resolved.threads(),
         quiet: true,
         complexity_breakdown: run.complexity_breakdown,
-        thresholds: crate::thresholds_to_engine(run.thresholds),
+        thresholds: crate::programmatic::thresholds_to_engine(run.thresholds),
         top: run.top,
-        sort: crate::complexity_sort_to_engine(run.sort),
+        sort: crate::programmatic::complexity_sort_to_engine(run.sort),
         production: resolved.production_override().unwrap_or(false),
         production_override: resolved.production_override(),
         allow_remote_extends: resolved.allow_remote_extends(),
@@ -460,10 +445,10 @@ fn derive_programmatic_health_execution_options<'a>(
         workspace: resolved.workspace(),
         changed_workspaces: resolved.changed_workspaces(),
         baseline: resolved
-            .baseline(fallow_engine::baseline::BaselineKind::Health)
+            .baseline(crate::baseline::BaselineKind::Health)
             .map(|baseline| baseline.path.as_path()),
         save_baseline: None,
-        baseline_mode: fallow_engine::baseline::HealthBaselineMode::Identity,
+        baseline_mode: crate::baseline::HealthBaselineMode::Identity,
         baseline_mode_explicit: false,
         complexity: run.sections.complexity,
         file_scores: run.sections.file_scores,
@@ -480,16 +465,16 @@ fn derive_programmatic_health_execution_options<'a>(
         force_full: run.sections.force_full,
         score_only_output: run.sections.score_only_output,
         enforce_coverage_gap_gate: true,
-        effort: run.effort.map(crate::target_effort_to_output),
+        effort: run.effort.map(crate::programmatic::target_effort_to_output),
         score: run.sections.score,
-        gates: fallow_engine::health::HealthGateOptions::default(),
+        gates: crate::health::HealthGateOptions::default(),
         since: run.since,
         min_commits: run.min_commits,
         explain: resolved.explain_enabled(),
         summary: false,
         save_snapshot: None,
         trend: false,
-        coverage_inputs: crate::coverage_inputs_to_engine(run.coverage_inputs),
+        coverage_inputs: crate::programmatic::coverage_inputs_to_engine(run.coverage_inputs),
         performance: false,
         runtime_coverage: None,
         churn_file: None,
@@ -500,7 +485,7 @@ fn derive_programmatic_health_execution_options<'a>(
         scope: None,
         ownership_emails: run
             .ownership_emails
-            .map(crate::ownership_email_mode_to_config),
+            .map(crate::programmatic::ownership_email_mode_to_config),
     }
 }
 
@@ -515,12 +500,12 @@ fn derive_programmatic_health_execution_options<'a>(
 /// Returns a structured programmatic error for invalid options or runner
 /// failures. When no section is selected and the environment or
 /// `typeAware.enabled` turns on type-aware analysis that the options leave
-/// off, it returns [`fallow_engine::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED`].
+/// off, it returns [`crate::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED`].
 pub fn run_complexity_with_runner(
     options: &ComplexityOptions,
     runner: &impl ProgrammaticHealthRunner,
 ) -> ProgrammaticResult<HealthProgrammaticOutput> {
-    crate::validate_complexity_options(options)?;
+    crate::programmatic::validate_complexity_options(options)?;
     if !runner.refuses_config_type_aware() {
         reject_health_config_type_aware(options)?;
     }
@@ -535,8 +520,11 @@ pub(super) fn run_health_in_run(
     resolved: &ProgrammaticAnalysisContext,
     run: &ResolvedRun,
 ) -> ProgrammaticResult<HealthProgrammaticOutput> {
-    crate::validate_complexity_options(options)?;
-    crate::analysis_context::ensure_options_not_cancelled(&options.analysis, "health analysis")?;
+    crate::programmatic::validate_complexity_options(options)?;
+    crate::programmatic::analysis_context::ensure_options_not_cancelled(
+        &options.analysis,
+        "health analysis",
+    )?;
     let health =
         resolved.install(|| run_programmatic_health_on_engine(resolved, options, run, false))?;
     Ok(assemble_health_programmatic_output(options, health))
@@ -545,7 +533,7 @@ pub(super) fn run_health_in_run(
 /// `fallow health` runs type coupling from config only when no section is
 /// selected (`health_type_coupling_is_default_section` in the CLI).
 fn health_reads_config_type_aware(options: &ComplexityOptions) -> bool {
-    !options.css && !crate::derive_complexity_options(options).any_section
+    !options.css && !crate::programmatic::derive_complexity_options(options).any_section
 }
 
 /// The type-aware check of [`health_reads_config_type_aware`] for a runner
@@ -554,10 +542,9 @@ fn reject_health_config_type_aware(options: &ComplexityOptions) -> ProgrammaticR
     if !health_reads_config_type_aware(options) {
         return Ok(());
     }
-    let root = fallow_engine::programmatic::context::resolve_analysis_root(
-        options.analysis.root.as_deref(),
-    )?;
-    fallow_engine::programmatic::context::validate_analysis_config_path(
+    let root =
+        crate::programmatic::context::resolve_analysis_root(options.analysis.root.as_deref())?;
+    crate::programmatic::context::validate_analysis_config_path(
         options.analysis.config_path.as_deref(),
     )?;
     type_aware_config::reject_config_type_aware_at(
@@ -575,7 +562,10 @@ fn run_validated_complexity(
     options: &ComplexityOptions,
     runner: &impl ProgrammaticHealthRunner,
 ) -> ProgrammaticResult<HealthProgrammaticOutput> {
-    crate::analysis_context::ensure_options_not_cancelled(&options.analysis, "health analysis")?;
+    crate::programmatic::analysis_context::ensure_options_not_cancelled(
+        &options.analysis,
+        "health analysis",
+    )?;
     Ok(assemble_health_programmatic_output(
         options,
         runner.run_programmatic_health(options)?,

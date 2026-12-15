@@ -1,4 +1,4 @@
-//! Attribution of `fallow_api::run_audit`, the audit behind the MCP typed
+//! Attribution of `fallow_engine::programmatic::run_audit`, the audit behind the MCP typed
 //! route. It must agree with `fallow audit`: a finding that moved with a
 //! renamed file is inherited, and dependency findings are in scope only when
 //! their manifest changed.
@@ -12,9 +12,9 @@
 use std::fs;
 use std::path::Path;
 
-use fallow_api::{AuditOptions, serialize_audit_programmatic_json};
 use fallow_config::AuditGate;
 use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::{AuditOptions, serialize_audit_programmatic_json};
 use serde_json::Value;
 
 use crate::common::{commit, git, run_audit, write};

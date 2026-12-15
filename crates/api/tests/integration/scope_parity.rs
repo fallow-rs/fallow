@@ -9,12 +9,12 @@
 
 use std::path::Path;
 
-use fallow_api::{
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::{
     CombinedOptions, DeadCodeOptions, DuplicationOptions, run_combined, run_dead_code,
     run_duplication, serialize_combined_programmatic_json, serialize_dead_code_programmatic_json,
     serialize_duplication_programmatic_json,
 };
-use fallow_engine::programmatic::AnalysisOptions;
 use fallow_types::issue_filter_set::Selection;
 use fallow_types::rules::{Selector, SelectorSet};
 use serde_json::Value;
@@ -456,19 +456,20 @@ fn audit_package_map_repository() -> tempfile::TempDir {
 fn audit_ignores_package_baselines_for_every_production_mode_split() {
     let dir = audit_package_map_repository();
     for mask in 0_u8..8 {
-        let output = crate::common::run_audit(&fallow_api::AuditOptions {
+        let output = crate::common::run_audit(&fallow_engine::programmatic::AuditOptions {
             analysis: analysis(dir.path()),
             base: Some("HEAD".to_string()),
             production_dead_code: Some(mask & 1 != 0),
             production_health: Some(mask & 2 != 0),
             production_dupes: Some(mask & 4 != 0),
-            ..fallow_api::AuditOptions::default()
+            ..fallow_engine::programmatic::AuditOptions::default()
         })
         .unwrap_or_else(|error| panic!("audit mask {mask:03b} failed: {error}"));
-        let json = fallow_api::serialize_audit_programmatic_json(output).map_or_else(
-            |error| panic!("serialize mask {mask:03b}: {error}"),
-            crate::common::analysis,
-        );
+        let json = fallow_engine::programmatic::serialize_audit_programmatic_json(output)
+            .map_or_else(
+                |error| panic!("serialize mask {mask:03b}: {error}"),
+                crate::common::analysis,
+            );
         assert_eq!(json["verdict"], "pass", "mask {mask:03b}: {json}");
         let exports = json["dead_code"]["unused_exports"]
             .as_array()
@@ -520,6 +521,7 @@ fn type_aware_leaks_follow_the_package_scope() {
 
     let options = DeadCodeOptions {
         analysis: AnalysisOptions {
+            semantic_refinement: Some(fallow_api::refine_programmatic_dead_code),
             type_aware: fallow_engine::programmatic::TypeAwareOptions {
                 enabled: Some(true),
                 projects: Vec::new(),
@@ -596,7 +598,7 @@ fn trace_does_not_read_the_package_map() {
         ".fallowrc.json",
         r#"{"workspaces":{"changedSince":{"packages/a":"-malformed"}}}"#,
     );
-    fallow_api::run_trace_file(&fallow_api::TraceFileOptions {
+    fallow_engine::programmatic::run_trace_file(&fallow_engine::programmatic::TraceFileOptions {
         analysis: analysis(root),
         file: "packages/a/src/utils.ts".to_string(),
     })
@@ -626,26 +628,29 @@ fn select_config_pattern_workspace() -> AnalysisOptions {
 
 #[test]
 fn programmatic_health_selects_a_workspace_declared_by_config_patterns() {
-    let output = fallow_api::run_health(&fallow_api::ComplexityOptions {
-        analysis: select_config_pattern_workspace(),
-        complexity: true,
-        ..fallow_api::ComplexityOptions::default()
-    })
-    .and_then(fallow_api::serialize_health_programmatic_json)
-    .map(crate::common::analysis)
-    .expect("`workspace` finds the workspace that the config declares");
+    let output =
+        fallow_engine::programmatic::run_health(&fallow_engine::programmatic::ComplexityOptions {
+            analysis: select_config_pattern_workspace(),
+            complexity: true,
+            ..fallow_engine::programmatic::ComplexityOptions::default()
+        })
+        .and_then(fallow_engine::programmatic::serialize_health_programmatic_json)
+        .map(crate::common::analysis)
+        .expect("`workspace` finds the workspace that the config declares");
     assert_eq!(output["summary"]["files_analyzed"], 1);
 }
 
 #[test]
 fn programmatic_project_info_accepts_a_workspace_declared_by_config_patterns() {
-    fallow_api::run_project_info(&fallow_api::ProjectInfoOptions {
-        analysis: select_config_pattern_workspace(),
-        entry_points: false,
-        files: true,
-        plugins: false,
-        boundaries: false,
-    })
+    fallow_engine::programmatic::run_project_info(
+        &fallow_engine::programmatic::ProjectInfoOptions {
+            analysis: select_config_pattern_workspace(),
+            entry_points: false,
+            files: true,
+            plugins: false,
+            boundaries: false,
+        },
+    )
     .expect("`workspace` finds the workspace that the config declares");
 }
 

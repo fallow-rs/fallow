@@ -16,7 +16,7 @@
 //!    public-API delta; one reachable through an `exports` path yields exactly
 //!    one (the Aisha repro). R4 (attribute to the exports-mapped copy only) is
 //!    encoded by which modules land in the public-API entry-point set
-//!    (`fallow_engine::project_analysis::public_api_package_entry_points`).
+//!    (`crate::project_analysis::public_api_package_entry_points`).
 //!
 //! Relocation-awareness (R3) falls out of the set-difference: a moved file that
 //! preserves its zone pair / public-export key / cycle membership produces no
@@ -33,7 +33,7 @@ use std::path::Path;
 use fallow_types::output_dead_code::{BoundaryViolationFinding, CircularDependencyFinding};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use fallow_engine::module_graph::relative_key_path;
+use crate::module_graph::relative_key_path;
 
 /// The cross-zone edge key for R2 first-edge-only framing: one key per distinct
 /// `(from_zone, to_zone)` pair, NOT per import statement. A second import across
@@ -76,25 +76,23 @@ pub fn cycle_keys(findings: &[CircularDependencyFinding], root: &Path) -> FxHash
 /// Compute the exports-aware public-export key set from a retained graph.
 #[must_use]
 pub fn public_export_keys_for(
-    graph: &fallow_engine::module_graph::RetainedModuleGraph,
+    graph: &crate::module_graph::RetainedModuleGraph,
     config: &fallow_config::ResolvedConfig,
     workspaces: &[fallow_config::WorkspaceInfo],
     root: &Path,
 ) -> FxHashSet<String> {
-    fallow_engine::project_analysis::public_export_keys_for_graph(graph, config, workspaces, root)
+    crate::project_analysis::public_export_keys_for_graph(graph, config, workspaces, root)
 }
 
 /// Compute the workspace consumers of each public export of a retained graph.
 #[must_use]
 pub fn public_export_consumers_for(
-    graph: &fallow_engine::module_graph::RetainedModuleGraph,
+    graph: &crate::module_graph::RetainedModuleGraph,
     config: &fallow_config::ResolvedConfig,
     workspaces: &[fallow_config::WorkspaceInfo],
     root: &Path,
 ) -> FxHashMap<String, Vec<String>> {
-    fallow_engine::project_analysis::public_export_consumers_for_graph(
-        graph, config, workspaces, root,
-    )
+    crate::project_analysis::public_export_consumers_for_graph(graph, config, workspaces, root)
 }
 
 /// Compute the head-minus-base delta key set, sorted for deterministic output.

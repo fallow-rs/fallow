@@ -1,13 +1,13 @@
 //! The changed-code audit.
 //!
-//! `fallow audit`, the MCP `audit` tool and [`crate::run_audit`] all run an
+//! `fallow audit`, the MCP `audit` tool and [`crate::programmatic::run_audit`] all run an
 //! audit through [`run`], so they give the same introduced and inherited split
 //! and the same verdict. A surface supplies an [`AuditBackend`]: it runs the
 //! three analyses (dead code, duplication, health) and creates the base
 //! checkout. This module owns the rest:
 //!
 //! - the base ref: explicit, then `FALLOW_AUDIT_BASE`, then auto-detection
-//!   ([`fallow_engine::programmatic::audit_base::resolve_audit_base`]),
+//!   ([`crate::programmatic::audit_base::resolve_audit_base`]),
 //! - the check that lets the head run stand in for the base
 //!   ([`can_reuse_current_as_base`]),
 //! - rename detection, and the base focus set of changed files plus pre-rename
@@ -32,9 +32,9 @@ mod tests;
 
 use std::path::{Path, PathBuf};
 
+use crate::changed_files::RenamedFile;
+use crate::repo_refs::{BaseAnalysisRoot, resolve_base_analysis_root};
 use fallow_config::{AuditGate, AuditWorsened, ResolvedConfig, RulesConfig};
-use fallow_engine::changed_files::RenamedFile;
-use fallow_engine::repo_refs::{BaseAnalysisRoot, resolve_base_analysis_root};
 use fallow_output::HealthReport;
 use fallow_types::duplicates::CloneGroup;
 use fallow_types::results::AnalysisResults;
@@ -62,7 +62,7 @@ pub use snapshot::{
     type_aware_degrade_warning, type_aware_gap_signature,
 };
 
-use crate::audit_keys::AuditComparison;
+use crate::audit::audit_keys::AuditComparison;
 use fallow_output::audit_output::{AuditAttribution, AuditSummary, AuditVerdict};
 
 /// The dead-code analysis of one audit side, as the audit reads it.
@@ -85,7 +85,8 @@ pub struct DeadCodeView<'a> {
     pub public_api_consumers: Option<&'a FxHashMap<String, Vec<String>>>,
     /// Signature evidence of each published entry point, when the type-aware
     /// pass asked for it (see [`AuditKeySnapshot::public_api_signatures`]).
-    pub public_api_signatures: Option<&'a crate::public_signature_coverage::PublicSignatureSide>,
+    pub public_api_signatures:
+        Option<&'a crate::programmatic::public_signature_coverage::PublicSignatureSide>,
     /// Whether the companion failed the batch with the signature query (see
     /// [`AuditKeySnapshot::public_api_signatures_fell_back`]).
     pub public_api_signatures_fell_back: bool,
@@ -98,7 +99,7 @@ pub struct DeadCodeView<'a> {
     pub unscoped_keys: Option<&'a UnscopedKeys>,
     /// The match and eager closure of each `--critical-entry` selector, when
     /// the surface computed them (see [`AuditKeySnapshot::critical_entries`]).
-    pub critical_entries: Option<&'a fallow_engine::critical_entries::CriticalEntrySide>,
+    pub critical_entries: Option<&'a crate::critical_entries::CriticalEntrySide>,
 }
 
 /// Keys of a whole base side whose identities do not contain the use-site file
@@ -126,25 +127,30 @@ impl UnscopedKeys {
     #[must_use]
     pub fn from_results(results: &AnalysisResults, root: &Path) -> Self {
         let mut dead_code = FxHashSet::default();
-        dead_code.extend(crate::audit_keys::collection_keys(
+        dead_code.extend(crate::audit::audit_keys::collection_keys(
             &results.unlisted_dependencies,
             root,
         ));
-        dead_code.extend(crate::audit_keys::collection_keys(
+        dead_code.extend(crate::audit::audit_keys::collection_keys(
             &results.unlisted_binaries,
             root,
         ));
-        dead_code.extend(crate::audit_keys::collection_keys(
+        dead_code.extend(crate::audit::audit_keys::collection_keys(
             &results.package_cycles,
             root,
         ));
-        dead_code.extend(crate::audit_keys::collection_keys(
+        dead_code.extend(crate::audit::audit_keys::collection_keys(
             &results.prop_drilling_chains,
             root,
         ));
         Self {
-            boundary_edges: crate::review_deltas::boundary_edge_keys(&results.boundary_violations),
-            cycles: crate::review_deltas::cycle_keys(&results.circular_dependencies, root),
+            boundary_edges: crate::programmatic::review_deltas::boundary_edge_keys(
+                &results.boundary_violations,
+            ),
+            cycles: crate::programmatic::review_deltas::cycle_keys(
+                &results.circular_dependencies,
+                root,
+            ),
             dead_code,
         }
     }
@@ -155,7 +161,7 @@ pub struct DuplicationView<'a> {
     /// Clone groups in output order.
     pub clone_groups: Vec<&'a CloneGroup>,
     /// Clone groups that `duplicates.ignoredClones` hid.
-    pub ignored_groups: &'a [fallow_engine::duplicates::IgnoredCloneGroup],
+    pub ignored_groups: &'a [crate::duplicates::IgnoredCloneGroup],
     /// Root that key paths are relative to.
     pub root: &'a Path,
     /// Duplicated share of the analyzed code, in percent.
@@ -178,9 +184,9 @@ pub struct HealthView<'a> {
     /// when the run has no dead-code config. A styling finding carries its own severity.
     pub config: &'a ResolvedConfig,
     /// Branching totals per file, when the surface computed them.
-    pub branching: Option<&'a fallow_engine::health::BranchingByFile>,
+    pub branching: Option<&'a crate::health::BranchingByFile>,
     /// Split facts per file, when the surface computed them.
-    pub split_facts: Option<&'a fallow_engine::health::SplitFactsByFile>,
+    pub split_facts: Option<&'a crate::health::SplitFactsByFile>,
 }
 
 /// The analyses of one audit side. An analysis the surface did not run is
@@ -215,7 +221,7 @@ pub trait BaseCheckout {
     fn path(&self) -> &Path;
 }
 
-impl BaseCheckout for fallow_engine::repo_refs::TemporaryBaseWorktree {
+impl BaseCheckout for crate::repo_refs::TemporaryBaseWorktree {
     fn path(&self) -> &Path {
         Self::path(self)
     }
@@ -365,7 +371,7 @@ pub trait AuditBackend: Sync {
     fn workspace_scope(
         &self,
         _workspaces: &[fallow_config::WorkspaceInfo],
-    ) -> Option<fallow_engine::workspace_scope::WorkspaceScope> {
+    ) -> Option<crate::workspace_scope::WorkspaceScope> {
         None
     }
 
@@ -431,7 +437,7 @@ pub struct AuditRunInput<'a> {
     /// Changed files of the run, after any narrowing of the surface.
     pub changed_files: FxHashSet<PathBuf>,
     /// Commits whose findings are inherited in addition to the base, see
-    /// [`fallow_engine::repo_refs::merged_default_branch_refs`].
+    /// [`crate::repo_refs::merged_default_branch_refs`].
     pub inherited_base_refs: &'a [String],
     /// The file-length check (`health.maxFileLines`) is on, so a change that
     /// keeps the tokens but changes the line count still needs a real base.
@@ -529,7 +535,7 @@ impl AuditOutcome {
 #[must_use]
 pub fn cleared_complexity(
     base: Option<&AuditKeySnapshot>,
-    head: &fallow_engine::health::SplitFactsByFile,
+    head: &crate::health::SplitFactsByFile,
     root: &Path,
 ) -> Option<fallow_output::ClearedComplexityReport> {
     let base = base.filter(|base| !base.split_facts.is_empty())?;
@@ -976,10 +982,10 @@ fn lower_complexity_gate_severities<A: AuditAnalyses>(
         return;
     };
     if matches!(gate, AuditGate::NewOnly) {
-        crate::audit_complexity::demote_estimated_crap_gates(&mut report.findings);
+        crate::audit::audit_complexity::demote_estimated_crap_gates(&mut report.findings);
     }
     if !gate_test_files {
-        crate::audit_complexity::exempt_test_file_gates(&mut report.findings, root);
+        crate::audit::audit_complexity::exempt_test_file_gates(&mut report.findings, root);
     }
 }
 

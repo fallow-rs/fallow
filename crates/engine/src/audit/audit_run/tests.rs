@@ -8,7 +8,7 @@ use rustc_hash::FxHashSet;
 use super::base_files::{is_analysis_input, is_non_behavioral_doc, js_ts_tokens_equivalent};
 use super::*;
 
-use fallow_engine::git_fixture::fixture_git as git;
+use crate::git_fixture::fixture_git as git;
 
 /// A git repository with one commit that holds `README.md` = `seed\n`.
 fn seeded_repo(parent: &Path) -> PathBuf {
@@ -247,7 +247,7 @@ fn remap_focus_files_maps_paths_spelled_against_an_uncanonical_root() {
 #[test]
 fn base_focus_files_add_the_pre_rename_paths() {
     let changed: FxHashSet<PathBuf> = std::iter::once(PathBuf::from("/repo/src/new.ts")).collect();
-    let renames = vec![fallow_engine::changed_files::RenamedFile {
+    let renames = vec![crate::changed_files::RenamedFile {
         from: PathBuf::from("/repo/src/old.ts"),
         to: PathBuf::from("/repo/src/new.ts"),
     }];
@@ -432,7 +432,7 @@ fn a_relative_catalog_anchor_resolves_against_the_root() {
 
 #[test]
 fn production_flags_decide_the_shared_parse() {
-    use fallow_engine::project_config::ProductionFlags;
+    use crate::project_config::ProductionFlags;
 
     let all_production = ProductionFlags::from_cli(true, None, None, None);
     assert!(all_production.modes().all_match());
@@ -804,7 +804,7 @@ fn renaming_a_file_moves_its_branching_totals_onto_the_head_path() {
     // looks like a new file, and a pure rename reads as new branching.
     let root = Path::new("/repo");
     let mut snapshot = snapshot_with_branching(&[("src/old.ts", branching_totals(11, 4, 6))]);
-    let renames = vec![fallow_engine::changed_files::RenamedFile {
+    let renames = vec![crate::changed_files::RenamedFile {
         from: root.join("src/old.ts"),
         to: root.join("src/new.ts"),
     }];
@@ -825,7 +825,7 @@ fn a_file_untouched_by_a_rename_keeps_its_branching_key() {
         ("src/old.ts", branching_totals(11, 4, 6)),
         ("src/other.ts", branching_totals(3, 2, 4)),
     ]);
-    let renames = vec![fallow_engine::changed_files::RenamedFile {
+    let renames = vec![crate::changed_files::RenamedFile {
         from: root.join("src/old.ts"),
         to: root.join("src/new.ts"),
     }];
@@ -846,7 +846,7 @@ fn a_rename_moves_dead_code_keys_onto_the_head_path() {
         dead_code: std::iter::once("unused-export:src/util.ts:oldUnused".to_string()).collect(),
         ..AuditKeySnapshot::default()
     };
-    let renames = vec![fallow_engine::changed_files::RenamedFile {
+    let renames = vec![crate::changed_files::RenamedFile {
         from: root.join("src/util.ts"),
         to: root.join("src/helpers.ts"),
     }];
@@ -1420,11 +1420,11 @@ fn rename_remap_moves_public_keys_but_keeps_base_consumer_paths() {
         &[("lib/old.ts::widget", &["app/old.ts"])],
     );
     let renames = vec![
-        fallow_engine::changed_files::RenamedFile {
+        crate::changed_files::RenamedFile {
             from: root.join("lib/old.ts"),
             to: root.join("lib/new.ts"),
         },
-        fallow_engine::changed_files::RenamedFile {
+        crate::changed_files::RenamedFile {
             from: root.join("app/old.ts"),
             to: root.join("app/new.ts"),
         },
@@ -1443,7 +1443,7 @@ fn rename_remap_moves_public_keys_but_keeps_base_consumer_paths() {
 fn rename_remap_never_rewrites_the_export_name_of_a_public_key() {
     let root = Path::new("/repo");
     let mut snapshot = public_api_snapshot(&["lib.ts::version"], &[]);
-    let renames = vec![fallow_engine::changed_files::RenamedFile {
+    let renames = vec![crate::changed_files::RenamedFile {
         from: root.join("version"),
         to: root.join("VERSION.txt"),
     }];
@@ -1455,7 +1455,9 @@ fn rename_remap_never_rewrites_the_export_name_of_a_public_key() {
 }
 
 fn signature_snapshot(signatures: Option<&[(&str, &str)]>) -> AuditKeySnapshot {
-    use crate::public_signature_coverage::{EntryPointSignatures, PublicSignatureSide};
+    use crate::programmatic::public_signature_coverage::{
+        EntryPointSignatures, PublicSignatureSide,
+    };
 
     AuditKeySnapshot {
         public_api_signatures: signatures.map(|pairs| {
@@ -1499,7 +1501,7 @@ fn rename_remap_moves_public_signature_keys_onto_the_head_path() {
         ("lib/old.ts::widget", "sha256:a"),
         ("lib/other.ts::tool", "sha256:b"),
     ]));
-    let renames = vec![fallow_engine::changed_files::RenamedFile {
+    let renames = vec![crate::changed_files::RenamedFile {
         from: root.join("lib/old.ts"),
         to: root.join("lib/new.ts"),
     }];
@@ -1562,7 +1564,7 @@ fn an_inherited_base_without_signatures_skips_the_entry_point() {
 
     primary.absorb_inherited(signature_snapshot(None));
 
-    let comparison = crate::public_signature_coverage::compare_public_signatures(
+    let comparison = crate::programmatic::public_signature_coverage::compare_public_signatures(
         head.public_api_signatures.as_ref(),
         primary.public_api_signatures.as_ref(),
         &primary.inherited_public_api_signatures,
@@ -1586,7 +1588,7 @@ fn a_head_signature_that_differs_from_every_base_is_a_change() {
             "sha256:number",
         )])));
         let head = signature_snapshot(Some(&[("lib/index.ts::f", head)]));
-        crate::public_signature_coverage::compare_public_signatures(
+        crate::programmatic::public_signature_coverage::compare_public_signatures(
             head.public_api_signatures.as_ref(),
             primary.public_api_signatures.as_ref(),
             &primary.inherited_public_api_signatures,

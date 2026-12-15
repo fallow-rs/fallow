@@ -39,7 +39,8 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_api::{
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::{
     ArchitectureOptions, CombinedOptions, ComplexityOptions, DeadCodeOptions, DuplicationOptions,
     FeatureFlagsOptions, TraceExportOptions, run_architecture, run_boundary_violations,
     run_circular_dependencies, run_combined, run_dead_code, run_duplication, run_feature_flags,
@@ -50,7 +51,6 @@ use fallow_api::{
     serialize_feature_flags_programmatic_json, serialize_health_programmatic_json,
     serialize_trace_export_programmatic_json,
 };
-use fallow_engine::programmatic::AnalysisOptions;
 use fallow_types::issue_filter_set::Selection;
 use fallow_types::rules::{Selector, SelectorSet};
 use serde_json::Value;

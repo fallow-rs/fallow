@@ -30,7 +30,7 @@ pub fn can_reuse_current_as_base(
     changed_files: &FxHashSet<PathBuf>,
     compare_line_counts: bool,
 ) -> bool {
-    let Ok(git_root) = fallow_engine::changed_files::resolve_git_toplevel(root) else {
+    let Ok(git_root) = crate::changed_files::resolve_git_toplevel(root) else {
         return false;
     };
     let canonical_cache_dir = cache_dir.and_then(|dir| dunce::canonicalize(dir).ok());
@@ -55,14 +55,8 @@ pub fn can_reuse_current_as_base(
         let Ok(relative) = path.strip_prefix(&git_root) else {
             return false;
         };
-        let reader = match reader.as_mut() {
-            Some(reader) => reader,
-            None => {
-                let Some(spawned) = BaseFileReader::spawn(root) else {
-                    return false;
-                };
-                reader.insert(spawned)
-            }
+        let Some(reader) = base_reader(&mut reader, root) else {
+            return false;
         };
         let base = match reader.read(base_ref, relative) {
             BaseRead::Content(base) => base,
@@ -79,6 +73,16 @@ pub fn can_reuse_current_as_base(
         }
     }
     true
+}
+
+fn base_reader<'a>(
+    slot: &'a mut Option<BaseFileReader>,
+    root: &Path,
+) -> Option<&'a mut BaseFileReader> {
+    if slot.is_none() {
+        *slot = BaseFileReader::spawn(root);
+    }
+    slot.as_mut()
 }
 
 /// Result of inspecting changed files against `base_ref` in one batched
@@ -130,7 +134,7 @@ pub fn is_in_memory_base_path_candidate(
 /// Whether `base_ref` is an ancestor of `HEAD` in the repository at `root`.
 #[must_use]
 pub fn is_git_ancestor(root: &Path, base_ref: &str) -> bool {
-    fallow_engine::changed_files::git_command_in(root)
+    crate::changed_files::git_command_in(root)
         .args(["merge-base", "--is-ancestor", base_ref, "HEAD"])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -153,7 +157,7 @@ pub fn inspect_base_files_for_in_memory(
     changed_files: &FxHashSet<PathBuf>,
     compare_line_counts: bool,
 ) -> InMemoryBaseFiles {
-    let Ok(git_root) = fallow_engine::changed_files::resolve_git_toplevel(root) else {
+    let Ok(git_root) = crate::changed_files::resolve_git_toplevel(root) else {
         return InMemoryBaseFiles::Ineligible;
     };
     let ctx = BaseInspectContext {
@@ -311,7 +315,7 @@ fn all_base_paths_are_regular_files(root: &Path, base_ref: &str, relatives: &[Pa
         .collect();
     unique.sort_unstable();
     unique.dedup();
-    let mut cmd = fallow_engine::changed_files::git_command_in(root);
+    let mut cmd = crate::changed_files::git_command_in(root);
     cmd.args(["ls-tree", "-z", base_ref, "--"])
         .args(&unique)
         .stdout(std::process::Stdio::piped())
@@ -397,7 +401,7 @@ pub fn export_names_at_base(
     if files.is_empty() {
         return names;
     }
-    let Ok(git_root) = fallow_engine::changed_files::resolve_git_toplevel(root) else {
+    let Ok(git_root) = crate::changed_files::resolve_git_toplevel(root) else {
         return names;
     };
     let git_root = dunce::canonicalize(&git_root).unwrap_or(git_root);
@@ -413,7 +417,7 @@ pub fn export_names_at_base(
         };
         let exports = match reader.read(&commit, relative) {
             BaseRead::Content(source) => {
-                fallow_engine::module_graph::export_names_in_source(&base_path, &source)
+                crate::module_graph::export_names_in_source(&base_path, &source)
             }
             BaseRead::Missing => FxHashSet::default(),
             BaseRead::Error => break,
@@ -451,7 +455,7 @@ impl BaseFileReader {
     /// available. The caller then treats the files as not reusable.
     #[must_use]
     pub fn spawn(root: &Path) -> Option<Self> {
-        let mut command = fallow_engine::changed_files::git_command_in(root);
+        let mut command = crate::changed_files::git_command_in(root);
         command
             .args(["cat-file", "--batch"])
             .stdin(std::process::Stdio::piped())
@@ -629,7 +633,7 @@ pub(super) fn js_ts_tokens_equivalent(path: &Path, current: &str, base: &str) ->
     ) {
         return false;
     }
-    fallow_engine::duplicates::source_token_kinds_equivalent(path, current, base, false)
+    crate::duplicates::source_token_kinds_equivalent(path, current, base, false)
 }
 
 #[cfg(test)]
@@ -685,7 +689,7 @@ mod tests {
         let tmp = tempfile::TempDir::new().expect("temp dir should be created");
         let root = dunce::canonicalize(tmp.path()).expect("temp dir should canonicalize");
         let git = |args: &[&str]| {
-            let status = fallow_engine::changed_files::git_command_in(&root)
+            let status = crate::changed_files::git_command_in(&root)
                 .args(args)
                 .env("GIT_AUTHOR_NAME", "Test")
                 .env("GIT_AUTHOR_EMAIL", "test@example.com")

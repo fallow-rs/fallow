@@ -435,7 +435,7 @@ pub struct AuditKeys {
 /// A function that reduces one envelope shape to keys.
 type Normalizer = fn(&Value) -> KeySet;
 
-/// Keys of an audit report (CLI `audit`, MCP `audit`, `fallow_api::run_audit`).
+/// Keys of an audit report (CLI `audit`, MCP `audit`, `fallow_engine::programmatic::run_audit`).
 pub fn audit_keys(envelope: &Value) -> AuditKeys {
     let mut keys = AuditKeys {
         verdict: envelope["verdict"].as_str().unwrap_or_default().to_string(),

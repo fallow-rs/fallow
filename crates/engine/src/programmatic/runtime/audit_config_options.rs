@@ -1,6 +1,6 @@
 //! The options of a typed audit, resolved against the `audit` config section.
 
-use crate::AuditOptions;
+use crate::programmatic::AuditOptions;
 
 /// Resolve the options against the `audit` config section with the
 /// precedence of `fallow audit`. `gate`, `fail_on_warnings` and `css_deep`
@@ -82,7 +82,7 @@ pub(super) fn options_with_audit_config(
 #[cfg(test)]
 mod tests {
     use super::options_with_audit_config;
-    use crate::AuditOptions;
+    use crate::programmatic::AuditOptions;
 
     fn gate_test_files(option: Option<bool>, config: Option<bool>) -> Option<bool> {
         let options = AuditOptions {

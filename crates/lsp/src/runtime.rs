@@ -13,7 +13,7 @@ const SERVER_WORKER_THREADS: usize = 2;
 /// an analysis worker. Each Tokio thread registers that stack, so a bounded
 /// parse of an ordinary file stays on the blocking thread.
 pub fn build_server_runtime() -> std::io::Result<tokio::runtime::Runtime> {
-    if !fallow_api::configure_global_analysis_pool(0) {
+    if !fallow_engine::programmatic::configure_global_analysis_pool(0) {
         // The server still runs, and a small project still parses on the
         // sized blocking thread. A large project can overflow the default
         // pool, so say why.

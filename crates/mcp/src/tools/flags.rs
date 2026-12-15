@@ -3,12 +3,12 @@ use std::sync::atomic::AtomicBool;
 
 use crate::params::FeatureFlagsParams;
 
-use fallow_api::{
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::run::EnvSnapshot;
+use fallow_engine::programmatic::{
     FeatureFlagsOptions, FeatureFlagsRetirementOptions, run_feature_flags as run_api_feature_flags,
     serialize_feature_flags_programmatic_json,
 };
-use fallow_engine::programmatic::AnalysisOptions;
-use fallow_engine::programmatic::run::EnvSnapshot;
 use fallow_types::flag_retirement::FlagAgeMode;
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};

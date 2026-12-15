@@ -1,14 +1,12 @@
 use std::path::{Path, PathBuf};
 
+use crate::programmatic::AnalysisOptions;
+use crate::programmatic::run::{ProgrammaticEntry, programmatic_error, resolve_programmatic_run};
+use crate::resolved_run::{
+    AnalysisSlot, EmptyCause, InputField, InputProblem, ResolveError, ResolvedRun,
+};
 use fallow_config::{
     CommandKind, EnvSnapshot, HostInputs, PlannedAnalysis, SelectionInput, Surface,
-};
-use fallow_engine::programmatic::AnalysisOptions;
-use fallow_engine::programmatic::run::{
-    ProgrammaticEntry, programmatic_error, resolve_programmatic_run,
-};
-use fallow_engine::resolved_run::{
-    AnalysisSlot, EmptyCause, InputField, InputProblem, ResolveError, ResolvedRun,
 };
 use fallow_types::sourced::{Origin, Source};
 
@@ -212,17 +210,17 @@ fn the_host_names_the_surface_and_the_origin() {
 }
 
 /// The run of `run_audit` for `audit`, through the same steps.
-fn audit_run(audit: &crate::AuditOptions) -> ResolvedRun {
-    let analysis = crate::runtime::analysis_options_for_audit(audit, "HEAD");
-    crate::runtime::resolve_audit_run(audit, &analysis).expect("run")
+fn audit_run(audit: &crate::programmatic::AuditOptions) -> ResolvedRun {
+    let analysis = crate::programmatic::runtime::analysis_options_for_audit(audit, "HEAD");
+    crate::programmatic::runtime::resolve_audit_run(audit, &analysis).expect("run")
 }
 
 #[test]
 fn audit_reads_audit_production_and_not_the_legacy_option() {
     let (_dir, root) = project(None);
-    let mut audit = crate::AuditOptions {
+    let mut audit = crate::programmatic::AuditOptions {
         analysis: options(&root, Surface::Api, &[]),
-        ..crate::AuditOptions::default()
+        ..crate::programmatic::AuditOptions::default()
     };
     audit.analysis.production = true;
     let run = audit_run(&audit);

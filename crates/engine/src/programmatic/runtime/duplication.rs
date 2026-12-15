@@ -1,23 +1,23 @@
-use fallow_engine::duplicates::EngineCloneMetadata;
+use crate::duplicates::EngineCloneMetadata;
 use std::time::Instant;
 
+use crate::{change_scope::ChangeScope, session::AnalysisSession};
 use fallow_config::{DuplicatesConfig, PlannedAnalysis};
-use fallow_engine::{change_scope::ChangeScope, session::AnalysisSession};
 use fallow_output::{
     DUPES_SCHEMA_VERSION, DupesNextStepsInput, DupesOutput, DupesOutputInput,
     build_dupes_next_steps, build_dupes_output, dupes_meta,
 };
 use rustc_hash::FxHashSet;
 
-use crate::DuplicationOptions;
-use crate::analysis_context::{
+use crate::programmatic::DuplicationOptions;
+use crate::programmatic::analysis_context::{
     ProgrammaticAnalysisContext, changed_files_for_run, resolve_programmatic_analysis_context,
     workspace_roots_for_session,
 };
-use crate::next_steps::{audit_changed_applicable, setup_pointer_applicable, suggestions_enabled};
-use fallow_engine::programmatic::run::{
-    self, ProgrammaticEntry, ResolvedRun, resolve_programmatic_run,
+use crate::programmatic::next_steps::{
+    audit_changed_applicable, setup_pointer_applicable, suggestions_enabled,
 };
+use crate::programmatic::run::{self, ProgrammaticEntry, ResolvedRun, resolve_programmatic_run};
 use fallow_output::dupes_output::{DupesReportPayload, DuplicationGroup};
 use fallow_output::runtime_output::DuplicationProgrammaticOutput;
 
@@ -77,7 +77,7 @@ fn run_duplication_inner(
     let mut result = run_duplication_with_session(options, resolved, &session, None, start)?;
     if standalone {
         result.output.workspace_diagnostics.extend(
-            fallow_engine::ignore_list_notes::duplicates_ignore_diagnostics(
+            crate::ignore_list_notes::duplicates_ignore_diagnostics(
                 session.config(),
                 session.files(),
             ),
@@ -137,9 +137,9 @@ pub(super) fn run_duplication_with_session(
 /// The detector result that one duplication run reports.
 pub(super) struct DuplicationRunReport {
     /// The clone groups after every filter.
-    pub report: fallow_engine::duplicates::DuplicationReport,
+    pub report: crate::duplicates::DuplicationReport,
     /// The clone groups that `duplicates.ignoredClones` hid.
-    pub ignored_clone_groups: Vec<fallow_engine::duplicates::IgnoredCloneGroup>,
+    pub ignored_clone_groups: Vec<crate::duplicates::IgnoredCloneGroup>,
     /// True when a changed-file set selected the focused detection.
     pub focused_on_changed_files: bool,
 }
@@ -168,9 +168,9 @@ pub(super) fn run_duplication_report_with_session(
         &dupes_config,
     )?;
     let workspace_roots = workspace_roots_for_session(resolved, session.workspaces())?;
-    fallow_engine::duplicates::apply_scope(
+    crate::duplicates::apply_scope(
         &mut report,
-        &fallow_engine::duplicates::DuplicationScope {
+        &crate::duplicates::DuplicationScope {
             changes: Some(change_scope),
             diff: resolved.diff.as_ref(),
             workspace_roots: workspace_roots.as_ref(),
@@ -178,7 +178,7 @@ pub(super) fn run_duplication_report_with_session(
         session.root(),
     );
     if let Some(top) = options.top {
-        fallow_engine::duplicates::apply_top(&mut report, top, session.root());
+        crate::duplicates::apply_top(&mut report, top, session.root());
     }
 
     let root = session.root();
@@ -250,40 +250,39 @@ pub(super) fn run_duplication_report_with_session(
 /// Hide the clone groups of the duplication baseline of the run, if it has
 /// one, and return the `baseline_staleness` object of the envelope.
 fn apply_run_dupes_baseline(
-    report: &mut fallow_engine::duplicates::DuplicationReport,
+    report: &mut crate::duplicates::DuplicationReport,
     resolved: &ProgrammaticAnalysisContext,
     session: &AnalysisSession,
     focused_on_changed_files: bool,
     config: &fallow_config::DuplicatesConfig,
 ) -> ProgrammaticResult<Option<fallow_output::BaselineStaleness>> {
-    use fallow_engine::baseline::{BaselineKind, LoadedBaselineFacts};
+    use crate::baseline::{BaselineKind, LoadedBaselineFacts};
 
     let Some(baseline) = resolved.baseline(BaselineKind::Dupes) else {
         return Ok(None);
     };
     let path = &baseline.path;
-    let content =
-        fallow_engine::saved_file::read_saved_file(session.root(), path).map_err(|err| {
-            fallow_output::ProgrammaticError::new(
-                format!(
-                    "failed to read duplication baseline {}: {err}",
-                    path.display()
-                ),
-                2,
-            )
-            .with_code("FALLOW_BASELINE_READ_FAILED")
-            .with_context("baseline")
-        })?;
-    let scope_reasons = fallow_engine::baseline::duplication_comparison_scope_reasons(
+    let content = crate::saved_file::read_saved_file(session.root(), path).map_err(|err| {
+        fallow_output::ProgrammaticError::new(
+            format!(
+                "failed to read duplication baseline {}: {err}",
+                path.display()
+            ),
+            2,
+        )
+        .with_code("FALLOW_BASELINE_READ_FAILED")
+        .with_context("baseline")
+    })?;
+    let scope_reasons = crate::baseline::duplication_comparison_scope_reasons(
         session.config(),
         focused_on_changed_files,
     );
-    let applied = fallow_engine::baseline::apply_duplication_baseline(
+    let applied = crate::baseline::apply_duplication_baseline(
         report,
         &content,
         session.root(),
         scope_reasons,
-        &fallow_engine::baseline::BaselineSettings::dupes(config, session.config().production),
+        &crate::baseline::BaselineSettings::dupes(config, session.config().production),
     )
     .map_err(|position| {
         fallow_output::ProgrammaticError::new(

@@ -10,13 +10,13 @@ use crate::params::{
     TraceFileParams,
 };
 
-use fallow_api::{
-    CombinedOptions, ComplexityOptions, CoverageInputs, DuplicationOptions, run_combined,
-    serialize_combined_programmatic_json,
-};
 use fallow_config::DetectionMode as DuplicationMode;
 use fallow_engine::programmatic::AnalysisOptions;
 use fallow_engine::programmatic::run::EnvSnapshot;
+use fallow_engine::programmatic::{
+    CombinedOptions, ComplexityOptions, CoverageInputs, DuplicationOptions, run_combined,
+    serialize_combined_programmatic_json,
+};
 use fallow_output::explain::serialize_explain_programmatic_json;
 
 use super::super::{

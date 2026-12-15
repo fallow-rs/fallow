@@ -1,28 +1,32 @@
-use fallow_engine::duplicates::EngineCloneMetadata;
+use crate::duplicates::EngineCloneMetadata;
 use std::{path::PathBuf, time::Instant};
 
-use fallow_config::{PlannedAnalysis, WorkspaceInfo};
-use fallow_engine::{
+use crate::{
     dead_code::DeadCodeAnalysisArtifacts,
     project_analysis::{ProjectAnalysisArtifactOptions, ProjectAnalysisArtifacts},
     session::AnalysisSession,
 };
+use fallow_config::{PlannedAnalysis, WorkspaceInfo};
 use fallow_output::{
     CombinedNextStepsInput, SkipReasonName, SkippedAnalysis, SkippedAnalysisName,
     build_combined_next_steps,
 };
 use rustc_hash::FxHashSet;
 
-use crate::analysis_context::{changed_files_for_run, resolve_programmatic_analysis_context};
-use crate::next_steps::{
+use crate::programmatic::AnalysisOptions;
+use crate::programmatic::analysis_context::{
+    changed_files_for_run, resolve_programmatic_analysis_context,
+};
+use crate::programmatic::next_steps::{
     audit_changed_applicable, default_workspace_ref, default_workspace_ref_for_workspaces,
     setup_pointer_applicable, suggestions_enabled,
 };
-use crate::{CombinedOptions, ComplexityOptions, DeadCodeOptions, DuplicationOptions};
-use fallow_engine::programmatic::AnalysisOptions;
-use fallow_engine::programmatic::run::{
+use crate::programmatic::run::{
     self, AnalysisSlot, ProgrammaticEntry, ResolveError, ResolvedRun, RouteSettings,
     resolve_route_run_raw,
+};
+use crate::programmatic::{
+    CombinedOptions, ComplexityOptions, DeadCodeOptions, DuplicationOptions,
 };
 use fallow_output::ProgrammaticError;
 use fallow_output::runtime_output::CombinedProgrammaticOutput;
@@ -32,7 +36,7 @@ use super::{
     ProgrammaticResult, health_may_consume_dead_code_artifacts,
     health_may_consume_duplication_report, run_health_in_run, run_health_with_session_artifacts,
 };
-use fallow_engine::project_config::ProductionModes;
+use crate::project_config::ProductionModes;
 
 struct PreparedCombinedOptions {
     dead_code: DeadCodeOptions,
@@ -51,7 +55,7 @@ struct CombinedSectionRun {
 
 struct DeadCodeSessionRun<'a> {
     options: &'a CombinedOptions,
-    resolved: &'a crate::analysis_context::ProgrammaticAnalysisContext,
+    resolved: &'a crate::programmatic::analysis_context::ProgrammaticAnalysisContext,
     run: &'a ResolvedRun,
     prepared: &'a PreparedCombinedOptions,
     changed_files: Option<&'a FxHashSet<PathBuf>>,
@@ -66,7 +70,7 @@ struct DeadCodeSessionRun<'a> {
 /// failures, or analysis failures. When the dead-code or health section runs
 /// and the environment or `typeAware.enabled` turns on type-aware analysis
 /// that the options leave off, it returns
-/// [`fallow_engine::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED`].
+/// [`crate::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED`].
 pub fn run_combined(
     options: &CombinedOptions,
 ) -> ProgrammaticResult<CombinedProgrammaticOutput<EngineCloneMetadata>> {
@@ -150,7 +154,7 @@ pub fn run_combined(
 /// as `run_health` reports it.
 fn resolve_combined_run(
     options: &CombinedOptions,
-    resolved: &crate::analysis_context::ProgrammaticAnalysisContext,
+    resolved: &crate::programmatic::analysis_context::ProgrammaticAnalysisContext,
 ) -> ProgrammaticResult<ResolvedRun> {
     resolve_route_run_raw(
         &options.analysis,
@@ -181,7 +185,7 @@ fn resolve_combined_run(
 /// plan of the duplication analysis reads only the parsed config file.
 fn health_runs_alone(
     options: &CombinedOptions,
-    resolved: &crate::analysis_context::ProgrammaticAnalysisContext,
+    resolved: &crate::programmatic::analysis_context::ProgrammaticAnalysisContext,
 ) -> bool {
     if options.dead_code || !options.health {
         return false;
@@ -264,7 +268,7 @@ fn skipped_analyses(run: &ResolvedRun) -> Vec<SkippedAnalysis> {
 #[derive(Clone, Copy)]
 struct CombinedRun<'a> {
     options: &'a CombinedOptions,
-    resolved: &'a crate::analysis_context::ProgrammaticAnalysisContext,
+    resolved: &'a crate::programmatic::analysis_context::ProgrammaticAnalysisContext,
     run: &'a ResolvedRun,
 }
 
@@ -353,7 +357,7 @@ fn run_combined_with_dead_code_session(
 #[derive(Clone, Copy)]
 struct CombinedProjectArtifactRun<'a> {
     options: &'a CombinedOptions,
-    resolved: &'a crate::analysis_context::ProgrammaticAnalysisContext,
+    resolved: &'a crate::programmatic::analysis_context::ProgrammaticAnalysisContext,
     run: &'a ResolvedRun,
     prepared: &'a PreparedCombinedOptions,
     changed_files: Option<&'a FxHashSet<PathBuf>>,
@@ -566,7 +570,7 @@ fn run_combined_health(
     ctx: &DeadCodeSessionRun<'_>,
     share_health: bool,
     dead_code_artifacts: Option<DeadCodeAnalysisArtifacts>,
-    pre_computed_duplication: Option<fallow_engine::duplicates::DuplicationReport>,
+    pre_computed_duplication: Option<crate::duplicates::DuplicationReport>,
 ) -> ProgrammaticResult<Option<fallow_output::runtime_output::HealthProgrammaticOutput>> {
     if !ctx.options.health {
         return Ok(None);

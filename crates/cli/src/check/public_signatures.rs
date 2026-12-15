@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_api::public_signature_coverage::{
+use fallow_engine::programmatic::public_signature_coverage::{
     PublicSignatureSide, public_signature_side, signature_query_paths,
 };
 use fallow_engine::project_analysis::PublicApiEntryPoints;

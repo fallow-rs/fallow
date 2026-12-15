@@ -2,7 +2,7 @@
 //! side of `fallow audit`.
 
 use super::*;
-use fallow_api::diff_risk::policy_witness::{PolicyEvaluator, RunPolicyEvaluator};
+use fallow_engine::diff_risk::policy_witness::{PolicyEvaluator, RunPolicyEvaluator};
 
 impl AuditBackend for CliAuditBackend<'_> {
     type Analyses = HeadAnalyses;
@@ -124,13 +124,13 @@ impl AuditBackend for CliAuditBackend<'_> {
     fn shared_diff(&self) -> Option<SharedDiff<'_>> {
         shared_diff()
     }
-    fn early_diff_risk_rules(&self) -> Option<fallow_api::diff_risk::DiffRiskRules<'_>> {
+    fn early_diff_risk_rules(&self) -> Option<fallow_engine::diff_risk::DiffRiskRules<'_>> {
         if let Some(dead_code) = runs::sub_analysis(
             self.head,
             PlannedAnalysis::DeadCode,
             self.opts.analyses.dead_code,
         ) {
-            return Some(fallow_api::diff_risk::DiffRiskRules::Config(
+            return Some(fallow_engine::diff_risk::DiffRiskRules::Config(
                 dead_code.config(),
             ));
         }
@@ -139,7 +139,7 @@ impl AuditBackend for CliAuditBackend<'_> {
             PlannedAnalysis::Health,
             self.opts.analyses.health,
         ) {
-            return Some(fallow_api::diff_risk::DiffRiskRules::Config(
+            return Some(fallow_engine::diff_risk::DiffRiskRules::Config(
                 health.config(),
             ));
         }
@@ -148,7 +148,7 @@ impl AuditBackend for CliAuditBackend<'_> {
             PlannedAnalysis::Duplication,
             self.opts.analyses.dupes,
         ) {
-            return Some(fallow_api::diff_risk::DiffRiskRules::Config(
+            return Some(fallow_engine::diff_risk::DiffRiskRules::Config(
                 duplication.config(),
             ));
         }
@@ -158,7 +158,8 @@ impl AuditBackend for CliAuditBackend<'_> {
     fn run_head_with_in_memory_base(
         &self,
         input: &AuditRunInput<'_>,
-    ) -> fallow_api::audit_run::InMemoryBaseResult<Self::Analyses, Self::CacheKey, ExitCode> {
+    ) -> fallow_engine::audit::audit_run::InMemoryBaseResult<Self::Analyses, Self::CacheKey, ExitCode>
+    {
         in_memory_base::run_head_with_in_memory_base(self, input)
     }
 }

@@ -4,16 +4,16 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use fallow_config::{ResolvedConfig, WorkspaceInfo};
-use fallow_engine::change_scope::{
+use crate::change_scope::{
     ChangeScope, ChangeScopeOwner, ChangeScopeRequest, PackageBaselineCache,
 };
-use fallow_engine::programmatic::context::{AnalysisContext, resolve_context};
-use fallow_engine::workspace_scope::{WorkspaceScope, WorkspaceScopeError, WorkspaceScopeMode};
+use crate::programmatic::context::{AnalysisContext, resolve_context};
+use crate::workspace_scope::{WorkspaceScope, WorkspaceScopeError, WorkspaceScopeMode};
+use fallow_config::{ResolvedConfig, WorkspaceInfo};
 use fallow_output::{DiffIndex, RequestName, RequestOutcome, RequestOutcomes};
 use rustc_hash::FxHashSet;
 
-use fallow_engine::programmatic::AnalysisOptions;
+use crate::programmatic::AnalysisOptions;
 use fallow_output::ProgrammaticError;
 
 type ProgrammaticResult<T> = Result<T, ProgrammaticError>;
@@ -56,7 +56,7 @@ pub struct ProgrammaticAnalysisContext {
     pub(crate) no_baseline: bool,
     /// The baseline file of each analysis of the call, recorded once by the
     /// entry point of the run.
-    pub(crate) baselines: OnceLock<crate::runtime::RunBaselines>,
+    pub(crate) baselines: OnceLock<crate::programmatic::runtime::RunBaselines>,
     /// The package map as the call's first analysis resolved it. Later
     /// analyses of the call reuse it, and its outcome is the call's
     /// `package-baselines` request outcome.
@@ -128,8 +128,8 @@ impl ProgrammaticAnalysisContext {
     /// The baseline file of `kind` that this call applies, if any.
     pub(crate) fn baseline(
         &self,
-        kind: fallow_engine::baseline::BaselineKind,
-    ) -> Option<&fallow_engine::baseline::EffectiveBaseline> {
+        kind: crate::baseline::BaselineKind,
+    ) -> Option<&crate::baseline::EffectiveBaseline> {
         self.baselines
             .get()
             .and_then(|baselines| baselines.get(kind))
@@ -453,7 +453,7 @@ fn resolve_changed_since(
         return Some(git_ref.to_owned());
     }
     let git_ref = options.ambient_changed_since.as_deref()?;
-    match fallow_engine::changed_files::changed_files(root, git_ref) {
+    match crate::changed_files::changed_files(root, git_ref) {
         Ok(changed) => {
             let _ = files.set(
                 changed
@@ -476,13 +476,17 @@ fn resolve_changed_since(
     }
 }
 
+/// Resolve changed files and record the applied Git scope.
+///
+/// # Errors
+/// Returns an error if Git cannot resolve the requested comparison.
 pub fn changed_files_for_run(
     resolved: &ProgrammaticAnalysisContext,
 ) -> ProgrammaticResult<Option<FxHashSet<PathBuf>>> {
     let Some(git_ref) = resolved.changed_since.as_deref() else {
         return Ok(None);
     };
-    fallow_engine::changed_files::changed_files(&resolved.root, git_ref)
+    crate::changed_files::changed_files(&resolved.root, git_ref)
         .inspect(|files| resolved.record_changed_since_applied(git_ref, files))
         .map(Some)
         .map_err(|err| {
@@ -508,6 +512,10 @@ pub fn validate_workspace_selection(
     workspace_roots_for_session(resolved, workspaces).map(|_| ())
 }
 
+/// Resolve the workspace selection against the files of the session.
+///
+/// # Errors
+/// Returns an error if the requested workspace scope is invalid.
 pub fn workspace_roots_for_session(
     resolved: &ProgrammaticAnalysisContext,
     workspaces: &[WorkspaceInfo],
@@ -526,13 +534,8 @@ fn resolve_workspace_scope_from_workspaces(
     changed_workspaces: Option<&str>,
     workspaces: &[WorkspaceInfo],
 ) -> ProgrammaticResult<Option<WorkspaceScope>> {
-    fallow_engine::workspace_scope::resolve_workspace_scope(
-        root,
-        workspace,
-        changed_workspaces,
-        workspaces,
-    )
-    .map_err(map_workspace_scope_error)
+    crate::workspace_scope::resolve_workspace_scope(root, workspace, changed_workspaces, workspaces)
+        .map_err(map_workspace_scope_error)
 }
 
 fn map_workspace_scope_error(err: WorkspaceScopeError) -> ProgrammaticError {
@@ -624,11 +627,11 @@ fn quote_owned_patterns(patterns: &[String]) -> String {
 mod tests {
     use std::process::Command;
 
-    use fallow_engine::programmatic::AnalysisOptions;
+    use crate::programmatic::AnalysisOptions;
 
     const STACK_PROBE_ENV: &str = "FALLOW_API_STACK_PROBE_CHILD";
     const STACK_PROBE_TEST: &str =
-        "analysis_context::tests::programmatic_pool_survives_deep_worker_stack_probe";
+        "programmatic::analysis_context::tests::programmatic_pool_survives_deep_worker_stack_probe";
 
     // A stack overflow aborts the process. Run the probe in a child test binary.
     #[test]

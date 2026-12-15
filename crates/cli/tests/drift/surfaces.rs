@@ -581,7 +581,7 @@ pub fn mcp_envelope(
 }
 
 /// The `fallow architecture` envelope of every surface, labelled for a diff:
-/// the CLI, `fallow_api::run_architecture`, and the MCP `check_architecture`
+/// the CLI, `fallow_engine::programmatic::run_architecture`, and the MCP `check_architecture`
 /// tool on its typed path and on its CLI fallback.
 ///
 /// The fallback path is proved by a `baseline` with no entries, which only the
@@ -603,17 +603,19 @@ pub fn architecture_envelopes(
         arguments["workspace"] = json!(name);
     }
     let cli = cli_envelope(&run_cli(root, &args));
-    let api = fallow_api::run_architecture(&fallow_api::ArchitectureOptions {
-        analysis: fallow_engine::programmatic::AnalysisOptions {
-            root: Some(root.to_path_buf()),
-            workspace: workspace.map(|name| vec![name.to_string()]),
-            no_cache: true,
-            explain: true,
-            ..fallow_engine::programmatic::AnalysisOptions::default()
+    let api = fallow_engine::programmatic::run_architecture(
+        &fallow_engine::programmatic::ArchitectureOptions {
+            analysis: fallow_engine::programmatic::AnalysisOptions {
+                root: Some(root.to_path_buf()),
+                workspace: workspace.map(|name| vec![name.to_string()]),
+                no_cache: true,
+                explain: true,
+                ..fallow_engine::programmatic::AnalysisOptions::default()
+            },
+            ..fallow_engine::programmatic::ArchitectureOptions::default()
         },
-        ..fallow_api::ArchitectureOptions::default()
-    })
-    .and_then(fallow_api::serialize_architecture_programmatic_json)
+    )
+    .and_then(fallow_engine::programmatic::serialize_architecture_programmatic_json)
     .map_or_else(
         |err| panic!("fallow_api run_architecture failed: {err:?}"),
         crate::common::analysis,
@@ -676,21 +678,27 @@ pub fn api_envelope(analysis: Analysis, root: &Path, scope: &Scope) -> Value {
         ..fallow_engine::programmatic::AnalysisOptions::default()
     };
     match analysis {
-        Analysis::DeadCode => fallow_api::run_dead_code(&fallow_api::DeadCodeOptions {
-            analysis: options,
-            ..fallow_api::DeadCodeOptions::default()
-        })
-        .and_then(fallow_api::serialize_dead_code_programmatic_json),
-        Analysis::Dupes => fallow_api::run_duplication(&fallow_api::DuplicationOptions {
-            analysis: options,
-            ..fallow_api::DuplicationOptions::default()
-        })
-        .and_then(fallow_api::serialize_duplication_programmatic_json),
-        Analysis::Health => fallow_api::run_health(&fallow_api::ComplexityOptions {
-            analysis: options,
-            ..fallow_api::ComplexityOptions::default()
-        })
-        .and_then(fallow_api::serialize_health_programmatic_json),
+        Analysis::DeadCode => fallow_engine::programmatic::run_dead_code(
+            &fallow_engine::programmatic::DeadCodeOptions {
+                analysis: options,
+                ..fallow_engine::programmatic::DeadCodeOptions::default()
+            },
+        )
+        .and_then(fallow_engine::programmatic::serialize_dead_code_programmatic_json),
+        Analysis::Dupes => fallow_engine::programmatic::run_duplication(
+            &fallow_engine::programmatic::DuplicationOptions {
+                analysis: options,
+                ..fallow_engine::programmatic::DuplicationOptions::default()
+            },
+        )
+        .and_then(fallow_engine::programmatic::serialize_duplication_programmatic_json),
+        Analysis::Health => fallow_engine::programmatic::run_health(
+            &fallow_engine::programmatic::ComplexityOptions {
+                analysis: options,
+                ..fallow_engine::programmatic::ComplexityOptions::default()
+            },
+        )
+        .and_then(fallow_engine::programmatic::serialize_health_programmatic_json),
     }
     .map_or_else(
         |err| panic!("fallow_api {analysis:?} failed: {err:?}"),
@@ -705,17 +713,17 @@ pub fn api_envelope(analysis: Analysis, root: &Path, scope: &Scope) -> Value {
 ///
 /// Panics when the programmatic run fails.
 pub fn api_dead_code_envelope_with_baseline(root: &Path, baseline: &Path) -> Value {
-    let options = fallow_api::DeadCodeOptions {
+    let options = fallow_engine::programmatic::DeadCodeOptions {
         analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(root.to_path_buf()),
             no_cache: true,
             explain: true,
             ..fallow_engine::programmatic::AnalysisOptions::default()
         },
-        ..fallow_api::DeadCodeOptions::default()
+        ..fallow_engine::programmatic::DeadCodeOptions::default()
     };
-    fallow_api::run_dead_code_with_baseline(&options, Some(baseline))
-        .and_then(fallow_api::serialize_dead_code_programmatic_json)
+    fallow_engine::programmatic::run_dead_code_with_baseline(&options, Some(baseline))
+        .and_then(fallow_engine::programmatic::serialize_dead_code_programmatic_json)
         .map_or_else(
             |err| panic!("fallow_api dead-code with a baseline failed: {err:?}"),
             crate::common::analysis,
@@ -749,15 +757,15 @@ pub fn mcp_security(server: &mut McpServer, root: &Path) -> Value {
 ///
 /// Panics when the programmatic run fails.
 pub fn api_security(root: &Path) -> Value {
-    let options = fallow_api::DeadCodeOptions {
+    let options = fallow_engine::programmatic::DeadCodeOptions {
         analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(root.to_path_buf()),
             no_cache: true,
             ..fallow_engine::programmatic::AnalysisOptions::default()
         },
-        ..fallow_api::DeadCodeOptions::default()
+        ..fallow_engine::programmatic::DeadCodeOptions::default()
     };
-    let output = fallow_api::run_dead_code(&options)
+    let output = fallow_engine::programmatic::run_dead_code(&options)
         .unwrap_or_else(|err| panic!("fallow_api dead-code failed: {err:?}"));
     let canonical_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let findings: Vec<Value> = output
@@ -795,7 +803,7 @@ pub fn cli_finding_id_query(root: &Path, ids: &[String]) -> Value {
 ///
 /// Panics when the programmatic run fails.
 pub fn api_finding_id_query(root: &Path, ids: &[String]) -> Value {
-    let options = fallow_api::DeadCodeOptions {
+    let options = fallow_engine::programmatic::DeadCodeOptions {
         analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(root.to_path_buf()),
             no_cache: true,
@@ -803,10 +811,10 @@ pub fn api_finding_id_query(root: &Path, ids: &[String]) -> Value {
             ..fallow_engine::programmatic::AnalysisOptions::default()
         },
         finding_ids: ids.to_vec(),
-        ..fallow_api::DeadCodeOptions::default()
+        ..fallow_engine::programmatic::DeadCodeOptions::default()
     };
-    fallow_api::run_dead_code(&options)
-        .and_then(fallow_api::serialize_dead_code_programmatic_json)
+    fallow_engine::programmatic::run_dead_code(&options)
+        .and_then(fallow_engine::programmatic::serialize_dead_code_programmatic_json)
         .map_or_else(
             |err| panic!("fallow_api finding-id query failed: {err:?}"),
             crate::common::analysis,
@@ -895,7 +903,7 @@ pub fn mcp_audit_skipping(server: &mut McpServer, root: &Path, skip: &[&str]) ->
     )
 }
 
-/// Run `fallow_api::run_audit` in this process against the base commit. The
+/// Run `fallow_engine::programmatic::run_audit` in this process against the base commit. The
 /// gate stays unset, as in [`cli_audit`] and [`mcp_audit`], so `audit.gate`
 /// in config decides it.
 ///
@@ -913,7 +921,7 @@ pub fn api_audit(root: &Path) -> Value {
 ///
 /// Panics when the programmatic run fails.
 pub fn api_audit_with_health(root: &Path, health: Option<bool>) -> Value {
-    let options = fallow_api::AuditOptions {
+    let options = fallow_engine::programmatic::AuditOptions {
         analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(root.to_path_buf()),
             no_cache: true,
@@ -923,68 +931,68 @@ pub fn api_audit_with_health(root: &Path, health: Option<bool>) -> Value {
         base: Some(AUDIT_BASE_REF.to_string()),
         min_invocations_hot: 100,
         health,
-        ..fallow_api::AuditOptions::default()
+        ..fallow_engine::programmatic::AuditOptions::default()
     };
-    fallow_api::run_audit(&options)
-        .and_then(fallow_api::serialize_audit_programmatic_json)
+    fallow_engine::programmatic::run_audit(&options)
+        .and_then(fallow_engine::programmatic::serialize_audit_programmatic_json)
         .map_or_else(
             |err| panic!("fallow_api audit failed: {err:?}"),
             crate::common::analysis,
         )
 }
 
-/// Run `fallow_api::run_combined` in this process and return its programmatic
+/// Run `fallow_engine::programmatic::run_combined` in this process and return its programmatic
 /// JSON envelope.
 ///
 /// # Panics
 ///
 /// Panics when the programmatic run fails.
 pub fn api_combined(root: &Path) -> Value {
-    let options = fallow_api::CombinedOptions {
+    let options = fallow_engine::programmatic::CombinedOptions {
         analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(root.to_path_buf()),
             no_cache: true,
             explain: true,
             ..fallow_engine::programmatic::AnalysisOptions::default()
         },
-        ..fallow_api::CombinedOptions::default()
+        ..fallow_engine::programmatic::CombinedOptions::default()
     };
-    fallow_api::run_combined(&options)
-        .and_then(fallow_api::serialize_combined_programmatic_json)
+    fallow_engine::programmatic::run_combined(&options)
+        .and_then(fallow_engine::programmatic::serialize_combined_programmatic_json)
         .map_or_else(
             |err| panic!("fallow_api combined failed: {err:?}"),
             crate::common::analysis,
         )
 }
 
-/// Run `fallow_api::run_feature_flags` in this process and return its JSON
+/// Run `fallow_engine::programmatic::run_feature_flags` in this process and return its JSON
 /// envelope.
 ///
 /// # Panics
 ///
 /// Panics when the programmatic run fails.
 pub fn api_feature_flags(root: &Path) -> Value {
-    let options = fallow_api::FeatureFlagsOptions {
+    let options = fallow_engine::programmatic::FeatureFlagsOptions {
         analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(root.to_path_buf()),
             no_cache: true,
             ..fallow_engine::programmatic::AnalysisOptions::default()
         },
-        ..fallow_api::FeatureFlagsOptions::default()
+        ..fallow_engine::programmatic::FeatureFlagsOptions::default()
     };
-    fallow_api::run_feature_flags(&options)
-        .and_then(fallow_api::serialize_feature_flags_programmatic_json)
+    fallow_engine::programmatic::run_feature_flags(&options)
+        .and_then(fallow_engine::programmatic::serialize_feature_flags_programmatic_json)
         .unwrap_or_else(|err| panic!("fallow_api feature_flags failed: {err:?}"))
 }
 
-/// Run `fallow_api::run_decision_surface` in this process against the base
+/// Run `fallow_engine::programmatic::run_decision_surface` in this process against the base
 /// commit and return its JSON envelope.
 ///
 /// # Panics
 ///
 /// Panics when the programmatic run fails.
 pub fn api_decision_surface(root: &Path) -> Value {
-    let options = fallow_api::DecisionSurfaceOptions {
+    let options = fallow_engine::programmatic::DecisionSurfaceOptions {
         analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(root.to_path_buf()),
             no_cache: true,
@@ -993,8 +1001,8 @@ pub fn api_decision_surface(root: &Path) -> Value {
         base: Some(AUDIT_BASE_REF.to_string()),
         max_decisions: None,
     };
-    fallow_api::run_decision_surface(&options)
-        .and_then(fallow_api::serialize_decision_surface_programmatic_json)
+    fallow_engine::programmatic::run_decision_surface(&options)
+        .and_then(fallow_engine::programmatic::serialize_decision_surface_programmatic_json)
         .unwrap_or_else(|err| panic!("fallow_api decision_surface failed: {err:?}"))
 }
 
@@ -1052,14 +1060,14 @@ pub fn mcp_audit_with_args(server: &mut McpServer, root: &Path, extra: &Value) -
     server.call_tool("audit", &args)
 }
 
-/// Run `fallow_api::run_audit` with explicit options.
+/// Run `fallow_engine::programmatic::run_audit` with explicit options.
 ///
 /// # Panics
 ///
 /// Panics when the programmatic run fails.
-pub fn api_audit_with_options(options: &fallow_api::AuditOptions) -> Value {
-    fallow_api::run_audit(options)
-        .and_then(fallow_api::serialize_audit_programmatic_json)
+pub fn api_audit_with_options(options: &fallow_engine::programmatic::AuditOptions) -> Value {
+    fallow_engine::programmatic::run_audit(options)
+        .and_then(fallow_engine::programmatic::serialize_audit_programmatic_json)
         .map_or_else(
             |err| panic!("fallow_api audit failed: {err:?}"),
             crate::common::analysis,

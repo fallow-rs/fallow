@@ -19,7 +19,7 @@ use super::{
     annotate_stale_suppressions_json, dead_code_audit_ledger, dead_code_keys, dupe_group_key,
     dupes_keys, health_keys, remap_keys_for_renames, retain_introduced_dead_code,
 };
-use fallow_engine::module_graph::relative_key_path;
+use crate::module_graph::relative_key_path;
 
 fn root() -> PathBuf {
     PathBuf::from("/repo")
@@ -1341,7 +1341,7 @@ fn dupe_group_key_ignores_crlf_line_endings() {
     let key = dupe_group_key(&lf, &root);
     assert_eq!(key, dupe_group_key(&crlf, &root));
     let fingerprints =
-        fallow_engine::duplicates::CloneFingerprintSet::from_groups(std::slice::from_ref(&lf));
+        crate::duplicates::CloneFingerprintSet::from_groups(std::slice::from_ref(&lf));
     assert!(key.ends_with(&fingerprints.ignored_clone_key_for_group(&lf)));
 }
 
@@ -2118,7 +2118,7 @@ fn audit_ledger_errors_match_the_exit_code_rule_for_every_collection() {
         for (collection, results) in &findings {
             let ledger = dead_code_audit_ledger(results, &root, &config, Some(&empty_base));
             covered.extend(ledger.records().iter().map(|record| record.collection));
-            let exit_rule = fallow_engine::error_severity::has_error_severity_issues(
+            let exit_rule = crate::error_severity::has_error_severity_issues(
                 results,
                 &config.rules,
                 Some(&config),

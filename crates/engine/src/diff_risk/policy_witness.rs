@@ -28,10 +28,10 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use crate::module_graph::relative_key_path;
+use crate::project_config::{ConfigFileOptions, load_config_file};
+use crate::resolved_run::{AnalysisSlot, PolicySource, ResolvedRun, resolve_policy_run};
 use fallow_config::{FallowConfig, PlannedAnalysis, ResolvedConfig, Severity};
-use fallow_engine::module_graph::relative_key_path;
-use fallow_engine::project_config::{ConfigFileOptions, load_config_file};
-use fallow_engine::resolved_run::{AnalysisSlot, PolicySource, ResolvedRun, resolve_policy_run};
 use fallow_output::{PolicyChange, PolicyChangeClassification, PolicyWitness};
 use fallow_types::results::{AnalysisResults, PolicyViolationSeverity};
 use fallow_types::suppress::BANNED_DEPENDENCIES_PACK;

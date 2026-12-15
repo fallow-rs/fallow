@@ -616,8 +616,8 @@ impl std::ops::DerefMut for HealthResult {
 
 impl HealthResult {
     /// The view of this result that the audit attribution reads.
-    pub fn audit_view(&self) -> fallow_api::audit_run::HealthView<'_> {
-        fallow_api::audit_run::HealthView {
+    pub fn audit_view(&self) -> fallow_engine::audit::audit_run::HealthView<'_> {
+        fallow_engine::audit::audit_run::HealthView {
             report: &self.report,
             root: &self.config.root,
             config: &self.config,

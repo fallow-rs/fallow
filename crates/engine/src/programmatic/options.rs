@@ -1,121 +1,13 @@
-//! Programmatic API contract types for fallow.
-//!
-//! Runtime execution for dead-code, duplication and health lives here. The
-//! default health runner, `EngineHealthRunner`, runs the engine pipeline.
-//! Tests and hosts can inject a different runner. Import shared analysis
-//! options from `fallow_engine::programmatic` and report types and errors
-//! from `fallow_output`.
-//!
-//! User documentation for the analyses that this API runs is on [fallow.tools](https://fallow.tools/docs/analysis/):
-//!
-//! - [Dead code analysis](https://fallow.tools/docs/analysis/dead-code/)
-//! - [Duplication analysis](https://fallow.tools/docs/analysis/duplication/)
-//! - [Health and complexity](https://fallow.tools/docs/explanations/health/)
-#![warn(missing_docs)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::expect_used,
-        reason = "tests use expect to keep fixture setup concise"
-    )
-)]
-
+use super::{HealthSectionOptions, derive_health_sections};
 use std::path::{Path, PathBuf};
 
+use crate::programmatic::AnalysisOptions;
 use fallow_config::{DetectionMode, EmailMode};
-use fallow_engine::programmatic::AnalysisOptions;
 use fallow_output::EffortEstimate;
 use fallow_output::ProgrammaticError;
 use fallow_types::issue_filter_set::Selection;
 use fallow_types::rules::{Selector, SelectorSet};
 use fallow_types::trace_usage::DependencyUsageQuery;
-
-// The schema must cover the concrete report type that the engine supplies.
-#[cfg(feature = "schema")]
-const _: () = {
-    const fn require_schema<T: schemars::JsonSchema>() {}
-    require_schema::<
-        fallow_output::output_contracts::FallowOutput<
-            fallow_engine::duplicates::EngineCloneMetadata,
-        >,
-    >();
-};
-
-mod analysis_context;
-mod audit_complexity;
-/// Stable per-finding keys and audit ledgers that compare head results against
-/// a base snapshot, plus helpers that annotate output JSON with
-/// introduced-vs-pre-existing attribution.
-pub mod audit_keys;
-mod audit_moved;
-pub mod audit_run;
-mod companion_install;
-pub mod coverage;
-pub mod decision_surface;
-pub mod dependency_deltas;
-pub mod diff_risk;
-mod list_runtime;
-mod next_steps;
-pub mod ownership;
-pub mod public_signature_coverage;
-pub mod review_deltas;
-pub mod routing;
-pub mod run;
-pub mod runtime;
-mod runtime_json;
-/// Local-only advisory similar-code discovery and provider status.
-pub mod similar_code;
-mod type_aware;
-pub use analysis_context::{ProgrammaticAnalysisContext, resolve_programmatic_analysis_context};
-pub use coverage::{
-    CoverageInputError, CoverageInputSource, CoverageInputs, resolve_coverage_inputs,
-};
-pub use list_runtime::{
-    BoundaryData, ListBoundariesOptions, ListBoundariesProgrammaticOutput, LogicalGroupInfo,
-    ProjectInfoOptions, ProjectInfoProgrammaticOutput, RuleInfo, ZoneInfo, boundary_data_to_output,
-    compute_boundary_data, run_list_boundaries, run_project_info,
-    serialize_list_boundaries_programmatic_json, serialize_project_info_programmatic_json,
-};
-pub use runtime::{CONFIG_BASELINE_MISSING, layers_turn_on_type_aware};
-pub use runtime::{
-    EngineHealthRunner, ProgrammaticHealthAnalysis, ProgrammaticHealthNextStepFacts,
-    ProgrammaticHealthRun, ProgrammaticHealthRunner, TraceCloneBenchmarkResult,
-    benchmark_trace_clone_compact_json, benchmark_trace_graph_family_compact_json,
-    inspect_similar_code, load_health_config, parse_similar_code_candidate_snapshot,
-    review_similar_code, run_architecture, run_audit, run_boundary_violations,
-    run_circular_dependencies, run_combined, run_complexity_with_runner, run_dead_code,
-    run_dead_code_with_baseline, run_decision_surface, run_duplication, run_feature_flags,
-    run_health, run_health_with_runner, run_similar_code, run_trace_clone, run_trace_dependency,
-    run_trace_error, run_trace_export, run_trace_file, run_trace_import_path,
-    select_similar_code_candidate_snapshot,
-};
-#[cfg(feature = "mutation")]
-pub use runtime::{run_mutation, run_mutation_with_progress};
-pub use runtime_json::{
-    serialize_architecture_programmatic_json, serialize_audit_programmatic_json,
-    serialize_boundary_violations_programmatic_json,
-    serialize_circular_dependencies_programmatic_json, serialize_combined_programmatic_json,
-    serialize_dead_code_programmatic_json, serialize_decision_surface_programmatic_json,
-    serialize_duplication_programmatic_json, serialize_feature_flags_programmatic_json,
-    serialize_health_programmatic_json, serialize_trace_clone_programmatic_json,
-    serialize_trace_dependency_programmatic_json, serialize_trace_error_programmatic_json,
-    serialize_trace_export_programmatic_json, serialize_trace_file_programmatic_json,
-    serialize_trace_import_path_programmatic_json,
-};
-pub use type_aware::{
-    DEFAULT_BACKEND_FAMILY as DEFAULT_TYPE_AWARE_BACKEND_FAMILY, SemanticCouplingOutcome,
-    SemanticDeadCodeOutcome, SemanticInspectOutcome, TypeAwareError, TypeAwareFileChanges,
-    TypeAwareOutcome, TypeAwareSession, TypeAwareStatus,
-    configured_type_coupling as analyze_type_coupling, discard_unverified_semantic_candidates,
-    discover_companion, inspect_symbol as inspect_type_aware_symbol, merge_semantic_identity,
-    merge_type_aware_meta,
-    refine_configured_dead_code_results as refine_type_aware_results_with_config,
-    refine_configured_dead_code_results_with_signatures as refine_type_aware_results_with_signatures,
-    refine_programmatic_dead_code_in_session, shutdown_type_aware_sidecars,
-    status as type_aware_status, symbol_impact as run_type_aware_symbol_impact,
-    symbol_impact as type_aware_symbol_impact, terminate_active_type_aware_sidecars,
-    trace_symbol as run_type_aware_symbol_trace, trace_symbol as trace_type_aware_symbol,
-};
 
 /// Long names of the analysis-affecting global CLI flags that
 /// [`AnalysisOptions`] mirrors for embedders.
@@ -153,7 +45,7 @@ pub struct DeadCodeOptions {
     /// Report only the findings with these `finding_id` values. The filter
     /// runs last, after the baseline, and the output then carries
     /// `finding_id_query`. Empty reports every finding. Only
-    /// [`run_dead_code`] and [`run_dead_code_with_baseline`] accept it.
+    /// [`super::run_dead_code`] and [`super::run_dead_code_with_baseline`] accept it.
     pub finding_ids: Vec<String>,
 }
 
@@ -201,7 +93,7 @@ impl ArchitectureOptions {
     /// The canonical CLI selector of each selector that the caller set. No
     /// selector asks for no specific check, so the list is empty.
     pub(crate) fn requested_flags(&self) -> Vec<&'static str> {
-        fallow_engine::requested_rule_off::architecture_requested_flags(
+        crate::requested_rule_off::architecture_requested_flags(
             self.cycles,
             self.boundaries,
             self.policy,
@@ -367,7 +259,7 @@ pub struct FeatureFlagsRetirementOptions {
     /// Keep only rows with one of these reasons. Empty keeps all rows.
     pub reasons: Vec<fallow_types::flag_retirement::RetirementReason>,
     /// Row order.
-    pub sort: fallow_engine::flag_retirement::RetirementSort,
+    pub sort: crate::flag_retirement::RetirementSort,
     /// Keep only rows at least this many days old.
     pub min_age_days: Option<u64>,
     /// Report the flags older than this many days in `max_flag_age`.
@@ -654,58 +546,6 @@ pub struct ComplexityCoverageInputs<'a> {
     pub coverage_relocated: bool,
 }
 
-/// Input for deriving effective health sections from API-owned flags.
-#[derive(Debug, Clone)]
-pub struct HealthSectionOptions {
-    /// Requested output format; `Badge` implies the score section.
-    pub output: fallow_types::output_format::OutputFormat,
-    /// The complexity findings section was requested.
-    pub complexity: bool,
-    /// The per-file score section was requested.
-    pub file_scores: bool,
-    /// The coverage-gap section was requested.
-    pub coverage_gaps: bool,
-    /// The churn hotspot section was requested.
-    pub hotspots: bool,
-    /// The refactoring targets section was requested.
-    pub targets: bool,
-    /// CSS / styling health was requested.
-    pub css: bool,
-    /// The overall health score was requested.
-    pub score: bool,
-    /// A score gate is active; implies the score section.
-    pub score_gate: bool,
-    /// A snapshot write was requested; forces full hidden inputs.
-    pub snapshot_requested: bool,
-    /// Trend output was requested; implies score and hotspot inputs.
-    pub trend: bool,
-}
-
-/// Derived section selection for health runs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DerivedHealthSections {
-    /// At least one section was explicitly requested.
-    pub any_section: bool,
-    /// Emit the complexity findings section.
-    pub complexity: bool,
-    /// Compute the per-file score section.
-    pub file_scores: bool,
-    /// Emit the coverage-gap section.
-    pub coverage_gaps: bool,
-    /// Compute the churn hotspot section.
-    pub hotspots: bool,
-    /// Emit the refactoring targets section.
-    pub targets: bool,
-    /// Include CSS / styling health.
-    pub css: bool,
-    /// Compute the overall health score.
-    pub score: bool,
-    /// Compute full inputs even for sections that are not emitted.
-    pub force_full: bool,
-    /// Only the score should be printed.
-    pub score_only_output: bool,
-}
-
 /// Input for deriving effective programmatic complexity sections.
 #[derive(Debug, Clone)]
 pub struct ComplexitySectionOptions {
@@ -752,7 +592,7 @@ pub struct DerivedComplexityOptions {
     pub score: bool,
 }
 
-/// Normalized programmatic complexity / health inputs owned by `fallow-api`.
+/// Normalized programmatic complexity / health inputs owned by `fallow-engine`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ComplexityRunOptions<'a> {
     /// Complexity threshold overrides.
@@ -781,65 +621,18 @@ pub struct ComplexityRunOptions<'a> {
     pub coverage_inputs: ComplexityCoverageInputs<'a>,
 }
 
-/// Build the process-global Rayon pool with the [`fallow_engine::thread_pool::WORKER_STACK_SIZE`] stack
+/// Build the process-global Rayon pool with the [`crate::thread_pool::WORKER_STACK_SIZE`] stack
 /// and `threads` workers. Zero threads selects the Rayon default count, which
 /// honors `RAYON_NUM_THREADS`.
 ///
 /// A process that runs analysis outside
-/// [`ProgrammaticAnalysisContext::install`] calls this once at startup, before
+/// [`super::ProgrammaticAnalysisContext::install`] calls this once at startup, before
 /// any parallel work. Returns `false` when the global pool already exists or
 /// when a worker thread cannot start. Rayon then keeps its default pool.
 pub fn configure_global_analysis_pool(threads: usize) -> bool {
-    fallow_engine::thread_pool::worker_pool_builder(threads)
+    crate::thread_pool::worker_pool_builder(threads)
         .build_global()
         .is_ok()
-}
-
-/// Derive effective health section flags for API consumers.
-#[must_use]
-pub fn derive_health_sections(options: &HealthSectionOptions) -> DerivedHealthSections {
-    let score = options.score
-        || options.score_gate
-        || options.trend
-        || matches!(
-            options.output,
-            fallow_types::output_format::OutputFormat::Badge
-        );
-    let any_section = options.complexity
-        || options.file_scores
-        || options.coverage_gaps
-        || options.hotspots
-        || options.targets
-        || score;
-    let effective_score = if any_section { score } else { true } || options.snapshot_requested;
-    let force_full = options.snapshot_requested || effective_score;
-
-    DerivedHealthSections {
-        any_section,
-        complexity: if any_section {
-            options.complexity
-        } else {
-            true
-        },
-        file_scores: if any_section {
-            options.file_scores
-        } else {
-            true
-        } || force_full,
-        coverage_gaps: if any_section {
-            options.coverage_gaps
-        } else {
-            false
-        },
-        hotspots: if any_section { options.hotspots } else { true }
-            || options.snapshot_requested
-            || options.trend,
-        targets: if any_section { options.targets } else { true },
-        css: options.css,
-        score: effective_score,
-        force_full,
-        score_only_output: is_health_score_only_output(options, score),
-    }
 }
 
 /// Derive effective programmatic health / complexity section flags.
@@ -847,6 +640,7 @@ pub fn derive_health_sections(options: &HealthSectionOptions) -> DerivedHealthSe
 pub fn derive_complexity_sections(options: &ComplexitySectionOptions) -> DerivedComplexityOptions {
     let requested_hotspots = options.hotspots || options.ownership;
     let sections = derive_health_sections(&HealthSectionOptions {
+        shallow_directories: false,
         output: fallow_types::output_format::OutputFormat::Human,
         complexity: options.complexity,
         file_scores: options.file_scores,
@@ -922,9 +716,9 @@ pub fn derive_complexity_run_options(options: &ComplexityOptions) -> ComplexityR
 /// The options carry no record of which layer supplied `coverage`, so the
 /// path error's `context` is always `health.coverage`, whichever of the tool
 /// parameter, `FALLOW_COVERAGE`, or the config field won
-/// ([`crate::coverage::resolve_coverage_inputs`] resolves that order). The
+/// ([`crate::programmatic::coverage::resolve_coverage_inputs`] resolves that order). The
 /// sibling root error names its layer because
-/// [`crate::coverage::CoverageInputError`] carries it.
+/// [`crate::programmatic::coverage::CoverageInputError`] carries it.
 ///
 /// # Errors
 ///
@@ -932,7 +726,7 @@ pub fn derive_complexity_run_options(options: &ComplexityOptions) -> ComplexityR
 /// or when `coverage_root` is not an absolute prefix from the coverage data.
 pub fn validate_complexity_options(options: &ComplexityOptions) -> Result<(), ProgrammaticError> {
     if let Some(path) = &options.coverage {
-        let resolved = fallow_engine::health::scoring::resolve_relative_to_root(
+        let resolved = crate::health::scoring::resolve_relative_to_root(
             path,
             options.analysis.root.as_deref(),
         );
@@ -946,7 +740,7 @@ pub fn validate_complexity_options(options: &ComplexityOptions) -> Result<(), Pr
         }
     }
     if let Err(message) =
-        fallow_engine::health::validate_coverage_root_absolute(options.coverage_root.as_deref())
+        crate::health::validate_coverage_root_absolute(options.coverage_root.as_deref())
     {
         return Err(ProgrammaticError::new(message, 2)
             .with_code("FALLOW_INVALID_COVERAGE_ROOT")
@@ -971,20 +765,10 @@ fn complexity_section_options(options: &ComplexityOptions) -> ComplexitySectionO
     }
 }
 
-fn is_health_score_only_output(options: &HealthSectionOptions, score: bool) -> bool {
-    score
-        && !options.complexity
-        && !options.file_scores
-        && !options.coverage_gaps
-        && !options.hotspots
-        && !options.targets
-        && !options.trend
-}
-
-const fn thresholds_to_engine(
+pub(super) const fn thresholds_to_engine(
     thresholds: ComplexityThresholdOverrides,
-) -> fallow_engine::health::HealthThresholdOverrides {
-    fallow_engine::health::HealthThresholdOverrides {
+) -> crate::health::HealthThresholdOverrides {
+    crate::health::HealthThresholdOverrides {
         max_cyclomatic: thresholds.max_cyclomatic,
         max_cognitive: thresholds.max_cognitive,
         max_crap: thresholds.max_crap,
@@ -992,19 +776,19 @@ const fn thresholds_to_engine(
     }
 }
 
-const fn complexity_sort_to_engine(sort: ComplexitySort) -> fallow_engine::health::HealthSort {
+pub(super) const fn complexity_sort_to_engine(sort: ComplexitySort) -> crate::health::HealthSort {
     match sort {
-        ComplexitySort::Severity => fallow_engine::health::HealthSort::Severity,
-        ComplexitySort::Cyclomatic => fallow_engine::health::HealthSort::Cyclomatic,
-        ComplexitySort::Cognitive => fallow_engine::health::HealthSort::Cognitive,
-        ComplexitySort::Lines => fallow_engine::health::HealthSort::Lines,
+        ComplexitySort::Severity => crate::health::HealthSort::Severity,
+        ComplexitySort::Cyclomatic => crate::health::HealthSort::Cyclomatic,
+        ComplexitySort::Cognitive => crate::health::HealthSort::Cognitive,
+        ComplexitySort::Lines => crate::health::HealthSort::Lines,
     }
 }
 
-const fn coverage_inputs_to_engine(
+pub(super) const fn coverage_inputs_to_engine(
     coverage_inputs: ComplexityCoverageInputs<'_>,
-) -> fallow_engine::health::HealthCoverageInputs<'_> {
-    fallow_engine::health::HealthCoverageInputs {
+) -> crate::health::HealthCoverageInputs<'_> {
+    crate::health::HealthCoverageInputs {
         coverage: coverage_inputs.coverage,
         coverage_root: coverage_inputs.coverage_root,
         coverage_relocated: coverage_inputs.coverage_relocated,
@@ -1012,7 +796,7 @@ const fn coverage_inputs_to_engine(
     }
 }
 
-const fn ownership_email_mode_to_config(mode: OwnershipEmailMode) -> EmailMode {
+pub(super) const fn ownership_email_mode_to_config(mode: OwnershipEmailMode) -> EmailMode {
     match mode {
         OwnershipEmailMode::Raw => EmailMode::Raw,
         OwnershipEmailMode::Handle => EmailMode::Handle,
@@ -1021,7 +805,7 @@ const fn ownership_email_mode_to_config(mode: OwnershipEmailMode) -> EmailMode {
     }
 }
 
-const fn target_effort_to_output(effort: TargetEffort) -> EffortEstimate {
+pub(super) const fn target_effort_to_output(effort: TargetEffort) -> EffortEstimate {
     match effort {
         TargetEffort::Low => EffortEstimate::Low,
         TargetEffort::Medium => EffortEstimate::Medium,
@@ -1208,6 +992,7 @@ mod tests {
     #[test]
     fn default_health_sections_match_full_health_output() {
         let derived = derive_health_sections(&HealthSectionOptions {
+            shallow_directories: false,
             output: fallow_types::output_format::OutputFormat::Human,
             complexity: false,
             file_scores: false,
@@ -1235,6 +1020,7 @@ mod tests {
     #[test]
     fn health_score_gate_requests_score_only_output() {
         let derived = derive_health_sections(&HealthSectionOptions {
+            shallow_directories: false,
             output: fallow_types::output_format::OutputFormat::Human,
             complexity: false,
             file_scores: false,
@@ -1261,6 +1047,7 @@ mod tests {
     #[test]
     fn health_snapshot_keeps_full_hidden_inputs_without_section_request() {
         let derived = derive_health_sections(&HealthSectionOptions {
+            shallow_directories: false,
             output: fallow_types::output_format::OutputFormat::Human,
             complexity: false,
             file_scores: false,

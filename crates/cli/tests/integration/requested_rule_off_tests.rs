@@ -679,16 +679,18 @@ fn the_cli_and_the_typed_route_report_the_same_entries() {
         |selection: fallow_types::issue_filter_set::Selection<fallow_types::rules::SelectorSet>,
          production: bool| {
             entries(
-                &fallow_api::serialize_dead_code_programmatic_json(
-                    fallow_api::run_dead_code(&fallow_api::DeadCodeOptions {
-                        analysis: fallow_engine::programmatic::AnalysisOptions {
-                            root: Some(root.to_path_buf()),
-                            production_override: production.then_some(true),
-                            ..fallow_engine::programmatic::AnalysisOptions::default()
+                &fallow_engine::programmatic::serialize_dead_code_programmatic_json(
+                    fallow_engine::programmatic::run_dead_code(
+                        &fallow_engine::programmatic::DeadCodeOptions {
+                            analysis: fallow_engine::programmatic::AnalysisOptions {
+                                root: Some(root.to_path_buf()),
+                                production_override: production.then_some(true),
+                                ..fallow_engine::programmatic::AnalysisOptions::default()
+                            },
+                            selection,
+                            ..fallow_engine::programmatic::DeadCodeOptions::default()
                         },
-                        selection,
-                        ..fallow_api::DeadCodeOptions::default()
-                    })
+                    )
                     .expect("typed run"),
                 )
                 .expect("typed JSON"),
@@ -721,15 +723,17 @@ fn the_cli_and_the_typed_route_report_the_same_entries() {
 
     let architecture = |cycles: bool| {
         entries(
-            &fallow_api::serialize_architecture_programmatic_json(
-                fallow_api::run_architecture(&fallow_api::ArchitectureOptions {
-                    analysis: fallow_engine::programmatic::AnalysisOptions {
-                        root: Some(root.to_path_buf()),
-                        ..fallow_engine::programmatic::AnalysisOptions::default()
+            &fallow_engine::programmatic::serialize_architecture_programmatic_json(
+                fallow_engine::programmatic::run_architecture(
+                    &fallow_engine::programmatic::ArchitectureOptions {
+                        analysis: fallow_engine::programmatic::AnalysisOptions {
+                            root: Some(root.to_path_buf()),
+                            ..fallow_engine::programmatic::AnalysisOptions::default()
+                        },
+                        cycles,
+                        ..fallow_engine::programmatic::ArchitectureOptions::default()
                     },
-                    cycles,
-                    ..fallow_api::ArchitectureOptions::default()
-                })
+                )
                 .expect("typed architecture run"),
             )
             .expect("typed architecture JSON"),

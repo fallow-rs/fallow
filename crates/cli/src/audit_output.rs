@@ -1,3 +1,4 @@
+use fallow_engine::audit::{audit_keys, audit_run};
 use fallow_engine::duplicates::EngineCloneMetadata;
 use std::io::IsTerminal;
 use std::process::ExitCode;
@@ -854,7 +855,7 @@ fn build_audit_styling_groups(
     sort_audit_styling_findings(&mut sorted);
     let gated_count = sorted
         .iter()
-        .filter(|finding| fallow_api::audit_run::styling_finding_gates(finding))
+        .filter(|finding| audit_run::styling_finding_gates(finding))
         .count();
     let fix_confidently = sorted
         .iter()
@@ -876,8 +877,8 @@ fn build_audit_styling_groups(
 
 fn sort_audit_styling_findings(findings: &mut [&fallow_output::StylingFinding]) {
     findings.sort_by(|a, b| {
-        fallow_api::audit_run::styling_finding_gates(b)
-            .cmp(&fallow_api::audit_run::styling_finding_gates(a))
+        audit_run::styling_finding_gates(b)
+            .cmp(&audit_run::styling_finding_gates(a))
             .then_with(|| a.path.cmp(&b.path))
             .then_with(|| a.line.cmp(&b.line))
             .then_with(|| a.code.cmp(&b.code))
@@ -900,7 +901,7 @@ fn print_audit_styling_group(
     }
     let gated_count = findings
         .iter()
-        .filter(|finding| fallow_api::audit_run::styling_finding_gates(finding))
+        .filter(|finding| audit_run::styling_finding_gates(finding))
         .count();
     let visible_count = top_n.max(gated_count);
     let indent = if show_label { "    " } else { "  " };
@@ -1403,7 +1404,7 @@ fn build_audit_duplication_json(
     let mut payload = DupesReportPayload::<EngineCloneMetadata>::from_report(&dupes.report);
     for finding in &mut payload.clone_groups {
         finding.effective_severity =
-            fallow_api::audit_run::clone_group_effective_severity(&dupes.config, &finding.group);
+            audit_run::clone_group_effective_severity(&dupes.config, &finding.group);
     }
     match serde_json::to_value(&payload) {
         Ok(mut json) => {
@@ -1485,8 +1486,7 @@ fn build_audit_health_json_with_report(
             let root_prefix = format!("{}/", health.config.root.display());
             report::strip_root_prefix(&mut json, &root_prefix);
             if let Some(ref base) = result.base_snapshot {
-                let mut base_health =
-                    fallow_api::audit_keys::complexity_baseline_keys(&base.health);
+                let mut base_health = audit_keys::complexity_baseline_keys(&base.health);
                 base_health.extend(base.styling.iter().cloned());
                 annotate_health_json(&mut json, report, &health.config.root, &base_health);
             }

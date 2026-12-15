@@ -13,14 +13,14 @@
 
 use std::path::Path;
 
+use crate::module_graph::{PackageImporters, relative_key_path};
 use fallow_config::WorkspaceInfo;
-use fallow_engine::module_graph::{PackageImporters, relative_key_path};
 use fallow_output::ReviewDeltas;
 use fallow_types::discover::FileId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
 
-use crate::decision_surface::{
+use crate::programmatic::decision_surface::{
     DependencyAnchor, DependencyChangeKind, DependencyEntry, dependency_delta_key,
 };
 
@@ -630,8 +630,8 @@ mod tests {
             deltas.dependency_major_bumped,
             vec!["packages/web/package.json::react@^18.0.0->^19.0.0"]
         );
-        let surface = crate::decision_surface::extract_decision_surface(
-            &crate::decision_surface::DecisionInputs {
+        let surface = crate::programmatic::decision_surface::extract_decision_surface(
+            &crate::programmatic::decision_surface::DecisionInputs {
                 deltas: &deltas,
                 boundary_anchors: &[],
                 coordination: &[],
@@ -685,8 +685,8 @@ mod tests {
             vec!["packages/app/package.json::@acme/shared"]
         );
 
-        let surface = crate::decision_surface::extract_decision_surface(
-            &crate::decision_surface::DecisionInputs {
+        let surface = crate::programmatic::decision_surface::extract_decision_surface(
+            &crate::programmatic::decision_surface::DecisionInputs {
                 deltas: &deltas,
                 boundary_anchors: &[],
                 coordination: &[],

@@ -7,7 +7,7 @@
 //!   the CI formats (SARIF, CodeClimate, GitHub annotations);
 //! - `has_error_severity_issues` in `crates/engine/src/error_severity.rs`
 //!   decides the exit code, the combined verdict and the audit `all` gate;
-//! - the audit ledger in `crates/api/src/audit_keys.rs` decides the audit
+//! - the audit ledger in `crates/engine/src/audit/audit_keys.rs` decides the audit
 //!   `new-only` gate.
 //!
 //! The rules of the table:

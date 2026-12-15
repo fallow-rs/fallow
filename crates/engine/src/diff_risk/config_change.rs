@@ -167,7 +167,7 @@ impl ConfigSides {
 /// file in a parent directory of the root, which gets a `../` path.
 pub(super) fn rel_path(file: &Path, root: &Path) -> String {
     if file.starts_with(root) {
-        return fallow_engine::module_graph::relative_key_path(file, root);
+        return crate::module_graph::relative_key_path(file, root);
     }
     let file_parts: Vec<Component<'_>> = file.components().collect();
     let root_parts: Vec<Component<'_>> = root.components().collect();
@@ -424,7 +424,7 @@ fn base_defaults(key: &ListKey, base: &ConfigChain) -> &'static [&'static str] {
             if defaults_off {
                 &[]
             } else {
-                fallow_engine::duplicates::DUPES_DEFAULT_IGNORES
+                crate::duplicates::DUPES_DEFAULT_IGNORES
             }
         }
         _ => &[],

@@ -14,12 +14,12 @@ use std::path::{Path, PathBuf};
 use fallow_output::{RoutingFacts, RoutingUnit};
 use rustc_hash::FxHashSet;
 
-use fallow_config::ResolvedConfig;
-use fallow_engine::churn::{ChurnResult, ChurnWindowUnit, SinceDuration, analyze_churn_cached};
-use fallow_engine::health::ownership::{
+use crate::churn::{ChurnResult, ChurnWindowUnit, SinceDuration, analyze_churn_cached};
+use crate::health::ownership::{
     ContributorId, OwnershipContext, OwnershipWithIdentities, compile_bot_globs,
     compute_ownership_with_identities,
 };
+use fallow_config::ResolvedConfig;
 
 /// Churn window of the audit brief, in months: enough history to name the
 /// per-file experts and to find hidden change coupling. It matches the
@@ -77,7 +77,7 @@ pub fn compute_routing_from_churn(
     };
     // The same file the ownership section reads, so both use one owner
     // vocabulary.
-    let codeowners = crate::ownership::load_codeowners(root, config)
+    let codeowners = crate::programmatic::ownership::load_codeowners(root, config)
         .ok()
         .flatten();
     // Reuse the churn run's clock so routing and the health ownership block
@@ -95,8 +95,8 @@ pub fn compute_routing_from_churn(
     // yourself". On a solo repo every file routes to the author, so this is what
     // turns "ask: bart (bus-factor 1)" on every decision into silence.
     let reviewer = Reviewer {
-        ids: fallow_engine::repo_refs::current_user_identities(root),
-        email: fallow_engine::repo_refs::current_user_email(root),
+        ids: crate::repo_refs::current_user_identities(root),
+        email: crate::repo_refs::current_user_email(root),
     };
 
     let mut units: Vec<RoutingUnit> = changed_files
@@ -192,7 +192,7 @@ fn route_one(
 
 #[cfg(test)]
 mod tests {
-    use fallow_engine::health::ownership::{ContributorId, OwnershipWithIdentities};
+    use crate::health::ownership::{ContributorId, OwnershipWithIdentities};
     use fallow_output::{
         ContributorEntry, ContributorIdentifierFormat, OwnershipMetrics, OwnershipState,
     };

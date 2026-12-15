@@ -29,9 +29,9 @@ mod thresholds;
 
 use std::path::{Path, PathBuf};
 
+use crate::changed_files::RenamedFile;
+use crate::module_graph::relative_key_path;
 use fallow_config::{ApprovedDependencyRule, ResolvedConfig, RulesConfig, Severity};
-use fallow_engine::changed_files::RenamedFile;
-use fallow_engine::module_graph::relative_key_path;
 use fallow_io::read_guard::{self, ReadRefusal};
 use fallow_output::{
     DiffRiskAction, DiffRiskActionType, DiffRiskFinding, DiffRiskLocation, DiffRiskReport,
@@ -41,7 +41,7 @@ use fallow_types::duplicates::CloneGroup;
 use fallow_types::suppress::{Rule, Suppression, SuppressionTarget};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::audit_run::{BaseFileReader, BaseRead};
+use crate::audit::audit_run::{BaseFileReader, BaseRead};
 use clones::{BaseCloneGroup, CloneSpan, CloneTexts};
 use config_chain::{ConfigChain, ConfigRead};
 use config_change::ConfigSides;
@@ -161,7 +161,7 @@ pub fn detect_with_policy(
     let (git_root, commit, reader) = std::thread::scope(|scope| {
         let commit = scope.spawn(|| merge_base(input.root, input.base_ref));
         let reader = scope.spawn(|| BaseFileReader::spawn(input.root));
-        let git_root = fallow_engine::changed_files::resolve_git_toplevel(input.root);
+        let git_root = crate::changed_files::resolve_git_toplevel(input.root);
         let commit = commit
             .join()
             .unwrap_or_else(|payload| std::panic::resume_unwind(payload));
@@ -183,30 +183,30 @@ pub fn detect_with_policy(
     };
     let files = read_files(input, &mut base);
 
-    let mut workspaces: Option<crate::dependency_deltas::WorkspaceLookup> = None;
+    let mut workspaces: Option<crate::programmatic::dependency_deltas::WorkspaceLookup> = None;
     let mut raw = Vec::new();
     let approved = input.rules.approved_dependencies();
     for file in &files {
         let rules = input.rules.for_path(&file.abs);
         if rules.added_dependency != Severity::Off
-            && crate::dependency_deltas::is_manifest_path(&file.rel)
+            && crate::programmatic::dependency_deltas::is_manifest_path(&file.rel)
             && workspaces.is_none()
         {
             let discovered = match input.rules {
                 DiffRiskRules::Config(config) => {
-                    fallow_engine::discover::discover_workspace_packages_with_patterns(
+                    crate::discover::discover_workspace_packages_with_patterns(
                         input.root,
                         &config.workspace_patterns,
                     )
                 }
-                DiffRiskRules::Rules(_) => {
-                    fallow_engine::discover::discover_workspace_packages(input.root)
-                }
+                DiffRiskRules::Rules(_) => crate::discover::discover_workspace_packages(input.root),
             };
-            workspaces = Some(crate::dependency_deltas::WorkspaceLookup::new(
-                &discovered,
-                input.root,
-            ));
+            workspaces = Some(
+                crate::programmatic::dependency_deltas::WorkspaceLookup::new(
+                    &discovered,
+                    input.root,
+                ),
+            );
         }
         detect_file(
             input.root,
@@ -254,7 +254,7 @@ impl BaseSource {
 /// resolve one. The changed-file list uses the merge base too, so a base
 /// branch that moved on does not read as a change of this branch.
 pub(crate) fn merge_base(root: &Path, base_ref: &str) -> String {
-    let mut command = fallow_engine::changed_files::git_command_in(root);
+    let mut command = crate::changed_files::git_command_in(root);
     command
         .args(["merge-base", "--end-of-options", base_ref, "HEAD"])
         .stderr(std::process::Stdio::null());
@@ -272,11 +272,11 @@ pub(crate) fn merge_base(root: &Path, base_ref: &str) -> String {
 /// and coverage configs, and package manifests. Other changed files, such as
 /// a lockfile or an image, are not read.
 fn is_rule_relevant(root: &Path, rel: &str) -> bool {
-    fallow_engine::discover::SOURCE_EXTENSIONS.contains(&extension(rel))
+    crate::discover::SOURCE_EXTENSIONS.contains(&extension(rel))
         || takes_suppression_comments(rel)
         || is_js_test_code(root, rel)
         || text::is_coverage_config_path(rel)
-        || crate::dependency_deltas::is_manifest_path(rel)
+        || crate::programmatic::dependency_deltas::is_manifest_path(rel)
 }
 
 /// The head text of `abs`, or `None` when the file does not exist. A file
@@ -363,13 +363,13 @@ fn takes_suppression_comments(rel: &str) -> bool {
 /// another language, such as a Rust integration test, can hold JavaScript
 /// test text in a string, so it is not read.
 fn is_js_test_code(root: &Path, rel: &str) -> bool {
-    is_source_file(rel) && fallow_engine::test_paths::is_test_code_path_str(root, rel)
+    is_source_file(rel) && crate::test_paths::is_test_code_path_str(root, rel)
 }
 
 /// A test file, or a type test of the `tsd` and Vitest conventions
 /// (`test-d/`, `*.test-d.ts`).
 fn is_type_or_test_file(root: &Path, rel: &str) -> bool {
-    fallow_engine::test_paths::is_test_path_str(root, rel)
+    crate::test_paths::is_test_path_str(root, rel)
         || rel.split('/').any(|segment| segment == "test-d")
         || rel.contains(".test-d.")
 }
@@ -397,7 +397,7 @@ const STORY_FILE_MARKERS: &[&str] = &[".stories.", ".story."];
 /// Test or story code. Each copy there shows one case or one state, so the
 /// copies differ on purpose.
 fn is_example_copy(root: &Path, rel: &str) -> bool {
-    if fallow_engine::test_paths::is_test_path_str(root, rel) {
+    if crate::test_paths::is_test_path_str(root, rel) {
         return true;
     }
     let name = rel.rsplit('/').next().unwrap_or(rel).to_ascii_lowercase();
@@ -545,7 +545,7 @@ fn detect_file(
     root: &Path,
     file: &FileTexts,
     rules: &RulesConfig,
-    workspaces: Option<&crate::dependency_deltas::WorkspaceLookup>,
+    workspaces: Option<&crate::programmatic::dependency_deltas::WorkspaceLookup>,
     approved_dependencies: &[ApprovedDependencyRule],
     raw: &mut Vec<RawFinding>,
 ) {
@@ -557,40 +557,7 @@ fn detect_file(
     let is_test = is_js_test_code(root, rel);
 
     if rules.weakened_tests != Severity::Off {
-        if is_test {
-            for hit in text::skip_only_hits(base, head) {
-                raw.push(RawFinding {
-                    rule: DiffRiskRule::WeakenedTests,
-                    kind: Some(WeakenedTestsKind::SkipOnly),
-                    path: rel.to_owned(),
-                    line: Some(hit.line),
-                    message: format!(
-                        "The change adds `{}`, so other tests or this test do not run",
-                        hit.evidence
-                    ),
-                    evidence: hit.evidence,
-                    related: Vec::new(),
-                    min_severity: None,
-                });
-            }
-        }
-        if text::is_coverage_config_path(rel) {
-            for hit in thresholds::hits_for_config(rel, base, head) {
-                raw.push(RawFinding {
-                    rule: DiffRiskRule::WeakenedTests,
-                    kind: Some(WeakenedTestsKind::CoverageThreshold),
-                    path: rel.to_owned(),
-                    line: Some(hit.line),
-                    message: format!(
-                        "The change makes a threshold less strict ({})",
-                        hit.evidence
-                    ),
-                    evidence: hit.evidence,
-                    related: Vec::new(),
-                    min_severity: None,
-                });
-            }
-        }
+        detect_weakened_tests(rel, base, head, is_test, raw);
     }
 
     if rules.added_suppression != Severity::Off
@@ -618,7 +585,7 @@ fn detect_file(
 
     if rules.test_only_branch != Severity::Off
         && is_source_file(rel)
-        && !fallow_engine::test_paths::is_test_path_str(root, rel)
+        && !crate::test_paths::is_test_path_str(root, rel)
         && !is_tool_config(rel)
     {
         for hit in text::test_only_branch_hits(base, head) {
@@ -638,8 +605,53 @@ fn detect_file(
         }
     }
 
-    if rules.added_dependency != Severity::Off && crate::dependency_deltas::is_manifest_path(rel) {
+    if rules.added_dependency != Severity::Off
+        && crate::programmatic::dependency_deltas::is_manifest_path(rel)
+    {
         detect_added_dependencies(rel, base, head, workspaces, approved_dependencies, raw);
+    }
+}
+
+fn detect_weakened_tests(
+    rel: &str,
+    base: &str,
+    head: &str,
+    is_test: bool,
+    raw: &mut Vec<RawFinding>,
+) {
+    if is_test {
+        for hit in text::skip_only_hits(base, head) {
+            raw.push(RawFinding {
+                rule: DiffRiskRule::WeakenedTests,
+                kind: Some(WeakenedTestsKind::SkipOnly),
+                path: rel.to_owned(),
+                line: Some(hit.line),
+                message: format!(
+                    "The change adds `{}`, so other tests or this test do not run",
+                    hit.evidence
+                ),
+                evidence: hit.evidence,
+                related: Vec::new(),
+                min_severity: None,
+            });
+        }
+    }
+    if text::is_coverage_config_path(rel) {
+        for hit in thresholds::hits_for_config(rel, base, head) {
+            raw.push(RawFinding {
+                rule: DiffRiskRule::WeakenedTests,
+                kind: Some(WeakenedTestsKind::CoverageThreshold),
+                path: rel.to_owned(),
+                line: Some(hit.line),
+                message: format!(
+                    "The change makes a threshold less strict ({})",
+                    hit.evidence
+                ),
+                evidence: hit.evidence,
+                related: Vec::new(),
+                min_severity: None,
+            });
+        }
     }
 }
 
@@ -647,13 +659,14 @@ fn detect_added_dependencies(
     rel: &str,
     base: &str,
     head: &str,
-    workspaces: Option<&crate::dependency_deltas::WorkspaceLookup>,
+    workspaces: Option<&crate::programmatic::dependency_deltas::WorkspaceLookup>,
     approved_dependencies: &[ApprovedDependencyRule],
     raw: &mut Vec<RawFinding>,
 ) {
     let ws_names = workspaces.and_then(|lookup| lookup.names_for(rel));
-    let deltas =
-        crate::dependency_deltas::manifest_dependency_deltas_with_workspaces(base, head, ws_names);
+    let deltas = crate::programmatic::dependency_deltas::manifest_dependency_deltas_with_workspaces(
+        base, head, ws_names,
+    );
     let is_approved = |name: &str, section: &str| {
         approved_dependencies
             .iter()
@@ -670,14 +683,17 @@ fn detect_added_dependencies(
             continue;
         }
         for (section, to, line) in
-            crate::dependency_deltas::manifest_dependency_sections(head, &added.name)
+            crate::programmatic::dependency_deltas::manifest_dependency_sections(head, &added.name)
         {
             if section == added.section || is_approved(&added.name, &section) {
                 continue;
             }
-            let workspace_entry =
-                crate::dependency_deltas::is_workspace_dependency(&added.name, &to, ws_names);
-            let other = crate::dependency_deltas::DependencyChange {
+            let workspace_entry = crate::programmatic::dependency_deltas::is_workspace_dependency(
+                &added.name,
+                &to,
+                ws_names,
+            );
+            let other = crate::programmatic::dependency_deltas::DependencyChange {
                 name: added.name.clone(),
                 section,
                 from: None,
@@ -691,7 +707,7 @@ fn detect_added_dependencies(
 
 fn added_dependency_finding(
     rel: &str,
-    entry: &crate::dependency_deltas::DependencyChange,
+    entry: &crate::programmatic::dependency_deltas::DependencyChange,
     is_workspace: bool,
 ) -> RawFinding {
     let (message, evidence) = if is_workspace {
@@ -829,9 +845,7 @@ impl RemovedNames {
             {
                 segments.extend(deleted_path_segments(root, &file.rel));
             }
-            if !is_source_file(&file.rel)
-                || fallow_engine::test_paths::is_test_path_str(root, &file.rel)
-            {
+            if !is_source_file(&file.rel) || crate::test_paths::is_test_path_str(root, &file.rel) {
                 continue;
             }
             if let Some(head) = file.head.as_deref() {
@@ -1183,7 +1197,7 @@ fn finalize(
         if let Some(head) = file.head.as_deref() {
             suppressions.insert(
                 file.rel.as_str(),
-                fallow_engine::source::suppressions_from_text(&file.abs, head),
+                crate::source::suppressions_from_text(&file.abs, head),
             );
         }
     }
@@ -1310,7 +1324,7 @@ mod tests {
     use super::*;
 
     fn suppressions(src: &str) -> Vec<Suppression> {
-        fallow_engine::source::suppressions_from_text(Path::new("src/a.test.ts"), src)
+        crate::source::suppressions_from_text(Path::new("src/a.test.ts"), src)
     }
 
     fn file(rel: &str, base: &str, head: &str) -> FileTexts {

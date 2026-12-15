@@ -26,8 +26,8 @@ pub fn suggestions_enabled() -> bool {
 /// it. Embedders can suppress all suggestions with `FALLOW_SUGGESTIONS`.
 pub fn setup_pointer_applicable(root: &Path) -> bool {
     root.exists()
-        && fallow_engine::project_config::find_config_file(root).is_none()
-        && !fallow_engine::ci_env::is_ci()
+        && crate::project_config::find_config_file(root).is_none()
+        && !crate::ci_env::is_ci()
 }
 
 /// Resolve a concrete `--changed-workspaces` ref for the `scope-workspaces`
@@ -41,7 +41,7 @@ pub fn default_workspace_ref(root: &Path) -> Option<String> {
     if !suggestions_enabled() {
         return None;
     }
-    fallow_engine::repo_refs::default_workspace_ref(root, &[])
+    crate::repo_refs::default_workspace_ref(root, &[])
 }
 
 /// Resolve a concrete `--changed-workspaces` ref using already discovered
@@ -55,7 +55,7 @@ pub fn default_workspace_ref_for_workspaces(
     if !suggestions_enabled() {
         return None;
     }
-    fallow_engine::repo_refs::default_workspace_ref_for_workspaces(root, workspaces)
+    crate::repo_refs::default_workspace_ref_for_workspaces(root, workspaces)
 }
 
 /// `audit-changed` next-step gate: the project is a git repository.
@@ -63,5 +63,5 @@ pub fn default_workspace_ref_for_workspaces(
 /// Returns `false` without a git probe when suggestions are disabled, so a
 /// run with `FALLOW_SUGGESTIONS=off` starts no process for its next steps.
 pub fn audit_changed_applicable(root: &Path) -> bool {
-    suggestions_enabled() && fallow_engine::churn::is_git_repo(root)
+    suggestions_enabled() && crate::churn::is_git_repo(root)
 }

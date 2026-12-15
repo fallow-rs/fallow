@@ -89,7 +89,9 @@ pub(super) fn annotate_saved_dead_code(
     resolver: Option<&OwnershipResolver>,
 ) {
     if let Some(introduced) = saved_stale_suppression_flags(envelope, pointer) {
-        fallow_api::audit_keys::set_stale_suppression_audit_attribution(issues, introduced);
+        fallow_engine::audit::audit_keys::set_stale_suppression_audit_attribution(
+            issues, introduced,
+        );
     }
     annotate_dead_code_owner(issues, resolver);
 }

@@ -1,8 +1,8 @@
-use fallow_engine::session::AnalysisSession;
+use crate::session::AnalysisSession;
 use fallow_types::duplicates::DuplicationReport;
 use rustc_hash::FxHashSet;
 
-use crate::{
+use crate::programmatic::{
     ProgrammaticAnalysisContext, TraceCloneOptions, TraceCloneTarget, TraceDependencyOptions,
     TraceErrorOptions, TraceExportOptions, TraceFileOptions, TraceImportPathOptions,
 };
@@ -15,13 +15,13 @@ use fallow_output::runtime_output::{
 use fallow_types::trace_usage::DependencyUsageQuery;
 
 use super::{ProgrammaticResult, duplication, resolve_programmatic_analysis_context};
-use crate::analysis_context::validate_workspace_selection;
-use fallow_engine::programmatic::run::{ProgrammaticEntry, ResolvedRun, resolve_programmatic_run};
+use crate::programmatic::analysis_context::validate_workspace_selection;
+use crate::programmatic::run::{ProgrammaticEntry, ResolvedRun, resolve_programmatic_run};
 
 struct TraceArtifacts {
-    graph: fallow_engine::module_graph::RetainedModuleGraph,
+    graph: crate::module_graph::RetainedModuleGraph,
     script_used_packages: FxHashSet<String>,
-    trace_provenance: fallow_engine::trace::TraceProvenance,
+    trace_provenance: crate::trace::TraceProvenance,
     /// The findings of the analysis, which name the manifests that the
     /// unused-dependency check flags.
     results: fallow_types::results::AnalysisResults,
@@ -34,7 +34,7 @@ struct TraceArtifacts {
 /// Returns a structured programmatic error for invalid options, config load
 /// failures, graph construction failures, or missing trace targets. When the
 /// `type_aware` option, `FALLOW_TYPE_AWARE` or `typeAware.enabled` turns on
-/// type-aware analysis, it returns [`fallow_engine::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED`]:
+/// type-aware analysis, it returns [`crate::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED`]:
 /// the CLI trace then adds semantic evidence that this trace cannot.
 pub fn run_trace_export(
     options: &TraceExportOptions,
@@ -54,7 +54,7 @@ pub fn run_trace_export(
         // enum / store member trace so the MCP tool and Code Mode match the
         // CLI's `--trace FILE:MEMBER` behavior instead of a hard not-found
         // (issue #1744).
-        let output = if let Some(mut export) = fallow_engine::trace::trace_export(
+        let output = if let Some(mut export) = crate::trace::trace_export(
             &artifacts.graph,
             session.root(),
             &options.file,
@@ -63,7 +63,7 @@ pub fn run_trace_export(
             export.apply_plugin_credits(&artifacts.trace_provenance);
             export.apply_signature_backing(&artifacts.trace_provenance);
             TraceExportTargetOutput::Export(export)
-        } else if let Some(member) = fallow_engine::trace::trace_class_member(
+        } else if let Some(member) = crate::trace::trace_class_member(
             &artifacts.graph,
             session.root(),
             &options.file,
@@ -105,21 +105,20 @@ pub fn run_trace_file(
         let run = resolve_programmatic_run(&options.analysis, &ProgrammaticEntry::TraceChain)?;
         let session = load_trace_session(&resolved, &options.analysis, &run)?;
         let artifacts = trace_artifacts(&session)?;
-        let mut output =
-            fallow_engine::trace::trace_file(&artifacts.graph, session.root(), &options.file)
-                .ok_or_else(|| {
-                    ProgrammaticError::new(
-                        format!("file '{}' not found in module graph", options.file),
-                        2,
-                    )
-                    .with_code("FALLOW_TRACE_TARGET_NOT_FOUND")
-                    .with_help(
-                        "The file is not in the analyzed module graph. Run project_info to list \
+        let mut output = crate::trace::trace_file(&artifacts.graph, session.root(), &options.file)
+            .ok_or_else(|| {
+                ProgrammaticError::new(
+                    format!("file '{}' not found in module graph", options.file),
+                    2,
+                )
+                .with_code("FALLOW_TRACE_TARGET_NOT_FOUND")
+                .with_help(
+                    "The file is not in the analyzed module graph. Run project_info to list \
                          discovered files; the path must be project-relative and not excluded by \
                          ignore patterns or outside the analyzed roots.",
-                    )
-                    .with_context("trace_file")
-                })?;
+                )
+                .with_context("trace_file")
+            })?;
         output.sources = artifacts.trace_provenance.file_sources(&output.file);
         output.apply_plugin_credits(&artifacts.trace_provenance);
         output.apply_entry_script(&artifacts.trace_provenance);
@@ -147,9 +146,9 @@ pub fn run_trace_import_path(
         let session = load_trace_session(&resolved, &options.analysis, &run)?;
         let artifacts = trace_artifacts(&session)?;
         let trace = if options.eager_only {
-            fallow_engine::trace::trace_eager_import_path
+            crate::trace::trace_eager_import_path
         } else {
-            fallow_engine::trace::trace_import_path
+            crate::trace::trace_import_path
         };
         let output = trace(
             &artifacts.graph,
@@ -160,10 +159,10 @@ pub fn run_trace_import_path(
         .map_err(|endpoint| {
             let label = endpoint.label();
             let value = match endpoint {
-                fallow_engine::trace::ImportPathEndpoint::From
-                | fallow_engine::trace::ImportPathEndpoint::AmbiguousFrom => &options.from,
-                fallow_engine::trace::ImportPathEndpoint::To
-                | fallow_engine::trace::ImportPathEndpoint::AmbiguousTo => &options.to,
+                crate::trace::ImportPathEndpoint::From
+                | crate::trace::ImportPathEndpoint::AmbiguousFrom => &options.from,
+                crate::trace::ImportPathEndpoint::To
+                | crate::trace::ImportPathEndpoint::AmbiguousTo => &options.to,
             };
             if endpoint.is_ambiguous() {
                 return ProgrammaticError::new(format!("'{value}' ({label}) matches multiple modules"), 2)
@@ -211,8 +210,8 @@ pub fn run_trace_error(
             )
             .with_context("trace_error"));
     }
-    if options.trace.len() as u64 > fallow_engine::trace_error::MAX_STACK_TRACE_BYTES {
-        let limit = fallow_engine::trace_error::MAX_STACK_TRACE_BYTES;
+    if options.trace.len() as u64 > crate::trace_error::MAX_STACK_TRACE_BYTES {
+        let limit = crate::trace_error::MAX_STACK_TRACE_BYTES;
         return Err(ProgrammaticError::new(
             format!("stack trace exceeds the {limit}-byte limit"),
             2,
@@ -228,7 +227,7 @@ pub fn run_trace_error(
     resolved.install(|| {
         let run = resolve_programmatic_run(&options.analysis, &ProgrammaticEntry::TraceError)?;
         let session = load_trace_session(&resolved, &options.analysis, &run)?;
-        let output = fallow_engine::trace_error::trace_error_with_session(
+        let output = crate::trace_error::trace_error_with_session(
             &session,
             &options.trace,
             options.source.clone(),
@@ -265,8 +264,8 @@ pub fn run_trace_dependency(
             .iter()
             .map(|ws| ws.root.as_path())
             .collect();
-        let output = fallow_engine::trace::build_dependency_trace(
-            &fallow_engine::trace::DependencyTraceInputs {
+        let output = crate::trace::build_dependency_trace(
+            &crate::trace::DependencyTraceInputs {
                 graph: &artifacts.graph,
                 root: session.root(),
                 workspace_roots: &workspace_roots,
@@ -287,7 +286,7 @@ fn trace_dependency_usage(
     package_name: &str,
     query: &DependencyUsageQuery,
 ) -> ProgrammaticResult<TraceDependencyProgrammaticOutput> {
-    let result = fallow_engine::trace::trace_dependency_with_session(session, package_name, query)
+    let result = crate::trace::trace_dependency_with_session(session, package_name, query)
         .map_err(|err| {
             super::dead_code::map_engine_error(
                 &err,
@@ -336,15 +335,11 @@ pub fn run_trace_clone(
         resolved.ensure_not_cancelled("the clone trace")?;
         let (trace, not_found) = match &options.target {
             TraceCloneTarget::Location { file, line } => (
-                fallow_engine::trace::trace_clone(&report, session.root(), file, *line),
+                crate::trace::trace_clone(&report, session.root(), file, *line),
                 format!("no clone found at {file}:{line}"),
             ),
             TraceCloneTarget::Fingerprint(fingerprint) => (
-                fallow_engine::trace::trace_clone_by_fingerprint(
-                    &report,
-                    session.root(),
-                    fingerprint,
-                ),
+                crate::trace::trace_clone_by_fingerprint(&report, session.root(), fingerprint),
                 format!("no clone group with fingerprint {fingerprint}"),
             ),
         };
@@ -375,28 +370,29 @@ pub fn run_trace_clone(
     reason = "the engine trace boundary intentionally accepts the workspace-standard FxHashSet"
 )]
 pub fn benchmark_trace_graph_family_compact_json(
-    graph: &fallow_engine::module_graph::RetainedModuleGraph,
+    graph: &crate::module_graph::RetainedModuleGraph,
     root: &std::path::Path,
     script_used_packages: &FxHashSet<String>,
 ) -> ProgrammaticResult<(usize, usize, usize, usize, usize)> {
-    let export =
-        fallow_engine::trace::trace_export(graph, root, "src/000-shared.ts", "sharedValue")
-            .ok_or_else(|| benchmark_trace_target_missing("src/000-shared.ts:sharedValue"))?;
+    let export = crate::trace::trace_export(graph, root, "src/000-shared.ts", "sharedValue")
+        .ok_or_else(|| benchmark_trace_target_missing("src/000-shared.ts:sharedValue"))?;
     let export_reference_count = export.direct_references.len();
-    let export_json =
-        crate::serialize_trace_export_programmatic_json(TraceExportProgrammaticOutput {
+    let export_json = crate::programmatic::serialize_trace_export_programmatic_json(
+        TraceExportProgrammaticOutput {
             output: TraceExportTargetOutput::Export(export),
-        })?;
+        },
+    )?;
 
-    let file = fallow_engine::trace::trace_file(graph, root, "src/000-shared.ts")
+    let file = crate::trace::trace_file(graph, root, "src/000-shared.ts")
         .ok_or_else(|| benchmark_trace_target_missing("src/000-shared.ts"))?;
     let file_export_count = file.exports.len();
     let file_imported_by_count = file.imported_by.len();
-    let file_json = crate::serialize_trace_file_programmatic_json(TraceFileProgrammaticOutput {
-        output: file,
-    })?;
+    let file_json =
+        crate::programmatic::serialize_trace_file_programmatic_json(TraceFileProgrammaticOutput {
+            output: file,
+        })?;
 
-    let dependency = fallow_engine::trace::trace_dependency(
+    let dependency = crate::trace::trace_dependency(
         graph,
         root,
         &[],
@@ -405,10 +401,9 @@ pub fn benchmark_trace_graph_family_compact_json(
         script_used_packages,
     );
     let dependency_import_count = dependency.import_count;
-    let dependency_json =
-        crate::serialize_trace_dependency_programmatic_json(TraceDependencyProgrammaticOutput {
-            output: dependency,
-        })?;
+    let dependency_json = crate::programmatic::serialize_trace_dependency_programmatic_json(
+        TraceDependencyProgrammaticOutput { output: dependency },
+    )?;
 
     let rendered_bytes = compact_json_len(&[export_json, file_json, dependency_json])?;
     Ok((
@@ -458,7 +453,7 @@ pub fn benchmark_trace_clone_compact_json(
     line: usize,
     fingerprint: &str,
 ) -> ProgrammaticResult<TraceCloneBenchmarkResult> {
-    let location_trace = fallow_engine::trace::trace_clone(report, root, file, line);
+    let location_trace = crate::trace::trace_clone(report, root, file, line);
     let matched_location = location_trace
         .matched_instance
         .as_ref()
@@ -476,13 +471,13 @@ pub fn benchmark_trace_clone_compact_json(
         .iter()
         .map(|group| group.instances.len())
         .sum();
-    let location_json =
-        crate::serialize_trace_clone_programmatic_json(TraceCloneProgrammaticOutput {
+    let location_json = crate::programmatic::serialize_trace_clone_programmatic_json(
+        TraceCloneProgrammaticOutput {
             output: location_trace,
-        })?;
+        },
+    )?;
 
-    let fingerprint_trace =
-        fallow_engine::trace::trace_clone_by_fingerprint(report, root, fingerprint);
+    let fingerprint_trace = crate::trace::trace_clone_by_fingerprint(report, root, fingerprint);
     if fingerprint_trace.matched_instance.is_none() {
         return Err(benchmark_trace_target_missing(fingerprint));
     }
@@ -497,10 +492,11 @@ pub fn benchmark_trace_clone_compact_json(
         .iter()
         .map(|group| group.instances.len())
         .sum();
-    let fingerprint_json =
-        crate::serialize_trace_clone_programmatic_json(TraceCloneProgrammaticOutput {
+    let fingerprint_json = crate::programmatic::serialize_trace_clone_programmatic_json(
+        TraceCloneProgrammaticOutput {
             output: fingerprint_trace,
-        })?;
+        },
+    )?;
 
     let rendered_bytes = compact_json_len(&[location_json, fingerprint_json])?;
     Ok(TraceCloneBenchmarkResult {
@@ -570,7 +566,7 @@ fn validate_trace_clone_target(target: &TraceCloneTarget) -> ProgrammaticResult<
 
 fn load_trace_session(
     resolved: &ProgrammaticAnalysisContext,
-    analysis: &fallow_engine::programmatic::AnalysisOptions,
+    analysis: &crate::programmatic::AnalysisOptions,
     run: &ResolvedRun,
 ) -> ProgrammaticResult<AnalysisSession> {
     let session = super::dead_code::load_dead_code_session(
@@ -611,7 +607,7 @@ mod benchmark_tests {
     use std::fmt::Write as _;
     use std::fs;
 
-    use fallow_engine::duplicates::CloneFingerprintSet;
+    use crate::duplicates::CloneFingerprintSet;
 
     use super::*;
 

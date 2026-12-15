@@ -9,6 +9,8 @@ mod client;
 use fallow_engine::type_aware_manifest as manifest;
 #[cfg(feature = "mutation")]
 mod mutant_typecheck;
+#[cfg(feature = "mutation")]
+pub mod mutation;
 mod transport;
 
 use fallow_engine::session::AnalysisSession;

@@ -1,8 +1,8 @@
 //! The duplication detector runs of `fallow dupes`, and the audit view of
 //! their result.
 
-use fallow_api::audit_run::DuplicationView;
 use fallow_config::ResolvedConfig;
+use fallow_engine::audit::audit_run::DuplicationView;
 use fallow_engine::duplicates::{AuditDupeDeltaSlot, DuplicationAnalysis, SharedParseTokens};
 
 use std::process::ExitCode;

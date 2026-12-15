@@ -6,8 +6,8 @@ use fallow_config::{PlannedAnalysis, ResolvedConfig, Severity};
 use fallow_types::results::AnalysisResults;
 use rustc_hash::FxHashSet;
 
-use crate::AuditOptions;
-use fallow_engine::programmatic::{AnalysisOptions, TypeAwareOptions, run};
+use crate::programmatic::AuditOptions;
+use crate::programmatic::{AnalysisOptions, TypeAwareOptions, run};
 
 /// The inputs of one base pass under the config of the base commit.
 pub(super) struct BaseOwnConfigInput<'a> {
@@ -16,7 +16,7 @@ pub(super) struct BaseOwnConfigInput<'a> {
     pub(super) base_analysis: &'a AnalysisOptions,
     pub(super) head_root: &'a Path,
     /// The head run, for the base copy of its config file.
-    pub(super) head_run: &'a fallow_engine::resolved_run::ResolvedRun,
+    pub(super) head_run: &'a crate::resolved_run::ResolvedRun,
     /// The config file of the head run.
     pub(super) head_config_path: Option<&'a Path>,
     pub(super) base_root: &'a Path,
@@ -28,7 +28,7 @@ pub(super) struct BaseOwnConfigInput<'a> {
 
 /// The keys of the unused files and unused exports of the base under the
 /// config of the base commit (see
-/// [`crate::audit_run::AuditKeySnapshot::own_config_unused_code`]).
+/// [`crate::audit::audit_run::AuditKeySnapshot::own_config_unused_code`]).
 ///
 /// This second dead-code pass runs only when the change touched the config
 /// file of the head run, as in `fallow audit`. It returns `None` when the
@@ -37,13 +37,13 @@ pub(super) struct BaseOwnConfigInput<'a> {
 /// `unused-exports` rule off. Then the base pass with the head config is the
 /// only evidence. A finding of that pass in code that the base config ignores
 /// also counts as unused under the base config (see
-/// [`crate::audit_run::own_config_unused_code_keys`]).
+/// [`crate::audit::audit_run::own_config_unused_code_keys`]).
 pub(super) fn base_own_config_unused_code(
     input: &BaseOwnConfigInput<'_>,
 ) -> Option<FxHashSet<String>> {
     let focus = input.focus?;
     let relative =
-        crate::audit_run::config_path_under_root(input.head_config_path?, input.head_root)?;
+        crate::audit::audit_run::config_path_under_root(input.head_config_path?, input.head_root)?;
     if !focus.contains(&input.base_root.join(relative)) {
         return None;
     }
@@ -70,7 +70,7 @@ pub(super) fn base_own_config_unused_code(
     };
     let subanalyses = super::run_audit_subanalyses(&options, &analysis, Some(focus), true).ok()?;
     let dead_code = subanalyses.dead_code?;
-    Some(crate::audit_run::own_config_unused_code_keys(
+    Some(crate::audit::audit_run::own_config_unused_code_keys(
         &dead_code.output.results,
         &own_config,
         input.base_results,
@@ -79,19 +79,17 @@ pub(super) fn base_own_config_unused_code(
 }
 
 /// The base run with the base copy of the head config file, by the rule of
-/// [`fallow_engine::resolved_run::BaseConfig::BaseCopy`]. `None` when the
+/// [`crate::resolved_run::BaseConfig::BaseCopy`]. `None` when the
 /// base config does not resolve.
-fn base_copy_run(
-    input: &BaseOwnConfigInput<'_>,
-) -> Option<fallow_engine::resolved_run::ResolvedRun> {
-    fallow_engine::resolved_run::resolve_base_run(
+fn base_copy_run(input: &BaseOwnConfigInput<'_>) -> Option<crate::resolved_run::ResolvedRun> {
+    crate::resolved_run::resolve_base_run(
         input.head_run,
-        fallow_engine::resolved_run::BaseSide {
+        crate::resolved_run::BaseSide {
             root: fallow_types::sourced::Given {
                 value: input.base_root.to_path_buf(),
                 origin: fallow_types::sourced::Origin::ApiOption("audit.base"),
             },
-            config: fallow_engine::resolved_run::BaseConfig::BaseCopy,
+            config: crate::resolved_run::BaseConfig::BaseCopy,
             cache_dir: None,
             snapshot: fallow_config::AnalysisSnapshot::Base,
         },

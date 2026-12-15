@@ -146,14 +146,14 @@ fn api_child() {
     let Some(root) = std::env::var_os(API_CHILD_ROOT_ENV) else {
         return;
     };
-    let options = fallow_api::DeadCodeOptions {
+    let options = fallow_engine::programmatic::DeadCodeOptions {
         analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(PathBuf::from(root)),
             ..fallow_engine::programmatic::AnalysisOptions::default()
         },
-        ..fallow_api::DeadCodeOptions::default()
+        ..fallow_engine::programmatic::DeadCodeOptions::default()
     };
-    if let Err(error) = fallow_api::run_dead_code(&options) {
+    if let Err(error) = fallow_engine::programmatic::run_dead_code(&options) {
         panic!("run_dead_code failed: {}", error.message);
     }
 }

@@ -1,10 +1,10 @@
 //! JSON protocol serializers for typed programmatic runtime output.
 //!
-//! Runtime entry points return typed output from [`crate::runtime`]. CLI, MCP,
+//! Runtime entry points return typed output from [`crate::programmatic::runtime`]. CLI, MCP,
 //! NAPI, and other protocol surfaces call these serializers at their JSON
 //! boundary.
 
-use fallow_engine::duplicates::EngineCloneMetadata;
+use crate::duplicates::EngineCloneMetadata;
 use fallow_output::ProgrammaticError;
 use fallow_output::runtime_output::{
     ArchitectureProgrammaticOutput, AuditProgrammaticOutput, BoundaryViolationsProgrammaticOutput,
@@ -86,7 +86,7 @@ pub fn serialize_combined_programmatic_json(
     }
     fallow_output::combined_output::combined_render_model(
         fallow_output::combined_output::CombinedJsonOutputInput {
-            package_baselines: fallow_engine::change_scope::first_package_baselines([
+            package_baselines: crate::change_scope::first_package_baselines([
                 dead_code
                     .as_ref()
                     .map(|run| run.output.package_baselines.as_slice()),
@@ -320,14 +320,14 @@ fn serialize_audit_dead_code(
     })?;
     if let Some(base) = base_snapshot {
         if has_persisted_introduced_flags(&json) {
-            crate::audit_keys::annotate_stale_suppressions_json(
+            crate::audit::audit_keys::annotate_stale_suppressions_json(
                 &mut json,
                 &output.output.results,
                 &output.root,
                 &base.dead_code,
             );
         } else {
-            crate::audit_keys::annotate_dead_code_json(
+            crate::audit::audit_keys::annotate_dead_code_json(
                 &mut json,
                 &output.output.results,
                 &output.root,
@@ -378,7 +378,7 @@ fn serialize_audit_complexity(
     let root_prefix = format!("{}/", output.root.display());
     strip_root_prefix(&mut json, &root_prefix);
     if let Some(base) = base_snapshot {
-        crate::audit_keys::annotate_health_json(
+        crate::audit::audit_keys::annotate_health_json(
             &mut json,
             &output.report,
             &output.root,
@@ -411,7 +411,7 @@ fn annotate_audit_duplication_json(
     };
     for (item, group) in items.iter_mut().zip(&output.output.report.clone_groups) {
         if let serde_json::Value::Object(map) = item {
-            let key = crate::audit_keys::dupe_group_key(&group.group, &output.root);
+            let key = crate::audit::audit_keys::dupe_group_key(&group.group, &output.root);
             map.insert(
                 "introduced".to_string(),
                 serde_json::json!(!base.contains(&key)),
@@ -758,7 +758,7 @@ fn group_by_mode_from_label(label: &str) -> Option<GroupByMode> {
 #[cfg(test)]
 mod tests {
     use super::{serialize_audit_dead_code, serialize_combined_programmatic_json};
-    use fallow_engine::duplicates::EngineCloneMetadata;
+    use crate::duplicates::EngineCloneMetadata;
     use fallow_output::dupes_output::DupesReportPayload;
     use fallow_output::runtime_output::{
         CombinedProgrammaticOutput, DeadCodeProgrammaticOutput, DuplicationProgrammaticOutput,

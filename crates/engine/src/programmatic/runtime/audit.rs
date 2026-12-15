@@ -1,31 +1,31 @@
-use fallow_engine::duplicates::EngineCloneMetadata;
+use crate::duplicates::EngineCloneMetadata;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use fallow_config::{PlannedAnalysis, ResolvedConfig};
-use fallow_engine::change_scope::{ChangeScope, ChangeScopeOwner};
-use fallow_engine::{
+use crate::change_scope::{ChangeScope, ChangeScopeOwner};
+use crate::{
     dead_code::DeadCodeAnalysisArtifacts,
     project_analysis::ProjectAnalysisArtifactOptions,
     repo_refs::{self, ResolvedAuditBase, TemporaryBaseWorktree},
     session::AnalysisSession,
 };
+use fallow_config::{PlannedAnalysis, ResolvedConfig};
 use fallow_output::build_audit_next_steps;
 use fallow_types::{envelope::AuditIntroduced, output::NextStep, results::AnalysisResults};
 use rustc_hash::FxHashSet;
 
-use crate::analysis_context::{
-    ProgrammaticAnalysisContext, changed_files_for_run, resolve_programmatic_analysis_context,
-};
-use crate::audit_run::{
+use crate::audit::audit_run::{
     AuditAnalyses, AuditAnalysesView, AuditBackend, AuditRun, AuditRunInput, DeadCodeView,
     DuplicationView, HealthView,
 };
-use crate::{AuditOptions, ComplexityOptions, DeadCodeOptions, DuplicationOptions};
-use fallow_engine::programmatic::AnalysisOptions;
-use fallow_engine::programmatic::run::{
+use crate::programmatic::AnalysisOptions;
+use crate::programmatic::analysis_context::{
+    ProgrammaticAnalysisContext, changed_files_for_run, resolve_programmatic_analysis_context,
+};
+use crate::programmatic::run::{
     self, AnalysisSlot, ProgrammaticEntry, ResolvedRun, RouteSettings, resolve_route_run,
 };
+use crate::programmatic::{AuditOptions, ComplexityOptions, DeadCodeOptions, DuplicationOptions};
 use fallow_output::ProgrammaticError;
 use fallow_output::audit_output::{AuditAttribution, AuditSummary, AuditVerdict};
 use fallow_output::runtime_output::AuditProgrammaticOutput;
@@ -41,7 +41,7 @@ use super::{
 
 /// Run changed-code audit through typed programmatic runners.
 ///
-/// The audit itself is [`crate::audit_run::run`], the same implementation as
+/// The audit itself is [`crate::audit::audit_run::run`], the same implementation as
 /// `fallow audit`. This function supplies the typed runners and builds the
 /// programmatic output.
 ///
@@ -55,7 +55,7 @@ use super::{
 /// names and that does not exist (see [`super::CONFIG_BASELINE_MISSING`]), or
 /// analysis failures. When the environment, `audit.typeAware` or
 /// `typeAware.enabled` turns on type-aware analysis that the options leave
-/// off, it returns [`fallow_engine::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED`].
+/// off, it returns [`crate::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED`].
 pub fn run_audit(
     options: &AuditOptions,
 ) -> ProgrammaticResult<AuditProgrammaticOutput<EngineCloneMetadata>> {
@@ -103,7 +103,7 @@ pub fn run_audit(
         analyses,
         outcome,
         changed_files: _,
-    }) = crate::audit_run::run(
+    }) = crate::audit::audit_run::run(
         &backend,
         AuditRunInput {
             root: resolved.root(),
@@ -135,10 +135,10 @@ pub fn run_audit(
         .then_some(&outcome.comparison);
     annotate_audit_duplication(head.duplication.as_mut(), base, config);
     let next_steps = audit_next_steps(head.dead_code.as_ref(), head.complexity.as_ref());
-    let base_snapshot = crate::audit_run::programmatic_base_snapshot(&outcome);
+    let base_snapshot = crate::audit::audit_run::programmatic_base_snapshot(&outcome);
     let cleared_complexity = head.complexity.as_ref().and_then(|health| {
         let base = outcome.base_snapshot.as_ref();
-        crate::audit_run::cleared_complexity(base, &health.split_facts, &health.root)
+        crate::audit::audit_run::cleared_complexity(base, &health.split_facts, &health.root)
     });
 
     Ok(AuditProgrammaticOutput {
@@ -222,11 +222,14 @@ impl<'a> AuditBackend for ProgrammaticAuditBackend<'a> {
     fn workspace_scope(
         &self,
         workspaces: &[fallow_config::WorkspaceInfo],
-    ) -> Option<fallow_engine::workspace_scope::WorkspaceScope> {
+    ) -> Option<crate::workspace_scope::WorkspaceScope> {
         // The head run already reported an invalid workspace selection.
-        crate::analysis_context::workspace_roots_for_session(self.resolved, workspaces)
-            .ok()
-            .flatten()
+        crate::programmatic::analysis_context::workspace_roots_for_session(
+            self.resolved,
+            workspaces,
+        )
+        .ok()
+        .flatten()
     }
 
     fn create_base_checkout(
@@ -265,7 +268,7 @@ impl<'a> AuditBackend for ProgrammaticAuditBackend<'a> {
             explain: false,
             ..self.options.analysis.clone()
         };
-        let coverage = crate::audit_run::base_coverage_inputs(
+        let coverage = crate::audit::audit_run::base_coverage_inputs(
             head_root,
             self.options.coverage.as_deref(),
             self.options.coverage_root.as_deref(),
@@ -276,14 +279,14 @@ impl<'a> AuditBackend for ProgrammaticAuditBackend<'a> {
             ..self.options.clone()
         };
         let resolved = audit_section_context(&base_analysis)?;
-        let base_run = fallow_engine::resolved_run::resolve_base_run_with_head_decisions(
+        let base_run = crate::resolved_run::resolve_base_run_with_head_decisions(
             self.run,
-            fallow_engine::resolved_run::BaseSide::base(
+            crate::resolved_run::BaseSide::base(
                 fallow_types::sourced::Given {
                     value: base_root.to_path_buf(),
                     origin: fallow_types::sourced::Origin::ApiOption("audit.base"),
                 },
-                fallow_engine::resolved_run::BaseConfig::Head,
+                crate::resolved_run::BaseConfig::Head,
                 None,
             ),
         )
@@ -439,7 +442,7 @@ fn annotate_audit_duplication(
     duplication: Option<
         &mut fallow_output::runtime_output::DuplicationProgrammaticOutput<EngineCloneMetadata>,
     >,
-    base: Option<&crate::audit_keys::AuditComparison>,
+    base: Option<&crate::audit::audit_keys::AuditComparison>,
     config: &ResolvedConfig,
 ) {
     let Some(duplication) = duplication else {
@@ -448,7 +451,7 @@ fn annotate_audit_duplication(
     let report = &mut duplication.output.report;
     for finding in &mut report.clone_groups {
         finding.effective_severity =
-            crate::audit_run::clone_group_effective_severity(config, &finding.group);
+            crate::audit::audit_run::clone_group_effective_severity(config, &finding.group);
     }
     let Some(comparison) = base else {
         return;
@@ -488,7 +491,7 @@ fn load_audit_baselines(
 
 fn validate_audit_api_options(options: &AuditOptions) -> ProgrammaticResult<()> {
     if let Err(err) =
-        fallow_engine::health::validate_coverage_root_absolute(options.coverage_root.as_deref())
+        crate::health::validate_coverage_root_absolute(options.coverage_root.as_deref())
     {
         return Err(ProgrammaticError::new(err, 2)
             .with_code("FALLOW_INVALID_COVERAGE_ROOT")
@@ -540,7 +543,7 @@ pub fn resolve_audit_run(
         },
         RouteSettings {
             include_entry_exports: options.include_entry_exports,
-            audit_base: crate::run::named_audit_base(options),
+            audit_base: crate::programmatic::run::named_audit_base(options),
         },
     )
 }
@@ -616,7 +619,7 @@ struct AuditSubanalyses {
     /// `None` when the audit skips the health domain.
     complexity: Option<fallow_output::runtime_output::HealthProgrammaticOutput>,
     /// Pre-scope base keys captured before change filtering.
-    unscoped_keys: Option<crate::audit_run::UnscopedKeys>,
+    unscoped_keys: Option<crate::audit::audit_run::UnscopedKeys>,
 }
 
 struct AuditSubanalysisOptions {
@@ -882,8 +885,8 @@ struct ProjectArtifactAuditOutput {
     dead_code: fallow_output::runtime_output::DeadCodeProgrammaticOutput,
     duplication: fallow_output::runtime_output::DuplicationProgrammaticOutput<EngineCloneMetadata>,
     dead_code_artifacts: Option<DeadCodeAnalysisArtifacts>,
-    duplication_artifacts: Option<fallow_engine::duplicates::DuplicationReport>,
-    unscoped_keys: Option<crate::audit_run::UnscopedKeys>,
+    duplication_artifacts: Option<crate::duplicates::DuplicationReport>,
+    unscoped_keys: Option<crate::audit::audit_run::UnscopedKeys>,
 }
 
 fn run_dead_code_and_duplication_with_project_artifacts(
@@ -1009,7 +1012,7 @@ fn run_dead_code_and_health_with_session(
 ) -> ProgrammaticResult<(
     fallow_output::runtime_output::DeadCodeProgrammaticOutput,
     fallow_output::runtime_output::HealthProgrammaticOutput,
-    Option<crate::audit_run::UnscopedKeys>,
+    Option<crate::audit::audit_run::UnscopedKeys>,
 )> {
     let reuse_dead_code_artifacts =
         health_may_consume_dead_code_artifacts(complexity_options, session.config());
@@ -1059,7 +1062,7 @@ fn audit_next_steps(
     let input = fallow_output::build_audit_next_steps_input(
         dead_code.map(|dead_code| (&dead_code.output.results, dead_code.root.as_path())),
         complexity.map(|complexity| &complexity.report),
-        crate::next_steps::suggestions_enabled(),
+        crate::programmatic::next_steps::suggestions_enabled(),
     );
     build_audit_next_steps(&input)
 }
@@ -1075,7 +1078,7 @@ mod own_config;
 pub(super) fn run_fixture_audit(
     options: &AuditOptions,
 ) -> ProgrammaticResult<AuditProgrammaticOutput<EngineCloneMetadata>> {
-    fallow_engine::thread_pool::in_audit_pool(|| run_audit(options))
+    crate::thread_pool::in_audit_pool(|| run_audit(options))
 }
 
 #[cfg(test)]

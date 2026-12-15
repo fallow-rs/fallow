@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_engine::changed_files::RenamedFile;
+use crate::changed_files::RenamedFile;
 use fallow_types::results::AnalysisResults;
 use rustc_hash::FxHashSet;
 
@@ -103,14 +103,14 @@ pub fn scope_unchanged_unused_code(
     let keep = |path: &Path, key: &String| {
         changed.contains(root, path) || base.is_some_and(|base| !base.reports_dead_code(key))
     };
-    let file_keys = crate::audit_keys::collection_keys(&results.unused_files, root);
+    let file_keys = crate::audit::audit_keys::collection_keys(&results.unused_files, root);
     let mut file_keys = file_keys.iter();
     results.unused_files.retain(|finding| {
         file_keys
             .next()
             .is_some_and(|key| keep(&finding.file.path, key))
     });
-    let export_keys = crate::audit_keys::collection_keys(&results.unused_exports, root);
+    let export_keys = crate::audit::audit_keys::collection_keys(&results.unused_exports, root);
     let mut export_keys = export_keys.iter();
     results.unused_exports.retain(|finding| {
         export_keys
@@ -125,15 +125,14 @@ pub fn scope_unchanged_unused_code(
 /// which reports findings that moved with a file as introduced.
 #[must_use]
 pub fn renamed_files(root: &Path, base_ref: &str) -> Vec<RenamedFile> {
-    fallow_engine::changed_files::try_get_renamed_files(root, base_ref).unwrap_or_default()
+    crate::changed_files::try_get_renamed_files(root, base_ref).unwrap_or_default()
 }
 
 /// Detect renames from an inherited base commit to the working tree, including
 /// direct moves from `MERGE_HEAD` during a pending `--no-commit` merge.
 #[must_use]
 pub(super) fn inherited_renamed_files(root: &Path, inherited_ref: &str) -> Vec<RenamedFile> {
-    fallow_engine::changed_files::try_get_renamed_files_from_commit(root, inherited_ref)
-        .unwrap_or_default()
+    crate::changed_files::try_get_renamed_files_from_commit(root, inherited_ref).unwrap_or_default()
 }
 
 /// The files the base pass covers: the changed files plus the pre-rename path
@@ -231,9 +230,9 @@ pub fn base_coverage_inputs(
 ) -> BaseCoverageInputs {
     let canonical_root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let coverage = coverage.map_or_else(
-        || fallow_engine::health::scoring::auto_detect_coverage(&canonical_root),
+        || crate::health::scoring::auto_detect_coverage(&canonical_root),
         |coverage| {
-            Some(fallow_engine::health::scoring::resolve_relative_to_root(
+            Some(crate::health::scoring::resolve_relative_to_root(
                 coverage,
                 Some(&canonical_root),
             ))

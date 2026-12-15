@@ -2457,11 +2457,11 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
         ))
         .collect(),
         public_api_in_every_base: None,
-        public_api_signatures: Some(fallow_api::public_signature_coverage::PublicSignatureSide {
+        public_api_signatures: Some(fallow_engine::programmatic::public_signature_coverage::PublicSignatureSide {
             entry_points: [
                 (
                     "src/index.ts".to_string(),
-                    fallow_api::public_signature_coverage::EntryPointSignatures {
+                    fallow_engine::programmatic::public_signature_coverage::EntryPointSignatures {
                         gap: None,
                         bin_script: false,
                         signatures: vec![
@@ -2473,8 +2473,8 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
                 ),
                 (
                     "src/broken.ts".to_string(),
-                    fallow_api::public_signature_coverage::EntryPointSignatures {
-                        gap: Some(fallow_api::public_signature_coverage::SignatureGap {
+                    fallow_engine::programmatic::public_signature_coverage::EntryPointSignatures {
+                        gap: Some(fallow_engine::programmatic::public_signature_coverage::SignatureGap {
                             reason: "blocking-diagnostics".to_string(),
                             project: Some("tsconfig.broken.json".to_string()),
                         }),
@@ -2488,29 +2488,29 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
             .collect(),
             wildcard_packages: std::collections::BTreeMap::new(),
         }),
-        accepted_dupe_groups: vec![fallow_api::diff_risk::clones::AcceptedCloneGroup {
+        accepted_dupe_groups: vec![fallow_engine::diff_risk::clones::AcceptedCloneGroup {
             key: "dup:0bbbe8b1:2".to_string(),
             instances: vec![
-                fallow_api::diff_risk::clones::CloneSpan {
+                fallow_engine::diff_risk::clones::CloneSpan {
                     path: "src/c.ts".to_string(),
                     start_line: 1,
                     end_line: 10,
                 },
-                fallow_api::diff_risk::clones::CloneSpan {
+                fallow_engine::diff_risk::clones::CloneSpan {
                     path: "src/d.ts".to_string(),
                     start_line: 4,
                     end_line: 13,
                 },
             ],
         }],
-        dupe_groups: vec![fallow_api::diff_risk::clones::BaseCloneGroup {
+        dupe_groups: vec![fallow_engine::diff_risk::clones::BaseCloneGroup {
             instances: vec![
-                fallow_api::diff_risk::clones::CloneSpan {
+                fallow_engine::diff_risk::clones::CloneSpan {
                     path: "src/a.ts".to_string(),
                     start_line: 3,
                     end_line: 12,
                 },
-                fallow_api::diff_risk::clones::CloneSpan {
+                fallow_engine::diff_risk::clones::CloneSpan {
                     path: "src/b.ts".to_string(),
                     start_line: 7,
                     end_line: 16,
@@ -4776,8 +4776,8 @@ fn audit_envelope_states_a_failed_type_aware_completeness_gate() {
 }
 
 /// Base complexity values with every field set, for cache round trips.
-fn sample_complexity_metrics() -> fallow_api::audit_keys::ComplexityMetrics {
-    fallow_api::audit_keys::ComplexityMetrics {
+fn sample_complexity_metrics() -> fallow_engine::audit::audit_keys::ComplexityMetrics {
+    fallow_engine::audit::audit_keys::ComplexityMetrics {
         line: 3,
         cyclomatic: 17,
         cognitive: 16,

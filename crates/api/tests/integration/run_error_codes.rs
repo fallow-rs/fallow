@@ -9,13 +9,13 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_api::{
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::{
     AuditOptions, CombinedOptions, ComplexityOptions, DeadCodeOptions, DuplicationOptions,
     FeatureFlagsOptions, FeatureFlagsRetirementOptions, ListBoundariesOptions, ProjectInfoOptions,
     load_health_config, run_combined, run_dead_code, run_duplication, run_feature_flags,
     run_health, run_list_boundaries, run_project_info,
 };
-use fallow_engine::programmatic::AnalysisOptions;
 use fallow_mutation_runner::{MutationRunOptions, MutationRunScope, plan_mutation};
 use fallow_output::ProgrammaticError;
 

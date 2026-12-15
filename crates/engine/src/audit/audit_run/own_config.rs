@@ -6,7 +6,7 @@ use fallow_config::{ResolvedConfig, Severity};
 use fallow_types::results::AnalysisResults;
 use rustc_hash::FxHashSet;
 
-use crate::audit_keys::collection_keys;
+use crate::audit::audit_keys::collection_keys;
 
 /// The path of the config file `config_path`, relative to `root`.
 ///

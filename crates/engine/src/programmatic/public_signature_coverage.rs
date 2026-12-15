@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use fallow_engine::project_analysis::PublicApiEntryPoints;
+use crate::project_analysis::PublicApiEntryPoints;
 use fallow_output::{PublicApiSignatureCoverage, SkippedSignatureEntryPoint};
 use rustc_hash::FxHashMap;
 
@@ -20,7 +20,8 @@ const DECLARATION_FILE: &str = "declaration-file";
 /// The reason for an `exports` subpath with a `*`. It has no source file.
 const WILDCARD_SUBPATH: &str = "wildcard-subpath";
 /// The reason for an entry point that lost entries to the evidence limit.
-pub(crate) const EVIDENCE_LIMIT: &str = "evidence-limit";
+/// Gap reason when signature evidence exceeds the limit.
+pub const EVIDENCE_LIMIT: &str = "evidence-limit";
 /// The reason when a side has no signature result.
 const SIGNATURES_UNAVAILABLE: &str = "signatures-unavailable";
 /// The companion reason for an entry point that no project owns.
@@ -83,7 +84,7 @@ impl PublicSignatureSide {
         let entry_points = std::mem::take(&mut self.entry_points);
         for (path, mut evidence) in entry_points {
             for (key, _) in &mut evidence.signatures {
-                *key = crate::audit_keys::remap_public_export_key(key, rename_map);
+                *key = crate::audit::audit_keys::remap_public_export_key(key, rename_map);
             }
             evidence.signatures.sort_unstable();
             evidence.signatures.dedup();
@@ -152,7 +153,7 @@ pub fn public_signature_side(
         };
         signatures.bin_script = entry_points.bin_scripts.contains(path);
         side.entry_points.insert(
-            fallow_engine::module_graph::relative_key_path(path, root),
+            crate::module_graph::relative_key_path(path, root),
             signatures,
         );
     }
@@ -240,7 +241,7 @@ pub fn compare_public_signatures(
         .collect::<Vec<_>>();
     let base_refs = base_sets.iter().collect::<Vec<_>>();
     SignatureComparison {
-        changed: crate::review_deltas::public_api_signature_changes(
+        changed: crate::programmatic::review_deltas::public_api_signature_changes(
             Some(&head_set),
             Some(&base_refs),
         ),

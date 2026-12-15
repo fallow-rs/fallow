@@ -238,7 +238,8 @@ struct PlannedResponse {
     api_surface: Option<ApiSurfaceResult>,
     api_surface_mutation: Option<ApiSurfaceMutation>,
     type_coupling: Option<TypeCouplingReport>,
-    public_signatures: Option<Vec<crate::public_signature_coverage::EntryPointSignatures>>,
+    public_signatures:
+        Option<Vec<fallow_engine::programmatic::public_signature_coverage::EntryPointSignatures>>,
     query_summaries: Vec<SemanticQuerySummary>,
 }
 

@@ -35,7 +35,7 @@ fn parse<P: DeserializeOwned>(params: &Value) -> Result<P, String> {
 }
 
 /// The entry of `resolve_audit_run` for the audit options of a call.
-fn audit_entry(options: &fallow_api::AuditOptions) -> ProgrammaticEntry {
+fn audit_entry(options: &fallow_engine::programmatic::AuditOptions) -> ProgrammaticEntry {
     ProgrammaticEntry::Audit {
         dead_code: options.dead_code,
         duplication: options.duplication,
@@ -173,7 +173,7 @@ fn audit_row(params: &Value, env: EnvSnapshot, change: impl Fn(&mut AnalysisOpti
         Err(message) => return RowResult::Failed(message),
     };
     change(&mut options.analysis);
-    match fallow_api::run::resolve_audit_head_run(&options) {
+    match fallow_engine::programmatic::run::resolve_audit_head_run(&options) {
         Ok(run) => RowResult::Run(Box::new(run)),
         Err(err) => RowResult::Failed(err.message),
     }
@@ -804,7 +804,7 @@ fn typed_audit_base(root: &Path, params: &Value, env: &[(&str, &str)]) -> Result
     }
     let options =
         audit::audit_options_from_params(&parse(&call)?, None, EnvSnapshot::from_pairs(env, None))?;
-    fallow_engine::thread_pool::in_audit_pool(|| fallow_api::run_audit(&options))
+    fallow_engine::thread_pool::in_audit_pool(|| fallow_engine::programmatic::run_audit(&options))
         .map(|output| output.base_ref)
         .map_err(|err| err.message)
 }

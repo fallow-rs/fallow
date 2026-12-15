@@ -1,7 +1,7 @@
 //! The baseline files that a typed run applies.
 //!
 //! The typed runners pick each file with the rules of the CLI (see
-//! `fallow_engine::baseline::effective_baseline`): an explicit baseline, then
+//! `crate::baseline::effective_baseline`): an explicit baseline, then
 //! `AnalysisOptions::no_baseline`, then the `baselines` section. The entry point of a run records the
 //! files on its [`ProgrammaticAnalysisContext`], and each analysis reads its
 //! file from there. A base pass of audit has its own context, so it loads no
@@ -9,13 +9,13 @@
 
 use std::path::Path;
 
-use fallow_config::FallowConfig;
-use fallow_engine::baseline::{
+use crate::baseline::{
     BaselineConfigKeys, BaselineKind, BaselineRequest, EffectiveBaseline, effective_baseline,
 };
+use fallow_config::FallowConfig;
 
 use super::ProgrammaticResult;
-use crate::analysis_context::ProgrammaticAnalysisContext;
+use crate::programmatic::analysis_context::ProgrammaticAnalysisContext;
 use fallow_output::ProgrammaticError;
 
 /// Error code of a typed run when a config key names a baseline file that
@@ -105,7 +105,7 @@ fn missing_file_error(
     kind: BaselineKind,
     keys: BaselineConfigKeys<'_>,
 ) -> ProgrammaticError {
-    let key = fallow_engine::baseline::configured_baseline_key(kind, keys).unwrap_or("baselines");
+    let key = crate::baseline::configured_baseline_key(kind, keys).unwrap_or("baselines");
     ProgrammaticError::new(message, 2)
         .with_code(CONFIG_BASELINE_MISSING)
         .with_context(key)

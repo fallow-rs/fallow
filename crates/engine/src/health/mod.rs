@@ -372,18 +372,30 @@ impl HealthGateOptions {
 /// Input for deriving effective health sections from command-neutral flags.
 #[derive(Debug, Clone)]
 pub struct HealthSectionOptions {
-    output: OutputFormat,
-    complexity: bool,
-    file_scores: bool,
-    coverage_gaps: bool,
-    shallow_directories: bool,
-    hotspots: bool,
-    targets: bool,
-    css: bool,
-    score: bool,
-    score_gate: bool,
-    snapshot_requested: bool,
-    trend: bool,
+    /// Requested output format; `Badge` implies the score section.
+    pub output: fallow_types::output_format::OutputFormat,
+    /// The complexity findings section was requested.
+    pub complexity: bool,
+    /// The per-file score section was requested.
+    pub file_scores: bool,
+    /// The coverage-gap section was requested.
+    pub coverage_gaps: bool,
+    /// The churn hotspot section was requested.
+    pub hotspots: bool,
+    /// Report shallow directories.
+    pub shallow_directories: bool,
+    /// The refactoring targets section was requested.
+    pub targets: bool,
+    /// CSS / styling health was requested.
+    pub css: bool,
+    /// The overall health score was requested.
+    pub score: bool,
+    /// A score gate is active; implies the score section.
+    pub score_gate: bool,
+    /// A snapshot write was requested; forces full hidden inputs.
+    pub snapshot_requested: bool,
+    /// Trend output was requested; implies score and hotspot inputs.
+    pub trend: bool,
 }
 
 /// Derived section selection for health runs.
@@ -648,7 +660,7 @@ pub struct HealthExecutionOptions<'a> {
 
 /// Derive effective health section flags for CLI and embedders.
 #[must_use]
-fn derive_health_sections(options: &HealthSectionOptions) -> DerivedHealthSections {
+pub fn derive_health_sections(options: &HealthSectionOptions) -> DerivedHealthSections {
     let score = options.score
         || options.score_gate
         || options.trend

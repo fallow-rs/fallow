@@ -48,7 +48,7 @@ use fallow_output::{
 use fallow_types::output_dead_code::EffectiveSeverity;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::audit_keys::{health_finding_key, remap_key_for_renames};
+use crate::audit::audit_keys::{health_finding_key, remap_key_for_renames};
 
 /// Metric values of one base complexity finding.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -281,7 +281,7 @@ pub fn complexity_baseline_keys(baseline: &ComplexityBaseline) -> FxHashSet<Stri
 /// Relocate the base findings of renamed files onto their head paths.
 ///
 /// `renames` maps base-relative old paths to head-relative new paths, as in
-/// [`crate::audit_keys::remap_keys_for_renames`]. When two keys merge, their findings join
+/// [`crate::audit::audit_keys::remap_keys_for_renames`]. When two keys merge, their findings join
 /// one list, sorted by line.
 #[must_use]
 #[expect(
@@ -405,14 +405,14 @@ pub fn demote_estimated_crap_gates(findings: &mut [fallow_output::HealthFinding]
 /// Give the gate severity `warn` to each finding in a test file, and mark it
 /// with [`AuditGateExemption::TestFile`].
 ///
-/// The shared test-path classifier ([`fallow_engine::test_paths::is_test_path`])
+/// The shared test-path classifier ([`crate::test_paths::is_test_path`])
 /// decides what a test file is: specs, test directories, end-to-end suites,
 /// mocks and fixtures. The finding stays in the report. `fallow health` does
 /// not call this, so it keeps the rule severity there.
 pub fn exempt_test_file_gates(findings: &mut [fallow_output::HealthFinding], root: &Path) {
     for finding in findings {
         let relative = finding.path.strip_prefix(root).unwrap_or(&finding.path);
-        if fallow_engine::test_paths::is_test_path(root, relative) {
+        if crate::test_paths::is_test_path(root, relative) {
             finding.violation.effective_severity = Some(EffectiveSeverity::Warn);
             finding.gate_exemption = Some(AuditGateExemption::TestFile);
         }

@@ -47,7 +47,6 @@ harness = false
 [dev-dependencies]
 fallow-coverage-runner = { workspace = true, features = ["commands"] }
 criterion = { workspace = true }
-fallow-api = { workspace = true, default-features = true, features = ["testing"] }
 fallow-cli = { version = "3.58.0", path = "../cli" }
 fallow-config = { workspace = true }
 fallow-engine = { workspace = true, default-features = true, features = ["testing"] }

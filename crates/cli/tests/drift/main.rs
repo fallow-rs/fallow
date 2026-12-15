@@ -461,7 +461,7 @@ fn i2_finding_sets_agree_across_surfaces() {
     });
 }
 
-/// I2 for `fallow architecture`: the CLI, `fallow_api::run_architecture` and
+/// I2 for `fallow architecture`: the CLI, `fallow_engine::programmatic::run_architecture` and
 /// both paths of the MCP `check_architecture` tool report the same findings
 /// with the same finding ids, all under `kind: "architecture"`.
 #[test]
@@ -917,10 +917,10 @@ fn type_aware_config_agrees_across_surfaces() {
             .unwrap_or_else(|err| panic!("{err}"));
         assert_api_refuses(
             config,
-            fallow_api::run_audit(&fallow_api::AuditOptions {
+            fallow_engine::programmatic::run_audit(&fallow_engine::programmatic::AuditOptions {
                 analysis: api_analysis(root),
                 base: Some(surfaces::AUDIT_BASE_REF.to_string()),
-                ..fallow_api::AuditOptions::default()
+                ..fallow_engine::programmatic::AuditOptions::default()
             })
             .map(drop),
         );
@@ -953,18 +953,22 @@ fn type_aware_config_agrees_across_surfaces() {
         }
         assert_api_refuses(
             config,
-            fallow_api::run_dead_code(&fallow_api::DeadCodeOptions {
-                analysis: api_analysis(root),
-                ..fallow_api::DeadCodeOptions::default()
-            })
+            fallow_engine::programmatic::run_dead_code(
+                &fallow_engine::programmatic::DeadCodeOptions {
+                    analysis: api_analysis(root),
+                    ..fallow_engine::programmatic::DeadCodeOptions::default()
+                },
+            )
             .map(drop),
         );
         assert_api_refuses(
             config,
-            fallow_api::run_health(&fallow_api::ComplexityOptions {
-                analysis: api_analysis(root),
-                ..fallow_api::ComplexityOptions::default()
-            })
+            fallow_engine::programmatic::run_health(
+                &fallow_engine::programmatic::ComplexityOptions {
+                    analysis: api_analysis(root),
+                    ..fallow_engine::programmatic::ComplexityOptions::default()
+                },
+            )
             .map(drop),
         );
     }
@@ -1199,11 +1203,13 @@ fn assert_trace_export_agrees(config: &str, root: &std::path::Path) {
     }
     assert_api_refuses(
         config,
-        fallow_api::run_trace_export(&fallow_api::TraceExportOptions {
-            analysis: api_analysis(root),
-            file: file.to_string(),
-            export_name: export.to_string(),
-        })
+        fallow_engine::programmatic::run_trace_export(
+            &fallow_engine::programmatic::TraceExportOptions {
+                analysis: api_analysis(root),
+                file: file.to_string(),
+                export_name: export.to_string(),
+            },
+        )
         .map(drop),
     );
 }
@@ -1831,7 +1837,7 @@ fn audit_control_model(change_manifest: bool) -> ProjectModel {
 const KEPT_OUTSIDE_CHANGED_FILES: [&str; 2] = ["unused_files", "unused_exports"];
 
 /// The dead-code kinds of the model whose finding can move with its code to
-/// another file (the movable rules of `fallow_api::audit_moved`).
+/// another file (the movable rules of `fallow_engine::audit::audit_moved`).
 const MOVABLE_KINDS: [&str; 2] = ["unused_exports", "unused_types"];
 
 /// The split that I4 expects, built without the audit code: the head
@@ -1894,7 +1900,7 @@ fn expected_audit_split(project: &Project) -> AuditKeys {
         &fallow_engine::changed_files::try_get_changed_diff(&project.root, BASE_REF)
             .expect("read the diff of the case"),
     );
-    let change = fallow_api::audit_run::CloneChange {
+    let change = fallow_engine::audit::audit_run::CloneChange {
         root: &project.root,
         diff: &diff,
         renames: &renamed,
@@ -1926,7 +1932,12 @@ fn expected_audit_split(project: &Project) -> AuditKeys {
             key.kind == keys::DUPLICATION_KIND && !clone_holds_added_line(&key.symbol, &added);
         let edited_clone = key.kind == keys::DUPLICATION_KIND
             && clone_spans(&key.symbol).is_some_and(|spans| {
-                fallow_api::audit_run::edits_base_clone(&spans, &change, &base_clones, min_lines)
+                fallow_engine::audit::audit_run::edits_base_clone(
+                    &spans,
+                    &change,
+                    &base_clones,
+                    min_lines,
+                )
             });
         if untouched_clone || edited_clone || in_base {
             expected.inherited.insert(key);
@@ -2171,7 +2182,7 @@ fn i3_combined_sections_equal_standalone_commands() {
 
 /// Compare each section of bare `fallow` with its standalone command, both
 /// with the same baseline of each analysis. Without baselines, also compare
-/// `fallow_api::run_combined` against bare `fallow`.
+/// `fallow_engine::programmatic::run_combined` against bare `fallow`.
 fn combined_sections_agree(project: &Project, baselines: Option<&[PathBuf; 3]>) -> Verdict {
     let cli_envelope = cli_combined(&project.root, baselines);
     let sections = combined_keys(&cli_envelope);

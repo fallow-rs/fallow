@@ -1,5 +1,5 @@
 //! The unmatched config pattern entries (`ignoreFindings`,
-//! `ignoreDependencies`) of `fallow_api::run_audit`, the audit behind the MCP
+//! `ignoreDependencies`) of `fallow_engine::programmatic::run_audit`, the audit behind the MCP
 //! typed route. They must agree with `fallow audit --format json`, which
 //! carries them in `workspace_diagnostics[]`.
 
@@ -8,9 +8,9 @@
     reason = "tests use expect to keep fixture setup concise"
 )]
 
-use fallow_api::{AuditOptions, serialize_audit_programmatic_json};
 use fallow_config::AuditGate;
 use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::{AuditOptions, serialize_audit_programmatic_json};
 use serde_json::Value;
 
 use crate::common::{commit, git, run_audit, write};

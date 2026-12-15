@@ -2,13 +2,13 @@
 
 use std::path::PathBuf;
 
-use fallow_engine::repo_refs::ResolvedAuditBase;
+use crate::repo_refs::ResolvedAuditBase;
 
 use super::ProgrammaticResult;
-use crate::AuditOptions;
-use crate::run::named_audit_base;
-use fallow_engine::programmatic::audit_base::{AuditBaseError, AuditBaseOrigin};
-use fallow_engine::programmatic::run::{self, ProgrammaticEntry, RouteSettings};
+use crate::programmatic::AuditOptions;
+use crate::programmatic::audit_base::{AuditBaseError, AuditBaseOrigin};
+use crate::programmatic::run::named_audit_base;
+use crate::programmatic::run::{self, ProgrammaticEntry, RouteSettings};
 use fallow_output::ProgrammaticError;
 
 /// Resolve the base ref of `options`: the base that the caller names, then
@@ -34,14 +34,14 @@ pub(super) fn resolve_audit_base_ref(
             audit_base: named_audit_base(options),
         },
     );
-    let decision = fallow_engine::resolved_run::decide_audit_base(&inputs);
+    let decision = crate::resolved_run::decide_audit_base(&inputs);
     let root = options
         .analysis
         .root
         .clone()
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-    fallow_engine::programmatic::audit_base::resolve_audit_base_decided(&root, &decision).map_err(
-        |error| match error {
+    crate::programmatic::audit_base::resolve_audit_base_decided(&root, &decision).map_err(|error| {
+        match error {
             AuditBaseError::InvalidRef {
                 origin,
                 value,
@@ -59,6 +59,6 @@ pub(super) fn resolve_audit_base_ref(
             )
             .with_code("FALLOW_AUDIT_BASE_NOT_FOUND")
             .with_context("audit.base"),
-        },
-    )
+        }
+    })
 }

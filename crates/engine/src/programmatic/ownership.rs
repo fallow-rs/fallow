@@ -13,9 +13,9 @@ use std::path::Path;
 use fallow_output::{OWNER_GROUP_CAP, OwnerGroupFact, OwnershipFacts, OwnershipSliceFact};
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::codeowners::{CodeOwners, UNOWNED_LABEL};
+use crate::module_graph::PartitionOrderPaths;
 use fallow_config::ResolvedConfig;
-use fallow_engine::codeowners::{CodeOwners, UNOWNED_LABEL};
-use fallow_engine::module_graph::PartitionOrderPaths;
 
 /// Load the project CODEOWNERS file: the configured `codeowners` path when
 /// set, else the first of the standard locations.
@@ -156,7 +156,7 @@ fn slice_owners<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fallow_engine::module_graph::ReviewUnitPaths;
+    use crate::module_graph::ReviewUnitPaths;
 
     fn paths(items: &[&str]) -> Vec<String> {
         items.iter().map(|item| (*item).to_string()).collect()

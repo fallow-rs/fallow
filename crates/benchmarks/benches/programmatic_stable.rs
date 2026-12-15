@@ -13,11 +13,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
-use fallow_api::{
-    ComplexityOptions, DeadCodeOptions, EngineHealthRunner, FeatureFlagsOptions,
-    benchmark_trace_clone_compact_json, benchmark_trace_graph_family_compact_json,
-    run_circular_dependencies, run_feature_flags, run_health_with_runner,
-};
 use fallow_cli::{
     AuditReviewBenchmarkCorpus, InspectBenchmarkCorpus, SecurityBlindSpotsBenchmarkResult,
     WatchFilterBenchmarkGlobalGitignore, benchmark_audit_analyses,
@@ -31,6 +26,11 @@ use fallow_cli::{
 };
 use fallow_config::{FallowConfig, OutputFormat};
 use fallow_coverage_runner::benchmark_runtime_coverage_analyze_json;
+use fallow_engine::programmatic::{
+    ComplexityOptions, DeadCodeOptions, EngineHealthRunner, FeatureFlagsOptions,
+    benchmark_trace_clone_compact_json, benchmark_trace_graph_family_compact_json,
+    run_circular_dependencies, run_feature_flags, run_health_with_runner,
+};
 use fallow_engine::{
     dead_code::DeadCodeAnalysisArtifacts,
     duplicates::{CloneFingerprintSet, DuplicationReport},

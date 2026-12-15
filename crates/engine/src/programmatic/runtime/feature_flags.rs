@@ -1,25 +1,25 @@
 use std::path::Path;
 use std::time::Instant;
 
-use fallow_engine::flag_report::{RetirementRequest, build_retirement_report};
-use fallow_engine::flag_retirement::{RetirementFacts, RetirementOptions};
-use fallow_engine::flag_vendor::{FlagStateError, VendorExport, load_flag_state};
+use crate::flag_report::{RetirementRequest, build_retirement_report};
+use crate::flag_retirement::{RetirementFacts, RetirementOptions};
+use crate::flag_vendor::{FlagStateError, VendorExport, load_flag_state};
 
+use crate::session::AnalysisSession;
 use fallow_config::PlannedAnalysis;
-use fallow_engine::session::AnalysisSession;
 use fallow_output::{
     DiffIndex, FEATURE_FLAGS_SCHEMA_VERSION, FeatureFlagsOutputInput, build_feature_flags_output,
     feature_flags_meta,
 };
 use fallow_types::results::FeatureFlag;
 
-use crate::FeatureFlagsOptions;
-use crate::analysis_context::{
+use crate::programmatic::AnalysisOptions;
+use crate::programmatic::FeatureFlagsOptions;
+use crate::programmatic::analysis_context::{
     ProgrammaticAnalysisContext, changed_files_for_run, resolve_programmatic_analysis_context,
     workspace_roots_for_session,
 };
-use fallow_engine::programmatic::AnalysisOptions;
-use fallow_engine::programmatic::run::{self, ProgrammaticEntry, resolve_programmatic_run};
+use crate::programmatic::run::{self, ProgrammaticEntry, resolve_programmatic_run};
 use fallow_output::ProgrammaticError;
 use fallow_output::runtime_output::FeatureFlagsProgrammaticOutput;
 
@@ -57,9 +57,9 @@ fn run_feature_flags_inner(
     }
     resolved.ensure_not_cancelled("feature-flag analysis")?;
     let scan = if options.retirement.is_some() {
-        fallow_engine::flags::analyze_feature_flags_for_retirement(&session)
+        crate::flags::analyze_feature_flags_for_retirement(&session)
     } else {
-        fallow_engine::flags::analyze_feature_flags_with_session(&session)
+        crate::flags::analyze_feature_flags_with_session(&session)
             .map(|analysis| (analysis, RetirementFacts::default()))
     };
     let (analysis, retirement_facts) = scan.map_err(|err| {
@@ -158,7 +158,7 @@ fn load_feature_flags_session(
 /// The files a flags run reports on, from the workspace, changed-since and
 /// diff options.
 struct FeatureFlagsScope<'a> {
-    workspace_roots: Option<fallow_engine::workspace_scope::WorkspaceScope>,
+    workspace_roots: Option<crate::workspace_scope::WorkspaceScope>,
     changed_files: Option<rustc_hash::FxHashSet<std::path::PathBuf>>,
     diff: Option<&'a DiffIndex>,
 }

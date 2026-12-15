@@ -6,10 +6,10 @@ use std::path::Path;
 use fallow_config::AuditGate;
 
 use super::audit::run_fixture_audit;
-use crate::AuditOptions;
-use fallow_engine::programmatic::AnalysisOptions;
+use crate::programmatic::AnalysisOptions;
+use crate::programmatic::AuditOptions;
 
-use fallow_engine::git_fixture::fixture_git as git;
+use crate::git_fixture::fixture_git as git;
 
 /// Cognitive 25: two nested loops below a loop.
 const BASE: &str = "export function parse(items, out) {
@@ -109,7 +109,7 @@ fn audit_json(health_only: bool) -> serde_json::Value {
     })
     .expect("audit output");
 
-    crate::serialize_audit_programmatic_json(output).expect("audit json")
+    crate::programmatic::serialize_audit_programmatic_json(output).expect("audit json")
 }
 
 fn assert_cleared_facts(json: &serde_json::Value) {

@@ -4,9 +4,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::analysis_context::cancel_after_boundary;
-use crate::{CombinedOptions, DeadCodeOptions, FeatureFlagsOptions};
-use fallow_engine::programmatic::AnalysisOptions;
+use crate::programmatic::AnalysisOptions;
+use crate::programmatic::analysis_context::cancel_after_boundary;
+use crate::programmatic::{CombinedOptions, DeadCodeOptions, FeatureFlagsOptions};
 use fallow_output::ProgrammaticError;
 
 use super::{combined::run_combined, dead_code::run_dead_code, feature_flags::run_feature_flags};

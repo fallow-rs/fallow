@@ -4,7 +4,7 @@ use std::path::Path;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use fallow_engine::module_graph::relative_key_path;
+use crate::module_graph::relative_key_path;
 
 /// Attribution key set for every styling finding in a health report.
 ///

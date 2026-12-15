@@ -6,7 +6,7 @@
 //! moved code a new path, so the head key has no base key and the finding
 //! reads as introduced. The functions here find the base key that a moved
 //! finding left behind. Complexity findings have their own step, see
-//! [`crate::audit_complexity::classify_complexity_attribution_with_moves`].
+//! [`crate::audit::audit_complexity::classify_complexity_attribution_with_moves`].
 //!
 //! A base key is a candidate only when both conditions are true:
 //!
@@ -23,8 +23,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use fallow_config::Severity;
 
-use crate::audit_complexity::ChangedPaths;
-use crate::audit_keys::{DeadCodeAuditLedger, unescape_key_part};
+use crate::audit::audit_complexity::ChangedPaths;
+use crate::audit::audit_keys::{DeadCodeAuditLedger, unescape_key_part};
 
 /// Stands for the path in a key, so two keys that differ only in the path
 /// compare as equal. A key part never holds this character.

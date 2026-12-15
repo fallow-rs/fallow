@@ -1,17 +1,17 @@
 //! `run_audit` reports the unused code that a change creates outside the
 //! changed files, as `fallow audit --gate new-only` does.
 
-use fallow_engine::duplicates::EngineCloneMetadata;
+use crate::duplicates::EngineCloneMetadata;
 use std::path::Path;
 
 use fallow_config::AuditGate;
 
 use super::run_fixture_audit;
-use crate::AuditOptions;
-use fallow_engine::programmatic::AnalysisOptions;
+use crate::programmatic::AnalysisOptions;
+use crate::programmatic::AuditOptions;
 use fallow_output::audit_output::AuditVerdict;
 
-use fallow_engine::git_fixture::fixture_git as git;
+use crate::git_fixture::fixture_git as git;
 
 fn commit(root: &Path) {
     git(root, &["add", "."]);

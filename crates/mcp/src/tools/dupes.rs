@@ -3,9 +3,11 @@ use std::sync::atomic::AtomicBool;
 
 use crate::params::FindDupesParams;
 
-use fallow_api::{DuplicationOptions, run_duplication, serialize_duplication_programmatic_json};
 use fallow_engine::programmatic::AnalysisOptions;
 use fallow_engine::programmatic::run::EnvSnapshot;
+use fallow_engine::programmatic::{
+    DuplicationOptions, run_duplication, serialize_duplication_programmatic_json,
+};
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
 

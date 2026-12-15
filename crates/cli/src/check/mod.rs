@@ -74,7 +74,8 @@ impl ArchitectureSelection {
         match self {
             Self::All => {}
             Self::Only => {
-                let selected = fallow_api::ArchitectureOptions::default().dead_code_filters();
+                let selected =
+                    fallow_engine::programmatic::ArchitectureOptions::default().dead_code_filters();
                 fallow_types::issue_filter_set::Selection::Only(selected).apply(results);
             }
             Self::Exclude => results.exclude_architecture(),
@@ -302,7 +303,7 @@ pub struct CheckResult {
     pub syntactic_dead_code_keys: Option<rustc_hash::FxHashSet<String>>,
     /// Boundary-edge and cycle keys captured before an audit base pass scopes
     /// `results` to the focus set.
-    pub unscoped_base_keys: Option<fallow_api::audit_run::UnscopedKeys>,
+    pub unscoped_base_keys: Option<fallow_engine::audit::audit_run::UnscopedKeys>,
     /// The match and eager closure of each `--critical-entry` selector of an
     /// audit on the brief path. `None` elsewhere.
     pub critical_entries: Option<fallow_engine::critical_entries::CriticalEntrySide>,
@@ -1011,7 +1012,7 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
     let syntactic_dead_code_keys = config
         .type_aware
         .enabled
-        .then(|| fallow_api::audit_keys::dead_code_keys(&data.results, &config.root));
+        .then(|| fallow_engine::audit::audit_keys::dead_code_keys(&data.results, &config.root));
     let (type_aware, type_coupling, public_api_signatures) = if config.type_aware.enabled {
         let include_symbol_use = if opts.filters.any_active() {
             opts.filters.selected.contains(Selector::UnusedExports)

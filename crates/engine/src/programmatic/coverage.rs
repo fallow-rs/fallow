@@ -114,7 +114,7 @@ pub fn resolve_coverage_inputs(
         config_health.and_then(|health| health.coverage_root.clone()),
     );
     if let Some((path, source)) = &coverage_root
-        && let Err(message) = fallow_engine::health::validate_coverage_root_absolute(Some(path))
+        && let Err(message) = crate::health::validate_coverage_root_absolute(Some(path))
     {
         return Err(CoverageInputError::RelativeCoverageRoot {
             source: *source,

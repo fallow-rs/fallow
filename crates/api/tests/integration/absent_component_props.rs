@@ -2,10 +2,10 @@
 #![expect(clippy::unwrap_used, reason = "behavior fixtures")]
 
 use crate::common::write;
-use fallow_api::{
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::{
     DeadCodeOptions, run_dead_code_with_baseline, serialize_dead_code_programmatic_json,
 };
-use fallow_engine::programmatic::AnalysisOptions;
 use serde_json::Value;
 
 fn project(config: &str) -> tempfile::TempDir {
@@ -326,7 +326,7 @@ fn audit_distinguishes_same_file_components_and_ignores_caller_default_line_chan
         ),
     );
     commit(root, "change optional callers");
-    let options = fallow_api::AuditOptions {
+    let options = fallow_engine::programmatic::AuditOptions {
         analysis: AnalysisOptions {
             root: Some(root.to_path_buf()),
             no_cache: true,
@@ -335,10 +335,11 @@ fn audit_distinguishes_same_file_components_and_ignores_caller_default_line_chan
         base: Some("HEAD~1".to_string()),
         ..Default::default()
     };
-    let report =
-        fallow_api::serialize_audit_programmatic_json(crate::common::run_audit(&options).unwrap())
-            .map(crate::common::analysis)
-            .unwrap();
+    let report = fallow_engine::programmatic::serialize_audit_programmatic_json(
+        crate::common::run_audit(&options).unwrap(),
+    )
+    .map(crate::common::analysis)
+    .unwrap();
     let items = report["dead_code"]["absent_component_props"]
         .as_array()
         .unwrap();

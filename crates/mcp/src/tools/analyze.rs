@@ -5,12 +5,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use fallow_api::{
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::{
     DeadCodeOptions, run_boundary_violations, run_circular_dependencies, run_dead_code,
     serialize_boundary_violations_programmatic_json,
     serialize_circular_dependencies_programmatic_json, serialize_dead_code_programmatic_json,
 };
-use fallow_engine::programmatic::AnalysisOptions;
 use fallow_types::issue_filter_set::Selection;
 use fallow_types::rules::{Selector, SelectorSet};
 use rmcp::ErrorData as McpError;
@@ -148,7 +148,7 @@ pub fn analyze_runs_type_aware(params: &AnalyzeParams) -> bool {
                     allow_remote_extends: false,
                     ..options.analysis
                 };
-                fallow_api::layers_turn_on_type_aware(&analysis)
+                fallow_engine::programmatic::layers_turn_on_type_aware(&analysis)
             },
         )
 }

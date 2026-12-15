@@ -11,7 +11,7 @@
 //! an input that loaded fine would be reported as degraded for the life of the
 //! process (issue #2689).
 //!
-//! This is the shipped route, not a stand-in: `fallow_api::run_health` is what
+//! This is the shipped route, not a stand-in: `fallow_engine::programmatic::run_health` is what
 //! the MCP `check_health` tool calls.
 
 #![allow(
@@ -20,8 +20,8 @@
     reason = "tests use unwrap/expect to keep fixture setup concise"
 )]
 
-use fallow_api::{ComplexityOptions, run_health};
 use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::{ComplexityOptions, run_health};
 
 /// A project whose coverage file makes health record `coverage-auto-detected`,
 /// the one health-stage kind that is provenance rather than a failure and is

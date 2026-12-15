@@ -1,10 +1,10 @@
 use std::path::Path;
 use std::time::Instant;
 
-use fallow_config::PlannedAnalysis;
-use fallow_engine::{
+use crate::{
     change_scope::ChangeScope, dead_code::DeadCodeAnalysisArtifacts, session::AnalysisSession,
 };
+use fallow_config::PlannedAnalysis;
 use fallow_output::{
     CheckEnvelope, CheckOutputInput, DeadCodeNextStepsInput, architecture_meta, build_check_output,
     build_dead_code_next_steps, check_meta,
@@ -13,19 +13,19 @@ use fallow_types::path_util::is_absolute_path_any_platform;
 use fallow_types::results::AnalysisResults;
 use rustc_hash::FxHashSet;
 
-use crate::analysis_context::{
+use crate::programmatic::AnalysisOptions;
+use crate::programmatic::analysis_context::{
     ProgrammaticAnalysisContext, changed_files_for_run, resolve_programmatic_analysis_context,
     workspace_roots_for_session,
 };
-use crate::next_steps::{
+use crate::programmatic::next_steps::{
     audit_changed_applicable, default_workspace_ref_for_workspaces, setup_pointer_applicable,
     suggestions_enabled,
 };
-use crate::{ArchitectureOptions, DeadCodeOptions};
-use fallow_engine::programmatic::AnalysisOptions;
-use fallow_engine::programmatic::run::{
+use crate::programmatic::run::{
     self, ProgrammaticEntry, ResolvedRun, RouteSettings, resolve_route_run,
 };
+use crate::programmatic::{ArchitectureOptions, DeadCodeOptions};
 use fallow_output::ProgrammaticError;
 use fallow_output::runtime_output::{
     ArchitectureProgrammaticOutput, BoundaryViolationsProgrammaticOutput,
@@ -42,7 +42,7 @@ use super::dead_code_baseline::{
 pub(super) struct DeadCodeProgrammaticRunWithArtifacts {
     pub output: DeadCodeProgrammaticOutput,
     pub artifacts: DeadCodeAnalysisArtifacts,
-    pub unscoped_keys: Option<crate::audit_run::UnscopedKeys>,
+    pub unscoped_keys: Option<crate::audit::audit_run::UnscopedKeys>,
 }
 
 /// Shared execution inputs for session-backed dead-code runs.
@@ -61,7 +61,7 @@ pub(super) struct SessionDeadCodeRun<'a> {
 /// options, config load failures, analysis failures, or git changed-file
 /// failures. When the environment or `typeAware.enabled` turns on type-aware
 /// analysis that the options leave off, it returns
-/// [`fallow_engine::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED`].
+/// [`crate::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED`].
 pub fn run_dead_code(options: &DeadCodeOptions) -> ProgrammaticResult<DeadCodeProgrammaticOutput> {
     run_dead_code_with_baseline(options, None)
 }
@@ -131,7 +131,7 @@ pub(super) fn resolve_dead_code_run(
 
 /// The run of a dead-code route. `fallow dead-code` turns type-aware analysis
 /// on from the environment and `typeAware.enabled`. The typed route runs it
-/// only on request, see [`fallow_engine::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED`].
+/// only on request, see [`crate::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED`].
 fn resolve_dead_code_run_refusing_type_aware(
     options: &DeadCodeOptions,
     resolved: &ProgrammaticAnalysisContext,
@@ -155,7 +155,7 @@ pub(super) fn run_dead_code_for_audit_in_context(
     capture_unscoped_keys: bool,
 ) -> ProgrammaticResult<(
     DeadCodeProgrammaticOutput,
-    Option<crate::audit_run::UnscopedKeys>,
+    Option<crate::audit::audit_run::UnscopedKeys>,
 )> {
     resolved.install(|| {
         let start = Instant::now();
@@ -241,11 +241,11 @@ pub(super) fn run_dead_code_in_context(
 /// as "the finding is gone".
 fn parse_finding_ids(
     options: &DeadCodeOptions,
-) -> ProgrammaticResult<Option<fallow_engine::dead_code::FindingIdFilter>> {
+) -> ProgrammaticResult<Option<crate::dead_code::FindingIdFilter>> {
     if options.selection.explicit().contains(Selector::SharedState) {
         reject_finding_ids(options)?;
     }
-    fallow_engine::dead_code::FindingIdFilter::parse(&options.finding_ids).map_err(|message| {
+    crate::dead_code::FindingIdFilter::parse(&options.finding_ids).map_err(|message| {
         ProgrammaticError::new(message, 2)
             .with_code("FALLOW_INVALID_FINDING_ID")
             .with_context("findingIds")
@@ -348,13 +348,13 @@ fn finding_id_run_reasons(
 /// The engine's cancellation message already names the pipeline boundary the
 /// run stopped at, so it is carried through rather than replaced.
 pub(super) fn map_engine_error(
-    err: &fallow_engine::EngineError,
+    err: &crate::EngineError,
     failure_message: &str,
     failure_code: &'static str,
     context: &'static str,
 ) -> ProgrammaticError {
     if err.is_cancelled() {
-        return crate::analysis_context::cancelled_error_message(err.message())
+        return crate::programmatic::analysis_context::cancelled_error_message(err.message())
             .with_context(context);
     }
     ProgrammaticError::new(format!("{failure_message}: {err}"), 2)
@@ -414,7 +414,7 @@ pub fn run_architecture(
         )?;
         output.output.workspace_diagnostics = fallow_types::workspace::merge_workspace_diagnostics(
             std::mem::take(&mut output.output.workspace_diagnostics),
-            fallow_engine::requested_rule_off::requested_rule_off_diagnostics(
+            crate::requested_rule_off::requested_rule_off_diagnostics(
                 session.config(),
                 &options.requested_flags(),
                 true,
@@ -485,7 +485,7 @@ pub(super) fn run_dead_code_with_session_unscoped(
     start: Instant,
 ) -> ProgrammaticResult<(
     DeadCodeProgrammaticOutput,
-    Option<crate::audit_run::UnscopedKeys>,
+    Option<crate::audit::audit_run::UnscopedKeys>,
 )> {
     run_dead_code_with_changed_files(
         options,
@@ -520,7 +520,7 @@ fn run_dead_code_with_changed_files(
     family: ResultFamily,
 ) -> ProgrammaticResult<(
     DeadCodeProgrammaticOutput,
-    Option<crate::audit_run::UnscopedKeys>,
+    Option<crate::audit::audit_run::UnscopedKeys>,
 )> {
     let SessionRun {
         changed_files,
@@ -564,7 +564,7 @@ fn analyze_dead_code_results(
     options: &DeadCodeOptions,
     resolved: &ProgrammaticAnalysisContext,
     session: &AnalysisSession,
-    finding_ids: Option<fallow_engine::dead_code::FindingIdFilter>,
+    finding_ids: Option<crate::dead_code::FindingIdFilter>,
 ) -> ProgrammaticResult<(AnalysisResults, FinishedDeadCode)> {
     resolved.ensure_not_cancelled("dead-code analysis")?;
     let mut results = analyze_session_dead_code(session)?;
@@ -678,7 +678,7 @@ struct DeadCodeReportInputs<'a> {
     unfiltered_unused_files: Vec<fallow_types::output_dead_code::UnusedFileFinding>,
     /// The requested finding ids, when the caller asked for some. The trace
     /// starts on the full result set, before the scope.
-    finding_ids: Option<fallow_engine::dead_code::FindingIdFilter>,
+    finding_ids: Option<crate::dead_code::FindingIdFilter>,
     /// Capture base identity keys whose identity omits the use-site file
     /// before change-scope filtering runs.
     capture_unscoped_keys: bool,
@@ -687,7 +687,7 @@ struct DeadCodeReportInputs<'a> {
 /// What the reporting tail learned about one run.
 struct FinishedDeadCode {
     type_aware_meta: Option<fallow_types::envelope::TypeAwareMeta>,
-    finding_id_trace: Option<fallow_engine::dead_code::FindingIdTrace>,
+    finding_id_trace: Option<crate::dead_code::FindingIdTrace>,
     /// The change channel that narrowed the run.
     change_reason: Option<fallow_output::ScopeReason>,
     /// The package baselines that narrowed the run.
@@ -695,7 +695,7 @@ struct FinishedDeadCode {
     /// The dead-code baseline that hid findings of the run.
     baseline: Option<LoadedDeadCodeBaseline>,
     /// Pre-scope keys captured for audit base passes.
-    unscoped_keys: Option<crate::audit_run::UnscopedKeys>,
+    unscoped_keys: Option<crate::audit::audit_run::UnscopedKeys>,
 }
 
 impl FinishedDeadCode {
@@ -740,7 +740,7 @@ fn finish_dead_code_results(
         capture_unscoped_keys,
     } = inputs;
     let mut finding_id_trace =
-        finding_ids.map(|filter| fallow_engine::dead_code::FindingIdTrace::start(filter, results));
+        finding_ids.map(|filter| crate::dead_code::FindingIdTrace::start(filter, results));
     let resolved_changed_files = if changed_files.is_some() {
         None
     } else {
@@ -756,9 +756,9 @@ fn finish_dead_code_results(
     let unscoped_keys = if capture_unscoped_keys {
         let workspace_roots = workspace_roots_for_session(resolved, session.workspaces())?;
         if workspace_roots.is_some() {
-            fallow_engine::dead_code::apply_scope(
+            crate::dead_code::apply_scope(
                 results,
-                &fallow_engine::dead_code::DeadCodeScope {
+                &crate::dead_code::DeadCodeScope {
                     workspace_roots: workspace_roots.as_ref(),
                     changes: None,
                     diff: None,
@@ -768,13 +768,13 @@ fn finish_dead_code_results(
             );
         }
         options.selection.apply(results);
-        fallow_engine::dead_code::apply_rule_severities(results, session.config());
+        crate::dead_code::apply_rule_severities(results, session.config());
         family.keep(results);
-        let keys = crate::audit_run::UnscopedKeys::from_results(results, session.root());
+        let keys = crate::audit::audit_run::UnscopedKeys::from_results(results, session.root());
         let files = file_scope(options, session.root());
-        fallow_engine::dead_code::apply_scope(
+        crate::dead_code::apply_scope(
             results,
-            &fallow_engine::dead_code::DeadCodeScope {
+            &crate::dead_code::DeadCodeScope {
                 workspace_roots: None,
                 changes: Some(&change_scope),
                 diff: resolved.diff.as_ref().map(|diff| (diff, session.root())),
@@ -786,7 +786,7 @@ fn finish_dead_code_results(
     } else {
         apply_dead_code_scope(options, resolved, session, Some(&change_scope), results)?;
         options.selection.apply(results);
-        fallow_engine::dead_code::apply_rule_severities(results, session.config());
+        crate::dead_code::apply_rule_severities(results, session.config());
         family.keep(results);
         None
     };
@@ -794,7 +794,7 @@ fn finish_dead_code_results(
         trace.end_stage(results);
     }
     let type_aware_meta = refine_with_unfiltered_unused_files(
-        &options.analysis.type_aware,
+        &options.analysis,
         &options.selection,
         session,
         results,
@@ -833,23 +833,31 @@ fn finish_dead_code_results(
 }
 
 fn refine_with_unfiltered_unused_files(
-    options: &fallow_engine::programmatic::TypeAwareOptions,
+    analysis: &AnalysisOptions,
     filters: &Selection<SelectorSet>,
     session: &AnalysisSession,
     results: &mut AnalysisResults,
     unfiltered_unused_files: Vec<fallow_types::output_dead_code::UnusedFileFinding>,
 ) -> ProgrammaticResult<Option<fallow_types::envelope::TypeAwareMeta>> {
+    let options = &analysis.type_aware;
+    if !options.requested() {
+        return Ok(None);
+    }
+    let refine = analysis.semantic_refinement.ok_or_else(|| {
+        ProgrammaticError::new("Type-aware analysis requires a semantic companion", 2)
+            .with_code(run::TYPE_AWARE_CONFIG_UNSUPPORTED)
+            .with_context("analysis.typeAware")
+    })?;
     let reported_unused_files =
         std::mem::replace(&mut results.unused_files, unfiltered_unused_files);
-    let outcome =
-        crate::type_aware::refine_programmatic_dead_code(options, filters, session, results);
+    let outcome = refine(options, filters, session, results);
     results.unused_files = reported_unused_files;
     if options.requested() {
         // Reconciliation can add findings, so rule severities are resolved
         // again over the refined set. The pass removes findings and writes
         // each gate severity again, so repeating it is idempotent. Mirrors
         // EditorAnalysisSession.
-        fallow_engine::dead_code::apply_rule_severities(results, session.config());
+        crate::dead_code::apply_rule_severities(results, session.config());
     }
     outcome
 }
@@ -924,7 +932,7 @@ fn build_dead_code_programmatic_output(
     // every filter. `run_architecture` adds the entries of its own selectors.
     let requested_flags = match envelope {
         CheckEnvelope::DeadCode => {
-            fallow_engine::requested_rule_off::explicit_filter_flags(options.selection.explicit())
+            crate::requested_rule_off::explicit_filter_flags(options.selection.explicit())
         }
         CheckEnvelope::Architecture => Vec::new(),
     };
@@ -933,19 +941,14 @@ fn build_dead_code_programmatic_output(
     });
     let mut workspace_diagnostics = fallow_types::workspace::merge_workspace_diagnostics(
         session.current_workspace_diagnostics(),
-        fallow_engine::dead_code::config_pattern_diagnostics(
-            session.config(),
-            reports_dependencies,
-        )
-        .into_iter()
-        .chain(
-            fallow_engine::requested_rule_off::requested_rule_off_diagnostics(
+        crate::dead_code::config_pattern_diagnostics(session.config(), reports_dependencies)
+            .into_iter()
+            .chain(crate::requested_rule_off::requested_rule_off_diagnostics(
                 session.config(),
                 &requested_flags,
                 reports_dependencies,
-            ),
-        )
-        .collect(),
+            ))
+            .collect(),
     );
     workspace_diagnostics.extend(install_state);
     let mut output = build_check_output(CheckOutputInput {
@@ -958,7 +961,7 @@ fn build_dead_code_programmatic_output(
         workspace_diagnostics,
         next_steps,
     });
-    let errors = fallow_engine::error_severity::count_error_severity_issues(
+    let errors = crate::error_severity::count_error_severity_issues(
         &output.results,
         &session.config().rules,
         Some(session.config()),
@@ -1127,9 +1130,9 @@ fn apply_dead_code_scope(
 ) -> ProgrammaticResult<()> {
     let workspace_roots = workspace_roots_for_session(resolved, session.workspaces())?;
     let files = file_scope(options, session.root());
-    fallow_engine::dead_code::apply_scope(
+    crate::dead_code::apply_scope(
         results,
-        &fallow_engine::dead_code::DeadCodeScope {
+        &crate::dead_code::DeadCodeScope {
             workspace_roots: workspace_roots.as_ref(),
             changes: change_scope,
             diff: resolved.diff.as_ref().map(|diff| (diff, session.root())),

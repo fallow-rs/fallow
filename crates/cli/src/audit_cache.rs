@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, SystemTime};
 
-use fallow_api::public_signature_coverage::{
+use fallow_engine::programmatic::public_signature_coverage::{
     EntryPointSignatures, PublicSignatureSide, SignatureGap,
 };
 use fallow_io::path_guard::CacheTarget;
@@ -277,7 +277,7 @@ fn signature_side_from_cached(cached: Vec<CachedEntryPointSignatures>) -> Public
     }
 }
 
-fn cached_span(span: &fallow_api::diff_risk::clones::CloneSpan) -> CachedCloneSpan {
+fn cached_span(span: &fallow_engine::diff_risk::clones::CloneSpan) -> CachedCloneSpan {
     CachedCloneSpan {
         path: span.path.clone(),
         start_line: span.start_line,
@@ -285,8 +285,8 @@ fn cached_span(span: &fallow_api::diff_risk::clones::CloneSpan) -> CachedCloneSp
     }
 }
 
-fn span_from_cached(span: CachedCloneSpan) -> fallow_api::diff_risk::clones::CloneSpan {
-    fallow_api::diff_risk::clones::CloneSpan {
+fn span_from_cached(span: CachedCloneSpan) -> fallow_engine::diff_risk::clones::CloneSpan {
+    fallow_engine::diff_risk::clones::CloneSpan {
         path: span.path,
         start_line: span.start_line,
         end_line: span.end_line,
@@ -389,24 +389,28 @@ pub(super) fn snapshot_from_cached(cached: CachedAuditKeySnapshot) -> Option<Aud
         dupe_groups: cached
             .dupe_groups
             .into_iter()
-            .map(|instances| fallow_api::diff_risk::clones::BaseCloneGroup {
-                instances: instances
-                    .into_iter()
-                    .map(|span| fallow_api::diff_risk::clones::CloneSpan {
-                        path: span.path,
-                        start_line: span.start_line,
-                        end_line: span.end_line,
-                    })
-                    .collect(),
-            })
+            .map(
+                |instances| fallow_engine::diff_risk::clones::BaseCloneGroup {
+                    instances: instances
+                        .into_iter()
+                        .map(|span| fallow_engine::diff_risk::clones::CloneSpan {
+                            path: span.path,
+                            start_line: span.start_line,
+                            end_line: span.end_line,
+                        })
+                        .collect(),
+                },
+            )
             .collect(),
         accepted_dupe_groups: cached
             .accepted_dupe_groups
             .into_iter()
-            .map(|group| fallow_api::diff_risk::clones::AcceptedCloneGroup {
-                key: group.key,
-                instances: group.instances.into_iter().map(span_from_cached).collect(),
-            })
+            .map(
+                |group| fallow_engine::diff_risk::clones::AcceptedCloneGroup {
+                    key: group.key,
+                    instances: group.instances.into_iter().map(span_from_cached).collect(),
+                },
+            )
             .collect(),
         inherited_health: Vec::new(),
         inherited_public_api_signatures: Vec::new(),

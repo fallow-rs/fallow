@@ -4,7 +4,7 @@
 //! When every changed file is a modified JS/TS source file (no file adds,
 //! deletes, renames or manifest edits), CLI `fallow audit` computes the base
 //! snapshot in memory without checking out a git worktree
-//! (`crates/cli/src/audit_in_memory_base.rs`). `fallow_api::run_audit` and the
+//! (`crates/cli/src/audit_in_memory_base.rs`). `fallow_engine::programmatic::run_audit` and the
 //! typed MCP `audit` tool always check out the base commit in a worktree.
 //! Driving both paths over rich edit-only mutations therefore acts as a
 //! differential oracle between the in-memory delta replay and the full
@@ -442,7 +442,7 @@ fn count_audit_snapshots_under(temp_dir: &Path) -> usize {
 }
 
 /// I16: on edit-only JS/TS diffs (eligible for the CLI's in-memory base
-/// replay), CLI `audit`, MCP Typed `audit` and `fallow_api::run_audit` agree
+/// replay), CLI `audit`, MCP Typed `audit` and `fallow_engine::programmatic::run_audit` agree
 /// on every introduced finding, every inherited finding and the verdict.
 #[test]
 #[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]

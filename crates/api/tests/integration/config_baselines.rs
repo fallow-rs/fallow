@@ -12,13 +12,13 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_api::{
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::{
     CombinedOptions, ComplexityOptions, DeadCodeOptions, DuplicationOptions, run_combined,
     run_dead_code, run_dead_code_with_baseline, run_duplication, run_health,
     serialize_combined_programmatic_json, serialize_dead_code_programmatic_json,
     serialize_duplication_programmatic_json, serialize_health_programmatic_json,
 };
-use fallow_engine::programmatic::AnalysisOptions;
 use serde_json::Value;
 
 use crate::common::write;
@@ -420,12 +420,12 @@ fn the_filtered_dead_code_runners_apply_the_dead_code_key() {
         analysis: analysis(&root, false),
         ..DeadCodeOptions::default()
     };
-    let cycles = fallow_api::run_circular_dependencies(&options)
-        .and_then(fallow_api::serialize_circular_dependencies_programmatic_json)
+    let cycles = fallow_engine::programmatic::run_circular_dependencies(&options)
+        .and_then(fallow_engine::programmatic::serialize_circular_dependencies_programmatic_json)
         .map(crate::common::analysis)
         .expect("cycles apply the key");
-    let boundaries = fallow_api::run_boundary_violations(&options)
-        .and_then(fallow_api::serialize_boundary_violations_programmatic_json)
+    let boundaries = fallow_engine::programmatic::run_boundary_violations(&options)
+        .and_then(fallow_engine::programmatic::serialize_boundary_violations_programmatic_json)
         .map(crate::common::analysis)
         .expect("boundaries apply the key");
     // Each runner keeps one finding family, like an issue-type filter. The

@@ -4946,14 +4946,16 @@ fn dependency_bump_and_addition_surface_as_batched_decisions() {
 #[test]
 fn typed_decision_surface_route_surfaces_dependency_decisions() {
     let tmp = create_dependency_decision_fixture();
-    let output = fallow_api::run_decision_surface(&fallow_api::DecisionSurfaceOptions {
-        analysis: fallow_engine::programmatic::AnalysisOptions {
-            root: Some(tmp.path().to_path_buf()),
-            ..Default::default()
+    let output = fallow_engine::programmatic::run_decision_surface(
+        &fallow_engine::programmatic::DecisionSurfaceOptions {
+            analysis: fallow_engine::programmatic::AnalysisOptions {
+                root: Some(tmp.path().to_path_buf()),
+                ..Default::default()
+            },
+            base: Some("main~1".to_string()),
+            max_decisions: None,
         },
-        base: Some("main~1".to_string()),
-        max_decisions: None,
-    })
+    )
     .expect("typed decision surface runs");
     let dependency: Vec<&fallow_output::Decision> = output
         .surface
@@ -5042,14 +5044,16 @@ fn create_boundary_override_fixture(overrides: &str) -> TempDir {
 }
 
 fn typed_decision_categories(root: &Path) -> Vec<fallow_output::DecisionCategory> {
-    let output = fallow_api::run_decision_surface(&fallow_api::DecisionSurfaceOptions {
-        analysis: fallow_engine::programmatic::AnalysisOptions {
-            root: Some(root.to_path_buf()),
-            ..Default::default()
+    let output = fallow_engine::programmatic::run_decision_surface(
+        &fallow_engine::programmatic::DecisionSurfaceOptions {
+            analysis: fallow_engine::programmatic::AnalysisOptions {
+                root: Some(root.to_path_buf()),
+                ..Default::default()
+            },
+            base: Some("main~1".to_string()),
+            max_decisions: None,
         },
-        base: Some("main~1".to_string()),
-        max_decisions: None,
-    })
+    )
     .expect("typed decision surface runs");
     output
         .surface
@@ -7348,7 +7352,7 @@ fn audit_json_sections_carry_their_own_schema_version() {
 
 /// Issue #6105: moving an inherited boundary crossing from one file in a zone
 /// to another leaves the zone-pair edge inherited in both `fallow audit --brief`
-/// and `fallow_api::run_decision_surface`.
+/// and `fallow_engine::programmatic::run_decision_surface`.
 #[test]
 fn audit_brief_and_decision_surface_match_on_moved_inherited_boundary_edge() {
     let tmp = TempDir::new().expect("temp dir");
@@ -7445,15 +7449,17 @@ fn audit_brief_and_decision_surface_match_on_moved_inherited_boundary_edge() {
         .filter_map(|d| d["signal_key"].as_str())
         .collect();
 
-    let api_output = fallow_api::run_decision_surface(&fallow_api::DecisionSurfaceOptions {
-        analysis: fallow_engine::programmatic::AnalysisOptions {
-            root: Some(dir.to_path_buf()),
-            no_cache: true,
-            ..Default::default()
+    let api_output = fallow_engine::programmatic::run_decision_surface(
+        &fallow_engine::programmatic::DecisionSurfaceOptions {
+            analysis: fallow_engine::programmatic::AnalysisOptions {
+                root: Some(dir.to_path_buf()),
+                no_cache: true,
+                ..Default::default()
+            },
+            base: None,
+            max_decisions: None,
         },
-        base: None,
-        max_decisions: None,
-    })
+    )
     .expect("run_decision_surface should succeed");
     let api_boundary_decisions: Vec<&str> = api_output
         .surface
@@ -7520,13 +7526,13 @@ fn assert_inherited_pass(
 fn run_audit_api(
     dir: &Path,
 ) -> fallow_output::runtime_output::AuditProgrammaticOutput<EngineCloneMetadata> {
-    fallow_api::run_audit(&fallow_api::AuditOptions {
+    fallow_engine::programmatic::run_audit(&fallow_engine::programmatic::AuditOptions {
         analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(dir.to_path_buf()),
             no_cache: true,
             ..fallow_engine::programmatic::AnalysisOptions::default()
         },
-        ..fallow_api::AuditOptions::default()
+        ..fallow_engine::programmatic::AuditOptions::default()
     })
     .expect("programmatic audit should succeed")
 }
@@ -8081,16 +8087,17 @@ fn audit_inherited_base_unrelated_merge_keeps_new_unlisted_import_site_introduce
     );
 
     // Partial selection (`health: false`) must also keep primary focus scoping.
-    let api_audit = fallow_api::run_audit(&fallow_api::AuditOptions {
-        analysis: fallow_engine::programmatic::AnalysisOptions {
-            root: Some(dir.to_path_buf()),
-            no_cache: true,
-            ..fallow_engine::programmatic::AnalysisOptions::default()
-        },
-        health: Some(false),
-        ..fallow_api::AuditOptions::default()
-    })
-    .expect("programmatic audit should succeed");
+    let api_audit =
+        fallow_engine::programmatic::run_audit(&fallow_engine::programmatic::AuditOptions {
+            analysis: fallow_engine::programmatic::AnalysisOptions {
+                root: Some(dir.to_path_buf()),
+                no_cache: true,
+                ..fallow_engine::programmatic::AnalysisOptions::default()
+            },
+            health: Some(false),
+            ..fallow_engine::programmatic::AuditOptions::default()
+        })
+        .expect("programmatic audit should succeed");
     assert_eq!(api_audit.attribution.dead_code_introduced, 1);
     assert_eq!(
         api_audit.verdict,

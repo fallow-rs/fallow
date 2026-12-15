@@ -22,18 +22,18 @@
 //! An `ignoredClones` entry follows an accepted clone through the audit
 //! match. The engine key of the entry does not change.
 
-use fallow_engine::duplicates::EngineCloneMetadata;
+use crate::duplicates::EngineCloneMetadata;
 use std::path::Path;
 
-use fallow_engine::changed_files::RenamedFile;
-use fallow_engine::duplicates::{CloneFingerprintSet, IgnoredCloneGroup};
-use fallow_engine::module_graph::relative_key_path;
+use crate::changed_files::RenamedFile;
+use crate::duplicates::{CloneFingerprintSet, IgnoredCloneGroup};
+use crate::module_graph::relative_key_path;
 use fallow_output::DiffIndex;
 use fallow_types::duplicates::{CloneGroup, CloneInstance};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::audit_keys::{ChangedPaths, dupe_group_key};
-use crate::audit_moved::moved_dupe_group_keys;
+use crate::audit::audit_keys::{ChangedPaths, dupe_group_key};
+use crate::audit::audit_moved::moved_dupe_group_keys;
 use crate::diff_risk::clones::{AcceptedCloneGroup, BaseCloneGroup, CloneSpan};
 use fallow_output::dupes_output::{
     CloneDemotionReason, CloneRegionFinding, CloneRegionGrade, CloneRegionSpan, DupesReportPayload,

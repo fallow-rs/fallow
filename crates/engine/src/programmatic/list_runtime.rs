@@ -8,9 +8,9 @@ use fallow_types::discover::{DiscoveredFile, EntryPoint};
 use fallow_types::path_util::display_relative;
 use rustc_hash::FxHashMap;
 
-use crate::analysis_context::{changed_files_for_run, validate_workspace_selection};
-use crate::resolve_programmatic_analysis_context;
-use fallow_engine::programmatic::{AnalysisOptions, run};
+use crate::programmatic::analysis_context::{changed_files_for_run, validate_workspace_selection};
+use crate::programmatic::resolve_programmatic_analysis_context;
+use crate::programmatic::{AnalysisOptions, run};
 use fallow_output::output_contracts::{
     BoundariesListLogicalGroup, BoundariesListRule, BoundariesListZone, BoundariesListing,
 };
@@ -308,7 +308,7 @@ pub fn run_project_info(
 fn project_info_discovered_files(
     options: &ProjectInfoOptions,
     show_all: bool,
-    session: &fallow_engine::session::AnalysisSession,
+    session: &crate::session::AnalysisSession,
     changed_files: Option<&rustc_hash::FxHashSet<PathBuf>>,
 ) -> Option<Vec<DiscoveredFile>> {
     let needs_discovery =
@@ -333,8 +333,8 @@ fn scoped_discovered_files(
 /// Open the session of a listing. The listing route opens the dead-code
 /// session of its run.
 fn load_list_session(
-    analysis: &fallow_engine::programmatic::AnalysisOptions,
-) -> ProgrammaticResult<fallow_engine::session::AnalysisSession> {
+    analysis: &crate::programmatic::AnalysisOptions,
+) -> ProgrammaticResult<crate::session::AnalysisSession> {
     let run = run::resolve_programmatic_run(analysis, &run::ProgrammaticEntry::List)?;
     Ok(run::runnable(&run, fallow_config::PlannedAnalysis::DeadCode)?.open_session())
 }
@@ -346,7 +346,7 @@ const fn project_info_should_show_all(options: &ProjectInfoOptions) -> bool {
 fn collect_plugins(
     options: &ProjectInfoOptions,
     show_all: bool,
-    plugin_result: Option<&fallow_engine::plugins::AggregatedPluginResult>,
+    plugin_result: Option<&crate::plugins::AggregatedPluginResult>,
 ) -> Option<Vec<String>> {
     if options.plugins || show_all {
         plugin_result.map(|plugin_result| plugin_result.active_plugins().to_vec())
@@ -377,23 +377,20 @@ fn collect_files(
 /// plugins or entry points, over the whole discovery: a changed-file scope
 /// narrows the listing, never which plugins are active.
 fn collect_inventory(
-    session: &fallow_engine::session::AnalysisSession,
+    session: &crate::session::AnalysisSession,
     options: &ProjectInfoOptions,
     show_all: bool,
-) -> ProgrammaticResult<Option<fallow_engine::list_inventory::ListingInventory>> {
+) -> ProgrammaticResult<Option<crate::list_inventory::ListingInventory>> {
     if !(options.plugins || options.entry_points || show_all) {
         return Ok(None);
     }
-    fallow_engine::list_inventory::collect_listing_inventory(
-        session,
-        options.entry_points || show_all,
-    )
-    .map(Some)
-    .map_err(|err| {
-        ProgrammaticError::new(err.message(), 2)
-            .with_code("FALLOW_PLUGIN_REGEX_FAILED")
-            .with_context("project_info.plugins")
-    })
+    crate::list_inventory::collect_listing_inventory(session, options.entry_points || show_all)
+        .map(Some)
+        .map_err(|err| {
+            ProgrammaticError::new(err.message(), 2)
+                .with_code("FALLOW_PLUGIN_REGEX_FAILED")
+                .with_context("project_info.plugins")
+        })
 }
 
 /// Keep the entry points inside the changed-file scope, the way the listed
@@ -732,7 +729,7 @@ mod tests {
             .collect()
     }
 
-    use fallow_engine::git_fixture::fixture_git as git;
+    use crate::git_fixture::fixture_git as git;
 
     fn setup_changed_boundary_project() -> tempfile::TempDir {
         let project = tempfile::tempdir().expect("project");

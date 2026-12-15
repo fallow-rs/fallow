@@ -15,7 +15,7 @@ pub(super) struct BaseRunInputs {
     /// The config file of the head run. The base pass loads the same file.
     pub(super) config_path: Option<PathBuf>,
     /// The coverage inputs of the base pass.
-    pub(super) coverage: fallow_api::audit_run::BaseCoverageInputs,
+    pub(super) coverage: fallow_engine::audit::audit_run::BaseCoverageInputs,
 }
 
 impl BaseRunInputs {
@@ -25,7 +25,7 @@ impl BaseRunInputs {
                 .config_path
                 .clone()
                 .or_else(|| fallow_engine::project_config::find_config_file(opts.root)),
-            coverage: fallow_api::audit_run::base_coverage_inputs(
+            coverage: fallow_engine::audit::audit_run::base_coverage_inputs(
                 opts.root,
                 opts.coverage,
                 opts.coverage_root,

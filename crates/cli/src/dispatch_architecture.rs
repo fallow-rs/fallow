@@ -91,7 +91,7 @@ fn architecture_inventory_filters(
     policy: bool,
     shared_state: bool,
 ) -> IssueFilters {
-    let options = fallow_api::ArchitectureOptions {
+    let options = fallow_engine::programmatic::ArchitectureOptions {
         cycles,
         boundaries,
         policy,

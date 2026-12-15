@@ -15,6 +15,16 @@ pub struct CloneSpan {
     pub end_line: u32,
 }
 
+impl CloneSpan {
+    fn with_lines(mut self, lines: Option<(u32, u32)>) -> Self {
+        if let Some((start, end)) = lines {
+            self.start_line = start;
+            self.end_line = end;
+        }
+        self
+    }
+}
+
 /// The instances of one base clone group. The paths are base paths: the
 /// rename remap of the audit does not move them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -113,14 +123,7 @@ pub fn diverged_clone_siblings(
                 break;
             };
             match classify_copy(&fragment, head_text) {
-                CopyState::Unchanged(lines) => siblings.push(match lines {
-                    Some((start_line, end_line)) => CloneSpan {
-                        start_line,
-                        end_line,
-                        ..head_span
-                    },
-                    None => head_span,
-                }),
+                CopyState::Unchanged(lines) => siblings.push(head_span.with_lines(lines)),
                 CopyState::Edited(line) => edited.push((head_span, line)),
                 CopyState::Removed => {
                     skip_group = true;

@@ -3,17 +3,17 @@
 
 use std::path::Path;
 
-use fallow_engine::changed_files::RenamedFile;
-use fallow_engine::module_graph::relative_key_path;
+use crate::changed_files::RenamedFile;
+use crate::module_graph::relative_key_path;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{AuditAnalysesView, DeadCodeView, UnscopedKeys};
-use crate::audit_keys::{
+use crate::audit::audit_keys::{
     ComplexityBaseline, collection_keys, complexity_baseline, complexity_baseline_keys,
     dead_code_audit_ledger, dead_code_keys, remap_complexity_baseline_for_renames,
     remap_keys_for_renames, remap_public_export_key, remap_unscoped_dead_code_keys, styling_keys,
 };
-use crate::public_signature_coverage::PublicSignatureSide;
+use crate::programmatic::public_signature_coverage::PublicSignatureSide;
 use fallow_output::runtime_output::AuditProgrammaticKeySnapshot;
 
 /// Attribution keys of one audit side (the base commit, or the head run when
@@ -47,7 +47,7 @@ pub struct AuditKeySnapshot {
     pub unscoped_dead_code: FxHashSet<String>,
     /// Dead-code collections, by JSON key, that this side did not report
     /// because it could not prove their findings (see
-    /// [`fallow_engine::unprovable::unprovable_dead_code_collections`]). A
+    /// [`crate::unprovable::unprovable_dead_code_collections`]). A
     /// head finding of such a collection is inherited.
     pub unprovable_dead_code: FxHashSet<String>,
     /// Complexity findings by identity key, with their metric values. The
@@ -119,11 +119,11 @@ pub struct AuditKeySnapshot {
     /// this side. `None` when the run selected no entry or kept no module
     /// graph. The eager paths follow the rename map; the matched path stays
     /// the base path.
-    pub critical_entries: Option<fallow_engine::critical_entries::CriticalEntrySide>,
+    pub critical_entries: Option<crate::critical_entries::CriticalEntrySide>,
     /// The critical-entry side of each inherited base. The cache does not
     /// store it, because the audit absorbs the inherited bases after the
     /// cache load.
-    pub inherited_critical_entries: Vec<Option<fallow_engine::critical_entries::CriticalEntrySide>>,
+    pub inherited_critical_entries: Vec<Option<crate::critical_entries::CriticalEntrySide>>,
 }
 
 impl AuditKeySnapshot {
@@ -149,7 +149,7 @@ impl AuditKeySnapshot {
             snapshot.syntactic_dead_code = dead_code.syntactic_keys.cloned();
             snapshot.dead_code = dead_code_keys(dead_code.results, dead_code.root);
             snapshot.unprovable_dead_code =
-                fallow_engine::unprovable::unprovable_dead_code_collections(dead_code.config)
+                crate::unprovable::unprovable_dead_code_collections(dead_code.config)
                     .into_iter()
                     .map(str::to_owned)
                     .collect();
@@ -188,7 +188,7 @@ impl AuditKeySnapshot {
             snapshot.dupes = duplication
                 .clone_groups
                 .iter()
-                .map(|group| crate::audit_keys::dupe_group_key(group, duplication.root))
+                .map(|group| crate::audit::audit_keys::dupe_group_key(group, duplication.root))
                 .collect();
             snapshot.dupe_groups = duplication
                 .clone_groups
@@ -425,7 +425,7 @@ impl AuditKeySnapshot {
 /// audit, so base and head entries join and the rename remap can move them.
 #[must_use]
 pub fn branching_keys(
-    by_file: &fallow_engine::health::BranchingByFile,
+    by_file: &crate::health::BranchingByFile,
     root: &Path,
 ) -> FxHashMap<String, fallow_types::extract::FileBranching> {
     by_file
@@ -438,7 +438,7 @@ pub fn branching_keys(
 /// audit, as [`branching_keys`] does.
 #[must_use]
 pub fn split_facts_keys(
-    by_file: &fallow_engine::health::SplitFactsByFile,
+    by_file: &crate::health::SplitFactsByFile,
     root: &Path,
 ) -> FxHashMap<String, fallow_types::extract::FileSplitFacts> {
     by_file

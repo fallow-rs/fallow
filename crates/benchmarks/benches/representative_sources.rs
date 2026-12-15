@@ -13,8 +13,8 @@ use std::hint::black_box;
 use std::path::{Path, PathBuf};
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
-use fallow_api::{DeadCodeOptions, run_dead_code};
 use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::{DeadCodeOptions, run_dead_code};
 use fallow_extract::{parse_from_content, parse_single_file};
 use fallow_types::discover::{DiscoveredFile, FileId};
 use tempfile::TempDir;

@@ -1,18 +1,18 @@
 //! Applies the dead-code baseline of a typed run, as `fallow dead-code
 //! --baseline` does.
 
-use fallow_engine::baseline::{
+use crate::baseline::{
     BaselineKind, DeadCodeBaselineError, LoadedBaselineFacts, apply_dead_code_baseline,
     compare_with_saved_baseline,
 };
-use fallow_engine::session::AnalysisSession;
+use crate::session::AnalysisSession;
 use fallow_output::BaselineScopeReasons;
 use fallow_types::path_util::is_absolute_path_any_platform;
 use fallow_types::results::AnalysisResults;
 use fallow_types::workspace::WorkspaceDiagnostic;
 
 use super::ProgrammaticResult;
-use crate::analysis_context::ProgrammaticAnalysisContext;
+use crate::programmatic::analysis_context::ProgrammaticAnalysisContext;
 use fallow_output::ProgrammaticError;
 use fallow_types::issue_filter_set::Selection;
 use fallow_types::rules::SelectorSet;
@@ -54,7 +54,7 @@ pub(super) fn apply_run_dead_code_baseline(
     } else {
         root.join(&baseline.path)
     };
-    let content = fallow_engine::saved_file::read_saved_file(root, &path).map_err(|err| {
+    let content = crate::saved_file::read_saved_file(root, &path).map_err(|err| {
         ProgrammaticError::new(
             format!("failed to read baseline {}: {err}", path.display()),
             2,
@@ -92,7 +92,7 @@ pub(super) fn apply_run_dead_code_baseline(
         .with_code("FALLOW_BASELINE_IDENTITY_INCOMPATIBLE")
         .with_context("baseline"),
     })?;
-    let install_state = fallow_engine::baseline::install_state_diagnostic(
+    let install_state = crate::baseline::install_state_diagnostic(
         root,
         &path,
         &content,

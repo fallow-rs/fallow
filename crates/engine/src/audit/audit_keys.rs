@@ -16,12 +16,12 @@ pub use styling::{
 
 use collection::AuditCollection;
 
+use crate::module_graph::relative_key_path;
 use fallow_config::{ResolvedConfig, Severity};
-use fallow_engine::module_graph::relative_key_path;
 use fallow_types::envelope::AuditIntroduced;
 use fallow_types::identity::{IdentifiedFinding, IdentityPaths, dead_code_occurrence_keys};
 
-pub use crate::audit_complexity::{
+pub use crate::audit::audit_complexity::{
     ChangedPaths, ComplexityBaseline, ComplexityClass, ComplexityMetrics,
     classify_complexity_attribution, classify_complexity_attribution_against_all,
     classify_complexity_attribution_against_all_with_moves,
@@ -373,13 +373,13 @@ pub struct AuditComparison {
     pub health: AuditDomainLedger,
     /// Attribution class of each complexity finding, in report order. Empty
     /// without a base snapshot.
-    pub health_classes: Vec<crate::audit_complexity::ComplexityClass>,
+    pub health_classes: Vec<crate::audit::audit_complexity::ComplexityClass>,
     /// Duplication group membership. The introduced flag of a group is the
     /// gate result of its region.
     pub dupes: AuditDomainLedger,
     /// The clone regions: the head groups whose instances overlap, with a
     /// grade each. Empty until the audit grades them, or without a base.
-    pub dupe_regions: crate::audit_run::CloneRegions,
+    pub dupe_regions: crate::audit::audit_run::CloneRegions,
     /// Styling finding membership.
     pub styling: AuditDomainLedger,
 }
@@ -954,7 +954,7 @@ impl<'a> DeadCodeKeyCollector<'a> {
     /// Insert every finding of one collection under its audit key.
     fn add_items<T>(&mut self, collection: AuditCollection, items: &[T])
     where
-        T: IdentifiedFinding + fallow_engine::dead_code::RuleSeverity,
+        T: IdentifiedFinding + crate::dead_code::RuleSeverity,
     {
         let keys = collection_keys(items, self.root);
         for (item, key) in items.iter().zip(keys) {
@@ -968,12 +968,10 @@ impl<'a> DeadCodeKeyCollector<'a> {
         &mut self,
         collection: AuditCollection,
         key: String,
-        item: &impl fallow_engine::dead_code::RuleSeverity,
+        item: &impl crate::dead_code::RuleSeverity,
     ) {
         let effective = self.config.map_or(Severity::Off, |config| {
-            item.rule_severity(&fallow_engine::dead_code::SeveritySource::from_config(
-                config,
-            ))
+            item.rule_severity(&crate::dead_code::SeveritySource::from_config(config))
         });
         self.insert(collection, key, effective);
     }
@@ -1905,7 +1903,7 @@ pub fn dupe_group_key(group: &fallow_types::duplicates::CloneGroup, root: &Path)
         .collect();
     files.sort();
     files.dedup();
-    let fingerprint = fallow_engine::duplicates::clone_fingerprint(&group.instances);
+    let fingerprint = crate::duplicates::clone_fingerprint(&group.instances);
     format!(
         "dupe:{}:{fingerprint}:{}",
         files.join("|"),

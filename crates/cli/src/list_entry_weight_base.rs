@@ -192,7 +192,7 @@ fn base_side(
 fn rename_map(root: &Path, base_ref: &str) -> FxHashMap<String, String> {
     // Git names the renamed files under its canonical top-level directory.
     let canonical = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    fallow_api::audit_run::renamed_files(root, base_ref)
+    fallow_engine::audit::audit_run::renamed_files(root, base_ref)
         .iter()
         .filter_map(|rename| {
             let from = relative_key_path(&rename.from, &canonical);

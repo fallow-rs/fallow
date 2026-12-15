@@ -20,11 +20,11 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use fallow_api::{
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::{
     ComplexityOptions, DeadCodeOptions, DuplicationOptions, TraceFileOptions, run_dead_code,
     run_duplication, run_health, run_trace_file,
 };
-use fallow_engine::programmatic::AnalysisOptions;
 use fallow_engine::warm_parse::{self, WarmParseCounts, WarmParseLimits, WarmParseStore};
 
 const SOURCE_FILES: usize = 4;

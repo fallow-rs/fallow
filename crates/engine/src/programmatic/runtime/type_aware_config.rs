@@ -2,7 +2,7 @@
 //!
 //! The CLI turns type-aware analysis on from `FALLOW_TYPE_AWARE`,
 //! `audit.typeAware` (audit only) and `typeAware.enabled`. The typed routes
-//! read only [`fallow_engine::programmatic::TypeAwareOptions::enabled`], and they cannot reproduce
+//! read only [`crate::programmatic::TypeAwareOptions::enabled`], and they cannot reproduce
 //! the CLI result for these layers: the CLI degrades a failed companion run to
 //! a warning, and health adds type coupling. A typed run that ignored the
 //! layers would report syntactic results where `fallow` reports type-aware
@@ -15,12 +15,12 @@ use fallow_config::{EnvSnapshot, EnvVar, FallowConfig};
 use fallow_types::sourced::Source;
 
 use super::{ProgrammaticResult, load_config_file};
-use crate::analysis_context::ProgrammaticAnalysisContext;
-use fallow_engine::programmatic::{AnalysisOptions, TypeAwareOptions, run};
-use fallow_engine::resolved_run::ResolvedRun;
+use crate::programmatic::analysis_context::ProgrammaticAnalysisContext;
+use crate::programmatic::{AnalysisOptions, TypeAwareOptions, run};
+use crate::resolved_run::ResolvedRun;
 use fallow_output::ProgrammaticError;
 
-use fallow_engine::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED;
+use crate::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED;
 
 const TYPE_AWARE_ENV: &str = EnvVar::TypeAware.name();
 
@@ -161,8 +161,7 @@ pub fn layers_turn_on_type_aware(analysis: &AnalysisOptions) -> bool {
     if analysis.type_aware.enabled.is_some() {
         return false;
     }
-    let Ok(root) =
-        fallow_engine::programmatic::context::resolve_analysis_root(analysis.root.as_deref())
+    let Ok(root) = crate::programmatic::context::resolve_analysis_root(analysis.root.as_deref())
     else {
         return false;
     };
@@ -316,8 +315,8 @@ mod tests {
         env: &[(&str, &str)],
         enabled: Option<bool>,
     ) -> ProgrammaticResult<fallow_output::runtime_output::DeadCodeProgrammaticOutput> {
-        let options = crate::DeadCodeOptions {
-            analysis: fallow_engine::programmatic::AnalysisOptions {
+        let options = crate::programmatic::DeadCodeOptions {
+            analysis: crate::programmatic::AnalysisOptions {
                 root: Some(root.to_path_buf()),
                 threads: Some(1),
                 no_cache: true,
@@ -329,11 +328,11 @@ mod tests {
                     surface: fallow_config::Surface::Api,
                     env: fallow_config::EnvSnapshot::from_pairs(env, Some(root)),
                 }),
-                ..fallow_engine::programmatic::AnalysisOptions::default()
+                ..crate::programmatic::AnalysisOptions::default()
             },
-            ..crate::DeadCodeOptions::default()
+            ..crate::programmatic::DeadCodeOptions::default()
         };
-        crate::run_dead_code(&options)
+        crate::programmatic::run_dead_code(&options)
     }
 
     fn project() -> tempfile::TempDir {

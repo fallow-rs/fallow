@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use fallow_config::{AuditGate, AuditWorsened, ResolvedConfig, Severity};
 
-use fallow_engine::changed_files::RenamedFile;
-use fallow_engine::module_graph::relative_key_path;
+use crate::changed_files::RenamedFile;
+use crate::module_graph::relative_key_path;
 use fallow_types::duplicates::CloneGroup;
 use fallow_types::output_dead_code::EffectiveSeverity;
 use rustc_hash::FxHashSet;
@@ -14,12 +14,12 @@ use super::clone_regions::{
     CloneRegionBase, CloneRegionHead, grade_clone_regions, has_unmatched_group,
 };
 use super::{AuditAnalysesView, AuditKeySnapshot};
-use crate::audit_keys::{
+use crate::audit::audit_keys::{
     AuditComparison, AuditDomainLedger, ChangedPaths, DeadCodeAuditLedger,
     classify_complexity_attribution_against_all_with_moves, complexity_ledger_keys,
     dead_code_audit_ledger, dupe_group_key, styling_ledger_keys, styling_ledger_keys_with_diff,
 };
-use crate::audit_moved::{MovedDeadCode, moved_dead_code_keys};
+use crate::audit::audit_moved::{MovedDeadCode, moved_dead_code_keys};
 use crate::diff_risk::clones::{AcceptedCloneGroup, BaseCloneGroup};
 use fallow_output::audit_output::{AuditAttribution, AuditSummary, AuditVerdict};
 
@@ -102,7 +102,7 @@ impl<'a> RunChange<'a> {
         }
         self.worktree
             .get_or_init(|| {
-                fallow_engine::changed_files::try_get_changed_diff(self.root, self.base_ref)
+                crate::changed_files::try_get_changed_diff(self.root, self.base_ref)
                     .ok()
                     .map(|diff| fallow_output::DiffIndex::from_unified_diff(&diff))
             })
@@ -517,7 +517,7 @@ fn complexity_verdict_flags(
         let is_worsened = comparison
             .health_classes
             .get(index)
-            .is_some_and(crate::audit_keys::ComplexityClass::is_worsened);
+            .is_some_and(crate::audit::audit_keys::ComplexityClass::is_worsened);
         let counts = !new_only || introduced || (is_worsened && worsened == AuditWorsened::Error);
         if counts {
             if finding.blocks() {
@@ -632,7 +632,7 @@ fn verdict_flags(
 /// same rule that decides the exit code of `fallow dead-code`.
 fn dead_code_has_errors(view: &AuditAnalysesView<'_>) -> bool {
     view.dead_code.as_ref().is_some_and(|dead_code| {
-        fallow_engine::error_severity::has_error_severity_issues(
+        crate::error_severity::has_error_severity_issues(
             dead_code.results,
             &dead_code.config.rules,
             Some(dead_code.config),

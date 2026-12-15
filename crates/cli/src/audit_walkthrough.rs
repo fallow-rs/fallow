@@ -74,7 +74,7 @@ fn normalize_added_text(lines: &[String]) -> String {
 /// path + the normalized added text + an occurrence ordinal (to disambiguate
 /// byte-identical hunks in one file). Line numbers are deliberately excluded so
 /// the id survives edits above the hunk and whitespace-only changes. Mirrors
-/// [`fallow_api::decision_surface::derive_signal_id`] with a `chg:` namespace.
+/// [`fallow_engine::programmatic::decision_surface::derive_signal_id`] with a `chg:` namespace.
 #[must_use]
 pub fn derive_change_anchor_id(path: &str, normalized_added_text: &str, ordinal: u32) -> String {
     let mut bytes =
@@ -533,7 +533,7 @@ pub fn build_guide_from_result(result: &crate::audit::AuditResult) -> Walkthroug
 mod tests {
     use super::*;
     use crate::audit_brief::ReviewDeltas;
-    use fallow_api::decision_surface::{
+    use fallow_engine::programmatic::decision_surface::{
         BoundaryAnchor, DecisionInputs, derive_signal_id, extract_decision_surface,
     };
     use fallow_output::{DecisionCategory, RoutingUnit};

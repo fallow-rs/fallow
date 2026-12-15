@@ -5,6 +5,63 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+pub mod analysis_context;
+pub mod coverage;
+pub mod decision_surface;
+pub mod dependency_deltas;
+mod list_runtime;
+mod next_steps;
+pub mod ownership;
+pub mod public_signature_coverage;
+pub mod review_deltas;
+pub mod routing;
+pub mod runtime;
+mod runtime_json;
+pub use analysis_context::{ProgrammaticAnalysisContext, resolve_programmatic_analysis_context};
+pub use coverage::{
+    CoverageInputError, CoverageInputSource, CoverageInputs, resolve_coverage_inputs,
+};
+pub use list_runtime::{
+    BoundaryData, ListBoundariesOptions, ListBoundariesProgrammaticOutput, LogicalGroupInfo,
+    ProjectInfoOptions, ProjectInfoProgrammaticOutput, RuleInfo, ZoneInfo, boundary_data_to_output,
+    compute_boundary_data, run_list_boundaries, run_project_info,
+    serialize_list_boundaries_programmatic_json, serialize_project_info_programmatic_json,
+};
+pub use runtime::{CONFIG_BASELINE_MISSING, layers_turn_on_type_aware};
+pub use runtime::{
+    EngineHealthRunner, ProgrammaticHealthAnalysis, ProgrammaticHealthNextStepFacts,
+    ProgrammaticHealthRun, ProgrammaticHealthRunner, TraceCloneBenchmarkResult,
+    benchmark_trace_clone_compact_json, benchmark_trace_graph_family_compact_json,
+    load_health_config, run_architecture, run_audit, run_boundary_violations,
+    run_circular_dependencies, run_combined, run_complexity_with_runner, run_dead_code,
+    run_dead_code_with_baseline, run_decision_surface, run_duplication, run_feature_flags,
+    run_health, run_health_with_runner, run_trace_clone, run_trace_dependency, run_trace_error,
+    run_trace_export, run_trace_file, run_trace_import_path,
+};
+pub use runtime_json::{
+    serialize_architecture_programmatic_json, serialize_audit_programmatic_json,
+    serialize_boundary_violations_programmatic_json,
+    serialize_circular_dependencies_programmatic_json, serialize_combined_programmatic_json,
+    serialize_dead_code_programmatic_json, serialize_decision_surface_programmatic_json,
+    serialize_duplication_programmatic_json, serialize_feature_flags_programmatic_json,
+    serialize_health_programmatic_json, serialize_trace_clone_programmatic_json,
+    serialize_trace_dependency_programmatic_json, serialize_trace_error_programmatic_json,
+    serialize_trace_export_programmatic_json, serialize_trace_file_programmatic_json,
+    serialize_trace_import_path_programmatic_json,
+};
+mod options;
+pub use crate::health::{DerivedHealthSections, HealthSectionOptions, derive_health_sections};
+pub use options::*;
+
+/// Optional host callback for the verified semantic companion.
+pub type SemanticRefinement =
+    fn(
+        &TypeAwareOptions,
+        &fallow_types::issue_filter_set::Selection<fallow_types::rules::SelectorSet>,
+        &crate::session::AnalysisSession,
+        &mut fallow_types::results::AnalysisResults,
+    ) -> Result<Option<fallow_types::envelope::TypeAwareMeta>, ProgrammaticError>;
+
 pub mod audit_base;
 pub mod context;
 pub mod mutation;
@@ -85,6 +142,9 @@ pub struct AnalysisOptions {
     /// Optional project-wide TypeScript semantic analysis. Disabled by default
     /// and never changes compiler or typed-lint ownership.
     pub type_aware: TypeAwareOptions,
+    /// Host implementation for explicitly requested semantic analysis.
+    #[serde(skip)]
+    pub semantic_refinement: Option<SemanticRefinement>,
     /// Caller-owned cooperative cancellation for this analysis.
     ///
     /// Setting the flag asks the analysis to stop at its next stage boundary

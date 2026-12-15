@@ -1,11 +1,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use fallow_api::audit_run::{
-    AuditAnalyses, AuditBackend, AuditKeySnapshot, AuditRunInput, InMemoryBaseOutcome,
-    base_focus_files, remap_focus_files, scope_dependency_findings,
-};
 use fallow_config::{AuditGate, AuditWorsened, OutputFormat};
+use fallow_engine::audit::audit_run::{
+    AuditAnalyses, AuditBackend, AuditKeySnapshot, AuditRunInput, InMemoryBaseOutcome,
+    base_focus_files, cleared_complexity, remap_focus_files, scope_dependency_findings,
+};
 use rustc_hash::FxHashSet;
 
 use super::{AuditBaseSnapshotCacheKey, HeadAnalyses, InMemoryBaseResult};
@@ -1057,16 +1057,16 @@ fn assert_no_cache_in_memory_matches_worktree_attribution(
         None,
     )
     .expect("second head run should succeed");
-    let attr_in_memory = fallow_api::audit_run::attribute(
+    let attr_in_memory = fallow_engine::audit::audit_run::attribute(
         &mut analyses,
-        fallow_api::audit_run::AuditAttributionInput {
+        fallow_engine::audit::audit_run::AuditAttributionInput {
             root,
             gate: AuditGate::NewOnly,
             worsened: AuditWorsened::Warn,
             fail_on_warnings: false,
             gate_test_files: false,
             base_ref: "HEAD",
-            base: fallow_api::audit_run::AuditBase {
+            base: fallow_engine::audit::audit_run::AuditBase {
                 snapshot: Some(in_memory_snapshot.clone()),
                 skipped: false,
                 inherited: Vec::new(),
@@ -1076,16 +1076,16 @@ fn assert_no_cache_in_memory_matches_worktree_attribution(
             shared_diff: super::shared_diff(),
         },
     );
-    let attr_worktree = fallow_api::audit_run::attribute(
+    let attr_worktree = fallow_engine::audit::audit_run::attribute(
         &mut worktree_analyses,
-        fallow_api::audit_run::AuditAttributionInput {
+        fallow_engine::audit::audit_run::AuditAttributionInput {
             root,
             gate: AuditGate::NewOnly,
             worsened: AuditWorsened::Warn,
             fail_on_warnings: false,
             gate_test_files: false,
             base_ref: "HEAD",
-            base: fallow_api::audit_run::AuditBase {
+            base: fallow_engine::audit::audit_run::AuditBase {
                 snapshot: Some(worktree_snapshot.clone()),
                 skipped: false,
                 inherited: Vec::new(),
@@ -1200,10 +1200,8 @@ fn no_cache_pruned_in_memory_base_matches_worktree_attribution() {
         .expect("head health present")
         .split_facts_by_file
         .clone();
-    let cleared_in_memory =
-        fallow_api::audit_run::cleared_complexity(Some(&in_memory_snapshot), &head_split, &root);
-    let cleared_worktree =
-        fallow_api::audit_run::cleared_complexity(Some(&worktree_snapshot), &head_split, &root);
+    let cleared_in_memory = cleared_complexity(Some(&in_memory_snapshot), &head_split, &root);
+    let cleared_worktree = cleared_complexity(Some(&worktree_snapshot), &head_split, &root);
     assert_eq!(cleared_in_memory, cleared_worktree);
     assert!(
         cleared_in_memory

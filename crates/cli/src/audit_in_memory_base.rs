@@ -11,13 +11,13 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use fallow_api::audit_run::{
+use fallow_config::{IgnoreExportsUsedInFileConfig, PlannedAnalysis};
+use fallow_engine::audit::audit_run::{
     AuditAnalysesView, AuditBackend, AuditKeySnapshot, AuditRunInput, DeadCodeView,
     DuplicationView, InMemoryBaseFiles, InMemoryBaseOutcome, InMemoryBaseResult, UnscopedKeys,
     base_focus_files, inspect_base_files_for_in_memory, is_git_ancestor,
     is_in_memory_base_path_candidate, renamed_files, scope_dependency_findings,
 };
-use fallow_config::{IgnoreExportsUsedInFileConfig, PlannedAnalysis};
 use fallow_engine::audit_delta::{AuditDeadCodeDeltaSlot, AuditDeadCodeDeltaState};
 use fallow_engine::changed_files::RenamedFile;
 use fallow_engine::duplicates::{AuditDupeDeltaSlot, AuditDupeDeltaState};
@@ -134,7 +134,7 @@ fn populate_head_brief_facts(
     changed_files: &FxHashSet<PathBuf>,
 ) -> Option<super::BriefDiffEvidence> {
     check.impact_closure = compute_brief_impact_closure(opts.root, check, changed_files);
-    check.brief_churn = fallow_api::routing::audit_churn(opts.root, &check.config);
+    check.brief_churn = fallow_engine::programmatic::routing::audit_churn(opts.root, &check.config);
     check.co_change_gaps = compute_brief_co_change_gaps(opts, check, changed_files);
     check.public_api_keys = Some(review_deltas::public_api_keys_from_check(
         Some(check),
