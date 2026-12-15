@@ -26,9 +26,9 @@ open = { workspace = true, optional = true }
 rustc-hash = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-sha2 = { workspace = true }
 
 [dev-dependencies]
+sha2.workspace = true
 ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
 tempfile = { workspace = true }
 

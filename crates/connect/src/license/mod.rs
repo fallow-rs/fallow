@@ -44,7 +44,7 @@ const PUBLIC_KEY_BYTES: [u8; 32] = [
 /// `[0xBB; 32]`. Enabled only by the `test-sidecar-key` cargo feature. The
 /// crate rejects this feature in release builds.
 #[cfg(feature = "test-sidecar-key")]
-const PUBLIC_KEY_BYTES: [u8; 32] = [
+const TEST_VERIFY_KEY: [u8; 32] = [
     0x7d, 0x59, 0xc5, 0x62, 0x3d, 0xd4, 0x0a, 0x74, 0xaa, 0x4d, 0x5a, 0x32, 0xac, 0x64, 0x5d, 0x3b,
     0x3f, 0x95, 0xda, 0xea, 0xe4, 0xc2, 0x2b, 0xe2, 0x54, 0x76, 0xdd, 0x6a, 0x48, 0x6f, 0x73, 0x82,
 ];
@@ -395,8 +395,11 @@ fn restrict_license_permissions(_path: &Path) -> Result<(), String> {
 /// Crate-internal so other CLI subcommands (e.g. `fallow coverage setup`)
 /// can also detect license state without re-implementing key construction.
 pub fn verifying_key() -> Result<VerifyingKey, String> {
-    VerifyingKey::from_bytes(&PUBLIC_KEY_BYTES)
-        .map_err(|err| format!("invalid compiled-in public key: {err}"))
+    #[cfg(feature = "test-sidecar-key")]
+    let key = TEST_VERIFY_KEY;
+    #[cfg(not(feature = "test-sidecar-key"))]
+    let key = PUBLIC_KEY_BYTES;
+    VerifyingKey::from_bytes(&key).map_err(|err| format!("invalid compiled-in public key: {err}"))
 }
 
 pub fn activate_trial(email: &str, json: bool) -> Result<LicenseStatus, String> {

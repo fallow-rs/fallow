@@ -63,16 +63,14 @@ pub(super) fn run_audit_health_with_delta(
     else {
         return Ok(None);
     };
-    let runtime_coverage = match opts.runtime_coverage {
-        Some(path) => Some(crate::health::coverage::prepare_options(
-            path,
-            opts.min_invocations_hot,
-            None,
-            None,
-            opts.output,
-        )?),
-        None => None,
-    };
+    let runtime_coverage =
+        opts.runtime_coverage
+            .map(|path| fallow_engine::health::RuntimeCoverageOptions {
+                path: path.to_owned(),
+                min_invocations_hot: opts.min_invocations_hot,
+                min_observation_volume: None,
+                low_traffic_threshold: None,
+            });
 
     let mut health_opts = build_audit_health_options(
         opts,

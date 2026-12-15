@@ -244,11 +244,7 @@ jobs:
               - 'crates/cli/src/base_worktree_scan.rs'
               - 'crates/cli/src/base_worktree_lock.rs'
               - 'crates/cli/src/ci_template.rs'
-              - 'crates/cli/src/coverage/mod.rs'
-              - 'crates/cli/src/coverage/mod_tests.rs'
-              - 'crates/cli/src/coverage/upload_source_maps.rs'
-              - 'crates/cli/src/health/coverage.rs'
-              - 'crates/cli/src/health/coverage_sidecar.rs'
+              - 'crates/coverage-runner/**'
               - 'crates/output/src/host/sink.rs'
               - 'crates/cli/src/ext_dispatch.rs'
               - 'crates/cli/src/report/mutation_evidence.rs'
@@ -260,9 +256,9 @@ jobs:
               - 'crates/cli/src/similar_code_cli.rs'
               - 'crates/connect/src/telemetry.rs'
               - 'crates/connect/src/telemetry_config_file.rs'
-              - 'crates/cli/tests/audit_brief_runtime_focus_tests.rs'
+              - 'crates/coverage-runner/tests/audit_brief_runtime_focus_tests.rs'
               - 'crates/cli/tests/common/mod.rs'
-              - 'crates/cli/tests/runtime_coverage_tests.rs'
+              - 'crates/coverage-runner/tests/runtime_coverage_tests.rs'
               - 'crates/cli/tests/integration/trace_error_tests.rs'
               - 'crates/lsp/**'
               - 'crates/mcp/src/tools/code_mode_subprocess.rs'
@@ -550,7 +546,7 @@ jobs:
           PINNED_VERSION="$(grep -m1 '^ARG FALLOW_VERSION=' Dockerfile | cut -d '=' -f2)"
           OUTPUT="$(docker run --rm fallow:ci --version)"
           echo "${OUTPUT}"
-          echo "${OUTPUT}" | grep -qF "${PINNED_VERSION}"
+          grep -qF "${PINNED_VERSION}" <<< "${OUTPUT}"
       - name: Check exit code propagation
         shell: bash
         run: |
@@ -690,11 +686,12 @@ jobs:
           CARGO_BUILD_JOBS: 8
         run: |
           cargo check -p fallow-cli --no-default-features
+          cargo check -p fallow-coverage-runner --no-default-features --bin fallow-coverage
           cargo test -p fallow-cli --no-default-features --lib --test integration optional_commands_explain_how_to_rebuild_before_any_io
 
       - name: Run runtime-coverage integration tests (feature-gated stub sidecar)
         if: matrix.partition == 2
-        run: cargo test -p fallow-cli --features test-sidecar-key --test runtime_coverage_tests --test audit_brief_runtime_focus_tests
+        run: cargo test -p fallow-coverage-runner --features test-sidecar-key --test runtime_coverage_tests --test audit_brief_runtime_focus_tests --test wire
 
       - name: Run schema drift gate (feature-gated schema-emit binary)
         if: matrix.partition == 3
@@ -914,7 +911,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: Clippy platform-specific paths
-        run: cargo clippy -p fallow-cli -p fallow-connect -p fallow-core -p fallow-engine -p fallow-lsp -p fallow-mcp -p fallow-graph -p fallow-api -p fallow-multicall -p fallow-mutation-runner -p fallow-config -p fallow-process -p fallow-output -p fallow-types -p fallow-io --all-targets -- -D warnings
+        run: cargo clippy -p fallow-cli -p fallow-connect -p fallow-coverage-runner -p fallow-core -p fallow-engine -p fallow-lsp -p fallow-mcp -p fallow-graph -p fallow-api -p fallow-multicall -p fallow-mutation-runner -p fallow-config -p fallow-process -p fallow-output -p fallow-types -p fallow-io --all-targets -- -D warnings
 
   # The drift harness runs in its own Windows job, in parallel with the job
   # above. It has the same trigger, so a change that the job above tests also

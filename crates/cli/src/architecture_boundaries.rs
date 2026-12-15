@@ -478,8 +478,8 @@ fn fix_command_dead_code_routes_through_analysis_session() {
 #[test]
 fn coverage_upload_dead_code_routes_through_analysis_session() {
     for source_path in [
-        "crates/cli/src/coverage/upload_static_findings.rs",
-        "crates/cli/src/coverage/upload_inventory/mod.rs",
+        "crates/coverage-runner/src/coverage/upload_static_findings.rs",
+        "crates/coverage-runner/src/coverage/upload_inventory/mod.rs",
     ] {
         let source =
             read_source_without_line_comments(source_path).expect("read coverage upload module");
@@ -581,9 +581,10 @@ fn list_surfaces_delegate_inventory_composition_to_engine() {
 
 #[test]
 fn coverage_inventory_reuses_session_discovery() {
-    let source =
-        read_source_without_line_comments("crates/cli/src/coverage/upload_inventory/mod.rs")
-            .expect("read coverage upload inventory");
+    let source = read_source_without_line_comments(
+        "crates/coverage-runner/src/coverage/upload_inventory/mod.rs",
+    )
+    .expect("read coverage upload inventory");
     assert!(
         source.contains(".open_session()"),
         "coverage upload-inventory must open one AnalysisSession for inventory discovery"
@@ -751,19 +752,19 @@ const CLI_GIT_SPAWN_OWNERS: &[(&str, &str)] = &[
         "base worktree lifecycle and the diff base",
     ),
     (
-        "crates/cli/src/coverage/analyze.rs",
+        "crates/coverage-runner/src/repo.rs",
         "the origin remote of a coverage upload",
     ),
     (
-        "crates/cli/src/coverage/mod.rs",
+        "crates/coverage-runner/src/coverage/mod.rs",
         "the committer address of a coverage upload",
     ),
     (
-        "crates/cli/src/coverage/upload_common.rs",
+        "crates/coverage-runner/src/coverage/upload_common.rs",
         "the origin remote and working-tree state of a coverage upload",
     ),
     (
-        "crates/cli/src/coverage/upload_source_maps.rs",
+        "crates/coverage-runner/src/coverage/upload_source_maps.rs",
         "the origin remote of a source-map upload",
     ),
     (
@@ -772,18 +773,16 @@ const CLI_GIT_SPAWN_OWNERS: &[(&str, &str)] = &[
     ),
 ];
 
-/// The CLI is a protocol adapter, so `fallow_engine::repo_refs` owns git ref and
-/// root detection. A second CLI copy is how `fallow security --base` and
-/// `fallow audit` drifted into resolving different base analysis roots for one
-/// repository (#2740), after the base-ref detection drifted the same way
-/// (#2699). Legitimate CLI git use stays legitimate: each such file is named in
-/// `CLI_GIT_SPAWN_OWNERS` with the fact it owns.
+/// Use `fallow_engine::repo_refs` for Git references and roots. Separate
+/// implementations can select different bases for security and audit
+/// (#2740, #2699). List other Git calls in `CLI_GIT_SPAWN_OWNERS` and
+/// name the fact each one reads.
 #[test]
 fn cli_does_not_own_git_ref_or_root_detection() {
     let base_worktree_path = "crates/cli/src/base_worktree.rs";
     let spawns_git =
         |src: &str| src.contains("Command::new(\"git\")") || src.contains("git_command_in(");
-    for source_path in rust_sources_under(["crates/cli/src"]) {
+    for source_path in rust_sources_under(["crates/cli/src", "crates/coverage-runner/src"]) {
         if source_path == "crates/cli/src/architecture_boundaries.rs" {
             continue;
         }
@@ -1625,7 +1624,7 @@ fn engine_root_does_not_publish_graph_node_internals() {
         );
     }
 
-    let coverage_path = "crates/cli/src/health/coverage.rs";
+    let coverage_path = "crates/coverage-runner/src/health/coverage.rs";
     let coverage =
         std::fs::read_to_string(workspace_root().join(coverage_path)).expect("read coverage");
     for forbidden in ["fallow_engine::ModuleNode", ".is_test_reachable"] {

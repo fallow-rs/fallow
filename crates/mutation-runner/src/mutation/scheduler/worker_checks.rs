@@ -137,9 +137,9 @@ impl CheckWait {
 /// The dry-run time of the tests of a check and of the setup of their files.
 /// `setup_ms` is `None` when a set of the check has no setup time.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct CheckWindow {
-    pub(super) tests_ms: f64,
-    pub(super) setup_ms: Option<f64>,
+struct CheckWindow {
+    tests_ms: f64,
+    setup_ms: Option<f64>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -287,7 +287,7 @@ impl WorkerChecks {
     }
 
     /// The dry-run time of the tests and the setup of the sets of `batch`.
-    pub(super) fn window(&self, batch: &[CheckedSet]) -> CheckWindow {
+    fn window(&self, batch: &[CheckedSet]) -> CheckWindow {
         let Ok(sets) = self.sets.lock() else {
             return CheckWindow {
                 tests_ms: 0.0,

@@ -17,9 +17,6 @@ use fallow_output::{
     InspectTargetDescriptor,
 };
 
-#[cfg(feature = "coverage")]
-#[path = "inspect_cloud.rs"]
-mod cloud;
 #[path = "inspect_compact.rs"]
 mod compact;
 
@@ -61,7 +58,6 @@ pub struct InspectOptions<'a> {
     pub symbol_chain: bool,
     /// OPT-IN Fallow Cloud production evidence for a file target. `None`
     /// keeps the network entirely off the default path.
-    #[cfg(feature = "coverage")]
     pub cloud: Option<InspectCloudOptions>,
     /// Include project-wide TypeScript semantic evidence for symbol targets.
     pub type_aware: Option<bool>,
@@ -71,7 +67,6 @@ pub struct InspectOptions<'a> {
     pub type_aware_require: Option<fallow_config::TypeAwareRequire>,
 }
 
-#[cfg(feature = "coverage")]
 /// Options of the OPT-IN `cloud` evidence section.
 #[derive(Debug, Clone, Default)]
 pub struct InspectCloudOptions {
@@ -162,7 +157,6 @@ fn build_inspect_bundle(
         );
     }
 
-    #[cfg(feature = "coverage")]
     let (evidence, type_aware, semantic_warnings) = std::thread::scope(|scope| {
         let cloud = opts
             .cloud
@@ -171,7 +165,11 @@ fn build_inspect_bundle(
             .map(|cloud| {
                 let file = target.file.as_str();
                 scope.spawn(move || {
-                    cloud::collect_cloud_section(opts.root, file, cloud.repo.as_deref())
+                    crate::ext_dispatch::collect_cloud_section(
+                        opts.root,
+                        file,
+                        cloud.repo.as_deref(),
+                    )
                 })
             });
         let (mut evidence, type_aware, warnings) =
@@ -187,9 +185,6 @@ fn build_inspect_bundle(
         });
         (evidence, type_aware, warnings)
     });
-    #[cfg(not(feature = "coverage"))]
-    let (evidence, type_aware, semantic_warnings) =
-        build_inspect_evidence(opts, &target, &trace_file, trace_export.clone(), transport);
     warnings.extend(semantic_warnings);
     push_inspect_warnings(&mut warnings, &evidence);
 
@@ -1401,7 +1396,7 @@ fn inspect_benchmark_options(root: &Path, threads: usize) -> InspectOptions<'_> 
         },
         churn_cache_dir: None,
         symbol_chain: false,
-        #[cfg(feature = "coverage")]
+
         cloud: None,
         type_aware: None,
         type_aware_projects: &[],
@@ -1541,7 +1536,7 @@ mod tests {
             target,
             churn_cache_dir: None,
             symbol_chain: false,
-            #[cfg(feature = "coverage")]
+
             cloud: None,
             type_aware: None,
             type_aware_projects: &[],

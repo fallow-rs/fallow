@@ -3,8 +3,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-static TELEMETRY_ANALYSIS_RUN_ID: Mutex<Option<String>> = Mutex::new(None);
-
 /// The baseline this run loaded, recorded for the `recheck-baseline` next step.
 static LOADED_BASELINE: Mutex<Option<LoadedBaselineRecheck>> = Mutex::new(None);
 
@@ -109,20 +107,7 @@ pub fn loaded_baseline_for(command: &str) -> Option<LoadedBaselineRecheck> {
         .filter(|loaded| loaded.command == command)
 }
 
-pub fn set_telemetry_analysis_run_id(run_id: Option<String>) {
-    if let Ok(mut current) = TELEMETRY_ANALYSIS_RUN_ID.lock() {
-        *current = run_id;
-    }
-}
-
-#[must_use]
-pub fn telemetry_analysis_run_id() -> Option<String> {
-    TELEMETRY_ANALYSIS_RUN_ID
-        .lock()
-        .ok()
-        .and_then(|id| id.clone())
-}
-
+pub use fallow_output::host::{set_telemetry_analysis_run_id, telemetry_analysis_run_id};
 #[cfg(test)]
 mod tests {
     use super::*;

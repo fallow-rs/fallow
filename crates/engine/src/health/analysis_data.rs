@@ -7,7 +7,8 @@ use crate::results::DeadCodeAnalysisArtifacts;
 use super::framework_health::FrameworkHealthFacts;
 use super::test_reach::SharedTestReach;
 use super::{
-    FileScoresAndChurnInput, HealthError, HealthOptions, HealthSeams, RuntimeCoverageSeamInput,
+    FileScoresAndChurnInput, HealthError, HealthOptions, HealthSeams,
+    runtime_inventory::{RuntimeInventoryInput, build_runtime_request},
 };
 use super::{compute_file_scores_and_churn, hotspots, print_slow_churn_note, scoring};
 
@@ -169,9 +170,12 @@ fn analyze_runtime_coverage(
             2,
         ));
     };
-    (seams.runtime_coverage_analyzer)(
+    let provider = seams
+        .runtime_coverage_provider
+        .ok_or_else(|| HealthError::message("runtime coverage provider is unavailable", 2))?;
+    let request = build_runtime_request(
         production_options,
-        RuntimeCoverageSeamInput {
+        &RuntimeInventoryInput {
             root: &input.config.root,
             modules: input.modules,
             analysis_output,
@@ -183,12 +187,14 @@ fn analyze_runtime_coverage(
             top: input.opts.top,
             codeowners_path: input.config.codeowners.as_deref(),
             quiet: input.opts.quiet,
-            output: input.opts.output,
             test_reach: input.test_reach.get(),
         },
     )
-    .map(Some)
-    .map_err(HealthError::Printed)
+    .map_err(|message| HealthError::message(message, 2))?;
+    provider
+        .analyze(&request)
+        .map(Some)
+        .map_err(|err| HealthError::message(err.message, err.exit_code))
 }
 
 struct PreparedSharedHealthAnalysis {

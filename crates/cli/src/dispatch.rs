@@ -1,7 +1,10 @@
 //! Subcommand dispatch for the `fallow` command line.
-#[path = "dispatch_coverage_upload.rs"]
-mod coverage_upload;
-use coverage_upload::path_from_env;
+/// The path in the environment variable `name`, when it is set and not empty.
+fn path_from_env(name: &str) -> Option<std::path::PathBuf> {
+    std::env::var_os(name)
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from)
+}
 
 #[path = "dispatch_cache.rs"]
 mod cache;
@@ -29,11 +32,6 @@ use crate::{
     init, json_style, list, migrate, onboarding, plugin_check, regression,
     resolve_audit_baseline_path, rule_pack, security, suppressions, trace_chain, trace_dependency,
     trace_error, trace_path, watch,
-};
-#[cfg(feature = "coverage")]
-use crate::{
-    cli_args::{CoverageCli, LicenseCli},
-    coverage, license,
 };
 use fallow_config::PlannedAnalysis;
 use fallow_engine::resolved_run::ResolvedRun;
@@ -250,16 +248,7 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
         }
         Command::Schema(_) => unreachable!("handled above"),
         Command::Migrate(args) => dispatch_migrate_command(*args, dispatch),
-        #[cfg(feature = "coverage")]
-        Command::License { subcommand } => {
-            dispatch_license_command(subcommand, output, dispatch.json_style)
-        }
-        #[cfg(not(feature = "coverage"))]
-        Command::License { .. } | Command::Coverage { .. } => {
-            crate::ext_dispatch::missing_coverage(output)
-        }
-        #[cfg(feature = "coverage")]
-        Command::Coverage { subcommand } => dispatch_coverage_command(dispatch, &subcommand),
+        Command::Runtime(command) => crate::ext_dispatch::dispatch_coverage(command, dispatch),
     }
 }
 
@@ -790,15 +779,6 @@ fn dispatch_migrate_command(
     migrate::run_migrate(dispatch.root, toml, jsonc, dry_run, from.as_deref())
 }
 
-#[cfg(feature = "coverage")]
-fn dispatch_license_command(
-    subcommand: LicenseCli,
-    output: fallow_config::OutputFormat,
-    json_style: json_style::JsonStyle,
-) -> ExitCode {
-    license::run(&map_license_subcommand(subcommand), output, json_style)
-}
-
 fn dispatch_ci_template_command(subcommand: CiTemplateCli) -> ExitCode {
     match subcommand {
         CiTemplateCli::Gitlab { vendor, force } => {
@@ -808,15 +788,6 @@ fn dispatch_ci_template_command(subcommand: CiTemplateCli) -> ExitCode {
             })
         }
     }
-}
-
-#[cfg(feature = "coverage")]
-fn dispatch_coverage_command(dispatch: &DispatchContext<'_>, subcommand: &CoverageCli) -> ExitCode {
-    let cli = dispatch.cli;
-    coverage::run(
-        map_coverage_subcommand(subcommand, cli.explain, cli.changed_since.as_deref()),
-        &coverage::RunContext::of(dispatch),
-    )
 }
 
 fn dispatch_health_command(
@@ -978,129 +949,6 @@ fn dispatch_guard_command(dispatch: &DispatchContext<'_>, files: &[String]) -> E
         json_style: dispatch.json_style,
         resolve: &|| dispatch.resolve_run(),
         files,
-    })
-}
-
-#[cfg(feature = "coverage")]
-fn map_license_subcommand(sub: LicenseCli) -> license::LicenseSubcommand {
-    match sub {
-        LicenseCli::Activate {
-            jwt,
-            from_file,
-            stdin,
-            trial,
-            email,
-        } => license::LicenseSubcommand::Activate(license::ActivateArgs {
-            raw_jwt: jwt,
-            from_file,
-            from_stdin: stdin,
-            trial,
-            email,
-        }),
-        LicenseCli::Status => license::LicenseSubcommand::Status,
-        LicenseCli::Refresh { api_key } => {
-            license::LicenseSubcommand::Refresh(license::RefreshArgs { api_key })
-        }
-        LicenseCli::Deactivate => license::LicenseSubcommand::Deactivate,
-    }
-}
-
-#[cfg(feature = "coverage")]
-fn map_coverage_subcommand(
-    sub: &CoverageCli,
-    explain: bool,
-    base: Option<&str>,
-) -> coverage::CoverageSubcommand {
-    match sub {
-        CoverageCli::Setup { args } => args.to_subcommand(explain),
-        CoverageCli::Analyze(args) => map_coverage_analyze(args),
-        CoverageCli::UploadInventory(args) => coverage_upload::map_coverage_upload_inventory(args),
-        CoverageCli::UploadSourceMaps(args) => {
-            coverage_upload::map_coverage_upload_source_maps(args)
-        }
-        CoverageCli::UploadStaticFindings { .. } => {
-            coverage_upload::map_coverage_upload_static_findings(sub)
-        }
-        CoverageCli::ReviewPacket {
-            api_key,
-            api_endpoint,
-            repo,
-            project_id,
-            coverage_period,
-            commit_sha,
-            files,
-            functions,
-        } => coverage::CoverageSubcommand::ReviewPacket(coverage::ReviewPacketArgs {
-            api_key: api_key.clone(),
-            api_endpoint: api_endpoint.clone(),
-            repo: repo.clone(),
-            project_id: project_id.clone(),
-            coverage_period: *coverage_period,
-            commit_sha: commit_sha.clone(),
-            files: files.clone(),
-            functions: functions.clone(),
-            base: base.map(str::to_owned),
-        }),
-        CoverageCli::DeploymentChanges {
-            api_key,
-            api_endpoint,
-            repo,
-            sha,
-            change,
-            limit,
-            cursor,
-        } => coverage::CoverageSubcommand::DeploymentChanges(coverage::DeploymentChangesArgs {
-            api_key: api_key.clone(),
-            api_endpoint: api_endpoint.clone(),
-            repo: repo.clone(),
-            sha: sha.clone(),
-            base: base.map(str::to_owned),
-            change: change.clone(),
-            limit: *limit,
-            cursor: cursor.clone(),
-        }),
-    }
-}
-
-#[cfg(feature = "coverage")]
-fn map_coverage_analyze(args: &crate::cli_args::AnalyzeArgs) -> coverage::CoverageSubcommand {
-    let crate::cli_args::AnalyzeArgs {
-        runtime_coverage,
-        cloud,
-        api_key,
-        api_endpoint,
-        repo,
-        project_id,
-        coverage_period,
-        environment,
-        commit_sha,
-        production,
-        min_invocations_hot,
-        min_observation_volume,
-        low_traffic_threshold,
-        top,
-        blast_radius,
-        importance,
-        debug_unmatched,
-    } = args;
-    coverage::CoverageSubcommand::Analyze(coverage::AnalyzeArgs {
-        runtime_coverage: runtime_coverage.clone(),
-        cloud: *cloud,
-        api_key: api_key.clone(),
-        api_endpoint: api_endpoint.clone(),
-        repo: repo.clone(),
-        project_id: project_id.clone(),
-        coverage_period: *coverage_period,
-        environment: environment.clone(),
-        commit_sha: commit_sha.clone(),
-        production: *production,
-        min_invocations_hot: *min_invocations_hot,
-        min_observation_volume: *min_observation_volume,
-        low_traffic_threshold: *low_traffic_threshold,
-        top: *top,
-        blast_radius: *blast_radius,
-        importance: *importance,
-        debug_unmatched: *debug_unmatched,
     })
 }
 
@@ -1643,14 +1491,13 @@ fn resolve_runtime_coverage_options(
         return Ok(None);
     };
 
-    health::coverage::prepare_options(
-        path,
+    crate::ext_dispatch::validate_coverage(output)?;
+    Ok(Some(fallow_engine::health::RuntimeCoverageOptions {
+        path: path.to_owned(),
         min_invocations_hot,
         min_observation_volume,
         low_traffic_threshold,
-        output,
-    )
-    .map(Some)
+    }))
 }
 
 fn dispatch_health(dispatch: &DispatchContext<'_>, args: &HealthDispatchArgs<'_>) -> ExitCode {

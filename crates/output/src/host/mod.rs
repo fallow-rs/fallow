@@ -79,3 +79,32 @@ pub fn new_analysis_run_id() -> String {
     use std::hash::{BuildHasher as _, Hasher as _, RandomState};
     format!("run_{:016x}", RandomState::new().build_hasher().finish())
 }
+
+/// The shared middle of every refusal message, after the link path.
+pub const OUTSIDE_LINK: &str = "is a symlink that dangles or resolves outside the project root or into a .git or node_modules directory, and fallow does not write, back up or delete through it";
+
+/// The shared remedy of every refusal message.
+pub const OUTSIDE_LINK_REMEDY: &str = "replace it with a regular file or a link inside the project";
+
+/// The error text for a command that refuses to change `path` because of
+/// `link`. Both are display paths.
+pub fn refusal_message(path: &str, link: &str) -> String {
+    format!("Refusing to change {path}: {link} {OUTSIDE_LINK}; {OUTSIDE_LINK_REMEDY}.")
+}
+
+static TELEMETRY_ANALYSIS_RUN_ID: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// Set the correlation ID for this command.
+pub fn set_telemetry_analysis_run_id(run_id: Option<String>) {
+    if let Ok(mut current) = TELEMETRY_ANALYSIS_RUN_ID.lock() {
+        *current = run_id;
+    }
+}
+
+#[must_use]
+/// Read the correlation ID for this command.
+pub fn telemetry_analysis_run_id() -> Option<String> {
+    TELEMETRY_ANALYSIS_RUN_ID
+        .lock()
+        .ok()
+        .and_then(|id| id.clone())
+}

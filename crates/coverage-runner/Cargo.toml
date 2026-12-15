@@ -1,0 +1,79 @@
+[package]
+name = "fallow-coverage-runner"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://fallow.tools/docs/cli/"
+keywords.workspace = true
+categories.workspace = true
+description = "Runtime coverage and cloud inspection for Fallow"
+
+[[bin]]
+name = "fallow-coverage"
+path = "src/main.rs"
+
+[[bin]]
+name = "stub_sidecar"
+path = "src/bin/stub_sidecar.rs"
+required-features = ["test-sidecar-key"]
+
+# These targets sign a stub sidecar with the test keys and hold no test
+# without the feature. A named `--test` run without the feature fails, and a
+# workspace run skips them.
+[[test]]
+name = "runtime_coverage_tests"
+path = "tests/runtime_coverage_tests.rs"
+required-features = ["test-sidecar-key"]
+
+[[test]]
+name = "audit_brief_runtime_focus_tests"
+path = "tests/audit_brief_runtime_focus_tests.rs"
+required-features = ["test-sidecar-key"]
+
+[features]
+default = ["commands"]
+# The interactive commands open analysis sessions. The Wire peer receives
+# its inventory from the host and needs no analysis backend.
+commands = ["fallow-engine/analysis", "fallow-engine/remote-extends"]
+test-sidecar-key = ["commands", "fallow-connect/test-sidecar-key"]
+
+[dependencies]
+fallow-connect = { workspace = true, features = ["license"] }
+fallow-engine = { workspace = true, features = ["coverage"] }
+fallow-io.workspace = true
+fallow-config.workspace = true
+fallow-output = { workspace = true, features = ["host-color"] }
+fallow-process = { workspace = true, features = ["extension"] }
+fallow-types.workspace = true
+fallow-v8-coverage = { version = "3.58.0", path = "../v8-coverage" }
+fallow-cov-protocol = "0.9"
+fallow-license = { version = "3.58.0", path = "../license" }
+ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
+oxc_coverage_instrument.workspace = true
+srcmap-sourcemap = "0.6.0"
+clap.workspace = true
+dunce.workspace = true
+globset.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+rayon.workspace = true
+tempfile.workspace = true
+rustc-hash.workspace = true
+sha2.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+proptest.workspace = true
+fallow-engine = { workspace = true, features = ["testing"] }
+base64 = "0.23"
+url = "2"
+
+[lints]
+workspace = true

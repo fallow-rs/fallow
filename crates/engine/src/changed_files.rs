@@ -13,7 +13,7 @@ use crate::result_scope::{
     Anchor, ComponentRule, OwnerRule, ProjectFinding, ResultScope, SiteRule,
 };
 
-pub use crate::git_env::{
+pub use crate::git_process::{
     AMBIENT_GIT_ENV_VARS, clear_ambient_git_env, git_command as git_command_in,
 };
 
@@ -281,7 +281,7 @@ pub fn resolve_git_common_dir(cwd: &Path) -> Result<PathBuf, ChangedFilesError> 
 /// Returns the reason when git is missing, `cwd` is not in a repository, or
 /// git prints anything other than one path.
 pub fn resolve_git_hooks_dir(cwd: &Path) -> Result<PathBuf, ChangedFilesError> {
-    let mut command = crate::git_env::git_command_with_repository_hooks(cwd);
+    let mut command = crate::git_process::git_command_with_repository_hooks(cwd);
     command.args(["rev-parse", "--git-path", "hooks"]);
     let output =
         spawn_output(&mut command).map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?;

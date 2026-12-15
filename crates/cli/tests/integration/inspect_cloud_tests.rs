@@ -15,7 +15,6 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use fallow_cov_protocol::function_identity_id;
 use tempfile::{TempDir, tempdir};
 
 use crate::common::{CommandOutput, fallow_bin, parse_json};
@@ -76,9 +75,9 @@ fn write_project(root: &Path) {
 /// `parseRow` deployed at another line (so only the name ordinal pairs it),
 /// and `removedFn`, which the local file no longer has.
 pub fn file_context_body() -> String {
-    let load_user = function_identity_id("src/api.ts", "loadUser", 1);
-    let parse_row_old = function_identity_id("src/api.ts", "parseRow", 9);
-    let removed = function_identity_id("src/api.ts", "removedFn", 20);
+    let load_user = "fallow:fn:21f7b086d67fee09".to_owned();
+    let parse_row_old = "fallow:fn:311622c36cdd4037".to_owned();
+    let removed = "fallow:fn:5aab7c11e15febb1".to_owned();
     format!(
         r#"{{"data":{{
       "schema_version":"fallow-cloud-file-context-v1",
@@ -239,7 +238,7 @@ fn inspect_cloud_pairs_functions_by_stable_id_then_name_ordinal() {
     assert_eq!(functions[0]["never_run_ranges"], 2);
     assert_eq!(
         functions[0]["stable_id"],
-        function_identity_id("src/api.ts", "loadUser", 1)
+        "fallow:fn:21f7b086d67fee09".to_owned()
     );
 
     assert_eq!(functions[1]["name"], "parseRow");

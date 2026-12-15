@@ -415,24 +415,8 @@ pub enum Command {
     #[command(args_conflicts_with_subcommands = true)]
     Migrate(Box<MigrateArgs>),
 
-    /// Manage the license for continuous or cloud runtime coverage.
-    ///
-    /// Verified offline against an embedded Ed25519 public key. Stored at
-    /// `~/.fallow/license.jwt` (or `$FALLOW_LICENSE_PATH`); `$FALLOW_LICENSE`
-    /// takes precedence and is recommended for shared CI runners.
-    License {
-        #[command(subcommand)]
-        subcommand: LicenseCli,
-    },
-
-    /// Set up or analyze runtime coverage.
-    ///
-    /// `setup` runs the resumable first-run flow: license check, runtime
-    /// coverage add-on install, capture recipe, and analysis.
-    Coverage {
-        #[command(subcommand)]
-        subcommand: CoverageCli,
-    },
+    #[command(flatten)]
+    Runtime(crate::ext_dispatch::CoverageCommand),
 
     /// Generate an interactive HTML map of the codebase.
     Viz(Box<VizArgs>),
@@ -646,20 +630,14 @@ mod conversions;
 #[path = "cli_args_health.rs"]
 mod health_args;
 pub use health_args::*;
-#[path = "cli_args_license.rs"]
-mod license_args;
 #[path = "cli_args_rule_pack.rs"]
 mod rule_pack_args;
 
-pub use license_args::LicenseCli;
 pub use rule_pack_args::RulePackCli;
 
 #[path = "cli_args_audit.rs"]
 mod audit_args;
 pub use audit_args::*;
-#[path = "cli_args_coverage.rs"]
-mod coverage_args;
-pub use coverage_args::*;
 #[path = "cli_args_report.rs"]
 mod report_args;
 pub use report_args::*;

@@ -7,6 +7,7 @@
 mod client;
 mod discovery;
 mod manifest;
+pub mod stream;
 pub mod wire;
 
 pub use client::{

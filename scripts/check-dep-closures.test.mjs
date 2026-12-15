@@ -7,9 +7,9 @@ import { test } from "node:test";
 import { checkClosures, packageNames } from "./check-dep-closures.mjs";
 
 const treeWith =
-  (trees, minimal = {}) =>
+  (trees, minimal = {}, direct = {}) =>
   (crate, flags) =>
-    `${crate} v1.0.0 (/repo/crates/root)\n${(flags.length ? minimal : trees)[crate] ?? ""}`;
+    `${crate} v1.0.0 (/repo/crates/root)\n${(flags.includes("--depth") ? direct : flags.length ? minimal : trees)[crate] ?? ""}`;
 
 test("normal trees allow the root itself and packages with similar names", () => {
   const tree = treeWith({

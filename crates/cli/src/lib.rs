@@ -55,8 +55,6 @@ pub use fallow_engine::codeowners;
 mod combined;
 mod config;
 mod count_delta;
-#[cfg(feature = "coverage")]
-mod coverage;
 mod discovery_note;
 mod dispatch;
 mod doctor;
@@ -74,8 +72,6 @@ mod impact;
 mod init;
 mod inspect;
 mod json_file;
-#[cfg(feature = "coverage")]
-use ext_dispatch::license;
 mod list;
 mod log_writer;
 mod migrate;
@@ -114,8 +110,6 @@ mod scope_path;
 mod security;
 mod security_help;
 mod selector;
-#[path = "coverage/setup_cli.rs"]
-mod setup_cli;
 mod setup_hooks;
 mod signal;
 mod similar_code_cli;
@@ -140,7 +134,7 @@ mod watch;
 mod write_scope;
 
 pub use cli_args::{AuditGateArg, BaselineModeArg, EffortFilter, EmailModeArg, HealthSeverityCli};
-use cli_args::{CacheCli, Cli, Command, CoverageCli, RulePackCli};
+use cli_args::{CacheCli, Cli, Command, RulePackCli};
 use cli_format::FormatConfig;
 #[cfg(test)]
 use cli_format::parse_format_arg;
@@ -413,17 +407,6 @@ fn dispatch_before_analysis(
     fmt: &FormatConfig,
     rejected_option: Option<&str>,
 ) -> Option<ExitCode> {
-    #[cfg(not(feature = "coverage"))]
-    if match &cli.command {
-        Some(Command::Health(args)) => args.runtime_coverage.is_some(),
-        Some(Command::Audit(args)) => args.runtime_coverage.is_some(),
-        Some(Command::Security(args)) => {
-            args.subcommand.is_none() && args.runtime_coverage.is_some()
-        }
-        _ => false,
-    } {
-        return Some(ext_dispatch::missing_coverage(fmt.output));
-    }
     if let Some(message) = rejected_option {
         return Some(cli_startup::reject_global_option(cli, fmt, message));
     }
@@ -814,28 +797,6 @@ pub fn benchmark_recommend_json(root: &Path) -> (ExitCode, usize, usize, bool, u
             rendered_bytes,
         ),
         Err(_) => (exit_codes::exit_invalid_input(), 0, 0, false, 0),
-    }
-}
-
-/// Benchmark hook for local runtime coverage analysis and compact JSON
-/// rendering with an in-process sidecar response. This is not a supported API.
-#[doc(hidden)]
-#[cfg(feature = "coverage")]
-pub fn benchmark_runtime_coverage_analyze_json(
-    root: &Path,
-    runtime_coverage_path: &Path,
-    response_bytes: &[u8],
-    threads: usize,
-) -> (ExitCode, usize, usize, usize, String) {
-    match coverage::benchmark_local_json(root, runtime_coverage_path, response_bytes, threads) {
-        Ok((finding_count, hot_path_count, request_bytes, rendered)) => (
-            ExitCode::SUCCESS,
-            finding_count,
-            hot_path_count,
-            request_bytes,
-            rendered,
-        ),
-        Err(code) => (code, 0, 0, 0, String::new()),
     }
 }
 

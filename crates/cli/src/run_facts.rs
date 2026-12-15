@@ -304,7 +304,11 @@ fn telemetry_analysis_mode_for_command(command: Option<&Command>) -> telemetry::
         Some(Command::Audit(args)) if args.runtime_coverage.is_some() => {
             telemetry::AnalysisMode::ProductionCoverage
         }
-        Some(Command::Coverage { .. }) => telemetry::AnalysisMode::ProductionCoverage,
+        Some(Command::Runtime(_))
+            if crate::ext_dispatch::command_name(command) == Some("coverage") =>
+        {
+            telemetry::AnalysisMode::ProductionCoverage
+        }
         Some(Command::Health(args)) if args.coverage.is_some() => {
             telemetry::AnalysisMode::RuntimeCoverage
         }
@@ -348,14 +352,15 @@ pub fn telemetry_workflow_for_command(
         Some(Command::Dupes(_)) => telemetry::Workflow::Dupes,
         Some(Command::Health(_)) => telemetry::Workflow::Health,
         Some(Command::Audit(_) | Command::DecisionSurface { .. }) => telemetry::Workflow::Audit,
-        Some(Command::Connect(_) | Command::Extension(_)) => {
+        Some(Command::Connect(_) | Command::Runtime(_) | Command::Extension(_)) => {
             match crate::ext_dispatch::command_name(command) {
                 Some("ci") => ci_workflow(output),
-                Some("cloud") => telemetry::Workflow::License,
+                Some("cloud" | "license") => telemetry::Workflow::License,
+                Some("coverage") => telemetry::Workflow::RuntimeCoverageSetup,
                 _ => telemetry::Workflow::Setup,
             }
         }
-        Some(Command::Coverage { .. }) => telemetry::Workflow::RuntimeCoverageSetup,
+
         // `report` re-renders a saved envelope for a GitHub workflow surface
         // (github-annotations / github-summary are the only accepted formats).
         Some(Command::Report { .. }) => telemetry::Workflow::GithubAction,
@@ -385,7 +390,7 @@ pub fn telemetry_workflow_for_command(
             | Command::Schema(crate::schema::SchemaArgs { target: None, .. })
             | Command::Viz(_),
         ) => telemetry::Workflow::ProjectInventory,
-        Some(Command::License { .. }) => telemetry::Workflow::License,
+
         Some(
             Command::SimilarCode { .. }
             | Command::Init(_)

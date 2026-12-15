@@ -1,7 +1,7 @@
 use clap::ValueEnum;
 use fallow_config::OutputFormat;
 
-use super::{Cli, Command, CoverageCli, ImpactCli, RulePackCli};
+use super::{Cli, Command, ImpactCli, RulePackCli};
 use crate::cli_hooks::HooksCli;
 use crate::json_style::{JsonStyle, LeanStyle};
 
@@ -202,16 +202,9 @@ fn resolve_command_output(cli: &Cli, selected: OutputFormat) -> OutputFormat {
             | Command::RulePack {
                 subcommand: RulePackCli::Schema,
             }
-            | Command::Config(crate::cli_args::ConfigArgs { path: false, .. })
-            | Command::Coverage {
-                subcommand:
-                    CoverageCli::Setup {
-                        args: crate::setup_cli::CoverageSetupCli { json: true, .. },
-                    }
-                    | CoverageCli::ReviewPacket { .. }
-                    | CoverageCli::DeploymentChanges { .. },
-            },
+            | Command::Config(crate::cli_args::ConfigArgs { path: false, .. }),
         ) => OutputFormat::Json,
+        Some(Command::Runtime(command)) if command.force_json() => OutputFormat::Json,
         _ => selected,
     }
 }
@@ -231,17 +224,11 @@ pub fn command_payload_is_json(cli: &Cli, selected: OutputFormat) -> bool {
         ) => true,
         Some(Command::Config(args)) => !args.path,
         Some(Command::Migrate(args)) if args.upgrade.is_none() => false,
-        Some(Command::Coverage {
-            subcommand: CoverageCli::Setup { args },
-        }) => args.json,
+        Some(Command::Runtime(command)) => command
+            .payload_json()
+            .unwrap_or(matches!(selected, OutputFormat::Json)),
         Some(
-            Command::Coverage {
-                subcommand:
-                    CoverageCli::UploadInventory(_)
-                    | CoverageCli::UploadSourceMaps(_)
-                    | CoverageCli::UploadStaticFindings { .. },
-            }
-            | Command::Impact {
+            Command::Impact {
                 subcommand:
                     Some(
                         ImpactCli::Enable

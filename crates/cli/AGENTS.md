@@ -12,7 +12,7 @@ Use this file when editing `crates/cli/**`.
 - `audit.rs`: changed-code audit orchestration and base snapshot comparison.
 - `report/`: user-visible and machine-readable output formats.
 - `fix/`: mutation logic for auto-fixes.
-- `health/`, `dupes.rs`, `coverage/`, `license/`: CLI-specific command orchestration over engine and API services.
+- `health/`, `dupes.rs`, `ext_dispatch.rs`: CLI-specific command orchestration over engine and API services.
 - `crates/engine/`: reusable analysis orchestration consumed by CLI commands.
 - `crates/api/`: typed programmatic runs for the CLI and host integrations.
 - `crates/output/`: shared report and serialization contracts.

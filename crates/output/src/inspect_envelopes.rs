@@ -212,7 +212,7 @@ pub struct InspectEvidence {
 /// Cloud, paired with the functions of the local file.
 ///
 /// `null` in a count means "not measured", never zero.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct InspectCloudEvidence {
     /// Outcome of the cloud read.
@@ -252,7 +252,7 @@ impl InspectCloudEvidence {
 }
 
 /// Status of the [`InspectCloudEvidence`] section.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum InspectCloudStatus {
@@ -283,7 +283,7 @@ impl InspectCloudStatus {
 }
 
 /// File summary of the [`InspectCloudEvidence`] section.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct InspectCloudSummary {
     /// Deployed functions of the file.
@@ -305,7 +305,7 @@ pub struct InspectCloudSummary {
 }
 
 /// How a local function was paired with a deployed function.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum InspectCloudMatch {
@@ -316,7 +316,7 @@ pub enum InspectCloudMatch {
 }
 
 /// Error counts of one function.
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct InspectCloudErrors {
     /// Error groups attributed to the function.
@@ -326,7 +326,7 @@ pub struct InspectCloudErrors {
 }
 
 /// One local function with its production data.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct InspectCloudFunction {
     /// Function name in the local file.
@@ -370,7 +370,7 @@ pub struct InspectCloudFunction {
 }
 
 /// One production caller of an [`InspectCloudFunction`].
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct InspectCloudCaller {
     /// Stable id of the calling function.
@@ -386,7 +386,7 @@ pub struct InspectCloudCaller {
 }
 
 /// One local function without a deployed function.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct InspectCloudUnpairedFunction {
     /// Function name in the local file.

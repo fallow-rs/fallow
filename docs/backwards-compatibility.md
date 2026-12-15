@@ -29,6 +29,21 @@ the defaults. The binding rejects unknown names and simultaneous lists.
 In Rust, replace `filters` with `selection`. Use `Selection::Default`,
 `Selection::Only(set)` or `Selection::AllExcept(set)` with a `SelectorSet`.
 
+## Coverage extension
+
+The default CLI runs coverage in process. A minimal CLI looks for a signed
+`fallow-coverage` beside the host. The default extension build includes
+interactive coverage and license commands. Use
+`cargo build -p fallow-coverage-runner --no-default-features` to build only
+the Wire provider without the analysis backend. Both builds accept `--wire`.
+
+Health, audit and security send a scoped function inventory on
+`runtime-coverage/1`. File inspection uses `cloud-inspect/1`. Each Wire v1
+request and reply uses a SHA-256 checked UTF-8 JSON stream of at most 256 MiB.
+The host waits up to 30 minutes. The provider verifies the license and the
+signature of `fallow-cov` before it starts that sidecar. The host sends no
+license in the inventory.
+
 ## Connect extension
 
 Default builds include `ci`, `cloud`, `feedback`, `telemetry`, and the type-aware

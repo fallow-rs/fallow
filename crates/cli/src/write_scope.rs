@@ -177,9 +177,21 @@ fn runtime_coverage_input(cli: &Cli) -> Option<&Path> {
         Command::Health(args) => args.runtime_coverage.as_deref(),
         Command::Audit(args) => args.runtime_coverage.as_deref(),
         Command::Security(args) => args.runtime_coverage.as_deref(),
-        Command::Coverage {
-            subcommand: crate::cli_args::CoverageCli::Analyze(args),
-        } => args.runtime_coverage.as_deref(),
+        Command::Runtime(command) => command.capture_path(),
+        Command::Extension(args) if args.first().is_some_and(|arg| arg == "coverage") => {
+            let mut args = args.iter();
+            while let Some(arg) = args.next() {
+                if arg == "--runtime-coverage" {
+                    return args.next().map(Path::new);
+                }
+                if let Some(path) =
+                    clap_lex::OsStrExt::strip_prefix(arg.as_os_str(), "--runtime-coverage=")
+                {
+                    return Some(Path::new(path));
+                }
+            }
+            None
+        }
         _ => None,
     }
 }

@@ -25,7 +25,7 @@ mod payload;
 mod render;
 #[cfg(feature = "renderer")]
 mod server;
-mod stream;
+use fallow_process::extension::stream;
 
 pub use client::Renderer;
 #[cfg(feature = "renderer")]
