@@ -631,16 +631,16 @@ test("bundled skill validation uses the root lockfile without network fallback",
   const nestedPackage = JSON.parse(readFileSync("npm/fallow/package.json", "utf8"));
   const lockfile = readFileSync("pnpm-lock.yaml", "utf8");
 
-  assert.equal(rootPackage.devDependencies["@tanstack/intent"], "0.5.6");
+  assert.equal(rootPackage.devDependencies["@tanstack/intent"], "0.5.7");
   assert.equal(
     nestedPackage.devDependencies?.["@tanstack/intent"],
     rootPackage.devDependencies["@tanstack/intent"],
   );
   assert.match(
     lockfile,
-    /^ {6}'@tanstack\/intent':\n {8}specifier: 0\.5\.6\n {8}version: 0\.5\.6$/mu,
+    /^ {6}'@tanstack\/intent':\n {8}specifier: 0\.5\.7\n {8}version: 0\.5\.7$/mu,
   );
-  assert.match(lockfile, /^ {2}'@tanstack\/intent@0\.5\.6':$/mu);
+  assert.match(lockfile, /^ {2}'@tanstack\/intent@0\.5\.7':$/mu);
   assert.match(
     npmPackageJob,
     /pnpm install --frozen-lockfile --ignore-scripts[\s\S]*npx --no-install intent validate npm\/fallow\/skills/,
