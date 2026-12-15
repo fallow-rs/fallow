@@ -574,6 +574,45 @@ fn output_file_works_with_the_formats_that_write_the_file() {
         rejection(&["agent", "status", "--format", "markdown"]),
         None
     );
+
+    for format in [
+        "human",
+        "json",
+        "compact",
+        "sarif",
+        "markdown",
+        "codeclimate",
+    ] {
+        assert_eq!(
+            rejection(&["flags", "--format", format, "--output-file", "o.out"]),
+            None,
+            "flags --format {format} --output-file must be accepted"
+        );
+    }
+    assert_eq!(
+        rejection(&["flags", "--format", "badge", "--output-file", "o.out"]).as_deref(),
+        Some(
+            "`fallow flags` writes the file of `--output-file` only with `--format human`, `--format json`, `--format compact`, `--format sarif`, `--format markdown` or `--format codeclimate`."
+        )
+    );
+    assert_eq!(
+        rejection(&["flags", "--ci"]).as_deref(),
+        Some(
+            "--ci is not valid with `fallow flags`. Use `--ci` and `--fail-on-findings` with dead-code, architecture, duplication, health, security, or bare invocation."
+        )
+    );
+    assert_eq!(
+        rejection(&["flags", "--fail-on-findings"]).as_deref(),
+        Some(
+            "--fail-on-findings is not valid with `fallow flags`. Use `--ci` and `--fail-on-findings` with dead-code, architecture, duplication, health, security, or bare invocation."
+        )
+    );
+    assert_eq!(
+        rejection(&["flags", "--sarif-file", "flags.sarif"]).as_deref(),
+        Some(
+            "`fallow flags` does not write a SARIF file, so `--sarif-file` has no effect. Use `--format sarif` with `--output-file`, or use `--sarif-file` with bare `fallow`, `fallow dead-code`, `fallow architecture` or `fallow security`."
+        )
+    );
 }
 
 #[test]

@@ -45,6 +45,7 @@ impl AggregatedPluginResult {
     pub(crate) fn merge_into(&mut self, mut other: Self) {
         self.merge_dependency_credits(&mut other);
         self.merge_always_used(&mut other);
+        self.merge_virtual_and_tsconfig_facts(&mut other);
         let Self {
             entry_patterns,
             // Only the config pass of one plugin run reads this field.
@@ -73,13 +74,15 @@ impl AggregatedPluginResult {
             script_used_packages,
             dependency_binaries: _,
             dev_dependency_names,
-            virtual_module_prefixes,
-            virtual_package_suffixes,
-            generated_import_patterns,
-            generated_type_import_prefixes,
-            virtual_module_providers,
+            // `merge_virtual_and_tsconfig_facts` moved these fields.
+            virtual_module_prefixes: _,
+            virtual_package_suffixes: _,
+            generated_import_patterns: _,
+            generated_type_import_prefixes: _,
+            virtual_module_providers: _,
             path_aliases,
             scoped_path_aliases,
+            wildcard_aliases,
             checked_alias_prefixes,
             auto_imports,
             active_plugins,
@@ -91,11 +94,15 @@ impl AggregatedPluginResult {
             provided_dependencies,
             config_diagnostics,
             federation_sources,
-            jsx_import_sources,
-            jsx_package_credits,
-            tsconfig_jsx_dirs,
+            // `merge_virtual_and_tsconfig_facts` moved these fields.
+            jsx_import_sources: _,
+            jsx_package_credits: _,
+            tsconfig_jsx_dirs: _,
+            tsconfig_references: _,
+            tsconfig_script_targets: _,
             web_server_app_dirs,
             resolved_config_files,
+            production_output_bundling,
         } = other;
 
         self.entry_patterns.extend(entry_patterns);
@@ -115,19 +122,9 @@ impl AggregatedPluginResult {
         self.plugin_tooling.extend(plugin_tooling);
         self.dev_dependency_names.extend(dev_dependency_names);
         self.script_used_packages.extend(script_used_packages);
-        extend_unique(&mut self.virtual_module_prefixes, virtual_module_prefixes);
-        extend_unique(&mut self.virtual_package_suffixes, virtual_package_suffixes);
-        extend_unique(
-            &mut self.generated_import_patterns,
-            generated_import_patterns,
-        );
-        extend_unique(
-            &mut self.generated_type_import_prefixes,
-            generated_type_import_prefixes,
-        );
-        push_missing(&mut self.virtual_module_providers, virtual_module_providers);
         self.path_aliases.extend(path_aliases);
         self.scoped_path_aliases.extend(scoped_path_aliases);
+        push_missing(&mut self.wildcard_aliases, wildcard_aliases);
         push_missing(&mut self.checked_alias_prefixes, checked_alias_prefixes);
         self.auto_imports.extend(auto_imports);
         extend_unique(&mut self.active_plugins, active_plugins);
@@ -139,12 +136,57 @@ impl AggregatedPluginResult {
             .extend(framework_static_dir_mappings);
         self.provided_dependencies.extend(provided_dependencies);
         self.federation_sources.extend(federation_sources);
-        push_missing(&mut self.jsx_import_sources, jsx_import_sources);
-        push_missing(&mut self.jsx_package_credits, jsx_package_credits);
-        push_missing(&mut self.tsconfig_jsx_dirs, tsconfig_jsx_dirs);
         push_missing(&mut self.web_server_app_dirs, web_server_app_dirs);
         push_missing(&mut self.config_diagnostics, config_diagnostics);
         self.resolved_config_files.extend(resolved_config_files);
+        push_missing(
+            &mut self.production_output_bundling,
+            production_output_bundling,
+        );
+    }
+
+    /// Move virtual-module, JSX, and tsconfig graph fields of `other` into `self`.
+    fn merge_virtual_and_tsconfig_facts(&mut self, other: &mut Self) {
+        extend_unique(
+            &mut self.virtual_module_prefixes,
+            std::mem::take(&mut other.virtual_module_prefixes),
+        );
+        extend_unique(
+            &mut self.virtual_package_suffixes,
+            std::mem::take(&mut other.virtual_package_suffixes),
+        );
+        extend_unique(
+            &mut self.generated_import_patterns,
+            std::mem::take(&mut other.generated_import_patterns),
+        );
+        extend_unique(
+            &mut self.generated_type_import_prefixes,
+            std::mem::take(&mut other.generated_type_import_prefixes),
+        );
+        push_missing(
+            &mut self.virtual_module_providers,
+            std::mem::take(&mut other.virtual_module_providers),
+        );
+        push_missing(
+            &mut self.jsx_import_sources,
+            std::mem::take(&mut other.jsx_import_sources),
+        );
+        push_missing(
+            &mut self.jsx_package_credits,
+            std::mem::take(&mut other.jsx_package_credits),
+        );
+        push_missing(
+            &mut self.tsconfig_jsx_dirs,
+            std::mem::take(&mut other.tsconfig_jsx_dirs),
+        );
+        push_missing(
+            &mut self.tsconfig_references,
+            std::mem::take(&mut other.tsconfig_references),
+        );
+        push_missing(
+            &mut self.tsconfig_script_targets,
+            std::mem::take(&mut other.tsconfig_script_targets),
+        );
     }
 
     /// Move the fields of `other` that credit a dependency name without an
@@ -172,5 +214,46 @@ impl AggregatedPluginResult {
             &mut self.project_root_always_used,
             std::mem::take(&mut other.project_root_always_used),
         );
+    }
+
+    /// Prefix existing directory-scoped path aliases and convert package-level
+    /// path aliases into workspace-scoped aliases.
+    pub(super) fn prefix_workspace_path_aliases(&mut self, ws_prefix: &str) {
+        self.scoped_path_aliases.retain_mut(|alias| {
+            let Some(replacement) = prefix_alias_replacement(&alias.replacement, ws_prefix) else {
+                return false;
+            };
+            alias.replacement = replacement;
+            alias.scope = if alias.scope.is_empty() {
+                ws_prefix.to_string()
+            } else {
+                format!("{ws_prefix}/{}", alias.scope)
+            };
+            true
+        });
+        self.scoped_path_aliases
+            .extend(
+                self.path_aliases
+                    .drain(..)
+                    .filter_map(|(prefix, replacement)| {
+                        let replacement = prefix_alias_replacement(&replacement, ws_prefix)?;
+                        Some(fallow_graph::resolve::ScopedPathAlias {
+                            scope: ws_prefix.to_string(),
+                            prefix,
+                            replacement,
+                        })
+                    }),
+            );
+    }
+}
+
+fn prefix_alias_replacement(replacement: &str, ws_prefix: &str) -> Option<String> {
+    if replacement.starts_with("../") {
+        let resolved = super::super::resolve_parent_relative_pattern(replacement, ws_prefix);
+        (!resolved.starts_with("../")).then_some(resolved)
+    } else if replacement.is_empty() {
+        Some(ws_prefix.to_string())
+    } else {
+        Some(format!("{ws_prefix}/{replacement}"))
     }
 }

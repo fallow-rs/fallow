@@ -1219,6 +1219,31 @@ fn warn_on_coexisting_configs(chosen_path: &Path, shadowed: &[&str]) {
     );
 }
 
+const OLD_DUPLICATION_KEYS: [(&str, &str); 4] = [
+    ("", "duplicates"),
+    ("/audit", "dupes"),
+    ("/production", "dupes"),
+    ("/baselines", "dupes"),
+];
+
+fn uses_v3_config_names(value: &serde_json::Value) -> bool {
+    let unknown = |item: &serde_json::Value| {
+        item.get("rules")
+            .is_some_and(|rules| !super::rules::find_unknown_rule_keys(rules, "rules").is_empty())
+    };
+    OLD_DUPLICATION_KEYS.iter().any(|&(pointer, old)| {
+        value
+            .pointer(pointer)
+            .and_then(|section| section.get(old))
+            .is_some()
+    }) || value.pointer("/baselines/deadCode").is_some()
+        || value.pointer("/workspaces/packages").is_some()
+        || unknown(value)
+        || value["overrides"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(unknown))
+}
+
 impl FallowConfig {
     /// Load config from a fallow config file (TOML or JSON/JSONC).
     ///
@@ -1265,18 +1290,17 @@ impl FallowConfig {
 
     /// Return the merged keys before typed deserialization for config upgrades.
     /// Keep authored rule aliases and mode names that the current binary cannot load.
+    /// Return the package sources that need an upstream config upgrade alongside the keys.
     ///
     /// # Errors
     ///
     /// Refuse remote and outside sources. A migration can write settings from
     /// the merged document to disk, so each source must be in the project.
-    pub fn migration_input(root: &Path, path: &Path) -> Result<serde_json::Value, miette::Report> {
-        const OLD_DUPLICATION_KEYS: [(&str, &str); 4] = [
-            ("", "duplicates"),
-            ("/audit", "dupes"),
-            ("/production", "dupes"),
-            ("/baselines", "dupes"),
-        ];
+    pub fn migration_input(
+        root: &Path,
+        path: &Path,
+    ) -> Result<(serde_json::Value, Vec<PathBuf>), miette::Report> {
+        let mut packages = Vec::new();
         let mut resolver = ExtendsResolver::new(ConfigLoadOptions::new(false));
         let mut merged = resolver.resolve_local(path, 0)?;
         // A v3 child can override individual fields of a migrated parent.
@@ -1322,34 +1346,30 @@ impl FallowConfig {
                             .filter_map(serde_json::Value::as_str)
                             .any(|key| !super::is_valid_ignored_clone_key(key))
                     });
-            let unknown = |item: &serde_json::Value| {
-                item.get("rules").is_some_and(|rules| {
-                    !super::rules::find_unknown_rule_keys(rules, "rules").is_empty()
-                })
-            };
-            if old_paths
+            let needs_upgrade = old_paths
                 || needs_clone_keys
-                || OLD_DUPLICATION_KEYS.iter().any(|&(pointer, old)| {
-                    value
-                        .pointer(pointer)
-                        .and_then(|section| section.get(old))
-                        .is_some()
-                })
-                || value.pointer("/baselines/deadCode").is_some()
-                || value.pointer("/workspaces/packages").is_some()
                 || value.get("regression").is_some()
-                || unknown(value)
-                || value["overrides"]
-                    .as_array()
-                    .is_some_and(|items| items.iter().any(unknown))
+                || uses_v3_config_names(value);
+            if !needs_upgrade {
+                continue;
+            }
+            if !old_paths
+                && !needs_clone_keys
+                && value.get("regression").is_none()
+                && source
+                    .path
+                    .components()
+                    .any(|part| part.as_os_str() == "node_modules")
             {
+                packages.push(source.path.clone());
+            } else {
                 return Err(miette::miette!(
                     "Migrate the extended config {} first with fallow migrate v4 --write --config <path>",
                     source.path.display()
                 ));
             }
         }
-        Ok(merged)
+        Ok((merged, packages))
     }
 
     /// The local files that a load of the config file at `path` reads.
@@ -1636,7 +1656,7 @@ impl FallowConfig {
         use super::glob_validation::{
             validate_user_dependency_globs, validate_user_finding_ignore_globs,
             validate_user_glob_set, validate_user_globs, validate_user_ignore_pattern_globs,
-            validate_user_specifier_globs,
+            validate_user_ignore_workspace_globs, validate_user_specifier_globs,
         };
 
         validate_user_globs(&self.entry, "entry", errors);
@@ -1650,6 +1670,7 @@ impl FallowConfig {
             super::workspace_settings::validate_settings_globs(&workspaces.settings, errors);
         }
         validate_user_ignore_pattern_globs(&self.ignore_patterns, "ignorePatterns", errors);
+        validate_user_ignore_workspace_globs(&self.ignore_workspaces, "ignoreWorkspaces", errors);
         validate_user_finding_ignore_globs(&self.ignore_findings, "ignoreFindings", errors);
         validate_user_globs(&self.dynamically_loaded, "dynamicallyLoaded", errors);
         super::glob_validation::validate_user_plain_globs(

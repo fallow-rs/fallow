@@ -126,6 +126,7 @@ impl InspectOptions<'_> {
                     self.workspace.map(Vec::as_slice),
                     None,
                     &dead_code.config().workspace_patterns,
+                    &dead_code.config().ignore_workspaces,
                     self.output,
                 )
             {

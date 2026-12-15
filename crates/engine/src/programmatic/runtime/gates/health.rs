@@ -3,7 +3,7 @@
 use super::super::{ProgrammaticResult, config_baselines, programmatic_health_error};
 use crate::health::{HealthExecutionFlags, HealthGateFlags, HealthScopeInputs, HealthSeams};
 use crate::programmatic::analysis_context::{
-    changed_files_for_run, resolve_programmatic_analysis_context, workspace_roots_for_session,
+    changed_files_for_run, resolve_programmatic_analysis_context, workspace_roots_for_workspaces,
 };
 use crate::programmatic::run::{self, ProgrammaticEntry, resolve_programmatic_run};
 use crate::programmatic::{self, ComplexityOptions, ProgrammaticError};
@@ -119,7 +119,11 @@ fn run_health_report(
         let scope = HealthScopeInputs {
             changed_files: changed_files_for_run(&resolved)?,
             diff_index: resolved.diff_index(),
-            ws_roots: workspace_roots_for_session(&resolved, &prepared.workspaces)?,
+            ws_roots: workspace_roots_for_workspaces(
+                &resolved,
+                &prepared.workspaces,
+                &prepared.config.ignore_workspaces,
+            )?,
             group_resolver: settings
                 .group_by
                 .map(|mode| super::grouping::for_config(mode, &prepared.config))
@@ -284,7 +288,7 @@ pub fn inputs<'a, R>(
         fail_on_stale_baseline: options
             .flags
             .contains(HealthGateFlags::FAIL_ON_STALE_BASELINE),
-        blocking_findings: blocking_findings(result).count(),
+        blocking_findings: blocking_findings_count(result),
         type_aware_meta: result.type_aware_meta.as_ref(),
         parse_error: health_parse_error_outcome(result, options),
         stale_threshold_override: health_stale_threshold_override_outcome(result, options),
@@ -379,6 +383,17 @@ fn blocking_findings<R>(
         .findings
         .iter()
         .filter(|finding| finding.blocks())
+}
+
+/// Complexity and styling findings with error severity for the default health gate.
+pub fn blocking_findings_count<R>(result: &HealthAnalysisResult<R>) -> usize {
+    blocking_findings(result).count()
+        + result
+            .report
+            .styling_findings
+            .iter()
+            .filter(|finding| finding.blocks())
+            .count()
 }
 
 fn has_failing_runtime_coverage<R>(result: &HealthAnalysisResult<R>) -> bool {

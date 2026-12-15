@@ -124,3 +124,220 @@ fn a_tsconfig_change_misses_the_graph_cache() {
         "a covered declaration file and its import must not be reported, got {warm_paths:?}"
     );
 }
+
+fn write_file(root: &std::path::Path, relative: &str, content: &str) {
+    let path = root.join(relative);
+    std::fs::create_dir_all(path.parent().expect("parent dir")).expect("create parent dir");
+    std::fs::write(path, content).expect("write file");
+}
+
+fn collect_unused_files(root: &std::path::Path) -> Vec<String> {
+    let config = create_config(root.to_path_buf());
+    let results = crate::run(&config).expect("analysis should succeed");
+    results
+        .unused_files
+        .iter()
+        .map(|f| {
+            f.file
+                .path
+                .strip_prefix(root)
+                .unwrap_or(&f.file.path)
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect()
+}
+
+fn populate_ambient_ts_fixture(root: &std::path::Path) {
+    write_file(
+        root,
+        "package.json",
+        r#"{ "name": "repro", "private": true, "dependencies": { "@rails/actioncable": "8.1.0" } }"#,
+    );
+    write_file(
+        root,
+        "node_modules/@rails/actioncable/package.json",
+        r#"{ "name": "@rails/actioncable", "version": "8.1.0" }"#,
+    );
+    write_file(
+        root,
+        "tsconfig.json",
+        r#"{
+  "compilerOptions": { "target": "ES2023", "module": "ESNext", "moduleResolution": "bundler", "noEmit": true },
+  "include": ["src"]
+}"#,
+    );
+    write_file(
+        root,
+        "src/index.ts",
+        "import * as ActionCable from \"@rails/actioncable\";\n\
+         export const consumer = ActionCable.createConsumer();\n",
+    );
+    write_file(
+        root,
+        "src/types.ts",
+        "declare module \"@rails/actioncable\" {\n\
+           export interface Consumer { disconnect: () => void; }\n\
+           export const createConsumer: () => Consumer;\n\
+         }\n",
+    );
+    write_file(
+        root,
+        "src/globals.tsx",
+        "declare const BUILD_ID: string;\ninterface Window { __APP__: boolean }\n",
+    );
+    write_file(
+        root,
+        "src/ambient-target.ts",
+        "export interface TargetShape { id: string }\n",
+    );
+    write_file(
+        root,
+        "src/virtual.ts",
+        "declare module \"virtual:target\" {\n\
+           export type TargetShape = import(\"./ambient-target\").TargetShape;\n\
+         }\n",
+    );
+    write_file(
+        root,
+        "src/module-aug.ts",
+        "declare module \"@rails/actioncable\" {\n  export interface Extra { x: number }\n}\nexport {};\n",
+    );
+    write_file(
+        root,
+        "src/mixed-runtime.ts",
+        "declare module \"mixed-pkg\" {\n  export const value: number;\n}\nconsole.log(\"side effect\");\n",
+    );
+    write_file(root, "src/normal-unused.ts", "export const unused = 1;\n");
+    write_file(
+        root,
+        "src/runtime-script.ts",
+        "const value = 1;\nconsole.log(value);\n",
+    );
+    write_file(root, "src/empty.ts", "// empty file\n");
+    write_file(
+        root,
+        "src/always-module.mts",
+        "declare module \"mts-pkg\" {\n  export const x: number;\n}\n",
+    );
+    write_file(
+        root,
+        "excluded/ambient-outside.ts",
+        "declare module \"outside-pkg\" {\n  export const x: number;\n}\n",
+    );
+}
+
+#[test]
+fn ambient_typescript_script_covered_by_tsconfig_is_not_unused() {
+    let temp = tempfile::tempdir().expect("create temp dir");
+    populate_ambient_ts_fixture(temp.path());
+    let unused = collect_unused_files(temp.path());
+
+    for kept in [
+        "src/types.ts",
+        "src/globals.tsx",
+        "src/virtual.ts",
+        "src/ambient-target.ts",
+    ] {
+        assert!(
+            !unused.iter().any(|p| p == kept),
+            "{kept} must not be reported as an unused file, got {unused:?}"
+        );
+    }
+    for reported in [
+        "src/module-aug.ts",
+        "src/mixed-runtime.ts",
+        "src/normal-unused.ts",
+        "src/runtime-script.ts",
+        "src/empty.ts",
+        "src/always-module.mts",
+        "excluded/ambient-outside.ts",
+    ] {
+        assert!(
+            unused.iter().any(|p| p == reported),
+            "{reported} must stay reported as an unused file, got {unused:?}"
+        );
+    }
+}
+
+#[test]
+fn seeded_ambient_script_does_not_classify_referenced_types_as_test_only() {
+    let temp = tempfile::tempdir().expect("create temp dir");
+    let root = temp.path();
+
+    write_file(
+        root,
+        "package.json",
+        r#"{ "name": "repro", "private": true }"#,
+    );
+    write_file(root, "tsconfig.json", r#"{ "include": ["src"] }"#);
+    write_file(
+        root,
+        "src/lib.ts",
+        "export const runtimeVal = 1;\nexport interface GlobalShape { id: string }\n",
+    );
+    write_file(
+        root,
+        "src/index.ts",
+        "import { runtimeVal } from \"./lib\";\nexport const out = runtimeVal;\n",
+    );
+    write_file(
+        root,
+        "src/globals.ts",
+        "interface Window { data: import(\"./lib\").GlobalShape }\n",
+    );
+
+    let mut config = create_config(root.to_path_buf());
+    config.rules.test_only_exports = fallow_config::Severity::Error;
+    config.test_only_exports.include_types = true;
+    let results = crate::run(&config).expect("analysis should succeed");
+    assert!(
+        results.test_only_exports.is_empty(),
+        "ambient script type import must not mark GlobalShape as test-only: {:?}",
+        results.test_only_exports
+    );
+}
+
+#[test]
+fn a_tsconfig_change_for_an_ambient_ts_script_misses_the_graph_cache() {
+    let temp = tempfile::tempdir().expect("create temp dir");
+    let root = temp.path().join("project");
+
+    write_file(
+        &root,
+        "package.json",
+        r#"{ "name": "repro", "private": true }"#,
+    );
+    write_file(&root, "tsconfig.json", r#"{ "include": ["src"] }"#);
+    write_file(&root, "src/index.ts", "export const app = 1;\n");
+    write_file(
+        &root,
+        "ambient/types.ts",
+        "declare module \"untyped-pkg\" {\n  export const value: number;\n}\n",
+    );
+
+    let config = super::common::create_config_with_cache(root.clone(), temp.path().join("cache"));
+
+    let cold = crate::run(&config).expect("cold analysis succeeds");
+    assert!(
+        cold.unused_files
+            .iter()
+            .any(|f| f.file.path.ends_with("ambient/types.ts")),
+        "ambient/types.ts outside tsconfig include must be reported as unused"
+    );
+
+    // Add a variant tsconfig that resolution_inputs does not hash directly.
+    write_file(
+        &root,
+        "tsconfig.types.json",
+        r#"{ "include": ["ambient"] }"#,
+    );
+    let warm = crate::run(&config).expect("warm analysis succeeds");
+    assert!(
+        !warm
+            .unused_files
+            .iter()
+            .any(|f| f.file.path.ends_with("ambient/types.ts")),
+        "covered ambient/types.ts must not be reported after tsconfig.types.json is added"
+    );
+}

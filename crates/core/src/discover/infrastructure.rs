@@ -140,51 +140,109 @@ fn is_dockerfile(name: &str) -> bool {
         || name.ends_with(".Dockerfile")
 }
 
+/// Return `true` when any discovered Dockerfile under `root` runs a
+/// production-only package install (`--prod`, `--production`, `--omit=dev`).
+#[must_use]
+pub fn has_production_only_install_dockerfile(root: &Path) -> bool {
+    for dir in infrastructure_search_dirs(root) {
+        for entry in super::project_read::read_project_dir(root, &dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let name = entry.file_name();
+            let name_str = name.to_string_lossy();
+            if is_dockerfile(&name_str)
+                && let Some(content) = super::project_read::read_project_file(root, &entry.path())
+                && dockerfile_installs_production_only(&content)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Return `true` when any `RUN` instruction in `content` runs a production-only
+/// package install.
+fn dockerfile_installs_production_only(content: &str) -> bool {
+    dockerfile_instructions(content, &["RUN "])
+        .any(|cmd| crate::scripts::command_args::script_installs_production_only(&cmd))
+}
+
+/// Strip leading BuildKit `RUN` flags such as `--mount=type=cache,...`,
+/// `--network=...`, or `--security=...`.
+fn strip_dockerfile_run_flags(mut command: &str) -> &str {
+    loop {
+        let trimmed = command.trim_start();
+        if let Some(rest) = trimmed
+            .strip_prefix("--mount=")
+            .or_else(|| trimmed.strip_prefix("--network="))
+            .or_else(|| trimmed.strip_prefix("--security="))
+        {
+            command = rest
+                .split_once(char::is_whitespace)
+                .map_or("", |(_, tail)| tail);
+        } else {
+            return trimmed;
+        }
+    }
+}
+
+/// Extract normalized commands from Dockerfile instructions matching `keywords`.
+///
+/// Joins `\` line continuations, strips BuildKit `RUN` flags, and decodes JSON
+/// exec form (`["cmd", "arg"]`).
+fn dockerfile_instructions<'a>(
+    content: &'a str,
+    keywords: &'a [&'a str],
+) -> impl Iterator<Item = String> + 'a {
+    let lines: Vec<&'a str> = content.lines().collect();
+    let mut i = 0;
+    std::iter::from_fn(move || {
+        while i < lines.len() {
+            let line = lines[i].trim();
+            if line.is_empty() || line.starts_with('#') {
+                i += 1;
+                continue;
+            }
+            let Some(instruction_end) = strip_dockerfile_keywords(line, keywords) else {
+                i += 1;
+                continue;
+            };
+            let mut full_cmd = instruction_end.to_string();
+            while full_cmd.ends_with('\\') {
+                full_cmd.truncate(full_cmd.len() - 1);
+                i += 1;
+                if i >= lines.len() {
+                    break;
+                }
+                full_cmd.push(' ');
+                full_cmd.push_str(lines[i].trim());
+            }
+            i += 1;
+            let cmd_str = strip_dockerfile_run_flags(full_cmd.trim());
+            let command = if cmd_str.starts_with('[') {
+                parse_exec_form(cmd_str)
+            } else {
+                cmd_str.to_string()
+            };
+            return Some(command);
+        }
+        None
+    })
+}
+
 /// Extract file path references from Dockerfile RUN/CMD/ENTRYPOINT instructions.
 ///
 /// Handles both shell form (`CMD node file.js`) and exec form (`CMD ["node", "file.js"]`).
 /// Multi-line commands with `\` continuation are joined.
 fn extract_dockerfile_file_refs(content: &str, context: CommandRefContext<'_>) -> ScriptFileRefs {
     let mut refs = ScriptFileRefs::default();
-    let lines: Vec<&str> = content.lines().collect();
-    let mut i = 0;
-
-    while i < lines.len() {
-        let line = lines[i].trim();
-
-        if line.is_empty() || line.starts_with('#') {
-            i += 1;
-            continue;
-        }
-
-        let Some(instruction_end) = strip_dockerfile_instruction(line) else {
-            i += 1;
-            continue;
-        };
-
-        let mut full_cmd = instruction_end.to_string();
-        while full_cmd.ends_with('\\') {
-            full_cmd.truncate(full_cmd.len() - 1);
-            i += 1;
-            if i >= lines.len() {
-                break;
-            }
-            full_cmd.push(' ');
-            full_cmd.push_str(lines[i].trim());
-        }
-
-        let cmd_str = full_cmd.trim();
-        let command = if cmd_str.starts_with('[') {
-            parse_exec_form(cmd_str)
-        } else {
-            cmd_str.to_string()
-        };
-
+    for command in dockerfile_instructions(content, &["RUN ", "CMD ", "ENTRYPOINT "]) {
         refs.append(extract_script_file_refs_with_modules(&command, context));
         refs.extend(extract_flag_value_file_refs(&command, context), false);
-        i += 1;
     }
-
     refs
 }
 
@@ -284,9 +342,9 @@ fn collect_flag_value_file_refs(
     }
 }
 
-/// Strip a Dockerfile instruction keyword (RUN, CMD, ENTRYPOINT) and return the rest.
-fn strip_dockerfile_instruction(line: &str) -> Option<&str> {
-    for keyword in &["RUN ", "CMD ", "ENTRYPOINT "] {
+/// Strip a matching Dockerfile instruction keyword and return the rest.
+fn strip_dockerfile_keywords<'a>(line: &'a str, keywords: &[&str]) -> Option<&'a str> {
+    for keyword in keywords {
         // `get` returns `None` when the keyword length falls inside a
         // multi-byte character, so non-ASCII lines cannot panic here.
         if let Some(prefix) = line.get(..keyword.len())
@@ -686,6 +744,48 @@ mod tests {
             let entries = discover_infrastructure_entry_points(dir.path(), CommandRefContext::NONE);
             assert_eq!(entries.len(), 1);
             assert!(entries[0].path.ends_with("scripts/migrate.ts"));
+        }
+
+        #[test]
+        fn detects_production_only_install_in_dockerfile() {
+            let dir = tempfile::tempdir().expect("create temp dir");
+            std::fs::write(dir.path().join("Dockerfile"), "FROM node:22\nRUN npm ci\n").unwrap();
+            assert!(!has_production_only_install_dockerfile(dir.path()));
+
+            std::fs::write(
+                dir.path().join("Dockerfile"),
+                "FROM node:22\nRUN --mount=type=cache,id=pnpm,target=/pnpm/store \\\n  pnpm install --frozen-lockfile --prod\n",
+            )
+            .unwrap();
+            assert!(has_production_only_install_dockerfile(dir.path()));
+
+            std::fs::write(
+                dir.path().join("Dockerfile"),
+                "FROM oven/bun:1\nRUN [\"bun\", \"install\", \"--production\"]\n",
+            )
+            .unwrap();
+            assert!(has_production_only_install_dockerfile(dir.path()));
+
+            std::fs::write(
+                dir.path().join("Dockerfile"),
+                "FROM node:22\nRUN --mount=type=cache,target=/root/.npm [\"npm\",\"ci\",\"--omit=dev\"]\n",
+            )
+            .unwrap();
+            assert!(has_production_only_install_dockerfile(dir.path()));
+
+            std::fs::write(
+                dir.path().join("Dockerfile"),
+                "FROM node:22\nRUN corepack pnpm -w install --prod\n",
+            )
+            .unwrap();
+            assert!(has_production_only_install_dockerfile(dir.path()));
+
+            std::fs::write(
+                dir.path().join("Dockerfile"),
+                "FROM node:22\nRUN sh -c 'npm ci --omit=dev'\n",
+            )
+            .unwrap();
+            assert!(has_production_only_install_dockerfile(dir.path()));
         }
 
         #[test]

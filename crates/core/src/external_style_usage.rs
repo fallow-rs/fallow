@@ -4,6 +4,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use fallow_config::{PackageJson, ResolvedConfig, WorkspaceInfo};
 use fallow_types::discover::{DiscoveredFile, FileId};
+use fallow_types::extract::{ImportLoadKind, SemanticFact};
 
 use crate::extract::{ImportInfo, ImportedName, parse_from_content};
 use crate::plugins::AggregatedPluginResult;
@@ -11,6 +12,123 @@ use crate::resolve::{
     ResolveAllImportsInput, ResolveResult, ResolvedImport, ResolvedModule, ResolverSession,
     extract_package_name_from_node_modules_path, resolve_all_imports_with_session,
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExternalStylePackageUse {
+    BuildTime,
+    Runtime,
+}
+
+impl ExternalStylePackageUse {
+    const fn merge(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Runtime, _) | (_, Self::Runtime) => Self::Runtime,
+            (Self::BuildTime, Self::BuildTime) => Self::BuildTime,
+        }
+    }
+
+    const fn through_edge(self, edge: Self) -> Self {
+        match edge {
+            Self::BuildTime => Self::BuildTime,
+            Self::Runtime => self,
+        }
+    }
+}
+
+fn record_style_package(
+    packages: &mut FxHashMap<String, ExternalStylePackageUse>,
+    name: String,
+    kind: ExternalStylePackageUse,
+) {
+    packages
+        .entry(name)
+        .and_modify(|existing| *existing = existing.merge(kind))
+        .or_insert(kind);
+}
+
+fn build_time_span_starts(module: &ResolvedModule) -> FxHashSet<u32> {
+    module
+        .semantic_facts
+        .iter()
+        .filter_map(|fact| match fact {
+            SemanticFact::ImportLoadKindOverride(override_fact)
+                if override_fact.kind == ImportLoadKind::BuildTime =>
+            {
+                Some(override_fact.span_start)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn collect_external_style_packages(
+    module: &ResolvedModule,
+    scanner: &mut ExternalStylePackageScanner<'_>,
+    static_dir_mappings: &[(PathBuf, String)],
+    build_time_spans: &mut Option<FxHashSet<u32>>,
+) -> FxHashMap<String, ExternalStylePackageUse> {
+    let mut synthetic_packages = FxHashMap::default();
+    for import in module.all_resolved_imports() {
+        let ResolveResult::ExternalFile(path) = &import.target else {
+            continue;
+        };
+        if !is_trackable_external_style_path(path)
+            || is_storybook_static_dir_external_style(&module.path, path, static_dir_mappings)
+        {
+            continue;
+        }
+        let spans = build_time_spans.get_or_insert_with(|| build_time_span_starts(module));
+        let edge_kind = if spans.contains(&import.info.span.start) {
+            ExternalStylePackageUse::BuildTime
+        } else {
+            ExternalStylePackageUse::Runtime
+        };
+        for (package_name, child_kind) in scanner.scan(path) {
+            record_style_package(
+                &mut synthetic_packages,
+                package_name,
+                child_kind.through_edge(edge_kind),
+            );
+        }
+    }
+    synthetic_packages
+}
+
+fn collect_existing_package_uses(
+    module: &ResolvedModule,
+    build_time_spans: &FxHashSet<u32>,
+) -> FxHashMap<String, ExternalStylePackageUse> {
+    let mut existing_packages = FxHashMap::default();
+    for import in module.all_resolved_imports() {
+        let (name, kind) = match &import.target {
+            ResolveResult::BuildTimeNpmPackage(name) => (name, ExternalStylePackageUse::BuildTime),
+            ResolveResult::NpmPackage(name) | ResolveResult::CommonJsNpmPackage(name) => {
+                let kind = if build_time_spans.contains(&import.info.span.start) {
+                    ExternalStylePackageUse::BuildTime
+                } else {
+                    ExternalStylePackageUse::Runtime
+                };
+                (name, kind)
+            }
+            _ => continue,
+        };
+        record_style_package(&mut existing_packages, name.clone(), kind);
+    }
+    existing_packages
+}
+
+fn package_use_already_covered(
+    existing_packages: &FxHashMap<String, ExternalStylePackageUse>,
+    package_name: &str,
+    kind: ExternalStylePackageUse,
+) -> bool {
+    existing_packages
+        .get(package_name)
+        .is_some_and(|&existing_kind| {
+            existing_kind == ExternalStylePackageUse::Runtime
+                || kind == ExternalStylePackageUse::BuildTime
+        })
+}
 
 pub fn augment_external_style_package_usage(
     resolved_modules: &mut [ResolvedModule],
@@ -22,42 +140,24 @@ pub fn augment_external_style_package_usage(
     let dependency_scopes = collect_declared_dependency_scopes(config, workspaces);
 
     for module in resolved_modules {
-        let mut synthetic_packages = FxHashSet::default();
-        for import in module.all_resolved_imports() {
-            let ResolveResult::ExternalFile(path) = &import.target else {
-                continue;
-            };
-            if !is_trackable_external_style_path(path) {
-                continue;
-            }
-            if is_storybook_static_dir_external_style(
-                &module.path,
-                path,
-                &plugin_result.static_dir_mappings,
-            ) {
-                continue;
-            }
-
-            synthetic_packages.extend(scanner.scan(path));
-        }
+        let mut build_time_spans = None;
+        let synthetic_packages = collect_external_style_packages(
+            module,
+            &mut scanner,
+            &plugin_result.static_dir_mappings,
+            &mut build_time_spans,
+        );
         // Most modules import no external stylesheet. The scope lookup below
         // tests the module path against each workspace root.
         if synthetic_packages.is_empty() {
             continue;
         }
 
+        let spans = build_time_spans.get_or_insert_with(|| build_time_span_starts(module));
         let declared_packages = declared_packages_for_module(&module.path, &dependency_scopes);
-        let existing_packages: FxHashSet<String> = module
-            .all_resolved_imports()
-            .filter_map(|import| match &import.target {
-                ResolveResult::NpmPackage(name) | ResolveResult::CommonJsNpmPackage(name) => {
-                    Some(name.clone())
-                }
-                _ => None,
-            })
-            .collect();
-        for package_name in synthetic_packages {
-            if existing_packages.contains(package_name.as_str()) {
+        let existing_packages = collect_existing_package_uses(module, spans);
+        for (package_name, kind) in synthetic_packages {
+            if package_use_already_covered(&existing_packages, &package_name, kind) {
                 continue;
             }
             let is_declared =
@@ -67,7 +167,7 @@ pub fn augment_external_style_package_usage(
             }
             module
                 .resolved_imports
-                .push(synthetic_package_import(package_name));
+                .push(synthetic_package_import(package_name, kind));
         }
     }
 }
@@ -124,14 +224,16 @@ fn declared_packages_for_module<'a>(
         .map(|scope| &scope.package_names)
 }
 
-fn synthetic_package_import(package_name: String) -> ResolvedImport {
+fn synthetic_package_import(package_name: String, kind: ExternalStylePackageUse) -> ResolvedImport {
+    let target = match kind {
+        ExternalStylePackageUse::BuildTime => {
+            ResolveResult::BuildTimeNpmPackage(package_name.clone())
+        }
+        ExternalStylePackageUse::Runtime => ResolveResult::NpmPackage(package_name.clone()),
+    };
     ResolvedImport {
-        info: ImportInfo::new(
-            package_name.clone(),
-            ImportedName::SideEffect,
-            String::new(),
-        ),
-        target: ResolveResult::NpmPackage(package_name),
+        info: ImportInfo::new(package_name, ImportedName::SideEffect, String::new()),
+        target,
     }
 }
 
@@ -188,6 +290,7 @@ fn base_resolve_input<'a>(
         active_plugins: &plugin_result.active_plugins,
         path_aliases: &plugin_result.path_aliases,
         scoped_path_aliases: &plugin_result.scoped_path_aliases,
+        wildcard_aliases: &[],
         auto_imports: &[],
         jsx_import_sources: &[],
         scss_include_paths: &plugin_result.scss_include_paths,
@@ -211,7 +314,7 @@ struct ExternalStylePackageScanner<'a> {
     /// `resolve_all_imports` path) was redundant work proportional to the number
     /// of external stylesheets.
     session: ResolverSession,
-    memo: FxHashMap<PathBuf, FxHashSet<String>>,
+    memo: FxHashMap<PathBuf, FxHashMap<String, ExternalStylePackageUse>>,
     visiting: FxHashSet<PathBuf>,
 }
 
@@ -232,18 +335,18 @@ impl<'a> ExternalStylePackageScanner<'a> {
         }
     }
 
-    fn scan(&mut self, path: &Path) -> FxHashSet<String> {
+    fn scan(&mut self, path: &Path) -> FxHashMap<String, ExternalStylePackageUse> {
         let canonical = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         if let Some(cached) = self.memo.get(&canonical) {
             return cached.clone();
         }
         if !self.visiting.insert(canonical.clone()) {
-            return FxHashSet::default();
+            return FxHashMap::default();
         }
 
-        let mut packages = FxHashSet::default();
+        let mut packages = FxHashMap::default();
         if let Some(owner) = extract_package_name_from_node_modules_path(&canonical) {
-            packages.insert(owner);
+            record_style_package(&mut packages, owner, ExternalStylePackageUse::Runtime);
         }
 
         if is_trackable_external_style_path(&canonical)
@@ -263,7 +366,7 @@ impl<'a> ExternalStylePackageScanner<'a> {
         &mut self,
         canonical: &Path,
         source: &str,
-        packages: &mut FxHashSet<String>,
+        packages: &mut FxHashMap<String, ExternalStylePackageUse>,
     ) {
         let file = DiscoveredFile {
             id: FileId(0),
@@ -283,8 +386,14 @@ impl<'a> ExternalStylePackageScanner<'a> {
         let Some(resolved_module) = resolved.modules.first() else {
             return;
         };
+        let build_time_spans = build_time_span_starts(resolved_module);
         for import in resolved_module.all_resolved_imports() {
-            self.scan_import_target(canonical, import, packages);
+            let edge_kind = if build_time_spans.contains(&import.info.span.start) {
+                ExternalStylePackageUse::BuildTime
+            } else {
+                ExternalStylePackageUse::Runtime
+            };
+            self.scan_import_target(canonical, import, edge_kind, packages);
         }
     }
 
@@ -294,14 +403,18 @@ impl<'a> ExternalStylePackageScanner<'a> {
         &mut self,
         canonical: &Path,
         import: &ResolvedImport,
-        packages: &mut FxHashSet<String>,
+        edge_kind: ExternalStylePackageUse,
+        packages: &mut FxHashMap<String, ExternalStylePackageUse>,
     ) {
         match &import.target {
+            ResolveResult::BuildTimeNpmPackage(name) => {
+                record_style_package(packages, name.clone(), ExternalStylePackageUse::BuildTime);
+            }
             ResolveResult::NpmPackage(name) | ResolveResult::CommonJsNpmPackage(name) => {
-                packages.insert(name.clone());
+                record_style_package(packages, name.clone(), edge_kind);
             }
             ResolveResult::ExternalFile(child) => {
-                self.absorb_style_child(child, packages);
+                self.absorb_style_child(child, edge_kind, packages);
             }
             ResolveResult::Unresolvable(_) => {
                 let child = resolve_external_relative_style_import(canonical, &import.info.source)
@@ -309,7 +422,7 @@ impl<'a> ExternalStylePackageScanner<'a> {
                         resolve_root_relative_style_import(&self.config.root, &import.info.source)
                     });
                 if let Some(child) = child {
-                    self.absorb_style_child(&child, packages);
+                    self.absorb_style_child(&child, edge_kind, packages);
                 }
             }
             ResolveResult::InternalModule(_)
@@ -322,12 +435,19 @@ impl<'a> ExternalStylePackageScanner<'a> {
 
     /// Record `child`'s owning package and recurse into it when it is a
     /// trackable external style file.
-    fn absorb_style_child(&mut self, child: &Path, packages: &mut FxHashSet<String>) {
+    fn absorb_style_child(
+        &mut self,
+        child: &Path,
+        edge_kind: ExternalStylePackageUse,
+        packages: &mut FxHashMap<String, ExternalStylePackageUse>,
+    ) {
         if let Some(owner) = extract_package_name_from_node_modules_path(child) {
-            packages.insert(owner);
+            record_style_package(packages, owner, edge_kind);
         }
         if is_trackable_external_style_path(child) {
-            packages.extend(self.scan(child));
+            for (pkg, child_kind) in self.scan(child) {
+                record_style_package(packages, pkg, child_kind.through_edge(edge_kind));
+            }
         }
     }
 }

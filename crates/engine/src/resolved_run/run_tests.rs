@@ -579,3 +579,56 @@ fn a_session_rejects_a_walk_from_another_run_in_the_same_mode() {
     assert!(!lists_source(session.files(), &root, "gone.ts"));
     assert!(lists_source(session.files(), &root, "kept.ts"));
 }
+
+#[test]
+fn a_production_session_with_replaced_rule_packs_rewalks_with_isolated_exclusions() {
+    let (_dir, root) = project_with_two_sources(Some(r#"{ "production": true }"#));
+    std::fs::write(root.join("src/app.test.ts"), "export const t = 1;\n").expect("app.test.ts");
+    std::fs::write(
+        root.join("pack.json"),
+        r#"{
+          "version": 1,
+          "name": "check",
+          "rules": [
+            {
+              "id": "no-foo",
+              "kind": "banned-import",
+              "specifiers": ["foo"],
+              "files": ["src/**/*.test.ts"],
+              "message": "Avoid foo."
+            }
+          ]
+        }"#,
+    )
+    .expect("pack.json");
+    let packs =
+        fallow_config::load_rule_packs(&root, &["pack.json".to_owned()]).expect("load pack");
+
+    let run = resolve(&combined(&root));
+    let dead_code = runnable(&run, PlannedAnalysis::DeadCode);
+    let walked = dead_code.walk_files();
+    let session = dead_code.open_session_adjusted_with_walk(
+        SessionAdjustments {
+            rule_packs: Some((packs, vec![PathBuf::from("pack.json")])),
+            ..Default::default()
+        },
+        walked,
+    );
+
+    let mut adjusted_excluded = Vec::new();
+    session
+        .config()
+        .production_excluded_files
+        .for_each(|path| adjusted_excluded.push(path.to_path_buf()));
+    assert_eq!(adjusted_excluded, vec![root.join("src/app.test.ts")]);
+
+    let mut base_excluded = Vec::new();
+    dead_code
+        .config()
+        .production_excluded_files
+        .for_each(|path| base_excluded.push(path.to_path_buf()));
+    assert!(
+        base_excluded.is_empty(),
+        "replacing rule_packs must not overwrite the shared base config record"
+    );
+}

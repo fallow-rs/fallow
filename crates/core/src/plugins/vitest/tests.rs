@@ -566,36 +566,41 @@ fn project_glob_with_a_node_modules_base_gives_nothing() {
 
 #[test]
 fn vite_config_next_to_a_vitest_config_gives_no_jsx_rule() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let dir = temp.path();
-    let vite_config = dir.join("vite.config.ts");
+    let _scope = crate::discover::project_read::ListingScope::open();
     let vite_source = "export default defineConfig({ oxc: { jsx: { importSource: './jsx' } } });";
     let rules = |dir: &Path| {
-        let result = VitestPlugin.resolve_fixture(&vite_config, vite_source, dir);
+        let result = VitestPlugin.resolve_fixture(&dir.join("vite.config.ts"), vite_source, dir);
         (
             result.jsx_import_sources.len(),
             result.jsx_package_credits.len(),
         )
     };
     // Without a vitest config, Vitest loads the vite config.
-    assert_eq!(rules(dir), (1, 0));
+    let no_vitest = tempfile::tempdir().expect("tempdir");
+    assert_eq!(rules(no_vitest.path()), (1, 0));
 
+    let shadowed = tempfile::tempdir().expect("tempdir");
     std::fs::write(
-        dir.join("vitest.config.ts"),
+        shadowed.path().join("vitest.config.ts"),
         "export default defineConfig({ test: {} });",
     )
     .expect("write vitest config");
-    assert_eq!(rules(dir), (0, 0));
+    assert_eq!(rules(shadowed.path()), (0, 0));
 
     // A vitest config that merges the vite config gets its settings.
+    let merging = tempfile::tempdir().expect("tempdir");
     std::fs::write(
-        dir.join("vitest.config.ts"),
+        merging.path().join("vitest.config.ts"),
         "import viteConfig from './vite.config';\nexport default mergeConfig(viteConfig, defineConfig({ test: {} }));",
     )
     .expect("write merging vitest config");
-    assert_eq!(rules(dir), (1, 0));
+    assert_eq!(rules(merging.path()), (1, 0));
 
-    let plain = VitestPlugin.resolve_fixture(&vite_config, "export default defineConfig({});", dir);
+    let plain = VitestPlugin.resolve_fixture(
+        &merging.path().join("vite.config.ts"),
+        "export default defineConfig({});",
+        merging.path(),
+    );
     assert_eq!(plain.jsx_package_credits.len(), 1);
 }
 
@@ -2246,4 +2251,257 @@ export default defineConfig({
     let matches = |path: &str| super::super::entry_rules_match(&result, path);
     assert!(matches("src/a.ci.ts"), "{:?}", entry_globs(&result));
     assert!(matches("src/a.e2e.ts"), "{:?}", entry_globs(&result));
+}
+
+#[test]
+fn merged_inline_project_credits_its_setup_files() {
+    let result = resolve_at(
+        "/project/vitest.config.ts",
+        r"import { defineConfig, defineProject, mergeConfig } from 'vitest/config';
+        import shared from './vitest.shared';
+        export default defineConfig({
+          test: {
+            projects: [
+              mergeConfig(shared, defineProject({
+                test: { name: 'unit', globalSetup: ['./global-setup.ts'], setupFiles: ['./setup.ts'] },
+              })),
+              mergeConfig(shared, { test: { name: 'e2e', setupFiles: './e2e-setup.ts' } }),
+            ],
+          },
+        });",
+    );
+    for file in [
+        "/project/global-setup.ts",
+        "/project/setup.ts",
+        "/project/e2e-setup.ts",
+    ] {
+        assert!(
+            result.setup_files.contains(&PathBuf::from(file)),
+            "{file} must be a setup file: {:?}",
+            result.setup_files
+        );
+    }
+}
+
+#[test]
+fn merged_inline_project_resolves_setup_files_against_the_shared_root() {
+    let result = resolve_at(
+        "/project/vitest.config.ts",
+        r"import { defineConfig, defineProject, mergeConfig } from 'vitest/config';
+        const shared = defineProject({ test: { root: './packages/app' } });
+        export default defineConfig({
+          test: {
+            projects: [
+              mergeConfig(shared, defineProject({ test: { setupFiles: ['./setup.ts'] } })),
+            ],
+          },
+        });",
+    );
+    assert!(
+        result
+            .setup_files
+            .contains(&PathBuf::from("/project/packages/app/setup.ts")),
+        "{:?}",
+        result.setup_files
+    );
+}
+
+#[test]
+fn merged_inline_project_registers_its_include_and_keeps_the_defaults() {
+    let result = resolve_at(
+        "/project/vitest.config.ts",
+        r"import { defineConfig, defineProject, mergeConfig } from 'vitest/config';
+        import shared from './vitest.shared';
+        export default defineConfig({
+          test: {
+            projects: [
+              mergeConfig(shared, defineProject({ test: { include: ['checks/**/*.check.ts'] } })),
+            ],
+          },
+        });",
+    );
+    let patterns: Vec<String> = result
+        .entry_patterns
+        .iter()
+        .map(|rule| rule.pattern.clone())
+        .collect();
+    assert!(
+        patterns.iter().any(|p| p == "checks/**/*.check.ts"),
+        "{patterns:?}"
+    );
+    assert!(
+        !result.replace_entry_patterns,
+        "an imported base can add includes, so the defaults stay"
+    );
+}
+
+fn entry_pattern_strings(result: &PluginResult) -> Vec<String> {
+    result
+        .entry_patterns
+        .iter()
+        .map(|rule| rule.pattern.clone())
+        .collect()
+}
+
+#[test]
+fn merged_inline_project_test_root_wins_over_a_later_vite_root() {
+    let result = resolve_at(
+        "/project/vitest.config.ts",
+        r"import { mergeConfig } from 'vitest/config';
+        export default {
+          test: {
+            projects: [
+              mergeConfig({ test: { root: 'a' } }, { root: 'b', test: { include: ['**/*.check.ts'], setupFiles: ['./s.ts'] } }),
+            ],
+          },
+        };",
+    );
+    let patterns = entry_pattern_strings(&result);
+    assert!(
+        patterns.iter().any(|p| p == "a/**/*.check.ts"),
+        "{patterns:?}"
+    );
+    assert!(
+        !patterns.iter().any(|p| p.starts_with("b/")),
+        "{patterns:?}"
+    );
+    assert!(
+        result
+            .setup_files
+            .contains(&PathBuf::from("/project/a/s.ts")),
+        "{:?}",
+        result.setup_files
+    );
+}
+
+#[test]
+fn merged_inline_project_string_setup_file_replaces_an_earlier_string() {
+    let result = resolve_at(
+        "/project/vitest.config.ts",
+        r"import { mergeConfig } from 'vitest/config';
+        export default {
+          test: {
+            projects: [
+              mergeConfig({ test: { setupFiles: './old.ts', globalSetup: './g-old.ts' } },
+                { test: { setupFiles: './new.ts', globalSetup: ['./g-new.ts'] } }),
+            ],
+          },
+        };",
+    );
+    let files = &result.setup_files;
+    assert!(
+        files.contains(&PathBuf::from("/project/new.ts")),
+        "{files:?}"
+    );
+    assert!(
+        !files.contains(&PathBuf::from("/project/old.ts")),
+        "{files:?}"
+    );
+    // A list on either side concatenates, as in Vite `mergeConfig`.
+    assert!(
+        files.contains(&PathBuf::from("/project/g-old.ts")),
+        "{files:?}"
+    );
+    assert!(
+        files.contains(&PathBuf::from("/project/g-new.ts")),
+        "{files:?}"
+    );
+}
+
+#[test]
+fn merged_inline_project_env_files_use_the_merged_env_dir_and_mode() {
+    let files = config_parser::ParsedConfigAst::with(
+        r"import { mergeConfig } from 'vitest/config';
+        export default {
+          test: { projects: [mergeConfig({ envDir: 'env' }, { mode: 'ci' })] },
+        };",
+        Path::new("/project/vitest.config.ts"),
+        |ast| extract_vitest_env_files(ast, Path::new("/project")),
+    );
+    assert!(
+        files.contains(&PathBuf::from("/project/env/.env.ci")),
+        "{files:?}"
+    );
+}
+
+#[test]
+fn wrapped_merged_inline_project_is_read() {
+    let result = resolve_at(
+        "/project/vitest.config.ts",
+        r"import { mergeConfig } from 'vitest/config';
+        export default {
+          test: {
+            projects: [
+              (mergeConfig({}, { test: { setupFiles: ['./p.ts'], include: ['p/**/*.check.ts'] } })),
+              mergeConfig({}, { test: { setupFiles: ['./s.ts'], include: ['s/**/*.check.ts'] } }) satisfies object,
+            ],
+          },
+        };",
+    );
+    for file in ["/project/p.ts", "/project/s.ts"] {
+        assert!(
+            result.setup_files.contains(&PathBuf::from(file)),
+            "{file}: {:?}",
+            result.setup_files
+        );
+    }
+    let patterns = entry_pattern_strings(&result);
+    for glob in ["p/**/*.check.ts", "s/**/*.check.ts"] {
+        assert!(patterns.iter().any(|p| p == glob), "{glob}: {patterns:?}");
+    }
+}
+
+#[test]
+fn merged_inline_project_object_oxc_replaces_a_disabled_transform() {
+    let result = resolve_at(
+        "/project/vitest.config.ts",
+        r"import { mergeConfig } from 'vitest/config';
+        export default {
+          test: {
+            projects: [
+              mergeConfig({ oxc: false },
+                { oxc: { jsx: { importSource: './runtime' } }, test: { include: ['x/**/*.test.tsx'] } }),
+            ],
+          },
+        };",
+    );
+    assert!(
+        result
+            .jsx_import_sources
+            .iter()
+            .any(|rule| rule.source == "./runtime"),
+        "no JSX rule"
+    );
+}
+
+#[test]
+fn merged_inline_project_inside_an_exported_merge_is_read() {
+    let result = resolve_at(
+        "/project/vitest.config.ts",
+        r"import { mergeConfig } from 'vitest/config';
+        export default mergeConfig({}, {
+          test: { projects: [mergeConfig({}, { test: { include: ['**/*.check.ts'] } })] },
+        });",
+    );
+    let patterns = entry_pattern_strings(&result);
+    assert!(
+        patterns.iter().any(|p| p == "**/*.check.ts"),
+        "{patterns:?}"
+    );
+}
+
+#[test]
+fn plain_inline_project_inside_an_exported_merge_is_read() {
+    let result = resolve_at(
+        "/project/vitest.config.ts",
+        r"import { mergeConfig } from 'vitest/config';
+        export default mergeConfig({}, {
+          test: { projects: [{ test: { include: ['**/*.check.ts'] } }] },
+        });",
+    );
+    let patterns = entry_pattern_strings(&result);
+    assert!(
+        patterns.iter().any(|p| p == "**/*.check.ts"),
+        "{patterns:?}"
+    );
 }

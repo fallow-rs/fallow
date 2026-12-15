@@ -34,7 +34,8 @@ use alias_resolve::{AliasResolveState, resolve_alias_pairs_kinded};
 #[path = "config_parser_visitors.rs"]
 mod visitors;
 pub(crate) use visitors::{
-    object_nested_is_disabled, object_nested_string, object_nested_string_or_array,
+    array_element_objects, find_merged_config_objects, object_nested_is_disabled,
+    object_nested_string, object_nested_string_or_array,
 };
 #[path = "config_parser_parent_relative.rs"]
 mod parent_relative;
@@ -884,7 +885,7 @@ fn find_returned_object_in_statement<'a>(
 }
 
 /// Check if an assignment target is `module.exports`.
-fn is_module_exports_target(target: &AssignmentTarget) -> bool {
+pub(super) fn is_module_exports_target(target: &AssignmentTarget) -> bool {
     if let AssignmentTarget::StaticMemberExpression(member) = target
         && let Expression::Identifier(obj) = &member.object
     {
@@ -970,7 +971,7 @@ pub(crate) fn find_config_merge_arguments<'a>(
 
 /// Every top-level variable declaration, including the one an
 /// `export const NAME = ...` declaration wraps.
-fn top_level_variable_declarations<'a>(
+pub(super) fn top_level_variable_declarations<'a>(
     program: &'a Program<'a>,
 ) -> impl Iterator<Item = &'a VariableDeclaration<'a>> {
     program.body.iter().filter_map(|stmt| match stmt {
@@ -1318,15 +1319,15 @@ fn single_returned_expression<'a>(body: &'a FunctionBody<'a>) -> Option<&'a Expr
     }
 }
 
-/// True when an expression is a "current directory" anchor: the `__dirname`
-/// CommonJS global or its ESM equivalent `import.meta.dirname` (Node 20.11+).
-/// As the leading argument of `resolve(...)` / `join(...)` it is dropped so the
-/// remaining literal segments yield a config-directory-relative path.
+/// True when an expression is a "current directory" anchor (`__dirname`,
+/// `import.meta.dirname`, or Bun's `import.meta.dir`). Dropped as the leading
+/// argument of `resolve(...)` / `join(...)` to yield a config-relative path.
 pub(crate) fn is_dirname_anchor(expr: &Expression) -> bool {
     match expr {
         Expression::Identifier(id) => id.name == "__dirname",
         Expression::StaticMemberExpression(member) => {
-            member.property.name == "dirname" && is_import_meta_expression(&member.object)
+            matches!(member.property.name.as_str(), "dirname" | "dir")
+                && is_import_meta_expression(&member.object)
         }
         _ => false,
     }
@@ -2216,16 +2217,15 @@ mod tests {
 
     #[test]
     fn string_or_array_import_meta_dirname_anchor() {
-        let source = r#"
-            import { resolve } from "node:path";
-            export default {
-                build: { lib: { entry: resolve(import.meta.dirname, "src/index.ts") } },
-            };
-        "#;
-        let result = ParsedConfigAst::with(source, &ts_path(), |ast| {
-            ast.string_or_array(&["build", "lib", "entry"])
-        });
-        assert_eq!(result, vec!["src/index.ts"]);
+        for anchor in ["import.meta.dirname", "import.meta.dir"] {
+            let source = format!(
+                "import {{ resolve }} from \"node:path\";\nexport default {{ build: {{ lib: {{ entry: resolve({anchor}, \"src/index.ts\") }} }} }};"
+            );
+            let result = ParsedConfigAst::with(&source, &ts_path(), |ast| {
+                ast.string_or_array(&["build", "lib", "entry"])
+            });
+            assert_eq!(result, vec!["src/index.ts"], "anchor {anchor}");
+        }
     }
 
     #[test]

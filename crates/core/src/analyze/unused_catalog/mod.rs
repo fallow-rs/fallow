@@ -336,11 +336,17 @@ pub fn report_malformed_pnpm_workspace_yaml(root: &Path, yaml_path: &Path, error
 
 /// Whether this run can prove a catalog entry unused.
 ///
-/// A workspace pattern whose directory is missing hides packages that can
-/// consume catalog entries, so no entry can be proven unused in this run.
-/// Discovery reports the pattern as `workspace-pattern-dir-missing`.
+/// A workspace pattern whose directory is missing, or an `ignoreWorkspaces`
+/// entry that excluded at least one workspace, hides packages that can consume
+/// catalog entries, so no entry can be proven unused in this run.
 fn can_prove_unused_catalog_entries(config: &ResolvedConfig) -> bool {
-    !fallow_config::has_missing_workspace_pattern_dirs(&config.root, &config.workspace_patterns)
+    !config
+        .ignore_workspaces
+        .has_ignored_workspaces_for(&config.root)
+        && !fallow_config::has_missing_workspace_pattern_dirs(
+            &config.root,
+            &config.workspace_patterns,
+        )
 }
 
 /// Emit one `UnusedCatalogEntry` for every catalog entry not referenced by any

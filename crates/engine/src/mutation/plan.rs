@@ -763,7 +763,12 @@ fn collect_unmatched_paths(
                 reason: if mutation_ignored[index] {
                     UnmatchedReason::MutationIgnored
                 } else {
-                    super::unmatched::reason(root, &root.join(path), context.inputs.ignore_patterns)
+                    super::unmatched::reason(
+                        root,
+                        &root.join(path),
+                        context.inputs.ignore_patterns,
+                        context.inputs.ignore_workspaces,
+                    )
                 },
             })
             .collect(),
@@ -1488,8 +1493,8 @@ pub(super) fn is_side_effect_sink(module: &ModuleInfo, site: &SinkSite) -> bool 
     {
         return false;
     }
-    let alias =
-        fallow_security::AliasedCallee::find(module, fallow_security::WrittenCallee::of_sink(site));
+    let written_callee = fallow_security::WrittenCallee::of_sink(site);
+    let alias = fallow_security::AliasedCallee::find(module, written_callee);
     fallow_security::catalogue()
         .matchers()
         .iter()
@@ -1501,9 +1506,10 @@ pub(super) fn is_side_effect_sink(module: &ModuleInfo, site: &SinkSite) -> bool 
                     site.sink_shape,
                     matcher.pattern_callee_path(&site.callee_path, alias.as_ref()),
                 )
+                && !matcher.is_imported_callee_excluded(module, written_callee)
                 && matcher.provenance_satisfied(
                     module,
-                    fallow_security::WrittenCallee::of_sink(site),
+                    written_callee,
                     ProvenanceBindings::ReleasedModule,
                 )
         })

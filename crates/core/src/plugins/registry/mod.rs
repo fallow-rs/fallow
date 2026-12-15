@@ -24,7 +24,7 @@ mod plugin_diagnostics;
 mod tooling_evidence;
 mod virtual_module;
 
-pub(crate) use config_scope::credit_config_package;
+pub(crate) use config_scope::{credit_config_package, scope_tsconfig_import_helpers};
 #[cfg(test)]
 use plugin_diagnostics::PluginDiagnostic;
 use plugin_diagnostics::{
@@ -115,7 +115,14 @@ use helpers::{
 fn must_parse_workspace_config_when_root_active(plugin_name: &str) -> bool {
     matches!(
         plugin_name,
-        "eslint" | "docusaurus" | "jest" | "nextjs" | "storybook" | "tanstack-router" | "vitest"
+        "eslint"
+            | "docusaurus"
+            | "jest"
+            | "nextjs"
+            | "storybook"
+            | "tanstack-router"
+            | "vite-ruby"
+            | "vitest"
     )
 }
 
@@ -243,6 +250,7 @@ fn compute_relative_files(
 pub struct PluginRegistry {
     plugins: Vec<Box<dyn Plugin>>,
     external_plugins: Vec<ExternalPluginDef>,
+    ignored_workspaces: Option<(PathBuf, fallow_config::BoundIgnoreWorkspacesSnapshot)>,
 }
 
 /// Facts of the root project run that every workspace plugin run reads.
@@ -254,6 +262,7 @@ pub(crate) struct RootPluginContext<'a> {
 }
 
 impl<'a> RootPluginContext<'a> {
+    /// Build the root plugin context from the root manifest and active plugin names.
     pub(crate) fn new(root_pkg: Option<&PackageJson>, active_plugins: &'a [String]) -> Self {
         Self {
             active_plugins: active_plugins.iter().map(String::as_str).collect(),
@@ -536,6 +545,8 @@ pub struct AggregatedPluginResult {
     /// map the same prefix (SvelteKit `$lib`, Nuxt `~/`) to their own
     /// directories.
     pub scoped_path_aliases: Vec<fallow_graph::resolve::ScopedPathAlias>,
+    /// Wildcard alias rules (such as Next.js `turbopack.resolveAlias`).
+    pub wildcard_aliases: Vec<fallow_graph::resolve::WildcardAlias>,
     /// Alias prefixes that point at a directory that a config names. An
     /// unresolved import under one of them reports, also when a virtual module
     /// prefix matches it.
@@ -586,13 +597,16 @@ pub struct AggregatedPluginResult {
     /// The directories of the tsconfig files that set the JSX runtime of
     /// TypeScript files, each with the runtime that the tsconfig selects.
     pub tsconfig_jsx_dirs: Vec<TsconfigJsxDir>,
-    /// The directories of the apps that an end-to-end runner starts as its
-    /// web server. Entry discovery moves the runtime entry points below such
-    /// a directory to the support role when the directory is not a workspace
-    /// package (issue #5270).
+    /// In-root tsconfig files named by `references[].path`.
+    pub tsconfig_references: Vec<PathBuf>,
+    /// In-root tsconfig files targeted by `tsc`/`tsgo`/`tsrs` scripts.
+    pub tsconfig_script_targets: Vec<PathBuf>,
+    /// Directories of apps that an end-to-end runner starts as its web server (#5270).
     pub web_server_app_dirs: Vec<PathBuf>,
     /// Absolute paths of configuration files that plugins parsed during this run.
     pub resolved_config_files: FxHashSet<PathBuf>,
+    /// Per-package production bundling facts: `(scope, plugin_name, state)`.
+    pub production_output_bundling: Vec<(String, String, super::ProductionOutputBundling)>,
 }
 
 /// A default JSX runtime package credit rule and the config file that sets it.
@@ -668,23 +682,12 @@ impl AggregatedPluginResult {
             .filter(move |entry| seen.insert(entry))
     }
 
-    /// Apply a workspace prefix to every path-bearing field in place.
+    /// Apply `ws_prefix` to every package-relative field in place.
     ///
-    /// Workspace-package results are collected with patterns relative to the
-    /// package root; to be matchable from the monorepo root they need the
-    /// package's prefix applied. This transform is call-site-specific (it
-    /// depends on `ws_prefix`), so it stays separate from [`Self::merge_into`],
-    /// which is a prefix-agnostic union. The root project's own result is
-    /// never prefixed.
-    ///
-    /// Fields that carry package names, absolute paths, or import-specifier
-    /// boundaries (referenced/tooling deps, setup files, static dir mappings,
-    /// auto-imports, virtual prefixes/suffixes, generated patterns) are left
-    /// untouched, matching the pre-#444 merge loop. `config_diagnostics` is one
-    /// of those: it holds the ABSOLUTE path of the config file a plugin read,
-    /// which needs no prefix to name the right file from the monorepo root.
-    /// `project_root_always_used` is one too: its patterns are relative to
-    /// the project root by definition.
+    /// Workspace results start relative to the package root; prefixing maps
+    /// them to the monorepo root before [`Self::merge_into`]. Package names,
+    /// absolute paths (`config_diagnostics`), import-specifier boundaries, and
+    /// `project_root_always_used` stay unchanged.
     fn apply_workspace_prefix(&mut self, ws_prefix: &str) {
         for (rule, _) in &mut self.entry_patterns {
             *rule = rule.prefixed(ws_prefix);
@@ -704,6 +707,10 @@ impl AggregatedPluginResult {
         for (_, scope) in &mut self.active_plugin_scopes {
             *scope = ws_prefix.to_string();
         }
+        super::production_output::prefix_production_output_bundling(
+            &mut self.production_output_bundling,
+            ws_prefix,
+        );
         for rule in &mut self.virtual_module_providers {
             rule.scope = ws_prefix.to_string();
         }
@@ -720,18 +727,27 @@ impl AggregatedPluginResult {
             for checked in &mut self.checked_alias_prefixes {
                 checked.scope = ws_prefix.to_string();
             }
-            self.scoped_path_aliases
-                .extend(self.path_aliases.drain(..).map(|(prefix, replacement)| {
-                    fallow_graph::resolve::ScopedPathAlias {
-                        scope: ws_prefix.to_string(),
-                        prefix,
-                        replacement: if replacement.is_empty() {
-                            ws_prefix.to_string()
-                        } else {
-                            format!("{ws_prefix}/{replacement}")
-                        },
+            self.prefix_workspace_path_aliases(ws_prefix);
+            self.wildcard_aliases.retain_mut(|rule| {
+                if rule.target_prefix.starts_with("../") {
+                    let resolved =
+                        super::resolve_parent_relative_pattern(&rule.target_prefix, ws_prefix);
+                    if resolved.starts_with("../") {
+                        return false;
                     }
-                }));
+                    rule.target_prefix = resolved;
+                } else if rule.target_prefix.is_empty() {
+                    rule.target_prefix = format!("{ws_prefix}/");
+                } else {
+                    rule.target_prefix = format!("{ws_prefix}/{}", rule.target_prefix);
+                }
+                rule.scope = if rule.scope.is_empty() {
+                    ws_prefix.to_string()
+                } else {
+                    format!("{ws_prefix}/{}", rule.scope)
+                };
+                true
+            });
         }
     }
 
@@ -764,7 +780,30 @@ impl PluginRegistry {
         Self {
             plugins: builtin::create_builtin_plugins(),
             external_plugins: external,
+            ignored_workspaces: None,
         }
+    }
+
+    /// Create a registry configured for `config`, binding its `ignoreWorkspaces`
+    /// snapshot so external plugin manifest walks skip excluded workspaces.
+    #[must_use]
+    pub(crate) fn for_config(config: &fallow_config::ResolvedConfig) -> Self {
+        let mut registry = Self::new(config.external_plugins.clone());
+        if !config.ignore_workspaces.is_empty() {
+            registry.ignored_workspaces = Some((
+                config.root.clone(),
+                config.ignore_workspaces.snapshot_for(&config.root),
+            ));
+        }
+        registry
+    }
+
+    fn ignored_workspaces_scope(
+        &self,
+    ) -> Option<(&Path, &fallow_config::BoundIgnoreWorkspacesSnapshot)> {
+        self.ignored_workspaces
+            .as_ref()
+            .map(|(root, snapshot)| (root.as_path(), snapshot))
     }
 
     /// Merge the result of each workspace run into `result`. Then move the
@@ -929,6 +968,7 @@ impl PluginRegistry {
             &all_deps,
             root,
             discovered_files,
+            self.ignored_workspaces_scope(),
             &mut result,
         );
         tooling_evidence::record_plugin_tooling(
@@ -1040,6 +1080,7 @@ impl PluginRegistry {
             &all_deps,
             input.root,
             &workspace_files,
+            self.ignored_workspaces_scope(),
             &mut result,
         );
 
@@ -1112,13 +1153,15 @@ impl PluginRegistry {
     /// result, so a `test.include` in a script config adds entry patterns
     /// and does not replace the patterns of the plugin's default config.
     /// A file in the package root that a `config_patterns()` entry matches is
-    /// skipped, because the normal plugin run resolves it already.
+    /// skipped only when an enabler of that plugin is declared in the project,
+    /// because the normal plugin run resolves it already.
     pub(crate) fn resolve_script_config_files(
         &self,
         config_files: &[scripts::BinaryConfigFile],
         package_root: &Path,
         project_root: &Path,
         ws_prefix: &str,
+        declared_deps: &FxHashSet<String>,
     ) -> AggregatedPluginResult {
         let mut aggregated = AggregatedPluginResult::default();
         let mut matches = Vec::new();
@@ -1143,12 +1186,25 @@ impl PluginRegistry {
                 .unwrap_or(&config_file.binary);
             for plugin in &self.plugins {
                 let plugin = plugin.as_ref();
-                if !plugin.script_config_binaries().contains(&binary)
-                    || (in_package_root
-                        && cached_plugin_config_matchers(plugin)
-                            .iter()
-                            .any(|m| m.is_match(rel_path.as_str())))
-                {
+                if !plugin.script_config_binaries().contains(&binary) {
+                    continue;
+                }
+                config_scope::record_tsconfig_script_target(
+                    plugin,
+                    package_root,
+                    &config_file.path,
+                    project_root,
+                    &mut aggregated,
+                );
+                let handled_by_normal_run = in_package_root
+                    && plugin
+                        .enablers()
+                        .iter()
+                        .any(|enabler| declared_deps.contains(*enabler))
+                    && cached_plugin_config_matchers(plugin)
+                        .iter()
+                        .any(|m| m.is_match(rel_path.as_str()));
+                if handled_by_normal_run {
                     continue;
                 }
                 if !super::config_parser::is_inside_root(&abs_path, project_root) {

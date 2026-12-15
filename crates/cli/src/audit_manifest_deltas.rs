@@ -20,12 +20,14 @@ use fallow_engine::programmatic::decision_surface::DependencyAnchor;
 pub(super) fn selected_workspaces(
     opts: &AuditOptions<'_>,
     workspaces: &[WorkspaceInfo],
+    ignore_workspaces: &fallow_config::IgnoreWorkspacesMatcher,
 ) -> Option<WorkspaceScope> {
     fallow_engine::workspace_scope::resolve_workspace_scope(
         opts.root,
         opts.workspace,
         opts.changed_workspaces,
         workspaces,
+        ignore_workspaces,
     )
     .ok()
     .flatten()
@@ -48,6 +50,10 @@ pub(super) fn preloaded_manifest_deltas(
     } else {
         Vec::new()
     };
+    let ignore_workspaces = check.map_or_else(
+        || super::audit_ignore_workspaces(opts),
+        |check| check.config.ignore_workspaces.clone(),
+    );
     let manifests = AuditManifestDeltas::read(
         &ManifestReadInput {
             root: opts.root,
@@ -57,7 +63,8 @@ pub(super) fn preloaded_manifest_deltas(
             shared_diff: None,
         },
         || super::audit_workspace_patterns(opts),
-        |workspaces| selected_workspaces(opts, workspaces),
+        || ignore_workspaces.clone(),
+        |workspaces, bound_ignores| selected_workspaces(opts, workspaces, bound_ignores),
     );
     (
         manifests.dependency_anchors(check.and_then(|check| check.package_importers.as_ref())),

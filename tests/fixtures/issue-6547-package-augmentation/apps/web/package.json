@@ -1,0 +1,8 @@
+{
+  "name": "web",
+  "private": true,
+  "main": "src/main.ts",
+  "dependencies": {
+    "@acme/lib": "workspace:*"
+  }
+}

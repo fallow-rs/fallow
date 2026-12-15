@@ -4,7 +4,7 @@
 
 use rustc_hash::FxHashSet;
 
-use crate::{discover, plugins, resolution_inputs, resolve};
+use crate::{discover, graph, plugins, resolution_inputs, resolve};
 use fallow_config::ResolvedConfig;
 
 /// The resolver input that the plugin results give, with no modules, files
@@ -23,6 +23,7 @@ pub fn plugin_resolve_input<'a>(
         active_plugins: &plugin_result.active_plugins,
         path_aliases: &plugin_result.path_aliases,
         scoped_path_aliases: &plugin_result.scoped_path_aliases,
+        wildcard_aliases: &plugin_result.wildcard_aliases,
         auto_imports: &plugin_result.auto_imports,
         jsx_import_sources: &plugin_result.jsx_import_sources,
         scss_include_paths: &plugin_result.scss_include_paths,
@@ -84,9 +85,10 @@ fn root_relative_key(root: &std::path::Path, path: &std::path::Path) -> String {
 }
 
 /// Hash the entry-point set (sorted root-relative paths per role) so any change
-/// in reachability roots misses the cache. The declaration files the graph
-/// does not seed are reachability roots too: they depend on package.json,
-/// tsconfig and sibling files the manifest does not track.
+/// in reachability roots misses the cache. The declaration seeding overrides
+/// (unseeded orphan declarations and seeded ambient `.ts`/`.tsx` scripts) are
+/// reachability roots too: they depend on package.json, tsconfig and sibling
+/// files the manifest does not track.
 /// `consumer_checked` holds the entry points that `includeEntryExports`
 /// covers: their `export *` lines credit fewer names in the graph. The
 /// fixture-only and fixture-like entry files are hashed too,
@@ -95,7 +97,7 @@ fn root_relative_key(root: &std::path::Path, path: &std::path::Path) -> String {
 pub fn entry_points_hash(
     entry_points: &discover::CategorizedEntryPoints,
     files: &[discover::DiscoveredFile],
-    unseeded_declaration_files: &FxHashSet<discover::FileId>,
+    declaration_seeding: &graph::DeclarationSeeding,
     consumer_checked: &FxHashSet<discover::FileId>,
     root: &std::path::Path,
 ) -> u64 {
@@ -132,15 +134,20 @@ pub fn entry_points_hash(
             root_relative_key(root, path).hash(&mut hasher);
         }
     }
-    let mut unseeded: Vec<String> = files
-        .iter()
-        .filter(|file| unseeded_declaration_files.contains(&file.id))
-        .map(|file| root_relative_key(root, &file.path))
-        .collect();
-    unseeded.sort_unstable();
-    unseeded.len().hash(&mut hasher);
-    for key in unseeded {
-        key.hash(&mut hasher);
+    for set in [
+        &declaration_seeding.unseeded_declarations,
+        &declaration_seeding.seeded_ambient_scripts,
+    ] {
+        let mut keys: Vec<String> = files
+            .iter()
+            .filter(|file| set.contains(&file.id))
+            .map(|file| root_relative_key(root, &file.path))
+            .collect();
+        keys.sort_unstable();
+        keys.len().hash(&mut hasher);
+        for key in keys {
+            key.hash(&mut hasher);
+        }
     }
     let mut checked: Vec<String> = files
         .iter()
@@ -186,6 +193,7 @@ pub fn plugin_config_hash(
         active_plugins,
         path_aliases,
         scoped_path_aliases,
+        wildcard_aliases,
         auto_imports,
         jsx_import_sources,
         scss_include_paths,
@@ -197,6 +205,7 @@ pub fn plugin_config_hash(
     hash_active_plugins(active_plugins, &mut hasher);
     hash_path_aliases(path_aliases, root, &mut hasher);
     hash_scoped_path_aliases(scoped_path_aliases, root, &mut hasher);
+    hash_wildcard_aliases(wildcard_aliases, root, &mut hasher);
 
     let mut auto_imports: Vec<AutoImportHashKey<'_>> = auto_imports
         .iter()
@@ -338,6 +347,30 @@ fn hash_scoped_path_aliases(
     keys.hash(hasher);
 }
 
+/// Hash wildcard alias rules so a changed pattern or target misses the cache.
+fn hash_wildcard_aliases(
+    aliases: &[resolve::WildcardAlias],
+    root: &std::path::Path,
+    hasher: &mut rustc_hash::FxHasher,
+) {
+    use std::hash::Hash;
+    let mut keys: Vec<(String, &str, &str, &str, &str)> = aliases
+        .iter()
+        .map(|alias| {
+            (
+                root_relative_key(root, &root.join(&alias.scope)),
+                alias.find_prefix.as_str(),
+                alias.find_suffix.as_str(),
+                alias.target_prefix.as_str(),
+                alias.target_suffix.as_str(),
+            )
+        })
+        .collect();
+    keys.sort_unstable();
+    keys.len().hash(hasher);
+    keys.hash(hasher);
+}
+
 /// The fields of one auto-import rule that decide its graph edges: name,
 /// root-relative source, kind rank, and sorted root-relative scope.
 type AutoImportHashKey<'a> = (&'a str, String, u8, Vec<String>);
@@ -386,5 +419,36 @@ mod tests {
                 std::path::Path::new("/project")
             )
         );
+    }
+
+    #[test]
+    fn seeded_ambient_scripts_change_the_entry_points_hash() {
+        let root = std::path::Path::new("/project");
+        let files = [discover::DiscoveredFile {
+            id: discover::FileId(0),
+            path: root.join("src/types.ts"),
+            size_bytes: 10,
+        }];
+        let entries = discover::CategorizedEntryPoints::default();
+        let checked = FxHashSet::default();
+
+        let empty = entry_points_hash(
+            &entries,
+            &files,
+            &graph::DeclarationSeeding::default(),
+            &checked,
+            root,
+        );
+        let seeded = entry_points_hash(
+            &entries,
+            &files,
+            &graph::DeclarationSeeding {
+                unseeded_declarations: FxHashSet::default(),
+                seeded_ambient_scripts: std::iter::once(discover::FileId(0)).collect(),
+            },
+            &checked,
+            root,
+        );
+        assert_ne!(empty, seeded);
     }
 }

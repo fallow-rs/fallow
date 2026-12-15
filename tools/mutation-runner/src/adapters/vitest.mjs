@@ -1681,8 +1681,13 @@ export const createAdapter = async (init) => {
     const set = moduleSetOf(requested);
     // A check proves the files of one set in a new process. The reused
     // process can hold state of the runs of another set that no guard sees,
-    // for example a module that Node loaded itself.
-    const crossed = reusable && processSet !== null && processSet !== set;
+    // for example a module that Node loaded itself. When the check proved a
+    // superset of this run, repeating the subset alone in the same reused
+    // process is also unproven.
+    const crossed =
+      reusable &&
+      processSet !== null &&
+      (processSet !== set || request.confirm_reused_kills === true);
     const outcome = await runRequested(request, requested, { shared, reusable });
     // A reused worker whose tests added a global or changed the environment
     // gets a new process, so that the next mutant starts clean.
@@ -1700,8 +1705,8 @@ export const createAdapter = async (init) => {
     // A mutant can leave state in a module that a later test file of the
     // shared worker reads, which an isolated run never shows. A kill in a
     // later file, in a worker with changed globals, or in a process that ran
-    // another set before, must also kill in a fresh worker, or the run is
-    // repeated with each file in its own worker.
+    // another set or an unproven subset before, must also kill in a fresh
+    // worker, or the run is repeated with each file in its own worker.
     const later = laterDecidingTests(
       requested,
       outcome.result,
@@ -1711,6 +1716,8 @@ export const createAdapter = async (init) => {
     if (later === null) return outcome.body;
     const alone = await runRequested(request, later, isolated);
     if (DETECTED.has(alone.body.status)) return outcome.body;
+    if (reusable) await recycle();
+    if (later.length === requested.length) return alone.body;
     return (await runRequested(request, requested, isolated)).body;
   };
 

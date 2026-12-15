@@ -800,14 +800,15 @@ impl SecurityHost for SecurityOptions<'_> {
     fn workspace_scope(
         &self,
         root: &Path,
-        patterns: &[String],
+        config: &fallow_config::ResolvedConfig,
         base: bool,
     ) -> Result<Option<WorkspaceScope>, ProgrammaticError> {
         crate::check::filtering::resolve_workspace_scope(
             root,
             self.workspace,
             if base { None } else { self.changed_workspaces },
-            patterns,
+            &config.workspace_patterns,
+            &config.ignore_workspaces,
             self.output,
         )
         .map_err(|_| {

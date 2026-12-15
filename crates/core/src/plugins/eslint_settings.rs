@@ -1,0 +1,821 @@
+//! Extraction of `settings` package references across legacy and flat ESLint configs.
+//!
+//! Flat configs export an array of config objects, often wrapped in helper calls
+//! such as `defineConfig([...])` or `tseslint.config(...)`. Legacy configs can
+//! also declare `settings` inside `overrides` items. This module walks every
+//! reachable exported config object and extracts resolver and parser packages
+//! referenced by `eslint-plugin-import` and `eslint-plugin-import-x` settings.
+
+use oxc_ast::ast::{
+    Argument, ArrayExpression, ArrayExpressionElement, ArrowFunctionBody, BindingPattern,
+    CallExpression, Declaration, ExportDefaultDeclarationKind, Expression, FormalParameters,
+    FunctionBody, LogicalOperator, ObjectExpression, ObjectPropertyKind, Program, Statement,
+};
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use super::super::config_parser;
+use super::super::config_parser_array_pushes::collect_added_entries;
+use super::is_path_like_extends;
+
+/// Maximum number of config objects collected from one ESLint config file.
+const MAX_CONFIG_OBJECTS: usize = 64;
+
+/// Maximum AST recursion depth when walking exported config expressions.
+const MAX_WALK_DEPTH: u8 = 16;
+
+/// Maximum top-level variable or helper-function hops followed per walk path.
+const MAX_BINDING_HOPS: u8 = 16;
+
+/// Overall step cap so DAG fan-outs finish in linear time.
+const MAX_WALK_STEPS: usize = 2_048;
+
+/// Maximum recursion depth when unpacking a single `settings` value expression.
+const MAX_SETTING_VALUE_DEPTH: u8 = 8;
+
+/// Extract deduplicated resolver and parser package dependencies from `settings`
+/// across every reachable config object in an ESLint config AST.
+pub(super) fn extract_settings_dependencies(
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+) -> Vec<String> {
+    ast.read(|program| {
+        let mut collector = ConfigObjectCollector::new(program);
+        collector.collect_exported();
+
+        let mut deps = Vec::new();
+        let mut seen = FxHashSet::default();
+        for obj in collector.objects {
+            collect_object_settings_deps(obj, &mut deps, &mut seen);
+        }
+        Some(deps)
+    })
+    .unwrap_or_default()
+}
+
+/// Resolve an ESLint import resolver name to a package dependency.
+///
+/// - `"typescript"` -> `Some("eslint-import-resolver-typescript")`
+/// - `"node"` / `"webpack"` -> `None` (built-in)
+/// - `"eslint-import-resolver-typescript"` -> `Some("eslint-import-resolver-typescript")`
+/// - `"@scope/custom-resolver/dist"` -> `Some("@scope/custom-resolver")`
+/// - `"./local-resolver.js"` -> `None` (local path)
+pub(super) fn resolve_eslint_resolver_name(name: &str) -> Option<String> {
+    if name.is_empty()
+        || matches!(name, "node" | "webpack")
+        || is_path_like_extends(name)
+        || is_windows_absolute_path(name)
+    {
+        return None;
+    }
+    if name.starts_with("eslint-import-resolver-") || name.starts_with('@') {
+        Some(crate::resolve::extract_package_name(name))
+    } else {
+        Some(format!(
+            "eslint-import-resolver-{}",
+            crate::resolve::extract_package_name(name)
+        ))
+    }
+}
+
+fn resolve_eslint_parser_setting_name(name: &str) -> Option<String> {
+    if name.is_empty() || is_path_like_extends(name) || is_windows_absolute_path(name) {
+        return None;
+    }
+    Some(crate::resolve::extract_package_name(name))
+}
+
+fn is_windows_absolute_path(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/')
+}
+
+#[derive(Clone, Copy)]
+enum SettingValueKind {
+    Resolver,
+    Parser,
+}
+
+#[derive(Default)]
+struct SettingsSlot<'a> {
+    values: Vec<&'a Expression<'a>>,
+    statically_truthy: bool,
+}
+
+impl<'a> SettingsSlot<'a> {
+    fn set(&mut self, expr: &'a Expression<'a>, unconditional: bool) {
+        if unconditional {
+            self.values.clear();
+            self.statically_truthy = is_statically_truthy_setting(expr);
+        }
+        self.values.push(expr);
+    }
+}
+
+#[derive(Default)]
+struct ImportSettings<'a> {
+    resolver: SettingsSlot<'a>,
+    x_resolver_next: SettingsSlot<'a>,
+    x_resolver_legacy: SettingsSlot<'a>,
+    x_resolver: SettingsSlot<'a>,
+    parsers: SettingsSlot<'a>,
+    x_parsers: SettingsSlot<'a>,
+}
+
+impl<'a> ImportSettings<'a> {
+    fn slot_mut(&mut self, key: &str) -> Option<&mut SettingsSlot<'a>> {
+        match key {
+            "import/resolver" => Some(&mut self.resolver),
+            "import-x/resolver-next" => Some(&mut self.x_resolver_next),
+            "import-x/resolver-legacy" => Some(&mut self.x_resolver_legacy),
+            "import-x/resolver" => Some(&mut self.x_resolver),
+            "import/parsers" => Some(&mut self.parsers),
+            "import-x/parsers" => Some(&mut self.x_parsers),
+            _ => None,
+        }
+    }
+}
+
+fn collect_object_settings_deps(
+    obj: &ObjectExpression<'_>,
+    deps: &mut Vec<String>,
+    seen: &mut FxHashSet<String>,
+) {
+    let Some(settings) = config_parser::property_object(obj, "settings") else {
+        return;
+    };
+
+    let mut extracted = ImportSettings::default();
+    collect_settings_from_object(settings, MAX_SETTING_VALUE_DEPTH, true, &mut extracted);
+
+    // `eslint-plugin-import` reads `import/resolver`.
+    push_slot_deps(
+        &extracted.resolver,
+        SettingValueKind::Resolver,
+        resolve_eslint_resolver_name,
+        deps,
+        seen,
+    );
+
+    // `eslint-plugin-import-x` selects `resolver-next`, else `resolver-legacy`,
+    // else `resolver`. Shadowed fallback keys stay unread when a higher-priority
+    // setting is statically truthy in the same `settings` object.
+    if !extracted.x_resolver_next.statically_truthy {
+        push_slot_deps(
+            &extracted.x_resolver_legacy,
+            SettingValueKind::Resolver,
+            resolve_eslint_resolver_name,
+            deps,
+            seen,
+        );
+        if !extracted.x_resolver_legacy.statically_truthy {
+            push_slot_deps(
+                &extracted.x_resolver,
+                SettingValueKind::Resolver,
+                resolve_eslint_resolver_name,
+                deps,
+                seen,
+            );
+        }
+    }
+
+    push_slot_deps(
+        &extracted.parsers,
+        SettingValueKind::Parser,
+        resolve_eslint_parser_setting_name,
+        deps,
+        seen,
+    );
+    push_slot_deps(
+        &extracted.x_parsers,
+        SettingValueKind::Parser,
+        resolve_eslint_parser_setting_name,
+        deps,
+        seen,
+    );
+}
+
+fn push_slot_deps(
+    slot: &SettingsSlot<'_>,
+    kind: SettingValueKind,
+    resolve: fn(&str) -> Option<String>,
+    deps: &mut Vec<String>,
+    seen: &mut FxHashSet<String>,
+) {
+    let mut raw = Vec::new();
+    for expr in &slot.values {
+        collect_setting_value_names(expr, MAX_SETTING_VALUE_DEPTH, kind, &mut raw);
+    }
+    for name in raw {
+        if let Some(pkg) = resolve(&name)
+            && seen.insert(pkg.clone())
+        {
+            deps.push(pkg);
+        }
+    }
+}
+
+fn collect_settings_from_object<'a>(
+    obj: &'a ObjectExpression<'a>,
+    depth: u8,
+    unconditional: bool,
+    out: &mut ImportSettings<'a>,
+) {
+    if depth == 0 {
+        return;
+    }
+    for prop in &obj.properties {
+        match prop {
+            ObjectPropertyKind::ObjectProperty(prop) => {
+                if let Some(key) = config_parser::property_key_to_string(&prop.key)
+                    && let Some(slot) = out.slot_mut(&key)
+                {
+                    slot.set(&prop.value, unconditional);
+                }
+            }
+            ObjectPropertyKind::SpreadProperty(spread) => {
+                collect_settings_from_expr(&spread.argument, depth - 1, unconditional, out);
+            }
+        }
+    }
+}
+
+fn collect_settings_from_expr<'a>(
+    expr: &'a Expression<'a>,
+    depth: u8,
+    unconditional: bool,
+    out: &mut ImportSettings<'a>,
+) {
+    if depth == 0 {
+        return;
+    }
+    match expr.get_inner_expression() {
+        Expression::ObjectExpression(obj) => {
+            collect_settings_from_object(obj, depth - 1, unconditional, out);
+        }
+        Expression::ConditionalExpression(cond) => {
+            collect_settings_from_expr(&cond.consequent, depth - 1, false, out);
+            collect_settings_from_expr(&cond.alternate, depth - 1, false, out);
+        }
+        Expression::LogicalExpression(logic) => {
+            if matches!(
+                logic.operator,
+                LogicalOperator::Or | LogicalOperator::Coalesce
+            ) {
+                collect_settings_from_expr(&logic.left, depth - 1, false, out);
+            }
+            collect_settings_from_expr(&logic.right, depth - 1, false, out);
+        }
+        _ => {}
+    }
+}
+
+fn is_statically_truthy_setting(expr: &Expression<'_>) -> bool {
+    match expr.get_inner_expression() {
+        Expression::ObjectExpression(_) => true,
+        Expression::ArrayExpression(arr) => !arr.elements.is_empty(),
+        Expression::StringLiteral(s) => !s.value.is_empty(),
+        Expression::TemplateLiteral(t) if t.expressions.is_empty() => {
+            t.quasis.iter().any(|q| !q.value.raw.is_empty())
+        }
+        Expression::BooleanLiteral(b) => b.value,
+        _ => false,
+    }
+}
+
+fn collect_setting_value_names(
+    expr: &Expression<'_>,
+    depth: u8,
+    kind: SettingValueKind,
+    out: &mut Vec<String>,
+) {
+    if depth == 0 {
+        return;
+    }
+    let inner = expr.get_inner_expression();
+    if let Some(value) = config_parser::expression_to_string(inner) {
+        out.push(value);
+        return;
+    }
+    match inner {
+        Expression::ArrayExpression(arr) if matches!(kind, SettingValueKind::Resolver) => {
+            collect_setting_array_names(arr, depth - 1, kind, out);
+        }
+        Expression::ObjectExpression(obj) => {
+            collect_setting_object_names(obj, depth - 1, kind, out);
+        }
+        Expression::ConditionalExpression(cond) => {
+            collect_setting_value_names(&cond.consequent, depth - 1, kind, out);
+            collect_setting_value_names(&cond.alternate, depth - 1, kind, out);
+        }
+        Expression::LogicalExpression(logic) => {
+            if matches!(
+                logic.operator,
+                LogicalOperator::Or | LogicalOperator::Coalesce
+            ) {
+                collect_setting_value_names(&logic.left, depth - 1, kind, out);
+            }
+            collect_setting_value_names(&logic.right, depth - 1, kind, out);
+        }
+        _ => {}
+    }
+}
+
+fn collect_setting_array_names(
+    arr: &ArrayExpression<'_>,
+    depth: u8,
+    kind: SettingValueKind,
+    out: &mut Vec<String>,
+) {
+    for element in &arr.elements {
+        match element {
+            ArrayExpressionElement::SpreadElement(spread) => {
+                collect_setting_value_names(&spread.argument, depth, kind, out);
+            }
+            _ => {
+                if let Some(elem_expr) = element.as_expression() {
+                    collect_setting_value_names(elem_expr, depth, kind, out);
+                }
+            }
+        }
+    }
+}
+
+fn collect_setting_object_names(
+    obj: &ObjectExpression<'_>,
+    depth: u8,
+    kind: SettingValueKind,
+    out: &mut Vec<String>,
+) {
+    if matches!(kind, SettingValueKind::Resolver) && is_inline_resolver_object(obj) {
+        return;
+    }
+    for prop in &obj.properties {
+        match prop {
+            ObjectPropertyKind::ObjectProperty(prop) => {
+                if let Some(key) = config_parser::property_key_to_string(&prop.key) {
+                    out.push(key);
+                }
+            }
+            ObjectPropertyKind::SpreadProperty(spread) => {
+                collect_setting_value_names(&spread.argument, depth, kind, out);
+            }
+        }
+    }
+}
+
+/// True when an object literal is an inline resolver descriptor rather than a
+/// `{ [resolverName]: options }` map (for example `{ name, resolver }` or
+/// `{ interfaceVersion: 3, resolve() {} }`).
+fn is_inline_resolver_object(obj: &ObjectExpression<'_>) -> bool {
+    (config_parser::find_property(obj, "name").is_some()
+        && config_parser::find_property(obj, "resolver").is_some())
+        || (config_parser::find_property(obj, "interfaceVersion").is_some()
+            && config_parser::find_property(obj, "resolve").is_some())
+}
+
+#[derive(Clone, Copy)]
+enum LocalCallee<'a> {
+    Function(&'a FormalParameters<'a>, &'a FunctionBody<'a>),
+    Arrow(&'a FormalParameters<'a>, &'a ArrowFunctionBody<'a>),
+}
+
+/// Collects every config `ObjectExpression` reachable from the file's export.
+struct ConfigObjectCollector<'a> {
+    program: &'a Program<'a>,
+    objects: Vec<&'a ObjectExpression<'a>>,
+    seen_objects: FxHashSet<usize>,
+    inits: Option<FxHashMap<&'a str, &'a Expression<'a>>>,
+    functions: Option<FxHashMap<&'a str, LocalCallee<'a>>>,
+    checked_added: FxHashSet<&'a str>,
+    walked_vars: FxHashMap<&'a str, (u8, u8)>,
+    in_progress: FxHashSet<&'a str>,
+    param_scopes: Vec<FxHashMap<&'a str, &'a Expression<'a>>>,
+    steps: usize,
+}
+
+impl<'a> ConfigObjectCollector<'a> {
+    fn new(program: &'a Program<'a>) -> Self {
+        Self {
+            program,
+            objects: Vec::new(),
+            seen_objects: FxHashSet::default(),
+            inits: None,
+            functions: None,
+            checked_added: FxHashSet::default(),
+            walked_vars: FxHashMap::default(),
+            in_progress: FxHashSet::default(),
+            param_scopes: Vec::new(),
+            steps: 0,
+        }
+    }
+
+    fn take_step(&mut self) -> bool {
+        if self.steps >= MAX_WALK_STEPS || self.objects.len() >= MAX_CONFIG_OBJECTS {
+            return false;
+        }
+        self.steps += 1;
+        true
+    }
+
+    fn collect_exported(&mut self) {
+        let mut found_export = false;
+        for stmt in &self.program.body {
+            match stmt {
+                Statement::ExportDefaultDeclaration(decl) => {
+                    found_export = true;
+                    self.walk_default_export(&decl.declaration);
+                }
+                Statement::ExportNamedDeclaration(decl) => {
+                    for spec in &decl.specifiers {
+                        if spec.exported.name() == "default" {
+                            found_export = true;
+                            self.walk_variable(
+                                spec.local.name().as_str(),
+                                MAX_WALK_DEPTH,
+                                MAX_BINDING_HOPS,
+                            );
+                        }
+                    }
+                }
+                Statement::ExpressionStatement(expr_stmt) => {
+                    if let Expression::AssignmentExpression(assign) = &expr_stmt.expression
+                        && config_parser::is_module_exports_target(&assign.left)
+                    {
+                        found_export = true;
+                        self.walk_expr(&assign.right, MAX_WALK_DEPTH, MAX_BINDING_HOPS);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        if !found_export
+            && self.program.body.len() == 1
+            && let Statement::ExpressionStatement(expr_stmt) = &self.program.body[0]
+        {
+            self.walk_expr(&expr_stmt.expression, MAX_WALK_DEPTH, MAX_BINDING_HOPS);
+        }
+    }
+
+    fn walk_default_export(&mut self, declaration: &'a ExportDefaultDeclarationKind<'a>) {
+        match declaration {
+            ExportDefaultDeclarationKind::ObjectExpression(obj) => {
+                self.push_object(obj, MAX_WALK_DEPTH, MAX_BINDING_HOPS);
+            }
+            ExportDefaultDeclarationKind::FunctionDeclaration(func) if !func.generator => {
+                if let Some(body) = &func.body {
+                    self.walk_statements(&body.statements, MAX_WALK_DEPTH, MAX_BINDING_HOPS);
+                }
+            }
+            other => {
+                if let Some(expr) = other.as_expression() {
+                    self.walk_expr(expr, MAX_WALK_DEPTH, MAX_BINDING_HOPS);
+                }
+            }
+        }
+    }
+
+    fn push_object(&mut self, obj: &'a ObjectExpression<'a>, depth: u8, hops: u8) {
+        if self.objects.len() >= MAX_CONFIG_OBJECTS
+            || !self.seen_objects.insert(std::ptr::from_ref(obj) as usize)
+        {
+            return;
+        }
+        self.objects.push(obj);
+        if depth == 0 {
+            return;
+        }
+        // A later static `settings` property replaces any `settings` from
+        // earlier spreads in the same object literal.
+        let last_settings_index = obj.properties.iter().rposition(|prop| {
+            matches!(
+                prop,
+                ObjectPropertyKind::ObjectProperty(p)
+                    if config_parser::property_key_to_string(&p.key).as_deref() == Some("settings")
+            )
+        });
+        for (idx, prop) in obj.properties.iter().enumerate() {
+            match prop {
+                ObjectPropertyKind::ObjectProperty(p) => {
+                    if matches!(
+                        config_parser::property_key_to_string(&p.key).as_deref(),
+                        Some("overrides" | "extends")
+                    ) {
+                        self.walk_expr(&p.value, depth - 1, hops);
+                    }
+                }
+                ObjectPropertyKind::SpreadProperty(spread)
+                    if last_settings_index.is_none_or(|last| idx > last) =>
+                {
+                    self.walk_expr(&spread.argument, depth - 1, hops);
+                }
+                ObjectPropertyKind::SpreadProperty(_) => {}
+            }
+        }
+    }
+
+    fn walk_expr(&mut self, expr: &'a Expression<'a>, depth: u8, hops: u8) {
+        if depth == 0 || !self.take_step() {
+            return;
+        }
+        match expr.get_inner_expression() {
+            Expression::ObjectExpression(obj) => self.push_object(obj, depth, hops),
+            Expression::ArrayExpression(arr) => self.walk_array(arr, depth - 1, hops),
+            Expression::CallExpression(call) => self.walk_call(call, depth - 1, hops),
+            Expression::ArrowFunctionExpression(arrow) => self.walk_arrow(arrow, depth - 1, hops),
+            Expression::FunctionExpression(func) if !func.generator => {
+                if let Some(body) = &func.body {
+                    self.walk_statements(&body.statements, depth - 1, hops);
+                }
+            }
+            Expression::ConditionalExpression(cond) => {
+                self.walk_expr(&cond.consequent, depth - 1, hops);
+                self.walk_expr(&cond.alternate, depth - 1, hops);
+            }
+            Expression::LogicalExpression(logic) => {
+                if matches!(
+                    logic.operator,
+                    LogicalOperator::Or | LogicalOperator::Coalesce
+                ) {
+                    self.walk_expr(&logic.left, depth - 1, hops);
+                }
+                self.walk_expr(&logic.right, depth - 1, hops);
+            }
+            Expression::Identifier(id) => self.walk_variable(id.name.as_str(), depth, hops),
+            _ => {}
+        }
+    }
+
+    fn walk_array(&mut self, arr: &'a ArrayExpression<'a>, depth: u8, hops: u8) {
+        for element in &arr.elements {
+            match element {
+                ArrayExpressionElement::SpreadElement(spread) => {
+                    self.walk_expr(&spread.argument, depth, hops);
+                }
+                _ => {
+                    if let Some(elem_expr) = element.as_expression() {
+                        self.walk_expr(elem_expr, depth, hops);
+                    }
+                }
+            }
+        }
+    }
+
+    fn walk_call(&mut self, call: &'a CallExpression<'a>, depth: u8, hops: u8) {
+        match call.callee.get_inner_expression() {
+            Expression::StaticMemberExpression(member) => {
+                self.walk_expr(&member.object, depth, hops);
+            }
+            Expression::Identifier(id)
+                if self.walk_local_callee(id.name.as_str(), call, depth, hops) =>
+            {
+                return;
+            }
+            _ => {}
+        }
+        for arg in &call.arguments {
+            self.walk_argument(arg, depth, hops);
+        }
+    }
+
+    fn walk_argument(&mut self, arg: &'a Argument<'a>, depth: u8, hops: u8) {
+        match arg {
+            Argument::SpreadElement(spread) => self.walk_expr(&spread.argument, depth, hops),
+            _ => {
+                if let Some(expr) = arg.as_expression() {
+                    self.walk_expr(expr, depth, hops);
+                }
+            }
+        }
+    }
+
+    fn walk_arrow(
+        &mut self,
+        arrow: &'a oxc_ast::ast::ArrowFunctionExpression<'a>,
+        depth: u8,
+        hops: u8,
+    ) {
+        self.walk_arrow_body(&arrow.body, depth, hops);
+    }
+
+    fn walk_arrow_body(&mut self, body: &'a ArrowFunctionBody<'a>, depth: u8, hops: u8) {
+        match body {
+            ArrowFunctionBody::FunctionBody(body) => {
+                self.walk_statements(&body.statements, depth, hops);
+            }
+            body => {
+                if let Some(expr) = body.as_expression() {
+                    self.walk_expr(expr, depth, hops);
+                }
+            }
+        }
+    }
+
+    fn walk_statements(&mut self, statements: &'a [Statement<'a>], depth: u8, hops: u8) {
+        if depth == 0 || !self.take_step() {
+            return;
+        }
+        for stmt in statements {
+            match stmt {
+                Statement::ReturnStatement(ret) => {
+                    if let Some(arg) = &ret.argument {
+                        self.walk_expr(arg, depth - 1, hops);
+                    }
+                    break;
+                }
+                Statement::ThrowStatement(_) => break,
+                Statement::BlockStatement(block) => {
+                    self.walk_statements(&block.body, depth - 1, hops);
+                }
+                Statement::IfStatement(if_stmt) => {
+                    self.walk_statements(
+                        std::slice::from_ref(&if_stmt.consequent),
+                        depth - 1,
+                        hops,
+                    );
+                    if let Some(alt) = &if_stmt.alternate {
+                        self.walk_statements(std::slice::from_ref(alt), depth - 1, hops);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn walk_variable(&mut self, name: &'a str, depth: u8, hops: u8) {
+        if let Some(bound) = self.param_binding(name) {
+            if hops > 0 {
+                self.walk_expr(bound, depth, hops - 1);
+            }
+            return;
+        }
+        if hops == 0 || !self.in_progress.insert(name) {
+            return;
+        }
+        if self.param_scopes.is_empty()
+            && self
+                .walked_vars
+                .get(name)
+                .is_some_and(|&(d, h)| d >= depth && h >= hops)
+        {
+            self.in_progress.remove(name);
+            return;
+        }
+        if let Some(init) = self.variable_init(name) {
+            self.walk_expr(init, depth, hops - 1);
+        }
+        if self.checked_added.insert(name) {
+            let mut added = Vec::new();
+            collect_added_entries(&self.program.body, name, &mut added);
+            for arg in added {
+                self.walk_argument(arg, depth.saturating_sub(1), hops - 1);
+            }
+        }
+        if self.param_scopes.is_empty() {
+            self.walked_vars
+                .entry(name)
+                .and_modify(|(d, h)| {
+                    *d = (*d).max(depth);
+                    *h = (*h).max(hops);
+                })
+                .or_insert((depth, hops));
+        }
+        self.in_progress.remove(name);
+    }
+
+    fn param_binding(&self, name: &str) -> Option<&'a Expression<'a>> {
+        self.param_scopes
+            .last()
+            .and_then(|scope| scope.get(name).copied())
+    }
+
+    /// Walks a known local helper function body with simple parameter bindings.
+    /// Returns `true` when `name` resolved to a local function, so the caller
+    /// does not blindly walk unused arguments.
+    fn walk_local_callee(
+        &mut self,
+        name: &'a str,
+        call: &'a CallExpression<'a>,
+        depth: u8,
+        hops: u8,
+    ) -> bool {
+        let Some(callee) = self.local_callee(name) else {
+            return false;
+        };
+        if hops == 0 || !self.in_progress.insert(name) {
+            return true;
+        }
+        let params = match callee {
+            LocalCallee::Function(params, _) | LocalCallee::Arrow(params, _) => params,
+        };
+        let bindings = bind_call_parameters(params, &call.arguments);
+        self.param_scopes.push(bindings);
+        match callee {
+            LocalCallee::Function(_, body) => {
+                self.walk_statements(&body.statements, depth, hops - 1);
+            }
+            LocalCallee::Arrow(_, body) => {
+                self.walk_arrow_body(body, depth, hops - 1);
+            }
+        }
+        self.param_scopes.pop();
+        self.in_progress.remove(name);
+        true
+    }
+
+    fn variable_init(&mut self, name: &str) -> Option<&'a Expression<'a>> {
+        let program = self.program;
+        self.inits
+            .get_or_insert_with(|| {
+                let mut map = FxHashMap::default();
+                for decl in config_parser::top_level_variable_declarations(program) {
+                    for declarator in &decl.declarations {
+                        if let BindingPattern::BindingIdentifier(id) = &declarator.id
+                            && let Some(init) = &declarator.init
+                        {
+                            map.entry(id.name.as_str()).or_insert(init);
+                        }
+                    }
+                }
+                map
+            })
+            .get(name)
+            .copied()
+    }
+
+    fn local_callee(&mut self, name: &str) -> Option<LocalCallee<'a>> {
+        let program = self.program;
+        self.functions
+            .get_or_insert_with(|| collect_local_callees(program))
+            .get(name)
+            .copied()
+    }
+}
+
+fn bind_call_parameters<'a>(
+    params: &'a FormalParameters<'a>,
+    arguments: &'a [Argument<'a>],
+) -> FxHashMap<&'a str, &'a Expression<'a>> {
+    let mut bindings = FxHashMap::default();
+    for (param, arg) in params.items.iter().zip(arguments.iter()) {
+        let Some(expr) = arg.as_expression() else {
+            break;
+        };
+        if let BindingPattern::BindingIdentifier(id) = &param.pattern {
+            bindings.insert(id.name.as_str(), expr);
+        }
+    }
+    bindings
+}
+
+fn collect_local_callees<'a>(program: &'a Program<'a>) -> FxHashMap<&'a str, LocalCallee<'a>> {
+    let mut map = FxHashMap::default();
+    for stmt in &program.body {
+        match stmt {
+            Statement::FunctionDeclaration(func) => insert_function_callee(&mut map, func),
+            Statement::ExportDeclaration(export) => {
+                if let Declaration::FunctionDeclaration(func) = &export.declaration {
+                    insert_function_callee(&mut map, func);
+                }
+            }
+            _ => {}
+        }
+    }
+    for decl in config_parser::top_level_variable_declarations(program) {
+        for declarator in &decl.declarations {
+            if let BindingPattern::BindingIdentifier(id) = &declarator.id
+                && let Some(init) = &declarator.init
+            {
+                match init.get_inner_expression() {
+                    Expression::ArrowFunctionExpression(arrow) => {
+                        map.entry(id.name.as_str())
+                            .or_insert(LocalCallee::Arrow(&arrow.params, &arrow.body));
+                    }
+                    Expression::FunctionExpression(func) if !func.generator => {
+                        if let Some(body) = &func.body {
+                            map.entry(id.name.as_str())
+                                .or_insert(LocalCallee::Function(&func.params, body));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    map
+}
+
+fn insert_function_callee<'a>(
+    map: &mut FxHashMap<&'a str, LocalCallee<'a>>,
+    func: &'a oxc_ast::ast::Function<'a>,
+) {
+    if !func.generator
+        && let Some(id) = &func.id
+        && let Some(body) = &func.body
+    {
+        map.entry(id.name.as_str())
+            .or_insert(LocalCallee::Function(&func.params, body));
+    }
+}

@@ -57,6 +57,10 @@ struct PushSinkArgInput<'site, 'ast> {
     span: Span,
 }
 
+/// Opaque parameter sink bindings collected before pushing a function scope.
+#[derive(Default)]
+pub(in crate::visitor) struct ParameterSinkBindings(FxHashMap<String, SinkBinding>);
+
 /// What a local binding holds, when that value changes the meaning of a sink.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum SinkBinding {
@@ -71,11 +75,24 @@ enum SinkBinding {
     NodeModuleMember(String),
     /// A `<script>` element (`document.createElement("script")`).
     ScriptElement,
-    /// A local function whose body runs no call and writes no member. A call
-    /// of it cannot reach a library sink of the same name.
-    InertFunction,
-    /// An object literal, valued by the names of its inert inline methods.
-    InertMethods(Vec<String>),
+    /// A shallow-safe function or scalar callback that shadows a library sink.
+    InertFunction {
+        used_globals: local_callees::InertGlobals,
+        from_type_annotation: bool,
+    },
+    /// An object literal, valued by its inert inline methods.
+    InertMethods(local_callees::InertMethodMap),
+    /// A local class, valued by its inert instance and static methods.
+    InertClass {
+        instance_methods: Option<local_callees::InertMethodMap>,
+        static_methods: Option<local_callees::InertMethodMap>,
+    },
+    /// A receiver bound to an instance of a local class with inert methods.
+    InertClassInstance {
+        class_name: String,
+        methods: local_callees::InertMethodMap,
+        from_type_annotation: bool,
+    },
 }
 
 /// Properties of a `<script>` element whose value the browser loads or runs
@@ -103,8 +120,10 @@ pub(in crate::visitor) struct SinkAliasState {
     /// name. A JSX spread of the local (`<div {...props} />`) emits them.
     jsx_spread_object_sinks: FxHashMap<String, Vec<SinkSite>>,
     /// Sink sites of calls of inert local callees, dropped after the walk
-    /// when the module never writes the callee root.
+    /// when the module never compromises the callee or its globals.
     inert_callee_sinks: Vec<local_callees::InertCalleeSinks>,
+    /// Module-scope non-generic type aliases of pure scalar function types.
+    pure_scalar_fn_type_aliases: FxHashSet<String>,
     /// The identifier root of each call that captured a sink, for the scope
     /// check of the semantic pass.
     callee_roots: Vec<callee_roots::SinkCalleeRoot>,
@@ -1001,7 +1020,7 @@ impl ModuleInfoExtractor {
         if !call.receiver.is_own_member() {
             self.capture_security_control_call(&call.path, expr.span);
         }
-        let inert_root = self.inert_local_callee_root(&call.receiver);
+        let inert_match = self.inert_local_callee(&call.receiver, &expr.arguments);
         let sinks_before = self.security_sinks.len();
         let sink_shape = call.sink_shape();
         self.capture_canonical_call_args(&call);
@@ -1030,8 +1049,8 @@ impl ModuleInfoExtractor {
             });
         }
         self.record_sink_callee_root(&expr.callee, expr.span, sinks_before);
-        if let Some(root) = inert_root {
-            self.defer_inert_callee_sinks(root, sinks_before);
+        if let Some(matched) = inert_match {
+            self.defer_inert_callee_sinks(matched, sinks_before);
         }
     }
 
@@ -1419,12 +1438,19 @@ impl ModuleInfoExtractor {
     /// Open the alias frames that match a new `nested_declaration_stack`
     /// frame: the `require` aliases and the code-exec aliases.
     pub(super) fn push_scoped_alias_frames(&mut self) {
-        self.scoped_require_aliases.push(FxHashSet::default());
+        self.push_scoped_alias_frames_with_sink_bindings(ParameterSinkBindings::default());
+    }
+
+    pub(super) fn push_scoped_alias_frames_with_sink_bindings(
+        &mut self,
+        bindings: ParameterSinkBindings,
+    ) {
+        self.scoped_require_aliases.push(FxHashMap::default());
         if !self
             .flags
             .contains(crate::visitor::VisitorFlags::SKIP_SECURITY)
         {
-            self.sink_aliases.scoped_bindings.push(FxHashMap::default());
+            self.sink_aliases.scoped_bindings.push(bindings.0);
         }
     }
 
@@ -1667,6 +1693,9 @@ impl ModuleInfoExtractor {
             return Some(SinkBinding::ScriptElement);
         }
         if let Some(binding) = local_callees::inert_value_binding(value) {
+            return Some(binding);
+        }
+        if let Some(binding) = self.inert_new_class_binding(value) {
             return Some(binding);
         }
         if let Some(module) = self.node_binding_module_of_require(value) {

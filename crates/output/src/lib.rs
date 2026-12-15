@@ -259,8 +259,8 @@ pub use ci_output::{
     ReviewGitlabDiffRefs, apply_path_prefix, command_title, findings_from_codeclimate,
     findings_from_codeclimate_findings, github_check_conclusion,
     group_review_findings_by_path_line, is_file_scoped_rule, is_project_level_rule,
-    pr_verdict_title, render_pr_comment, render_pr_comment_with_verdict,
-    render_review_comment_for_group, render_review_envelope,
+    pr_comment_truncation, pr_verdict_title, pr_verdict_title_for_command, render_pr_comment,
+    render_pr_comment_with_verdict, render_review_comment_for_group, render_review_envelope,
     render_review_envelope_with_conclusion, render_scoped_review_envelope,
     render_scoped_review_envelope_with_conclusion, summary_label,
 };

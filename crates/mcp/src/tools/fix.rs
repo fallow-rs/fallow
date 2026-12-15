@@ -60,7 +60,7 @@ fn fix_report(
     };
     let workspace = if options.workspace.is_some() {
         let session = slot.open_session();
-        api::analysis_context::workspace_roots_for_session(&context, session.workspaces())?
+        api::analysis_context::workspace_roots_for_session(&context, &session)?
     } else {
         None
     };

@@ -362,15 +362,20 @@ mod tests {
 
     #[test]
     fn activates_from_documented_js_config_file() {
+        let _scope = crate::discover::project_read::ListingScope::open();
         let tmp = tempfile::tempdir().expect("temp dir");
         let plugin = WuchalePlugin;
         let deps = Vec::new();
 
         assert!(!plugin.is_enabled_with_deps(&deps, tmp.path()));
 
-        std::fs::write(tmp.path().join("wuchale.config.js"), "export default {};\n")
-            .expect("wuchale config");
-        assert!(plugin.is_enabled_with_deps(&deps, tmp.path()));
+        let config_dir = tempfile::tempdir().expect("config dir");
+        std::fs::write(
+            config_dir.path().join("wuchale.config.js"),
+            "export default {};\n",
+        )
+        .expect("wuchale config");
+        assert!(plugin.is_enabled_with_deps(&deps, config_dir.path()));
     }
 
     #[test]

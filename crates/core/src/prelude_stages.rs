@@ -102,6 +102,7 @@ pub fn prepare_dead_code_backend_prelude_beside<'a>(
     let plugins = plugins.unwrap_or_else(|| run_plugin_stage_in_scope(&plugin_input));
     let (mut plugin_result, plugins_ms) = plugins?;
     plugin_result.absorb_script_stage(scripts);
+    finalize_tsconfig_import_helpers(&mut plugin_result, &config.root, &discovery.workspaces);
 
     Ok(DeadCodeBackendPrelude {
         config,
@@ -130,8 +131,19 @@ pub fn run_plugins_and_scripts_staged(
         input.workspace_pkgs,
         &mut plugin_result,
     );
+    finalize_tsconfig_import_helpers(&mut plugin_result, &input.config.root, input.workspaces);
     let scripts_ms = t.elapsed().as_secs_f64() * 1000.0;
     Ok((plugin_result, plugins_ms, scripts_ms))
+}
+
+fn finalize_tsconfig_import_helpers(
+    plugin_result: &mut plugins::AggregatedPluginResult,
+    project_root: &std::path::Path,
+    workspaces: &[fallow_config::WorkspaceInfo],
+) {
+    let workspace_roots: Vec<&std::path::Path> =
+        workspaces.iter().map(|ws| ws.root.as_path()).collect();
+    plugins::registry::scope_tsconfig_import_helpers(plugin_result, project_root, &workspace_roots);
 }
 
 fn run_plugin_stage_in_scope(

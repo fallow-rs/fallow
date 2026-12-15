@@ -13,7 +13,7 @@ use crate::dead_code::{
     derive_security_severity, enable_security_rules, resolve_security_finding_severity,
 };
 use crate::programmatic::analysis_context::{
-    changed_files_for_run, resolve_programmatic_analysis_context, workspace_roots_for_session,
+    changed_files_for_run, resolve_programmatic_analysis_context, workspace_roots_for_workspaces,
 };
 use crate::programmatic::{
     AnalysisOptions, ProgrammaticAnalysisContext, ProgrammaticError, SessionDeadCode, run,
@@ -171,7 +171,7 @@ pub trait SecurityHost {
     fn workspace_scope(
         &self,
         root: &Path,
-        patterns: &[String],
+        config: &fallow_config::ResolvedConfig,
         base: bool,
     ) -> ProgrammaticResult<Option<WorkspaceScope>>;
     /// Record the graph size when runtime coverage uses the health pipeline.
@@ -224,25 +224,30 @@ impl SecurityHost for ProgrammaticAnalysisContext {
     fn workspace_scope(
         &self,
         root: &Path,
-        patterns: &[String],
+        config: &fallow_config::ResolvedConfig,
         base: bool,
     ) -> ProgrammaticResult<Option<WorkspaceScope>> {
         if self.workspace().is_none() && (base || self.changed_workspaces().is_none()) {
             return Ok(None);
         }
-        let workspaces = crate::discover::discover_workspace_packages_with_patterns(root, patterns);
+        let workspaces = crate::discover::discover_workspace_packages_with_ignores(
+            root,
+            &config.workspace_patterns,
+            &config.ignore_workspaces,
+        );
         if base {
             return crate::workspace_scope::resolve_workspace_scope(
                 root,
                 self.workspace(),
                 None,
                 &workspaces,
+                &config.ignore_workspaces,
             )
             .map_err(|_| {
                 input_error("could not resolve the workspace selection in the base checkout")
             });
         }
-        workspace_roots_for_session(self, &workspaces)
+        workspace_roots_for_workspaces(self, &workspaces, &config.ignore_workspaces)
     }
 
     fn request_outcomes(&self) -> Option<RequestOutcomes> {
@@ -357,7 +362,7 @@ fn analyze(opts: &PreparedSecurity<'_>, started: Instant) -> ProgrammaticResult<
         opts.changed_since.is_some(),
     )?;
 
-    let scope = apply_security_scopes(opts, &config.workspace_patterns, &mut analysis, path)?;
+    let scope = apply_security_scopes(opts, &config, &mut analysis, path)?;
 
     let gate_mode = apply_security_gate(opts, &config, &mut analysis.results, gate_new_diff)?;
 
@@ -644,11 +649,11 @@ struct SecurityScope {
 
 fn apply_security_scopes(
     opts: &PreparedSecurity<'_>,
-    patterns: &[String],
+    config: &fallow_config::ResolvedConfig,
     analysis: &mut SecurityAnalysisState,
     path: Option<PathBuf>,
 ) -> ProgrammaticResult<SecurityScope> {
-    let roots = opts.host.workspace_scope(opts.root(), patterns, false)?;
+    let roots = opts.host.workspace_scope(opts.root(), config, false)?;
     let roots = WorkspaceScope::with_root(roots, path.as_ref());
     if let Some(roots) = &roots {
         crate::dead_code::filter_to_workspaces(&mut analysis.results, roots);
@@ -783,10 +788,7 @@ fn compute_base_security_snapshot(
     enable_security_rules(&mut base_config);
     let mut base_analysis =
         analyze_security_candidates(&base_run, &base_config, opts.options, false)?;
-    if let Some(roots) =
-        opts.host
-            .workspace_scope(&base_root, &base_config.workspace_patterns, true)?
-    {
+    if let Some(roots) = opts.host.workspace_scope(&base_root, &base_config, true)? {
         crate::dead_code::filter_to_workspaces(&mut base_analysis.results, &roots);
     }
     Ok(SecurityKeySnapshot {

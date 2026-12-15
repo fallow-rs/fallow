@@ -6,12 +6,23 @@
   "scripts": {
     "gen": "./node_modules/.bin/kysely-codegen --out-file src/db.d.ts",
     "gen:node": "node node_modules/.bin/scope-gen",
-    "gen:old": "$(npm bin)/old-bin"
+    "gen:old": "$(npm bin)/old-bin",
+    "gen:plugin": "protoc --plugin=./node_modules/.bin/protoc-gen-ts_proto --ts_proto_out=./out ./a.proto",
+    "typecheck": "node node_modules/typescript-native/bin/tsc --noEmit",
+    "format": "node ./node_modules/oxfmt/bin/oxfmt --check",
+    "run:scoped": "node node_modules/@scope/pkg/bin/cli.js",
+    "preload": "node --require=./node_modules/preload-pkg/register.js src/index.js",
+    "clean:idle": "rm -rf node_modules/idle-dep"
   },
   "devDependencies": {
     "kysely-codegen": "1.0.0",
     "@scope/gen": "1.0.0",
     "old-bin": "1.0.0",
+    "ts-proto": "1.0.0",
+    "typescript-native": "1.0.0",
+    "oxfmt": "1.0.0",
+    "@scope/pkg": "1.0.0",
+    "preload-pkg": "1.0.0",
     "idle-dep": "1.0.0"
   }
 }

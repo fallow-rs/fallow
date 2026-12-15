@@ -653,3 +653,71 @@ fn a_runtime_coverage_capture_is_refused_as_the_output_file() {
         );
     }
 }
+
+/// `--flag-state` is an input of `fallow flags --retirement`, and
+/// `--save-regression-baseline` is a second write destination. Neither may
+/// share a file with `--output-file`.
+#[test]
+fn flags_refuses_output_file_aliasing_flag_state_or_regression_baseline() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = fixture_path("flags-retirement");
+    let root = root.to_str().expect("utf8 path");
+
+    let state = dir.path().join("vendor.json");
+    let original = r#"{"source":"launchdarkly","flags":{}}"#;
+    std::fs::write(&state, original).expect("write flag state");
+    let state_arg = state.to_str().expect("utf8 path");
+
+    let alias = run_fallow_raw(&[
+        "flags",
+        "--root",
+        root,
+        "--retirement",
+        "--flag-age",
+        "off",
+        "--flag-state",
+        state_arg,
+        "--format",
+        "json",
+        "-o",
+        state_arg,
+    ]);
+    assert_eq!(alias.code, 2, "stderr: {}", alias.stderr);
+    assert!(
+        alias.stdout.contains("is the same file as --flag-state")
+            || alias.stderr.contains("is the same file as --flag-state"),
+        "expected alias error, stdout: {}, stderr: {}",
+        alias.stdout,
+        alias.stderr
+    );
+    assert_eq!(read(&state), original, "--flag-state file must stay intact");
+
+    let overlap_path = dir.path().join("both.json");
+    let overlap_arg = overlap_path.to_str().expect("utf8 path");
+    let overlap = run_fallow_raw(&[
+        "flags",
+        "--root",
+        root,
+        "--retirement",
+        "--flag-age",
+        "off",
+        "--save-regression-baseline",
+        overlap_arg,
+        "--format",
+        "json",
+        "-o",
+        overlap_arg,
+    ]);
+    assert_eq!(overlap.code, 2, "stderr: {}", overlap.stderr);
+    assert!(
+        overlap.stdout.contains("name the same file")
+            || overlap.stderr.contains("name the same file"),
+        "expected overlap error, stdout: {}, stderr: {}",
+        overlap.stdout,
+        overlap.stderr
+    );
+    assert!(
+        !overlap_path.exists(),
+        "overlapping targets must not create the file"
+    );
+}

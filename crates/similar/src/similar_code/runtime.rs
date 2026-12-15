@@ -380,7 +380,7 @@ fn run_similar_code_inner_with_embedder(
     let session = load_session(&options.analysis)?;
     let (threshold, min_lines) = detection_parameters(options, &session)?;
     let changed_files = changed_files_for_run(resolved)?;
-    let workspace_roots = workspace_roots_for_session(resolved, session.workspaces())?;
+    let workspace_roots = workspace_roots_for_session(resolved, &session)?;
     let scope_active = similar_code_scope_active(
         options,
         resolved,

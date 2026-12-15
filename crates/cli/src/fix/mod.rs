@@ -111,6 +111,7 @@ fn execute(opts: &FixOptions<'_>, fix_count: &mut usize) -> Result<ExitCode, Exi
         opts.scope.workspace,
         opts.scope.changed_workspaces,
         &config.workspace_patterns,
+        &config.ignore_workspaces,
         opts.output,
     )?;
     if crate::requests::comparison_failed() {

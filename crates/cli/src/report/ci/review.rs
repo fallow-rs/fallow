@@ -39,7 +39,7 @@ impl<'a> From<super::pr_comment::PrCommentStatus<'a>> for ReviewSummaryNotes<'a>
         Self {
             message: status.message,
             config_patterns: status.config_patterns,
-            audit_gate: None,
+            audit_gate: status.audit_gate,
         }
     }
 }
@@ -95,7 +95,7 @@ impl AuditGatePolicy {
 }
 
 /// Write the gate effect of the run into the audit facts of each finding.
-fn apply_audit_gate(findings: &mut [CiFinding], policy: Option<AuditGatePolicy>) {
+pub(super) fn apply_audit_gate(findings: &mut [CiFinding], policy: Option<AuditGatePolicy>) {
     let Some(policy) = policy else {
         return;
     };

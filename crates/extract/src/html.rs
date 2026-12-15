@@ -36,25 +36,309 @@ static HTML_COMMENT_RE: LazyLock<regex::Regex> =
 /// not part of the document. The browser ends the body at the first
 /// `</script`, so the lazy `.*?` matches the same boundary.
 static SCRIPT_ELEMENT_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
-    crate::static_regex(r#"(?si)(<script\b(?:[^>"']|"[^"]*"|'[^']*')*>).*?(</script\s*>)"#)
+    crate::static_regex(
+        r#"(?si)(<script(?:[ \t\n\r\x0c/](?:[^>"']|"[^"]*"|'[^']*')*)?>).*?(</script[ \t\n\r\x0c]*>)"#,
+    )
 });
 
 /// A whole `<script>` element, with its attributes and its body.
 static SCRIPT_PARTS_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
-    crate::static_regex(r#"(?si)<script\b((?:[^>"']|"[^"]*"|'[^']*')*)>(.*?)</script\s*>"#)
-});
-
-/// A `type` attribute whose value is data, not script: JSON, an import map,
-/// or a template.
-static DATA_TYPE_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
     crate::static_regex(
-        r#"(?i)\btype\s*=\s*["']?[^"'\s>]*(json|importmap|template|html|text/plain|shader)"#,
+        r#"(?si)<script(?:[ \t\n\r\x0c/]((?:[^>"']|"[^"]*"|'[^']*')*))?>(.*?)</script[ \t\n\r\x0c]*>"#,
     )
 });
 
-/// A `src` attribute.
-static SRC_ATTRIBUTE_RE: LazyLock<regex::Regex> =
-    LazyLock::new(|| crate::static_regex(r"(?i)\bsrc\s*="));
+/// An opening `<script ...>` or `<link ...>` tag that carries attributes.
+///
+/// Matches the tag name (group 1), the attribute text (group 2), and the
+/// closing `>` when present (group 3). Keeping `>` optional preserves asset
+/// extraction for tagged template literal quasis split after `src`/`href`
+/// (for example `` html`<script src="./app.js" nonce="${nonce}">` ``), while
+/// group 3 lets unquoted trailing values and `=` without a value distinguish a
+/// closed tag from an interpolation split.
+static ASSET_OPEN_TAG_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    crate::static_regex(r#"(?si)<(script|link)[ \t\n\r\x0c/]((?:[^>"']|"[^"]*"|'[^']*')*)(>)?"#)
+});
+
+/// JavaScript MIME type essences executed as classic scripts.
+const CLASSIC_SCRIPT_TYPES: &[&str] = &[
+    "text/javascript",
+    "application/javascript",
+    "text/ecmascript",
+    "application/ecmascript",
+    "text/x-javascript",
+    "application/x-javascript",
+    "text/x-ecmascript",
+    "application/x-ecmascript",
+    "text/javascript1.0",
+    "text/javascript1.1",
+    "text/javascript1.2",
+    "text/javascript1.3",
+    "text/javascript1.4",
+    "text/javascript1.5",
+    "text/jscript",
+    "text/livescript",
+];
+
+/// The `type` value of a module script.
+const MODULE_SCRIPT_TYPE: &str = "module";
+
+/// Astro Partytown script `type` value; kept aligned with
+/// `crate::astro::scripts::JS_SCRIPT_TYPES`.
+const PARTYTOWN_SCRIPT_TYPE: &str = "text/partytown";
+
+const fn is_html_whitespace(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
+}
+
+/// One attribute parsed from an HTML opening tag's attribute slice.
+struct HtmlAttr<'a> {
+    name: &'a str,
+    value: AttrValue<'a>,
+}
+
+/// Parsed form of an HTML attribute value.
+enum AttrValue<'a> {
+    /// Boolean attribute with no `=` (for example `defer` or `type`).
+    Boolean,
+    /// Complete attribute value (quoted, delimited unquoted, or closed-tag empty).
+    Complete(HtmlAttrValue<'a>),
+    /// Value cut off at the end of an unclosed tag (for example an interpolation
+    /// split such as `type="application/${fmt}"` or `rel=stylesheet${suffix}`).
+    Truncated,
+}
+
+/// The value of an HTML attribute and its byte range in the full source.
+///
+/// For a quoted attribute (`src="./a.js"`), `span` includes the surrounding
+/// quotes. For an unquoted attribute (`src=./a.js`), `span` covers the bare
+/// value.
+struct HtmlAttrValue<'a> {
+    text: &'a str,
+    span: std::ops::Range<usize>,
+}
+
+/// Linear scanner over attributes inside an HTML opening tag.
+struct HtmlAttrIter<'a> {
+    attrs: &'a str,
+    attrs_start: usize,
+    tag_closed: bool,
+    pos: usize,
+}
+
+impl<'a> HtmlAttrIter<'a> {
+    const fn new(attrs: &'a str, attrs_start: usize, tag_closed: bool) -> Self {
+        Self {
+            attrs,
+            attrs_start,
+            tag_closed,
+            pos: 0,
+        }
+    }
+
+    fn skip_ws(&mut self) {
+        let bytes = self.attrs.as_bytes();
+        while self.pos < bytes.len() && is_html_whitespace(bytes[self.pos]) {
+            self.pos += 1;
+        }
+    }
+
+    fn read_quoted_value(&mut self, quote: u8) -> AttrValue<'a> {
+        let bytes = self.attrs.as_bytes();
+        let start = self.pos;
+        self.pos += 1;
+        let val_start = self.pos;
+        while self.pos < bytes.len() && bytes[self.pos] != quote {
+            self.pos += 1;
+        }
+        let val_end = self.pos;
+        if self.pos < bytes.len() {
+            self.pos += 1;
+            AttrValue::Complete(HtmlAttrValue {
+                text: &self.attrs[val_start..val_end],
+                span: (self.attrs_start + start)..(self.attrs_start + self.pos),
+            })
+        } else {
+            AttrValue::Truncated
+        }
+    }
+
+    fn read_unquoted_value(&mut self) -> AttrValue<'a> {
+        let bytes = self.attrs.as_bytes();
+        let start = self.pos;
+        while self.pos < bytes.len()
+            && !is_html_whitespace(bytes[self.pos])
+            && bytes[self.pos] != b'>'
+        {
+            self.pos += 1;
+        }
+        let end = self.pos;
+        if !self.tag_closed && end == bytes.len() {
+            return AttrValue::Truncated;
+        }
+        AttrValue::Complete(HtmlAttrValue {
+            text: &self.attrs[start..end],
+            span: (self.attrs_start + start)..(self.attrs_start + end),
+        })
+    }
+
+    fn read_value(&mut self) -> AttrValue<'a> {
+        let Some(&first) = self.attrs.as_bytes().get(self.pos) else {
+            return if self.tag_closed {
+                let offset = self.attrs_start + self.pos;
+                AttrValue::Complete(HtmlAttrValue {
+                    text: "",
+                    span: offset..offset,
+                })
+            } else {
+                AttrValue::Truncated
+            };
+        };
+        if first == b'"' || first == b'\'' {
+            self.read_quoted_value(first)
+        } else {
+            self.read_unquoted_value()
+        }
+    }
+}
+
+impl<'a> Iterator for HtmlAttrIter<'a> {
+    type Item = HtmlAttr<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let bytes = self.attrs.as_bytes();
+        loop {
+            while self.pos < bytes.len()
+                && (is_html_whitespace(bytes[self.pos]) || bytes[self.pos] == b'/')
+            {
+                self.pos += 1;
+            }
+            if self.pos >= bytes.len() || bytes[self.pos] == b'>' {
+                return None;
+            }
+            let name_start = self.pos;
+            while self.pos < bytes.len()
+                && !is_html_whitespace(bytes[self.pos])
+                && !matches!(bytes[self.pos], b'=' | b'/' | b'>')
+            {
+                self.pos += 1;
+            }
+            let name = &self.attrs[name_start..self.pos];
+            self.skip_ws();
+            let value = if bytes.get(self.pos) == Some(&b'=') {
+                self.pos += 1;
+                self.skip_ws();
+                self.read_value()
+            } else {
+                AttrValue::Boolean
+            };
+            if !name.is_empty() {
+                return Some(HtmlAttr { name, value });
+            }
+        }
+    }
+}
+
+/// Parsed `type` attribute state of a `<script>` opening tag.
+#[derive(Clone, Copy)]
+enum ScriptTypeAttr<'a> {
+    /// No `type` attribute was present.
+    Absent,
+    /// A complete `type` attribute value (empty for boolean `type`).
+    Present(&'a str),
+    /// The `type` value was truncated by an unclosed tag (such as a template
+    /// interpolation split), so executability cannot be assumed.
+    Truncated,
+}
+
+/// First `src` and `type` attributes of a `<script>` opening tag.
+struct ScriptTagAttrs<'a> {
+    has_src: bool,
+    src: Option<HtmlAttrValue<'a>>,
+    script_type: ScriptTypeAttr<'a>,
+}
+
+fn parse_script_attrs(attrs: &str, attrs_start: usize, tag_closed: bool) -> ScriptTagAttrs<'_> {
+    let mut parsed = ScriptTagAttrs {
+        has_src: false,
+        src: None,
+        script_type: ScriptTypeAttr::Absent,
+    };
+    for attr in HtmlAttrIter::new(attrs, attrs_start, tag_closed) {
+        if attr.name.eq_ignore_ascii_case("src") {
+            if !parsed.has_src {
+                parsed.has_src = true;
+                if let AttrValue::Complete(value) = attr.value {
+                    parsed.src = Some(value);
+                }
+            }
+        } else if attr.name.eq_ignore_ascii_case("type")
+            && matches!(parsed.script_type, ScriptTypeAttr::Absent)
+        {
+            parsed.script_type = match attr.value {
+                AttrValue::Boolean => ScriptTypeAttr::Present(""),
+                AttrValue::Complete(value) => ScriptTypeAttr::Present(value.text),
+                AttrValue::Truncated => ScriptTypeAttr::Truncated,
+            };
+        }
+    }
+    parsed
+}
+
+/// First `rel` and `href` attributes of a `<link>` opening tag.
+struct LinkTagAttrs<'a> {
+    kind: Option<AssetRefKind>,
+    href: Option<HtmlAttrValue<'a>>,
+}
+
+fn parse_link_attrs(attrs: &str, attrs_start: usize, tag_closed: bool) -> LinkTagAttrs<'_> {
+    let mut has_rel = false;
+    let mut kind = None;
+    let mut has_href = false;
+    let mut href = None;
+    for attr in HtmlAttrIter::new(attrs, attrs_start, tag_closed) {
+        if attr.name.eq_ignore_ascii_case("rel") && !has_rel {
+            has_rel = true;
+            if let AttrValue::Complete(value) = attr.value {
+                kind = AssetRefKind::from_link_rel(value.text);
+            }
+        } else if attr.name.eq_ignore_ascii_case("href") && !has_href {
+            has_href = true;
+            if let AttrValue::Complete(value) = attr.value {
+                href = Some(value);
+            }
+        }
+    }
+    LinkTagAttrs { kind, href }
+}
+
+/// The parse mode of a `<script>` element from its `type` attribute.
+///
+/// An omitted or blank `type` and classic JavaScript MIME types (also accepting
+/// legacy `;` parameters such as `text/javascript; charset=utf-8` to avoid
+/// false unused-file findings on older HTML templates) run as classic scripts.
+/// `"module"` runs as a module script. All other types (for example
+/// `application/json`, `importmap`, `speculationrules`, `text/template`, and
+/// `application/ld+json`) and truncated template `type` values do not extract
+/// as executable JavaScript.
+fn script_source_type(script_type: ScriptTypeAttr<'_>) -> Option<SourceType> {
+    let raw = match script_type {
+        ScriptTypeAttr::Absent => "",
+        ScriptTypeAttr::Present(value) => value.trim(),
+        ScriptTypeAttr::Truncated => return None,
+    };
+    if raw.is_empty() {
+        return Some(SourceType::script());
+    }
+    if raw.eq_ignore_ascii_case(MODULE_SCRIPT_TYPE) {
+        return Some(SourceType::mjs());
+    }
+    let essence = raw.split(';').next().unwrap_or("").trim();
+    CLASSIC_SCRIPT_TYPES
+        .iter()
+        .any(|classic| essence.eq_ignore_ascii_case(classic))
+        .then(SourceType::script)
+}
 
 /// `true` when the page has an inline script with a body. A module script can
 /// import any module, and a classic script can call `import()`. Extraction
@@ -67,46 +351,31 @@ fn has_inline_script(source: &str) -> bool {
         .any(|parts| {
             let attributes = parts.get(1).map_or("", |m| m.as_str());
             let body = parts.get(2).map_or("", |m| m.as_str());
-            !DATA_TYPE_RE.is_match(attributes)
-                && !SRC_ATTRIBUTE_RE.is_match(attributes)
-                && !body.trim().is_empty()
+            inline_script_source_type(attributes).is_some() && !body.trim().is_empty()
         })
 }
-
-/// The value of a `type` attribute, in double quotes, single quotes or bare.
-static TYPE_ATTRIBUTE_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
-    crate::static_regex(r#"(?i)(?:^|\s)type\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#)
-});
-
-/// `type` values of a classic script. The browser runs the body as JavaScript.
-const CLASSIC_SCRIPT_TYPES: &[&str] = &[
-    "",
-    "text/javascript",
-    "application/javascript",
-    "text/ecmascript",
-    "application/ecmascript",
-];
-
-/// The `type` value of a module script.
-const MODULE_SCRIPT_TYPE: &str = "module";
 
 /// The parse mode of an inline script body. A script with a `src` attribute
 /// does not run its body, and a script of another type holds data.
 fn inline_script_source_type(attributes: &str) -> Option<SourceType> {
-    if SRC_ATTRIBUTE_RE.is_match(attributes) {
+    let parsed = parse_script_attrs(attributes, 0, true);
+    if parsed.has_src {
         return None;
     }
-    let kind = TYPE_ATTRIBUTE_RE
-        .captures(attributes)
-        .and_then(|cap| cap.get(1).or_else(|| cap.get(2)).or_else(|| cap.get(3)))
-        .map_or("", |value| value.as_str().trim());
-    if kind.eq_ignore_ascii_case(MODULE_SCRIPT_TYPE) {
-        return Some(SourceType::mjs());
+    script_source_type(parsed.script_type)
+}
+
+/// Whether an Astro `<script>` opening tag holds inline JavaScript code.
+/// Matches `crate::astro::scripts::JS_SCRIPT_TYPES`, including Partytown.
+fn is_astro_inline_script(attributes: &str) -> bool {
+    let parsed = parse_script_attrs(attributes, 0, true);
+    if parsed.has_src {
+        return false;
     }
-    CLASSIC_SCRIPT_TYPES
-        .iter()
-        .any(|classic| kind.eq_ignore_ascii_case(classic))
-        .then(SourceType::script)
+    matches!(
+        parsed.script_type,
+        ScriptTypeAttr::Present(raw) if raw.trim().eq_ignore_ascii_case(PARTYTOWN_SCRIPT_TYPE)
+    ) || script_source_type(parsed.script_type).is_some()
 }
 
 /// The inline `<script>` blocks of a page that the browser runs, with the
@@ -120,8 +389,9 @@ pub fn page_script_sections(source: &str) -> Vec<ScriptSection> {
     SCRIPT_PARTS_RE
         .captures_iter(&scanned)
         .filter_map(|parts| {
-            let (attributes, body) = (parts.get(1)?, parts.get(2)?);
-            let source_type = inline_script_source_type(attributes.as_str())?;
+            let attributes = parts.get(1).map_or("", |m| m.as_str());
+            let body = parts.get(2)?;
+            let source_type = inline_script_source_type(attributes)?;
             let body_text = &source[body.range()];
             if body_text.trim().is_empty() {
                 return None;
@@ -151,42 +421,53 @@ struct InlineScriptFacts {
 /// With `collect_literal_spans`, the same parse also gives the spans of the
 /// string and template literals, so a suppression marker inside a literal
 /// has no effect.
+/// Parse one inline `<script>` section into a [`ModuleInfoExtractor`] and
+/// optional string/template literal spans.
+fn parse_inline_script_section(
+    section: &ScriptSection,
+    collect_literal_spans: bool,
+) -> Option<(ModuleInfoExtractor, Vec<(u32, u32)>)> {
+    let body_text = section.extraction.body.as_str();
+    // The whole-file nesting scan reads the page as script, so quotes in
+    // the HTML text can hide the brackets of a script body. Each body
+    // therefore gets its own bounded parse. A too-deep body adds no facts
+    // and no literal spans, so its markers keep their effect.
+    let (mut extractor, literal_spans) = crate::parse_bounded(body_text, || {
+        let allocator = Allocator::default();
+        let parsed = Parser::new(&allocator, body_text, section.source_type).parse();
+        let literal_spans = if collect_literal_spans {
+            program_literal_spans(&parsed.program, &section.extraction)
+        } else {
+            Vec::new()
+        };
+        let mut extractor = ModuleInfoExtractor::new();
+        extractor.visit_program(&parsed.program);
+        extractor.remap_spans_with(|span| section.extraction.remap_span(span));
+        (extractor, literal_spans)
+    })?;
+    // A classic script with an `import` declaration is a syntax error in
+    // the browser, so only a module script gives static imports.
+    // A server template can put a placeholder such as `{{ STATIC_URL }}`
+    // in a specifier. The `src` and `href` values skip these, so the
+    // script specifiers skip them too.
+    extractor.retain_import_specifiers(section.source_type.is_module(), |specifier| {
+        !is_template_placeholder(specifier)
+    });
+    // A page has no exports, and a top-level declaration of a classic
+    // script is a global of the page, not an export.
+    extractor.clear_script_only_facts();
+    Some((extractor, literal_spans))
+}
+
 fn collect_inline_script_facts(source: &str, collect_literal_spans: bool) -> InlineScriptFacts {
     let mut found = InlineScriptFacts::default();
     for section in page_script_sections(source) {
-        let body_text = section.extraction.body.as_str();
-        // The whole-file nesting scan reads the page as script, so quotes in
-        // the HTML text can hide the brackets of a script body. Each body
-        // therefore gets its own bounded parse. A too-deep body adds no facts
-        // and no literal spans, so its markers keep their effect.
-        let Some((extractor, literal_spans)) = crate::parse_bounded(body_text, || {
-            let allocator = Allocator::default();
-            let parsed = Parser::new(&allocator, body_text, section.source_type).parse();
-            let literal_spans = if collect_literal_spans {
-                program_literal_spans(&parsed.program, &section.extraction)
-            } else {
-                Vec::new()
-            };
-            let mut extractor = ModuleInfoExtractor::new();
-            extractor.visit_program(&parsed.program);
-            extractor.remap_spans_with(|span| section.extraction.remap_span(span));
-            (extractor, literal_spans)
-        }) else {
+        let Some((extractor, literal_spans)) =
+            parse_inline_script_section(&section, collect_literal_spans)
+        else {
             continue;
         };
         found.literal_spans.extend(literal_spans);
-        let mut extractor = extractor;
-        // A classic script with an `import` declaration is a syntax error in
-        // the browser, so only a module script gives static imports.
-        // A server template can put a placeholder such as `{{ STATIC_URL }}`
-        // in a specifier. The `src` and `href` values skip these, so the
-        // script specifiers skip them too.
-        extractor.retain_import_specifiers(section.source_type.is_module(), |specifier| {
-            !is_template_placeholder(specifier)
-        });
-        // A page has no exports, and a top-level declaration of a classic
-        // script is a global of the page, not an export.
-        extractor.clear_script_only_facts();
         found.extractors.push(extractor);
     }
     found
@@ -200,9 +481,7 @@ pub fn inline_script_sections(source: &str) -> Vec<ScriptSection> {
         .filter_map(|parts| {
             let attributes = parts.get(1).map_or("", |m| m.as_str());
             let body = parts.get(2)?;
-            let is_script = !DATA_TYPE_RE.is_match(attributes)
-                && !SRC_ATTRIBUTE_RE.is_match(attributes)
-                && !body.as_str().trim().is_empty();
+            let is_script = is_astro_inline_script(attributes) && !body.as_str().trim().is_empty();
             is_script.then(|| ScriptSection {
                 extraction: ExtractionResult::contiguous(body.as_str(), body.start()),
                 source_type: SourceType::mjs(),
@@ -210,29 +489,6 @@ pub fn inline_script_sections(source: &str) -> Vec<ScriptSection> {
         })
         .collect()
 }
-
-/// Regex to extract `src` attribute from `<script>` tags.
-/// Matches both `<script src="...">` and `<script type="module" src="...">`.
-/// Uses `(?s)` so `.` matches newlines (multi-line attributes).
-static SCRIPT_SRC_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
-    crate::static_regex(r#"(?si)<script\b(?:[^>"']|"[^"]*"|'[^']*')*?\bsrc\s*=\s*["']([^"']+)["']"#)
-});
-
-/// Regex to extract `href` attribute from `<link>` tags with `rel="stylesheet"` or
-/// `rel="modulepreload"`.
-/// Handles attributes in any order (rel before or after href).
-static LINK_HREF_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
-    crate::static_regex(
-        r#"(?si)<link\b(?:[^>"']|"[^"]*"|'[^']*')*?\brel\s*=\s*["'](stylesheet|modulepreload)["'](?:[^>"']|"[^"]*"|'[^']*')*?\bhref\s*=\s*["']([^"']+)["']"#,
-    )
-});
-
-/// Regex for the reverse attribute order: href before rel.
-static LINK_HREF_REVERSE_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
-    crate::static_regex(
-        r#"(?si)<link\b(?:[^>"']|"[^"]*"|'[^']*')*?\bhref\s*=\s*["']([^"']+)["'](?:[^>"']|"[^"]*"|'[^']*')*?\brel\s*=\s*["'](stylesheet|modulepreload)["']"#,
-    )
-});
 
 /// Check if a path is an HTML file.
 pub fn is_html_file(path: &Path) -> bool {
@@ -269,10 +525,11 @@ pub fn is_template_placeholder(value: &str) -> bool {
     value.contains("{{") || value.contains("###") || value.contains("${")
 }
 
-/// One asset reference and the byte range of its quoted value in the source.
+/// One asset reference and the byte range of its attribute value in the source.
 pub struct AssetRef {
     pub value: String,
-    /// Starts at the opening quote and ends after the closing quote.
+    /// For a quoted attribute, starts at the opening quote and ends after the
+    /// closing quote. For an unquoted attribute, covers the bare value.
     pub quoted: std::ops::Range<usize>,
     pub kind: AssetRefKind,
 }
@@ -289,12 +546,16 @@ pub enum AssetRefKind {
 }
 
 impl AssetRefKind {
-    fn from_link_rel(rel: Option<regex::Match<'_>>) -> Self {
-        if rel.is_some_and(|rel| rel.as_str().eq_ignore_ascii_case("stylesheet")) {
-            Self::Stylesheet
-        } else {
-            Self::ModulePreload
+    fn from_link_rel(rel: &str) -> Option<Self> {
+        for token in rel.split_ascii_whitespace() {
+            if token.eq_ignore_ascii_case("stylesheet") {
+                return Some(Self::Stylesheet);
+            }
+            if token.eq_ignore_ascii_case("modulepreload") {
+                return Some(Self::ModulePreload);
+            }
         }
+        None
     }
 }
 
@@ -324,29 +585,56 @@ pub fn collect_asset_ref_spans(source: &str) -> Vec<AssetRef> {
     }
 
     let mut refs: Vec<AssetRef> = Vec::new();
-    let mut push = |value: Option<regex::Match<'_>>, kind: AssetRefKind| {
+    let mut push = |value: Option<HtmlAttrValue<'_>>, kind: AssetRefKind| {
         let Some(value) = value else {
             return;
         };
-        let trimmed = value.as_str().trim();
+        let trimmed = value.text.trim();
         if !trimmed.is_empty() && !is_remote_url(trimmed) && !is_template_placeholder(trimmed) {
             refs.push(AssetRef {
                 value: trimmed.to_string(),
-                quoted: value.start() - 1..value.end() + 1,
+                quoted: value.span,
                 kind,
             });
         }
     };
-    for cap in SCRIPT_SRC_RE.captures_iter(&scanned) {
-        push(cap.get(1), AssetRefKind::Script);
-    }
-    for cap in LINK_HREF_RE.captures_iter(&scanned) {
-        push(cap.get(2), AssetRefKind::from_link_rel(cap.get(1)));
-    }
-    for cap in LINK_HREF_REVERSE_RE.captures_iter(&scanned) {
-        push(cap.get(1), AssetRefKind::from_link_rel(cap.get(2)));
+    for cap in ASSET_OPEN_TAG_RE.captures_iter(&scanned) {
+        let (Some(tag), Some(attrs)) = (cap.get(1), cap.get(2)) else {
+            continue;
+        };
+        let tag_closed = cap.get(3).is_some();
+        if tag.as_str().eq_ignore_ascii_case("script") {
+            let parsed = parse_script_attrs(attrs.as_str(), attrs.start(), tag_closed);
+            if script_source_type(parsed.script_type).is_some() {
+                push(parsed.src, AssetRefKind::Script);
+            }
+        } else {
+            let parsed = parse_link_attrs(attrs.as_str(), attrs.start(), tag_closed);
+            if let Some(kind) = parsed.kind {
+                push(parsed.href, kind);
+            }
+        }
     }
     refs
+}
+
+/// Whether an HTML page references at least one local script, stylesheet, or
+/// module.
+///
+/// Checks `<script src>`, `<link rel="stylesheet|modulepreload">`, and inline
+/// `<script>` blocks that import modules or create workers. Remote URLs,
+/// template placeholders, comments, and plain markup return `false`.
+#[must_use]
+pub fn html_has_local_references(source: &str) -> bool {
+    if !collect_asset_ref_spans(source).is_empty() {
+        return true;
+    }
+    page_script_sections(source).iter().any(|section| {
+        let body = section.extraction.body.as_str();
+        (body.contains("import") || body.contains("Worker"))
+            && parse_inline_script_section(section, false)
+                .is_some_and(|(extractor, _)| extractor.has_html_inline_module_references())
+    })
 }
 
 /// Replace a byte range with spaces and keep its line breaks, so the byte
@@ -1195,5 +1483,164 @@ mod tests {
                <script type="module">import "/shared.css";</script>"#,
         );
         assert_eq!(urls, ["/only-linked.css"]);
+    }
+
+    #[test]
+    fn html_has_local_references_detects_local_assets_and_inline_imports() {
+        for source in [
+            r#"<script type="module" src="./app.js"></script>"#,
+            r#"<script src="./classic.js"></script>"#,
+            r#"<link rel="stylesheet" href="./style.css">"#,
+            r#"<link rel="modulepreload" href="./chunk.js">"#,
+            r#"<script type="module">import './app.js';</script>"#,
+            r"<script>import('./lazy.js');</script>",
+            r"<script>new Worker('./worker.js');</script>",
+        ] {
+            assert!(
+                html_has_local_references(source),
+                "expected local reference in: {source}"
+            );
+        }
+
+        for source in [
+            "<div>{{ user.name }}</div>",
+            r#"<script src="https://cdn.example.com/lib.js"></script>"#,
+            r#"<link rel="stylesheet" href="https://cdn.example.com/app.css">"#,
+            r#"<script src="{{rootURL}}app.js"></script>"#,
+            r#"<!-- <script type="module" src="./dead.js"></script> -->"#,
+            r#"<script>const html = '<script src="./fake.js"></' + 'script>';</script>"#,
+            r#"<script type="module">import 'https://cdn.example.com/pkg.js';</script>"#,
+        ] {
+            assert!(
+                !html_has_local_references(source),
+                "did not expect local reference in: {source}"
+            );
+        }
+    }
+
+    #[test]
+    fn skips_prefixed_attributes_and_non_executable_script_types() {
+        // Prefixed attribute names, non-executable script types, and custom
+        // elements sharing a tag prefix must not create edges or seed entries.
+        for source in [
+            r#"<script data-src="./unused.js"></script>"#,
+            r#"<script x-src="./unused.js"></script>"#,
+            r#"<script data-note="src='./unused.js'"></script>"#,
+            r#"<script type="application/json" src="./data.js"></script>"#,
+            r#"<script src="./data.js" type="application/json"></script>"#,
+            r#"<script type="importmap" src="./map.json"></script>"#,
+            r#"<script type="speculationrules" src="./rules.json"></script>"#,
+            r#"<script type="text/template" src="./tpl.js"></script>"#,
+            r#"<script type="application/ld+json" src="./ld.js"></script>"#,
+            r#"<script type="; charset=utf-8" src="./bad.js"></script>"#,
+            r#"<script type="application/json" type="module" src="./bad.js"></script>"#,
+            r#"<script-loader src="./unused.js"></script-loader>"#,
+            r#"<link rel="stylesheet" data-href="./unused.css">"#,
+            r#"<link data-href="./unused.css" rel="stylesheet">"#,
+            r#"<link data-rel="stylesheet" href="./unused.css">"#,
+            r#"<link href="./unused.css" data-rel="stylesheet">"#,
+            r#"<link-preview rel="stylesheet" href="./unused.css">"#,
+        ] {
+            let info = parse_html_to_module(FileId(0), source, 0);
+            assert!(
+                info.imports.is_empty(),
+                "expected no imports for {source}, got {:?}",
+                info.imports
+            );
+            assert!(
+                !html_has_local_references(source),
+                "expected no local references for {source}"
+            );
+        }
+
+        // Positive controls: executable script types and valid link attributes
+        // across quoting styles, case, MIME parameters, and whitespace around `=`.
+        for source in [
+            r#"<script src="./app.js"></script>"#,
+            r#"<script type="module" src="./app.js"></script>"#,
+            r#"<script type="MODULE" src="./app.js"></script>"#,
+            r#"<script type="text/javascript" src="./app.js"></script>"#,
+            r#"<script type="TEXT/JAVASCRIPT; charset=utf-8" src="./app.js"></script>"#,
+            r#"<script type="application/javascript" src="./app.js"></script>"#,
+            r#"<script type="application/ecmascript" src="./app.js"></script>"#,
+            r#"<script type="" src="./app.js"></script>"#,
+            r#"<script type="   " src="./app.js"></script>"#,
+            r#"<script type src="./app.js"></script>"#,
+            r#"<script data-type="application/json" src="./app.js"></script>"#,
+            r#"<script data-src="./unused.js" src="./app.js"></script>"#,
+            r#"<script type="module" type="application/json" src="./app.js"></script>"#,
+            r"<script type = 'module' src = './app.js'></script>",
+            r"<script type=module src=./app.js></script>",
+        ] {
+            let info = parse_html_to_module(FileId(0), source, 0);
+            let sources: Vec<&str> = info.imports.iter().map(|i| i.source.as_str()).collect();
+            assert_eq!(sources, vec!["./app.js"], "for {source}");
+            assert!(
+                html_has_local_references(source),
+                "expected local references for {source}"
+            );
+        }
+
+        for source in [
+            r"<link rel = 'stylesheet' href = './style.css' />",
+            r"<link rel=stylesheet href=./style.css />",
+            r#"<link rel="alternate stylesheet" href="./style.css">"#,
+            r#"<link rel="stylesheet" data-href="./unused.css" href="./style.css">"#,
+        ] {
+            let info = parse_html_to_module(FileId(0), source, 0);
+            let sources: Vec<&str> = info.imports.iter().map(|i| i.source.as_str()).collect();
+            assert_eq!(sources, vec!["./style.css"], "for {source}");
+            assert!(
+                html_has_local_references(source),
+                "expected local references for {source}"
+            );
+        }
+    }
+
+    #[test]
+    fn inline_script_ignores_prefixed_src_and_type_attributes() {
+        let with_data_src =
+            r#"<script data-src="./unused.js" type="module">import './real.js';</script>"#;
+        let info = parse_html_to_module(FileId(0), with_data_src, 0);
+        let sources: Vec<&str> = info.imports.iter().map(|i| i.source.as_str()).collect();
+        assert_eq!(sources, vec!["./real.js"]);
+        assert!(has_inline_script(with_data_src));
+
+        let with_data_type =
+            r#"<script data-type="application/json" type="module">import './real.js';</script>"#;
+        let info = parse_html_to_module(FileId(0), with_data_type, 0);
+        let sources: Vec<&str> = info.imports.iter().map(|i| i.source.as_str()).collect();
+        assert_eq!(sources, vec!["./real.js"]);
+        assert!(has_inline_script(with_data_type));
+
+        let with_charset =
+            r#"<script type="text/javascript; charset=utf-8">import('./lazy.js');</script>"#;
+        let info = parse_html_to_module(FileId(0), with_charset, 0);
+        assert!(
+            info.dynamic_imports
+                .iter()
+                .any(|imp| imp.source == "./lazy.js")
+        );
+        assert!(has_inline_script(with_charset));
+    }
+
+    #[test]
+    fn unclosed_template_quasi_and_utf8_unquoted_spans() {
+        assert!(collect_asset_ref_spans("<script src=./").is_empty());
+        assert!(
+            collect_asset_ref_spans(r#"<script src="./ghost.js" type="application/"#).is_empty()
+        );
+        assert!(collect_asset_ref_spans(r#"<link href="./ghost.css" rel=stylesheet"#).is_empty());
+        assert!(collect_asset_ref_spans("<script\u{00a0}src=\"./ghost.js\"></script>").is_empty());
+
+        let refs = collect_asset_ref_spans(r#"<script src="./app.js" nonce=""#);
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0].value, "./app.js");
+
+        let utf8 = "<script src=./café.js></script>";
+        let refs = collect_asset_ref_spans(utf8);
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0].value, "./café.js");
+        assert_eq!(&utf8[refs[0].quoted.clone()], "./café.js");
     }
 }

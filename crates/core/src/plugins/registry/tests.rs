@@ -207,21 +207,21 @@ fn react_router_contributes_discovery_hidden_dirs_when_active() {
 
 #[test]
 fn opencode_detected_from_config_or_directory() {
+    let _scope = crate::discover::project_read::ListingScope::open();
     let registry = PluginRegistry::default();
     let pkg = PackageJson::default();
-    let tmp = tempfile::tempdir().expect("temp dir");
-
-    std::fs::write(tmp.path().join("opencode.json"), "{}\n").expect("opencode config");
-    let config_result = registry.run(&pkg, tmp.path(), &[]);
+    let config_dir = tempfile::tempdir().expect("config dir");
+    std::fs::write(config_dir.path().join("opencode.json"), "{}\n").expect("opencode config");
+    let config_result = registry.run(&pkg, config_dir.path(), &[]);
     assert!(
         config_result
             .active_plugins
             .contains(&"opencode".to_string())
     );
 
-    std::fs::remove_file(tmp.path().join("opencode.json")).expect("remove opencode config");
-    std::fs::create_dir(tmp.path().join(".opencode")).expect("opencode dir");
-    let dir_result = registry.run(&pkg, tmp.path(), &[]);
+    let opencode_dir = tempfile::tempdir().expect("opencode dir");
+    std::fs::create_dir(opencode_dir.path().join(".opencode")).expect("opencode dir");
+    let dir_result = registry.run(&pkg, opencode_dir.path(), &[]);
     assert!(dir_result.active_plugins.contains(&"opencode".to_string()));
 }
 
@@ -616,6 +616,7 @@ fn process_config_result_merges_all_fields() {
         required_dependencies: vec![],
         always_used_files: vec!["setup.ts".to_string()],
         path_aliases: vec![],
+        wildcard_aliases: vec![],
         checked_alias_prefixes: vec![],
         setup_files: vec![PathBuf::from("/project/test/setup.ts")],
         fixture_patterns: vec![],
@@ -628,9 +629,16 @@ fn process_config_result_merges_all_fields() {
         jsx_import_sources: vec![],
         jsx_package_credits: vec![],
         tsconfig_jsx_dirs: Vec::new(),
+        tsconfig_references: Vec::new(),
         web_server_app_dirs: Vec::new(),
+        production_output_bundling: vec![(
+            String::new(),
+            super::super::ProductionOutputBundling::SelfContained,
+        )],
     };
     process_config_result("test-plugin", config_result, &mut aggregated, None).unwrap();
+
+    assert!(aggregated.has_self_contained_production_output(""));
 
     assert_eq!(aggregated.entry_patterns.len(), 1);
     assert_eq!(aggregated.entry_patterns[0].0, "src/routes/**/*.ts");
@@ -1578,7 +1586,7 @@ fn process_external_plugins_prefix_enabler_requires_slash() {
     };
     let mut result = AggregatedPluginResult::default();
     let deps = vec!["@organism".to_string()];
-    helpers::process_external_plugins(&[ext], &deps, Path::new("/project"), &[], &mut result);
+    helpers::process_external_plugins(&[ext], &deps, Path::new("/project"), &[], None, &mut result);
     assert!(
         !result.active_plugins.contains(&"prefix-strict".to_string()),
         "@org/ prefix should not match @organism"
@@ -1604,7 +1612,7 @@ fn process_external_plugins_prefix_enabler_matches_scoped() {
     };
     let mut result = AggregatedPluginResult::default();
     let deps = vec!["@org/core".to_string()];
-    helpers::process_external_plugins(&[ext], &deps, Path::new("/project"), &[], &mut result);
+    helpers::process_external_plugins(&[ext], &deps, Path::new("/project"), &[], None, &mut result);
     assert!(
         result.active_plugins.contains(&"prefix-match".to_string()),
         "@org/ prefix should match @org/core"
@@ -2675,6 +2683,7 @@ fn script_config_files_outside_the_project_root_are_not_read() {
         &package,
         &project,
         "packages/web",
+        &FxHashSet::default(),
     );
 
     assert!(
@@ -2721,6 +2730,7 @@ fn script_config_file_symlink_outside_the_project_root_is_not_read() {
         &project,
         &project,
         "",
+        &FxHashSet::default(),
     );
 
     assert!(
@@ -2839,6 +2849,56 @@ fn workspace_path_aliases_are_scoped_to_their_workspace() {
             scope: "apps/alpha".to_string(),
             prefix: "$lib/".to_string(),
             replacement: "apps/alpha/src/lib".to_string(),
+        }]
+    );
+}
+
+#[test]
+fn workspace_parent_relative_aliases_resolve_and_drop_out_of_project_climbs() {
+    let mut workspace = AggregatedPluginResult::default();
+    workspace
+        .path_aliases
+        .push(("@shared".to_string(), "../../shared/shim.ts".to_string()));
+    workspace.path_aliases.push((
+        "@outside".to_string(),
+        "../../../outside/shim.ts".to_string(),
+    ));
+    workspace
+        .wildcard_aliases
+        .push(fallow_graph::resolve::WildcardAlias {
+            scope: String::new(),
+            find_prefix: "shared/".to_string(),
+            find_suffix: String::new(),
+            target_prefix: "../../shared/stubs/".to_string(),
+            target_suffix: String::new(),
+        });
+    workspace
+        .wildcard_aliases
+        .push(fallow_graph::resolve::WildcardAlias {
+            scope: String::new(),
+            find_prefix: "outside/".to_string(),
+            find_suffix: String::new(),
+            target_prefix: "../../../outside/".to_string(),
+            target_suffix: String::new(),
+        });
+    workspace.apply_workspace_prefix("apps/web");
+
+    assert_eq!(
+        workspace.scoped_path_aliases,
+        vec![fallow_graph::resolve::ScopedPathAlias {
+            scope: "apps/web".to_string(),
+            prefix: "@shared".to_string(),
+            replacement: "shared/shim.ts".to_string(),
+        }]
+    );
+    assert_eq!(
+        workspace.wildcard_aliases,
+        vec![fallow_graph::resolve::WildcardAlias {
+            scope: "apps/web".to_string(),
+            find_prefix: "shared/".to_string(),
+            find_suffix: String::new(),
+            target_prefix: "shared/stubs/".to_string(),
+            target_suffix: String::new(),
         }]
     );
 }

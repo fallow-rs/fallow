@@ -268,7 +268,7 @@ fn analyze(
     let severity = severity_config.unwrap_or_else(|| session.config());
     crate::dead_code::apply_rule_severities(&mut output.results, severity);
 
-    let workspace_roots = workspace_roots_for_session(resolved, session.workspaces())?;
+    let workspace_roots = workspace_roots_for_session(resolved, &session)?;
     filter_decision_results(&mut output.results, workspace_roots.as_ref(), changed_files);
 
     let graph_signals =

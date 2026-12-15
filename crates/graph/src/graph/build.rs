@@ -232,6 +232,11 @@ fn collect_import_edge_with_kind<'a>(
     pending: &mut Vec<(FileId, ImportedSymbolRef<'a>)>,
     acc: &mut EdgeAccumulator<'_>,
 ) {
+    let load_kind = if import.target.is_build_time_package() {
+        ImportLoadKind::BuildTime
+    } else {
+        load_kind
+    };
     let loader = LoaderEdge::new(
         acc.loader_request(&import.info.source, &import.target)
             .as_ref(),
@@ -273,6 +278,7 @@ fn collect_import_edge_with_kind<'a>(
                 import_span: import.info.span,
                 is_type_only: import.info.is_type_only,
                 is_type_only_star: import.info.is_type_only_star,
+                is_augmentation: false,
                 mechanism: if import.target.is_commonjs_require() {
                     ModuleLoadMechanism::CommonJsRequire
                 } else {
@@ -420,12 +426,44 @@ fn collect_module_symbols<'a>(
                     import_span: oxc_span::Span::new(0, 0),
                     is_type_only: re_export.info.is_type_only,
                     is_type_only_star: false,
+                    is_augmentation: false,
                     mechanism: ModuleLoadMechanism::EsModule,
                     load_kind: loader.load_kind,
                     binding_use: BindingUse::Value,
                 },
             ));
         }
+    }
+
+    // A module augmentation of a project file credits the exports that it
+    // merges into, as a type-only import of each declared name would
+    // (issue #6547). The edge is type-only, so cycle detection skips it.
+    // An augmentation of an npm package already credits the package in
+    // extraction, so only project targets are collected here. A dotted name
+    // (`Plugins.Options`) names a namespace member; the member pass of the
+    // analysis credits it.
+    for augmentation in &resolved.resolved_augmentations {
+        let Some(target_id) = augmentation.target.internal_file_id() else {
+            continue;
+        };
+        let imported_name = ImportedNameRef::from(augmentation.info.imported_name());
+        if matches!(imported_name, ImportedNameRef::Named(name) if name.contains('.')) {
+            continue;
+        }
+        pending.push((
+            target_id,
+            ImportedSymbolRef {
+                imported_name,
+                local_name: "",
+                import_span: augmentation.info.span,
+                is_type_only: true,
+                is_type_only_star: false,
+                is_augmentation: true,
+                mechanism: ModuleLoadMechanism::EsModule,
+                load_kind: ImportLoadKind::Static,
+                binding_use: BindingUse::TypeOnly,
+            },
+        ));
     }
 
     for import in &resolved.resolved_dynamic_imports {
@@ -450,6 +488,7 @@ fn collect_module_symbols<'a>(
                 import_span: oxc_span::Span::new(0, 0),
                 is_type_only: false,
                 is_type_only_star: false,
+                is_augmentation: false,
                 mechanism,
                 load_kind,
                 binding_use: BindingUse::Value,
@@ -489,6 +528,7 @@ fn symbol_count(module: &ResolvedModule) -> usize {
         .resolved_imports
         .iter()
         .chain(&module.resolved_dynamic_imports)
+        .chain(&module.resolved_augmentations)
         .map(|import| &import.target)
         .chain(module.re_exports.iter().map(|export| &export.target))
         .filter(|target| target.internal_file_id().is_some())
@@ -770,6 +810,7 @@ impl ModuleGraph {
                 runtime_entry_points: runtime_entry_point_ids.clone(),
                 test_entry_points: test_entry_point_ids.clone(),
                 support_entry_points: FxHashSet::default(),
+                ambient_script_entry_points: FxHashSet::default(),
                 test_reachability_index: super::TestReachabilityIndex::default(),
                 reference_paths: Vec::new(),
                 reference_routes: super::types::ReferenceRoutes::default(),

@@ -78,3 +78,10 @@ pub(super) fn build_audit_codeclimate_findings(
         diff_risk: fallow_output::audit_output::build_diff_risk_codeclimate(&result.diff_risk),
     })
 }
+
+pub(super) fn audit_gate_policy(result: &AuditResult) -> report::ci::review::AuditGatePolicy {
+    report::ci::review::AuditGatePolicy {
+        new_only: matches!(result.attribution.gate, fallow_config::AuditGate::NewOnly),
+        worsened: result.attribution.worsened,
+    }
+}

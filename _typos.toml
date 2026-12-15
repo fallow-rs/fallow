@@ -13,7 +13,8 @@ extend-exclude = [
 
 [default]
 # Finding IDs contain a hexadecimal digest.
-extend-ignore-re = ["f1:[a-z-]+:[0-9a-f]{16}"]
+# Hex hash literal in crates/graph/src/cache/source_pin.rs.
+extend-ignore-re = ["f1:[a-z-]+:[0-9a-f]{16}", 'const PIN: \(u32, &str\) = \(\d+, "[0-9a-f]{16}"\);']
 
 [default.extend-identifiers]
 ue = "ue"

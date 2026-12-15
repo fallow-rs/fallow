@@ -100,7 +100,7 @@ pub(in crate::report) fn print_health_human(input: &PrintHealthHumanInput<'_>) {
 
     if !quiet {
         if type_coupling.is_some()
-            && report.findings.is_empty()
+            && !has_findings
             && report.coverage_gaps.is_none()
             && report.runtime_coverage.is_none()
         {
@@ -1949,23 +1949,19 @@ fn render_blast_radius_context(
 /// memo`), gating each segment on `> 0` so empty kinds never produce dangling
 /// fragments. Returns an empty string when no kind was attributed.
 fn hook_breakdown_fragment(profile: &fallow_output::ReactHookProfile) -> String {
-    let mut segments: Vec<String> = Vec::new();
-    if profile.state > 0 {
-        segments.push(format!("{} state", profile.state));
-    }
-    if profile.effect > 0 {
-        segments.push(format!("{} effect", profile.effect));
-    }
-    if profile.memo > 0 {
-        segments.push(format!("{} memo", profile.memo));
-    }
-    if profile.callback > 0 {
-        segments.push(format!("{} callback", profile.callback));
-    }
-    if profile.custom > 0 {
-        segments.push(format!("{} custom", profile.custom));
-    }
-    segments.join(", ")
+    [
+        (profile.state, "state"),
+        (profile.effect, "effect"),
+        (profile.memo, "memo"),
+        (profile.callback, "callback"),
+        (profile.builtin, "builtin"),
+        (profile.custom, "custom"),
+    ]
+    .into_iter()
+    .filter(|&(count, _)| count > 0)
+    .map(|(count, label)| format!("{count} {label}"))
+    .collect::<Vec<_>>()
+    .join(", ")
 }
 
 fn finding_thresholds(

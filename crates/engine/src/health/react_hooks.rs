@@ -1,15 +1,15 @@
 //! Per-component React hook profile derived at the health layer from the cached
 //! `hook_uses` IR.
 //!
-//! This module is the SOLE reader of [`ModuleInfo::hook_uses`]. The extract
-//! layer records every `use*` call inside an identified React component
+//! This module is the health-layer reader of [`ModuleInfo::hook_uses`]. The
+//! extract layer records every `use*` call inside an identified React component
 //! (`crates/extract/src/visitor/react.rs`) with its kind, optional literal
-//! dependency-array arity, and start byte offset, then caches it. Nothing else
-//! consumed that vector; complexity.rs counts hooks inline into
-//! `FunctionComplexity::react_hook_count`, ignoring kind and dep-array. Here we
-//! attribute each cached `HookUse` to the innermost enclosing
-//! `FunctionComplexity` frame and fold a per-kind breakdown plus the max
-//! `useEffect` dependency-array arity onto the per-component complexity finding.
+//! dependency-array arity, and start byte offset, then caches it. Complexity
+//! extraction counts hooks inline into `FunctionComplexity::react_hook_count`,
+//! ignoring kind and dep-array. Here we attribute each cached `HookUse` to the
+//! innermost enclosing `FunctionComplexity` frame and fold a per-kind breakdown
+//! plus the max effect dependency-array arity onto the per-component complexity
+//! finding.
 //!
 //! Anti-numerology: this is DESCRIPTIVE context only. No rule key, threshold, or
 //! severity is introduced; the profile rides the existing complexity finding
@@ -27,14 +27,16 @@ struct ProfileAccumulator {
     effect: u16,
     memo: u16,
     callback: u16,
+    builtin: u16,
     custom: u16,
     max_effect_dep_arity: Option<u32>,
 }
 
 impl ProfileAccumulator {
-    /// Fold one attributed hook into the running per-kind counts. For
-    /// `useEffect`, raise `max_effect_dep_arity` when the call carries a literal
-    /// deps array (`Some(arity)`); a `None` arity never lowers the max.
+    /// Fold one attributed hook into the running per-kind counts. For effect
+    /// hooks (`useEffect`, `useLayoutEffect`, `useInsertionEffect`), raise
+    /// `max_effect_dep_arity` when the call carries a literal deps array
+    /// (`Some(arity)`); a `None` arity never lowers the max.
     fn add(&mut self, hook: &HookUse) {
         match hook.kind {
             HookUseKind::UseState => self.state = self.state.saturating_add(1),
@@ -49,6 +51,7 @@ impl ProfileAccumulator {
             }
             HookUseKind::UseMemo => self.memo = self.memo.saturating_add(1),
             HookUseKind::UseCallback => self.callback = self.callback.saturating_add(1),
+            HookUseKind::Builtin => self.builtin = self.builtin.saturating_add(1),
             HookUseKind::Custom => self.custom = self.custom.saturating_add(1),
         }
     }
@@ -59,6 +62,7 @@ impl ProfileAccumulator {
             effect: self.effect,
             memo: self.memo,
             callback: self.callback,
+            builtin: self.builtin,
             custom: self.custom,
             max_effect_dep_arity: self.max_effect_dep_arity,
         }
@@ -247,12 +251,39 @@ mod tests {
         assert_eq!(profile.effect, 2);
         assert_eq!(profile.memo, 1);
         assert_eq!(profile.callback, 0);
+        assert_eq!(profile.builtin, 0);
         assert_eq!(profile.custom, 0);
         // 5 attributed hooks; breakdown total equals react_hook_count for a
         // pure-component file.
         assert_eq!(profile.total(), 5);
         // Max over Some(2), Some(3) = 3.
         assert_eq!(profile.max_effect_dep_arity, Some(3));
+        // Zero `builtin` stays omitted from serialized JSON for wire stability.
+        let serialized = serde_json::to_value(profile).expect("serialize profile");
+        assert!(serialized.get("builtin").is_none(), "{serialized}");
+    }
+
+    #[test]
+    fn builtin_hooks_counted_separately_from_custom() {
+        let source = "function Comp() {\n  useRef(null);\n  useContext(Ctx);\n  useRouter();\n}\n";
+        let offsets = compute_line_offsets(source);
+        let line_start = |line: u32| offsets[(line - 1) as usize];
+        let module = module_with(
+            source,
+            vec![fc("Comp", 1, 5, 3)],
+            vec![
+                hook(HookUseKind::Builtin, None, line_start(2)),
+                hook(HookUseKind::Builtin, None, line_start(3)),
+                hook(HookUseKind::Custom, None, line_start(4)),
+            ],
+        );
+        let profiles = build_module_hook_profiles(&module);
+        let profile = profiles[0].as_ref().expect("profile present");
+        assert_eq!(profile.builtin, 2);
+        assert_eq!(profile.custom, 1);
+        assert_eq!(profile.total(), 3);
+        let serialized = serde_json::to_value(profile).expect("serialize profile");
+        assert_eq!(serialized["builtin"], 2);
     }
 
     #[test]

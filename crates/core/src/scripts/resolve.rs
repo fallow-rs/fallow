@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::bin_paths::{NodeModulesBinPath, NodeModulesPath};
+
 /// Known binary-name → package-name mappings where they diverge.
 ///
 /// A binary can come from more than one package, for example `run-p` from
@@ -48,6 +50,7 @@ static BINARY_TO_PACKAGE: &[(&str, &[&str])] = &[
     ("napi-raw", &["@napi-rs/cli"]),
     ("taplo", &["@taplo/cli"]),
     ("oxnode", &["@oxc-node/cli"]),
+    ("openapi-ts", &["@hey-api/openapi-ts"]),
     ("ut", &["utoo"]),
     ("utx", &["utoo"]),
     ("vp", &["vite-plus"]),
@@ -212,46 +215,30 @@ fn add_workspace_binaries<'a>(
 ///
 /// A path into a `node_modules/.bin` directory (`./node_modules/.bin/tool`,
 /// `../../node_modules/.bin/tool`) resolves the same as the bare binary name.
-/// The `.bin` link of that directory wins.
+/// The `.bin` link of that directory wins. A direct file path inside a
+/// package (`node_modules/<package>/...`, `node_modules/@scope/<package>/...`)
+/// credits that package directly.
 #[must_use]
 pub fn resolve_binary_to_packages(
     binary: &str,
     root: &Path,
     bin_map: &FxHashMap<String, String>,
 ) -> Vec<String> {
-    if let Some(bin_path) = NodeModulesBinPath::parse(binary) {
-        if let Some(pkg_name) = bin_path.linked_package(root) {
-            return vec![pkg_name];
+    match NodeModulesPath::parse(binary) {
+        Some(NodeModulesPath::Bin(bin_path)) => {
+            if let Some(pkg_name) = bin_path.linked_package(root) {
+                return vec![pkg_name];
+            }
+            let resolved_name =
+                if bin_path.raw_name != bin_path.name && bin_map.contains_key(bin_path.raw_name) {
+                    bin_path.raw_name
+                } else {
+                    bin_path.name
+                };
+            resolve_binary_name(resolved_name, root, bin_map)
         }
-        return resolve_binary_name(bin_path.name, root, bin_map);
-    }
-    resolve_binary_name(binary, root, bin_map)
-}
-
-/// A command path that names a binary in a `node_modules/.bin` directory.
-struct NodeModulesBinPath<'a> {
-    /// The directory that holds `node_modules`, relative to the script root.
-    base: &'a str,
-    /// The binary name.
-    name: &'a str,
-}
-
-/// The `.bin` directory segment of a command path.
-const BIN_DIR_SEGMENT: &str = "node_modules/.bin/";
-
-impl<'a> NodeModulesBinPath<'a> {
-    /// Parse `path`, or return `None` when it does not name a `.bin` entry.
-    fn parse(path: &'a str) -> Option<Self> {
-        let (base, name) = path.rsplit_once(BIN_DIR_SEGMENT)?;
-        let whole_segment = base.is_empty() || base.ends_with('/');
-        (whole_segment && !name.is_empty() && !name.contains('/')).then_some(Self { base, name })
-    }
-
-    /// The package that the `.bin` link of this exact directory points to.
-    fn linked_package(&self, root: &Path) -> Option<String> {
-        let link = root.join(self.base).join(BIN_DIR_SEGMENT).join(self.name);
-        let target = std::fs::read_link(link).ok()?;
-        extract_package_from_bin_path(&target)
+        Some(NodeModulesPath::Package(pkg_path)) => vec![pkg_path.package_name()],
+        None => resolve_binary_name(binary, root, bin_map),
     }
 }
 
@@ -259,27 +246,6 @@ impl<'a> NodeModulesBinPath<'a> {
 /// `./node_modules/.bin/tsx` and `tsx` give the same name.
 pub(super) fn binary_name(binary: &str) -> &str {
     NodeModulesBinPath::parse(binary).map_or(binary, |bin_path| bin_path.name)
-}
-
-/// The binaries of a script command whose packages the command uses.
-///
-/// A command credits its own binary. The `node` and `bun` runtimes are not
-/// packages, so they credit nothing. A Node.js runner (`is_node_runner`) also
-/// credits each `node_modules/.bin` path in its file arguments, for example
-/// `node ./node_modules/.bin/tool`. A preload file such as
-/// `node -r ./setup.js node_modules/.bin/tool` can come before the program,
-/// so the first file argument is not always the program.
-pub(super) fn credited_binaries<'a>(
-    binary: &'a str,
-    file_args: &'a [String],
-    is_node_runner: bool,
-) -> impl Iterator<Item = &'a str> {
-    let runtime = is_node_runner && matches!(binary, "node" | "bun");
-    let programs = file_args
-        .iter()
-        .map(String::as_str)
-        .filter(move |arg| is_node_runner && NodeModulesBinPath::parse(arg).is_some());
-    (!runtime).then_some(binary).into_iter().chain(programs)
 }
 
 fn resolve_binary_name(
@@ -494,7 +460,7 @@ impl DependencyBinaries {
 /// - `../@babel/cli/bin/babel.js` → `@babel/cli`
 pub fn extract_package_from_bin_path(target: &std::path::Path) -> Option<String> {
     let target_str = target.to_string_lossy();
-    let parts: Vec<&str> = target_str.split('/').collect();
+    let parts: Vec<&str> = target_str.split(['/', '\\']).collect();
 
     for (i, part) in parts.iter().enumerate() {
         if *part == ".." {

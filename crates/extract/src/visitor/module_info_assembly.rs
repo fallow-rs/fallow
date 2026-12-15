@@ -315,11 +315,6 @@ impl ModuleInfoExtractor {
                 ModuleFlags::HAS_ANGULAR_COMPONENT_TEMPLATE_URL,
                 self.flags
                     .contains(crate::visitor::VisitorFlags::HAS_ANGULAR_COMPONENT_TEMPLATE_URL),
-            )
-            .with_value(
-                ModuleFlags::HAS_GLOBAL_DECLARATIONS,
-                self.flags
-                    .contains(crate::visitor::VisitorFlags::HAS_GLOBAL_DECLARATIONS),
             ),
             content_hash,
             parse_error_count: 0, // Set by the parse layer.
@@ -342,6 +337,7 @@ impl ModuleInfoExtractor {
             imported_call_sites: self.imported_call_sites.into(),
             import_binding_references: self.import_binding_references.into(),
             proof_facts: proof_sites::module_facts(self.proof_facts),
+            declaration_scope: self.declaration_scope,
             triple_slash_reference_paths: self.triple_slash_reference_paths.into_boxed_slice(),
             // Populated in `release_resolution_payload`; empty at construction.
             referenced_import_bindings: Vec::new(),
@@ -369,6 +365,26 @@ impl ModuleInfoExtractor {
         self.merge_module_graph(info, namespace_object_aliases);
         self.merge_security_info(info);
         self.merge_framework_info(info);
+    }
+
+    /// Whether an inline HTML script references a local or package module,
+    /// dynamic import pattern, or worker script.
+    pub(crate) fn has_html_inline_module_references(mut self) -> bool {
+        self.finalize_worker_script_urls();
+        self.imports
+            .iter()
+            .any(|imp| !crate::html::is_remote_url(&imp.source))
+            || self
+                .dynamic_imports
+                .iter()
+                .any(|imp| !crate::html::is_remote_url(&imp.source))
+            || !self.dynamic_import_patterns.is_empty()
+            || self.semantic_facts.iter().any(|fact| {
+                matches!(
+                    fact,
+                    SemanticFact::WorkerScriptUrl(url) if !crate::html::is_remote_url(&url.source)
+                )
+            })
     }
 
     fn merge_module_graph(

@@ -2206,6 +2206,7 @@ fn deno_import_maps_follow_nearest_package_scope_and_declaring_base() {
         active_plugins: &[],
         path_aliases: &[],
         scoped_path_aliases: &[],
+        wildcard_aliases: &[],
         auto_imports: &[],
         jsx_import_sources: &[],
         scss_include_paths: &[],

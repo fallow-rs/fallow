@@ -527,9 +527,9 @@ pub fn changed_files_for_run(
 /// that names no workspace.
 pub fn validate_workspace_selection(
     resolved: &ProgrammaticAnalysisContext,
-    workspaces: &[WorkspaceInfo],
+    session: &crate::session::AnalysisSession,
 ) -> ProgrammaticResult<()> {
-    workspace_roots_for_session(resolved, workspaces).map(|_| ())
+    workspace_roots_for_session(resolved, session).map(|_| ())
 }
 
 /// Resolve the workspace selection against the files of the session.
@@ -538,13 +538,30 @@ pub fn validate_workspace_selection(
 /// Returns an error if the requested workspace scope is invalid.
 pub fn workspace_roots_for_session(
     resolved: &ProgrammaticAnalysisContext,
+    session: &crate::session::AnalysisSession,
+) -> ProgrammaticResult<Option<WorkspaceScope>> {
+    workspace_roots_for_workspaces(
+        resolved,
+        session.workspaces(),
+        &session.config().ignore_workspaces,
+    )
+}
+
+/// Resolve a selection when the host prepares workspaces outside an analysis session.
+///
+/// # Errors
+/// Returns an error for an invalid selection.
+pub fn workspace_roots_for_workspaces(
+    resolved: &ProgrammaticAnalysisContext,
     workspaces: &[WorkspaceInfo],
+    ignore_workspaces: &fallow_config::IgnoreWorkspacesMatcher,
 ) -> ProgrammaticResult<Option<WorkspaceScope>> {
     resolve_workspace_scope_from_workspaces(
         &resolved.root,
         resolved.workspace.as_deref(),
         resolved.changed_workspaces.as_deref(),
         workspaces,
+        ignore_workspaces,
     )
 }
 
@@ -553,9 +570,16 @@ fn resolve_workspace_scope_from_workspaces(
     workspace: Option<&[String]>,
     changed_workspaces: Option<&str>,
     workspaces: &[WorkspaceInfo],
+    ignore_workspaces: &fallow_config::IgnoreWorkspacesMatcher,
 ) -> ProgrammaticResult<Option<WorkspaceScope>> {
-    crate::workspace_scope::resolve_workspace_scope(root, workspace, changed_workspaces, workspaces)
-        .map_err(map_workspace_scope_error)
+    crate::workspace_scope::resolve_workspace_scope(
+        root,
+        workspace,
+        changed_workspaces,
+        workspaces,
+        ignore_workspaces,
+    )
+    .map_err(map_workspace_scope_error)
 }
 
 fn map_workspace_scope_error(err: WorkspaceScopeError) -> ProgrammaticError {

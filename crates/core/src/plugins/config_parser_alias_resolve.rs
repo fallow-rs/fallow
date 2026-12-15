@@ -102,6 +102,14 @@ pub(super) fn resolve_alias_pairs_kinded(
         Expression::ArrayExpression(arr) => {
             resolve_array_alias_pairs_kinded(program, config_path, arr, state, depth)
         }
+        Expression::ConditionalExpression(cond) => {
+            let mut pairs =
+                resolve_alias_pairs_kinded(program, config_path, &cond.consequent, state, depth);
+            let alternate =
+                resolve_alias_pairs_kinded(program, config_path, &cond.alternate, state, depth);
+            extend_alias_pairs(&mut pairs, alternate);
+            pairs
+        }
         Expression::Identifier(id) => {
             resolve_identifier_alias_pairs(program, config_path, id.name.as_str(), state, depth)
         }
@@ -122,11 +130,14 @@ fn resolve_object_alias_pairs_kinded(
     for prop in &obj.properties {
         match prop {
             ObjectPropertyKind::ObjectProperty(prop) => {
-                if let Some(find) = property_key_to_string(&prop.key)
-                    && let Some((replacement, is_bare)) =
-                        alias_replacement_kinded(&prop.value, PathScope::Program(program))
-                {
-                    pairs.push((find, replacement, is_bare));
+                if let Some(find) = property_key_to_string(&prop.key) {
+                    collect_property_alias_pairs(
+                        &find,
+                        &prop.value,
+                        PathScope::Program(program),
+                        0,
+                        &mut pairs,
+                    );
                 }
             }
             // `{ ...sharedAliases, '@': './src' }`
@@ -143,6 +154,31 @@ fn resolve_object_alias_pairs_kinded(
         }
     }
     pairs
+}
+
+/// Collect alias pairs for one object property value, including both branches
+/// of a conditional expression such as `isProd ? './a.ts' : './b.ts'`.
+fn collect_property_alias_pairs(
+    find: &str,
+    expr: &Expression<'_>,
+    scope: PathScope<'_>,
+    depth: usize,
+    pairs: &mut Vec<(String, String, bool)>,
+) {
+    if depth >= MAX_ALIAS_RESOLVE_DEPTH {
+        return;
+    }
+    match expr.get_inner_expression() {
+        Expression::ConditionalExpression(cond) => {
+            collect_property_alias_pairs(find, &cond.consequent, scope, depth + 1, pairs);
+            collect_property_alias_pairs(find, &cond.alternate, scope, depth + 1, pairs);
+        }
+        _ => {
+            if let Some((replacement, is_bare)) = alias_replacement_kinded(expr, scope) {
+                pairs.push((find.to_owned(), replacement, is_bare));
+            }
+        }
+    }
 }
 
 /// Resolve array-form alias pairs (`[{ find, replacement }, ...spread]`),
@@ -169,11 +205,11 @@ fn resolve_array_alias_pairs_kinded(
                 extend_alias_pairs(&mut pairs, spread_pairs);
             }
             _ => {
-                if let Some(Expression::ObjectExpression(obj)) = element.as_expression()
-                    && let Some(pair) =
-                        alias_entry::object_alias_pair(obj, PathScope::Program(program))
-                {
-                    pairs.push(pair);
+                if let Some(Expression::ObjectExpression(obj)) = element.as_expression() {
+                    pairs.extend(alias_entry::object_alias_pairs(
+                        obj,
+                        PathScope::Program(program),
+                    ));
                 }
             }
         }
@@ -327,5 +363,72 @@ mod tests {
             |ast| ast.aliases_kinded(&["resolve", "alias"]),
         );
         assert_eq!(got.len(), entries);
+    }
+
+    #[test]
+    fn aliases_read_both_branches_of_conditional_expressions() {
+        let object_source = r#"
+            export default {
+                resolve: {
+                    alias: process.env.NODE_ENV === "production"
+                        ? { "@a": "./src/prod.ts" }
+                        : { "@b": "./src/dev.ts" },
+                },
+            };
+        "#;
+        assert_eq!(
+            ParsedConfigAst::with(object_source, Path::new("vite.config.ts"), |ast| ast
+                .aliases(&["resolve", "alias"])),
+            vec![
+                ("@a".to_string(), "./src/prod.ts".to_string()),
+                ("@b".to_string(), "./src/dev.ts".to_string()),
+            ]
+        );
+
+        let spread_and_value_source = r#"
+            export default {
+                resolve: {
+                    alias: {
+                        ...(isProd ? { "@spread": "./src/spread.ts" } : {}),
+                        "@val": isProd ? "./src/a.ts" : "./src/b.ts",
+                    },
+                },
+            };
+        "#;
+        assert_eq!(
+            ParsedConfigAst::with(
+                spread_and_value_source,
+                Path::new("vite.config.ts"),
+                |ast| ast.aliases(&["resolve", "alias"])
+            ),
+            vec![
+                ("@spread".to_string(), "./src/spread.ts".to_string()),
+                ("@val".to_string(), "./src/a.ts".to_string()),
+                ("@val".to_string(), "./src/b.ts".to_string()),
+            ]
+        );
+
+        let array_source = r#"
+            export default {
+                resolve: {
+                    alias: isProd
+                        ? [{ find: "@prod", replacement: "./src/prod" }]
+                        : [
+                            { find: "@dev", replacement: "./src/dev" },
+                            { find: "@app", replacement: isProd ? "./prod" : "./dev" },
+                          ],
+                },
+            };
+        "#;
+        assert_eq!(
+            ParsedConfigAst::with(array_source, Path::new("vite.config.ts"), |ast| ast
+                .aliases(&["resolve", "alias"])),
+            vec![
+                ("@prod".to_string(), "./src/prod".to_string()),
+                ("@dev".to_string(), "./src/dev".to_string()),
+                ("@app".to_string(), "./prod".to_string()),
+                ("@app".to_string(), "./dev".to_string()),
+            ]
+        );
     }
 }

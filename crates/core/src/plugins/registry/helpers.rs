@@ -19,6 +19,48 @@ use super::{
     VirtualModuleMatch, VirtualModuleProviderRule,
 };
 
+impl PluginResult {
+    /// Whether this result contributes nothing, so the registry can skip it.
+    /// Diagnostics and bundling verdicts count as non-empty so they are kept.
+    #[must_use]
+    pub(in crate::plugins) const fn is_empty(&self) -> bool {
+        self.config_diagnostics.is_empty()
+            && self.production_output_bundling.is_empty()
+            && self.has_no_credits()
+            && self.has_no_paths()
+    }
+
+    /// Whether the result adds no entry, export or dependency credit.
+    const fn has_no_credits(&self) -> bool {
+        self.entry_patterns.is_empty()
+            && self.used_exports.is_empty()
+            && self.entry_export_credits.is_empty()
+            && self.used_class_members.is_empty()
+            && self.referenced_dependencies.is_empty()
+            && self.package_referenced_dependencies.is_empty()
+            && self.required_dependencies.is_empty()
+            && self.provided_dependencies.is_empty()
+            && self.jsx_import_sources.is_empty()
+            && self.jsx_package_credits.is_empty()
+    }
+
+    /// Whether the result adds no file, folder or path mapping.
+    const fn has_no_paths(&self) -> bool {
+        self.always_used_files.is_empty()
+            && self.path_aliases.is_empty()
+            && self.wildcard_aliases.is_empty()
+            && self.setup_files.is_empty()
+            && self.fixture_patterns.is_empty()
+            && self.scss_include_paths.is_empty()
+            && self.static_dir_mappings.is_empty()
+            && self.framework_static_dir_mappings.is_empty()
+            && self.federation_sources.is_empty()
+            && self.tsconfig_jsx_dirs.is_empty()
+            && self.tsconfig_references.is_empty()
+            && self.web_server_app_dirs.is_empty()
+    }
+}
+
 /// True when a config pattern names a source-extension config file living
 /// directly in some directory (no path separator, no leading dot, all expanded
 /// extensions are in `SOURCE_EXTENSIONS`).
@@ -213,6 +255,9 @@ fn collect_static_plugin_metadata(
         result.path_aliases.push((prefix.to_string(), replacement));
     }
     result
+        .scoped_path_aliases
+        .extend(plugin.scoped_path_aliases(root));
+    result
         .framework_static_dir_mappings
         .extend(plugin.static_dir_mappings(root));
     result
@@ -313,6 +358,7 @@ pub fn process_external_plugins(
     all_deps: &[String],
     root: &Path,
     discovered_files: &[PathBuf],
+    ignored_workspaces: Option<(&Path, &fallow_config::BoundIgnoreWorkspacesSnapshot)>,
     result: &mut AggregatedPluginResult,
 ) {
     for ext in external_plugins {
@@ -329,9 +375,13 @@ pub fn process_external_plugins(
             );
             if !ext.manifest_entries.is_empty() {
                 result.entry_patterns.extend(
-                    crate::plugins::manifest_entries::evaluate_manifest_entries(ext, root)
-                        .into_iter()
-                        .map(|rule| (rule, ext.name.clone())),
+                    crate::plugins::manifest_entries::evaluate_manifest_entries(
+                        ext,
+                        root,
+                        ignored_workspaces,
+                    )
+                    .into_iter()
+                    .map(|rule| (rule, ext.name.clone())),
                 );
             }
             result.config_patterns.extend(ext.config_patterns.clone());
@@ -957,6 +1007,9 @@ fn merge_path_aliases(
             .path_aliases
             .retain(|(existing_prefix, _)| existing_prefix != &prefix);
         result
+            .scoped_path_aliases
+            .retain(|existing| existing.prefix != prefix);
+        result
             .checked_alias_prefixes
             .retain(|checked| checked.prefix != prefix);
         result.path_aliases.push((prefix, replacement));
@@ -1013,6 +1066,9 @@ fn merge_plugin_result_fields(
         plugin_result.checked_alias_prefixes,
         result,
     );
+    result
+        .wildcard_aliases
+        .extend(plugin_result.wildcard_aliases);
     result.setup_files.extend(
         plugin_result
             .setup_files
@@ -1059,9 +1115,19 @@ fn merge_plugin_result_fields(
             result.tsconfig_jsx_dirs.push(dir);
         }
     }
+    super::push_missing(
+        &mut result.tsconfig_references,
+        plugin_result.tsconfig_references,
+    );
     for diagnostic in plugin_result.config_diagnostics {
         if !result.config_diagnostics.contains(&diagnostic) {
             result.config_diagnostics.push(diagnostic);
+        }
+    }
+    for (scope, bundling) in plugin_result.production_output_bundling {
+        let entry = (scope, pname.to_string(), bundling);
+        if !result.production_output_bundling.contains(&entry) {
+            result.production_output_bundling.push(entry);
         }
     }
 }

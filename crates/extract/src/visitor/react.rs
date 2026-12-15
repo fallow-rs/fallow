@@ -1381,10 +1381,24 @@ fn binding_pattern_local_name(pattern: &BindingPattern<'_>) -> Option<String> {
 /// non-hook (anything not matching the `use*` convention).
 fn hook_kind(name: &str) -> Option<HookUseKind> {
     match name {
-        "useState" => Some(HookUseKind::UseState),
-        "useEffect" => Some(HookUseKind::UseEffect),
+        "useState" | "useReducer" => Some(HookUseKind::UseState),
+        "useEffect" | "useLayoutEffect" | "useInsertionEffect" => Some(HookUseKind::UseEffect),
         "useMemo" => Some(HookUseKind::UseMemo),
         "useCallback" => Some(HookUseKind::UseCallback),
+        "useRef"
+        | "useImperativeHandle"
+        | "useContext"
+        | "useId"
+        | "useTransition"
+        | "useDeferredValue"
+        | "useSyncExternalStore"
+        | "useDebugValue"
+        | "useActionState"
+        | "useOptimistic"
+        | "useEffectEvent"
+        | "useFormStatus"
+        | "useFormState"
+        | "useErrorBoundary" => Some(HookUseKind::Builtin),
         _ if is_custom_hook_name(name) => Some(HookUseKind::Custom),
         _ => None,
     }
@@ -1399,14 +1413,15 @@ fn is_custom_hook_name(name: &str) -> bool {
 }
 
 /// The dependency-array arity for a hook, recorded ONLY when a literal array is
-/// present at the dependency-array position. `useEffect` / `useCallback` /
-/// `useMemo` take the deps array as the SECOND argument; other hooks have none.
-/// Returns `None` when the position has no literal array (ADR-001: do not guess).
+/// present at the dependency-array position. `useEffect` / `useLayoutEffect` /
+/// `useInsertionEffect` / `useCallback` / `useMemo` take the deps array as the
+/// SECOND argument; other hooks have none. Returns `None` when the position has
+/// no literal array (ADR-001: do not guess).
 fn hook_dep_array_arity(kind: HookUseKind, args: &[Argument<'_>]) -> Option<u32> {
     let dep_index = match kind {
         HookUseKind::UseEffect | HookUseKind::UseMemo | HookUseKind::UseCallback => 1,
-        // useState has no dependency array; a custom hook's arg shape is unknown.
-        HookUseKind::UseState | HookUseKind::Custom => return None,
+        // State, other built-in hooks, and custom hooks do not carry an effect deps array at index 1.
+        HookUseKind::UseState | HookUseKind::Builtin | HookUseKind::Custom => return None,
     };
     let arg = args.get(dep_index)?.as_expression()?;
     let Expression::ArrayExpression(array) = arg.get_inner_expression() else {

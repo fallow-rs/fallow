@@ -70,10 +70,7 @@ pub fn run_focused_trace(
             &context,
             &run,
         )?;
-        programmatic::analysis_context::validate_workspace_selection(
-            &context,
-            session.workspaces(),
-        )?;
+        programmatic::analysis_context::validate_workspace_selection(&context, &session)?;
         let artifacts = programmatic::run_dead_code(SessionDeadCode {
             session: &session,
             retention: DeadCodeRetention::Trace,
@@ -160,10 +157,7 @@ pub(super) fn trace_target(
             &context,
             &run,
         )?;
-        programmatic::analysis_context::validate_workspace_selection(
-            &context,
-            session.workspaces(),
-        )?;
+        programmatic::analysis_context::validate_workspace_selection(&context, &session)?;
         let artifacts = programmatic::run_dead_code(SessionDeadCode {
             session: &session,
             retention: DeadCodeRetention::Trace,

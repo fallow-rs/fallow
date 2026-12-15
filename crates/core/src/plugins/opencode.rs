@@ -116,17 +116,19 @@ mod tests {
 
     #[test]
     fn activates_from_project_config_or_directory() {
+        let _scope = crate::discover::project_read::ListingScope::open();
         let plugin = OpenCodePlugin;
         let tmp = tempfile::tempdir().expect("temp dir");
 
         assert!(!plugin.is_enabled_with_deps(&[], tmp.path()));
 
-        std::fs::write(tmp.path().join("opencode.json"), "{}\n").expect("opencode config");
-        assert!(plugin.is_enabled_with_deps(&[], tmp.path()));
+        let config_dir = tempfile::tempdir().expect("config dir");
+        std::fs::write(config_dir.path().join("opencode.json"), "{}\n").expect("opencode config");
+        assert!(plugin.is_enabled_with_deps(&[], config_dir.path()));
 
-        std::fs::remove_file(tmp.path().join("opencode.json")).expect("remove opencode config");
-        std::fs::create_dir(tmp.path().join(".opencode")).expect("opencode dir");
-        assert!(plugin.is_enabled_with_deps(&[], tmp.path()));
+        let opencode_dir = tempfile::tempdir().expect("opencode dir");
+        std::fs::create_dir(opencode_dir.path().join(".opencode")).expect("opencode dir");
+        assert!(plugin.is_enabled_with_deps(&[], opencode_dir.path()));
     }
 
     #[test]

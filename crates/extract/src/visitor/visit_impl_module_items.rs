@@ -372,13 +372,9 @@ impl<'a> ModuleInfoExtractor {
     }
 
     /// Record the exports of an `export <declaration>` statement.
-    pub(super) fn record_export_declaration(
-        &mut self,
-        declaration: &Declaration<'a>,
-        is_type_only: bool,
-    ) {
-        self.extract_declaration_exports(declaration, is_type_only);
-        if !is_type_only {
+    pub(super) fn record_export_declaration(&mut self, declaration: &Declaration<'a>) {
+        self.extract_declaration_exports(declaration);
+        if !declaration.declare() {
             self.try_harvest_load_export(declaration);
         }
     }
@@ -840,11 +836,15 @@ impl<'a> ModuleInfoExtractor {
             self.record_dompurify_require_binding(declarator, &source);
             self.record_child_process_require_binding(declarator, &source);
             self.record_vite_require_binding(declarator, &source);
+            self.record_babel_core_require_binding(declarator, call, &source);
+            self.record_esbuild_require_binding(declarator, call, &source);
             self.handle_require_declaration(declarator, call, &source);
             return;
         }
 
         self.record_vite_declarator_binding(declarator, init);
+        self.record_babel_core_declarator_binding(declarator, init);
+        self.record_esbuild_declarator_binding(declarator, init);
 
         self.record_declarator_instance_bindings(declarator, init);
         self.record_declarator_value_alias(declarator, decl.kind, init);

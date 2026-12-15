@@ -363,11 +363,11 @@ fn is_file_url(expression: &Expression<'_>) -> bool {
     import_meta_property(expression) == Some("url")
 }
 
-/// `import.meta.dirname` or `__dirname`, the directory of the current file.
+/// `import.meta.dirname`, `import.meta.dir`, or `__dirname`, the directory of the current file.
 fn is_dir_name(expression: &Expression<'_>) -> bool {
     match expression.without_parentheses() {
         Expression::Identifier(identifier) => identifier.name == "__dirname",
-        expression => import_meta_property(expression) == Some("dirname"),
+        expression => matches!(import_meta_property(expression), Some("dirname" | "dir")),
     }
 }
 
@@ -501,10 +501,11 @@ mod tests {
             const a = { main: `${import.meta.dirname}/src/a.ts` };
             const b = { main: path.join(import.meta.dirname, "src", "b.ts") };
             const c = { main: path.resolve(__dirname, "../c.ts") };
+            const d = { main: path.join(import.meta.dir, "src", "d.ts") };
         "#;
         assert_eq!(
             mains("apps/web/infra.ts", source),
-            vec!["../c.ts", "./src/a.ts", "./src/b.ts"]
+            vec!["../c.ts", "./src/a.ts", "./src/b.ts", "./src/d.ts"]
         );
     }
 

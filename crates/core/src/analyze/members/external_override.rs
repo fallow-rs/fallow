@@ -105,6 +105,7 @@ fn is_external_target(target: &ResolveResult, source: &str) -> bool {
     match target {
         ResolveResult::NpmPackage(_)
         | ResolveResult::CommonJsNpmPackage(_)
+        | ResolveResult::BuildTimeNpmPackage(_)
         | ResolveResult::ExternalFile(_) => true,
         ResolveResult::Unresolvable(_) => has_url_scheme(source),
         _ => false,

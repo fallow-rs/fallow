@@ -66,6 +66,13 @@ pub enum GlobValidationError {
         /// The offending pattern as written in the config.
         pattern: String,
     },
+    /// A pattern is empty after trimming and path normalization.
+    EmptyPattern {
+        /// Config field the pattern came from, named in the error.
+        field: &'static str,
+        /// The offending pattern as written in the config.
+        pattern: String,
+    },
     /// An `ignorePatterns` exception names a `node_modules` or `.git`
     /// segment, which no exception can lift.
     UnliftableNegation {
@@ -162,6 +169,10 @@ impl fmt::Display for GlobValidationError {
                 f,
                 "{field}: invalid glob '{pattern}': a negated pattern requires a pattern after '!'"
             ),
+            Self::EmptyPattern { field, pattern } => write!(
+                f,
+                "{field}: invalid pattern '{pattern}': workspace selector must not be empty"
+            ),
             Self::UnliftableNegation { field, pattern } => write!(
                 f,
                 "{field}: '{pattern}' can not be lifted: fallow never analyzes files under \
@@ -217,6 +228,7 @@ impl std::error::Error for GlobValidationError {
             Self::AbsolutePath { .. }
             | Self::TraversalSegment { .. }
             | Self::EmptyNegation { .. }
+            | Self::EmptyPattern { .. }
             | Self::UnliftableNegation { .. }
             | Self::InexactWorkspaceRoot { .. }
             | Self::UnmatchablePrefix { .. }
@@ -801,6 +813,80 @@ pub fn validate_user_finding_ignore_globs(
         && let Err(source) = FindingIgnoreMatcher::validate_compilation(patterns)
     {
         errors.push(GlobValidationError::PatternSetCompilation { field, source });
+    }
+}
+
+/// Normalize an `ignoreWorkspaces` pattern body (without any leading `!`) to
+/// forward slashes without leading `./` or trailing `/`.
+#[must_use]
+pub fn normalize_ignore_workspace_body(body: &str) -> String {
+    let folded = body.trim().replace('\\', "/");
+    normalize_path_pattern(&folded)
+        .trim_end_matches('/')
+        .to_owned()
+}
+
+/// Validate a single `ignoreWorkspaces` entry and return its normalized form
+/// (keeping any leading `!`).
+///
+/// Rejects blank entries, empty `!` negations (including `!./`), absolute
+/// paths, `..` traversal (including inside brace groups), overly long
+/// patterns, and invalid or uncompilable globs.
+///
+/// # Errors
+///
+/// Returns [`GlobValidationError`] describing why the entry cannot be used.
+pub fn validate_ignore_workspace_pattern(
+    pattern: &str,
+    field: &'static str,
+) -> Result<String, GlobValidationError> {
+    let trimmed = pattern.trim();
+    let (negation, raw_body) = match trimmed.strip_prefix('!') {
+        Some(rest) => ("!", rest.trim()),
+        None => ("", trimmed),
+    };
+    if is_absolute_pattern(raw_body) || folds_to_absolute_path(raw_body) {
+        return Err(GlobValidationError::AbsolutePath {
+            field,
+            pattern: pattern.to_owned(),
+        });
+    }
+    if has_traversal_segment(raw_body) {
+        return Err(GlobValidationError::TraversalSegment {
+            field,
+            pattern: pattern.to_owned(),
+        });
+    }
+    let normalized = normalize_ignore_workspace_body(raw_body);
+    if normalized.is_empty() {
+        return Err(if negation.is_empty() {
+            GlobValidationError::EmptyPattern {
+                field,
+                pattern: pattern.to_owned(),
+            }
+        } else {
+            GlobValidationError::EmptyNegation {
+                field,
+                pattern: pattern.to_owned(),
+            }
+        });
+    }
+    let _ = compile_user_glob(&normalized, field)?;
+    Ok(format!("{negation}{normalized}"))
+}
+
+/// Validate `ignoreWorkspaces` patterns, treating a leading `!` as a
+/// re-inclusion exception and validating each pattern body for root safety,
+/// non-emptiness, syntax, and matcher compilation.
+pub fn validate_user_ignore_workspace_globs(
+    patterns: &[String],
+    field: &'static str,
+    errors: &mut Vec<GlobValidationError>,
+) {
+    for pattern in patterns {
+        if let Err(error) = validate_ignore_workspace_pattern(pattern, field) {
+            errors.push(error);
+        }
     }
 }
 
@@ -1694,6 +1780,51 @@ mod tests {
                 assert_eq!(checked, built, "depth {depth}: {text}");
             }
         }
+    }
+
+    #[test]
+    fn ignore_workspaces_validation_accepts_valid_and_rejects_unsafe_patterns() {
+        let mut ok_errors = Vec::new();
+        validate_user_ignore_workspace_globs(
+            &[
+                "services/*".to_owned(),
+                "!services/gateway".to_owned(),
+                "@acme/legacy-*".to_owned(),
+                "./infra/cdk/".to_owned(),
+            ],
+            "ignoreWorkspaces",
+            &mut ok_errors,
+        );
+        assert!(ok_errors.is_empty(), "unexpected errors: {ok_errors:?}");
+
+        let mut bad_errors = Vec::new();
+        validate_user_ignore_workspace_globs(
+            &[
+                "!".to_owned(),
+                "../outside".to_owned(),
+                "/abs/workspace".to_owned(),
+                "[unclosed".to_owned(),
+            ],
+            "ignoreWorkspaces",
+            &mut bad_errors,
+        );
+        assert_eq!(bad_errors.len(), 4, "expected 4 errors: {bad_errors:?}");
+        assert!(matches!(
+            bad_errors[0],
+            GlobValidationError::EmptyNegation { .. }
+        ));
+        assert!(matches!(
+            bad_errors[1],
+            GlobValidationError::TraversalSegment { .. }
+        ));
+        assert!(matches!(
+            bad_errors[2],
+            GlobValidationError::AbsolutePath { .. }
+        ));
+        assert!(matches!(
+            bad_errors[3],
+            GlobValidationError::InvalidSyntax { .. }
+        ));
     }
 }
 

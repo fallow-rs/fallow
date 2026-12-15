@@ -25,7 +25,7 @@ impl Worker<'_> {
         job: &Job,
         tests: &[String],
         bail: bool,
-        mode: Option<RunWorkerMode>,
+        mode: worker_checks::RunMode,
     ) -> Observation {
         let request = Request::Run(RunRequest {
             mutant_id: Some(job.id.clone()),
@@ -33,7 +33,8 @@ impl Worker<'_> {
             timeout_ms: job.timeout_ms,
             loop_budget_ms: Some(job.loop_budget_ms),
             bail,
-            worker_mode: mode,
+            worker_mode: mode.mode,
+            confirm_reused_kills: mode.confirm_reused_kills,
             isolate_passing_batches: job.flags.contains(JobFlags::ISOLATE_PASSING_BATCHES),
         });
         let watchdog = Duration::from_millis(job.watchdog_ms());
@@ -111,7 +112,11 @@ impl Worker<'_> {
                 }
             }
         }
-        Ok(self.observe(job, tests, bail, Some(RunWorkerMode::Isolated)))
+        let retry = worker_checks::RunMode {
+            mode: Some(RunWorkerMode::Isolated),
+            confirm_reused_kills: false,
+        };
+        Ok(self.observe(job, tests, bail, retry))
     }
 
     pub(super) fn dispatch_run(
@@ -119,7 +124,7 @@ impl Worker<'_> {
         job: &Job,
         tests: &[String],
         bail: bool,
-        worker_mode: Option<RunWorkerMode>,
+        worker_mode: worker_checks::RunMode,
         caps: Capabilities,
     ) -> Result<Dispatch, ScheduleError> {
         let mut run = self.observe(job, tests, bail, worker_mode);

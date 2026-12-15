@@ -6216,13 +6216,16 @@ fn health_css_flags_unused_at_rules() {
     );
     write_file(&root.join("src/index.ts"), "export const x = 1;\n");
     // `--used` is registered AND referenced; `--orphan` is registered but never
-    // var()'d -> unused @property. `base` is declared and populated; `utilities`
-    // is declared but never populated -> unused @layer.
+    // var()'d -> unused @property. `base` is populated by an inline block and
+    // `vendor` is populated by `@import ... layer(vendor)`; `utilities` is
+    // declared but never populated -> unused @layer.
+    write_file(&root.join("src/vendor.css"), "h1 { color: red; }\n");
     write_file(
         &root.join("src/styles.css"),
-        "@property --used { syntax: \"<color>\"; inherits: false; initial-value: red; }\n\
+        "@layer base, vendor, utilities;\n\
+         @import \"./vendor.css\" layer(vendor);\n\
+         @property --used { syntax: \"<color>\"; inherits: false; initial-value: red; }\n\
          @property --orphan { syntax: \"<length>\"; inherits: false; initial-value: 0px; }\n\
-         @layer base, utilities;\n\
          @layer base { .a { color: var(--used); } }\n",
     );
 
@@ -6262,6 +6265,15 @@ fn health_css_flags_unused_at_rules() {
         .find(|e| e["type"] == "layer")
         .expect("layer entry");
     assert_eq!(layer["name"], "utilities");
+
+    let unused_layer_findings: Vec<&str> = json["findings"]
+        .as_array()
+        .expect("findings array")
+        .iter()
+        .filter(|f| f["rule"] == "css-dead-surface" && f["details"]["sub_kind"] == "unused-layer")
+        .filter_map(|f| f["details"]["value"].as_str())
+        .collect();
+    assert_eq!(unused_layer_findings, vec!["utilities"]);
 }
 
 #[test]

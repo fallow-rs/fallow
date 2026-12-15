@@ -494,9 +494,10 @@ fn resolve_css_in_js_import_targets(
     let workspaces = match workspaces.filter(|_| config.ignore_patterns.user_pattern_count() == 0) {
         Some(ws) => ws,
         None => {
-            owned_workspaces = fallow_config::discover_workspaces_with_patterns(
+            owned_workspaces = fallow_config::discover_workspaces_for_patterns_and_ignores(
                 &config.root,
                 &config.workspace_patterns,
+                &config.ignore_workspaces,
             );
             &owned_workspaces
         }
@@ -513,6 +514,7 @@ fn resolve_css_in_js_import_targets(
         active_plugins: &active_plugins,
         path_aliases: &path_aliases,
         scoped_path_aliases: &[],
+        wildcard_aliases: &[],
         auto_imports: &auto_imports,
         jsx_import_sources: &[],
         scss_include_paths: &scss_include_paths,

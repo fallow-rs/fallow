@@ -14,6 +14,8 @@ use std::borrow::Cow;
 
 use oxc_ast::ast::*;
 
+use rustc_hash::FxHashMap;
+
 use crate::DynamicImportInfo;
 use crate::js_text::JsText;
 
@@ -73,7 +75,7 @@ fn is_vite_config_extension(path: &str) -> bool {
 }
 
 /// Extract the text of a static string literal or expression-free template literal.
-fn static_string_expr<'a>(expr: &'a Expression<'a>) -> Option<Cow<'a, str>> {
+pub(super) fn static_string_expr<'a>(expr: &'a Expression<'a>) -> Option<Cow<'a, str>> {
     match expr.get_inner_expression() {
         Expression::StringLiteral(lit) => Some(lit.value.text()),
         Expression::TemplateLiteral(tpl) if tpl.expressions.is_empty() => {
@@ -140,6 +142,100 @@ fn config_file_option<'a, 'b>(obj: &'b ObjectExpression<'a>) -> Option<&'b Expre
         }
         _ => None,
     })
+}
+
+/// Scoped programmatic API binding tracked with its lexical declaration depth
+/// and enclosing `catch` depth so inner bindings inside a `catch (x)` block
+/// are not shadowed by that outer catch parameter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::visitor) struct ScopedApiBinding<K> {
+    pub(in crate::visitor) depth: usize,
+    pub(in crate::visitor) catch_depth: usize,
+    pub(in crate::visitor) kind: K,
+}
+
+/// Insert or update a scoped programmatic API binding at `depth` and `catch_depth`.
+pub(super) fn insert_scoped_api_binding<K: Copy>(
+    bindings: &mut FxHashMap<String, Vec<ScopedApiBinding<K>>>,
+    name: String,
+    depth: usize,
+    catch_depth: usize,
+    kind: K,
+) {
+    let entries = bindings.entry(name).or_default();
+    if let Some(existing) = entries.last_mut().filter(|entry| entry.depth == depth) {
+        existing.catch_depth = catch_depth;
+        existing.kind = kind;
+    } else {
+        entries.push(ScopedApiBinding {
+            depth,
+            catch_depth,
+            kind,
+        });
+    }
+}
+
+/// Resolve `name` to a programmatic API binding at the current lexical scope,
+/// returning `None` when shadowed by a nearer declaration or catch binding.
+pub(super) fn resolve_scoped_api_binding<K: Copy>(
+    extractor: &ModuleInfoExtractor,
+    bindings: &FxHashMap<String, Vec<ScopedApiBinding<K>>>,
+    name: &str,
+) -> Option<K> {
+    if bindings.is_empty() || extractor.in_non_runtime_namespace() {
+        return None;
+    }
+    let entries = bindings.get(name)?;
+    let declaring_depth = extractor
+        .nested_declaration_stack
+        .iter()
+        .rposition(|frame| frame.contains(name))
+        .map_or(0, |index| index + 1);
+    if declaring_depth == 0
+        && extractor
+            .scoped_direct_object_binding_roots
+            .iter()
+            .any(|roots| roots.contains(name))
+    {
+        return None;
+    }
+    let entry = entries
+        .last()
+        .filter(|entry| entry.depth == declaring_depth)?;
+    if extractor.is_catch_param_name_since(entry.catch_depth, name) {
+        return None;
+    }
+    Some(entry.kind)
+}
+
+/// Drop a tracked programmatic API binding at the declaring scope of `name`
+/// when `name` is reassigned. An assignment to a shadowing `catch` parameter
+/// leaves any outer binding intact.
+pub(super) fn invalidate_scoped_api_binding<K>(
+    extractor: &ModuleInfoExtractor,
+    bindings: &mut FxHashMap<String, Vec<ScopedApiBinding<K>>>,
+    name: &str,
+) {
+    if bindings.is_empty() {
+        return;
+    }
+    let declaring_depth = extractor
+        .nested_declaration_stack
+        .iter()
+        .rposition(|frame| frame.contains(name))
+        .map_or(0, |index| index + 1);
+    let Some(entries) = bindings.get_mut(name) else {
+        return;
+    };
+    if entries.last().is_some_and(|entry| {
+        entry.depth == declaring_depth
+            && !extractor.is_catch_param_name_since(entry.catch_depth, name)
+    }) {
+        entries.pop();
+    }
+    if entries.is_empty() {
+        bindings.remove(name);
+    }
 }
 
 impl ModuleInfoExtractor {
@@ -278,7 +374,7 @@ impl ModuleInfoExtractor {
         }
     }
 
-    fn in_non_runtime_namespace(&self) -> bool {
+    pub(super) fn in_non_runtime_namespace(&self) -> bool {
         self.namespace_depth > 0 || self.local_namespace_depth > 0 || self.ambient_module_depth > 0
     }
 
@@ -299,45 +395,20 @@ impl ModuleInfoExtractor {
     }
 
     fn insert_vite_binding(&mut self, name: String, depth: usize, kind: ViteBindingKind) {
-        let entries = self
-            .const_specifiers
-            .vite_api_bindings
-            .entry(name)
-            .or_default();
-        if let Some(existing) = entries.last_mut().filter(|(d, _)| *d == depth) {
-            existing.1 = kind;
-        } else {
-            entries.push((depth, kind));
-        }
+        let catch_depth = self.catch_scope_depth();
+        insert_scoped_api_binding(
+            &mut self.const_specifiers.vite_api_bindings,
+            name,
+            depth,
+            catch_depth,
+            kind,
+        );
     }
 
     /// Resolve `name` to a Vite API binding at the current lexical scope,
     /// returning `None` when shadowed by a nearer declaration or catch binding.
     fn vite_api_binding(&self, name: &str) -> Option<ViteBindingKind> {
-        if self.const_specifiers.vite_api_bindings.is_empty()
-            || self.in_non_runtime_namespace()
-            || self.is_catch_param_name(name)
-        {
-            return None;
-        }
-        let entries = self.const_specifiers.vite_api_bindings.get(name)?;
-        let declaring_depth = self
-            .nested_declaration_stack
-            .iter()
-            .rposition(|frame| frame.contains(name))
-            .map_or(0, |index| index + 1);
-        if declaring_depth == 0
-            && self
-                .scoped_direct_object_binding_roots
-                .iter()
-                .any(|roots| roots.contains(name))
-        {
-            return None;
-        }
-        entries
-            .last()
-            .filter(|(depth, _)| *depth == declaring_depth)
-            .map(|(_, kind)| *kind)
+        resolve_scoped_api_binding(self, &self.const_specifiers.vite_api_bindings, name)
     }
 
     /// Whether `callee` invokes a Vite programmatic API function that accepts

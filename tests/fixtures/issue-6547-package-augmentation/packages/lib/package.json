@@ -1,0 +1,6 @@
+{
+  "name": "@acme/lib",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

@@ -2268,9 +2268,13 @@ for the rest of the run, also when a later phase adds tests to it.
   that set. That is enough for a shared worker: it holds the files of one
   run, so two files that no run has together never share it.
 - A set that fewer than 3 mutants share gets no check, and its runs keep a
-  new worker for each file. A part of a split wide mutant has its own set
-  of test files, so a mutant that runs as parts does not count for the set
-  of the whole mutant. While one worker checks a set, the other workers
+  new worker for each file. A part of a split wide mutant uses the mode of
+  the set of its whole mutant, because its test files and tests are subsets
+  of the checked set, and the parts of one mutant count as one job for that
+  set. Because the check ran the whole set together rather than each split
+  subset on its own, a kill in a reused worker process that already ran an
+  earlier request is confirmed in a fresh worker (and a false kill recycles
+  the process). While one worker checks a set, the other workers
   run that set with a new worker for each file. A check that gives no answer
   restarts the companion, and the set keeps isolated runs for the rest of
   the run. No check starts after the time budget ends.

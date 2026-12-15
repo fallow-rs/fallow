@@ -67,7 +67,7 @@
     "test": "node test.mjs && node tests/package-imports.mjs"
   },
   "devDependencies": {
-    "@napi-rs/cli": "3.11.1",
+    "@napi-rs/cli": "3.12.0",
     "ajv": "8.17.1"
   },
   "optionalDependencies": {

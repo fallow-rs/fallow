@@ -6,17 +6,15 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use fallow_config::{IgnoreDependencyMatcher, PackageJson, ResolvedConfig};
 
 use crate::results::{
-    DependencyLocation, DevDependencyInProduction, ImportSite, TestOnlyDependency,
-    TypeOnlyDependency, UnlistedDependency, UnresolvedImport, UnusedDependency,
+    DependencyLocation, ImportSite, TestOnlyDependency, TypeOnlyDependency, UnlistedDependency,
+    UnresolvedImport, UnusedDependency,
 };
 use crate::suppress::SuppressionContext;
 use crate::{discover::FileId, extract::ModuleInfo, graph::ModuleGraph, resolve::ResolvedModule};
 
 use super::bundle_externalization::source_sets_packages_external;
 use super::gitignored_targets::GitignoredTargets;
-use super::package_json_utils::{
-    DEPENDENCIES, DEV_DEPENDENCIES, dep_line, read_pkg_json_content, section_name,
-};
+use super::package_json_utils::{DEPENDENCIES, dep_line, read_pkg_json_content, section_name};
 use super::predicates::{
     TestImporters, is_builtin_module, is_config_file, is_implicit_dependency, is_path_alias,
     is_virtual_module,
@@ -25,6 +23,8 @@ use super::{LineOffsetsMap, byte_offset_to_line_col};
 
 use crate::plugins::{CheckedAliasPrefix, CompiledPathRule, ProvidedDependencyRule};
 
+#[path = "unused_deps_dev_in_prod.rs"]
+mod dev_in_prod;
 #[path = "unused_deps_peer_closure.rs"]
 mod peer_closure;
 #[path = "unused_deps_platform.rs"]
@@ -37,6 +37,7 @@ mod required;
 mod unresolved_filters;
 #[path = "unused_deps_workspace_scope.rs"]
 mod workspace_scope;
+pub use dev_in_prod::find_dev_dependencies_in_production;
 use peer_closure::{
     PeerDependencyResolver, PeerSeedInput, closure_listed_names, peer_closure_shared_seeds,
 };
@@ -1872,119 +1873,6 @@ fn production_value_importers(
                 .map(|_| id)
         })
         .collect()
-}
-
-/// Whether the root manifest supplies a runtime value import.
-///
-/// Files owned by a workspace package are skipped: this rule reasons about the
-/// ROOT manifest only, and a workspace file's runtime resolution is governed by
-/// the workspace's own `package.json` (a package hoisted into root
-/// `devDependencies` but declared in the workspace's `dependencies` would
-/// otherwise be a false positive). Per-workspace detection is the shared
-/// follow-up with the sibling dependency-family detectors.
-///
-fn dependency_has_prod_value_import(
-    dep: &str,
-    graph: &ModuleGraph,
-    config: &ResolvedConfig,
-    workspaces: &[fallow_config::WorkspaceInfo],
-) -> bool {
-    production_value_importers(dep, graph, config)
-        .into_iter()
-        .any(|id| {
-            graph.module(id).is_some_and(|module| {
-                !workspaces
-                    .iter()
-                    .any(|ws| module.path.starts_with(&ws.root))
-            })
-        })
-}
-
-/// Find `devDependencies` imported by production code with a runtime/value
-/// import.
-///
-/// The promote-side mirror of [`find_test_only_dependencies`]: where the
-/// test-only rule demotes a production dependency imported only from tests, this
-/// rule promotes a dev dependency imported at runtime from production code.
-/// A production-only install (`pnpm install --prod`) omits `devDependencies`, so
-/// such a package would break at runtime and belongs in `dependencies`.
-///
-/// A dev dependency is NOT flagged when its only production imports are
-/// type-only (types are erased at build time, mirroring the
-/// `type-only-dependency` import-kind analysis) or reads through a webpack
-/// asset loader (the bundle holds the file content), when it is also listed in
-/// `dependencies` / `peerDependencies` / `optionalDependencies` (runtime is
-/// provided by another manifest section), when it is a known tooling package
-/// (`@types/*`, `typescript`, ...), a workspace package, or config-ignored via
-/// `ignoreDependencies`.
-///
-/// This checks the root `package.json` against the project-wide import graph;
-/// per-workspace `package.json` parity is a shared follow-up with the sibling
-/// dependency-family detectors.
-pub fn find_dev_dependencies_in_production(
-    graph: &ModuleGraph,
-    pkg: &PackageJson,
-    config: &ResolvedConfig,
-    workspaces: &[fallow_config::WorkspaceInfo],
-    plugin_result: Option<&crate::plugins::AggregatedPluginResult>,
-) -> Vec<DevDependencyInProduction> {
-    if production_exclude_globset().is_none() {
-        return Vec::new();
-    }
-
-    let root_pkg_path = config.root.join("package.json");
-    let root_pkg_content = read_pkg_json_content(&root_pkg_path);
-    let workspace_names: FxHashSet<&str> = workspaces.iter().map(|ws| ws.name.as_str()).collect();
-    let ignore_deps = &config.ignore_dependencies;
-
-    // Packages resolvable at runtime through another manifest section: a
-    // devDependency that is also a prod/peer/optional dependency is legitimately
-    // value-imported in production, so it must not be flagged.
-    let prod_names = pkg.production_dependency_names();
-    let optional_names = pkg.optional_dependency_names();
-    let runtime_provided: FxHashSet<&str> = prod_names
-        .iter()
-        .chain(optional_names.iter())
-        .map(String::as_str)
-        .chain(own_peer_dependency_names(pkg))
-        .collect();
-
-    let plugin_tooling = plugin_tooling_set(plugin_result);
-    let mut findings = Vec::new();
-
-    for dep in pkg.dev_dependency_names() {
-        if workspace_names.contains(dep.as_str()) {
-            continue;
-        }
-        if runtime_provided.contains(dep.as_str()) {
-            continue;
-        }
-        // `@types/*`, `typescript`, `prettier`, ... are genuine dev tooling and
-        // are never promoted, matching the dev category of unused-dep detection.
-        if crate::plugins::is_known_tooling_dependency(&dep) {
-            continue;
-        }
-        // A framework's own packages are build-time tooling the same way, and
-        // the plugin that recognizes the framework already says which they are.
-        // Every sibling dependency rule reads that declaration; this one used
-        // to skip it, so a scaffold that keeps its framework in devDependencies
-        // was told to promote it.
-        if plugin_tooling.contains(dep.as_str()) {
-            continue;
-        }
-
-        let prod_import = dependency_has_prod_value_import(&dep, graph, config, workspaces);
-        if prod_import && !ignore_deps.suppresses(&dep) {
-            let line = dep_line(root_pkg_content.as_deref(), &dep, DEV_DEPENDENCIES);
-            findings.push(DevDependencyInProduction {
-                package_name: dep,
-                path: root_pkg_path.clone(),
-                line,
-            });
-        }
-    }
-
-    findings
 }
 
 /// Check if a corresponding `@types/<package>` is listed in dependencies.

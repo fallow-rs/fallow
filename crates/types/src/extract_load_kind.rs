@@ -53,9 +53,10 @@ pub enum ImportLoadKind {
     /// reachable through this edge. The graph sets this kind; extraction
     /// never records it.
     AssetReference = 5,
-    /// The bundler runs the target at build time and inlines the result:
-    /// `import { x } from './x.ts' with { type: 'macro' }`. The target and its
-    /// imports stay in use, but they do not run in the shipped program.
+    /// The bundler or CSS compiler runs the target at build time and inlines
+    /// the result: `import { x } from './x.ts' with { type: 'macro' }` or a
+    /// CSS `@plugin` at-rule. The target and its imports stay in use, but they
+    /// do not run in the shipped program.
     BuildTime = 6,
 }
 

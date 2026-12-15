@@ -8,6 +8,9 @@
 
 /// Utilities that are a complete class without a `-value` suffix.
 const STANDALONE_UTILITIES: &[&str] = &[
+    "@container",
+    "@container-normal",
+    "@container-size",
     "absolute",
     "antialiased",
     "block",
@@ -184,8 +187,9 @@ const UTILITY_ROOTS: &[&str] = &[
 ];
 
 /// True when `token` has the shape of a Tailwind utility class: a standalone
-/// utility (`hidden`, `truncate`) or a known utility root followed by a value
-/// (`w-full`, `min-h-screen`, `-mt-4`, `!p-2`).
+/// utility (`hidden`, `truncate`, `@container`, `@container-normal`,
+/// `@container-size`) or a known utility root followed by a value (`w-full`,
+/// `min-h-screen`, `-mt-4`, `!p-2`).
 ///
 /// The check is shape based. It does not prove that Tailwind generates the
 /// class, so callers use it only to abstain, never to report.
@@ -235,6 +239,15 @@ mod tests {
             "hidden",
             "truncate",
             "sr-only",
+            "@container",
+            "@container-normal",
+            "@container-size",
+            "!@container",
+            "@container!",
+            "!@container-normal",
+            "@container-normal!",
+            "!@container-size",
+            "@container-size!",
         ] {
             assert!(is_tailwind_utility(token), "{token} is a utility");
         }
@@ -249,6 +262,13 @@ mod tests {
             "consent",
             "w-",
             "panel",
+            "@container-",
+            "@container-!",
+            "@container-header",
+            "@card-title",
+            "@hidden",
+            "container-normal",
+            "container-headr",
         ] {
             assert!(!is_tailwind_utility(token), "{token} is not a utility");
         }

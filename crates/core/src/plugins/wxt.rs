@@ -113,6 +113,7 @@ mod tests {
 
     #[test]
     fn activates_from_wxt_dependency_scoped_dependency_or_config_file() {
+        let _scope = crate::discover::project_read::ListingScope::open();
         let plugin = WxtPlugin;
         let tmp = tempfile::tempdir().expect("temp dir");
 
@@ -122,9 +123,13 @@ mod tests {
         assert!(!plugin.is_enabled_with_deps(&["@wxt-devish/module".to_string()], tmp.path()));
         assert!(!plugin.is_enabled_with_deps(&[], tmp.path()));
 
-        std::fs::write(tmp.path().join("wxt.config.ts"), "export default {};\n")
-            .expect("wxt config");
-        assert!(plugin.is_enabled_with_deps(&[], tmp.path()));
+        let config_dir = tempfile::tempdir().expect("config dir");
+        std::fs::write(
+            config_dir.path().join("wxt.config.ts"),
+            "export default {};\n",
+        )
+        .expect("wxt config");
+        assert!(plugin.is_enabled_with_deps(&[], config_dir.path()));
     }
 
     #[test]

@@ -24,10 +24,11 @@ const ENTRY_PATTERNS: &[&str] = &[
     "src/actions/index.{js,ts,mjs,mts,cjs,cts}",
 ];
 
-const CONFIG_PATTERNS: &[&str] = &["astro.config.{ts,js,mjs}"];
+const CONFIG_PATTERNS: &[&str] = &["astro.config.{ts,js,mjs}", "astro.config.{cjs,mts,cts}"];
 
 const ALWAYS_USED: &[&str] = &[
     "astro.config.{ts,js,mjs}",
+    "astro.config.{cjs,mts,cts}",
     "src/content/config.{js,ts,mjs,mts,cjs,cts}",
     "src/content.config.{js,ts,mjs,mts,cjs,cts}",
 ];
@@ -68,32 +69,73 @@ const ACTION_EXPORTS: &[&str] = &["server"];
 /// `Astro.props`, so no other file needs to import it.
 const COMPONENT_EXPORTS: &[&str] = &["Props"];
 
-define_plugin! {
-    struct AstroPlugin => "astro",
-    enablers: ENABLERS,
-    entry_patterns: ENTRY_PATTERNS,
-    config_patterns: CONFIG_PATTERNS,
-    always_used: ALWAYS_USED,
-    tooling_dependencies: TOOLING_DEPENDENCIES,
-    virtual_module_prefixes: VIRTUAL_MODULE_PREFIXES,
-    used_exports: [
-        ("src/pages/**/*.{astro,md,mdx}", PAGE_EXPORTS),
-        ("src/pages/**/*.{tsx,jsx}", COMPONENT_PAGE_EXPORTS),
-        ("src/pages/**/*.{ts,js,mts,mjs,cts,cjs}", ENDPOINT_EXPORTS),
-        ("src/middleware.{js,ts,mjs,mts,cjs,cts}", MIDDLEWARE_EXPORTS),
-        ("src/middleware/index.{js,ts,mjs,mts,cjs,cts}", MIDDLEWARE_EXPORTS),
-        (
-            "src/content/config.{js,ts,mjs,mts,cjs,cts}",
-            CONTENT_EXPORTS
-        ),
-        (
-            "src/content.config.{js,ts,mjs,mts,cjs,cts}",
-            CONTENT_EXPORTS
-        ),
-        ("src/actions/index.{js,ts,mjs,mts,cjs,cts}", ACTION_EXPORTS),
-        ("**/*.astro", COMPONENT_EXPORTS),
-    ],
-    resolve_config(ast, root) {
+pub struct AstroPlugin;
+
+impl Plugin for AstroPlugin {
+    fn name(&self) -> &'static str {
+        "astro"
+    }
+
+    fn enablers(&self) -> &'static [&'static str] {
+        ENABLERS
+    }
+
+    fn entry_patterns(&self) -> &'static [&'static str] {
+        ENTRY_PATTERNS
+    }
+
+    fn config_patterns(&self) -> &'static [&'static str] {
+        CONFIG_PATTERNS
+    }
+
+    fn always_used(&self) -> &'static [&'static str] {
+        ALWAYS_USED
+    }
+
+    fn tooling_dependencies(&self) -> &'static [&'static str] {
+        TOOLING_DEPENDENCIES
+    }
+
+    fn virtual_module_prefixes(&self) -> &'static [&'static str] {
+        VIRTUAL_MODULE_PREFIXES
+    }
+
+    fn used_exports(&self) -> Vec<(&'static str, &'static [&'static str])> {
+        vec![
+            ("src/pages/**/*.{astro,md,mdx}", PAGE_EXPORTS),
+            ("src/pages/**/*.{tsx,jsx}", COMPONENT_PAGE_EXPORTS),
+            ("src/pages/**/*.{ts,js,mts,mjs,cts,cjs}", ENDPOINT_EXPORTS),
+            ("src/middleware.{js,ts,mjs,mts,cjs,cts}", MIDDLEWARE_EXPORTS),
+            (
+                "src/middleware/index.{js,ts,mjs,mts,cjs,cts}",
+                MIDDLEWARE_EXPORTS,
+            ),
+            (
+                "src/content/config.{js,ts,mjs,mts,cjs,cts}",
+                CONTENT_EXPORTS,
+            ),
+            (
+                "src/content.config.{js,ts,mjs,mts,cjs,cts}",
+                CONTENT_EXPORTS,
+            ),
+            ("src/actions/index.{js,ts,mjs,mts,cjs,cts}", ACTION_EXPORTS),
+            ("**/*.astro", COMPONENT_EXPORTS),
+        ]
+    }
+
+    fn resolve_package_json(&self, pkg: &fallow_config::PackageJson, root: &Path) -> PluginResult {
+        let mut result = PluginResult::default();
+        result.set_production_output_bundling(super::production_output::astro_package_bundling(
+            pkg, root,
+        ));
+        result
+    }
+
+    fn resolve_config(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+    ) -> PluginResult {
         let config_path = ast.path;
         let source = ast.source;
         let mut result = PluginResult::default();
@@ -106,8 +148,13 @@ define_plugin! {
         for value in starlight_file_values(ast) {
             add_starlight_file_value(&mut result, &value, config_path, root);
         }
+        result.set_config_production_output_bundling(
+            config_path,
+            root,
+            super::production_output::astro_config_bundling(ast),
+        );
         result
-    },
+    }
 }
 
 const STARLIGHT_PACKAGE: &str = "@astrojs/starlight";

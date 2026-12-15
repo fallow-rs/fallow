@@ -90,6 +90,20 @@ pub fn find_merged_config_objects<'a>(program: &'a Program<'a>) -> Vec<&'a Objec
     objects
 }
 
+/// The objects of a `mergeConfig(...)` call in argument order, with the same
+/// rules as an exported merge. Empty when `call` is not a `mergeConfig` call.
+pub fn merge_call_objects<'a>(
+    program: &'a Program<'a>,
+    call: &'a CallExpression<'a>,
+) -> Vec<&'a ObjectExpression<'a>> {
+    if !is_merge_config_callee(&call.callee) {
+        return Vec::new();
+    }
+    let mut collector = MergeCollector::new(program);
+    collector.arguments(call, MAX_CONFIG_WRAPPER_DEPTH, MAX_VARIABLE_HOPS);
+    collector.objects
+}
+
 fn find_exported_merge_call<'a>(program: &'a Program<'a>) -> Option<&'a CallExpression<'a>> {
     program.body.iter().find_map(|stmt| match stmt {
         Statement::ExportDefaultDeclaration(decl) => decl

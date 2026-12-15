@@ -232,6 +232,15 @@ impl BaselineFile {
                 }
             }
         }
+        // Early v4 containers omitted the identity for syntactic analysis.
+        // A type-aware identity needs the original analysis metadata.
+        if let Some(section) = root.get_mut("dead_code")
+            && section.get("analysis_identity").is_none()
+            && section.pointer("/settings/type_aware") == Some(&Value::Bool(false))
+        {
+            section["analysis_identity"] = json!(SemanticAnalysisIdentity::syntactic());
+            changed = true;
+        }
         if changed {
             serde_json::to_string_pretty(&source)
                 .map(Some)

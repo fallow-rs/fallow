@@ -1,0 +1,5 @@
+{
+  "name": "issue-6547-package-augmentation",
+  "private": true,
+  "workspaces": ["packages/*", "apps/*"]
+}

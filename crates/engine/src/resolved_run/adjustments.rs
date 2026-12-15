@@ -35,7 +35,7 @@ fallow_types::flag_set! {
 /// or the run settings that identify the project.
 ///
 /// ```compile_fail,E0560
-/// use fallow_engine::resolved_run::SessionAdjustments;
+/// use crate::resolved_run::SessionAdjustments;
 /// let _ = SessionAdjustments { production: true, ..Default::default() };
 /// ```
 #[derive(Default)]
@@ -83,6 +83,7 @@ impl SessionAdjustments {
         if let Some((packs, sources)) = self.rule_packs {
             config.rule_packs = packs;
             config.rule_pack_sources = sources;
+            config.production_excluded_files = fallow_config::ProductionExcludedFiles::default();
         }
         if let Some(snapshot) = self.analysis_snapshot {
             config.analysis_snapshot = snapshot;

@@ -438,14 +438,14 @@ fn render_saved_ci_target(
     output: OutputFormat,
     mutation: Option<MutationSurface<'_>>,
 ) -> ExitCode {
-    let issues = match crate::report::codeclimate::envelope_codeclimate_findings_with_config(
+    let findings = match crate::report::codeclimate::envelope_codeclimate_findings_with_config(
         kind,
         envelope,
         root,
         report_config,
         resolver,
     ) {
-        Ok(issues) => issues,
+        Ok(findings) => findings,
         Err(error) => {
             return crate::emit_known_failure(
                 &error,
@@ -482,24 +482,26 @@ fn render_saved_ci_target(
     );
     let status_message = status_message.as_deref();
     let config_patterns = crate::report::config_pattern_text::envelope_diagnostics(envelope);
+    let audit_gate = (kind == EnvelopeKind::Audit)
+        .then(|| crate::report::ci::review::AuditGatePolicy::from_audit_envelope(envelope))
+        .flatten();
     let review_notes = crate::report::ci::review::ReviewSummaryNotes {
         message: status_message,
         config_patterns: &config_patterns,
-        audit_gate: (kind == EnvelopeKind::Audit)
-            .then(|| crate::report::ci::review::AuditGatePolicy::from_audit_envelope(envelope))
-            .flatten(),
+        audit_gate,
     };
     match target {
         ReportTarget::PrComment(_) => {
             crate::report::ci::pr_comment::print_pr_comment_with_mutation(
                 command,
                 provider,
-                &issues,
+                &findings,
                 conclusion,
                 crate::report::ci::pr_comment::PrCommentStatus {
                     message: status_message,
                     gates: &crate::report::gate_outcome_text::gate_rows(envelope),
                     config_patterns: &config_patterns,
+                    audit_gate,
                 },
                 mutation,
             )
@@ -507,7 +509,7 @@ fn render_saved_ci_target(
         ReportTarget::Review(_) => crate::report::ci::review::print_review_envelope_with_mutation(
             command,
             provider,
-            &issues,
+            &findings,
             conclusion,
             review_notes,
             mutation,
@@ -1169,11 +1171,17 @@ fn saved_group_resolver(
         .or(discovered.as_ref())
         .and_then(|config| config.workspaces.as_ref())
         .map_or(&[][..], |workspaces| workspaces.patterns.as_slice());
+    let ignore_workspaces = explicit
+        .as_ref()
+        .or(discovered.as_ref())
+        .map(|config| fallow_config::IgnoreWorkspacesMatcher::compile(&config.ignore_workspaces))
+        .unwrap_or_default();
     crate::runtime_support::build_ownership_resolver_for_mode(
         grouped_by,
         root,
         codeowners,
         workspace_patterns,
+        &ignore_workspaces,
         output,
     )
 }

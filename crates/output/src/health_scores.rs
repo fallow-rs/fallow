@@ -41,8 +41,11 @@ pub const MI_DENSITY_MIN_LINES: f64 = 50.0;
 /// snapshots that lack the density fields fall back to the v1 aggregators.
 /// v3 counts only hotspots meeting [`HOTSPOT_SCORE_THRESHOLD`] against the
 /// top-1% file population, rather than penalizing every positive ranked entry.
+/// v4 marks the cognitive complexity change (#6653) that removes React
+/// hook-density and prop-count weight from `FunctionComplexity::cognitive`,
+/// resetting health score trend comparisons across this change.
 /// See `engine::vital_signs` for the full penalty formula.
-pub const HEALTH_SCORE_FORMULA_VERSION: u32 = 3;
+pub const HEALTH_SCORE_FORMULA_VERSION: u32 = 4;
 
 /// Formula version for the styling-health score (the CSS / design-system axis).
 /// Bumped independently of [`HEALTH_SCORE_FORMULA_VERSION`] whenever the styling
@@ -344,7 +347,8 @@ pub fn summarize_coverage_source_consistency(
 /// Per-component React hook profile derived from the cached `hook_uses` IR at
 /// the health layer. Descriptive context that refines the bare
 /// [`ComplexityViolation::react_hook_count`] headline with a per-kind breakdown
-/// and the maximum `useEffect` dependency-array arity.
+/// and the maximum effect dependency-array arity (`useEffect`,
+/// `useLayoutEffect`, `useInsertionEffect`).
 ///
 /// Attached only when at least one component-scope hook was attributed to the
 /// function, so non-React findings stay byte-identical on the wire. The
@@ -356,33 +360,41 @@ pub fn summarize_coverage_source_consistency(
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ReactHookProfile {
-    /// `useState` call count attributed to this component.
+    /// `useState` and `useReducer` call count attributed to this component.
     pub state: u16,
-    /// `useEffect` call count attributed to this component.
+    /// `useEffect`, `useLayoutEffect`, and `useInsertionEffect` call count
+    /// attributed to this component.
     pub effect: u16,
     /// `useMemo` call count attributed to this component.
     pub memo: u16,
     /// `useCallback` call count attributed to this component.
     pub callback: u16,
+    /// Other built-in React or Preact hook call count (`useRef`, `useContext`,
+    /// `useId`, and other standard built-in hooks) attributed to this
+    /// component. Omitted when zero.
+    #[serde(default, skip_serializing_if = "is_zero_u16")]
+    pub builtin: u16,
     /// Custom `use*` hook call count attributed to this component.
     pub custom: u16,
-    /// Largest `useEffect` dependency-array arity over the attributed effects
-    /// that carry a literal deps array. `None` when no attributed `useEffect`
-    /// had a literal array (absent or non-literal deps; ADR-001 syntactic-only,
-    /// so absence does NOT mean "no coupling").
+    /// Largest `useEffect` / `useLayoutEffect` / `useInsertionEffect`
+    /// dependency-array arity over the attributed effects that carry a literal
+    /// deps array. `None` when no attributed effect had a literal array (absent
+    /// or non-literal deps; ADR-001 syntactic-only, so absence does NOT mean
+    /// "no coupling").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_effect_dep_arity: Option<u32>,
 }
 
 impl ReactHookProfile {
     /// Total component-scope hooks attributed (state + effect + memo + callback
-    /// + custom). Used to gate whether the profile is surfaced at all.
+    /// + builtin + custom). Used to gate whether the profile is surfaced at all.
     #[must_use]
     pub fn total(&self) -> u16 {
         self.state
             .saturating_add(self.effect)
             .saturating_add(self.memo)
             .saturating_add(self.callback)
+            .saturating_add(self.builtin)
             .saturating_add(self.custom)
     }
 
@@ -436,8 +448,8 @@ pub struct ComplexityViolation {
     /// Descriptive hotspot context; omitted when zero.
     #[serde(default, skip_serializing_if = "is_zero_u16")]
     pub react_prop_count: u16,
-    /// Per-kind React hook breakdown (state/effect/memo/callback/custom) plus
-    /// the max `useEffect` dependency-array arity, derived from the cached
+    /// Per-kind React hook breakdown (state/effect/memo/callback/builtin/custom)
+    /// plus the max effect dependency-array arity, derived from the cached
     /// `hook_uses` IR at the health layer. Descriptive refinement of
     /// `react_hook_count`; present only when at least one component-scope hook
     /// was attributed, so non-React findings stay byte-identical.

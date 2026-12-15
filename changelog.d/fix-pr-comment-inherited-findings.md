@@ -1,0 +1,3 @@
+### Fixed
+
+- **Audit PR comments follow the verdict and separate inherited findings under `--gate new-only`.** Both `pr-comment-github` and `pr-comment-gitlab` (live `fallow audit` and saved `fallow report --from`) now follow the audit verdict for the heading and Check Run title, exclude ungated inherited findings from blocking counts, category tables, and Check Run annotations, and list them in a separate collapsed `Inherited` section in the `default` and `details` layouts. Non-gating worsened findings under `--worsened warn` render as warnings under `Review needed`. (Closes [#6637](https://github.com/fallow-rs/fallow/issues/6637))

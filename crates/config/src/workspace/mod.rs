@@ -1,5 +1,6 @@
 mod deno_json;
 mod diagnostics;
+mod ignore_filter;
 mod link_dependencies;
 mod manifest_cache;
 mod missing_pattern_dirs;
@@ -25,6 +26,13 @@ pub use deno_json::{
     load_root_deno_workspace_patterns, probe_dir_manifest,
 };
 pub use diagnostics::*;
+#[cfg(test)]
+use ignore_filter::mark_internal_dependencies;
+use ignore_filter::mark_internal_dependencies_only;
+pub use ignore_filter::{
+    discover_workspaces_for_patterns_and_ignores, discover_workspaces_with_config,
+    refresh_ignore_workspaces_snapshot,
+};
 use link_dependencies::collect_link_dependency_workspaces;
 use manifest_cache::{ManifestCache, load_member_package_manifest_cached};
 use missing_pattern_dirs::missing_dir_patterns;
@@ -46,7 +54,10 @@ pub use pnpm_overrides::{
 };
 pub use pnpm_workspace::*;
 pub use tsconfig::*;
-pub use undeclared::{find_undeclared_workspaces, find_undeclared_workspaces_with_ignores};
+pub use undeclared::{
+    find_undeclared_workspaces, find_undeclared_workspaces_with_ignores,
+    find_undeclared_workspaces_with_workspace_ignores,
+};
 pub use workspace_config::{WorkspaceConfig, WorkspaceSettings};
 
 /// Discovered workspace info from package.json, deno.json, pnpm-workspace.yaml,
@@ -122,6 +133,7 @@ pub fn discover_workspaces_serial(root: &Path) -> Vec<WorkspaceInfo> {
         root,
         &crate::IgnorePatternSet::empty(),
         &[],
+        &crate::IgnoreWorkspacesMatcher::default(),
         WorkspaceIo::Serial,
     )
     .map(|(workspaces, _)| workspaces)
@@ -135,14 +147,11 @@ pub fn discover_workspaces_with_patterns(
     root: &Path,
     extra_patterns: &[String],
 ) -> Vec<WorkspaceInfo> {
-    collect_workspaces_and_diagnostics(
+    discover_workspaces_for_patterns_and_ignores(
         root,
-        &crate::IgnorePatternSet::empty(),
         extra_patterns,
-        WorkspaceIo::Parallel,
+        &crate::IgnoreWorkspacesMatcher::empty(),
     )
-    .map(|(workspaces, _)| workspaces)
-    .unwrap_or_default()
 }
 
 /// Discover workspace packages and return any diagnostics produced along the
@@ -193,16 +202,12 @@ pub fn discover_workspaces_with_diagnostics_and_patterns(
     ignore_patterns: &crate::IgnorePatternSet,
     extra_patterns: &[String],
 ) -> Result<(Vec<WorkspaceInfo>, Vec<WorkspaceDiagnostic>), WorkspaceLoadError> {
-    crate::clear_project_scope_bases();
-    let (workspaces, diagnostics) = collect_workspaces_and_diagnostics(
+    discover_workspaces_with_config(
         root,
         ignore_patterns,
         extra_patterns,
-        WorkspaceIo::Parallel,
-    )?;
-    emit_diagnostics(root, &diagnostics);
-
-    Ok((workspaces, diagnostics))
+        &crate::IgnoreWorkspacesMatcher::empty(),
+    )
 }
 
 /// Collect workspaces and diagnostics without emitting `tracing::warn!`.
@@ -230,6 +235,7 @@ fn collect_workspaces_and_diagnostics(
     root: &Path,
     ignore_patterns: &crate::IgnorePatternSet,
     extra_patterns: &[String],
+    ignore_workspaces: &crate::IgnoreWorkspacesMatcher,
     io: WorkspaceIo,
 ) -> Result<(Vec<WorkspaceInfo>, Vec<WorkspaceDiagnostic>), WorkspaceLoadError> {
     let mut diagnostics = Vec::new();
@@ -281,7 +287,15 @@ fn collect_workspaces_and_diagnostics(
     }
 
     permute(&mut workspaces, PermutationSite::Workspaces);
-    mark_internal_dependencies(&mut workspaces);
+    let aliases = ignore_filter::dedupe_with_aliases(&mut workspaces);
+    ignore_filter::apply_ignore_workspaces(
+        root,
+        ignore_workspaces,
+        &mut workspaces,
+        aliases,
+        &mut diagnostics,
+    );
+    mark_internal_dependencies_only(&mut workspaces);
     let workspaces = workspaces.into_iter().map(|(ws, _)| ws).collect();
     Ok((
         workspaces,
@@ -664,30 +678,6 @@ fn collect_shallow_workspace_candidate(
         },
         dep_names,
     ));
-}
-
-/// Deduplicate workspaces by canonical path and mark internal dependencies.
-///
-/// Overlapping sources (npm workspaces + tsconfig references pointing to the same
-/// directory) are collapsed. npm-discovered entries take precedence (they appear first).
-/// Workspaces depended on by other workspaces are marked as `is_internal_dependency`.
-fn mark_internal_dependencies(workspaces: &mut Vec<(WorkspaceInfo, Vec<String>)>) {
-    {
-        let mut seen = rustc_hash::FxHashSet::default();
-        workspaces.retain(|(ws, _)| {
-            let canonical = dunce::canonicalize(&ws.root).unwrap_or_else(|_| ws.root.clone());
-            seen.insert(canonical)
-        });
-    }
-
-    let all_dep_names: rustc_hash::FxHashSet<String> = workspaces
-        .iter()
-        .flat_map(|(_, deps)| deps.iter().cloned())
-        .collect();
-
-    for (ws, _) in &mut *workspaces {
-        ws.is_internal_dependency = all_dep_names.contains(&ws.name);
-    }
 }
 
 /// Extract the directory name as a string, for workspace name fallback.
@@ -2194,5 +2184,7 @@ mod tests {
             "{diagnostic:?}"
         );
     }
+
+    mod ignore_workspaces_tests;
     mod layout_tests;
 }

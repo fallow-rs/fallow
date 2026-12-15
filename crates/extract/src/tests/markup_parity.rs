@@ -106,6 +106,7 @@ fn facts(info: &ModuleInfo) -> FactView {
             type_member_types,
             namespace_object_aliases,
             callee_uses,
+            declaration_scope,
             triple_slash_reference_paths,
             effect_facts,
         ];
