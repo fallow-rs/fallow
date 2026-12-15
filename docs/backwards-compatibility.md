@@ -1678,11 +1678,16 @@ The command writes each file in the format that v4 reads:
   `boundary-violation`, `boundary-coverage` and `boundary-call-violation`,
   except a rule that has its own key. `require-suppression-reason` becomes
   `missing-suppression-reason`.
+- The `duplicates` section becomes `duplication`. `baselines.dupes`,
+  `audit.dupes` and `production.dupes` become `baselines.duplication`,
+  `audit.duplication` and `production.duplication`.
 - `baselines.deadCode` becomes `baselines.dead_code`, and
-  `workspaces.packages` becomes `workspaces.patterns`.
-- Baseline files use snake_case names, for example the `dead_code` section
-  and `type_aware`.
-- Regression files use schema 3 with a `dead_code` section. The command
+  `workspaces.packages` becomes `workspaces.patterns`. A renamed key keeps
+  its place and its comments.
+- Baseline files use snake_case names and the sections `dead_code`,
+  `health` and `duplication`.
+- Regression files use schema 3 with the sections `dead_code` and
+  `duplication`. The dead-code total is `total_findings`. The command
   upgrades `fallow-regression.json` and the file of
   `--regression-baseline <path>`.
 

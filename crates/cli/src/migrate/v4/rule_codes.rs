@@ -27,6 +27,17 @@ fn v4_keys(key: &str) -> Vec<&str> {
     if codes.is_empty() { vec![key] } else { codes }
 }
 
+/// The main v4 key of a v3 rule key that v4 renames.
+pub(super) fn v4_name(key: &str) -> Option<&'static str> {
+    if let Some((_, new)) = RENAMED_CODES.iter().find(|(old, _)| *old == key) {
+        return Some(new);
+    }
+    ISSUE_KIND_META
+        .iter()
+        .find(|meta| meta.config_key == Some(key) && meta.code != key)
+        .map(|meta| meta.code)
+}
+
 /// How a v3 run reads a v4 key.
 enum V3Key {
     Same,
@@ -61,8 +72,7 @@ pub(super) fn needs_upgrade(config: &Value) -> bool {
         v4_keys(key).first() != Some(&key.as_str())
             || (!KNOWN_RULE_NAMES.contains(&key.as_str()) && matches!(v3_key(key), V3Key::Same))
     };
-    config.pointer("/baselines/deadCode").is_some()
-        || config.pointer("/workspaces/packages").is_some()
+    super::config_names::has_v3_names(config)
         || rules.any(|rules| {
             rules
                 .as_object()

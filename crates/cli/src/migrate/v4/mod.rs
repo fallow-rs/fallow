@@ -1,4 +1,5 @@
 mod config;
+mod config_names;
 mod files;
 mod invocation_files;
 pub mod invocations;
@@ -118,11 +119,6 @@ fn settings(mut copy: Value) -> Result<FallowConfig, String> {
             _ => {}
         }
     }
-    if let Some(paths) = copy.get_mut("baselines").and_then(Value::as_object_mut)
-        && let Some(path) = paths.remove("dead_code")
-    {
-        paths.insert("deadCode".into(), path);
-    }
     serde_json::from_value(copy).map_err(|e| format!("Invalid Fallow config: {e}"))
 }
 
@@ -151,13 +147,15 @@ fn plan(
     } else {
         before.clone()
     };
-    // A repeat run reads the v4 rule keys with their v3 names.
+    // The migration works on the v3 names, so a repeat run can read a
+    // migrated config. The v4 names replace them before the write.
+    config_names::to_v3(&mut effective)?;
     rule_codes::to_v3(&mut effective)?;
     let mut settings = settings(effective.clone())?;
     let mut after = before.clone();
+    config_names::to_v3(&mut after)?;
     let extras = rule_codes::to_v3(&mut after)?;
     config::upgrade(&mut after, &effective, &settings, preserve, &mut plan.notes)?;
-    rule_codes::to_v4(&mut after, extras)?;
     if let Some(baseline) = settings
         .regression
         .as_ref()
@@ -199,12 +197,19 @@ fn plan(
     }
     add_baselines(&mut plan, &settings, &after, &mut clones)?;
     invocation_files::add(&mut plan)?;
+    rule_codes::to_v4(&mut after, extras)?;
+    config_names::to_v4(&mut after)?;
     if before != after {
         file.after = render_config_edits(
             &file.before,
             format,
             before.as_object().ok_or("Expected a config object")?,
             after.as_object().ok_or("Expected a config object")?,
+            &|key| {
+                config_names::v4_name(key)
+                    .or_else(|| rule_codes::v4_name(key))
+                    .map(str::to_owned)
+            },
         )
         .map_err(|e| e.to_string())?;
         if parse(&file.after, format)? != after {

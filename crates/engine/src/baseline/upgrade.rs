@@ -35,7 +35,7 @@ pub fn upgrade_baseline(
     let name = match kind {
         BaselineKind::DeadCode => "dead_code",
         BaselineKind::Health => "health",
-        BaselineKind::Dupes => "dupes",
+        BaselineKind::Dupes => "duplication",
     };
     if value.get("version").is_some() {
         return upgrade_container(value, name);
@@ -65,18 +65,21 @@ fn render(file: &Value) -> Result<String, String> {
 }
 
 /// Rename the members of a version 4 file from an earlier v3 build. Only the
-/// section name and the settings change. The keys of finding maps are paths.
+/// section names and the settings change. The keys of finding maps are paths.
 fn upgrade_container(mut value: Value, name: &str) -> Result<Option<String>, String> {
     let invalid = || format!("Expected a version 4 baseline with a {name} section");
     if value["version"] != 4 {
         return Err(invalid());
     }
     let root = value.as_object_mut().ok_or_else(invalid)?;
-    let mut changed = root.contains_key("deadCode");
-    if let Some(section) = root.remove("deadCode")
-        && root.insert("dead_code".into(), section).is_some()
-    {
-        return Err("Conflicting dead-code sections".into());
+    let mut changed = false;
+    for (old, new) in [("deadCode", "dead_code"), ("dupes", "duplication")] {
+        if let Some(section) = root.remove(old) {
+            if root.insert(new.into(), section).is_some() {
+                return Err(format!("Conflicting {old} and {new} sections"));
+            }
+            changed = true;
+        }
     }
     if !root
         .get(name)
@@ -87,7 +90,7 @@ fn upgrade_container(mut value: Value, name: &str) -> Result<Option<String>, Str
     if let Some(section) = root.get_mut("dead_code") {
         changed |= rename_suppression_kinds(section);
     }
-    for section in ["dead_code", "health", "dupes"] {
+    for section in ["dead_code", "health", "duplication"] {
         if let Some(settings) = root
             .get_mut(section)
             .and_then(|section| section.get_mut("settings"))
@@ -111,7 +114,7 @@ fn upgrade_container(mut value: Value, name: &str) -> Result<Option<String>, Str
                     .ok_or_else(|| "Unknown dead-code identity scheme".to_owned())
             }),
             "health" => decode::<HealthBaselineData>(data).map(drop),
-            "dupes" => decode::<DuplicationBaselineData>(data).map(drop),
+            "duplication" => decode::<DuplicationBaselineData>(data).map(drop),
             _ => Ok(()),
         };
         checked.map_err(|error| format!("Invalid {section} section: {error}"))?;
@@ -394,6 +397,8 @@ mod tests {
     }
 
     // The fixtures are files that the v4 binary saved with a default config.
+    // The duplication fixture has the section name of the v4 duplication
+    // rename.
     #[test]
     fn upgraded_files_use_the_v4_member_names() {
         for (kind, v3, v4) in [
@@ -413,7 +418,7 @@ mod tests {
             (
                 BaselineKind::Dupes,
                 json!({"kind":"dupes","normalized_clone_fingerprints":[]}),
-                include_str!("v4_fixtures/dupes.json"),
+                include_str!("v4_fixtures/duplication.json"),
             ),
         ] {
             let upgraded: Value =
@@ -422,7 +427,7 @@ mod tests {
             let name = match kind {
                 BaselineKind::DeadCode => "dead_code",
                 BaselineKind::Health => "health",
-                BaselineKind::Dupes => "dupes",
+                BaselineKind::Dupes => "duplication",
             };
             assert_eq!(
                 shape(&upgraded)

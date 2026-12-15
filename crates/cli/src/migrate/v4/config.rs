@@ -62,28 +62,7 @@ pub(super) fn upgrade(
         .as_object_mut()
         .ok_or("Expected a config object")?
         .remove("regression");
-    rename_keys(config)?;
     upgrade_duplicates(config, settings)?;
-    Ok(())
-}
-
-/// Rename the v3 keys that the v4 config reader refuses.
-fn rename_keys(config: &mut Value) -> Result<(), String> {
-    for (section, old, new) in [
-        ("workspaces", "packages", "patterns"),
-        ("baselines", "deadCode", "dead_code"),
-    ] {
-        if let Some(fields) = config.get_mut(section).and_then(Value::as_object_mut)
-            && let Some(value) = fields.remove(old)
-            && fields
-                .insert(new.into(), value.clone())
-                .is_some_and(|prior| prior != value)
-        {
-            return Err(format!(
-                "Conflicting {section}.{old} and {section}.{new} values"
-            ));
-        }
-    }
     Ok(())
 }
 
@@ -166,11 +145,6 @@ fn move_paths(config: &mut Value, notes: &mut Vec<String>) -> Result<(), String>
         if path.is_null() {
             continue;
         }
-        let name = if name == "deadCode" {
-            "dead_code"
-        } else {
-            name
-        };
         let paths = section(config, "baselines")?;
         if paths
             .insert(name.into(), path.clone())

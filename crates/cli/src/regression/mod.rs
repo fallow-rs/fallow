@@ -60,10 +60,11 @@ pub fn external_baseline(
     upgrade_external_baseline(&source)?.ok_or_else(|| "Cannot convert the regression counts".into())
 }
 
-/// Convert a schema 1 or 2 regression file to the schema 3 file that v4
-/// reads. Schema 3 names the dead-code counts `dead_code`, not `check`. The
-/// conversion keeps the timestamp, the analysis identity and all other counts.
-/// A schema 3 file needs no edit.
+/// Convert a regression file to the schema 3 file that v4 reads. Schema 3
+/// has the members `dead_code` (v3: `check`), `duplication` (v3: `dupes`) and
+/// `dead_code.total_findings` (v3: `total_issues`). The conversion keeps the
+/// timestamp, the analysis identity and all other counts. A schema 3 file
+/// from an earlier v3 build gets the same names.
 ///
 /// # Errors
 ///
@@ -71,34 +72,53 @@ pub fn external_baseline(
 pub fn upgrade_external_baseline(source: &str) -> Result<Option<String>, String> {
     let invalid = |detail: String| {
         format!(
-            "Expected a regression baseline with schema_version 1 or 2 ({detail}). Save the counts again with fallow v3 on the original revision."
+            "Expected a regression baseline with schema_version 1, 2 or 3 ({detail}). Save the counts again with fallow v3 on the original revision."
         )
     };
     let mut file: serde_json::Value = serde_json::from_str(source).map_err(|e| e.to_string())?;
     let fields = file
         .as_object_mut()
         .ok_or_else(|| invalid("not an object".into()))?;
-    match fields
+    let mut changed = match fields
         .get("schema_version")
         .and_then(serde_json::Value::as_u64)
     {
-        Some(3) if !fields.contains_key("check") => return Ok(None),
-        Some(1 | 2) => {}
-        _ => return Err(invalid("unknown schema_version".into())),
-    }
-    // The v3 reader checks the metadata and the shape of the counts.
-    serde_json::from_str::<counts::RegressionBaseline>(source)
-        .map_err(|error| invalid(error.to_string()))?;
-    match fields.remove("check") {
-        None | Some(serde_json::Value::Null) => {}
-        Some(check) if !check.is_object() => {
-            return Err(invalid("check is not an object".into()));
+        Some(3) if !fields.contains_key("check") => false,
+        Some(1 | 2) => {
+            // The v3 reader checks the metadata and the shape of the counts.
+            serde_json::from_str::<counts::RegressionBaseline>(source)
+                .map_err(|error| invalid(error.to_string()))?;
+            true
         }
-        Some(check) => {
-            if fields.insert("dead_code".into(), check).is_some() {
-                return Err(invalid("conflicting dead_code counts".into()));
+        _ => return Err(invalid("unknown schema_version".into())),
+    };
+    for (old, new) in [("check", "dead_code"), ("dupes", "duplication")] {
+        match fields.remove(old) {
+            None => {}
+            Some(serde_json::Value::Null) => changed = true,
+            Some(counts) if !counts.is_object() => {
+                return Err(invalid(format!("{old} is not an object")));
+            }
+            Some(counts) => {
+                if fields.insert(new.into(), counts).is_some() {
+                    return Err(invalid(format!("conflicting {new} counts")));
+                }
+                changed = true;
             }
         }
+    }
+    if let Some(counts) = fields
+        .get_mut("dead_code")
+        .and_then(serde_json::Value::as_object_mut)
+        && let Some(total) = counts.remove("total_issues")
+    {
+        if counts.insert("total_findings".into(), total).is_some() {
+            return Err(invalid("conflicting total_findings counts".into()));
+        }
+        changed = true;
+    }
+    if !changed {
+        return Ok(None);
     }
     fields.insert("schema_version".into(), V4_SCHEMA_VERSION.into());
     serde_json::to_string_pretty(&file)
@@ -122,21 +142,25 @@ mod v4_tests {
         );
     }
 
+    // These are the v4 member names after the finding and duplication
+    // renames.
     #[test]
-    fn schema_1_and_2_files_get_the_v4_names() {
-        for version in [1, 2] {
+    fn v3_files_get_the_v4_names() {
+        let expected = serde_json::json!({"schema_version":3,"fallow_version":"3.0.0",
+            "timestamp":"2026-01-01T00:00:00Z","dead_code":{"total_findings":2,"unused_exports":2},
+            "duplication":{"clone_groups":1,"duplication_percentage":0.5},
+            "entry_weight":{"entries":[]}});
+        for version in [1, 2, 3] {
+            let counts = if version == 3 { "dead_code" } else { "check" };
             let old = serde_json::json!({"schema_version":version,"fallow_version":"3.0.0",
-                "timestamp":"2026-01-01T00:00:00Z","check":{"total_issues":2,"unused_exports":2},
+                "timestamp":"2026-01-01T00:00:00Z",(counts):{"total_issues":2,"unused_exports":2},
+                "dupes":{"clone_groups":1,"duplication_percentage":0.5},
                 "entry_weight":{"entries":[]}});
             let text = upgrade_external_baseline(&old.to_string())
                 .unwrap()
                 .unwrap();
             let file: serde_json::Value = serde_json::from_str(&text).unwrap();
-            assert_eq!(file["schema_version"], 3);
-            assert_eq!(file["dead_code"], old["check"]);
-            assert!(file.get("check").is_none());
-            assert_eq!(file["timestamp"], old["timestamp"]);
-            assert_eq!(file["entry_weight"], old["entry_weight"]);
+            assert_eq!(file, expected, "{version}");
             assert!(upgrade_external_baseline(&text).unwrap().is_none());
         }
         for invalid in [
@@ -144,6 +168,7 @@ mod v4_tests {
             r#"{"schema_version":2,"check":{}}"#,
             r#"{"schema_version":2,"fallow_version":"3.0.0","timestamp":"t","check":[]}"#,
             r#"{"schema_version":4,"dead_code":{}}"#,
+            r#"{"schema_version":3,"dupes":{},"duplication":{}}"#,
             r#"{"schema_version":2,"check":{},"dead_code":{}}"#,
             r#"{"schema_version":3,"check":{}}"#,
             "[]",
