@@ -168,7 +168,7 @@ impl MergedTsconfig {
     /// Read the config at `config_path` and its `extends` chain.
     ///
     /// Returns `None` when `config_path` does not read or parse. A problem in
-    /// a parent is in [`Self::issues`].
+    /// a parent is in [`Self::findings`].
     #[must_use]
     pub fn read(config_path: &Path) -> Option<Self> {
         ExtendsWalk::new().read(config_path, None)
