@@ -322,7 +322,7 @@ describe("Fallow VS Code extension", () => {
     // log. The awaited direct call is what we assert produced the expected argv.
     assert.ok(
       sidebarAnalysisCalls.some(
-        (entry) => entry.args.join(" ") === "--format json --quiet --skip health",
+        (entry) => entry.args.join(" ") === "--format json --quiet --skip-analyses health",
       ),
       "combined analysis should not pass package default duplication settings as overrides",
     );
@@ -345,7 +345,7 @@ describe("Fallow VS Code extension", () => {
       analysisCalls.some(
         (entry) =>
           entry.args.join(" ") ===
-          "--format json --quiet --skip health --dupes-mode mild --dupes-near --dupes-threshold 0 --dupes-min-tokens 80 --dupes-min-lines 8 --dupes-min-occurrences 3 --dupes-skip-local --dupes-cross-language --dupes-ignore-imports",
+          "--format json --quiet --skip-analyses health --dupes-mode mild --dupes-near --dupes-threshold 0 --dupes-min-tokens 80 --dupes-min-lines 8 --dupes-min-occurrences 3 --dupes-skip-local --dupes-cross-language --dupes-ignore-imports",
       ),
       "combined analysis should include configured duplication settings",
     );
@@ -365,7 +365,7 @@ describe("Fallow VS Code extension", () => {
       analysisCalls.some(
         (entry) =>
           entry.args.join(" ") ===
-          "--format json --quiet --skip health --changed-since origin/main",
+          "--format json --quiet --skip-analyses health --changed-since origin/main",
       ),
       "combined analysis should include --changed-since without package default duplication overrides",
     );
@@ -388,7 +388,7 @@ describe("Fallow VS Code extension", () => {
       analysisCalls.some(
         (entry) =>
           entry.command === "combined" &&
-          entry.args.join(" ") === "--format json --quiet --skip health --workspace pkg-a",
+          entry.args.join(" ") === "--format json --quiet --skip-analyses health --workspace pkg-a",
       ),
       "combined analysis should forward --workspace <name> for the selected workspace",
     );

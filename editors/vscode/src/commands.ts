@@ -40,6 +40,7 @@ import {
   countFindings,
   describeAnalysisFailure,
   RULE_FILTERS,
+  parseUnexpectedArgument,
   planDegradation,
   type CheckFindingKey,
 } from "./analysis-utils.js";
@@ -403,6 +404,18 @@ const execFallowTolerant = async (
       return await execFallow(binaryPath, args, cwd, options);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
+      const skipIndex = args.indexOf("--skip-analyses");
+      // Two builds can report the same version and accept different options.
+      // Keep health out of the sidebar on CLIs that only accept the v3 spelling.
+      if (
+        err instanceof FallowExecError &&
+        err.exitCode === 2 &&
+        skipIndex >= 0 &&
+        parseUnexpectedArgument(describeAnalysisFailure(err.stdout, message)) === "--skip-analyses"
+      ) {
+        args[skipIndex] = "--skip";
+        continue;
+      }
       const plan = planDegradation(message, args);
       if (plan.kind === "rethrow") {
         throw err;

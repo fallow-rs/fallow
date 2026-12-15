@@ -108,7 +108,7 @@ describe("buildAnalysisArgs", () => {
     ]);
   });
 
-  it.each(["3.59.0", "4.0.0"])("uses the analysis list with CLI %s", (cliVersion) => {
+  it.each(["3.58.0", "3.59.0", "4.0.0"])("uses the analysis list with CLI %s", (cliVersion) => {
     const { args } = buildAnalysisArgs({ ...baseOptions, cliVersion });
     expect(args.slice(-2)).toEqual(["--skip-analyses", "health"]);
   });
@@ -139,7 +139,7 @@ describe("buildAnalysisArgs", () => {
       "--format",
       "json",
       "--quiet",
-      "--skip",
+      "--skip-analyses",
       "health",
       "--dupes-mode",
       "mild",

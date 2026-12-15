@@ -147,11 +147,7 @@ export const appendProductionArgs = (
 export const buildAnalysisArgs = (
   options: AnalysisArgsOptions,
 ): BuiltCliArgs & { readonly needsDuplicationConfig?: boolean } => {
-  const skip =
-    options.cliVersion && compareVersions(options.cliVersion, "3.59.0") < 0
-      ? "--skip"
-      : "--skip-analyses";
-  const args = ["--format", "json", "--quiet", skip, "health"];
+  const args = ["--format", "json", "--quiet", "--skip-analyses", "health"];
   const skipped: SkippedCliCapability[] = [];
 
   appendProductionArgs(args, skipped, options.production, options.cliVersion);

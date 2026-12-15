@@ -816,6 +816,45 @@ describe("runAnalysis retry backoff", () => {
     });
   });
 
+  it("keeps health excluded when the CLI rejects the analysis list in JSON", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "fallow-vscode-skip-"));
+    const script = join(dir, "fallow-cli.js");
+    const logPath = join(dir, "spawn.log");
+    const error = JSON.stringify({
+      error: true,
+      message: "error: unexpected argument '--skip-analyses' found",
+    });
+    const output = JSON.stringify({ check: emptyCheck, duplication: emptyDuplication });
+    try {
+      await writeFile(
+        script,
+        [
+          "#!/usr/bin/env node",
+          "const fs = require('node:fs');",
+          `fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({ args: process.argv.slice(2) }) + '\\n');`,
+          "if (process.argv.includes('--skip-analyses')) {",
+          `  process.stdout.write(${JSON.stringify(error)});`,
+          "  process.exitCode = 2;",
+          "} else {",
+          `  process.stdout.write(${JSON.stringify(output)});`,
+          "}",
+        ].join("\n"),
+      );
+      await chmod(script, 0o755);
+      mockPathBinary = script;
+      mockBinaryVersions = { [script]: "3.58.0" };
+      setWorkspaceRoot(dir);
+      await runAnalysis(workspaceContext, undefined, { backoff: new AnalysisFailureBackoff() });
+      expect((await readSpawnLog(logPath)).map(({ args }) => args)).toEqual([
+        ["--format", "json", "--quiet", "--skip-analyses", "health"],
+        ["--format", "json", "--quiet", "--skip", "health"],
+      ]);
+    } finally {
+      setWorkspaceRoot(null);
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("runs analysis with the default max-file-size ceiling", async () => {
     const originalLimit = process.env.FALLOW_MAX_FILE_SIZE;
     const dir = await mkdtemp(join(tmpdir(), "fallow-vscode-analysis-env-"));
