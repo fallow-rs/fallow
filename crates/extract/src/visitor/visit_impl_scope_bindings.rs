@@ -896,9 +896,10 @@ impl ModuleInfoExtractor {
             self.path_sink_binding_stack.push(path_sink_scope);
             self.path_relative_binding_stack.push(path_relative_scope);
         }
+        let param_sink_bindings = self.collect_parameter_sink_bindings(params);
         self.nested_declaration_stack.push(scope);
         self.const_specifiers.push_frame();
-        self.push_scoped_alias_frames();
+        self.push_scoped_alias_frames_with_sink_bindings(param_sink_bindings);
         self.scoped_non_instance_bindings.push(non_instance_scope);
         self.scoped_namespace_binding_names
             .push(FxHashSet::default());
