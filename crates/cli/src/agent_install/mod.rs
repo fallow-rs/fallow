@@ -317,41 +317,64 @@ fn slashes(path: &Path) -> String {
     path.display().to_string().replace('\\', "/")
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`AgentInstallOptions`].
+    pub struct AgentInstallFlags {
+        /// True when `--root` was passed explicitly; otherwise the git toplevel wins.
+        ROOT_EXPLICIT,
+        USER,
+        DRY_RUN,
+        FORCE,
+        APPROVE,
+        GITIGNORE_CLAUDE,
+    }
+}
+
 /// Options for `fallow agent install`.
 pub struct AgentInstallOptions<'a> {
     pub root: &'a Path,
-    /// True when `--root` was passed explicitly; otherwise the git toplevel wins.
-    pub root_explicit: bool,
+    /// Flags for this request.
+    pub flags: AgentInstallFlags,
     pub harnesses: &'a [HarnessArg],
-    pub user: bool,
     pub without: &'a [Step],
-    pub dry_run: bool,
-    pub force: bool,
-    pub approve: bool,
-    pub gitignore_claude: bool,
     /// See [`crate::setup_hooks::SetupHooksOptions::strict`].
     pub strict: Option<bool>,
+}
+
+fallow_types::flag_set! {
+    /// Flags for [`AgentUninstallOptions`].
+    pub struct AgentUninstallFlags {
+        ROOT_EXPLICIT,
+        USER,
+        DRY_RUN,
+        FORCE,
+    }
 }
 
 /// Options for `fallow agent uninstall`.
 pub struct AgentUninstallOptions<'a> {
     pub root: &'a Path,
-    pub root_explicit: bool,
+    /// Flags for this request.
+    pub flags: AgentUninstallFlags,
     pub harnesses: &'a [HarnessArg],
-    pub user: bool,
-    pub dry_run: bool,
-    pub force: bool,
+}
+
+fallow_types::flag_set! {
+    /// Flags for [`Ctx`].
+    pub struct CtxFlags {
+        USER,
+        DRY_RUN,
+        FORCE,
+        APPROVE,
+        GITIGNORE_CLAUDE,
+    }
 }
 
 /// Shared execution context for every step.
 pub struct Ctx {
     pub root: PathBuf,
     pub home: Option<PathBuf>,
-    pub user: bool,
-    pub dry_run: bool,
-    pub force: bool,
-    pub approve: bool,
-    pub gitignore_claude: bool,
+    pub flags: CtxFlags,
     pub strict: Option<bool>,
     pub mode: Mode,
 }
@@ -360,7 +383,7 @@ impl Ctx {
     /// Base directory for a harness-owned file: `$HOME` under `--user`,
     /// otherwise the project root.
     pub fn scope_base(&self) -> Result<&Path, String> {
-        if self.user {
+        if self.flags.contains(CtxFlags::USER) {
             self.home.as_deref().ok_or_else(|| {
                 "Cannot resolve the user home directory; unset --user or set $HOME (or %USERPROFILE% on Windows).".to_string()
             })
@@ -374,7 +397,7 @@ impl Ctx {
     /// `--user`, because dotfile managers
     /// link the files in the home directory.
     pub fn symlink_on<'a>(&self, paths: impl IntoIterator<Item = &'a Path>) -> Option<PathBuf> {
-        if self.user {
+        if self.flags.contains(CtxFlags::USER) {
             return None;
         }
         paths
@@ -383,7 +406,7 @@ impl Ctx {
     }
 
     pub const fn scope(&self) -> Scope {
-        if self.user {
+        if self.flags.contains(CtxFlags::USER) {
             Scope::Local
         } else {
             Scope::Shared
@@ -455,17 +478,22 @@ pub fn run_agent_install(
     output: fallow_config::OutputFormat,
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
-    let root = resolve_root(opts.root, opts.root_explicit);
+    let root = resolve_root(
+        opts.root,
+        opts.flags.contains(AgentInstallFlags::ROOT_EXPLICIT),
+    );
     let home = fallow_process::HostPaths::from_env().home;
     let (harnesses, detected, evidence) = select_harnesses(opts.harnesses, &root, home.as_deref());
     let ctx = Ctx {
         root: root.clone(),
         home,
-        user: opts.user,
-        dry_run: opts.dry_run,
-        force: opts.force,
-        approve: opts.approve,
-        gitignore_claude: opts.gitignore_claude,
+        flags: fallow_types::flag_set!(CtxFlags {
+            USER: opts.flags.contains(AgentInstallFlags::USER),
+            DRY_RUN: opts.flags.contains(AgentInstallFlags::DRY_RUN),
+            FORCE: opts.flags.contains(AgentInstallFlags::FORCE),
+            APPROVE: opts.flags.contains(AgentInstallFlags::APPROVE),
+            GITIGNORE_CLAUDE: opts.flags.contains(AgentInstallFlags::GITIGNORE_CLAUDE),
+        }),
         strict: opts.strict,
         mode: Mode::Install,
     };
@@ -481,7 +509,7 @@ pub fn run_agent_install(
     let mcp_command = if skip(Step::Mcp) {
         None
     } else {
-        let command = mcp::resolve_command(&root, ctx.user);
+        let command = mcp::resolve_command(&root, ctx.flags.contains(CtxFlags::USER));
         steps.extend(mcp::install(
             &ctx,
             &harnesses,
@@ -492,7 +520,7 @@ pub fn run_agent_install(
     };
     if !skip(Step::Hooks) {
         steps.extend(hooks::install(&ctx, &harnesses));
-        if !ctx.user
+        if !ctx.flags.contains(CtxFlags::USER)
             && harnesses.contains(&Harness::Codex)
             && mcp::is_nested_repository(&root, ctx.home.as_deref())
         {
@@ -503,7 +531,7 @@ pub fn run_agent_install(
     // `codex mcp add` writes a user-level entry, so the printed command uses
     // the user-level launcher, also in a project-scope install.
     let user_mcp_command = match &mcp_command {
-        Some(_) if !ctx.user && harnesses.contains(&Harness::Codex) => {
+        Some(_) if !ctx.flags.contains(CtxFlags::USER) && harnesses.contains(&Harness::Codex) => {
             mcp::resolve_user_command(&root)
         }
         _ => None,
@@ -515,7 +543,7 @@ pub fn run_agent_install(
         detected,
         McpCommands {
             entry: mcp_command.as_ref(),
-            user: if ctx.user {
+            user: if ctx.flags.contains(CtxFlags::USER) {
                 mcp_command.as_ref()
             } else {
                 user_mcp_command.as_ref()
@@ -532,7 +560,7 @@ pub fn run_agent_install(
         fallow_version: env!("CARGO_PKG_VERSION"),
         root: slashes(&root),
         mode: Mode::Install,
-        dry_run: opts.dry_run,
+        dry_run: opts.flags.contains(AgentInstallFlags::DRY_RUN),
         harnesses,
         detected,
         evidence,
@@ -548,17 +576,20 @@ pub fn run_agent_uninstall(
     output: fallow_config::OutputFormat,
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
-    let root = resolve_root(opts.root, opts.root_explicit);
+    let root = resolve_root(
+        opts.root,
+        opts.flags.contains(AgentUninstallFlags::ROOT_EXPLICIT),
+    );
     let home = fallow_process::HostPaths::from_env().home;
     let (harnesses, detected, evidence) = select_harnesses(opts.harnesses, &root, home.as_deref());
     let ctx = Ctx {
         root: root.clone(),
         home,
-        user: opts.user,
-        dry_run: opts.dry_run,
-        force: opts.force,
-        approve: false,
-        gitignore_claude: false,
+        flags: fallow_types::flag_set!(CtxFlags {
+            USER: opts.flags.contains(AgentUninstallFlags::USER),
+            DRY_RUN: opts.flags.contains(AgentUninstallFlags::DRY_RUN),
+            FORCE: opts.flags.contains(AgentUninstallFlags::FORCE),
+        }),
         strict: None,
         mode: Mode::Uninstall,
     };
@@ -575,7 +606,7 @@ pub fn run_agent_uninstall(
         fallow_version: env!("CARGO_PKG_VERSION"),
         root: slashes(&root),
         mode: Mode::Uninstall,
-        dry_run: opts.dry_run,
+        dry_run: opts.flags.contains(AgentUninstallFlags::DRY_RUN),
         harnesses,
         detected,
         evidence,
@@ -597,7 +628,9 @@ fn apply_dry_run_action(
     harnesses: &[Harness],
     steps: &[StepReport],
 ) -> Option<NextAction> {
-    if !opts.dry_run || !steps.iter().any(|step| step.status == StepStatus::Written) {
+    if !opts.flags.contains(AgentInstallFlags::DRY_RUN)
+        || !steps.iter().any(|step| step.status == StepStatus::Written)
+    {
         return None;
     }
     Some(NextAction {
@@ -620,7 +653,7 @@ fn apply_command(opts: &AgentInstallOptions<'_>, root: &Path, harnesses: &[Harne
         words.push("--harness".into());
         words.push(harness.as_str().into());
     }
-    if opts.user {
+    if opts.flags.contains(AgentInstallFlags::USER) {
         words.push("--user".into());
     }
     for step in opts.without {
@@ -628,9 +661,12 @@ fn apply_command(opts: &AgentInstallOptions<'_>, root: &Path, harnesses: &[Harne
         words.push(step.as_str().into());
     }
     for (set, flag) in [
-        (opts.force, "--force"),
-        (opts.approve, "--approve"),
-        (opts.gitignore_claude, "--gitignore-claude"),
+        (opts.flags.contains(AgentInstallFlags::FORCE), "--force"),
+        (opts.flags.contains(AgentInstallFlags::APPROVE), "--approve"),
+        (
+            opts.flags.contains(AgentInstallFlags::GITIGNORE_CLAUDE),
+            "--gitignore-claude",
+        ),
     ] {
         if set {
             words.push(flag.into());
@@ -642,7 +678,7 @@ fn apply_command(opts: &AgentInstallOptions<'_>, root: &Path, harnesses: &[Harne
         None => {}
     }
     let mut command = words.join(" ");
-    if opts.root_explicit {
+    if opts.flags.contains(AgentInstallFlags::ROOT_EXPLICIT) {
         command.push_str(&root_arg(root));
     }
     command
@@ -669,9 +705,18 @@ impl FollowUp<'_> {
     /// `fallow agent install --harness claude` with the scope of the run.
     fn claude_install(self, approve: bool) -> String {
         let opts = AgentInstallOptions {
-            approve: approve || self.opts.approve,
-            force: !approve && self.opts.force,
-            dry_run: false,
+            flags: self
+                .opts
+                .flags
+                .with_value(
+                    AgentInstallFlags::APPROVE,
+                    approve || self.opts.flags.contains(AgentInstallFlags::APPROVE),
+                )
+                .with_value(
+                    AgentInstallFlags::FORCE,
+                    !approve && self.opts.flags.contains(AgentInstallFlags::FORCE),
+                )
+                .without(AgentInstallFlags::DRY_RUN),
             ..*self.opts
         };
         apply_command(&opts, self.root, &[Harness::Claude])
@@ -679,7 +724,7 @@ impl FollowUp<'_> {
 
     /// The ` --root <path>` suffix when the run named its root.
     fn root_arg(self) -> String {
-        if self.opts.root_explicit {
+        if self.opts.flags.contains(AgentInstallFlags::ROOT_EXPLICIT) {
             root_arg(self.root)
         } else {
             String::new()
@@ -716,7 +761,7 @@ fn next_actions(
     if mcp.entry.is_some() {
         if let Some(command) = mcp.user
             && harnesses.contains(&Harness::Codex)
-            && !ctx.user
+            && !ctx.flags.contains(CtxFlags::USER)
         {
             next.push(NextAction {
                 id: "codex-mcp-add",
@@ -728,7 +773,7 @@ fn next_actions(
         }
         if let Some(command) = mcp.user
             && harnesses.contains(&Harness::Claude)
-            && ctx.user
+            && ctx.flags.contains(CtxFlags::USER)
         {
             next.push(NextAction {
                 id: "claude-mcp-add-user",

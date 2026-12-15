@@ -8,6 +8,7 @@
 //! (`stale` and `active`). The verdict was decided before the filter runs, so
 //! the exit code does not change.
 
+use crate::audit::AuditFlags;
 use std::process::ExitCode;
 
 use fallow_config::OutputFormat;
@@ -26,10 +27,15 @@ pub fn print_audit_report(
     // The file of `--json-file` is the complete report, as `--format json`
     // is, so it is written before `--quiet` filters the result.
     crate::json_file::write(|style| super::print_audit_json(result, style));
-    if opts.quiet && quiet_filters_format(opts.output) {
+    if opts.flags.contains(AuditFlags::QUIET) && quiet_filters_format(opts.output) {
         retain_actionable(result);
     }
-    super::print_audit_result_with_style(result, opts.quiet, opts.explain, json_style)
+    super::print_audit_result_with_style(
+        result,
+        opts.flags.contains(AuditFlags::QUIET),
+        opts.flags.contains(AuditFlags::EXPLAIN),
+        json_style,
+    )
 }
 
 /// Whether `--quiet` filters the report of this format. Machine formats

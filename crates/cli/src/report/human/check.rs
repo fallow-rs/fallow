@@ -1,3 +1,4 @@
+use super::HumanFlags;
 #[path = "check_component_health.rs"]
 mod component_health;
 #[path = "check_summary_footer.rs"]
@@ -195,13 +196,8 @@ pub(in crate::report) struct PrintHumanInput<'a> {
     pub root: &'a Path,
     pub rules: &'a RulesConfig,
     pub elapsed: Duration,
-    pub quiet: bool,
+    pub(in crate::report) flags: HumanFlags,
     pub top: Option<usize>,
-    pub show_explain_tip: bool,
-    pub explain: bool,
-    /// Whether a gate of this run fails it. Picks the mark of the final
-    /// status line.
-    pub run_fails: bool,
     /// Files an armed `parse-error` gate failed on; see [`clean_status_line`].
     pub failed_parse_files: usize,
     /// Where the architecture findings render.
@@ -235,27 +231,30 @@ fn clean_status_line(elapsed: Duration, failed_parse_files: usize) -> String {
 }
 
 pub(in crate::report) fn print_human(input: &PrintHumanInput<'_>) {
-    if !input.quiet {
+    if !input.flags.contains(HumanFlags::QUIET) {
         eprintln!();
         emit_config_quality_signal(input.results, input.root);
     }
 
     let total = input.results.total_issues();
-    print_explain_tip_if_tty(input.show_explain_tip && total > 0, input.quiet);
+    print_explain_tip_if_tty(
+        input.flags.contains(HumanFlags::SHOW_EXPLAIN_TIP) && total > 0,
+        input.flags.contains(HumanFlags::QUIET),
+    );
 
     let lines = build_layout_lines(&LayoutLinesInput {
         results: input.results,
         root: input.root,
         rules: input.rules,
         top: input.top,
-        explain: input.explain,
+        explain: input.flags.contains(HumanFlags::EXPLAIN),
         layout: input.architecture_layout,
     });
     for line in lines {
         outln!("{}", report_line(&line));
     }
 
-    if !input.quiet {
+    if !input.flags.contains(HumanFlags::QUIET) {
         print_human_footer(input, total);
     }
 }

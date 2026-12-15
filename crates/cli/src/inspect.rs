@@ -31,33 +31,40 @@ pub enum InspectTarget {
 /// Error text for an output format that inspect does not support.
 const UNSUPPORTED_FORMAT_MESSAGE: &str = "inspect supports --format json, human or compact";
 
+fallow_types::flag_set! {
+    /// Flags for [`InspectOptions`].
+    pub struct InspectFlags {
+        NO_CACHE,
+        /// `--allow-remote-extends`, passed to each child process.
+        ALLOW_REMOTE_EXTENDS,
+        QUIET,
+        /// OPT-IN: also run the best-effort symbol-level call chain
+        /// (`fallow trace`) and attach it as the `symbol_chain` evidence section.
+        /// Only meaningful for a SYMBOL target. Default off (best-effort, off the
+        /// ranked path).
+        SYMBOL_CHAIN,
+    }
+}
+
 pub struct InspectOptions<'a> {
     pub root: &'a Path,
     pub config_path: Option<&'a PathBuf>,
     pub output: OutputFormat,
     pub json_style: crate::json_style::JsonStyle,
-    pub no_cache: bool,
-    pub no_production: bool,
-    /// `--allow-remote-extends`, passed to each child process.
-    pub allow_remote_extends: bool,
+    /// Flags for this request.
+    pub flags: InspectFlags,
     /// Resolves the run of the command line for the in-process semantic
     /// evidence. `None` gives no semantic evidence. The child processes run
     /// on other threads, so the resolver is `Sync`.
     pub resolve: Option<&'a (dyn Fn() -> Result<ResolvedRun, ExitCode> + Sync)>,
     pub max_file_size: Option<u32>,
     pub threads: usize,
-    pub quiet: bool,
-    pub production: bool,
+    pub production: crate::dispatch::FlagOverride,
     pub workspace: Option<&'a Vec<String>>,
     pub target: InspectTarget,
     /// OPT-IN cache location for in-process target churn evidence. `None`
     /// keeps git-history analysis entirely off the default path.
     pub churn_cache_dir: Option<&'a Path>,
-    /// OPT-IN: also run the best-effort symbol-level call chain
-    /// (`fallow trace`) and attach it as the `symbol_chain` evidence section.
-    /// Only meaningful for a SYMBOL target. Default off (best-effort, off the
-    /// ranked path).
-    pub symbol_chain: bool,
     /// OPT-IN Fallow Cloud production evidence for a file target. `None`
     /// keeps the network entirely off the default path.
     pub cloud: Option<InspectCloudOptions>,
@@ -375,8 +382,7 @@ fn collect_semantic_evidence(
     let session =
         dead_code.open_session_adjusted(fallow_engine::resolved_run::SessionAdjustments {
             type_aware: Some(values.into_section(&config.type_aware)),
-            flags: SessionAdjustmentsFlags::empty()
-                .with(SessionAdjustmentsFlags::APPLY_TYPE_AWARE_DEFAULTS),
+            flags: SessionAdjustmentsFlags::APPLY_TYPE_AWARE_DEFAULTS,
             ..Default::default()
         });
     let config = session.config();
@@ -630,7 +636,7 @@ fn collect_target_churn_section(
         root: opts.root,
         target: Path::new(target_file),
         cache_dir: cache_dir.to_path_buf(),
-        no_cache: opts.no_cache,
+        no_cache: opts.flags.contains(InspectFlags::NO_CACHE),
         since: None,
         min_commits: None,
     };
@@ -696,7 +702,7 @@ fn build_symbol_chain_section(
     threads: usize,
     transport: &dyn ChildJsonTransport,
 ) -> Option<InspectEvidenceSection> {
-    if !opts.symbol_chain {
+    if !opts.flags.contains(InspectFlags::SYMBOL_CHAIN) {
         return None;
     }
     let export_name = target.export_name.as_deref()?;
@@ -768,7 +774,7 @@ fn emit_inspect_bundle(bundle: InspectOutput, opts: &InspectOptions<'_>, failed:
             report::emit_report_json(&value, "inspect", opts.json_style)
         }
         OutputFormat::Human => {
-            print_human(&bundle, opts.quiet);
+            print_human(&bundle, opts.flags.contains(InspectFlags::QUIET));
             ExitCode::SUCCESS
         }
         OutputFormat::Compact => {
@@ -1005,20 +1011,22 @@ fn build_child_args(
     if let Some(config) = opts.config_path {
         args.extend(["--config".to_string(), config.to_string_lossy().to_string()]);
     }
-    if opts.no_cache {
+    if opts.flags.contains(InspectFlags::NO_CACHE) {
         args.push("--no-cache".to_string());
     }
-    if opts.allow_remote_extends {
+    if opts.flags.contains(InspectFlags::ALLOW_REMOTE_EXTENDS) {
         args.push("--allow-remote-extends".to_string());
     }
-    if opts.no_production && command_name != Some("security") {
+    if opts.production == crate::dispatch::FlagOverride::Disable && command_name != Some("security")
+    {
         args.push("--no-production".to_string());
     }
     if let Some(max_file_size) = opts.max_file_size {
         args.extend(["--max-file-size".to_string(), max_file_size.to_string()]);
     }
     args.extend(["--threads".to_string(), threads.to_string()]);
-    if opts.production && command_name != Some("security") {
+    if opts.production == crate::dispatch::FlagOverride::Enable && command_name != Some("security")
+    {
         args.push("--production".to_string());
     }
     if let Some(workspace) = opts.workspace {
@@ -1391,20 +1399,16 @@ fn inspect_benchmark_options(root: &Path, threads: usize) -> InspectOptions<'_> 
         config_path: None,
         output: OutputFormat::Json,
         json_style: crate::json_style::JsonStyle::Compact,
-        no_cache: true,
-        no_production: true,
-        allow_remote_extends: false,
+        flags: InspectFlags::NO_CACHE.with(InspectFlags::QUIET),
         resolve: None,
         max_file_size: None,
         threads,
-        quiet: true,
-        production: false,
+        production: crate::dispatch::FlagOverride::Disable,
         workspace: None,
         target: InspectTarget::File {
             file: INSPECT_BENCH_TARGET.to_string(),
         },
         churn_cache_dir: None,
-        symbol_chain: false,
 
         cloud: None,
         type_aware: None,
@@ -1533,18 +1537,14 @@ mod tests {
             config_path,
             output: OutputFormat::Json,
             json_style: crate::json_style::JsonStyle::Compact,
-            no_cache: true,
-            no_production: true,
-            allow_remote_extends: false,
+            flags: InspectFlags::NO_CACHE.with(InspectFlags::QUIET),
             resolve: None,
             max_file_size: Some(2),
             threads: 3,
-            quiet: true,
-            production: false,
+            production: crate::dispatch::FlagOverride::Disable,
             workspace: None,
             target,
             churn_cache_dir: None,
-            symbol_chain: false,
 
             cloud: None,
             type_aware: None,
@@ -1649,9 +1649,12 @@ mod tests {
         let target = || InspectTarget::File {
             file: "src/api.ts".to_string(),
         };
-        let opts = InspectOptions {
-            allow_remote_extends: true,
-            ..inspect_options(&root, None, target())
+        let opts = {
+            let base = inspect_options(&root, None, target());
+            InspectOptions {
+                flags: base.flags.with(InspectFlags::ALLOW_REMOTE_EXTENDS),
+                ..base
+            }
         };
         for command in [dead_code_args("src/api.ts"), security_args("src/api.ts")] {
             let args = build_child_args(&opts, command, opts.threads);

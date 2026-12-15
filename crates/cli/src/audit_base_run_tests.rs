@@ -1,3 +1,4 @@
+use crate::audit::AuditFlags;
 use std::path::{Path, PathBuf};
 
 use rustc_hash::FxHashSet;
@@ -52,8 +53,8 @@ fn options<'a>(
     cache_dir: &'a Path,
 ) -> AuditOptions<'a> {
     let mut opts = audit_review_benchmark_options(root, config_path, cache_dir, 1);
-    opts.no_cache = false;
-    opts.brief = false;
+    opts.flags = opts.flags.without(AuditFlags::NO_CACHE);
+    opts.flags = opts.flags.without(AuditFlags::BRIEF);
     opts.changed_since = Some("HEAD");
     opts.production_dead_code = None;
     opts.production_health = None;

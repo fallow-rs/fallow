@@ -1,3 +1,4 @@
+use crate::setup_hooks::SetupHooksFlags;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -153,13 +154,14 @@ fn run_hooks_install(
                 &setup_hooks::SetupHooksOptions {
                     root,
                     agent,
-                    dry_run,
-                    force,
-                    user,
+                    flags: fallow_types::flag_set!(SetupHooksFlags {
+                        DRY_RUN: dry_run,
+                        FORCE: force,
+                        USER: user,
+                        GITIGNORE_CLAUDE: gitignore_claude,
+                    }),
                     home: None,
-                    gitignore_claude,
                     strict: setup_hooks::strict_choice(strict, no_strict),
-                    uninstall: false,
                 },
                 "fallow hooks install --target agent",
             )
@@ -202,13 +204,14 @@ fn run_hooks_uninstall(
             &setup_hooks::SetupHooksOptions {
                 root,
                 agent,
-                dry_run,
-                force,
-                user,
+                flags: fallow_types::flag_set!(SetupHooksFlags {
+                    DRY_RUN: dry_run,
+                    FORCE: force,
+                    USER: user,
+                    UNINSTALL: true,
+                }),
                 home: None,
-                gitignore_claude: false,
                 strict: None,
-                uninstall: true,
             },
             "fallow hooks uninstall --target agent",
         ),

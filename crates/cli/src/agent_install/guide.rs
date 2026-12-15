@@ -5,6 +5,7 @@
 //! content minus managed blocks. Uninstall deletes such a file only while the
 //! content still hashes to that value; otherwise only managed blocks go.
 
+use crate::agent_install::CtxFlags;
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
@@ -36,7 +37,7 @@ fn claude_import_end() -> String {
 
 pub fn install(ctx: &Ctx, harnesses: &[Harness]) -> Vec<StepReport> {
     let mut steps: Vec<StepReport> = Vec::new();
-    if ctx.user {
+    if ctx.flags.contains(CtxFlags::USER) {
         steps.push(
             StepReport::new(None, Step::Guide, StepStatus::Skipped, Scope::Local)
                 .reason(Reason::UserScopeUnsupported)
@@ -53,7 +54,7 @@ pub fn install(ctx: &Ctx, harnesses: &[Harness]) -> Vec<StepReport> {
 
 pub fn uninstall(ctx: &Ctx, harnesses: &[Harness]) -> Vec<StepReport> {
     let mut steps: Vec<StepReport> = Vec::new();
-    if ctx.user {
+    if ctx.flags.contains(CtxFlags::USER) {
         return steps;
     }
     if harnesses.contains(&Harness::Claude) {
@@ -94,7 +95,7 @@ fn install_agents_guide(ctx: &Ctx, harnesses: &[Harness]) -> StepReport {
     );
 
     if existing.is_none() {
-        if ctx.dry_run {
+        if ctx.flags.contains(CtxFlags::DRY_RUN) {
             return base.detail("scaffold with the fallow task map");
         }
         let info = crate::init::detect_project(&ctx.root);
@@ -111,7 +112,7 @@ fn install_agents_guide(ctx: &Ctx, harnesses: &[Harness]) -> StepReport {
         };
     }
 
-    match upsert_managed_block(&path, &body, ctx.dry_run) {
+    match upsert_managed_block(&path, &body, ctx.flags.contains(CtxFlags::DRY_RUN)) {
         Ok(AgentsOutcome::Inserted | AgentsOutcome::Replaced) => base.detail("fallow checks block"),
         Ok(AgentsOutcome::Unchanged) => base.with_status(StepStatus::Unchanged),
         Ok(AgentsOutcome::MalformedPreserved) => base
@@ -148,7 +149,7 @@ fn install_claude_import(ctx: &Ctx) -> StepReport {
     };
 
     let Some(existing) = existing else {
-        if ctx.dry_run {
+        if ctx.flags.contains(CtxFlags::DRY_RUN) {
             return base.detail("create with an @AGENTS.md import");
         }
         let body = import_block();
@@ -176,7 +177,7 @@ fn install_claude_import(ctx: &Ctx) -> StepReport {
                 "fallow import markers exist without the import line; repair CLAUDE.md by hand",
             );
     }
-    if ctx.dry_run {
+    if ctx.flags.contains(CtxFlags::DRY_RUN) {
         return base.detail("append an @AGENTS.md import block");
     }
     let mut next = existing;
@@ -208,7 +209,7 @@ fn uninstall_agents_guide(ctx: &Ctx) -> StepReport {
         Err(error) => return failed(ctx, &path, error),
     };
     if authored_unmodified(&existing) {
-        if ctx.dry_run {
+        if ctx.flags.contains(CtxFlags::DRY_RUN) {
             return base.detail("delete the file fallow authored");
         }
         return match std::fs::remove_file(&path) {
@@ -216,7 +217,7 @@ fn uninstall_agents_guide(ctx: &Ctx) -> StepReport {
             Err(error) => failed(ctx, &path, error),
         };
     }
-    match remove_managed_block(&path, ctx.dry_run) {
+    match remove_managed_block(&path, ctx.flags.contains(CtxFlags::DRY_RUN)) {
         Ok(AgentsOutcome::Removed) => base.detail("fallow checks block removed; file kept"),
         Ok(AgentsOutcome::MalformedPreserved) => base
             .with_status(StepStatus::Refused)
@@ -254,7 +255,7 @@ fn uninstall_claude_import(ctx: &Ctx) -> StepReport {
         Err(error) => return failed(ctx, &path, error),
     };
     if authored_unmodified(&existing) {
-        if ctx.dry_run {
+        if ctx.flags.contains(CtxFlags::DRY_RUN) {
             return base.detail("delete the file fallow authored");
         }
         return match std::fs::remove_file(&path) {
@@ -265,7 +266,7 @@ fn uninstall_claude_import(ctx: &Ctx) -> StepReport {
     let Some((start, end)) = import_block_bounds(&existing) else {
         return base.with_status(StepStatus::Unchanged);
     };
-    if ctx.dry_run {
+    if ctx.flags.contains(CtxFlags::DRY_RUN) {
         return base.detail("remove the @AGENTS.md import block; file kept");
     }
     let mut next = String::with_capacity(existing.len());

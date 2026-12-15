@@ -1,3 +1,4 @@
+use crate::report::ReportContextFlags;
 use fallow_config::ResolvedConfigFlags;
 use fallow_engine::programmatic::{DeadCodeRetention, SessionDeadCode, run_dead_code};
 use std::io::IsTerminal;
@@ -23,19 +24,27 @@ const DEBOUNCE_WINDOW: Duration = Duration::from_millis(500);
 const ROOT_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const REATTACH_ERROR_INTERVAL: Duration = Duration::from_secs(5);
 
+fallow_types::flag_set! {
+    /// Flags for [`WatchOptions`].
+    pub struct WatchFlags {
+        QUIET,
+        CLEAR_SCREEN,
+        EXPLAIN,
+        /// Keep the export and member findings of unused files (`--show-cascade`).
+        SHOW_CASCADE,
+    }
+}
+
 pub struct WatchOptions<'a> {
     pub root: &'a Path,
     pub config_path: &'a Option<PathBuf>,
     pub output: OutputFormat,
     pub json_style: crate::json_style::JsonStyle,
-    pub quiet: bool,
+    /// Flags for this request.
+    pub flags: WatchFlags,
     /// Resolve the run of the command line, with the side effects of the
     /// config load. The first analysis and each config reload call it.
     pub resolve: &'a dyn Fn() -> Result<ResolvedRun, ExitCode>,
-    pub clear_screen: bool,
-    pub explain: bool,
-    /// Keep the export and member findings of unused files (`--show-cascade`).
-    pub show_cascade: bool,
     pub type_aware: Option<bool>,
     pub type_aware_projects: &'a [PathBuf],
     pub type_aware_require: Option<fallow_config::TypeAwareRequire>,
@@ -163,8 +172,7 @@ impl WatchFilter {
             selected_configs: FxHashSet::default(),
             ignore_patterns: config.ignore_patterns.clone(),
             production_excludes: config
-                .runtime
-                .contains(ResolvedConfigFlags::PRODUCTION)
+                .production()
                 .then(|| build_production_glob_set(&config.production_ignore))
                 .flatten(),
             gitignores,
@@ -433,7 +441,7 @@ fn display_changed_paths(paths: Vec<PathBuf>, root: &Path) -> Vec<String> {
 }
 
 fn print_waiting(opts: &WatchOptions<'_>) {
-    if opts.quiet {
+    if opts.flags.contains(WatchFlags::QUIET) {
         return;
     }
     eprintln!(
@@ -524,26 +532,25 @@ fn analyze_and_report(watch: &WatchConfig, opts: &WatchOptions<'_>) -> ExitCode 
         rules: &config.rules,
         workspace_diagnostics: &watch_workspace_diagnostics(&session, config),
         elapsed,
-        quiet: opts.quiet,
-        explain: opts.explain,
+        flags: fallow_types::flag_set!(ReportContextFlags {
+            QUIET: opts.flags.contains(WatchFlags::QUIET),
+            EXPLAIN: opts.flags.contains(WatchFlags::EXPLAIN),
+            SUMMARY_HEADING: true,
+            SHOW_EXPLAIN_TIP: true,
+            CONFIG_FIXABLE: crate::fix::is_config_fixable(&config.root, opts.config_path.as_ref()),
+            INCLUDE_FRAGMENTS: true,
+        }),
         type_aware: type_aware.as_ref(),
         type_aware_scope: None,
         group_by: None,
         top: None,
-        summary: false,
-        summary_heading: true,
-        show_explain_tip: true,
         baseline_matched: None,
         baseline_staleness: None,
         finding_id_query: None,
         // `watch` is the interactive loop; it arms no CI gate.
         gate_outcomes: None,
-        config_fixable: crate::fix::is_config_fixable(&config.root, opts.config_path.as_ref()),
         failed_parse_files: 0,
-        skip_score_and_trend: false,
-        css_requested: false,
         json_style: opts.json_style,
-        include_fragments: true,
         architecture_layout: report::ArchitectureLayout::Embedded,
     };
     let report_code = report::print_results(&results, &ctx, config.output, None);
@@ -775,7 +782,7 @@ fn load_watch_config(opts: &WatchOptions<'_>) -> Result<WatchConfig, ExitCode> {
         ));
     };
     let mut config = runnable.config().clone();
-    if opts.show_cascade {
+    if opts.flags.contains(WatchFlags::SHOW_CASCADE) {
         config.runtime = config.runtime.with(ResolvedConfigFlags::SHOW_CASCADE);
     }
     crate::check::apply_type_aware_overrides_from(
@@ -819,7 +826,7 @@ fn run_ready_reanalysis(
         return Ok(());
     }
 
-    if opts.clear_screen && std::io::stderr().is_terminal() {
+    if opts.flags.contains(WatchFlags::CLEAR_SCREEN) && std::io::stderr().is_terminal() {
         eprint!("{CLEAR_SCREEN}");
     }
 
@@ -1007,7 +1014,7 @@ fn handle_root_lifecycle(
             debouncer.clear();
             *detached = true;
             *last_reattach_error = None;
-            if !opts.quiet {
+            if !opts.flags.contains(WatchFlags::QUIET) {
                 eprintln!("Watch root disappeared; waiting for it to reappear...");
             }
         }
@@ -1024,7 +1031,7 @@ fn handle_root_lifecycle(
             debouncer.clear();
             *detached = false;
             *last_reattach_error = None;
-            if !opts.quiet {
+            if !opts.flags.contains(WatchFlags::QUIET) {
                 eprintln!("Watch root re-attached; running analysis...");
             }
             let status = analyze_and_report(config, opts);
@@ -1038,7 +1045,7 @@ fn handle_root_lifecycle(
             if last_reattach_error
                 .is_none_or(|last| now.duration_since(last) >= REATTACH_ERROR_INTERVAL)
             {
-                if !opts.quiet {
+                if !opts.flags.contains(WatchFlags::QUIET) {
                     eprintln!("Failed to re-attach watch root: {e}");
                 }
                 *last_reattach_error = Some(now);
@@ -1654,11 +1661,8 @@ mod tests {
             config_path: &None,
             output: OutputFormat::Json,
             json_style: crate::json_style::JsonStyle::Compact,
-            quiet: true,
+            flags: WatchFlags::QUIET,
             resolve,
-            clear_screen: false,
-            explain: false,
-            show_cascade: false,
             type_aware: None,
             type_aware_projects: &[],
             type_aware_require: None,
@@ -1713,13 +1717,7 @@ mod tests {
         std::fs::rename(replacement, &path).unwrap();
         assert_config_event(&state, &path);
         reload_config_or_keep_previous(&mut state.config, &opts);
-        assert!(
-            state
-                .config
-                .config
-                .runtime
-                .contains(ResolvedConfigFlags::PRODUCTION)
-        );
+        assert!(state.config.config.production());
     }
 
     #[test]
@@ -1777,13 +1775,7 @@ mod tests {
             Instant::now().checked_sub(DEBOUNCE_WINDOW).unwrap(),
         );
         run_ready_reanalysis(&mut state, &opts).expect("the root did not move");
-        assert!(
-            state
-                .config
-                .config
-                .runtime
-                .contains(ResolvedConfigFlags::PRODUCTION)
-        );
+        assert!(state.config.config.production());
 
         let replacement = second.with_extension("tmp");
         std::fs::write(&replacement, "{}").unwrap();
@@ -1837,22 +1829,12 @@ mod tests {
         let resolve = resolver(dir.path(), &[], &[]);
         let opts = make_watch_options(dir.path(), &resolve);
         let mut watch = load_watch_config(&opts).expect("config");
-        assert!(
-            !watch
-                .config
-                .runtime
-                .contains(ResolvedConfigFlags::PRODUCTION)
-        );
+        assert!(!watch.config.production());
 
         std::fs::write(dir.path().join(".fallowrc.json"), r#"{"production":true}"#)
             .expect("config");
         reload_config_or_keep_previous(&mut watch, &opts);
-        assert!(
-            watch
-                .config
-                .runtime
-                .contains(ResolvedConfigFlags::PRODUCTION)
-        );
+        assert!(watch.config.production());
     }
 
     #[test]
@@ -1865,10 +1847,7 @@ mod tests {
             .expect("config");
         reload_config_or_keep_previous(&mut watch, &opts);
         assert!(
-            watch
-                .config
-                .runtime
-                .contains(ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS),
+            watch.config.include_entry_exports(),
             "CLI flag should OR into reloaded config"
         );
     }
@@ -1878,12 +1857,7 @@ mod tests {
         let dir = watch_project(r#"{"production":true}"#);
         let resolve = resolver(dir.path(), &["--no-production"], &[]);
         let watch = load_watch_config(&make_watch_options(dir.path(), &resolve)).expect("config");
-        assert!(
-            !watch
-                .config
-                .runtime
-                .contains(ResolvedConfigFlags::PRODUCTION)
-        );
+        assert!(!watch.config.production());
     }
 
     #[test]
@@ -1891,12 +1865,7 @@ mod tests {
         let dir = watch_project(r#"{"production":true}"#);
         let resolve = resolver(dir.path(), &[], &[("FALLOW_PRODUCTION", "false")]);
         let watch = load_watch_config(&make_watch_options(dir.path(), &resolve)).expect("config");
-        assert!(
-            !watch
-                .config
-                .runtime
-                .contains(ResolvedConfigFlags::PRODUCTION)
-        );
+        assert!(!watch.config.production());
     }
 
     #[test]
@@ -1930,12 +1899,7 @@ mod tests {
             load_watch_config(&make_watch_options(dir.path(), &resolve)).expect("config");
         let fail = || Err(exit_invalid_input());
         reload_config_or_keep_previous(&mut watch, &make_watch_options(dir.path(), &fail));
-        assert!(
-            watch
-                .config
-                .runtime
-                .contains(ResolvedConfigFlags::PRODUCTION)
-        );
+        assert!(watch.config.production());
     }
 }
 

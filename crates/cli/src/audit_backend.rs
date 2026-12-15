@@ -2,6 +2,8 @@
 //! side of `fallow audit`.
 
 use super::*;
+use crate::audit::AuditAnalysisSelectionFlags;
+use crate::audit::AuditFlags;
 use fallow_engine::diff_risk::policy_witness::{PolicyEvaluator, RunPolicyEvaluator};
 
 impl AuditBackend for CliAuditBackend<'_> {
@@ -28,8 +30,8 @@ impl AuditBackend for CliAuditBackend<'_> {
         sweep_reusable_caches_for_audit(
             self.host_root,
             self.opts.config_path.as_ref(),
-            self.opts.allow_remote_extends,
-            self.opts.quiet,
+            self.opts.flags.contains(AuditFlags::ALLOW_REMOTE_EXTENDS),
+            self.opts.flags.contains(AuditFlags::QUIET),
         );
     }
 
@@ -128,7 +130,10 @@ impl AuditBackend for CliAuditBackend<'_> {
         if let Some(dead_code) = runs::sub_analysis(
             self.head,
             PlannedAnalysis::DeadCode,
-            self.opts.analyses.dead_code,
+            self.opts
+                .analyses
+                .flags
+                .contains(AuditAnalysisSelectionFlags::DEAD_CODE),
         ) {
             return Some(fallow_engine::diff_risk::DiffRiskRules::Config(
                 dead_code.config(),
@@ -137,7 +142,10 @@ impl AuditBackend for CliAuditBackend<'_> {
         if let Some(health) = runs::sub_analysis(
             self.head,
             PlannedAnalysis::Health,
-            self.opts.analyses.health,
+            self.opts
+                .analyses
+                .flags
+                .contains(AuditAnalysisSelectionFlags::HEALTH),
         ) {
             return Some(fallow_engine::diff_risk::DiffRiskRules::Config(
                 health.config(),
@@ -146,7 +154,10 @@ impl AuditBackend for CliAuditBackend<'_> {
         if let Some(duplication) = runs::sub_analysis(
             self.head,
             PlannedAnalysis::Duplication,
-            self.opts.analyses.dupes,
+            self.opts
+                .analyses
+                .flags
+                .contains(AuditAnalysisSelectionFlags::DUPES),
         ) {
             return Some(fallow_engine::diff_risk::DiffRiskRules::Config(
                 duplication.config(),

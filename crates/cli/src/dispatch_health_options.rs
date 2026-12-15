@@ -1,5 +1,6 @@
 //! The engine options that `fallow health` builds from its parsed arguments.
 
+use crate::dispatch::HealthDispatchArgsFlags;
 use fallow_engine::health::HealthGateFlags;
 pub(super) fn health_threshold_overrides(
     args: &super::HealthDispatchArgs<'_>,
@@ -18,20 +19,18 @@ pub(super) fn health_gate_options(
     fallow_engine::health::HealthGateOptions {
         min_score: args.min_score,
         min_severity: args.min_severity,
-        flags: HealthGateFlags::empty()
-            .with_value(HealthGateFlags::REPORT_ONLY, args.report_only)
-            .with_value(
-                HealthGateFlags::FAIL_ON_STALE_BASELINE,
-                args.fail_on_stale_baseline,
-            )
-            .with_value(
-                HealthGateFlags::FAIL_ON_PARSE_ERROR,
-                args.fail_on_parse_error,
-            )
-            .with_value(
-                HealthGateFlags::FAIL_ON_UNMATCHED_COVERAGE,
-                args.fail_on_unmatched_coverage,
-            ),
+        flags: fallow_types::flag_set!(HealthGateFlags {
+            REPORT_ONLY: args.flags.contains(HealthDispatchArgsFlags::REPORT_ONLY),
+            FAIL_ON_STALE_BASELINE: args
+                .flags
+                .contains(HealthDispatchArgsFlags::FAIL_ON_STALE_BASELINE),
+            FAIL_ON_PARSE_ERROR: args
+                .flags
+                .contains(HealthDispatchArgsFlags::FAIL_ON_PARSE_ERROR),
+            FAIL_ON_UNMATCHED_COVERAGE: args
+                .flags
+                .contains(HealthDispatchArgsFlags::FAIL_ON_UNMATCHED_COVERAGE),
+        }),
         stale_threshold_override: args.stale_threshold_override,
     }
 }

@@ -37,19 +37,27 @@ impl From<VizFormat> for fallow_viz::Format {
     }
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`VizOptions`].
+    struct VizFlags {
+        NO_CACHE,
+        QUIET,
+        ALLOW_REMOTE_EXTENDS,
+        NO_OPEN,
+    }
+}
+
 /// Options threaded from the CLI dispatch into [`run_viz`].
 struct VizOptions<'a> {
     root: &'a Path,
     config_path: &'a Option<PathBuf>,
-    no_cache: bool,
+    /// Flags for this request.
+    flags: VizFlags,
     threads: usize,
-    quiet: bool,
     /// The resolved run of the command. `None` in a test or a benchmark hook,
     /// which loads the config without production mode.
     run: crate::cli_production::DeadCodeRun<'a>,
-    allow_remote_extends: bool,
     output_path: Option<&'a Path>,
-    no_open: bool,
     format: VizFormat,
 }
 
@@ -85,13 +93,15 @@ pub fn dispatch(
         &VizOptions {
             root: dispatch.root,
             config_path: &cli.config,
-            no_cache: cli.no_cache,
+            flags: fallow_types::flag_set!(VizFlags {
+                NO_CACHE: cli.no_cache,
+                QUIET: dispatch.quiet,
+                ALLOW_REMOTE_EXTENDS: cli.allow_remote_extends,
+                NO_OPEN: no_open,
+            }),
             threads: dispatch.threads,
-            quiet: dispatch.quiet,
             run: DeadCodeRun::new(&human, &pending),
-            allow_remote_extends: cli.allow_remote_extends,
             output_path,
-            no_open,
             format,
         },
         render,
@@ -166,13 +176,14 @@ pub fn benchmark_viz_html(root: &Path, threads: usize) -> Result<(usize, usize, 
     let opts = VizOptions {
         root,
         config_path: &config_path,
-        no_cache: true,
+        flags: fallow_types::flag_set!(VizFlags {
+            NO_CACHE: true,
+            QUIET: true,
+            NO_OPEN: true,
+        }),
         threads,
-        quiet: true,
         run: crate::cli_production::DeadCodeRun::resolved(&run),
-        allow_remote_extends: false,
         output_path: None,
-        no_open: true,
         format: VizFormat::Html,
     };
     let data = build_viz_data_from_options(&opts)?;
@@ -271,10 +282,7 @@ fn build_viz_data_from_options(opts: &VizOptions<'_>) -> Result<VizData, ExitCod
 
     let health_options = viz_health_options(
         opts,
-        session
-            .config()
-            .runtime
-            .contains(ResolvedConfigFlags::PRODUCTION),
+        session.config().production(),
         coverage_inputs.coverage.as_deref(),
         coverage_inputs.coverage_root.as_deref(),
     );
@@ -313,21 +321,19 @@ fn viz_health_options<'a>(
         root: opts.root,
         config_path: opts.config_path,
         output: OutputFormat::Human,
-        flags: HealthExecutionFlags::empty()
-            .with_value(HealthExecutionFlags::NO_CACHE, opts.no_cache)
-            .with(HealthExecutionFlags::QUIET)
-            .with_value(HealthExecutionFlags::PRODUCTION, production)
-            .with_value(
-                HealthExecutionFlags::ALLOW_REMOTE_EXTENDS,
-                opts.allow_remote_extends,
-            )
-            .with(HealthExecutionFlags::COMPLEXITY)
-            .with(HealthExecutionFlags::FILE_SCORES)
-            .with(HealthExecutionFlags::COVERAGE_GAPS)
-            .with(HealthExecutionFlags::CSS)
-            .with(HealthExecutionFlags::FORCE_FULL)
-            .with(HealthExecutionFlags::SCORE)
-            .with(HealthExecutionFlags::PERFORMANCE),
+        flags: fallow_types::flag_set!(HealthExecutionFlags {
+            NO_CACHE: opts.flags.contains(VizFlags::NO_CACHE),
+            QUIET: true,
+            PRODUCTION: production,
+            ALLOW_REMOTE_EXTENDS: opts.flags.contains(VizFlags::ALLOW_REMOTE_EXTENDS),
+            COMPLEXITY: true,
+            FILE_SCORES: true,
+            COVERAGE_GAPS: true,
+            CSS: true,
+            FORCE_FULL: true,
+            SCORE: true,
+            PERFORMANCE: true,
+        }),
         threads: opts.threads,
         thresholds: HealthThresholdOverrides::default(),
         top: None,
@@ -376,7 +382,7 @@ fn write_text_format(opts: &VizOptions<'_>, content: &str) -> ExitCode {
     if let Err(message) = write_output(path, content) {
         return emit_input_error(&message, OutputFormat::Human);
     }
-    if !opts.quiet {
+    if !opts.flags.contains(VizFlags::QUIET) {
         eprintln!("  → {}", path.display());
     }
     ExitCode::SUCCESS
@@ -427,7 +433,7 @@ fn write_html(
         return emit_input_error(&message, OutputFormat::Human);
     }
 
-    if !opts.quiet {
+    if !opts.flags.contains(VizFlags::QUIET) {
         let file_count = data.summary.total_files;
         let issue_count = data.summary.unused_files
             + data.summary.unused_exports
@@ -444,7 +450,7 @@ fn write_html(
     }
 
     #[cfg(feature = "viz")]
-    if !opts.no_open
+    if !opts.flags.contains(VizFlags::NO_OPEN)
         && let Err(e) = fallow_viz::open_browser(&output_path)
     {
         eprintln!("Could not open browser: {e}");
@@ -452,7 +458,7 @@ fn write_html(
     }
 
     #[cfg(not(feature = "viz"))]
-    if !opts.no_open && !opts.quiet {
+    if !opts.flags.contains(VizFlags::NO_OPEN) && !opts.flags.contains(VizFlags::QUIET) {
         eprintln!("Open the map in your browser: {}", output_path.display());
     }
     ExitCode::SUCCESS
@@ -502,17 +508,14 @@ mod tests {
         let opts = VizOptions {
             root: temp.path(),
             config_path: &config_path,
-            no_cache: false,
+            flags: VizFlags::QUIET.with(VizFlags::NO_OPEN),
             threads: 1,
-            quiet: true,
             run: crate::cli_production::DeadCodeRun::resolved(crate::cli_production::test_run(
                 temp.path(),
                 fallow_config::CommandKind::Viz,
                 OutputFormat::Human,
             )),
-            allow_remote_extends: false,
             output_path: Some(target.as_path()),
-            no_open: true,
             format: VizFormat::Dot,
         };
 

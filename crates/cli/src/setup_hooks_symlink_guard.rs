@@ -8,6 +8,7 @@
 //! on purpose, so the check does not apply to them. The project `.gitignore`
 //! that `--gitignore-claude` edits gets the check in both scopes.
 
+use crate::setup_hooks::SetupHooksFlags;
 use std::path::{Path, PathBuf};
 
 use super::{Mode, Plan, Report, SetupHooksOptions, display_rel};
@@ -61,7 +62,7 @@ impl Plan {
         mode: Mode,
     ) -> Option<SymlinkedTarget> {
         let mut paths: Vec<&Path> = Vec::new();
-        if !opts.user {
+        if !opts.flags.contains(SetupHooksFlags::USER) {
             if let Some(claude) = &self.claude {
                 paths.extend([claude.settings_path.as_path(), claude.script_path.as_path()]);
             }
@@ -71,7 +72,10 @@ impl Plan {
             }
         }
         let gitignore = opts.root.join(".gitignore");
-        if mode == Mode::Install && self.claude.is_some() && opts.gitignore_claude {
+        if mode == Mode::Install
+            && self.claude.is_some()
+            && opts.flags.contains(SetupHooksFlags::GITIGNORE_CLAUDE)
+        {
             paths.push(&gitignore);
         }
         paths.into_iter().find_map(|path| {
@@ -112,13 +116,9 @@ mod tests {
         SetupHooksOptions {
             root,
             agent: Some(HookAgentArg::Claude),
-            dry_run: false,
-            force: false,
-            user: false,
+            flags: SetupHooksFlags::empty(),
             home: None,
-            gitignore_claude: false,
             strict: None,
-            uninstall: false,
         }
     }
 
@@ -130,9 +130,12 @@ mod tests {
         let target = outside.path().join("ignore");
         std::fs::write(&target, "keep\n").unwrap();
         std::os::unix::fs::symlink(&target, tmp.path().join(".gitignore")).unwrap();
-        let o = SetupHooksOptions {
-            gitignore_claude: true,
-            ..opts(tmp.path())
+        let o = {
+            let base = opts(tmp.path());
+            SetupHooksOptions {
+                flags: base.flags.with(SetupHooksFlags::GITIGNORE_CLAUDE),
+                ..base
+            }
         };
 
         let err = execute_agent_hooks(&o, Mode::Install).unwrap_err();
@@ -151,11 +154,16 @@ mod tests {
         let target = outside.path().join("ignore");
         std::fs::write(&target, "keep\n").unwrap();
         std::os::unix::fs::symlink(&target, tmp.path().join(".gitignore")).unwrap();
-        let o = SetupHooksOptions {
-            gitignore_claude: true,
-            user: true,
-            home: Some(home.path()),
-            ..opts(tmp.path())
+        let o = {
+            let base = opts(tmp.path());
+            SetupHooksOptions {
+                flags: base
+                    .flags
+                    .with(SetupHooksFlags::GITIGNORE_CLAUDE)
+                    .with(SetupHooksFlags::USER),
+                home: Some(home.path()),
+                ..base
+            }
         };
 
         let err = execute_agent_hooks(&o, Mode::Install).unwrap_err();

@@ -4,6 +4,7 @@
 //! dead-code analysis of the security run, and returns the runtime coverage
 //! report that ranks the security candidates.
 
+use crate::security::SecurityFlags;
 use fallow_engine::health::HealthExecutionFlags;
 use std::path::Path;
 use std::process::ExitCode;
@@ -75,18 +76,13 @@ fn security_runtime_health_options<'a>(
         root: opts.root,
         config_path: opts.run.config_file().value(),
         output: opts.output,
-        flags: HealthExecutionFlags::empty()
-            .with_value(HealthExecutionFlags::NO_CACHE, opts.no_cache)
-            .with_value(HealthExecutionFlags::QUIET, opts.quiet)
-            .with_value(HealthExecutionFlags::PRODUCTION, production)
-            .with_value(
-                HealthExecutionFlags::ALLOW_REMOTE_EXTENDS,
-                opts.allow_remote_extends,
-            )
-            .with_value(
-                HealthExecutionFlags::USE_SHARED_DIFF_INDEX,
-                opts.use_shared_diff_index,
-            ),
+        flags: fallow_types::flag_set!(HealthExecutionFlags {
+            NO_CACHE: opts.flags.contains(SecurityFlags::NO_CACHE),
+            QUIET: opts.flags.contains(SecurityFlags::QUIET),
+            PRODUCTION: production,
+            ALLOW_REMOTE_EXTENDS: opts.flags.contains(SecurityFlags::ALLOW_REMOTE_EXTENDS),
+            USE_SHARED_DIFF_INDEX: opts.flags.contains(SecurityFlags::USE_SHARED_DIFF_INDEX),
+        }),
         threads: opts.threads,
         thresholds: fallow_engine::health::HealthThresholdOverrides::default(),
         top: None,

@@ -1,5 +1,6 @@
 //! The health pass of each audit side.
 
+use crate::audit::AuditFlags;
 use fallow_engine::health::HealthExecutionFlags;
 use fallow_engine::health::HealthGateFlags;
 use std::path::PathBuf;
@@ -61,8 +62,13 @@ pub(super) fn run_audit_health_with_delta(
         coverage_relocated,
         delta_mode,
     } = pass;
-    let Some(runnable) = runs::sub_analysis(run, PlannedAnalysis::Health, opts.analyses.health)
-    else {
+    let Some(runnable) = runs::sub_analysis(
+        run,
+        PlannedAnalysis::Health,
+        opts.analyses
+            .flags
+            .contains(crate::audit::AuditAnalysisSelectionFlags::HEALTH),
+    ) else {
         return Ok(None);
     };
     let runtime_coverage =
@@ -132,19 +138,17 @@ fn build_audit_health_options<'a>(
         root: opts.root,
         config_path: opts.config_path,
         output: opts.output,
-        flags: HealthExecutionFlags::empty()
-            .with_value(HealthExecutionFlags::NO_CACHE, opts.no_cache)
-            .with_value(HealthExecutionFlags::QUIET, opts.quiet)
-            .with_value(
-                HealthExecutionFlags::ALLOW_REMOTE_EXTENDS,
-                opts.allow_remote_extends,
-            )
-            .with(HealthExecutionFlags::USE_SHARED_DIFF_INDEX)
-            .with(HealthExecutionFlags::COMPLEXITY)
-            .with_value(HealthExecutionFlags::CSS, opts.css)
-            .with_value(HealthExecutionFlags::CSS_DEEP, opts.css_deep)
-            .with_value(HealthExecutionFlags::EXPLAIN, opts.explain)
-            .with_value(HealthExecutionFlags::PERFORMANCE, opts.performance),
+        flags: fallow_types::flag_set!(HealthExecutionFlags {
+            NO_CACHE: opts.flags.contains(AuditFlags::NO_CACHE),
+            QUIET: opts.flags.contains(AuditFlags::QUIET),
+            ALLOW_REMOTE_EXTENDS: opts.flags.contains(AuditFlags::ALLOW_REMOTE_EXTENDS),
+            USE_SHARED_DIFF_INDEX: true,
+            COMPLEXITY: true,
+            CSS: opts.flags.contains(AuditFlags::CSS),
+            CSS_DEEP: opts.flags.contains(AuditFlags::CSS_DEEP),
+            EXPLAIN: opts.flags.contains(AuditFlags::EXPLAIN),
+            PERFORMANCE: opts.flags.contains(AuditFlags::PERFORMANCE),
+        }),
         threads: opts.threads,
         thresholds: fallow_engine::health::HealthThresholdOverrides {
             max_cyclomatic: None,
@@ -173,7 +177,7 @@ fn build_audit_health_options<'a>(
         gates: fallow_engine::health::HealthGateOptions {
             flags: HealthGateFlags::empty().with_value(
                 HealthGateFlags::FAIL_ON_PARSE_ERROR,
-                opts.fail_on_parse_error,
+                opts.flags.contains(AuditFlags::FAIL_ON_PARSE_ERROR),
             ),
             ..fallow_engine::health::HealthGateOptions::default()
         },

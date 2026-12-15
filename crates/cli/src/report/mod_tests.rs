@@ -1,4 +1,5 @@
 use super::*;
+use crate::report::ReportContextFlags;
 use std::path::{Path, PathBuf};
 
 #[test]
@@ -28,21 +29,13 @@ fn test_context<'a>(root: &'a Path, rules: &'a RulesConfig) -> ReportContext<'a>
         rules,
         workspace_diagnostics: &[],
         elapsed: Duration::default(),
-        quiet: true,
-        explain: false,
+        flags: ReportContextFlags::QUIET.with(ReportContextFlags::INCLUDE_FRAGMENTS),
         type_aware: None,
         type_aware_scope: None,
         group_by: None,
         top: None,
-        summary: false,
-        summary_heading: false,
-        show_explain_tip: false,
         baseline_matched: None,
-        config_fixable: false,
-        skip_score_and_trend: false,
-        css_requested: false,
         json_style: crate::json_style::JsonStyle::Compact,
-        include_fragments: true,
         architecture_layout: ArchitectureLayout::Embedded,
     }
 }

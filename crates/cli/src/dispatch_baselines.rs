@@ -1,6 +1,7 @@
 //! Dispatch of the baselines command.
 
 use super::*;
+use crate::baselines::BaselinesPruneFlags;
 
 pub(super) fn dispatch_baselines_command(
     dispatch: &DispatchContext<'_>,
@@ -76,11 +77,13 @@ pub(super) fn dispatch_baselines_command(
         config_path: &cli.config,
         output,
         json_style: dispatch.json_style,
-        no_cache: cli.no_cache,
+        flags: fallow_types::flag_set!(BaselinesPruneFlags {
+            NO_CACHE: cli.no_cache,
+            QUIET: dispatch.quiet,
+            ALLOW_REMOTE_EXTENDS: cli.allow_remote_extends,
+            CHECK: *check,
+        }),
         threads: dispatch.threads,
-        quiet: dispatch.quiet,
-        allow_remote_extends: cli.allow_remote_extends,
-        check: *check,
         only: only_kinds,
         targets,
         replay,

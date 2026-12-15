@@ -1,3 +1,4 @@
+use super::HumanFlags;
 use crate::report::sink::outln;
 use std::borrow::Cow;
 use std::fmt::Write as _;
@@ -33,17 +34,8 @@ pub(in crate::report) struct PrintHealthHumanInput<'a> {
     pub(in crate::report) report: &'a fallow_output::HealthReport,
     pub(in crate::report) root: &'a Path,
     pub(in crate::report) elapsed: Duration,
-    pub(in crate::report) quiet: bool,
-    pub(in crate::report) show_explain_tip: bool,
-    pub(in crate::report) explain: bool,
-    pub(in crate::report) skip_score_and_trend: bool,
-    /// Whether `--css` was requested. Drives the empty-CSS explanatory note when
-    /// no stylesheet was import-reachable; defaults `false` for non-css callers.
-    pub(in crate::report) css_requested: bool,
+    pub(in crate::report) flags: HumanFlags,
     pub(in crate::report) type_aware: Option<&'a fallow_types::envelope::TypeAwareMeta>,
-    /// Whether a gate of this run fails it. Picks the mark of the final
-    /// status line.
-    pub(in crate::report) run_fails: bool,
     /// The files that did not parse cleanly. The report names them in the body
     /// next to the score, because their functions and imports can be missing
     /// from it.
@@ -54,11 +46,11 @@ pub(in crate::report) fn print_health_human(input: &PrintHealthHumanInput<'_>) {
     let report = input.report;
     let root = input.root;
     let elapsed = input.elapsed;
-    let quiet = input.quiet;
-    let show_explain_tip = input.show_explain_tip;
-    let explain = input.explain;
-    let skip_score_and_trend = input.skip_score_and_trend;
-    let css_requested = input.css_requested;
+    let quiet = input.flags.contains(HumanFlags::QUIET);
+    let show_explain_tip = input.flags.contains(HumanFlags::SHOW_EXPLAIN_TIP);
+    let explain = input.flags.contains(HumanFlags::EXPLAIN);
+    let skip_score_and_trend = input.flags.contains(HumanFlags::SKIP_SCORE_AND_TREND);
+    let css_requested = input.flags.contains(HumanFlags::CSS_REQUESTED);
     let type_coupling = input
         .type_aware
         .and_then(|meta| meta.type_coupling.as_ref());
@@ -122,7 +114,12 @@ pub(in crate::report) fn print_health_human(input: &PrintHealthHumanInput<'_>) {
                 .bold()
             );
         } else {
-            print_health_final_status(report, elapsed, has_findings, input.run_fails);
+            print_health_final_status(
+                report,
+                elapsed,
+                has_findings,
+                input.flags.contains(HumanFlags::RUN_FAILS),
+            );
         }
     }
 }

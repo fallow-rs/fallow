@@ -1,5 +1,6 @@
 //! The options of the base pass of `fallow security --gate newly-reachable`.
 
+use crate::security::SecurityFlags;
 use std::path::Path;
 
 use super::SecurityOptions;
@@ -16,20 +17,18 @@ pub(super) fn base_snapshot_security_options<'a>(
         run,
         output: opts.output,
         json_style: opts.json_style,
-        no_cache: opts.no_cache,
+        flags: fallow_types::flag_set!(SecurityFlags {
+            NO_CACHE: opts.flags.contains(SecurityFlags::NO_CACHE),
+            QUIET: true,
+            ALLOW_REMOTE_EXTENDS: opts.flags.contains(SecurityFlags::ALLOW_REMOTE_EXTENDS),
+            CANDIDATES: opts.flags.contains(SecurityFlags::CANDIDATES),
+        }),
         threads: opts.threads,
-        quiet: true,
-        allow_remote_extends: opts.allow_remote_extends,
-        fail_on_issues: false,
         sarif_file: None,
-        summary: false,
         changed_since: None,
-        use_shared_diff_index: false,
         workspace: opts.workspace,
         changed_workspaces: None,
         file: &[],
-        candidates: opts.candidates,
-        surface: false,
         // Deliberately unscoped: the base pass runs in another worktree whose
         // path spelling differs, so a head-root scope would empty the base
         // snapshot. The head pass is already scope-narrowed; a full base
@@ -38,6 +37,5 @@ pub(super) fn base_snapshot_security_options<'a>(
         gate: None,
         runtime_coverage: None,
         min_invocations_hot: opts.min_invocations_hot,
-        explain: false,
     }
 }

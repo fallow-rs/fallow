@@ -1,5 +1,7 @@
 use crate::audit::AuditAnalysisSelection;
+use crate::audit::AuditAnalysisSelectionFlags;
 use crate::check::CheckResult;
+use crate::combined::CombinedFlags;
 use crate::dupes::DupesResult;
 use crate::health::HealthResult;
 
@@ -9,7 +11,7 @@ pub(super) fn record_combined_cache_state(
     opts: &CombinedOptions<'_>,
     check_result: Option<&CheckResult>,
 ) {
-    if opts.no_cache {
+    if opts.flags.contains(CombinedFlags::NO_CACHE) {
         crate::run_facts::observe(|facts| facts.note_cache_state_unknown());
         return;
     }
@@ -43,18 +45,20 @@ pub(super) fn is_whole_project_run(
     duplicates_off_in_config: bool,
 ) -> bool {
     let all_analyses = AuditAnalysisSelection {
-        dead_code: opts.run_check,
-        health: opts.run_health,
-        dupes: opts.run_dupes,
+        flags: fallow_types::flag_set!(AuditAnalysisSelectionFlags {
+            DEAD_CODE: opts.flags.contains(CombinedFlags::RUN_CHECK),
+            HEALTH: opts.flags.contains(CombinedFlags::RUN_HEALTH),
+            DUPES: opts.flags.contains(CombinedFlags::RUN_DUPES),
+            DUPLICATES_OFF_IN_CONFIG: duplicates_off_in_config,
+        }),
         architecture: opts.architecture,
-        duplicates_off_in_config,
     }
     .records_impact();
     let no_scope_narrowing = opts.changed_since.is_none()
         && opts.workspace.is_none()
         && opts.changed_workspaces.is_none();
     let no_diff_filter = crate::report::ci::diff_filter::shared_diff_index().is_none();
-    let no_production = !opts.production
+    let no_production = !opts.flags.contains(CombinedFlags::PRODUCTION)
         && opts.production_dead_code != Some(true)
         && opts.production_health != Some(true)
         && opts.production_dupes != Some(true);

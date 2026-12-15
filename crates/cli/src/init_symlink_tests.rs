@@ -2,6 +2,7 @@
 //! `hooks install --target git` writes as a symlink to a file outside the
 //! project. These commands must leave such a target alone.
 
+use crate::init::InitFlags;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::process::ExitCode;
@@ -14,11 +15,9 @@ use crate::init::{
 fn init_opts(root: &Path, agents: bool) -> InitOptions<'_> {
     InitOptions {
         root,
-        use_toml: false,
-        agents,
-        hooks: false,
-        decline: false,
-        quiet: true,
+        flags: InitFlags::empty()
+            .with_value(InitFlags::AGENTS, agents)
+            .with(InitFlags::QUIET),
     }
 }
 

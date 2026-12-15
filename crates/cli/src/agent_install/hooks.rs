@@ -3,6 +3,8 @@
 //! byte-identical.
 
 use super::{Ctx, Harness, Mode, Reason, Scope, Step, StepReport, StepStatus};
+use crate::agent_install::CtxFlags;
+use crate::setup_hooks::SetupHooksFlags;
 use crate::setup_hooks::{
     AgentsBlockReport, AgentsOutcome, GateReport, HookAgentArg, ScriptOutcome, SettingsOutcome,
     SetupHooksOptions, execute_agent_hooks, symlinked_hook_target,
@@ -31,13 +33,15 @@ fn run(ctx: &Ctx, harness: Harness) -> Vec<StepReport> {
     let opts = SetupHooksOptions {
         root: &ctx.root,
         agent: Some(agent),
-        dry_run: ctx.dry_run,
-        force: ctx.force,
-        user: ctx.user,
+        flags: fallow_types::flag_set!(SetupHooksFlags {
+            DRY_RUN: ctx.flags.contains(CtxFlags::DRY_RUN),
+            FORCE: ctx.flags.contains(CtxFlags::FORCE),
+            USER: ctx.flags.contains(CtxFlags::USER),
+            GITIGNORE_CLAUDE: ctx.flags.contains(CtxFlags::GITIGNORE_CLAUDE),
+            UNINSTALL: ctx.mode == Mode::Uninstall,
+        }),
         home: ctx.home.as_deref(),
-        gitignore_claude: ctx.gitignore_claude,
         strict: ctx.strict,
-        uninstall: ctx.mode == Mode::Uninstall,
     };
     match symlinked_hook_target(&opts, ctx.mode) {
         Ok(Some(target)) => {

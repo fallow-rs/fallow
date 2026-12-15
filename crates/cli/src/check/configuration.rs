@@ -1,4 +1,5 @@
 //! Configuration for dead-code and architecture requests.
+use crate::check::CheckFlags;
 use fallow_engine::resolved_run::SessionAdjustmentsFlags;
 use std::path::{Path, PathBuf};
 
@@ -11,10 +12,7 @@ pub(super) fn prepare_check_config(
 ) -> Result<SessionAdjustments, ExitCode> {
     let config = opts.run.config();
     debug_assert!(
-        !opts.include_entry_exports
-            || config
-                .runtime
-                .contains(fallow_config::ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS)
+        !opts.flags.contains(CheckFlags::INCLUDE_ENTRY_EXPORTS) || config.include_entry_exports()
     );
     let request = TypeAwareRequest {
         enabled: opts.type_aware,
@@ -37,20 +35,12 @@ pub(super) fn prepare_check_config(
     Ok(SessionAdjustments {
         rules: Some(rules),
         type_aware: Some(values.into_section(&config.type_aware)),
-        flags: SessionAdjustmentsFlags::empty()
-            .with_value(
-                SessionAdjustmentsFlags::APPLY_TYPE_AWARE_DEFAULTS,
-                !request.issue_filters_active,
-            )
-            .with_value(
-                SessionAdjustmentsFlags::SHARED_STATE,
-                opts.filters.selected.contains(Selector::SharedState),
-            )
-            .with_value(SessionAdjustmentsFlags::SHOW_CASCADE, opts.show_cascade)
-            .with_value(
-                SessionAdjustmentsFlags::FAIL_ON_PARSE_ERROR,
-                opts.fail_on_parse_error,
-            ),
+        flags: fallow_types::flag_set!(SessionAdjustmentsFlags {
+            APPLY_TYPE_AWARE_DEFAULTS: !request.issue_filters_active,
+            SHARED_STATE: opts.filters.selected.contains(Selector::SharedState),
+            SHOW_CASCADE: opts.flags.contains(CheckFlags::SHOW_CASCADE),
+            FAIL_ON_PARSE_ERROR: opts.flags.contains(CheckFlags::FAIL_ON_PARSE_ERROR),
+        }),
         analysis_snapshot: Some(opts.analysis_snapshot),
         ..Default::default()
     })

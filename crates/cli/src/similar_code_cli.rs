@@ -94,18 +94,25 @@ pub enum SimilarCodeCacheSubcommand {
     },
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`SimilarCodeCliInput`].
+    pub struct SimilarCodeCliInputFlags {
+        ALLOW_REMOTE_EXTENDS,
+        NO_CACHE,
+        EXPLAIN,
+        QUIET,
+    }
+}
+
 pub struct SimilarCodeCliInput<'a> {
     pub(crate) root: &'a Path,
     pub(crate) config_path: Option<&'a Path>,
-    pub(crate) allow_remote_extends: bool,
-    pub(crate) no_cache: bool,
+    pub flags: SimilarCodeCliInputFlags,
     pub(crate) threads: usize,
     pub(crate) changed_since: Option<&'a str>,
     pub(crate) diff_file: Option<&'a Path>,
     pub(crate) workspace: Option<&'a [String]>,
     pub(crate) changed_workspaces: Option<&'a str>,
-    pub(crate) explain: bool,
-    pub(crate) quiet: bool,
     pub(crate) output: OutputFormat,
     pub(crate) json_style: JsonStyle,
     pub(crate) threshold: Option<f64>,
@@ -177,15 +184,17 @@ pub fn run(input: SimilarCodeCliInput<'_>) -> ExitCode {
             SimilarCodeCacheSubcommand::Clear { yes } => run_cache_clear(
                 input.root,
                 input.config_path,
-                input.allow_remote_extends,
+                input
+                    .flags
+                    .contains(SimilarCodeCliInputFlags::ALLOW_REMOTE_EXTENDS),
                 yes,
                 input.output,
                 input.json_style,
             ),
         },
         None => {
-            if !input.quiet {
-                if input.no_cache {
+            if !input.flags.contains(SimilarCodeCliInputFlags::QUIET) {
+                if input.flags.contains(SimilarCodeCliInputFlags::NO_CACHE) {
                     eprintln!(
                         "fallow: similar-code inference runs locally and offline. This uncached run may take minutes."
                     );
@@ -324,14 +333,16 @@ fn options(input: &SimilarCodeCliInput<'_>) -> SimilarCodeOptions {
         analysis: AnalysisOptions {
             root: Some(input.root.to_path_buf()),
             config_path: input.config_path.map(Path::to_path_buf),
-            allow_remote_extends: input.allow_remote_extends,
-            no_cache: input.no_cache,
+            allow_remote_extends: input
+                .flags
+                .contains(SimilarCodeCliInputFlags::ALLOW_REMOTE_EXTENDS),
+            no_cache: input.flags.contains(SimilarCodeCliInputFlags::NO_CACHE),
             threads: Some(input.threads),
             diff_file: input.diff_file.map(Path::to_path_buf),
             changed_since: input.changed_since.map(str::to_owned),
             workspace: input.workspace.map(<[String]>::to_vec),
             changed_workspaces: input.changed_workspaces.map(str::to_owned),
-            explain: input.explain,
+            explain: input.flags.contains(SimilarCodeCliInputFlags::EXPLAIN),
             host: input.host.clone(),
             ..AnalysisOptions::default()
         },
@@ -951,6 +962,7 @@ fn programmatic_failure(
 
 #[cfg(test)]
 mod tests {
+    use crate::similar_code_cli::SimilarCodeCliInputFlags;
     use fallow_output::{
         MutationReplayOutcome, SimilarCodeDomainOutcome, SimilarCodeEnrichmentAvailability,
         SimilarCodeEnrichmentState, SimilarCodeLocation, SimilarCodeReviewedCandidate,
@@ -970,15 +982,12 @@ mod tests {
         let input = super::SimilarCodeCliInput {
             root: std::path::Path::new("/repo"),
             config_path: None,
-            allow_remote_extends: false,
-            no_cache: true,
+            flags: SimilarCodeCliInputFlags::NO_CACHE.with(SimilarCodeCliInputFlags::QUIET),
             threads: 1,
             changed_since: None,
             diff_file: None,
             workspace: None,
             changed_workspaces: None,
-            explain: false,
-            quiet: true,
             output: fallow_config::OutputFormat::Json,
             json_style: crate::json_style::JsonStyle::default(),
             threshold: None,

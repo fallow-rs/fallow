@@ -24,30 +24,37 @@ const AGENTS_GUIDE_FILENAME: &str = "AGENTS.md";
 #[cfg(test)]
 const AGENTS_GUIDE_TEMPLATE: &str = include_str!("init_agents_guide_template.md");
 
+fallow_types::flag_set! {
+    /// Flags for [`ProjectInfo`].
+    pub struct ProjectInfoFlags {
+        IS_MONOREPO,
+        HAS_TYPESCRIPT,
+        HAS_STORYBOOK,
+        /// True when more than one of vitest / jest / @playwright/test is present
+        /// in the dependency name set. When true, `test_framework` holds the
+        /// first-match value but the AGENTS.md scaffold leaves `- Test:` blank
+        /// to avoid a confident mislabel.
+        TEST_FRAMEWORK_AMBIGUOUS,
+        /// True when `node_modules/fallow/schema.json` exists at the project
+        /// root, meaning a version-aligned local schema is available. Drives the
+        /// `$schema` value emitted by `proposed_config_value` and
+        /// `generate_jsonc` (issue #1794): local path first (offline, no VS Code
+        /// untrusted-remote-schema prompt), falling back to the remote URL when
+        /// absent.
+        HAS_LOCAL_SCHEMA,
+    }
+}
+
 /// Detected project characteristics used to tailor config scaffolding.
 pub struct ProjectInfo {
-    pub is_monorepo: bool,
+    pub flags: ProjectInfoFlags,
     pub workspace_patterns: Vec<String>,
     pub workspace_tool: Option<String>,
-    pub has_typescript: bool,
     pub test_framework: Option<String>,
     pub ui_framework: Option<String>,
-    pub has_storybook: bool,
     /// Canonical package manager parsed from the `packageManager` field in
     /// `package.json` (the part before `@`, e.g. `"pnpm@9.1.0"` gives `pnpm`).
     pub package_manager: Option<String>,
-    /// True when more than one of vitest / jest / @playwright/test is present
-    /// in the dependency name set. When true, `test_framework` holds the
-    /// first-match value but the AGENTS.md scaffold leaves `- Test:` blank
-    /// to avoid a confident mislabel.
-    pub test_framework_ambiguous: bool,
-    /// True when `node_modules/fallow/schema.json` exists at the project
-    /// root, meaning a version-aligned local schema is available. Drives the
-    /// `$schema` value emitted by `proposed_config_value` and
-    /// `generate_jsonc` (issue #1794): local path first (offline, no VS Code
-    /// untrusted-remote-schema prompt), falling back to the remote URL when
-    /// absent.
-    pub has_local_schema: bool,
 }
 
 /// One project-inspection snapshot shared by consumers that need both the
@@ -95,16 +102,18 @@ pub fn detect_project_with_dependencies(root: &Path) -> ProjectDetection {
 
     ProjectDetection {
         info: ProjectInfo {
-            is_monorepo: workspace.is_monorepo,
+            flags: fallow_types::flag_set!(ProjectInfoFlags {
+                IS_MONOREPO: workspace.is_monorepo,
+                HAS_TYPESCRIPT: has_typescript,
+                HAS_STORYBOOK: has_storybook,
+                TEST_FRAMEWORK_AMBIGUOUS: test_framework_ambiguous,
+                HAS_LOCAL_SCHEMA: has_local_schema,
+            }),
             workspace_patterns: workspace.patterns,
             workspace_tool: workspace.tool,
-            has_typescript,
             test_framework,
             ui_framework,
-            has_storybook,
             package_manager,
-            test_framework_ambiguous,
-            has_local_schema,
         },
         dependency_names,
     }
@@ -362,7 +371,7 @@ struct AgentsGuidePrefill {
 fn build_agents_guide_prefill(info: &ProjectInfo) -> AgentsGuidePrefill {
     let install_line = agents_install_line(info);
     let test_line = agents_test_line(info);
-    let typecheck_line = if info.has_typescript {
+    let typecheck_line = if info.flags.contains(ProjectInfoFlags::HAS_TYPESCRIPT) {
         "tsc --noEmit".to_string()
     } else {
         String::new()
@@ -430,7 +439,10 @@ fn agents_install_line(info: &ProjectInfo) -> String {
 /// Returns the capitalized framework name only when exactly one framework is
 /// detected. Returns an empty string when the framework is ambiguous or absent.
 fn agents_test_line(info: &ProjectInfo) -> String {
-    if info.test_framework_ambiguous {
+    if info
+        .flags
+        .contains(ProjectInfoFlags::TEST_FRAMEWORK_AMBIGUOUS)
+    {
         return String::new();
     }
     info.test_framework.clone().unwrap_or_default()
@@ -446,7 +458,7 @@ fn agents_test_line(info: &ProjectInfo) -> String {
 /// e.g. Bun workspaces (package.json `workspaces` + bun.lock) as
 /// "npm workspaces"; those emit the tool-neutral `workspaces (...)` form.
 fn agents_module_boundaries_line(info: &ProjectInfo) -> String {
-    if !info.is_monorepo || info.workspace_patterns.is_empty() {
+    if !info.flags.contains(ProjectInfoFlags::IS_MONOREPO) || info.workspace_patterns.is_empty() {
         return String::new();
     }
     let patterns = info.workspace_patterns.join(", ");
@@ -543,12 +555,12 @@ fn build_toml_config(info: &ProjectInfo) -> String {
 fn print_detection_summary(info: &ProjectInfo) {
     let mut detections = Vec::new();
 
-    let type_label = if info.has_typescript {
+    let type_label = if info.flags.contains(ProjectInfoFlags::HAS_TYPESCRIPT) {
         "TypeScript"
     } else {
         "JavaScript"
     };
-    if info.is_monorepo {
+    if info.flags.contains(ProjectInfoFlags::IS_MONOREPO) {
         let tool = info.workspace_tool.as_deref().unwrap_or("unknown");
         detections.push(format!("{type_label} monorepo ({tool})"));
     } else {
@@ -562,7 +574,7 @@ fn print_detection_summary(info: &ProjectInfo) {
     if let Some(ui) = &info.ui_framework {
         frameworks.push(ui.as_str());
     }
-    if info.has_storybook {
+    if info.flags.contains(ProjectInfoFlags::HAS_STORYBOOK) {
         frameworks.push("Storybook");
     }
     if !frameworks.is_empty() {
@@ -574,10 +586,10 @@ fn print_detection_summary(info: &ProjectInfo) {
     }
 
     let mut customizations = Vec::new();
-    if info.is_monorepo && !info.workspace_patterns.is_empty() {
+    if info.flags.contains(ProjectInfoFlags::IS_MONOREPO) && !info.workspace_patterns.is_empty() {
         customizations.push("workspace patterns");
     }
-    if info.has_storybook {
+    if info.flags.contains(ProjectInfoFlags::HAS_STORYBOOK) {
         customizations.push("framework ignore rules");
     }
     if info.test_framework.is_some() {
@@ -588,14 +600,22 @@ fn print_detection_summary(info: &ProjectInfo) {
     }
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`InitOptions`].
+    pub struct InitFlags {
+        USE_TOML,
+        AGENTS,
+        HOOKS,
+        DECLINE,
+        QUIET,
+    }
+}
+
 /// Options for the `init` command.
 pub struct InitOptions<'a> {
     pub root: &'a Path,
-    pub use_toml: bool,
-    pub agents: bool,
-    pub hooks: bool,
-    pub decline: bool,
-    pub quiet: bool,
+    /// Flags for this request.
+    pub flags: InitFlags,
 }
 
 /// Options for installing a managed Git pre-commit hook.
@@ -615,13 +635,13 @@ pub struct GitHooksUninstallOptions<'a> {
 }
 
 pub fn run_init(opts: &InitOptions<'_>) -> ExitCode {
-    if opts.decline {
-        return run_init_decline(opts.root, opts.quiet);
+    if opts.flags.contains(InitFlags::DECLINE) {
+        return run_init_decline(opts.root, opts.flags.contains(InitFlags::QUIET));
     }
-    if opts.agents {
+    if opts.flags.contains(InitFlags::AGENTS) {
         return run_init_agents(opts.root);
     }
-    if opts.hooks {
+    if opts.flags.contains(InitFlags::HOOKS) {
         return run_git_hooks_install(&GitHooksInstallOptions {
             root: opts.root,
             dry_run: false,
@@ -629,7 +649,11 @@ pub fn run_init(opts: &InitOptions<'_>) -> ExitCode {
             prune_baselines: false,
         });
     }
-    run_init_config(opts.root, opts.use_toml, opts.quiet)
+    run_init_config(
+        opts.root,
+        opts.flags.contains(InitFlags::USE_TOML),
+        opts.flags.contains(InitFlags::QUIET),
+    )
 }
 
 /// `init --decline`: persist a deliberate "stay unconfigured" decision so the
@@ -1095,33 +1119,21 @@ mod tests {
     fn config_opts(root: &Path, use_toml: bool) -> InitOptions<'_> {
         InitOptions {
             root,
-            use_toml,
-            agents: false,
-            hooks: false,
-            decline: false,
-            quiet: false,
+            flags: InitFlags::empty().with_value(InitFlags::USE_TOML, use_toml),
         }
     }
 
     fn agents_opts(root: &Path) -> InitOptions<'_> {
         InitOptions {
             root,
-            use_toml: false,
-            agents: true,
-            hooks: false,
-            decline: false,
-            quiet: false,
+            flags: InitFlags::AGENTS,
         }
     }
 
     fn hooks_opts(root: &Path) -> InitOptions<'_> {
         InitOptions {
             root,
-            use_toml: false,
-            agents: false,
-            hooks: true,
-            decline: false,
-            quiet: false,
+            flags: InitFlags::HOOKS,
         }
     }
 
@@ -1273,16 +1285,12 @@ mod tests {
 
         // Empty-project output (fixture 4 equivalent).
         let empty_info = ProjectInfo {
-            is_monorepo: false,
+            flags: ProjectInfoFlags::empty(),
             workspace_patterns: Vec::new(),
             workspace_tool: None,
-            has_typescript: false,
             test_framework: None,
             ui_framework: None,
-            has_storybook: false,
             package_manager: None,
-            test_framework_ambiguous: false,
-            has_local_schema: false,
         };
         let empty_generated = build_agents_guide(&empty_info).to_lowercase();
         assert!(!empty_generated.contains("readiness"));
@@ -1460,7 +1468,8 @@ mod tests {
         .unwrap();
         let info = detect_project(dir.path());
         assert!(
-            info.test_framework_ambiguous,
+            info.flags
+                .contains(ProjectInfoFlags::TEST_FRAMEWORK_AMBIGUOUS),
             "both vitest and jest present => ambiguous"
         );
         // test_framework still holds the first-match value.
@@ -1679,13 +1688,13 @@ mod tests {
     fn detect_empty_project() {
         let dir = tempfile::tempdir().unwrap();
         let info = detect_project(dir.path());
-        assert!(!info.is_monorepo);
-        assert!(!info.has_typescript);
-        assert!(!info.has_storybook);
+        assert!(!info.flags.contains(ProjectInfoFlags::IS_MONOREPO));
+        assert!(!info.flags.contains(ProjectInfoFlags::HAS_TYPESCRIPT));
+        assert!(!info.flags.contains(ProjectInfoFlags::HAS_STORYBOOK));
         assert!(info.workspace_tool.is_none());
         assert!(info.test_framework.is_none());
         assert!(info.ui_framework.is_none());
-        assert!(!info.has_local_schema);
+        assert!(!info.flags.contains(ProjectInfoFlags::HAS_LOCAL_SCHEMA));
     }
 
     /// Issue #1794: `detect_project` must flag a local schema only when
@@ -1698,7 +1707,7 @@ mod tests {
         std::fs::create_dir_all(dir.path().join("node_modules/fallow")).unwrap();
         std::fs::write(dir.path().join("node_modules/fallow/schema.json"), "{}").unwrap();
         let info = detect_project(dir.path());
-        assert!(info.has_local_schema);
+        assert!(info.flags.contains(ProjectInfoFlags::HAS_LOCAL_SCHEMA));
     }
 
     #[test]
@@ -1706,7 +1715,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("tsconfig.json"), "{}").unwrap();
         let info = detect_project(dir.path());
-        assert!(info.has_typescript);
+        assert!(info.flags.contains(ProjectInfoFlags::HAS_TYPESCRIPT));
     }
 
     #[test]
@@ -1718,7 +1727,7 @@ mod tests {
         )
         .unwrap();
         let info = detect_project(dir.path());
-        assert!(info.is_monorepo);
+        assert!(info.flags.contains(ProjectInfoFlags::IS_MONOREPO));
         assert_eq!(info.workspace_tool.as_deref(), Some("pnpm"));
         assert_eq!(info.workspace_patterns, vec!["packages/*"]);
     }
@@ -1748,7 +1757,7 @@ mod tests {
         .unwrap();
 
         let info = detect_project(root);
-        assert!(info.is_monorepo);
+        assert!(info.flags.contains(ProjectInfoFlags::IS_MONOREPO));
         assert_eq!(
             info.ui_framework.as_deref(),
             Some("React"),
@@ -1765,7 +1774,7 @@ mod tests {
         )
         .unwrap();
         let info = detect_project(dir.path());
-        assert!(info.is_monorepo);
+        assert!(info.flags.contains(ProjectInfoFlags::IS_MONOREPO));
         assert_eq!(info.workspace_tool.as_deref(), Some("npm"));
         assert_eq!(info.workspace_patterns, vec!["packages/*", "apps/*"]);
     }
@@ -1780,7 +1789,7 @@ mod tests {
         .unwrap();
         std::fs::write(dir.path().join("yarn.lock"), "").unwrap();
         let info = detect_project(dir.path());
-        assert!(info.is_monorepo);
+        assert!(info.flags.contains(ProjectInfoFlags::IS_MONOREPO));
         assert_eq!(info.workspace_tool.as_deref(), Some("yarn"));
     }
 
@@ -1796,8 +1805,8 @@ mod tests {
         std::fs::write(dir.path().join("tsconfig.json"), "{}").unwrap();
 
         let info = detect_project(dir.path());
-        assert!(info.has_typescript);
-        assert!(info.has_storybook);
+        assert!(info.flags.contains(ProjectInfoFlags::HAS_TYPESCRIPT));
+        assert!(info.flags.contains(ProjectInfoFlags::HAS_STORYBOOK));
         assert_eq!(info.test_framework.as_deref(), Some("Vitest"));
         assert_eq!(info.ui_framework.as_deref(), Some("React"));
     }
@@ -1865,16 +1874,12 @@ mod tests {
     #[test]
     fn json_config_empty_project_is_valid() {
         let info = ProjectInfo {
-            is_monorepo: false,
+            flags: ProjectInfoFlags::empty(),
             workspace_patterns: Vec::new(),
             workspace_tool: None,
-            has_typescript: false,
             test_framework: None,
             ui_framework: None,
-            has_storybook: false,
             package_manager: None,
-            test_framework_ambiguous: false,
-            has_local_schema: false,
         };
         let json = build_json_config(&info);
         let parsed = parse_jsonc_config(&json);
@@ -1890,16 +1895,12 @@ mod tests {
     #[test]
     fn json_config_schema_is_local_when_detected() {
         let info = ProjectInfo {
-            is_monorepo: false,
+            flags: ProjectInfoFlags::HAS_LOCAL_SCHEMA,
             workspace_patterns: Vec::new(),
             workspace_tool: None,
-            has_typescript: false,
             test_framework: None,
             ui_framework: None,
-            has_storybook: false,
             package_manager: None,
-            test_framework_ambiguous: false,
-            has_local_schema: true,
         };
         let json = build_json_config(&info);
         let parsed = parse_jsonc_config(&json);
@@ -1909,16 +1910,12 @@ mod tests {
     #[test]
     fn init_json_has_jsonc_provenance_header() {
         let info = ProjectInfo {
-            is_monorepo: false,
+            flags: ProjectInfoFlags::empty(),
             workspace_patterns: Vec::new(),
             workspace_tool: None,
-            has_typescript: false,
             test_framework: None,
             ui_framework: None,
-            has_storybook: false,
             package_manager: None,
-            test_framework_ambiguous: false,
-            has_local_schema: false,
         };
         let json = build_json_config(&info);
         // Guards against a silent no-op of `insert_json_header_comment` if the
@@ -1933,16 +1930,12 @@ mod tests {
     #[test]
     fn json_config_typescript_uses_ts_extensions() {
         let info = ProjectInfo {
-            is_monorepo: false,
+            flags: ProjectInfoFlags::HAS_TYPESCRIPT,
             workspace_patterns: Vec::new(),
             workspace_tool: None,
-            has_typescript: true,
             test_framework: None,
             ui_framework: None,
-            has_storybook: false,
             package_manager: None,
-            test_framework_ambiguous: false,
-            has_local_schema: false,
         };
         let json = build_json_config(&info);
         assert!(json.contains("{ts,tsx,js,jsx}"));
@@ -1951,16 +1944,12 @@ mod tests {
     #[test]
     fn json_config_monorepo_includes_workspaces() {
         let info = ProjectInfo {
-            is_monorepo: true,
+            flags: ProjectInfoFlags::IS_MONOREPO.with(ProjectInfoFlags::HAS_TYPESCRIPT),
             workspace_patterns: vec!["packages/*".to_string(), "apps/*".to_string()],
             workspace_tool: Some("pnpm".to_string()),
-            has_typescript: true,
             test_framework: None,
             ui_framework: None,
-            has_storybook: false,
             package_manager: None,
-            test_framework_ambiguous: false,
-            has_local_schema: false,
         };
         let json = build_json_config(&info);
         let parsed = parse_jsonc_config(&json);
@@ -1972,16 +1961,12 @@ mod tests {
     #[test]
     fn json_config_storybook_adds_ignore() {
         let info = ProjectInfo {
-            is_monorepo: false,
+            flags: ProjectInfoFlags::HAS_TYPESCRIPT.with(ProjectInfoFlags::HAS_STORYBOOK),
             workspace_patterns: Vec::new(),
             workspace_tool: None,
-            has_typescript: true,
             test_framework: None,
             ui_framework: None,
-            has_storybook: true,
             package_manager: None,
-            test_framework_ambiguous: false,
-            has_local_schema: false,
         };
         let json = build_json_config(&info);
         let parsed = parse_jsonc_config(&json);
@@ -1992,16 +1977,12 @@ mod tests {
     #[test]
     fn json_config_test_framework_adds_rule() {
         let info = ProjectInfo {
-            is_monorepo: false,
+            flags: ProjectInfoFlags::HAS_TYPESCRIPT,
             workspace_patterns: Vec::new(),
             workspace_tool: None,
-            has_typescript: true,
             test_framework: Some("Vitest".to_string()),
             ui_framework: None,
-            has_storybook: false,
             package_manager: None,
-            test_framework_ambiguous: false,
-            has_local_schema: false,
         };
         let json = build_json_config(&info);
         let parsed = parse_jsonc_config(&json);
@@ -2011,16 +1992,12 @@ mod tests {
     #[test]
     fn toml_config_monorepo_includes_workspaces() {
         let info = ProjectInfo {
-            is_monorepo: true,
+            flags: ProjectInfoFlags::IS_MONOREPO.with(ProjectInfoFlags::HAS_TYPESCRIPT),
             workspace_patterns: vec!["packages/*".to_string()],
             workspace_tool: Some("pnpm".to_string()),
-            has_typescript: true,
             test_framework: None,
             ui_framework: None,
-            has_storybook: false,
             package_manager: None,
-            test_framework_ambiguous: false,
-            has_local_schema: false,
         };
         let toml = build_toml_config(&info);
         assert!(toml.contains("[workspaces]"));
@@ -2039,16 +2016,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let info = ProjectInfo {
-            is_monorepo: true,
+            flags: fallow_types::flag_set!(ProjectInfoFlags {
+                IS_MONOREPO: true,
+                HAS_TYPESCRIPT: true,
+                HAS_STORYBOOK: true,
+            }),
             workspace_patterns: vec!["packages/*".to_string(), "apps/*".to_string()],
             workspace_tool: Some("pnpm".to_string()),
-            has_typescript: true,
             test_framework: Some("Vitest".to_string()),
             ui_framework: None,
-            has_storybook: true,
             package_manager: Some("pnpm".to_string()),
-            test_framework_ambiguous: false,
-            has_local_schema: false,
         };
         // The filename extension drives format detection, so this MUST be a real
         // config name (`.fallowrc.json`); an arbitrary name would be parsed as TOML.
@@ -2074,16 +2051,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let info = ProjectInfo {
-            is_monorepo: true,
+            flags: ProjectInfoFlags::IS_MONOREPO.with(ProjectInfoFlags::HAS_TYPESCRIPT),
             workspace_patterns: vec!["packages/*".to_string()],
             workspace_tool: Some("pnpm".to_string()),
-            has_typescript: true,
             test_framework: None,
             ui_framework: None,
-            has_storybook: false,
             package_manager: None,
-            test_framework_ambiguous: false,
-            has_local_schema: false,
         };
         let path = root.join("fallow.toml");
         std::fs::write(&path, build_toml_config(&info)).unwrap();
@@ -2099,16 +2072,12 @@ mod tests {
     #[test]
     fn toml_config_storybook_adds_ignore() {
         let info = ProjectInfo {
-            is_monorepo: false,
+            flags: ProjectInfoFlags::HAS_STORYBOOK,
             workspace_patterns: Vec::new(),
             workspace_tool: None,
-            has_typescript: false,
             test_framework: None,
             ui_framework: None,
-            has_storybook: true,
             package_manager: None,
-            test_framework_ambiguous: false,
-            has_local_schema: false,
         };
         let toml = build_toml_config(&info);
         assert!(toml.contains("ignorePatterns = [\".storybook/**\"]"));

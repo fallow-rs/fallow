@@ -131,7 +131,7 @@ pub fn lend_to_base(
     host_root: &Path,
     base_root: &Path,
 ) -> Option<WorktreeParseCache> {
-    (!opts.no_cache)
+    (!opts.flags.contains(crate::audit::AuditFlags::NO_CACHE))
         .then(|| WorktreeParseCache::lend(host_root, opts.cache_dir, base_root, WriteBack::No))
 }
 

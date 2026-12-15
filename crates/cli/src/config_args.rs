@@ -6,6 +6,10 @@ use crate::AnalysisKind;
 
 /// The flags of `fallow config`.
 #[derive(Args)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "clap needs one field per command line flag"
+)]
 pub struct ConfigArgs {
     /// Print only the config file path (one line, no JSON)
     #[arg(long, help_heading = "Output")]

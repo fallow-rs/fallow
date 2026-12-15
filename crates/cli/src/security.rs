@@ -115,6 +115,8 @@ pub type SecurityRuleSeverityConfig = fallow_output::SecurityRuleSeverityConfig<
 
 pub type SecurityOutput = fallow_output::SecurityOutput<SecurityOutputConfig, SecurityGate>;
 
+pub use selection::SecurityFlags;
+
 /// Options for `fallow security`, mirroring the global CLI flags it honors.
 pub struct SecurityOptions<'a> {
     /// Project root.
@@ -125,23 +127,14 @@ pub struct SecurityOptions<'a> {
     pub output: OutputFormat,
     /// Presentation style for JSON output.
     pub json_style: crate::json_style::JsonStyle,
-    /// Disable the extraction cache.
-    pub no_cache: bool,
+    /// Flags for this request.
+    pub flags: SecurityFlags,
     /// Resolved thread-pool size.
     pub threads: usize,
-    /// Suppress progress output.
-    pub quiet: bool,
-    pub allow_remote_extends: bool,
-    /// Exit with code 1 when candidates are found.
-    pub fail_on_issues: bool,
     /// Write SARIF to a sidecar file in addition to the primary output.
     pub sarif_file: Option<&'a Path>,
-    /// Show a compact human summary instead of per-finding detail.
-    pub summary: bool,
     /// `--changed-since <ref>`: scope findings to files changed since the ref.
     pub changed_since: Option<&'a str>,
-    /// Apply the shared `--diff-file` / `--diff-stdin` line filter.
-    pub use_shared_diff_index: bool,
     /// `--workspace <patterns...>`: scope findings to selected workspace roots.
     pub workspace: Option<&'a [String]>,
     /// `--changed-workspaces <ref>`: scope to workspaces with changed files.
@@ -150,10 +143,6 @@ pub struct SecurityOptions<'a> {
     pub file: &'a [PathBuf],
     /// Positional path scope joins workspace roots and intersects diff filters.
     pub scope: Option<PathBuf>,
-    /// Include unverified matches from all enabled categories.
-    pub candidates: bool,
-    /// `--surface`: include the top-level attack-surface inventory in JSON.
-    pub surface: bool,
     /// `--gate <mode>`: opt-in regression gate. `new` requires a diff source and
     /// reports candidates introduced in changed lines. `newly-reachable`
     /// requires `--changed-since <ref>` and reports candidates newly reachable
@@ -163,8 +152,6 @@ pub struct SecurityOptions<'a> {
     pub runtime_coverage: Option<&'a Path>,
     /// Threshold for hot-path classification when `--runtime-coverage` is set.
     pub min_invocations_hot: u64,
-    /// Include security-specific `_meta` in JSON output.
-    pub explain: bool,
 }
 
 /// Options for `fallow security survivors`.
@@ -285,25 +272,21 @@ pub fn benchmark_security_json(root: &Path, threads: usize) -> Result<(usize, us
         run: &run,
         output: OutputFormat::Json,
         json_style: crate::json_style::JsonStyle::Compact,
-        no_cache: true,
+        flags: fallow_types::flag_set!(SecurityFlags {
+            NO_CACHE: true,
+            QUIET: true,
+            USE_SHARED_DIFF_INDEX: true,
+        }),
         threads,
-        quiet: true,
-        allow_remote_extends: false,
-        fail_on_issues: false,
         sarif_file: None,
-        summary: false,
         changed_since: None,
-        use_shared_diff_index: true,
         workspace: None,
         changed_workspaces: None,
         file: files,
-        candidates: false,
-        surface: false,
         scope: None,
         gate: None,
         runtime_coverage: None,
         min_invocations_hot: crate::DEFAULT_MIN_INVOCATIONS_HOT,
-        explain: false,
     };
     let (output, _) = build_security_command_output(&opts, Instant::now())?;
     let finding_count = output.security_findings.len();
@@ -335,25 +318,22 @@ pub fn create_security_survivors_benchmark_corpus(
         run: &run,
         output: OutputFormat::Json,
         json_style: crate::json_style::JsonStyle::Compact,
-        no_cache: true,
+        flags: fallow_types::flag_set!(SecurityFlags {
+            NO_CACHE: true,
+            QUIET: true,
+            USE_SHARED_DIFF_INDEX: true,
+            CANDIDATES: true,
+        }),
         threads,
-        quiet: true,
-        allow_remote_extends: false,
-        fail_on_issues: false,
         sarif_file: None,
-        summary: false,
         changed_since: None,
-        use_shared_diff_index: true,
         workspace: None,
         changed_workspaces: None,
         file: files,
-        candidates: true,
-        surface: false,
         scope: None,
         gate: None,
         runtime_coverage: None,
         min_invocations_hot: crate::DEFAULT_MIN_INVOCATIONS_HOT,
-        explain: false,
     };
     let (output, _) = build_security_command_output(&opts, Instant::now())?;
     write_security_survivors_benchmark_corpus(&output)
@@ -530,7 +510,7 @@ fn build_security_command_output(
         &mut analysis,
         runtime_report.as_ref(),
         &config.root,
-        opts.surface,
+        opts.flags.contains(SecurityFlags::SURFACE),
     );
     let workspace_diagnostics = analysis
         .workspace_diagnostics
@@ -655,7 +635,11 @@ fn build_security_output(input: SecurityOutputInput<'_, '_>) -> SecurityOutput {
             input.configured_severities.sink,
             input.effective_severities.sink,
         ),
-        meta: input.opts.explain.then(crate::explain::security_meta),
+        meta: input
+            .opts
+            .flags
+            .contains(SecurityFlags::EXPLAIN)
+            .then(crate::explain::security_meta),
         gate: input
             .gate_mode
             .map(|mode| security_gate_output(mode, input.findings.len())),
@@ -718,7 +702,7 @@ fn render_security_output(
     output: &SecurityOutput,
 ) -> Result<String, ExitCode> {
     let rendered = match opts.output {
-        OutputFormat::Json if opts.summary => {
+        OutputFormat::Json if opts.flags.contains(SecurityFlags::SUMMARY) => {
             render_json_summary_with_style(output, opts.json_style)
         }
         OutputFormat::Json => render_json_with_style(output, opts.json_style),
@@ -726,7 +710,7 @@ fn render_security_output(
         OutputFormat::GithubAnnotations | OutputFormat::GithubSummary => {
             Ok(render_security_github(opts, output))
         }
-        _ if opts.summary => Ok(render_human_summary(output)),
+        _ if opts.flags.contains(SecurityFlags::SUMMARY) => Ok(render_human_summary(output)),
         _ => Ok(render_human(output)),
     };
     rendered.map_err(|message| emit_json_error(&message, opts.json_style))
@@ -809,13 +793,14 @@ fn security_advisory_failed(
     output: &SecurityOutput,
     advisory: SecurityAdvisoryRules,
 ) -> bool {
-    (opts.fail_on_issues && !output.security_findings.is_empty()) || advisory.has_error_finding
+    (opts.flags.contains(SecurityFlags::FAIL_ON_ISSUES) && !output.security_findings.is_empty())
+        || advisory.has_error_finding
 }
 
 /// Whether the advisory can fail the run: `--fail-on-issues`, or an `error`
 /// severity on a security rule at the top level or in an override.
 fn security_advisory_enforced(opts: &SecurityOptions<'_>, advisory: SecurityAdvisoryRules) -> bool {
-    opts.fail_on_issues || advisory.can_error
+    opts.flags.contains(SecurityFlags::FAIL_ON_ISSUES) || advisory.can_error
 }
 
 struct PreparedSecurityFindings {
@@ -888,7 +873,7 @@ fn apply_changed_scope(opts: &SecurityOptions<'_>, results: &mut AnalysisResults
     {
         fallow_engine::changed_files::filter_results_by_changed_files(results, &changed);
     }
-    if opts.use_shared_diff_index
+    if opts.flags.contains(SecurityFlags::USE_SHARED_DIFF_INDEX)
         && let Some(diff_index) = crate::report::ci::diff_filter::shared_diff_index()
     {
         crate::check::filtering::filter_results_by_diff(results, diff_index, opts.root);
@@ -917,7 +902,12 @@ fn apply_security_scopes(
         apply_changed_scope(opts, &mut analysis.results);
         crate::requests::measure_changed_since_scope(&analysis.changed_since_files);
     }
-    filter_to_files(&mut analysis.results, opts.root, opts.file, opts.quiet);
+    filter_to_files(
+        &mut analysis.results,
+        opts.root,
+        opts.file,
+        opts.flags.contains(SecurityFlags::QUIET),
+    );
 
     Ok(())
 }
@@ -3575,25 +3565,21 @@ mod tests {
             run: test_run(root),
             output,
             json_style: crate::json_style::JsonStyle::Compact,
-            no_cache: true,
+            flags: fallow_types::flag_set!(SecurityFlags {
+                NO_CACHE: true,
+                QUIET: true,
+                FAIL_ON_ISSUES: fail_on_issues,
+            }),
             threads: 1,
-            quiet: true,
-            allow_remote_extends: false,
-            fail_on_issues,
             sarif_file: None,
-            summary: false,
             changed_since: None,
-            use_shared_diff_index: false,
             workspace: None,
             changed_workspaces: None,
             file: &[],
-            candidates: false,
-            surface: false,
             scope: None,
             gate: None,
             runtime_coverage: None,
             min_invocations_hot: 100,
-            explain: false,
         }
     }
 
@@ -3716,9 +3702,12 @@ mod tests {
     #[test]
     fn run_summary_mode_dispatches_compact_human_renderer() {
         let root = leak_fixture_root();
-        let opts = SecurityOptions {
-            summary: true,
-            ..run_opts(&root, OutputFormat::Human, false)
+        let opts = {
+            let base = run_opts(&root, OutputFormat::Human, false);
+            SecurityOptions {
+                flags: base.flags.with(SecurityFlags::SUMMARY),
+                ..base
+            }
         };
         assert_eq!(run(&opts), ExitCode::SUCCESS);
     }

@@ -1,6 +1,8 @@
 //! The result of an audit whose change set has no file.
 
 use super::*;
+use crate::audit::AuditAnalysisSelectionFlags;
+use crate::audit::AuditFlags;
 
 /// Build an empty pass result when no files have changed.
 pub(super) fn empty_audit_result(
@@ -16,7 +18,7 @@ pub(super) fn empty_audit_result(
     // An empty changeset is a valid graph state: pin a hash on the brief path so
     // the walkthrough guide still carries a stable snapshot pin (no findings, so
     // the hash folds only the base ref + head sha).
-    let graph_snapshot_hash = if opts.brief {
+    let graph_snapshot_hash = if opts.flags.contains(AuditFlags::BRIEF) {
         // An empty changeset has no changed regions, so no change anchors.
         Some(compute_graph_snapshot_hash(
             None,
@@ -42,9 +44,18 @@ pub(super) fn empty_audit_result(
         summary: AuditSummary {
             dead_code_issues: 0,
             dead_code_has_errors: false,
-            dead_code_skipped: !opts.analyses.dead_code,
-            complexity_skipped: !opts.analyses.health,
-            duplication_skipped: !opts.analyses.dupes,
+            dead_code_skipped: !opts
+                .analyses
+                .flags
+                .contains(AuditAnalysisSelectionFlags::DEAD_CODE),
+            complexity_skipped: !opts
+                .analyses
+                .flags
+                .contains(AuditAnalysisSelectionFlags::HEALTH),
+            duplication_skipped: !opts
+                .analyses
+                .flags
+                .contains(AuditAnalysisSelectionFlags::DUPES),
             complexity_findings: 0,
             max_cyclomatic: None,
             duplication_clone_groups: 0,
@@ -70,7 +81,7 @@ pub(super) fn empty_audit_result(
         base_sha,
         head_sha,
         output: opts.output,
-        performance: opts.performance,
+        performance: opts.flags.contains(AuditFlags::PERFORMANCE),
         check: None,
         dupes: None,
         health: None,

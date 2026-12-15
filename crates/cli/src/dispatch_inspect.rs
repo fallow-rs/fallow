@@ -1,5 +1,6 @@
 //! Dispatch of `fallow inspect`.
 
+use crate::inspect::InspectFlags;
 use std::process::ExitCode;
 
 use crate::error::emit_input_error;
@@ -22,7 +23,7 @@ pub(super) fn dispatch_inspect(
         dispatch,
         file,
         symbol,
-        InspectFlags {
+        InspectDispatchArgs {
             symbol_chain,
             churn,
             cloud,
@@ -32,7 +33,7 @@ pub(super) fn dispatch_inspect(
 }
 
 /// The opt-in flags of `fallow inspect`.
-struct InspectFlags {
+struct InspectDispatchArgs {
     symbol_chain: bool,
     churn: bool,
     cloud: bool,
@@ -43,9 +44,9 @@ fn dispatch_inspect_command(
     dispatch: &DispatchContext<'_>,
     file: Option<String>,
     symbol: Option<String>,
-    flags: InspectFlags,
+    flags: InspectDispatchArgs,
 ) -> ExitCode {
-    let InspectFlags {
+    let InspectDispatchArgs {
         symbol_chain,
         churn,
         cloud,
@@ -92,20 +93,24 @@ fn dispatch_inspect_command(
         config_path: dispatch.cli.config.as_ref(),
         output: dispatch.output,
         json_style: dispatch.json_style,
-        no_cache: dispatch.cli.no_cache,
-        no_production: dispatch.cli.no_production,
-        allow_remote_extends: dispatch.cli.allow_remote_extends,
+        flags: fallow_types::flag_set!(InspectFlags {
+            NO_CACHE: dispatch.cli.no_cache,
+            ALLOW_REMOTE_EXTENDS: dispatch.cli.allow_remote_extends,
+            QUIET: dispatch.quiet,
+            SYMBOL_CHAIN: symbol_chain,
+        }),
         resolve: Some(&|| dispatch.resolve_run()),
         max_file_size: dispatch.cli.max_file_size,
         threads: dispatch.threads,
-        quiet: dispatch.quiet,
-        production: dispatch.cli.production,
+        production: super::FlagOverride::from_switches(
+            dispatch.cli.production,
+            dispatch.cli.no_production,
+        ),
         workspace: dispatch.cli.workspace.as_ref(),
         target,
         churn_cache_dir: churn_run
             .as_ref()
             .map(|run| run.settings().cache_dir.value().as_path()),
-        symbol_chain,
 
         cloud: cloud.then_some(inspect::InspectCloudOptions { repo }),
         type_aware: dispatch.cli.type_aware_override(),

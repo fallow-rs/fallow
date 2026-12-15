@@ -1,3 +1,4 @@
+use crate::report::human::HumanFlags;
 mod badge;
 pub mod baseline_advisory_text;
 pub mod ci;
@@ -103,6 +104,40 @@ pub(crate) fn build_walkthrough_human(
     }
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`ReportContext`].
+    pub(crate) struct ReportContextFlags {
+        QUIET,
+        EXPLAIN,
+        /// When set, print a concise summary instead of the full report.
+        SUMMARY,
+        /// Human-only: print the summary renderer's own title line. Combined mode
+        /// already prints section headers, so it disables this to avoid duplicate
+        /// "Dead Code" / "Dead Code Summary" headings.
+        SUMMARY_HEADING,
+        /// Human-only: print a one-line hint pointing at `fallow explain`.
+        SHOW_EXPLAIN_TIP,
+        /// Whether config-edit actions can be applied by `fallow fix`.
+        ///
+        /// This is caller-provided because an explicit `--config` path is fixable
+        /// even when default config discovery from the root would find nothing.
+        CONFIG_FIXABLE,
+        /// When set, the human health renderer skips the `● Health score:` and
+        /// trend table sections because they have already been rendered upstream
+        /// (combined-mode orientation header). Standalone `fallow health` keeps
+        /// the default `false` and renders both sections inline.
+        SKIP_SCORE_AND_TREND,
+        /// Human-only: whether `--css` was requested. When `true` but no stylesheet
+        /// was import-reachable, the CSS-health section renders an explanatory note
+        /// instead of being silently omitted. Defaults `false` for non-css callers.
+        CSS_REQUESTED,
+        /// Duplication JSON only: whether each clone instance carries its verbatim
+        /// source text. `false` is `fallow dupes --no-fragments`. Every other
+        /// renderer and analysis ignores it.
+        INCLUDE_FRAGMENTS,
+    }
+}
+
 /// Shared context for all report dispatch functions.
 ///
 /// Bundles the common parameters that every format renderer needs,
@@ -114,8 +149,7 @@ pub(crate) struct ReportContext<'a> {
     /// Workspace diagnostics captured by the analysis that owns this report.
     pub(crate) workspace_diagnostics: &'a [fallow_config::WorkspaceDiagnostic],
     pub(crate) elapsed: Duration,
-    pub(crate) quiet: bool,
-    pub(crate) explain: bool,
+    pub(crate) flags: ReportContextFlags,
     /// Provenance for the opt-in TypeScript semantic analysis pass.
     pub(crate) type_aware: Option<&'a fallow_types::envelope::TypeAwareMeta>,
     /// Optional label for semantic metadata when one command renders multiple
@@ -125,14 +159,6 @@ pub(crate) struct ReportContext<'a> {
     pub(crate) group_by: Option<OwnershipResolver>,
     /// Limit displayed items per section (--top N).
     pub(crate) top: Option<usize>,
-    /// When set, print a concise summary instead of the full report.
-    pub(crate) summary: bool,
-    /// Human-only: print the summary renderer's own title line. Combined mode
-    /// already prints section headers, so it disables this to avoid duplicate
-    /// "Dead Code" / "Dead Code Summary" headings.
-    pub(crate) summary_heading: bool,
-    /// Human-only: print a one-line hint pointing at `fallow explain`.
-    pub(crate) show_explain_tip: bool,
     /// When a baseline was loaded: (total entries in baseline, entries that matched).
     pub(crate) baseline_matched: Option<(usize, usize)>,
     /// This run's full view of the loaded baseline, for the JSON envelope's
@@ -150,26 +176,8 @@ pub(crate) struct ReportContext<'a> {
     /// gate is off or passed. The human dead-code status line reads it, so a
     /// run with no finding does not say it is clean while the gate fails it.
     pub(crate) failed_parse_files: usize,
-    /// Whether config-edit actions can be applied by `fallow fix`.
-    ///
-    /// This is caller-provided because an explicit `--config` path is fixable
-    /// even when default config discovery from the root would find nothing.
-    pub(crate) config_fixable: bool,
-    /// When set, the human health renderer skips the `● Health score:` and
-    /// trend table sections because they have already been rendered upstream
-    /// (combined-mode orientation header). Standalone `fallow health` keeps
-    /// the default `false` and renders both sections inline.
-    pub(crate) skip_score_and_trend: bool,
-    /// Human-only: whether `--css` was requested. When `true` but no stylesheet
-    /// was import-reachable, the CSS-health section renders an explanatory note
-    /// instead of being silently omitted. Defaults `false` for non-css callers.
-    pub(crate) css_requested: bool,
     /// Presentation style for report JSON. Non-JSON renderers ignore it.
     pub(crate) json_style: crate::json_style::JsonStyle,
-    /// Duplication JSON only: whether each clone instance carries its verbatim
-    /// source text. `false` is `fallow dupes --no-fragments`. Every other
-    /// renderer and analysis ignores it.
-    pub(crate) include_fragments: bool,
     /// Human dead-code only: where the architecture findings render. Every
     /// other renderer and format ignores it.
     pub(crate) architecture_layout: ArchitectureLayout,
@@ -460,20 +468,21 @@ pub(crate) fn print_results(
 
     match output {
         OutputFormat::Human => {
-            if ctx.summary {
+            if ctx.flags.contains(ReportContextFlags::SUMMARY) {
                 human::check::print_check_summary(
                     results,
                     ctx.rules,
                     ctx.elapsed,
-                    ctx.quiet,
+                    ctx.flags.contains(ReportContextFlags::QUIET),
                     human::check::SummaryStyle {
-                        heading: ctx.summary_heading.then_some(
-                            if ctx.architecture_layout == ArchitectureLayout::Only {
+                        heading: ctx
+                            .flags
+                            .contains(ReportContextFlags::SUMMARY_HEADING)
+                            .then_some(if ctx.architecture_layout == ArchitectureLayout::Only {
                                 "Architecture Summary"
                             } else {
                                 "Dead Code Summary"
-                            },
-                        ),
+                            }),
                         layout: ctx.architecture_layout,
                     },
                     human::check::RunStatus {
@@ -487,11 +496,13 @@ pub(crate) fn print_results(
                     root: ctx.root,
                     rules: ctx.rules,
                     elapsed: ctx.elapsed,
-                    quiet: ctx.quiet,
+                    flags: fallow_types::flag_set!(HumanFlags {
+                        QUIET: ctx.flags.contains(ReportContextFlags::QUIET),
+                        SHOW_EXPLAIN_TIP: ctx.flags.contains(ReportContextFlags::SHOW_EXPLAIN_TIP),
+                        EXPLAIN: ctx.flags.contains(ReportContextFlags::EXPLAIN),
+                        RUN_FAILS: run_fails(ctx),
+                    }),
                     top: ctx.top,
-                    show_explain_tip: ctx.show_explain_tip,
-                    explain: ctx.explain,
-                    run_fails: run_fails(ctx),
                     failed_parse_files: ctx.failed_parse_files,
                     architecture_layout: ctx.architecture_layout,
                 });
@@ -503,14 +514,14 @@ pub(crate) fn print_results(
             results,
             root: ctx.root,
             elapsed: ctx.elapsed,
-            explain: ctx.explain,
+            explain: ctx.flags.contains(ReportContextFlags::EXPLAIN),
             type_aware: ctx.type_aware,
             regression,
             baseline_matched: ctx.baseline_matched,
             baseline_staleness: ctx.baseline_staleness,
             finding_id_query: ctx.finding_id_query.clone(),
             gate_outcomes: ctx.gate_outcomes.clone(),
-            config_fixable: ctx.config_fixable,
+            config_fixable: ctx.flags.contains(ReportContextFlags::CONFIG_FIXABLE),
             workspace_diagnostics: ctx.workspace_diagnostics,
             json_style: ctx.json_style,
             envelope: ctx.architecture_layout.envelope(),
@@ -578,7 +589,7 @@ fn print_check_github_format(
         results,
         ctx.root,
         ctx.elapsed,
-        ctx.config_fixable,
+        ctx.flags.contains(ReportContextFlags::CONFIG_FIXABLE),
         None,
         // This envelope is a render input for the GitHub-native targets, so it
         // carries exactly what those two surfaces state: the scope the run
@@ -711,9 +722,9 @@ fn print_grouped_results(
                 root: ctx.root,
                 rules: ctx.rules,
                 elapsed: ctx.elapsed,
-                quiet: ctx.quiet,
+                quiet: ctx.flags.contains(ReportContextFlags::QUIET),
                 resolver: Some(resolver),
-                explain: ctx.explain,
+                explain: ctx.flags.contains(ReportContextFlags::EXPLAIN),
                 run_fails: run_fails(ctx),
                 failed_parse_files: ctx.failed_parse_files,
                 architecture_layout: ctx.architecture_layout,
@@ -726,10 +737,10 @@ fn print_grouped_results(
             original,
             root: ctx.root,
             elapsed: ctx.elapsed,
-            explain: ctx.explain,
+            explain: ctx.flags.contains(ReportContextFlags::EXPLAIN),
             type_aware: ctx.type_aware,
             resolver,
-            config_fixable: ctx.config_fixable,
+            config_fixable: ctx.flags.contains(ReportContextFlags::CONFIG_FIXABLE),
             baseline_staleness: ctx.baseline_staleness,
             finding_id_query: ctx.finding_id_query.clone(),
             gate_outcomes: ctx.gate_outcomes.clone(),
@@ -793,12 +804,12 @@ pub(crate) fn print_duplication_report(
 
     match output {
         OutputFormat::Human => {
-            if ctx.summary {
+            if ctx.flags.contains(ReportContextFlags::SUMMARY) {
                 human::dupes::print_duplication_summary(
                     report,
                     ctx.elapsed,
-                    ctx.quiet,
-                    ctx.summary_heading,
+                    ctx.flags.contains(ReportContextFlags::QUIET),
+                    ctx.flags.contains(ReportContextFlags::SUMMARY_HEADING),
                     duplication_run_fails(ctx),
                 );
             } else {
@@ -806,12 +817,12 @@ pub(crate) fn print_duplication_report(
                     report,
                     ctx.root,
                     ctx.elapsed,
-                    &human::dupes::DuplicationHumanOptions {
-                        quiet: ctx.quiet,
-                        show_explain_tip: ctx.show_explain_tip,
-                        explain: ctx.explain,
-                        run_fails: duplication_run_fails(ctx),
-                    },
+                    fallow_types::flag_set!(HumanFlags {
+                        QUIET: ctx.flags.contains(ReportContextFlags::QUIET),
+                        SHOW_EXPLAIN_TIP: ctx.flags.contains(ReportContextFlags::SHOW_EXPLAIN_TIP),
+                        EXPLAIN: ctx.flags.contains(ReportContextFlags::EXPLAIN),
+                        RUN_FAILS: duplication_run_fails(ctx),
+                    }),
                 );
             }
             ExitCode::SUCCESS
@@ -822,8 +833,8 @@ pub(crate) fn print_duplication_report(
             ctx.elapsed,
             &json::DuplicationJsonRender {
                 package_baselines: ctx.package_baselines,
-                explain: ctx.explain,
-                include_fragments: ctx.include_fragments,
+                explain: ctx.flags.contains(ReportContextFlags::EXPLAIN),
+                include_fragments: ctx.flags.contains(ReportContextFlags::INCLUDE_FRAGMENTS),
                 baseline_staleness: ctx.baseline_staleness,
                 gate_outcomes: ctx.gate_outcomes.clone(),
             },
@@ -863,8 +874,8 @@ fn print_dupes_github_format(
         ctx.elapsed,
         &json::DuplicationJsonRender {
             package_baselines: ctx.package_baselines,
-            explain: ctx.explain,
-            include_fragments: ctx.include_fragments,
+            explain: ctx.flags.contains(ReportContextFlags::EXPLAIN),
+            include_fragments: ctx.flags.contains(ReportContextFlags::INCLUDE_FRAGMENTS),
             baseline_staleness: ctx.baseline_staleness,
             gate_outcomes: ctx.gate_outcomes.clone(),
         },
@@ -936,7 +947,7 @@ fn print_grouped_duplication_report(
                 grouping,
                 ctx.root,
                 ctx.elapsed,
-                ctx.quiet,
+                ctx.flags.contains(ReportContextFlags::QUIET),
                 duplication_run_fails(ctx),
             );
             ExitCode::SUCCESS
@@ -948,8 +959,8 @@ fn print_grouped_duplication_report(
             ctx.elapsed,
             &json::DuplicationJsonRender {
                 package_baselines: ctx.package_baselines,
-                explain: ctx.explain,
-                include_fragments: ctx.include_fragments,
+                explain: ctx.flags.contains(ReportContextFlags::EXPLAIN),
+                include_fragments: ctx.flags.contains(ReportContextFlags::INCLUDE_FRAGMENTS),
                 baseline_staleness: ctx.baseline_staleness,
                 gate_outcomes: ctx.gate_outcomes.clone(),
             },
@@ -1140,7 +1151,7 @@ pub(crate) fn print_health_report(
                 grouping,
                 ctx.root,
                 ctx.elapsed,
-                ctx.explain,
+                ctx.flags.contains(ReportContextFlags::EXPLAIN),
                 ctx.type_aware,
                 ctx.workspace_diagnostics,
                 ctx.json_style,
@@ -1150,7 +1161,7 @@ pub(crate) fn print_health_report(
                 report,
                 ctx.root,
                 ctx.elapsed,
-                ctx.explain,
+                ctx.flags.contains(ReportContextFlags::EXPLAIN),
                 ctx.type_aware,
                 ctx.workspace_diagnostics,
                 ctx.json_style,
@@ -1206,7 +1217,7 @@ fn print_health_github_format(
             grouping,
             ctx.root,
             ctx.elapsed,
-            ctx.explain,
+            ctx.flags.contains(ReportContextFlags::EXPLAIN),
             ctx.type_aware,
             ctx.workspace_diagnostics,
             ctx.gate_outcomes.clone(),
@@ -1215,7 +1226,7 @@ fn print_health_github_format(
             report,
             ctx.root,
             ctx.elapsed,
-            ctx.explain,
+            ctx.flags.contains(ReportContextFlags::EXPLAIN),
             ctx.type_aware,
             ctx.workspace_diagnostics,
             ctx.gate_outcomes.clone(),
@@ -1241,25 +1252,36 @@ fn print_health_human_report(
     grouping: Option<&fallow_output::HealthGrouping>,
     ctx: &ReportContext<'_>,
 ) {
-    if ctx.summary {
-        human::health::print_health_summary(report, ctx.elapsed, ctx.quiet, ctx.summary_heading);
+    if ctx.flags.contains(ReportContextFlags::SUMMARY) {
+        human::health::print_health_summary(
+            report,
+            ctx.elapsed,
+            ctx.flags.contains(ReportContextFlags::QUIET),
+            ctx.flags.contains(ReportContextFlags::SUMMARY_HEADING),
+        );
         return;
     }
     human::print_health_human(&human::PrintHealthHumanInput {
         report,
         root: ctx.root,
         elapsed: ctx.elapsed,
-        quiet: ctx.quiet,
-        show_explain_tip: ctx.show_explain_tip,
-        explain: ctx.explain,
-        skip_score_and_trend: ctx.skip_score_and_trend,
-        css_requested: ctx.css_requested,
+        flags: fallow_types::flag_set!(HumanFlags {
+            QUIET: ctx.flags.contains(ReportContextFlags::QUIET),
+            SHOW_EXPLAIN_TIP: ctx.flags.contains(ReportContextFlags::SHOW_EXPLAIN_TIP),
+            EXPLAIN: ctx.flags.contains(ReportContextFlags::EXPLAIN),
+            SKIP_SCORE_AND_TREND: ctx.flags.contains(ReportContextFlags::SKIP_SCORE_AND_TREND),
+            CSS_REQUESTED: ctx.flags.contains(ReportContextFlags::CSS_REQUESTED),
+            RUN_FAILS: run_fails(ctx),
+        }),
         type_aware: ctx.type_aware,
-        run_fails: run_fails(ctx),
         parse_degraded: &crate::gates::parse_degraded_files(ctx.root, ctx.workspace_diagnostics),
     });
     if let Some(grouping) = grouping {
-        human::print_health_grouping(grouping, ctx.root, ctx.quiet);
+        human::print_health_grouping(
+            grouping,
+            ctx.root,
+            ctx.flags.contains(ReportContextFlags::QUIET),
+        );
     }
 }
 

@@ -12,7 +12,7 @@
     reason = "the human report goes to stderr like the other baseline notes"
 )]
 
-use fallow_config::ResolvedConfigFlags;
+use crate::combined::CombinedFlags;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -109,16 +109,24 @@ pub fn narrowing_flag(cli: &crate::cli_args::Cli) -> Option<&'static str> {
     .find_map(|(present, flag)| present.then_some(flag))
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`BaselinesPruneOptions`].
+    pub struct BaselinesPruneFlags {
+        NO_CACHE,
+        QUIET,
+        ALLOW_REMOTE_EXTENDS,
+        CHECK,
+    }
+}
+
 pub struct BaselinesPruneOptions<'a> {
     pub root: &'a Path,
     pub config_path: &'a Option<PathBuf>,
     pub output: OutputFormat,
     pub json_style: crate::json_style::JsonStyle,
-    pub no_cache: bool,
+    /// Flags for this request.
+    pub flags: BaselinesPruneFlags,
     pub threads: usize,
-    pub quiet: bool,
-    pub allow_remote_extends: bool,
-    pub check: bool,
     pub only: Vec<BaselineKind>,
     pub targets: BaselineTargets,
     pub replay: PruneReplayFlags<'a>,
@@ -278,7 +286,7 @@ pub fn run_baselines_prune(opts: &BaselinesPruneOptions<'_>) -> ExitCode {
                 kind,
                 path.to_path_buf(),
                 pruned,
-                opts.check,
+                opts.flags.contains(BaselinesPruneFlags::CHECK),
                 run_mode(kind, &results, opts),
             );
             outcome.type_aware = TypeAwareModes::of(kind, content.as_deref().ok(), &results, opts);
@@ -288,7 +296,7 @@ pub fn run_baselines_prune(opts: &BaselinesPruneOptions<'_>) -> ExitCode {
             outcome
         })
         .collect();
-    if !opts.check {
+    if !opts.flags.contains(BaselinesPruneFlags::CHECK) {
         let mut failures = std::collections::BTreeMap::new();
         for outcome in outcomes.iter_mut().rev() {
             let key = dunce::canonicalize(&outcome.path).unwrap_or_else(|_| outcome.path.clone());
@@ -307,7 +315,7 @@ pub fn run_baselines_prune(opts: &BaselinesPruneOptions<'_>) -> ExitCode {
         }
     }
 
-    let exit = exit_code(&outcomes, opts.check);
+    let exit = exit_code(&outcomes, opts.flags.contains(BaselinesPruneFlags::CHECK));
     if matches!(opts.output, OutputFormat::Json) {
         let mut report = prune_json(&outcomes, opts);
         report["exit_code"] = exit.into();
@@ -351,22 +359,26 @@ fn combined_options<'a>(opts: &'a BaselinesPruneOptions<'a>) -> CombinedOptions<
         config_path: opts.config_path,
         output: opts.output,
         json_style: opts.json_style,
-        no_cache: opts.no_cache,
+        flags: fallow_types::flag_set!(CombinedFlags {
+            NO_CACHE: opts.flags.contains(BaselinesPruneFlags::NO_CACHE),
+            QUIET: true,
+            ALLOW_REMOTE_EXTENDS: opts
+                .flags
+                .contains(BaselinesPruneFlags::ALLOW_REMOTE_EXTENDS),
+            NO_PACKAGE_BASELINES: true,
+            RUN_CHECK: opts.targets.dead_code.is_some(),
+            RUN_DUPES: opts.targets.dupes.is_some(),
+            RUN_HEALTH: opts.targets.health.is_some(),
+            INCLUDE_ENTRY_EXPORTS: opts.mode_flags.include_entry_exports,
+        }),
         threads: opts.threads,
-        quiet: true,
-        allow_remote_extends: opts.allow_remote_extends,
-        fail_on_issues: false,
         sarif_file: None,
         changed_since: None,
-        no_package_baselines: true,
         baseline: None,
         save_baseline: None,
         dupes_baseline: None,
         health_baseline: None,
         health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::Identity,
-        health_baseline_mode_explicit: false,
-        fail_on_stale_baseline: false,
-        production: false,
         production_dead_code: Some(opts.production.dead_code),
         production_health: Some(opts.production.health),
         production_dupes: Some(opts.production.dupes),
@@ -377,19 +389,9 @@ fn combined_options<'a>(opts: &'a BaselinesPruneOptions<'a>) -> CombinedOptions<
         type_aware: opts.replay.type_aware,
         type_aware_projects: opts.replay.type_aware_projects,
         type_aware_require: opts.type_aware_require,
-        explain: false,
-        explain_skipped: false,
-        performance: false,
-        summary: false,
-        run_check: opts.targets.dead_code.is_some(),
-        run_dupes: opts.targets.dupes.is_some(),
-        run_health: opts.targets.health.is_some(),
         architecture: crate::check::ArchitectureSelection::All,
         coverage: opts.coverage,
         coverage_root: opts.coverage_root,
-        include_entry_exports: opts.mode_flags.include_entry_exports,
-        show_cascade: false,
-        fail_on_parse_error: false,
         scope: None,
         regression_opts: crate::regression::RegressionOpts {
             fail_on_regression: false,
@@ -434,14 +436,8 @@ fn prune_one(
                 root,
                 &identity,
                 BaselineMode {
-                    production: check
-                        .config
-                        .runtime
-                        .contains(ResolvedConfigFlags::PRODUCTION),
-                    include_entry_exports: check
-                        .config
-                        .runtime
-                        .contains(ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS),
+                    production: check.config.production(),
+                    include_entry_exports: check.config.include_entry_exports(),
                 },
             )
         }
@@ -505,14 +501,8 @@ fn run_mode(
                 include_entry_exports: opts.mode_flags.include_entry_exports,
             },
             |check| BaselineMode {
-                production: check
-                    .config
-                    .runtime
-                    .contains(ResolvedConfigFlags::PRODUCTION),
-                include_entry_exports: check
-                    .config
-                    .runtime
-                    .contains(ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS),
+                production: check.config.production(),
+                include_entry_exports: check.config.include_entry_exports(),
             },
         ),
         BaselineKind::Health => BaselineMode {
@@ -884,7 +874,7 @@ fn prune_json(outcomes: &[FileOutcome], opts: &BaselinesPruneOptions<'_>) -> ser
     serde_json::json!({
         "kind": "baselines-prune",
         "schema_version": 1,
-        "check": opts.check,
+        "check": opts.flags.contains(BaselinesPruneFlags::CHECK),
         "files": files,
         "actions": prune_actions(outcomes, opts),
     })
@@ -894,7 +884,11 @@ fn prune_actions(
     outcomes: &[FileOutcome],
     opts: &BaselinesPruneOptions<'_>,
 ) -> Vec<serde_json::Value> {
-    let (check, root, mode_flags) = (opts.check, opts.root, opts.mode_flags);
+    let (check, root, mode_flags) = (
+        opts.flags.contains(BaselinesPruneFlags::CHECK),
+        opts.root,
+        opts.mode_flags,
+    );
     let mut actions = Vec::new();
     let written: Vec<String> = outcomes
         .iter()
@@ -990,7 +984,11 @@ fn prune_actions(
 /// Print the report. `--quiet` keeps only the skipped and failed files, so a
 /// run that exits 2 always says why.
 fn print_human(outcomes: &[FileOutcome], opts: &BaselinesPruneOptions<'_>) {
-    let (check, root, quiet) = (opts.check, opts.root, opts.quiet);
+    let (check, root, quiet) = (
+        opts.flags.contains(BaselinesPruneFlags::CHECK),
+        opts.root,
+        opts.flags.contains(BaselinesPruneFlags::QUIET),
+    );
     for outcome in outcomes {
         if quiet && !matches!(outcome.status, Status::Refused | Status::Error) {
             continue;

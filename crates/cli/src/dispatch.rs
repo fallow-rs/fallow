@@ -1,5 +1,12 @@
 //! Subcommand dispatch for the `fallow` command line.
 /// The path in the environment variable `name`, when it is set and not empty.
+use crate::audit::AuditFlags;
+use crate::check::CheckFlags;
+use crate::dupes::DupesFlags;
+use crate::fix::FixFlags;
+use crate::init::InitFlags;
+use crate::security::SecurityFlags;
+use crate::watch::WatchFlags;
 use fallow_engine::health::HealthExecutionFlags;
 use fallow_engine::health::HealthRunOptionsInputFlags;
 fn path_from_env(name: &str) -> Option<std::path::PathBuf> {
@@ -526,25 +533,27 @@ fn run_security_blind_spots_or_default(
             run,
             output: dispatch.output,
             json_style: dispatch.json_style,
-            no_cache: dispatch.cli.no_cache,
+            flags: fallow_types::flag_set!(SecurityFlags {
+                NO_CACHE: dispatch.cli.no_cache,
+                QUIET: dispatch.quiet,
+                ALLOW_REMOTE_EXTENDS: dispatch.cli.allow_remote_extends,
+                FAIL_ON_ISSUES: dispatch.fail_on_issues,
+                SUMMARY: dispatch.cli.summary,
+                USE_SHARED_DIFF_INDEX: true,
+                CANDIDATES: blind_spots || derived_flags.candidates,
+                SURFACE: inputs.surface,
+                EXPLAIN: dispatch.cli.explain,
+            }),
             threads: dispatch.threads,
-            quiet: dispatch.quiet,
-            allow_remote_extends: dispatch.cli.allow_remote_extends,
-            fail_on_issues: dispatch.fail_on_issues,
             sarif_file: dispatch.cli.sarif_file.as_deref(),
-            summary: dispatch.cli.summary,
             changed_since: dispatch.cli.changed_since.as_deref(),
-            use_shared_diff_index: true,
             workspace: dispatch.cli.workspace.as_deref(),
             changed_workspaces: dispatch.cli.changed_workspaces.as_deref(),
             file: inputs.scoped_files,
-            candidates: blind_spots || derived_flags.candidates,
-            surface: inputs.surface,
             scope: inputs.scope.clone(),
             gate: inputs.gate,
             runtime_coverage: inputs.runtime_coverage,
             min_invocations_hot: inputs.min_invocations_hot,
-            explain: dispatch.cli.explain,
         };
         if blind_spots {
             security::run_blind_spots(&opts)
@@ -722,11 +731,13 @@ fn dispatch_init_command(args: &crate::cli_args::InitArgs, root: &Path, quiet: b
 
     init::run_init(&init::InitOptions {
         root,
-        use_toml: toml,
-        agents,
-        hooks,
-        decline,
-        quiet,
+        flags: fallow_types::flag_set!(InitFlags {
+            USE_TOML: toml,
+            AGENTS: agents,
+            HOOKS: hooks,
+            DECLINE: decline,
+            QUIET: quiet,
+        }),
     })
 }
 
@@ -853,22 +864,28 @@ fn dispatch_health_command(
         max_file_lines,
         top,
         sort,
-        complexity,
-        complexity_breakdown,
-        file_scores,
-        coverage_gaps,
-        shallow_directories,
-        hotspots,
-        ownership,
+        flags: fallow_types::flag_set!(HealthDispatchArgsFlags {
+            COMPLEXITY: complexity,
+            COMPLEXITY_BREAKDOWN: complexity_breakdown,
+            FILE_SCORES: file_scores,
+            COVERAGE_GAPS: coverage_gaps,
+            SHALLOW_DIRECTORIES: shallow_directories,
+            HOTSPOTS: hotspots,
+            OWNERSHIP: ownership,
+            TARGETS: targets,
+            TYPE_COUPLING: type_coupling,
+            CSS: css,
+            SCORE: score,
+            REPORT_ONLY: dispatch.cli.report_only,
+            TREND: trend || trend_from.is_some(),
+            FAIL_ON_STALE_BASELINE: dispatch.cli.fail_on_stale_baseline,
+            FAIL_ON_PARSE_ERROR: dispatch.cli.fail_on_parse_error,
+            FAIL_ON_UNMATCHED_COVERAGE: fail_on_unmatched_coverage,
+        }),
         ownership_emails: ownership_emails.map(EmailModeArg::to_config),
-        targets,
-        type_coupling,
-        css,
         effort,
-        score,
         min_score,
         min_severity: min_severity.map(HealthSeverityCli::to_health_severity),
-        report_only: dispatch.cli.report_only,
         stale_threshold_override: stale_threshold_override_choice(
             fail_on_stale_threshold_override,
             no_fail_on_stale_threshold_override,
@@ -877,14 +894,10 @@ fn dispatch_health_command(
         churn_file: churn_file.as_deref(),
         min_commits,
         save_snapshot: save_snapshot.as_ref(),
-        trend: trend || trend_from.is_some(),
         trend_from: trend_from.as_deref(),
-        fail_on_stale_baseline: dispatch.cli.fail_on_stale_baseline,
-        fail_on_parse_error: dispatch.cli.fail_on_parse_error,
         coverage: coverage.as_deref(),
         coverage_root: coverage_root.as_deref(),
         crap_coverage: crap_coverage.map(CrapCoverageArg::to_config),
-        fail_on_unmatched_coverage,
         runtime_coverage: runtime_coverage.as_deref(),
         mutation_report: mutation_report.as_deref(),
         min_invocations_hot,
@@ -975,11 +988,13 @@ fn dispatch_watch(dispatch: &DispatchContext<'_>, no_clear: bool) -> ExitCode {
         config_path: &cli.config,
         output: dispatch.output,
         json_style: dispatch.json_style,
-        quiet: dispatch.quiet,
+        flags: fallow_types::flag_set!(WatchFlags {
+            QUIET: dispatch.quiet,
+            CLEAR_SCREEN: !no_clear,
+            EXPLAIN: cli.explain,
+            SHOW_CASCADE: cli.show_cascade,
+        }),
         resolve: &|| dispatch.resolve_run(),
-        clear_screen: !no_clear,
-        explain: cli.explain,
-        show_cascade: cli.show_cascade,
         type_aware: cli.type_aware_override(),
         type_aware_projects: &cli.type_aware_project,
         type_aware_require: cli.type_aware_require.map(Into::into),
@@ -1006,17 +1021,19 @@ fn dispatch_fix(dispatch: &DispatchContext<'_>, args: &FixDispatchArgs<'_>) -> E
         config_path: &cli.config,
         output: dispatch.output,
         json_style: dispatch.json_style,
-        quiet: dispatch.quiet,
-        emit_output: true,
-        dry_run: args.dry_run,
-        yes: args.yes,
+        flags: fallow_types::flag_set!(FixFlags {
+            QUIET: dispatch.quiet,
+            EMIT_OUTPUT: true,
+            DRY_RUN: args.dry_run,
+            YES: args.yes,
+            NO_CREATE_CONFIG: args.no_create_config,
+            SHOW_CASCADE: cli.show_cascade,
+        }),
         run: DeadCodeRun::new(dispatch, &pending),
-        no_create_config: args.no_create_config,
         type_aware: cli.type_aware_override(),
         type_aware_projects: &cli.type_aware_project,
         type_aware_require: cli.type_aware_require.map(Into::into),
         scope: fix::FixScope::of_cli(cli, args.scope.clone()),
-        show_cascade: cli.show_cascade,
     })
 }
 
@@ -1052,38 +1069,42 @@ fn dispatch_check_run(
         config_path: &cli.config,
         output: dispatch.output,
         json_style: dispatch.json_style,
-        quiet: dispatch.quiet,
-        fail_on_issues: dispatch.fail_on_issues,
+        flags: fallow_types::flag_set!(CheckFlags {
+            QUIET: dispatch.quiet,
+            FAIL_ON_ISSUES: dispatch.fail_on_issues,
+            NO_PACKAGE_BASELINES: cli.no_package_baselines,
+            USE_SHARED_DIFF_INDEX: true,
+            FAIL_ON_STALE_BASELINE: cli.fail_on_stale_baseline,
+            INCLUDE_DUPES: args.include_dupes,
+            EXPLAIN: cli.explain,
+            INCLUDE_ENTRY_EXPORTS: cli.include_entry_exports,
+            SHOW_CASCADE: cli.show_cascade,
+            FAIL_ON_PARSE_ERROR: cli.fail_on_parse_error,
+            SUMMARY: cli.summary,
+            DEFER_PERFORMANCE: true,
+            EXPLAIN_SKIPPED: cli.explain_skipped,
+        }),
         filters: &args.filters,
         changed_since: cli.changed_since.as_deref(),
         changed_files: None,
         change_scope_owner: fallow_engine::change_scope::ChangeScopeOwner::Run,
-        no_package_baselines: cli.no_package_baselines,
         diff_index: None,
-        use_shared_diff_index: true,
         baseline,
         save_baseline: cli.save_baseline.as_deref(),
-        fail_on_stale_baseline: cli.fail_on_stale_baseline,
         sarif_file: cli.sarif_file.as_deref(),
         run: dead_code,
         workspace: cli.workspace.as_deref(),
         changed_workspaces: cli.changed_workspaces.as_deref(),
         group_by: cli.group_by,
-        include_dupes: args.include_dupes,
         type_aware: args.type_aware,
         type_aware_config_override: None,
         type_aware_projects: &args.type_aware_project,
         type_aware_require: args.type_aware_require.map(Into::into),
         trace_opts: &args.trace_opts,
-        explain: cli.explain,
         top: args.top,
         file: &args.file,
         scope: args.scope.clone(),
         finding_ids: args.finding_ids.as_ref(),
-        include_entry_exports: cli.include_entry_exports,
-        show_cascade: cli.show_cascade,
-        fail_on_parse_error: cli.fail_on_parse_error,
-        summary: cli.summary,
         regression_opts: dispatch.regression_opts(
             cli.changed_since.is_some()
                 || cli.workspace.is_some()
@@ -1091,12 +1112,8 @@ fn dispatch_check_run(
                 || !args.file.is_empty()
                 || args.scope.is_some(),
         ),
-        retain_modules_for_health: false,
-        public_api_signatures: false,
         handover: crate::check::RunHandover::default(),
-        defer_performance: true,
         analysis_snapshot: fallow_config::AnalysisSnapshot::Current,
-        explain_skipped: cli.explain_skipped,
         surface: args.surface,
     })
 }
@@ -1152,33 +1169,71 @@ fn dispatch_dupes_run(
         root: dispatch.root,
         output,
         json_style: dispatch.json_style,
-        no_cache: cli.no_cache,
-        quiet,
+        flags: fallow_types::flag_set!(DupesFlags {
+            NO_CACHE: cli.no_cache,
+            QUIET: quiet,
+            FAIL_ON_STALE_BASELINE: cli.fail_on_stale_baseline,
+            FAIL_ON_ISSUES: dispatch.fail_on_issues,
+            USE_SHARED_DIFF_INDEX: true,
+            NO_PACKAGE_BASELINES: cli.no_package_baselines,
+            EXPLAIN: cli.explain,
+            EXPLAIN_SKIPPED: cli.explain_skipped,
+            SUMMARY: cli.summary,
+            PERFORMANCE: cli.performance,
+            INCLUDE_FRAGMENTS: !args.no_fragments,
+        }),
         overrides: args.overrides,
         top: args.top,
         baseline_path: baseline,
         save_baseline_path: cli.save_baseline.as_deref(),
-        fail_on_stale_baseline: cli.fail_on_stale_baseline,
-        fail_on_issues: dispatch.fail_on_issues,
         run: duplication,
         trace: args.trace.as_deref(),
         changed_since: cli.changed_since.as_deref(),
         diff_index: None,
-        use_shared_diff_index: true,
         changed_files: None,
         change_scope_owner: fallow_engine::change_scope::ChangeScopeOwner::Run,
-        no_package_baselines: cli.no_package_baselines,
         workspace: cli.workspace.as_deref(),
         changed_workspaces: cli.changed_workspaces.as_deref(),
-        explain: cli.explain,
-        explain_skipped: cli.explain_skipped,
-        summary: cli.summary,
         group_by: cli.group_by,
-        performance: cli.performance,
-        include_fragments: !args.no_fragments,
-        retain_unfiltered_report: false,
         scope: args.scope.clone(),
     })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FlagOverride {
+    Inherit,
+    Enable,
+    Disable,
+}
+
+impl FlagOverride {
+    const fn from_switches(enable: bool, disable: bool) -> Self {
+        if disable {
+            Self::Disable
+        } else if enable {
+            Self::Enable
+        } else {
+            Self::Inherit
+        }
+    }
+}
+
+fallow_types::flag_set! {
+    /// Flags for [`AuditDispatchArgs`].
+    struct AuditDispatchArgsFlags {
+        NO_CSS,
+        /// `--no-fail-on-weakening`.
+        NO_FAIL_ON_WEAKENING,
+        BRIEF,
+        /// Emit the agent-contract walkthrough guide instead of the brief body.
+        WALKTHROUGH_GUIDE,
+        /// Render the existing walkthrough guide as a staged human/markdown tour.
+        WALKTHROUGH,
+        /// Expand the Cleared panel (de-prioritized + viewed) in the tour.
+        SHOW_CLEARED,
+        /// Expand the de-prioritized units in the human focus map.
+        SHOW_DEPRIORITIZED,
+    }
 }
 
 struct AuditDispatchArgs {
@@ -1190,19 +1245,13 @@ struct AuditDispatchArgs {
     coverage_root: Option<PathBuf>,
     only: Vec<AnalysisKind>,
     skip: Vec<AnalysisKind>,
-    no_css: bool,
-    css_deep: bool,
-    no_css_deep: bool,
+    flags: AuditDispatchArgsFlags,
+    css_deep: FlagOverride,
     gate: Option<AuditGateArg>,
     worsened: Option<AuditWorsenedArg>,
-    /// `--fail-on-warnings`.
-    fail_on_warnings: bool,
-    /// `--no-fail-on-warnings`.
-    no_fail_on_warnings: bool,
+    fail_on_warnings: FlagOverride,
     /// `--fail-on-weakening`, with the listed kinds. A bare flag gives `all`.
     fail_on_weakening: Option<Vec<crate::cli_args::WeakeningKindArg>>,
-    /// `--no-fail-on-weakening`.
-    no_fail_on_weakening: bool,
     /// `--gate-test-files` (`Some(true)`) or `--no-gate-test-files`.
     gate_test_files: Option<bool>,
     runtime_coverage: Option<PathBuf>,
@@ -1210,21 +1259,12 @@ struct AuditDispatchArgs {
     /// Saved `fallow mutation` report for the `mutation` focus component.
     mutation_report: Option<PathBuf>,
     gate_marker: Option<String>,
-    brief: bool,
     max_decisions: usize,
-    /// Emit the agent-contract walkthrough guide instead of the brief body.
-    walkthrough_guide: bool,
     /// Post-validate an agent's judgment JSON from this path against the
     /// live graph.
     walkthrough_file: Option<PathBuf>,
-    /// Render the existing walkthrough guide as a staged human/markdown tour.
-    walkthrough: bool,
     /// Changed files to record as viewed before rendering the tour.
     mark_viewed: Vec<PathBuf>,
-    /// Expand the Cleared panel (de-prioritized + viewed) in the tour.
-    show_cleared: bool,
-    /// Expand the de-prioritized units in the human focus map.
-    show_deprioritized: bool,
     /// Normalized `--critical-entry` selectors.
     critical_entries: Vec<String>,
     scope: Option<PathBuf>,
@@ -1303,59 +1343,65 @@ fn run_resolved_audit(
             cache_dir: &inputs.cache_dir,
             output: dispatch.output,
             json_style: dispatch.json_style,
-            no_cache: cli.no_cache,
+            flags: fallow_types::flag_set!(AuditFlags {
+                NO_CACHE: cli.no_cache,
+                QUIET: dispatch.quiet,
+                ALLOW_REMOTE_EXTENDS: cli.allow_remote_extends,
+                PRODUCTION: cli.production,
+                EXPLAIN: cli.explain,
+                EXPLAIN_SKIPPED: cli.explain_skipped,
+                PERFORMANCE: cli.performance,
+                FAIL_ON_STALE_BASELINE: cli.fail_on_stale_baseline,
+                FILE_LINES_CHECK: inputs.file_lines_check,
+                GATE_TEST_FILES: audit_gate_test_files(&inputs.audit_cfg, args),
+                INCLUDE_ENTRY_EXPORTS: cli.include_entry_exports,
+                SHOW_CASCADE: cli.show_cascade,
+                FAIL_ON_PARSE_ERROR: cli.fail_on_parse_error,
+                CSS: audit_css_enabled(&inputs.audit_cfg, args),
+                CSS_DEEP: audit_css_deep_enabled(&inputs.audit_cfg, args),
+                BRIEF: args.flags.contains(AuditDispatchArgsFlags::BRIEF),
+                WALKTHROUGH_GUIDE: args
+                    .flags
+                    .contains(AuditDispatchArgsFlags::WALKTHROUGH_GUIDE),
+                WALKTHROUGH: args.flags.contains(AuditDispatchArgsFlags::WALKTHROUGH),
+                SHOW_CLEARED: args.flags.contains(AuditDispatchArgsFlags::SHOW_CLEARED),
+                SHOW_DEPRIORITIZED: args
+                    .flags
+                    .contains(AuditDispatchArgsFlags::SHOW_DEPRIORITIZED),
+            }),
             threads: dispatch.threads,
-            quiet: dispatch.quiet,
-            allow_remote_extends: cli.allow_remote_extends,
             changed_since: if args.staged_host.is_some() {
                 Some("HEAD")
             } else {
                 cli.changed_since.as_deref()
             },
-            production: cli.production,
             production_dead_code: Some(inputs.production.dead_code),
             production_health: Some(inputs.production.health),
             production_dupes: Some(inputs.production.dupes),
             workspace: cli.workspace.as_deref(),
             changed_workspaces: cli.changed_workspaces.as_deref(),
-            explain: cli.explain,
-            explain_skipped: cli.explain_skipped,
-            performance: cli.performance,
             group_by: cli.group_by,
             dead_code_baseline: inputs.dead_code_baseline.as_deref(),
             health_baseline: inputs.health_baseline.as_deref(),
             dupes_baseline: inputs.dupes_baseline.as_deref(),
             health_baseline_mode: cli.baseline_mode.unwrap_or_default().into(),
-            fail_on_stale_baseline: cli.fail_on_stale_baseline,
             max_crap: args.max_crap,
-            file_lines_check: inputs.file_lines_check,
             coverage: inputs.coverage.as_deref(),
             coverage_root: inputs.coverage_root.as_deref(),
             gate: args.gate.map_or(inputs.audit_cfg.gate, Into::into),
             worsened: args.worsened.map_or(inputs.audit_cfg.worsened, Into::into),
             fail_on_warnings: audit_fail_on_warnings(&inputs.audit_cfg, args),
             fail_on_weakening: audit_fail_on_weakening(&inputs.audit_cfg, args),
-            gate_test_files: audit_gate_test_files(&inputs.audit_cfg, args),
-            include_entry_exports: cli.include_entry_exports,
-            show_cascade: cli.show_cascade,
-            fail_on_parse_error: cli.fail_on_parse_error,
             analyses: inputs.analyses,
             // Styling analytics, including deep cross-file reachability, is on
             // by default in `fallow audit`; both layers remain verdict-neutral
             // unless a user escalates a styling rule to error.
-            css: audit_css_enabled(&inputs.audit_cfg, args),
-            css_deep: audit_css_deep_enabled(&inputs.audit_cfg, args),
             runtime_coverage: args.runtime_coverage.as_deref(),
             min_invocations_hot: args.min_invocations_hot,
             mutation_report: mutation_report.as_ref(),
-            brief: args.brief,
             max_decisions: args.max_decisions,
-            walkthrough_guide: args.walkthrough_guide,
-            walkthrough: args.walkthrough,
             mark_viewed: &args.mark_viewed,
-            show_cleared: args.show_cleared,
             walkthrough_file: args.walkthrough_file.as_deref(),
-            show_deprioritized: args.show_deprioritized,
             critical_entries: &args.critical_entries,
             scope: args.scope.clone(),
         },
@@ -1402,6 +1448,28 @@ fn dispatch_decision_surface(dispatch: &DispatchContext<'_>, max_decisions: usiz
 mod decision_surface_options;
 use decision_surface_options::*;
 
+fallow_types::flag_set! {
+    /// Flags for [`HealthDispatchArgs`].
+    struct HealthDispatchArgsFlags {
+        COMPLEXITY,
+        COMPLEXITY_BREAKDOWN,
+        FILE_SCORES,
+        COVERAGE_GAPS,
+        SHALLOW_DIRECTORIES,
+        HOTSPOTS,
+        OWNERSHIP,
+        TARGETS,
+        TYPE_COUPLING,
+        CSS,
+        SCORE,
+        REPORT_ONLY,
+        FAIL_ON_STALE_BASELINE,
+        FAIL_ON_PARSE_ERROR,
+        TREND,
+        FAIL_ON_UNMATCHED_COVERAGE,
+    }
+}
+
 struct HealthDispatchArgs<'a> {
     max_cyclomatic: Option<u16>,
     max_cognitive: Option<u16>,
@@ -1409,35 +1477,20 @@ struct HealthDispatchArgs<'a> {
     max_file_lines: Option<u32>,
     top: Option<usize>,
     sort: health::SortBy,
-    complexity: bool,
-    complexity_breakdown: bool,
-    file_scores: bool,
-    coverage_gaps: bool,
-    shallow_directories: bool,
-    hotspots: bool,
-    ownership: bool,
+    flags: HealthDispatchArgsFlags,
     ownership_emails: Option<fallow_config::EmailMode>,
-    targets: bool,
-    type_coupling: bool,
-    css: bool,
     effort: Option<EffortFilter>,
-    score: bool,
     min_score: Option<f64>,
     min_severity: Option<fallow_output::FindingSeverity>,
-    report_only: bool,
     stale_threshold_override: Option<fallow_config::FailOnStaleThresholdOverride>,
-    fail_on_stale_baseline: bool,
-    fail_on_parse_error: bool,
     since: Option<&'a str>,
     churn_file: Option<&'a std::path::Path>,
     min_commits: Option<u32>,
     save_snapshot: Option<&'a Option<String>>,
-    trend: bool,
     trend_from: Option<&'a std::path::Path>,
     coverage: Option<&'a std::path::Path>,
     coverage_root: Option<&'a std::path::Path>,
     crap_coverage: Option<fallow_config::CrapCoverage>,
-    fail_on_unmatched_coverage: bool,
     runtime_coverage: Option<&'a std::path::Path>,
     mutation_report: Option<&'a std::path::Path>,
     min_invocations_hot: u64,
@@ -1558,27 +1611,21 @@ fn derive_health_dispatch_run<'a>(
             thresholds: health_threshold_overrides(args),
             top: args.top,
             sort: args.sort.clone().into(),
-            flags: HealthRunOptionsInputFlags::empty()
-                .with_value(HealthRunOptionsInputFlags::COMPLEXITY, args.complexity)
-                .with_value(HealthRunOptionsInputFlags::FILE_SCORES, args.file_scores)
-                .with_value(
-                    HealthRunOptionsInputFlags::COVERAGE_GAPS,
-                    args.coverage_gaps,
-                )
-                .with_value(
-                    HealthRunOptionsInputFlags::SHALLOW_DIRECTORIES,
-                    args.shallow_directories,
-                )
-                .with_value(HealthRunOptionsInputFlags::HOTSPOTS, args.hotspots)
-                .with_value(HealthRunOptionsInputFlags::OWNERSHIP, args.ownership)
-                .with_value(HealthRunOptionsInputFlags::TARGETS, args.targets)
-                .with_value(HealthRunOptionsInputFlags::CSS, args.css)
-                .with_value(HealthRunOptionsInputFlags::SCORE, args.score)
-                .with_value(
-                    HealthRunOptionsInputFlags::SNAPSHOT_REQUESTED,
-                    args.save_snapshot.is_some(),
-                )
-                .with_value(HealthRunOptionsInputFlags::TREND, args.trend),
+            flags: fallow_types::flag_set!(HealthRunOptionsInputFlags {
+                COMPLEXITY: args.flags.contains(HealthDispatchArgsFlags::COMPLEXITY),
+                FILE_SCORES: args.flags.contains(HealthDispatchArgsFlags::FILE_SCORES),
+                COVERAGE_GAPS: args.flags.contains(HealthDispatchArgsFlags::COVERAGE_GAPS),
+                SHALLOW_DIRECTORIES: args
+                    .flags
+                    .contains(HealthDispatchArgsFlags::SHALLOW_DIRECTORIES),
+                HOTSPOTS: args.flags.contains(HealthDispatchArgsFlags::HOTSPOTS),
+                OWNERSHIP: args.flags.contains(HealthDispatchArgsFlags::OWNERSHIP),
+                TARGETS: args.flags.contains(HealthDispatchArgsFlags::TARGETS),
+                CSS: args.flags.contains(HealthDispatchArgsFlags::CSS),
+                SCORE: args.flags.contains(HealthDispatchArgsFlags::SCORE),
+                SNAPSHOT_REQUESTED: args.save_snapshot.is_some(),
+                TREND: args.flags.contains(HealthDispatchArgsFlags::TREND),
+            }),
             ownership_emails: args.ownership_emails,
             effort: args.effort.map(EffortFilter::to_estimate),
             gates: health_gate_options(args),
@@ -1588,7 +1635,7 @@ fn derive_health_dispatch_run<'a>(
             runtime_coverage,
         },
     );
-    if args.type_coupling
+    if args.flags.contains(HealthDispatchArgsFlags::TYPE_COUPLING)
         && !run
             .sections
             .contains(fallow_engine::health::DerivedHealthSections::ANY_SECTION)
@@ -1637,80 +1684,42 @@ fn run_health_dispatch(
             root: dispatch.root,
             config_path: &cli.config,
             output,
-            flags: HealthExecutionFlags::empty()
-                .with_value(HealthExecutionFlags::NO_CACHE, cli.no_cache)
-                .with_value(HealthExecutionFlags::QUIET, quiet)
-                .with_value(HealthExecutionFlags::PRODUCTION, production)
-                .with_value(
-                    HealthExecutionFlags::ALLOW_REMOTE_EXTENDS,
-                    cli.allow_remote_extends,
-                )
-                .with(HealthExecutionFlags::USE_SHARED_DIFF_INDEX)
-                .with_value(
-                    HealthExecutionFlags::BASELINE_MODE_EXPLICIT,
-                    cli.baseline_mode.is_some(),
-                )
-                .with_value(
-                    HealthExecutionFlags::COMPLEXITY,
-                    sections.contains(fallow_engine::health::DerivedHealthSections::COMPLEXITY),
-                )
-                .with_value(
-                    HealthExecutionFlags::FILE_SCORES,
-                    sections.contains(fallow_engine::health::DerivedHealthSections::FILE_SCORES),
-                )
-                .with_value(
-                    HealthExecutionFlags::COVERAGE_GAPS,
-                    sections.contains(fallow_engine::health::DerivedHealthSections::COVERAGE_GAPS),
-                )
-                .with_value(
-                    HealthExecutionFlags::SHALLOW_DIRECTORIES,
-                    sections.contains(
-                        fallow_engine::health::DerivedHealthSections::SHALLOW_DIRECTORIES,
-                    ),
-                )
-                .with_value(
-                    HealthExecutionFlags::CONFIG_ACTIVATES_COVERAGE_GAPS,
-                    !sections.contains(fallow_engine::health::DerivedHealthSections::ANY_SECTION),
-                )
-                .with_value(
-                    HealthExecutionFlags::HOTSPOTS,
-                    sections.contains(fallow_engine::health::DerivedHealthSections::HOTSPOTS),
-                )
-                .with_value(HealthExecutionFlags::OWNERSHIP, run.ownership)
-                .with_value(
-                    HealthExecutionFlags::TARGETS,
-                    sections.contains(fallow_engine::health::DerivedHealthSections::TARGETS),
-                )
-                .with_value(
-                    HealthExecutionFlags::CSS,
-                    sections.contains(fallow_engine::health::DerivedHealthSections::CSS),
-                )
-                .with_value(
-                    HealthExecutionFlags::CSS_DEEP,
-                    sections.contains(fallow_engine::health::DerivedHealthSections::CSS),
-                )
-                .with_value(
-                    HealthExecutionFlags::FORCE_FULL,
-                    sections.contains(fallow_engine::health::DerivedHealthSections::FORCE_FULL),
-                )
-                .with_value(
-                    HealthExecutionFlags::SCORE_ONLY_OUTPUT,
-                    sections
-                        .contains(fallow_engine::health::DerivedHealthSections::SCORE_ONLY_OUTPUT),
-                )
-                .with(HealthExecutionFlags::ENFORCE_COVERAGE_GAP_GATE)
-                .with_value(
-                    HealthExecutionFlags::SCORE,
-                    sections.contains(fallow_engine::health::DerivedHealthSections::SCORE),
-                )
-                .with_value(HealthExecutionFlags::EXPLAIN, cli.explain)
-                .with_value(HealthExecutionFlags::SUMMARY, cli.summary)
-                .with_value(HealthExecutionFlags::TREND, args.trend)
-                .with_value(HealthExecutionFlags::PERFORMANCE, cli.performance)
-                .with_value(
-                    HealthExecutionFlags::COMPLEXITY_BREAKDOWN,
-                    args.complexity_breakdown,
-                ),
+            flags: fallow_types::flag_set!(HealthExecutionFlags {
+                NO_CACHE: cli.no_cache,
+                QUIET: quiet,
+                PRODUCTION: production,
+                ALLOW_REMOTE_EXTENDS: cli.allow_remote_extends,
+                USE_SHARED_DIFF_INDEX: true,
+                BASELINE_MODE_EXPLICIT: cli.baseline_mode.is_some(),
+                COMPLEXITY: sections
+                    .contains(fallow_engine::health::DerivedHealthSections::COMPLEXITY),
+                FILE_SCORES: sections
+                    .contains(fallow_engine::health::DerivedHealthSections::FILE_SCORES),
+                COVERAGE_GAPS: sections
+                    .contains(fallow_engine::health::DerivedHealthSections::COVERAGE_GAPS),
+                SHALLOW_DIRECTORIES: sections
+                    .contains(fallow_engine::health::DerivedHealthSections::SHALLOW_DIRECTORIES,),
+                CONFIG_ACTIVATES_COVERAGE_GAPS: !sections
+                    .contains(fallow_engine::health::DerivedHealthSections::ANY_SECTION),
+                HOTSPOTS: sections.contains(fallow_engine::health::DerivedHealthSections::HOTSPOTS),
+                OWNERSHIP: run.ownership,
+                TARGETS: sections.contains(fallow_engine::health::DerivedHealthSections::TARGETS),
+                CSS: sections.contains(fallow_engine::health::DerivedHealthSections::CSS),
+                CSS_DEEP: sections.contains(fallow_engine::health::DerivedHealthSections::CSS),
+                FORCE_FULL: sections
+                    .contains(fallow_engine::health::DerivedHealthSections::FORCE_FULL),
+                SCORE_ONLY_OUTPUT: sections
+                    .contains(fallow_engine::health::DerivedHealthSections::SCORE_ONLY_OUTPUT),
+                ENFORCE_COVERAGE_GAP_GATE: true,
+                SCORE: sections.contains(fallow_engine::health::DerivedHealthSections::SCORE),
+                EXPLAIN: cli.explain,
+                SUMMARY: cli.summary,
+                TREND: args.flags.contains(HealthDispatchArgsFlags::TREND),
+                PERFORMANCE: cli.performance,
+                COMPLEXITY_BREAKDOWN: args
+                    .flags
+                    .contains(HealthDispatchArgsFlags::COMPLEXITY_BREAKDOWN),
+            }),
             threads: dispatch.threads,
             thresholds: run.thresholds,
             top: run.top,
@@ -1745,7 +1754,7 @@ fn run_health_dispatch(
         dispatch.json_style,
         &health::TypeAwareHealthOptions {
             enabled: cli.type_aware_override(),
-            requested: args.type_coupling,
+            requested: args.flags.contains(HealthDispatchArgsFlags::TYPE_COUPLING),
             unfiltered: health_type_coupling_is_default_section(args),
             projects: &cli.type_aware_project,
             require: cli.type_aware_require.map(Into::into),
@@ -1755,15 +1764,17 @@ fn run_health_dispatch(
 }
 
 fn health_type_coupling_is_default_section(args: &HealthDispatchArgs<'_>) -> bool {
-    !args.complexity
-        && !args.file_scores
-        && !args.coverage_gaps
-        && !args.shallow_directories
-        && !args.hotspots
-        && !args.ownership
-        && !args.targets
-        && !args.css
-        && !args.score
+    !args.flags.contains(HealthDispatchArgsFlags::COMPLEXITY)
+        && !args.flags.contains(HealthDispatchArgsFlags::FILE_SCORES)
+        && !args.flags.contains(HealthDispatchArgsFlags::COVERAGE_GAPS)
+        && !args
+            .flags
+            .contains(HealthDispatchArgsFlags::SHALLOW_DIRECTORIES)
+        && !args.flags.contains(HealthDispatchArgsFlags::HOTSPOTS)
+        && !args.flags.contains(HealthDispatchArgsFlags::OWNERSHIP)
+        && !args.flags.contains(HealthDispatchArgsFlags::TARGETS)
+        && !args.flags.contains(HealthDispatchArgsFlags::CSS)
+        && !args.flags.contains(HealthDispatchArgsFlags::SCORE)
         && args.min_score.is_none()
         && args.min_severity.is_none()
         && args.runtime_coverage.is_none()

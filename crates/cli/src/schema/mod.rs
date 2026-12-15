@@ -188,6 +188,16 @@ fn task_matrix_schema() -> serde_json::Value {
     )
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`IssueTypeMeta`].
+    struct IssueTypeMetaFlags {
+        LSP,
+        COUNTS_IN_TOTAL,
+        FIXABLE,
+        FREEMIUM,
+    }
+}
+
 /// Per-issue-type metadata that cannot be derived from the explain rule
 /// registry: CLI filter flag, suppression-comment shape, and caveats.
 /// Fixability comes from the shared `FIXABLE_ISSUE_CODES` list. A rule without
@@ -200,27 +210,25 @@ struct IssueTypeMeta {
     config_key: Option<&'static str>,
     registry_index: Option<usize>,
     aliases: &'static [&'static str],
-    lsp: bool,
+    flags: IssueTypeMetaFlags,
     filter_flag: Option<&'static str>,
     result_key: Option<&'static str>,
     summary_label: Option<&'static str>,
     summary_docs_anchor: Option<&'static str>,
     sarif_rule_ids: Option<Vec<String>>,
     codeclimate_check_names: Option<Vec<String>>,
-    counts_in_total: bool,
-    fixable: bool,
     /// `(suppression token, file_level)` when comment-suppressible. The
     /// token MUST round-trip through `Rule::parse`; a test below
     /// enforces it so agents never copy a no-op suppression comment.
     suppress: Option<(&'static str, bool)>,
     note: Option<&'static str>,
-    freemium: bool,
 }
 
 impl IssueTypeMeta {
     fn from_shared(bare_id: &str) -> Self {
         let mut meta = Self {
-            fixable: issue_is_fixable(bare_id),
+            flags: IssueTypeMetaFlags::empty()
+                .with_value(IssueTypeMetaFlags::FIXABLE, issue_is_fixable(bare_id)),
             ..Self::default()
         };
         if let Some(shared) = issue_meta_by_code(bare_id) {
@@ -228,7 +236,10 @@ impl IssueTypeMeta {
             meta.config_key = shared.config_key;
             meta.registry_index = Some(shared.rule as usize);
             meta.aliases = shared.aliases;
-            meta.lsp = shared.hosts.lsp.binding().is_some();
+            meta.flags = meta.flags.with_value(
+                IssueTypeMetaFlags::LSP,
+                shared.hosts.lsp.binding().is_some(),
+            );
             meta.filter_flag = shared.filter_flag();
             if let Some(token) = shared.suppress_token() {
                 meta.suppress = Some((token, shared.suppress_file_level()));
@@ -242,7 +253,10 @@ impl IssueTypeMeta {
             if !contract.codeclimate_check_names.is_empty() {
                 meta.codeclimate_check_names = Some(contract.codeclimate_check_names);
             }
-            meta.counts_in_total = contract.counts_in_total;
+            meta.flags = meta.flags.with_value(
+                IssueTypeMetaFlags::COUNTS_IN_TOTAL,
+                contract.counts_in_total,
+            );
         }
         meta
     }
@@ -359,15 +373,15 @@ fn issue_type_row(
         "config_key": fallow_output::explain::rule_config_key(rule),
         "registry_index": meta.registry_index,
         "aliases": meta.aliases,
-        "lsp": meta.lsp,
+        "lsp": meta.flags.contains(IssueTypeMetaFlags::LSP),
         "filter_flag": selection.filter_flag,
         "result_key": meta.result_key,
         "summary_label": meta.summary_label,
         "summary_docs_anchor": meta.summary_docs_anchor,
         "sarif_rule_ids": meta.sarif_rule_ids,
         "codeclimate_check_names": meta.codeclimate_check_names,
-        "counts_in_total": meta.counts_in_total,
-        "fixable": meta.fixable,
+        "counts_in_total": meta.flags.contains(IssueTypeMetaFlags::COUNTS_IN_TOTAL),
+        "fixable": meta.flags.contains(IssueTypeMetaFlags::FIXABLE),
         "suppressible": meta.suppress.is_some(),
         "suppress_comment": suppress_comment,
         // Zero-config default severity for this rule (error/warn/off). Null only
@@ -381,8 +395,8 @@ fn issue_type_row(
         // "commonly relevant to X"; see frameworks_for_kind.
         "frameworks": frameworks,
         "note": meta.note,
-        "license": if meta.freemium { "freemium" } else { "free" },
-        "license_note": meta.freemium.then_some(RUNTIME_COVERAGE_LICENSE_NOTE),
+        "license": if meta.flags.contains(IssueTypeMetaFlags::FREEMIUM) { "freemium" } else { "free" },
+        "license_note": meta.flags.contains(IssueTypeMetaFlags::FREEMIUM).then_some(RUNTIME_COVERAGE_LICENSE_NOTE),
         "docs_url": rule_docs_url(rule),
     })
 }
@@ -586,7 +600,7 @@ fn apply_health_issue_meta(bare_id: &str, m: &mut IssueTypeMeta) {
         | "runtime-low-traffic"
         | "runtime-coverage-unavailable"
         | "runtime-coverage" => {
-            m.freemium = true;
+            m.flags = m.flags.with(IssueTypeMetaFlags::FREEMIUM);
             m.note =
                 Some("Requires --runtime-coverage input (V8 directory, V8 JSON, or Istanbul map)");
         }
@@ -594,7 +608,7 @@ fn apply_health_issue_meta(bare_id: &str, m: &mut IssueTypeMeta) {
         | "coverage-intelligence-delete"
         | "coverage-intelligence-review"
         | "coverage-intelligence-refactor" => {
-            m.freemium = true;
+            m.flags = m.flags.with(IssueTypeMetaFlags::FREEMIUM);
             m.note = Some("Produced by fallow coverage analyze");
         }
         _ => {}

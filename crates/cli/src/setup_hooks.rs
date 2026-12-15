@@ -27,55 +27,9 @@ use crate::state_file::{read_optional_text, read_optional_text_in_root as read_i
 pub use gitignore::ensure_gitignore_entry;
 use gitignore::gitignore_needs_entry;
 
-/// Agent target for generated hook artifacts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
-pub enum HookAgentArg {
-    /// Claude Code: project-level `.claude/settings.json` + hook script.
-    Claude,
-    /// Codex: `.codex/hooks.json` PreToolUse gate + hook script, plus a
-    /// routing block in `AGENTS.md`.
-    Codex,
-}
-
-/// CLI options for `fallow hooks install --target agent`.
-pub struct SetupHooksOptions<'a> {
-    pub root: &'a Path,
-    pub agent: Option<HookAgentArg>,
-    pub dry_run: bool,
-    pub force: bool,
-    pub user: bool,
-    /// Home directory for `--user` targets; `None` reads `$HOME`.
-    pub home: Option<&'a Path>,
-    pub gitignore_claude: bool,
-    /// Strict mode of the gate script: `Some(true)` for `--strict`,
-    /// `Some(false)` for `--no-strict`, `None` keeps the value of an existing
-    /// fallow-written script (off for a new script).
-    pub strict: Option<bool>,
-    pub uninstall: bool,
-}
-
-impl SetupHooksOptions<'_> {
-    /// Base directory for harness files: the home directory under `--user`,
-    /// otherwise the project root.
-    fn scope_base(&self) -> Result<PathBuf, String> {
-        if !self.user {
-            return Ok(self.root.to_path_buf());
-        }
-        // A unit test that falls back to `$HOME` writes into the real home
-        // directory of the developer.
-        #[cfg(test)]
-        assert!(
-            self.home.is_some(),
-            "user scope in a unit test: pass an explicit home"
-        );
-        self.home
-            .map(Path::to_path_buf)
-            .or_else(|| fallow_process::HostPaths::from_env().home)
-            .ok_or_else(|| {
-                "Cannot resolve user home directory; unset --user or set $HOME (or %USERPROFILE% on Windows).".to_string()
-            })
-    }
-}
+#[path = "setup_hooks_options.rs"]
+mod options;
+pub use options::{HookAgentArg, SetupHooksFlags, SetupHooksOptions};
 
 #[path = "setup_hooks_render.rs"]
 mod render;
@@ -194,7 +148,7 @@ fn run_setup_hooks(opts: &SetupHooksOptions<'_>) -> ExitCode {
 /// Entry point used by the `fallow hooks ... --target agent` namespace while
 /// reusing the same installation engine and summary renderer.
 pub fn run_setup_hooks_with_label(opts: &SetupHooksOptions<'_>, command_label: &str) -> ExitCode {
-    let mode = if opts.uninstall {
+    let mode = if opts.flags.contains(SetupHooksFlags::UNINSTALL) {
         Mode::Uninstall
     } else {
         Mode::Install
@@ -296,6 +250,10 @@ pub struct HooksStatusReport {
 }
 
 #[derive(Debug, Serialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The JSON format defines separate fields for these values"
+)]
 pub struct HookSurfaceStatus {
     pub installed: bool,
     pub managed_block_present: bool,
@@ -481,7 +439,7 @@ impl Plan {
         // A dry run writes no gate script, so the block takes the strict
         // choice of this run for each gate of the plan.
         let mut rewritten = Vec::new();
-        if opts.dry_run {
+        if opts.flags.contains(SetupHooksFlags::DRY_RUN) {
             if self.claude.is_some() {
                 rewritten.push(CLAUDE_GATE_DIR);
             }
@@ -491,11 +449,17 @@ impl Plan {
         }
         if let Some(codex) = &self.codex {
             report.codex = Some(codex.execute(opts, mode, &rewritten)?);
-        } else if self.claude.is_some() && mode == Mode::Install && !opts.user {
+        } else if self.claude.is_some()
+            && mode == Mode::Install
+            && !opts.flags.contains(SetupHooksFlags::USER)
+        {
             report.agents_block = refresh_claude_agents_block(opts, &rewritten)?;
         }
-        if mode == Mode::Install && self.claude.is_some() && opts.gitignore_claude {
-            let added = if opts.dry_run {
+        if mode == Mode::Install
+            && self.claude.is_some()
+            && opts.flags.contains(SetupHooksFlags::GITIGNORE_CLAUDE)
+        {
+            let added = if opts.flags.contains(SetupHooksFlags::DRY_RUN) {
                 gitignore_needs_entry(opts.root, ".claude/")
                     .map_err(|e| format!("Failed to read .gitignore: {e}"))?
             } else {
@@ -548,7 +512,10 @@ impl ClaudeTargets {
             remove_emptied_script_dir: false,
         };
         match mode {
-            Mode::Install => files.install(&desired_claude_settings(opts.user)?, opts),
+            Mode::Install => files.install(
+                &desired_claude_settings(opts.flags.contains(SetupHooksFlags::USER))?,
+                opts,
+            ),
             Mode::Uninstall => files.uninstall(opts),
         }
     }
@@ -558,10 +525,11 @@ impl CodexTargets {
     fn resolve(opts: &SetupHooksOptions<'_>) -> Result<Self, String> {
         let base = opts.scope_base()?;
         Ok(Self {
-            agents_path: (!opts.user).then(|| opts.root.join("AGENTS.md")),
+            agents_path: (!opts.flags.contains(SetupHooksFlags::USER))
+                .then(|| opts.root.join("AGENTS.md")),
             hooks_path: base.join(".codex").join("hooks.json"),
             script_path: base.join(".codex").join("hooks").join("fallow-gate.sh"),
-            user: opts.user,
+            user: opts.flags.contains(SetupHooksFlags::USER),
         })
     }
 
@@ -590,9 +558,15 @@ impl CodexTargets {
                         // their strict mode.
                         let strict = agents_block_strict(opts.root, opts.strict, rewritten);
                         let body = agents_block_body(opts.root, strict);
-                        upsert_managed_block(path, &body, opts.dry_run)
+                        upsert_managed_block(
+                            path,
+                            &body,
+                            opts.flags.contains(SetupHooksFlags::DRY_RUN),
+                        )
                     }
-                    Mode::Uninstall => remove_managed_block(path, opts.dry_run),
+                    Mode::Uninstall => {
+                        remove_managed_block(path, opts.flags.contains(SetupHooksFlags::DRY_RUN))
+                    }
                 }
                 .map_err(|e| format!("Failed to update {}: {e}", path.display()))?;
                 Some(AgentsBlockReport {
@@ -625,7 +599,7 @@ impl GateFiles<'_> {
         desired: &serde_json::Value,
         opts: &SetupHooksOptions<'_>,
     ) -> Result<GateReport, String> {
-        if !opts.dry_run {
+        if !opts.flags.contains(SetupHooksFlags::DRY_RUN) {
             for parent in [self.settings_path.parent(), self.script_path.parent()]
                 .into_iter()
                 .flatten()
@@ -638,10 +612,10 @@ impl GateFiles<'_> {
             self.settings_path,
             desired,
             self.matcher,
-            opts.force,
-            opts.dry_run,
+            opts.flags.contains(SetupHooksFlags::FORCE),
+            opts.flags.contains(SetupHooksFlags::DRY_RUN),
         )?;
-        let fallow_bin = if opts.user {
+        let fallow_bin = if opts.flags.contains(SetupHooksFlags::USER) {
             user_fallow_bin(opts.root)
         } else {
             None
@@ -651,9 +625,13 @@ impl GateFiles<'_> {
             .unwrap_or_else(|| existing_gate_is_strict(self.script_path));
         let script_outcome = write_executable_script(
             self.script_path,
-            &render_gate_script(opts.user, fallow_bin.as_deref(), strict),
-            opts.force,
-            opts.dry_run,
+            &render_gate_script(
+                opts.flags.contains(SetupHooksFlags::USER),
+                fallow_bin.as_deref(),
+                strict,
+            ),
+            opts.flags.contains(SetupHooksFlags::FORCE),
+            opts.flags.contains(SetupHooksFlags::DRY_RUN),
         )?;
         Ok(self.report(settings_outcome, script_outcome))
     }
@@ -663,12 +641,16 @@ impl GateFiles<'_> {
             self.settings_path,
             self.matcher,
             self.delete_emptied_config,
-            opts.dry_run,
+            opts.flags.contains(SetupHooksFlags::DRY_RUN),
         )?;
-        let script_outcome = remove_gate_script(self.script_path, opts.force, opts.dry_run)?;
+        let script_outcome = remove_gate_script(
+            self.script_path,
+            opts.flags.contains(SetupHooksFlags::FORCE),
+            opts.flags.contains(SetupHooksFlags::DRY_RUN),
+        )?;
         if self.remove_emptied_script_dir
             && matches!(script_outcome, ScriptOutcome::Removed)
-            && !opts.dry_run
+            && !opts.flags.contains(SetupHooksFlags::DRY_RUN)
             && let Some(dir) = self.script_path.parent()
         {
             // Fails when the user keeps other files there, which is the intent.
@@ -1431,19 +1413,30 @@ fn print_summary(report: &Report, opts: &SetupHooksOptions<'_>, mode: Mode, comm
         Mode::Install => "install",
         Mode::Uninstall => "uninstall",
     };
-    let suffix = if opts.dry_run { " (dry run)" } else { "" };
+    let suffix = if opts.flags.contains(SetupHooksFlags::DRY_RUN) {
+        " (dry run)"
+    } else {
+        ""
+    };
     eprintln!("{command_label} ({verb}){suffix}:");
 
     let print_gate = |gate: &GateReport| {
         eprintln!(
             "  {:<42}  {}",
             display_rel(opts.root, &gate.settings_path),
-            describe_settings(&gate.settings_outcome, opts.dry_run)
+            describe_settings(
+                &gate.settings_outcome,
+                opts.flags.contains(SetupHooksFlags::DRY_RUN)
+            )
         );
         eprintln!(
             "  {:<42}  {}",
             display_rel(opts.root, &gate.script_path),
-            describe_script(&gate.script_outcome, opts.dry_run, mode)
+            describe_script(
+                &gate.script_outcome,
+                opts.flags.contains(SetupHooksFlags::DRY_RUN),
+                mode
+            )
         );
     };
 
@@ -1457,7 +1450,11 @@ fn print_summary(report: &Report, opts: &SetupHooksOptions<'_>, mode: Mode, comm
             eprintln!(
                 "  {:<42}  {}",
                 display_rel(opts.root, &block.path),
-                describe_agents(&block.outcome, opts.dry_run, mode)
+                describe_agents(
+                    &block.outcome,
+                    opts.flags.contains(SetupHooksFlags::DRY_RUN),
+                    mode
+                )
             );
         }
     }
@@ -1466,12 +1463,16 @@ fn print_summary(report: &Report, opts: &SetupHooksOptions<'_>, mode: Mode, comm
         eprintln!(
             "  {:<42}  {}",
             display_rel(opts.root, &block.path),
-            describe_agents(&block.outcome, opts.dry_run, mode)
+            describe_agents(
+                &block.outcome,
+                opts.flags.contains(SetupHooksFlags::DRY_RUN),
+                mode
+            )
         );
     }
 
     if let Some(added) = report.gitignore_claude_added {
-        let outcome = match (added, opts.dry_run) {
+        let outcome = match (added, opts.flags.contains(SetupHooksFlags::DRY_RUN)) {
             (true, false) => ".claude/ added",
             (true, true) => "would add .claude/",
             (false, _) => "unchanged (.claude/ already listed)",
@@ -1595,13 +1596,9 @@ mod tests {
         SetupHooksOptions {
             root,
             agent: None,
-            dry_run: false,
-            force: false,
-            user: false,
+            flags: SetupHooksFlags::empty(),
             home: None,
-            gitignore_claude: false,
             strict: None,
-            uninstall: false,
         }
     }
 
@@ -1613,7 +1610,7 @@ mod tests {
     fn user_scope_without_home_is_refused_in_tests() {
         let tmp = tempdir().unwrap();
         let mut o = opts(tmp.path());
-        o.user = true;
+        o.flags = o.flags.with(SetupHooksFlags::USER);
         let _ = o.scope_base();
     }
 
@@ -1705,7 +1702,7 @@ mod tests {
     fn dry_run_does_not_touch_files() {
         let tmp = tempdir().unwrap();
         let mut o = opts(tmp.path());
-        o.dry_run = true;
+        o.flags = o.flags.with(SetupHooksFlags::DRY_RUN);
         o.agent = Some(HookAgentArg::Claude);
         let code = run_setup_hooks(&o);
         assert_eq!(code, ExitCode::SUCCESS);
@@ -2131,7 +2128,7 @@ mod tests {
         let tmp = tempdir().unwrap();
         let mut o = opts(tmp.path());
         o.agent = Some(HookAgentArg::Claude);
-        o.gitignore_claude = true;
+        o.flags = o.flags.with(SetupHooksFlags::GITIGNORE_CLAUDE);
         assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
         let ignored = std::fs::read_to_string(tmp.path().join(".gitignore")).unwrap();
         assert!(ignored.contains(".claude/"));
@@ -2404,7 +2401,7 @@ mod tests {
 
         let mut uninstall = opts(tmp.path());
         uninstall.agent = Some(HookAgentArg::Claude);
-        uninstall.uninstall = true;
+        uninstall.flags = uninstall.flags.with(SetupHooksFlags::UNINSTALL);
         assert_eq!(run_setup_hooks(&uninstall), ExitCode::SUCCESS);
         assert!(!tmp.path().join(".claude/hooks/fallow-gate.sh").exists());
         let raw = std::fs::read_to_string(tmp.path().join(".claude/settings.json")).unwrap();
@@ -2437,7 +2434,7 @@ mod tests {
 
         let mut o = opts(tmp.path());
         o.agent = Some(HookAgentArg::Claude);
-        o.uninstall = true;
+        o.flags = o.flags.with(SetupHooksFlags::UNINSTALL);
         assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
 
         let raw = std::fs::read_to_string(tmp.path().join(".claude/settings.json")).unwrap();
@@ -2454,7 +2451,7 @@ mod tests {
     fn uninstall_is_idempotent_when_nothing_to_remove() {
         let tmp = tempdir().unwrap();
         let mut o = opts(tmp.path());
-        o.uninstall = true;
+        o.flags = o.flags.with(SetupHooksFlags::UNINSTALL);
         assert_eq!(run_setup_hooks(&o), crate::exit_codes::exit_invalid_input());
     }
 
@@ -2470,7 +2467,7 @@ mod tests {
         std::fs::write(tmp.path().join("AGENTS.md"), "# agents\n").unwrap();
 
         let mut o = opts(tmp.path());
-        o.uninstall = true;
+        o.flags = o.flags.with(SetupHooksFlags::UNINSTALL);
         assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
 
         let raw = std::fs::read_to_string(tmp.path().join(".claude/settings.json")).unwrap();
@@ -2488,7 +2485,7 @@ mod tests {
 
         let mut o = opts(tmp.path());
         o.agent = Some(HookAgentArg::Claude);
-        o.uninstall = true;
+        o.flags = o.flags.with(SetupHooksFlags::UNINSTALL);
         assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
         assert!(script_path.is_file());
         let kept = std::fs::read_to_string(&script_path).unwrap();
@@ -2504,8 +2501,8 @@ mod tests {
 
         let mut o = opts(tmp.path());
         o.agent = Some(HookAgentArg::Claude);
-        o.uninstall = true;
-        o.force = true;
+        o.flags = o.flags.with(SetupHooksFlags::UNINSTALL);
+        o.flags = o.flags.with(SetupHooksFlags::FORCE);
         assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
         assert!(!script_path.exists());
     }
@@ -2519,8 +2516,8 @@ mod tests {
 
         let mut dry = opts(tmp.path());
         dry.agent = Some(HookAgentArg::Claude);
-        dry.uninstall = true;
-        dry.dry_run = true;
+        dry.flags = dry.flags.with(SetupHooksFlags::UNINSTALL);
+        dry.flags = dry.flags.with(SetupHooksFlags::DRY_RUN);
         assert_eq!(run_setup_hooks(&dry), ExitCode::SUCCESS);
 
         assert!(tmp.path().join(".claude/settings.json").is_file());
@@ -2689,7 +2686,7 @@ mod tests {
         assert_eq!(run_setup_hooks(&codex_opts(tmp.path())), ExitCode::SUCCESS);
 
         let mut o = codex_opts(tmp.path());
-        o.uninstall = true;
+        o.flags = o.flags.with(SetupHooksFlags::UNINSTALL);
         assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
 
         assert_eq!(
@@ -2707,7 +2704,7 @@ mod tests {
         let tmp = tempdir().unwrap();
         assert_eq!(run_setup_hooks(&codex_opts(tmp.path())), ExitCode::SUCCESS);
         let mut o = codex_opts(tmp.path());
-        o.uninstall = true;
+        o.flags = o.flags.with(SetupHooksFlags::UNINSTALL);
         assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
         assert!(!tmp.path().join(".codex/hooks.json").exists());
         assert!(!tmp.path().join(".codex/hooks").exists());
@@ -2720,7 +2717,7 @@ mod tests {
         let script = tmp.path().join(".codex/hooks/fallow-gate.sh");
         std::fs::write(&script, "#!/bin/sh\necho mine\n").unwrap();
         let mut o = codex_opts(tmp.path());
-        o.uninstall = true;
+        o.flags = o.flags.with(SetupHooksFlags::UNINSTALL);
         let report = execute_agent_hooks(&o, Mode::Uninstall).unwrap().unwrap();
         assert!(matches!(
             report.codex.unwrap().gate.script_outcome,
@@ -2733,7 +2730,7 @@ mod tests {
     fn codex_dry_run_does_not_touch_files() {
         let tmp = tempdir().unwrap();
         let mut o = codex_opts(tmp.path());
-        o.dry_run = true;
+        o.flags = o.flags.with(SetupHooksFlags::DRY_RUN);
         let report = execute_agent_hooks(&o, Mode::Install).unwrap().unwrap();
         let codex = report.codex.unwrap();
         assert!(matches!(

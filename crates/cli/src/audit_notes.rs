@@ -12,7 +12,11 @@ pub(super) fn print_run_notes(
     result: &AuditResult,
     head: &fallow_engine::resolved_run::ResolvedRun,
 ) {
-    crate::report::notices::print_run_notices(head.notices(), opts.output, opts.quiet);
+    crate::report::notices::print_run_notices(
+        head.notices(),
+        opts.output,
+        opts.flags.contains(crate::audit::AuditFlags::QUIET),
+    );
     note_stale_baseline_gate_inert(opts);
     note_type_aware_require_inert(opts, type_aware);
     note_empty_audit_scope(result);
@@ -28,7 +32,10 @@ pub(super) fn print_run_notes(
 /// reason. It is printed here rather than forwarded into the three sub-passes
 /// so that an audit with three baselines says it once, not three times.
 fn note_stale_baseline_gate_inert(opts: &AuditOptions<'_>) {
-    if !opts.fail_on_stale_baseline {
+    if !opts
+        .flags
+        .contains(crate::audit::AuditFlags::FAIL_ON_STALE_BASELINE)
+    {
         return;
     }
     if opts.dead_code_baseline.is_none()
@@ -48,7 +55,12 @@ fn note_stale_baseline_gate_inert(opts: &AuditOptions<'_>) {
 /// Type-aware analysis feeds only the dead-code pass, so a skipped pass leaves
 /// `--type-aware-require` nothing to judge. Say so instead of passing silently.
 fn note_type_aware_require_inert(opts: &AuditOptions<'_>, type_aware: AuditTypeAwareOptions<'_>) {
-    if opts.analyses.dead_code || type_aware.require.is_none() {
+    if opts
+        .analyses
+        .flags
+        .contains(crate::audit::AuditAnalysisSelectionFlags::DEAD_CODE)
+        || type_aware.require.is_none()
+    {
         return;
     }
     eprintln!(

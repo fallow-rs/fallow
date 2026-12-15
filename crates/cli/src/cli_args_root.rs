@@ -124,6 +124,10 @@ impl std::ops::Deref for Cli {
 // Build the global options in a separate frame from the subcommands.
 #[derive(clap::Args)]
 #[group(skip)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "clap needs one field per command line flag"
+)]
 pub struct GlobalArgs {
     /// Limit reported findings to this file or directory (default: whole project).
     /// Fallow still builds the full project graph and narrows only the reported findings.

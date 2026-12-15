@@ -1,3 +1,4 @@
+use crate::check::CheckFlags;
 use std::io::{BufWriter, Write};
 use std::process::ExitCode;
 
@@ -61,7 +62,11 @@ pub(super) fn handle_type_aware_trace_output(
     config: &ResolvedConfig,
     trace_provenance: &fallow_engine::trace::TraceProvenance,
 ) -> Option<ExitCode> {
-    let (trace_opts, explain, json_style) = (opts.trace_opts, opts.explain, opts.json_style);
+    let (trace_opts, explain, json_style) = (
+        opts.trace_opts,
+        opts.flags.contains(CheckFlags::EXPLAIN),
+        opts.json_style,
+    );
     if !config.type_aware.enabled {
         return None;
     }
@@ -360,7 +365,7 @@ pub fn write_requested_sarif_file(
         results,
         config,
         sarif_path,
-        quiet: opts.quiet,
+        quiet: opts.flags.contains(CheckFlags::QUIET),
         type_aware,
         workspace_diagnostics,
     });
@@ -554,9 +559,7 @@ mod tests {
     fn make_resolved_config() -> fallow_config::ResolvedConfig {
         fallow_config::ResolvedConfig {
             extraction_mode: fallow_types::shared_state::ExtractionMode::Standard,
-            runtime: ResolvedConfigFlags::empty()
-                .with(ResolvedConfigFlags::NO_CACHE)
-                .with(ResolvedConfigFlags::QUIET),
+            runtime: ResolvedConfigFlags::NO_CACHE.with(ResolvedConfigFlags::QUIET),
             shared_state_allowlist: Vec::new(),
             detection_config_digest: String::new(),
             root: std::path::PathBuf::from("/project"),

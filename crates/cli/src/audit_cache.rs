@@ -1,3 +1,5 @@
+use crate::audit::AuditAnalysisSelectionFlags;
+use crate::audit::AuditFlags;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -847,7 +849,7 @@ pub(super) fn save_cached_base_snapshot(
     let max_age = crate::base_worktree::resolve_cache_max_age_with_options(
         opts.root,
         opts.config_path.as_ref(),
-        opts.allow_remote_extends,
+        opts.flags.contains(AuditFlags::ALLOW_REMOTE_EXTENDS),
     );
     let target = CacheTarget::new(host_root, opts.cache_dir);
     sweep_base_snapshot_cache(target, max_age, SweepMode::Apply, SystemTime::now());
@@ -876,7 +878,7 @@ fn normalized_changed_files(root: &Path, changed_files: &FxHashSet<PathBuf>) -> 
 /// same config and reports the error, so this function stays silent.
 pub(super) fn audit_workspace_patterns(opts: &AuditOptions<'_>) -> Vec<String> {
     let options = ConfigFileOptions::new(
-        opts.allow_remote_extends,
+        opts.flags.contains(AuditFlags::ALLOW_REMOTE_EXTENDS),
         &fallow_config::EnvSnapshot::capture(),
     );
     loaded_config(opts.root, opts.config_path.as_deref(), options)
@@ -904,7 +906,7 @@ fn config_identity(
     let file = load_config_file(
         opts.root,
         opts.config_path.as_deref(),
-        opts.allow_remote_extends,
+        opts.flags.contains(AuditFlags::ALLOW_REMOTE_EXTENDS),
         opts.output,
     )?;
     let section = file.config.type_aware.clone();
@@ -1084,7 +1086,7 @@ pub(super) fn audit_base_snapshot_cache_key(
         head,
         type_aware,
     } = *request;
-    if opts.no_cache {
+    if opts.flags.contains(AuditFlags::NO_CACHE) {
         return Ok(None);
     }
     let Some(base_sha) = git_rev_parse(opts.root, base_ref) else {
@@ -1118,7 +1120,7 @@ pub(super) fn audit_base_snapshot_cache_key(
         materialized_context,
     )
     .production(
-        base.production,
+        base.flags.contains(AuditFlags::PRODUCTION),
         base.production_dead_code,
         base.production_health,
         base.production_dupes,
@@ -1126,8 +1128,8 @@ pub(super) fn audit_base_snapshot_cache_key(
     // The base pass reads these two from the head options: only a brief
     // base pass computes the public-export set of the snapshot, and the
     // workspace scope of the head run reaches the base run.
-    .brief(opts.brief)
-    .critical_entries(if opts.brief {
+    .brief(opts.flags.contains(AuditFlags::BRIEF))
+    .critical_entries(if opts.flags.contains(AuditFlags::BRIEF) {
         opts.critical_entries.to_vec()
     } else {
         Vec::new()
@@ -1136,21 +1138,30 @@ pub(super) fn audit_base_snapshot_cache_key(
         base.workspace.map(<[String]>::to_vec),
         opts.changed_workspaces.map(str::to_string),
         base.group_by.map(|g| format!("{g:?}")),
-        base.include_entry_exports,
+        base.flags.contains(AuditFlags::INCLUDE_ENTRY_EXPORTS),
     )
-    .show_cascade(base.show_cascade)
+    .show_cascade(base.flags.contains(AuditFlags::SHOW_CASCADE))
     .health(
         base.max_crap,
         coverage,
         base.coverage_root.map(|p| p.to_string_lossy().to_string()),
     )
     .analyses(
-        base.analyses.dead_code,
-        base.analyses.health,
-        base.analyses.dupes,
+        base.analyses
+            .flags
+            .contains(AuditAnalysisSelectionFlags::DEAD_CODE),
+        base.analyses
+            .flags
+            .contains(AuditAnalysisSelectionFlags::HEALTH),
+        base.analyses
+            .flags
+            .contains(AuditAnalysisSelectionFlags::DUPES),
         base.analyses.architecture_label(),
     )
-    .styling(base.css, base.css_deep)
+    .styling(
+        base.flags.contains(AuditFlags::CSS),
+        base.flags.contains(AuditFlags::CSS_DEEP),
+    )
     .type_aware(type_aware)
     .type_aware_backend(
         std::env::var("FALLOW_TYPE_AWARE_BACKEND")

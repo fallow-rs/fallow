@@ -16,6 +16,7 @@
 //!   symmetric tradeoffs and NO recommended answer baked into the question. These
 //!   are the ~2-3 choices surfaced on a first run.
 
+use crate::init::ProjectInfoFlags;
 use fallow_config::BoundaryPreset;
 
 /// Which decision tier a subjective knob belongs to.
@@ -406,7 +407,7 @@ impl Recommendation {
 
 /// The entry-point glob extensions for a project.
 fn entry_extensions(info: &ProjectInfo) -> &'static str {
-    if info.has_typescript {
+    if info.flags.contains(ProjectInfoFlags::HAS_TYPESCRIPT) {
         "{ts,tsx,js,jsx}"
     } else {
         "{js,jsx,mjs}"
@@ -434,7 +435,7 @@ pub const REMOTE_SCHEMA_URL: &str =
 /// wrong uniform assumption on a heterogeneous monorepo (panel finding).
 pub fn proposed_config_value(info: &ProjectInfo) -> serde_json::Value {
     let ext = entry_extensions(info);
-    let schema_url = if info.has_local_schema {
+    let schema_url = if info.flags.contains(ProjectInfoFlags::HAS_LOCAL_SCHEMA) {
         LOCAL_SCHEMA_PATH
     } else {
         REMOTE_SCHEMA_URL
@@ -443,12 +444,12 @@ pub fn proposed_config_value(info: &ProjectInfo) -> serde_json::Value {
         "$schema": schema_url,
         "entry": [format!("src/index.{ext}"), format!("src/main.{ext}")],
     });
-    if info.is_monorepo && !info.workspace_patterns.is_empty() {
+    if info.flags.contains(ProjectInfoFlags::IS_MONOREPO) && !info.workspace_patterns.is_empty() {
         // The loader's WorkspaceConfig field is `patterns`; `packages` is
         // silently dropped (unknown keys are ignored), so scoping would be lost.
         config["workspaces"] = serde_json::json!({ "patterns": info.workspace_patterns });
     }
-    if info.has_storybook {
+    if info.flags.contains(ProjectInfoFlags::HAS_STORYBOOK) {
         config["ignorePatterns"] = serde_json::json!([".storybook/**"]);
     }
     config
@@ -488,7 +489,7 @@ fn build_recommendation_from(info: &ProjectInfo, deps: &[String]) -> Recommendat
         .map(|(label, _)| *label)
         .collect();
     let ui_count = UI_FRAMEWORKS.iter().filter(|f| present.contains(f)).count();
-    let heterogeneous = info.is_monorepo && ui_count > 1;
+    let heterogeneous = info.flags.contains(ProjectInfoFlags::IS_MONOREPO) && ui_count > 1;
 
     let proposed_config = proposed_config_value(info);
     let mut decisions = Vec::new();
@@ -504,7 +505,7 @@ fn build_recommendation_from(info: &ProjectInfo, deps: &[String]) -> Recommendat
         kind: DecisionKind::Auto,
         question: None,
     });
-    if info.is_monorepo && !info.workspace_patterns.is_empty() {
+    if info.flags.contains(ProjectInfoFlags::IS_MONOREPO) && !info.workspace_patterns.is_empty() {
         decisions.push(Decision {
             setting: "workspaces.patterns".to_owned(),
             value: serde_json::json!(info.workspace_patterns),
@@ -516,7 +517,7 @@ fn build_recommendation_from(info: &ProjectInfo, deps: &[String]) -> Recommendat
             question: None,
         });
     }
-    if info.has_storybook {
+    if info.flags.contains(ProjectInfoFlags::HAS_STORYBOOK) {
         decisions.push(Decision {
             setting: "ignorePatterns".to_owned(),
             value: serde_json::json!([".storybook/**"]),
@@ -525,7 +526,7 @@ fn build_recommendation_from(info: &ProjectInfo, deps: &[String]) -> Recommendat
             question: None,
         });
     }
-    if info.has_typescript {
+    if info.flags.contains(ProjectInfoFlags::HAS_TYPESCRIPT) {
         decisions.push(Decision {
             setting: "typeAware.enabled".to_owned(),
             value: serde_json::Value::Null,
@@ -595,16 +596,16 @@ fn build_recommendation_from(info: &ProjectInfo, deps: &[String]) -> Recommendat
     }
 
     let detected = serde_json::json!({
-        "is_monorepo": info.is_monorepo,
+        "is_monorepo": info.flags.contains(ProjectInfoFlags::IS_MONOREPO),
         "workspace_tool": info.workspace_tool,
         "workspace_patterns": info.workspace_patterns,
-        "has_typescript": info.has_typescript,
+        "has_typescript": info.flags.contains(ProjectInfoFlags::HAS_TYPESCRIPT),
         "test_framework": info.test_framework,
-        "test_framework_ambiguous": info.test_framework_ambiguous,
+        "test_framework_ambiguous": info.flags.contains(ProjectInfoFlags::TEST_FRAMEWORK_AMBIGUOUS),
         "ui_framework": info.ui_framework,
         "frameworks_present": present,
         "heterogeneous_frameworks": heterogeneous,
-        "has_storybook": info.has_storybook,
+        "has_storybook": info.flags.contains(ProjectInfoFlags::HAS_STORYBOOK),
         "package_manager": info.package_manager,
     });
 
@@ -746,6 +747,7 @@ fn recommendation_human_report(rec: &Recommendation) -> String {
 
 #[cfg(test)]
 mod tests {
+    use crate::init::ProjectInfoFlags;
     use fallow_config::KNOWN_RULE_NAMES;
 
     use super::*;
@@ -865,39 +867,38 @@ mod tests {
 
     fn ts_lib_info() -> ProjectInfo {
         ProjectInfo {
-            is_monorepo: false,
+            flags: ProjectInfoFlags::HAS_TYPESCRIPT,
             workspace_patterns: Vec::new(),
             workspace_tool: None,
-            has_typescript: true,
             test_framework: Some("Vitest".to_owned()),
             ui_framework: None,
-            has_storybook: false,
             package_manager: Some("pnpm".to_owned()),
-            test_framework_ambiguous: false,
-            has_local_schema: false,
         }
     }
 
     fn next_monorepo_info() -> ProjectInfo {
         ProjectInfo {
-            is_monorepo: true,
+            flags: fallow_types::flag_set!(ProjectInfoFlags {
+                IS_MONOREPO: true,
+                HAS_TYPESCRIPT: true,
+                HAS_STORYBOOK: true,
+            }),
             workspace_patterns: vec!["apps/*".to_owned(), "packages/*".to_owned()],
             workspace_tool: Some("pnpm".to_owned()),
-            has_typescript: true,
             test_framework: Some("Vitest".to_owned()),
             ui_framework: Some("React".to_owned()),
-            has_storybook: true,
             package_manager: Some("pnpm".to_owned()),
-            test_framework_ambiguous: false,
-            has_local_schema: false,
         }
     }
 
     fn legacy_two_pass_recommendation(root: &Path) -> Recommendation {
         let info = crate::init::detect_project(root);
         let root_pkg = fallow_config::PackageJson::load(&root.join("package.json")).ok();
-        let dependencies =
-            crate::init::collect_dependency_names(root, root_pkg.as_ref(), info.is_monorepo);
+        let dependencies = crate::init::collect_dependency_names(
+            root,
+            root_pkg.as_ref(),
+            info.flags.contains(ProjectInfoFlags::IS_MONOREPO),
+        );
         build_recommendation_from(&info, &dependencies)
     }
 
@@ -938,7 +939,9 @@ mod tests {
                 .unwrap_or_else(|e| {
                     panic!("proposed_config must deserialize into FallowConfig: {config:#} -> {e}")
                 });
-            if info.is_monorepo && !info.workspace_patterns.is_empty() {
+            if info.flags.contains(ProjectInfoFlags::IS_MONOREPO)
+                && !info.workspace_patterns.is_empty()
+            {
                 assert_eq!(
                     parsed.workspaces.map(|w| w.patterns).unwrap_or_default(),
                     info.workspace_patterns,
@@ -954,7 +957,7 @@ mod tests {
     #[test]
     fn proposed_config_schema_prefers_local_when_available() {
         let mut info = ts_lib_info();
-        info.has_local_schema = true;
+        info.flags = info.flags.with(ProjectInfoFlags::HAS_LOCAL_SCHEMA);
         let config = proposed_config_value(&info);
         assert_eq!(config["$schema"], LOCAL_SCHEMA_PATH);
     }
@@ -965,7 +968,7 @@ mod tests {
     #[test]
     fn proposed_config_schema_falls_back_to_remote_without_local() {
         let mut info = ts_lib_info();
-        info.has_local_schema = false;
+        info.flags = info.flags.without(ProjectInfoFlags::HAS_LOCAL_SCHEMA);
         let config = proposed_config_value(&info);
         assert_eq!(config["$schema"], REMOTE_SCHEMA_URL);
     }
@@ -1242,7 +1245,7 @@ mod tests {
         assert!(report.contains(TYPE_AWARE_GUIDE_URL));
 
         let mut javascript = ts_lib_info();
-        javascript.has_typescript = false;
+        javascript.flags = javascript.flags.without(ProjectInfoFlags::HAS_TYPESCRIPT);
         let js_rec = build_recommendation_from(&javascript, &[]);
         assert!(
             !js_rec.to_json()["decisions"]

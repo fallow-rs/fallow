@@ -123,13 +123,7 @@ fn selected_format(cli: &Cli) -> (OutputFormat, bool, bool) {
     };
 
     let quiet = cli.quiet || quiet_from_env();
-    apply_ci_defaults(
-        cli.ci,
-        cli.fail_on_issues,
-        format.into(),
-        quiet,
-        cli_format_was_explicit,
-    )
+    apply_ci_defaults(cli, format.into(), quiet, cli_format_was_explicit)
 }
 
 fn resolve_json_style(cli: &Cli) -> JsonStyle {
@@ -251,23 +245,21 @@ pub fn command_payload_is_json(cli: &Cli, selected: OutputFormat) -> bool {
 
 /// Apply CI defaults: if `--ci` is set, override format to SARIF unless the
 /// output was explicit, enable fail-on-issues, and set quiet.
-pub fn apply_ci_defaults(
-    ci: bool,
-    mut fail_on_issues: bool,
+fn apply_ci_defaults(
+    cli: &Cli,
     output: OutputFormat,
     quiet: bool,
     cli_format_was_explicit: bool,
 ) -> (OutputFormat, bool, bool) {
-    if ci {
+    if cli.ci {
         let ci_output = if !cli_format_was_explicit && format_from_env().is_none() {
             OutputFormat::Sarif
         } else {
             output
         };
-        fail_on_issues = true;
-        (ci_output, true, fail_on_issues)
+        (ci_output, true, true)
     } else {
-        (output, quiet, fail_on_issues)
+        (output, quiet, cli.fail_on_issues)
     }
 }
 

@@ -36,7 +36,9 @@ pub(super) fn attribute_preloaded_run(
             gate: opts.gate,
             worsened: opts.worsened,
             fail_on_warnings: opts.fail_on_warnings.is_on(),
-            gate_test_files: opts.gate_test_files,
+            gate_test_files: opts
+                .flags
+                .contains(crate::audit::AuditFlags::GATE_TEST_FILES),
             base_ref: "benchmark-base",
             base: fallow_engine::audit::audit_run::AuditBase {
                 snapshot: Some(base_snapshot),

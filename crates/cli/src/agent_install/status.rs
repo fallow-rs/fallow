@@ -948,13 +948,9 @@ mod tests {
         let opts = crate::setup_hooks::SetupHooksOptions {
             root: dir.path(),
             agent: Some(crate::setup_hooks::HookAgentArg::Codex),
-            dry_run: false,
-            force: false,
-            user: false,
+            flags: crate::setup_hooks::SetupHooksFlags::empty(),
             home: None,
-            gitignore_claude: false,
             strict: None,
-            uninstall: false,
         };
         crate::setup_hooks::execute_agent_hooks(&opts, crate::setup_hooks::Mode::Install)
             .unwrap()

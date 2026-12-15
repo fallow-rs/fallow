@@ -40,17 +40,18 @@ const CLAUDE_CONFIG_DIR_ENV: &str = "CLAUDE_CONFIG_DIR";
 /// Set after the first emit, so one process writes the hint at most once.
 static EMITTED: AtomicBool = AtomicBool::new(false);
 
-/// Facts about the run that decide if the hint can show.
-#[derive(Clone, Copy, Debug)]
-struct Gate {
-    claude_session: bool,
-    human: bool,
-    quiet: bool,
-    ci: bool,
-    opted_out: bool,
-    suggestions_off: bool,
-    child_run: bool,
-    run_completed: bool,
+fallow_types::flag_set! {
+    /// Facts about the run that decide if the hint can show.
+    struct Gate {
+        CLAUDE_SESSION,
+        HUMAN,
+        QUIET,
+        CI,
+        OPTED_OUT,
+        SUGGESTIONS_OFF,
+        CHILD_RUN,
+        RUN_COMPLETED,
+    }
 }
 
 /// Write the hint to stderr when the run qualifies. Returns `true` when the
@@ -68,16 +69,16 @@ pub fn maybe_emit(
     let Some(root) = root else {
         return false;
     };
-    let gate = Gate {
-        claude_session: SESSION_ENV.iter().any(|key| env_non_empty(key)),
-        human: matches!(output, OutputFormat::Human),
-        quiet,
-        ci: fallow_engine::ci_env::is_ci(),
-        opted_out: is_off(std::env::var(HINT_ENV).ok().as_deref()),
-        suggestions_off: !crate::report::suggestions::suggestions_enabled(),
-        child_run,
-        run_completed,
-    };
+    let gate = fallow_types::flag_set!(Gate {
+        CLAUDE_SESSION: SESSION_ENV.iter().any(|key| env_non_empty(key)),
+        HUMAN: matches!(output, OutputFormat::Human),
+        QUIET: quiet,
+        CI: fallow_engine::ci_env::is_ci(),
+        OPTED_OUT: is_off(std::env::var(HINT_ENV).ok().as_deref()),
+        SUGGESTIONS_OFF: !crate::report::suggestions::suggestions_enabled(),
+        CHILD_RUN: child_run,
+        RUN_COMPLETED: run_completed,
+    });
     if !should_consider(gate) {
         return false;
     }
@@ -93,14 +94,14 @@ pub fn maybe_emit(
 
 /// Pure gate over the environment facts. The file reads happen after it.
 fn should_consider(gate: Gate) -> bool {
-    gate.claude_session
-        && gate.human
-        && !gate.quiet
-        && !gate.ci
-        && !gate.opted_out
-        && !gate.suggestions_off
-        && !gate.child_run
-        && gate.run_completed
+    gate.contains(Gate::CLAUDE_SESSION)
+        && gate.contains(Gate::HUMAN)
+        && !gate.contains(Gate::QUIET)
+        && !gate.contains(Gate::CI)
+        && !gate.contains(Gate::OPTED_OUT)
+        && !gate.contains(Gate::SUGGESTIONS_OFF)
+        && !gate.contains(Gate::CHILD_RUN)
+        && gate.contains(Gate::RUN_COMPLETED)
 }
 
 fn hint_line() -> String {
@@ -231,50 +232,24 @@ fn canonical(path: &Path) -> PathBuf {
 mod tests {
     use super::*;
 
-    const OPEN: Gate = Gate {
-        claude_session: true,
-        human: true,
-        quiet: false,
-        ci: false,
-        opted_out: false,
-        suggestions_off: false,
-        child_run: false,
-        run_completed: true,
-    };
+    const OPEN: Gate = fallow_types::flag_set!(Gate {
+        CLAUDE_SESSION: true,
+        HUMAN: true,
+        RUN_COMPLETED: true,
+    });
 
     #[test]
     fn gate_opens_only_when_every_condition_holds() {
         assert!(should_consider(OPEN));
         let closed = [
-            Gate {
-                claude_session: false,
-                ..OPEN
-            },
-            Gate {
-                human: false,
-                ..OPEN
-            },
-            Gate {
-                quiet: true,
-                ..OPEN
-            },
-            Gate { ci: true, ..OPEN },
-            Gate {
-                opted_out: true,
-                ..OPEN
-            },
-            Gate {
-                suggestions_off: true,
-                ..OPEN
-            },
-            Gate {
-                child_run: true,
-                ..OPEN
-            },
-            Gate {
-                run_completed: false,
-                ..OPEN
-            },
+            OPEN.without(Gate::CLAUDE_SESSION),
+            OPEN.without(Gate::HUMAN),
+            OPEN.with(Gate::QUIET),
+            OPEN.with(Gate::CI),
+            OPEN.with(Gate::OPTED_OUT),
+            OPEN.with(Gate::SUGGESTIONS_OFF),
+            OPEN.with(Gate::CHILD_RUN),
+            OPEN.without(Gate::RUN_COMPLETED),
         ];
         for gate in closed {
             assert!(!should_consider(gate), "{gate:?} must stay closed");
