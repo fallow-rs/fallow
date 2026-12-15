@@ -19,7 +19,7 @@ export const PERF_LABEL = "ci:perf";
 // save, as `file\0name`.
 export const BENCHMARKED_CACHES = new Set([
   "crates/extract/src/cache/types.rs\0CACHE_VERSION",
-  "crates/extract/src/cache/types.rs\0DUPES_CACHE_VERSION",
+  "crates/extract/src/cache/types.rs\0DUPLICATION_CACHE_VERSION",
   "crates/graph/src/cache/mod.rs\0GRAPH_CACHE_VERSION",
 ]);
 

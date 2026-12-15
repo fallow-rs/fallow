@@ -175,7 +175,7 @@ fn audit_args<'a>(dir: &'a Path, extra: &[&'a str]) -> Vec<&'a str> {
         "main",
         "--no-css",
         "--skip",
-        "dupes",
+        "duplication",
     ];
     args.extend_from_slice(extra);
     args

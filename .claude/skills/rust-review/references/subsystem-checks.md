@@ -6,7 +6,7 @@ check whose condition does not apply.
 ## Glob matching on user patterns
 
 Use when: the diff calls `GlobSet::is_match()` or `GlobMatcher::is_match()`
-with a user pattern (`ignorePatterns`, `health.ignore`, `duplicates.ignore`,
+with a user pattern (`ignorePatterns`, `health.ignore`, `duplication.ignore`,
 `overrides.files`, or boundary zone patterns).
 
 User patterns are relative, for example `src/generated/**`. Walker entries and

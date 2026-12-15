@@ -19,7 +19,7 @@ const PRODUCTION_ROWS: [ProductionRow; 9] = [
     // Flags, then variables, then config: `crates/cli/src/lib.rs:1059`,
     // `crates/cli/src/dispatch_audit_inputs.rs:32`,
     // `crates/cli/src/dispatch.rs:1652`, `:1762`, `:2284`. MCP: the `analyze`,
-    // `check_changed`, `check_architecture`, `audit`, `find_dupes`,
+    // `check_changed`, `check_architecture`, `audit`, `find_duplication`,
     // `trace_clone`, `check_health` and Code Mode `combined` tools
     // (`crates/mcp/src/tools/run_inputs.rs`).
     ProductionRow {
@@ -27,7 +27,7 @@ const PRODUCTION_ROWS: [ProductionRow; 9] = [
             CommandKind::Combined,
             CommandKind::Audit,
             CommandKind::DeadCode,
-            CommandKind::Dupes,
+            CommandKind::Duplication,
             CommandKind::Health,
         ],
         cli: true,
@@ -124,7 +124,8 @@ pub fn applies(var: EnvVar, surface: Surface, command: CommandKind) -> bool {
         EnvVar::Production
         | EnvVar::ProductionDeadCode
         | EnvVar::ProductionHealth
-        | EnvVar::ProductionDupes => production_applies(surface, command),
+        | EnvVar::RemovedProductionDuplication
+        | EnvVar::ProductionDuplication => production_applies(surface, command),
         // Every host applies them after resolution:
         // `crates/engine/src/project_config/mod.rs`, `apply_env_overrides_from`.
         // Each config load passes the timeout of the snapshot to the fetcher

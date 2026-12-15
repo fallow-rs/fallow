@@ -89,7 +89,7 @@ fn problems(report: &DuplicationReport) -> Vec<(u32, RangeMarkerProblemKind, Opt
 }
 
 fn default_report(root: &Path, files: &[DiscoveredFile]) -> DuplicationReport {
-    find_duplicates(root, files, &DuplicatesConfig::default())
+    find_duplication(root, files, &DuplicationConfig::default())
 }
 
 #[test]
@@ -192,13 +192,13 @@ fn range_in_sfc_template_with_html_comments() {
     let wrapped = format!(
         "<template>\n  <ul>\n    <!-- fallow-ignore-start code-duplication -- kept -->\n{rows}    <!-- fallow-ignore-end code-duplication -->\n  </ul>\n</template>\n{script}"
     );
-    let config = DuplicatesConfig {
+    let config = DuplicationConfig {
         min_tokens: 20,
         min_lines: 3,
-        ..DuplicatesConfig::default()
+        ..DuplicationConfig::default()
     };
 
-    let baseline = find_duplicates(
+    let baseline = find_duplication(
         dir.path(),
         &write_files(dir.path(), &[("A.vue", &plain), ("B.vue", &plain)]),
         &config,
@@ -209,7 +209,7 @@ fn range_in_sfc_template_with_html_comments() {
     );
 
     let files = write_files(dir.path(), &[("A.vue", &plain), ("B.vue", &wrapped)]);
-    let report = find_duplicates(dir.path(), &files, &config);
+    let report = find_duplication(dir.path(), &files, &config);
 
     for instance in report
         .clone_groups
@@ -386,7 +386,7 @@ fn blanket_start_is_rejected() {
 }
 
 #[test]
-fn mixed_kind_list_applies_dupes_and_reports_the_other_kind() {
+fn mixed_kind_list_applies_duplication_and_reports_the_other_kind() {
     let dir = tempfile::tempdir().expect("temp dir");
     let body = function("shared", 1);
     let mixed =
@@ -415,18 +415,18 @@ fn near_instances_that_overlap_a_range_are_dropped() {
     let second = format!(
         "{START}\n{shared_prefix}  const offset = normalized > 10 ? 3 : 2;\n  const adjusted = normalized + offset;{shared_suffix}{END}\n"
     );
-    let config = DuplicatesConfig {
+    let config = DuplicationConfig {
         near: true,
         min_tokens: 20,
         min_lines: 3,
-        ..DuplicatesConfig::default()
+        ..DuplicationConfig::default()
     };
 
     let unwrapped = format!(
         "\n{shared_prefix}  const offset = normalized > 10 ? 3 : 2;\n  const adjusted = normalized + offset;{shared_suffix}\n"
     );
     let baseline_files = write_files(dir.path(), &[("a.ts", &first), ("b.ts", &unwrapped)]);
-    let baseline = find_duplicates(dir.path(), &baseline_files, &config);
+    let baseline = find_duplication(dir.path(), &baseline_files, &config);
     assert!(
         baseline
             .near_clone_groups
@@ -436,7 +436,7 @@ fn near_instances_that_overlap_a_range_are_dropped() {
     );
 
     let files = write_files(dir.path(), &[("a.ts", &first), ("b.ts", &second)]);
-    let report = find_duplicates(dir.path(), &files, &config);
+    let report = find_duplication(dir.path(), &files, &config);
 
     assert!(
         report.clone_groups.is_empty() && report.near_clone_groups.is_empty(),
@@ -455,13 +455,13 @@ fn warm_token_cache_keeps_ranges_and_problems() {
         dir.path(),
         &[("a.ts", &body), ("b.ts", &body), ("c.ts", &wrapped)],
     );
-    let config = DuplicatesConfig {
+    let config = DuplicationConfig {
         min_corpus_size_for_token_cache: 0,
-        ..DuplicatesConfig::default()
+        ..DuplicationConfig::default()
     };
 
-    let cold = detect_duplicates(dir.path(), &files, &config, None, Some(cache.path())).report;
-    let warm = detect_duplicates(dir.path(), &files, &config, None, Some(cache.path())).report;
+    let cold = detect_duplication(dir.path(), &files, &config, None, Some(cache.path())).report;
+    let warm = detect_duplication(dir.path(), &files, &config, None, Some(cache.path())).report;
 
     for report in [&cold, &warm] {
         assert_eq!(

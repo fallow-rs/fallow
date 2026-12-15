@@ -16,8 +16,8 @@ fallow_types::flag_set! {
 
 pub(super) mod check;
 mod cross_ref;
-pub(super) mod dupes;
-mod dupes_range_markers;
+pub(super) mod duplication;
+mod duplication_range_markers;
 pub(super) mod health;
 mod health_crap_notes;
 mod health_hotspots;
@@ -35,7 +35,7 @@ pub(super) mod walkthrough;
 
 pub(super) use check::*;
 pub(super) use cross_ref::*;
-pub(super) use dupes::*;
+pub(super) use duplication::*;
 pub(super) use health::*;
 pub(super) use perf::*;
 pub(super) use traces::*;

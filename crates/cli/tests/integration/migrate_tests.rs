@@ -811,7 +811,9 @@ fn migrate_v4_previews_then_applies_config_and_all_baselines() {
         // Keep this project setting.
         "entry": ["src/index.ts"],
         "audit": {"deadCodeBaseline":"dead.json","dupesBaseline":"dup.json","healthBaseline":"health.json","dupes":true},
-        "duplicates": {"mode":"weak","minTokens":75},
+        "duplicates": {"mode":"weak",
+            // Ignore small examples.
+            "minTokens":75},
         "health": {"maxCyclomatic":17,"ignore":["lib/**"],"crapCoverage":"measured",
             "thresholdOverrides":[{"files":["src/**"],"maxCyclomatic":12,"reason":"Local limit"}]},
         "regression": {"baseline":{"totalIssues":3,"unusedExports":2}},
@@ -823,12 +825,12 @@ fn migrate_v4_previews_then_applies_config_and_all_baselines() {
         "unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]}"#;
     let health = r#"{"file_lines_categories":true,"identity_finding_counts":{"a.ts\u0000run":{"complexity_high":{"count":2}}},
         "runtime_coverage_findings":["id"],"target_keys":["a.ts:size"]}"#;
-    let dupes = r#"{"clone_groups":["a.ts:1-9"],"normalized_clone_fingerprints":["dup:0123abcd0123abcd:2"]}"#;
+    let duplication = r#"{"clone_groups":["a.ts:1-9"],"normalized_clone_fingerprints":["dup:0123abcd0123abcd:2"]}"#;
     let files = [
         (".fallowrc.jsonc", source),
         ("dead.json", dead),
         ("health.json", health),
-        ("dup.json", dupes),
+        ("dup.json", duplication),
     ];
     for (name, content) in files {
         fs::write(root.join(name), content).unwrap();
@@ -863,13 +865,14 @@ fn migrate_v4_previews_then_applies_config_and_all_baselines() {
     let json = |name| serde_json::from_str::<serde_json::Value>(&read(name)).unwrap();
     let text = read(".fallowrc.jsonc");
     assert!(text.contains("// Keep this project setting."));
+    assert!(text.contains("// Ignore small examples."));
     let config: serde_json::Value = fallow_config::jsonc::parse_to_value(&text).unwrap();
-    assert_eq!(config["audit"], serde_json::json!({"dupes":true}));
+    assert_eq!(config["audit"], serde_json::json!({"duplication":true}));
     assert_eq!(
         config["baselines"],
-        serde_json::json!({"dead_code":"dead.json","health":"health.json","dupes":"dup.json"})
+        serde_json::json!({"dead_code":"dead.json","health":"health.json","duplication":"dup.json"})
     );
-    assert_eq!(config["duplicates"]["mode"], "exact");
+    assert_eq!(config["duplication"]["mode"], "exact");
     assert_eq!(config["rules"]["unused-exports"], "off");
     assert_eq!(config["rules"]["unused-files"], "error");
     assert_eq!(config["overrides"][0]["rules"]["unused-files"], "warn");
@@ -898,17 +901,20 @@ fn migrate_v4_previews_then_applies_config_and_all_baselines() {
     );
     assert_eq!(health["target_keys"][0], "a.ts:size");
     assert_eq!(health["runtime_coverage_findings"][0], "id");
-    let dupes = &json("dup.json")["dupes"];
-    assert_eq!(dupes["settings"]["mode"], "exact");
-    assert_eq!(dupes["settings"]["thresholds"]["min_tokens"], 75);
-    assert_eq!(dupes["settings"]["thresholds"]["ignore_symlinks"], false);
-    assert!(dupes["settings"]["thresholds"]["threshold"].is_null());
+    let duplication = &json("dup.json")["duplication"];
+    assert_eq!(duplication["settings"]["mode"], "exact");
+    assert_eq!(duplication["settings"]["thresholds"]["min_tokens"], 75);
     assert_eq!(
-        dupes["settings"]["thresholds"]["normalization"]["ignore_string_values"],
+        duplication["settings"]["thresholds"]["ignore_symlinks"],
+        false
+    );
+    assert!(duplication["settings"]["thresholds"]["threshold"].is_null());
+    assert_eq!(
+        duplication["settings"]["thresholds"]["normalization"]["ignore_string_values"],
         true
     );
     assert_eq!(
-        dupes["normalized_clone_fingerprints"][0],
+        duplication["normalized_clone_fingerprints"][0],
         "dup:0123abcd0123abcd:2"
     );
     let again = run("--write");
@@ -948,7 +954,7 @@ fn migrate_v4_toml_keeps_inline_settings_and_previews_by_default() {
     let result = fs::read_to_string(path).unwrap();
     assert!(result.starts_with("# Keep\r\n"));
     let value: toml::Value = fallow_config::toml_input::from_str(&result).unwrap();
-    assert_eq!(value["duplicates"]["mode"].as_str(), Some("exact"));
+    assert_eq!(value["duplication"]["mode"].as_str(), Some("exact"));
     assert_eq!(
         value["overrides"][0]["rules"]["unused-files"].as_str(),
         Some("warn")
@@ -998,7 +1004,7 @@ fn migrate_v4_invalid_inputs_leave_all_files_in_place() {
 fn migrate_v4_resolves_inherited_rules_without_editing_the_base() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let parent = r#"{"rules":{"unused-export":"off"},"duplicates":{"threshold":5}}"#;
+    let parent = r#"{"rules":{"unused-export":"off"},"duplication":{"threshold":5}}"#;
     fs::write(root.join("base.json"), parent).unwrap();
     let path = root.join("custom.json");
     let run = || {
@@ -1024,14 +1030,19 @@ fn migrate_v4_resolves_inherited_rules_without_editing_the_base() {
         assert_eq!(result.code, 2, "{}", result.stdout);
         assert_eq!(fs::read_to_string(&path).unwrap(), input);
     }
-    fs::write(&path, r#"{"extends":"./base.json"}"#).unwrap();
+    fs::write(
+        &path,
+        r#"{"extends":"./base.json","duplicates":{"minLines":7}}"#,
+    )
+    .unwrap();
     let result = run();
     assert_eq!(result.code, 0, "{}", result.stdout);
     let config: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(config["extends"], "./base.json");
-    assert_eq!(config["duplicates"]["mode"], "exact");
-    assert_eq!(config["duplicates"]["ignoreSymlinks"], false);
+    assert_eq!(config["duplication"]["minLines"], 7);
+    assert_eq!(config["duplication"]["mode"], "exact");
+    assert_eq!(config["duplication"]["ignoreSymlinks"], false);
     assert!(config["rules"].get("unused-exports").is_none());
     assert_eq!(config["rules"]["unused-types"], "error");
     assert_eq!(parse_json(&run())["changes"], serde_json::json!([]));
@@ -1110,14 +1121,17 @@ export function process(input: string) {
             serde_json::from_str::<serde_json::Value>(&fs::read_to_string(file).unwrap()).unwrap()
         };
         let config = read(&path);
-        let full = &config["duplicates"]["ignoredClones"][0];
+        let full = &config["duplication"]["ignoredClones"][0];
         let fingerprint = full.as_str().unwrap();
         assert_eq!(fingerprint.len(), "dup:0123456789abcdef:2".len());
         assert!(fingerprint.ends_with("6b4b42b6:2"));
         let file = read(&baseline);
-        assert_eq!(file["dupes"]["normalized_clone_fingerprints"][0], *full);
         assert_eq!(
-            file["dupes"]["settings"]["thresholds"]["ignored_clones"][0],
+            file["duplication"]["normalized_clone_fingerprints"][0],
+            *full
+        );
+        assert_eq!(
+            file["duplication"]["settings"]["thresholds"]["ignored_clones"][0],
             *full
         );
     }

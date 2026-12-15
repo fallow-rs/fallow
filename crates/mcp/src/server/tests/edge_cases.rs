@@ -1,6 +1,6 @@
 use crate::params::*;
 use crate::tools::{
-    build_analyze_args, build_find_dupes_args, build_fix_apply_args, build_fix_preview_args,
+    build_analyze_args, build_find_duplication_args, build_fix_apply_args, build_fix_preview_args,
     build_health_args,
 };
 
@@ -33,9 +33,9 @@ fn health_args_boundary_values() {
 }
 
 #[test]
-fn find_dupes_args_ignore_symlinks_emits_both_directions() {
+fn find_duplication_args_ignore_symlinks_emits_both_directions() {
     let args = |ignore_symlinks| {
-        build_find_dupes_args(&FindDupesParams {
+        build_find_duplication_args(&FindDuplicationParams {
             ignore_symlinks,
             ..Default::default()
         })
@@ -52,12 +52,12 @@ fn find_dupes_args_ignore_symlinks_emits_both_directions() {
 }
 
 #[test]
-fn find_dupes_args_ignore_imports_false_emits_opt_out() {
-    let params = FindDupesParams {
+fn find_duplication_args_ignore_imports_false_emits_opt_out() {
+    let params = FindDuplicationParams {
         ignore_imports: Some(false),
         ..Default::default()
     };
-    let args = build_find_dupes_args(&params).unwrap();
+    let args = build_find_duplication_args(&params).unwrap();
     assert!(args.contains(&"--no-ignore-imports".to_string()));
     assert!(!args.contains(&"--ignore-imports".to_string()));
 }
@@ -210,27 +210,27 @@ fn health_args_with_all_options_including_targets_and_snapshot() {
 }
 
 // `ignore_imports` opt-in / opt-out / defer coverage lives in the
-// `find_dupes_args_ignore_imports_{false_emits_opt_out,true_emits_opt_in,none_emits_neither}`
+// `find_duplication_args_ignore_imports_{false_emits_opt_out,true_emits_opt_in,none_emits_neither}`
 // trio earlier in this file (asserts both the emitted flag and the absence of
 // its opposite); the older absence-only tests were removed as redundant.
 
 #[test]
-fn find_dupes_args_uppercase_mode_returns_error() {
-    let params = FindDupesParams {
+fn find_duplication_args_uppercase_mode_returns_error() {
+    let params = FindDuplicationParams {
         mode: Some("Strict".to_string()),
         ..Default::default()
     };
-    let err = build_find_dupes_args(&params).unwrap_err();
+    let err = build_find_duplication_args(&params).unwrap_err();
     assert!(err.contains("Invalid mode 'Strict'"));
 }
 
 #[test]
-fn find_dupes_args_empty_mode_is_dropped() {
-    let params = FindDupesParams {
+fn find_duplication_args_empty_mode_is_dropped() {
+    let params = FindDuplicationParams {
         mode: Some(String::new()),
         ..Default::default()
     };
-    let args = build_find_dupes_args(&params).unwrap();
+    let args = build_find_duplication_args(&params).unwrap();
     assert!(
         !args.iter().any(|a| a == "--mode"),
         "expected empty --mode to be dropped, got {args:?}"

@@ -176,8 +176,8 @@ fn plan(root: &Path, explicit: Option<&Path>, preserve: bool) -> Result<Plan, St
             plan.notes
                 .push("Check the recovered clone keys against the original revision.".into());
         }
-        after["duplicates"]["ignoredClones"] = json!(full);
-        settings.duplicates.ignored_clones = full;
+        after["duplication"]["ignoredClones"] = json!(full);
+        settings.duplication.ignored_clones = full;
     }
     let saved_symlinks = add_baselines(&mut plan, &settings, &mut clones)?;
     invocation_files::add(&mut plan)?;
@@ -185,7 +185,8 @@ fn plan(root: &Path, explicit: Option<&Path>, preserve: bool) -> Result<Plan, St
     // leaves the policy implicit and the upgrade would pin the v3 default.
     if let Some(ignore) = saved_symlinks
         && before.pointer("/duplicates/ignoreSymlinks").is_none()
-        && let Some(setting) = after.pointer_mut("/duplicates/ignoreSymlinks")
+        && before.pointer("/duplication/ignoreSymlinks").is_none()
+        && let Some(setting) = after.pointer_mut("/duplication/ignoreSymlinks")
     {
         *setting = ignore.into();
     }
@@ -206,12 +207,17 @@ fn plan(root: &Path, explicit: Option<&Path>, preserve: bool) -> Result<Plan, St
 }
 
 fn take_ignored_clones(value: &mut Value) -> Result<Option<Vec<String>>, String> {
-    let Some(keys) = value.pointer_mut("/duplicates/ignoredClones") else {
+    let pointer = if value.get("duplicates").is_some() {
+        "/duplicates/ignoredClones"
+    } else {
+        "/duplication/ignoredClones"
+    };
+    let Some(keys) = value.pointer_mut(pointer) else {
         return Ok(None);
     };
     serde_json::from_value(std::mem::replace(keys, json!([])))
         .map(Some)
-        .map_err(|e| format!("Invalid duplicates.ignoredClones: {e}"))
+        .map_err(|e| format!("Invalid duplication.ignoredClones: {e}"))
 }
 
 fn add_baselines(
@@ -226,7 +232,7 @@ fn add_baselines(
     for kind in [
         BaselineKind::DeadCode,
         BaselineKind::Health,
-        BaselineKind::Dupes,
+        BaselineKind::Duplication,
     ] {
         let Some(path) = configured_baseline(&plan.root, kind, keys) else {
             continue;
@@ -234,15 +240,18 @@ fn add_baselines(
         let mut edit = Edit::read(&plan.root, &path)?;
         let mut source: Value = serde_json::from_str(&edit.before).map_err(|e| e.to_string())?;
         let upgrade = if source.get("version").is_some() {
-            if matches!(kind, BaselineKind::Dupes) {
-                saved_symlinks = source
-                    .pointer("/dupes/settings/thresholds/ignore_symlinks")
-                    .or_else(|| source.pointer("/dupes/settings/thresholds/ignoreSymlinks"))
+            if matches!(kind, BaselineKind::Duplication) {
+                let section = source
+                    .get("duplication")
+                    .unwrap_or_else(|| &source["dupes"]);
+                saved_symlinks = section
+                    .pointer("/settings/thresholds/ignore_symlinks")
+                    .or_else(|| section.pointer("/settings/thresholds/ignoreSymlinks"))
                     .and_then(Value::as_bool);
             }
             BaselineFile::migrate_keys(source)?
         } else {
-            if matches!(kind, BaselineKind::Dupes) && source.is_object() {
+            if matches!(kind, BaselineKind::Duplication) && source.is_object() {
                 let keys = clones.baseline(&source, config)?;
                 if !keys.is_empty() {
                     source["normalized_clone_fingerprints"] = json!(keys);
@@ -254,7 +263,7 @@ fn add_baselines(
         let present = match kind {
             BaselineKind::DeadCode => file.dead_code.is_some(),
             BaselineKind::Health => file.health.is_some(),
-            BaselineKind::Dupes => file.dupes.is_some(),
+            BaselineKind::Duplication => file.duplication.is_some(),
         };
         if !present {
             return Err(format!(

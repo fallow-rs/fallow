@@ -19,7 +19,7 @@ const PRODUCTION_VARS: [EnvVar; 4] = [
     EnvVar::Production,
     EnvVar::ProductionDeadCode,
     EnvVar::ProductionHealth,
-    EnvVar::ProductionDupes,
+    EnvVar::ProductionDuplication,
 ];
 
 /// The inputs of [`run_notices`].

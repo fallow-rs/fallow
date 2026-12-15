@@ -1261,7 +1261,7 @@ mod tests {
             Some(&serde_json::json!({
                 "deadCode": true,
                 "health": true,
-                "dupes": true,
+                "duplication": true,
                 "ignore": ["scripts/**"]
             })),
             "the boolean form becomes the object form with the same modes"

@@ -13,7 +13,7 @@ use super::candidates::Candidates;
 use super::concatenation::SuffixIndex;
 use super::extraction::RawGroup;
 use super::utils::SourcePosition;
-use crate::duplicates::types::{CloneGroup, CloneInstance};
+use crate::duplication::types::{CloneGroup, CloneInstance};
 
 /// Sorted interval lists indexed by a numeric slot (file id or path index).
 pub(super) struct IntervalIndex {
@@ -238,7 +238,7 @@ fn build_clone_group(
         token_count: rg.length,
         line_count,
         similarity: None,
-        location: fallow_types::duplicates::CloneLocation::Source,
+        location: fallow_types::duplication::CloneLocation::Source,
     })
 }
 
@@ -626,13 +626,13 @@ mod tests {
     }
 
     fn make_file_data(source: &str) -> FileData {
-        use crate::duplicates::tokenize::FileTokens;
+        use crate::duplication::tokenize::FileTokens;
         FileData {
             exact: None,
             path: PathBuf::from("test.ts"),
             hashed_tokens: vec![],
             file_tokens: FileTokens {
-                tokens: crate::duplicates::tokenize::TokenStream::default(),
+                tokens: crate::duplication::tokenize::TokenStream::default(),
                 function_spans: Vec::new(),
                 atomic_invocation_spans: Vec::new(),
                 literal_argument_spans: Vec::new(),
@@ -691,15 +691,15 @@ mod tests {
         reason = "test span values are trivially small"
     )]
     fn make_test_file_data(path: &str, source: &str, num_tokens: usize) -> FileData {
-        use crate::duplicates::normalize::HashedToken;
-        use crate::duplicates::tokenize::{FileTokens, SourceToken, TokenKind};
+        use crate::duplication::normalize::HashedToken;
+        use crate::duplication::tokenize::{FileTokens, SourceToken, TokenKind};
         use oxc_span::Span;
 
         let tokens: Vec<SourceToken> = (0..num_tokens)
             .map(|i| SourceToken {
                 kind: TokenKind::Identifier(
                     format!("t{i}"),
-                    crate::duplicates::tokenize::IdentifierRole::Local,
+                    crate::duplication::tokenize::IdentifierRole::Local,
                 ),
                 span: Span::new((i * 3) as u32, (i * 3 + 2) as u32),
             })
@@ -848,7 +848,7 @@ mod tests {
             token_count,
             line_count: 0, // not used by remove_line_subsets
             similarity: None,
-            location: fallow_types::duplicates::CloneLocation::Source,
+            location: fallow_types::duplication::CloneLocation::Source,
         }
     }
 

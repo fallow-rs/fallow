@@ -45,7 +45,7 @@ fn save(store: &ImpactStore, root: &Path) {
     write_store(store, &path).expect("seed store");
 }
 
-fn summary(dead: usize, complexity: usize, dupes: usize) -> AuditSummary {
+fn summary(dead: usize, complexity: usize, duplication: usize) -> AuditSummary {
     AuditSummary {
         dead_code_issues: dead,
         dead_code_has_errors: dead > 0,
@@ -54,7 +54,7 @@ fn summary(dead: usize, complexity: usize, dupes: usize) -> AuditSummary {
         duplication_skipped: false,
         complexity_findings: complexity,
         max_cyclomatic: None,
-        duplication_clone_groups: dupes,
+        duplication_clone_groups: duplication,
     }
 }
 

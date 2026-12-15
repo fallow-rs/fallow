@@ -91,7 +91,7 @@ test("security findings group by category and keep their stable ID", () => {
   );
 });
 
-test("health and dupes findings get stable IDs from their identifying fields", () => {
+test("health and duplication findings get stable IDs from their identifying fields", () => {
   const report = {
     clone_groups: [{ fingerprint: "abc", instances: [{ file: "src/a.ts", start_line: 4 }] }],
     coverage_gaps: {

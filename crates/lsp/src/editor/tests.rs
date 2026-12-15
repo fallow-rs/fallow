@@ -1,6 +1,6 @@
 use super::*;
 
-use fallow_types::duplicates::{CloneFamily, CloneGroup, CloneInstance, DuplicationStats};
+use fallow_types::duplication::{CloneFamily, CloneGroup, CloneInstance, DuplicationStats};
 
 use super::editor_results::{
     BoundaryViolation, BoundaryViolationFinding, CircularDependency, CircularDependencyFinding,
@@ -31,7 +31,7 @@ fn merges_duplication_stats_and_recomputes_percentage() {
                 token_count: 8,
                 line_count: 4,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                location: fallow_types::duplication::CloneLocation::Source,
             }],
             near_clone_groups: Vec::new(),
             clone_families: Vec::new(),
@@ -149,7 +149,7 @@ fn editor_session_returns_project_output() {
 
     let session = EditorAnalysisSession::load(root, None).expect("session loads");
     let output = session
-        .analyze_project_with(&fallow_config::DuplicatesConfig::default(), true)
+        .analyze_project_with(&fallow_config::DuplicationConfig::default(), true)
         .expect("analysis runs");
 
     assert!(output.dead_code.modules.is_some());
@@ -182,7 +182,7 @@ fn changed_files_scope_runs_after_the_analysis_keeps_all_unused_files() {
     changed_files.insert(src.join("a.ts"));
     let mut output = session
         .analyze_project_with_changed_files(
-            &fallow_config::DuplicatesConfig::default(),
+            &fallow_config::DuplicationConfig::default(),
             false,
             Some(&changed_files),
         )
@@ -227,7 +227,7 @@ fn editor_session_scopes_duplication_to_changed_files() {
     std::fs::write(src.join("b.ts"), repeated).expect("source b");
 
     let session = EditorAnalysisSession::load(root, None).expect("session loads");
-    let mut config = session.config().duplicates.clone();
+    let mut config = session.config().duplication.clone();
     config.min_tokens = 1;
     config.min_lines = 1;
     let full = session
@@ -276,7 +276,7 @@ fn inline_complexity_applies_health_threshold_overrides() {
 
     let session = EditorAnalysisSession::load(root, None).expect("session loads");
     let output = session
-        .analyze_project_with(&session.config().duplicates.clone(), true)
+        .analyze_project_with(&session.config().duplication.clone(), true)
         .expect("analysis runs");
     let names = collect_inline_complexity(session.config(), &output.dead_code)
         .into_iter()
@@ -380,7 +380,7 @@ fn editor_session_applies_per_path_rule_overrides() {
     let session = EditorAnalysisSession::load(root, None).expect("session loads");
     let output = session
         .analyze_project_with_changed_files(
-            &fallow_config::DuplicatesConfig::default(),
+            &fallow_config::DuplicationConfig::default(),
             false,
             None,
         )
@@ -1400,7 +1400,7 @@ pub fn merge_test_source_with_all_fields() -> EditorAnalysisResults {
 }
 
 #[test]
-fn editor_session_split_production_runs_dupes_in_dupes_mode() {
+fn editor_session_split_production_runs_duplication_in_duplication_mode() {
     use std::fmt::Write as _;
 
     let temp = tempfile::tempdir().expect("temp project");
@@ -1410,7 +1410,7 @@ fn editor_session_split_production_runs_dupes_in_dupes_mode() {
     std::fs::write(root.join("package.json"), "{}").expect("package.json");
     std::fs::write(
         root.join(".fallowrc.json"),
-        r#"{"production":{"deadCode":true,"dupes":false}}"#,
+        r#"{"production":{"deadCode":true,"duplication":false}}"#,
     )
     .expect("config");
     let mut repeated =
@@ -1437,7 +1437,7 @@ fn editor_session_split_production_runs_dupes_in_dupes_mode() {
         |_| {},
     )
     .expect("session loads");
-    let duplicates = session.config().duplicates.clone();
+    let duplicates = session.config().duplication.clone();
     let output = session
         .analyze_project_with_changed_files(&duplicates, false, None)
         .expect("analysis runs");
@@ -1483,16 +1483,16 @@ fn editor_run(root: &Path) -> fallow_engine::programmatic::run::ResolvedRun {
 #[test]
 fn a_session_of_a_run_runs_duplication_only_when_the_run_plans_it() {
     for (enabled, runs) in [(true, 1), (false, 0)] {
-        let (_dir, root) = editor_project(&format!(r#"{{"duplicates":{{"enabled":{enabled}}}}}"#));
+        let (_dir, root) = editor_project(&format!(r#"{{"duplication":{{"enabled":{enabled}}}}}"#));
         let session = EditorAnalysisSession::open(&editor_run(&root)).expect("session opens");
-        let duplicates = session.config().duplicates.clone();
+        let duplicates = session.config().duplication.clone();
         session
             .analyze_project_with_changed_files(&duplicates, false, None)
             .expect("analysis runs");
         assert_eq!(
             fallow_engine::resolved_run::testing::duplication_runs::count(&root),
             runs,
-            "duplicates.enabled: {enabled}"
+            "duplication.enabled: {enabled}"
         );
     }
 }
@@ -1502,7 +1502,7 @@ fn a_run_without_dead_code_opens_no_editor_session() {
     let (_dir, root) = editor_project("{}");
     let run = fallow_engine::resolved_run::testing::ResolvedRunBuilder::new(&root)
         .command(
-            fallow_config::CommandKind::Dupes,
+            fallow_config::CommandKind::Duplication,
             fallow_config::SelectionInput::Single(fallow_config::PlannedAnalysis::Duplication),
         )
         .build();

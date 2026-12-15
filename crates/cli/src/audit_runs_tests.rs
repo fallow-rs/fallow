@@ -60,7 +60,7 @@ fn the_worktree_side_keeps_the_head_plan_and_production_modes() {
         &dir.path().join("base"),
         &[(
             ".fallowrc.json",
-            r#"{"duplicates":{"enabled":false},"production":true}"#,
+            r#"{"duplication":{"enabled":false},"production":true}"#,
         )],
     );
     let head_run = audit_head(&head, &[]);

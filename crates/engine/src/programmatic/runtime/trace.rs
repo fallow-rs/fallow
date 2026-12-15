@@ -1,5 +1,5 @@
 use crate::session::AnalysisSession;
-use fallow_types::duplicates::DuplicationReport;
+use fallow_types::duplication::DuplicationReport;
 use rustc_hash::FxHashSet;
 
 use crate::programmatic::{
@@ -324,11 +324,11 @@ pub fn run_trace_clone(
         let session = duplication::load_duplication_session(&options.duplication, &resolved, &run)?;
         validate_workspace_selection(&resolved, session.workspaces())?;
         resolved.ensure_not_cancelled("duplication detection")?;
-        let dupes_config =
-            duplication::build_dupes_config(&options.duplication, &session.config().duplicates);
+        let duplication_config =
+            duplication::build_duplication_config(&options.duplication, &session.config().duplication);
         let cache_dir = (!resolved.no_cache()).then_some(session.config().cache_dir.as_path());
         let report = session
-            .find_duplicates_with_defaults(&dupes_config, cache_dir)
+            .find_duplication_with_defaults(&duplication_config, cache_dir)
             .report;
         // Duplication detection is infallible, so the cancelled run has to be
         // reported before the report is traced as a complete one.
@@ -347,9 +347,9 @@ pub fn run_trace_clone(
             return Err(ProgrammaticError::new(not_found, 2)
                 .with_code("FALLOW_TRACE_TARGET_NOT_FOUND")
                 .with_help(
-                    "No clone matched. Run find_dupes to list clone groups and their fingerprints; \
+                    "No clone matched. Run find_duplication to list clone groups and their fingerprints; \
                      a location must fall inside a reported clone instance, and a fingerprint must \
-                     be a find_dupes clone_groups[].fingerprint (a dup:<id> value).",
+                     be a find_duplication clone_groups[].fingerprint (a dup:<id> value).",
                 )
                 .with_context("trace_clone"));
         }
@@ -607,7 +607,7 @@ mod benchmark_tests {
     use std::fmt::Write as _;
     use std::fs;
 
-    use crate::duplicates::CloneFingerprintSet;
+    use crate::duplication::CloneFingerprintSet;
 
     use super::*;
 
@@ -703,11 +703,11 @@ mod benchmark_tests {
 
         let session = AnalysisSession::load(&root, None).expect("clone session loads");
         let trace_root = session.root().to_path_buf();
-        let mut config = session.config().duplicates.clone();
+        let mut config = session.config().duplication.clone();
         config.min_tokens = 35;
         config.min_lines = 5;
         config.min_occurrences = FIXTURE_SIZE;
-        let report = session.find_duplicates_with_defaults(&config, None).report;
+        let report = session.find_duplication_with_defaults(&config, None).report;
         let group = report
             .clone_groups
             .iter()

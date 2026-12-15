@@ -104,7 +104,7 @@ Find the first incorrect stage before editing:
   CLI route row) and `editors/vscode/test/run-parity.test.ts`, which compares
   the initialization options of the extension with the `lsp` input of a case.
 - `crates/engine/src/results.rs`: engine result carriers.
-- `crates/engine/src/duplicates.rs` and `duplication_detector/`: duplication
+- `crates/engine/src/duplication.rs` and `duplication_detector/`: duplication
   orchestration and detection.
 - `crates/engine/src/similar_code.rs`: provider-neutral semantic candidate
   admission, vector validation, comparison, ranking, and stable identities.

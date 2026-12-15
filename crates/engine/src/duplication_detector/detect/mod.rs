@@ -31,9 +31,9 @@ use super::token_stream::{ExactKind, ExactTokens};
 use super::tokenize::FileTokens;
 use super::types::{DuplicationReport, DuplicationStats};
 use super::{TokenDetail, TokenizedFile};
-use crate::duplicates::CorpusTotals;
+use crate::duplication::CorpusTotals;
 
-const ROLLING_DETECTOR_ENV: &str = "FALLOW_DUPES_ROLLING";
+const ROLLING_DETECTOR_ENV: &str = "FALLOW_DUPLICATION_ROLLING";
 const ROLLING_BOUNDARY_FALLBACK_FILE_RATIO: f64 = 0.20;
 
 /// Data for a single file being analyzed.
@@ -277,10 +277,10 @@ impl CloneDetector {
 
         let t0 = std::time::Instant::now();
         // The pipeline sets the family count after it groups the families.
-        let stats = crate::duplicates::duplication_stats(
+        let stats = crate::duplication::duplication_stats(
             &clone_groups,
             totals,
-            crate::duplicates::CarriedCounters::default(),
+            crate::duplication::CarriedCounters::default(),
         );
         let stats_time = t0.elapsed();
         tracing::debug!(elapsed_us = stats_time.as_micros(), "step7_compute_stats");

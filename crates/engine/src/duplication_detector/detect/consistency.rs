@@ -34,7 +34,7 @@ use super::candidates::Candidates;
 use super::concatenation::SuffixIndex;
 use super::extraction::RawGroup;
 use super::filtering::IntervalIndex;
-use crate::duplicates::tokenize::{PunctuationType, TokenKindRef};
+use crate::duplication::tokenize::{PunctuationType, TokenKindRef};
 
 /// Which identifier roles participate in the one-to-one consistency bijection.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -456,10 +456,10 @@ mod tests {
     use oxc_span::Span;
 
     use super::*;
-    use crate::duplicates::normalize::{
+    use crate::duplication::normalize::{
         HashedToken, IdentifierBlinding, NormalizationPlan, normalize_and_hash_plan,
     };
-    use crate::duplicates::tokenize::{
+    use crate::duplication::tokenize::{
         FileTokens, IdentifierRole, KeywordType, OperatorType, TokenStream,
     };
 

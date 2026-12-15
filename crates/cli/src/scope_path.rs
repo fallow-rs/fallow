@@ -1,6 +1,6 @@
 //! The shared positional `PATH` scope resolver.
 //!
-//! `check`, `dupes`, `health`, `audit`, `security`, `fix`, `list`,
+//! `check`, `duplication`, `health`, `audit`, `security`, `fix`, `list`,
 //! `similar-code`, and bare combined mode all accept an optional positional
 //! `[PATH]`. The scope narrows reported findings to that file or directory;
 //! the full project graph is still built first, so cross-file facts (unused
@@ -137,7 +137,7 @@ pub fn scope_covers(scope: &Path, path: &Path) -> bool {
 /// Resolve an optional positional `PATH` for a command dispatch.
 ///
 /// `None` (no positional) and a scope covering the whole project root both
-/// yield `Ok(None)`, so `fallow dupes .` behaves exactly like `fallow dupes`.
+/// yield `Ok(None)`, so `fallow duplication .` behaves exactly like `fallow duplication`.
 /// Anything unresolvable is an actionable exit-2 error, never a silent
 /// reinterpretation.
 pub fn resolve_command_scope(

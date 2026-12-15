@@ -111,7 +111,10 @@ fn config_value(
     let (value, key) = match kind {
         BaselineKind::DeadCode => (keys.baselines.dead_code.as_deref(), "baselines.dead_code"),
         BaselineKind::Health => (keys.baselines.health.as_deref(), "baselines.health"),
-        BaselineKind::Dupes => (keys.baselines.dupes.as_deref(), "baselines.dupes"),
+        BaselineKind::Duplication => (
+            keys.baselines.duplication.as_deref(),
+            "baselines.duplication",
+        ),
     };
     value.map(|value| (value, key, BaselineSource::Config))
 }

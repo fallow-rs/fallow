@@ -73,8 +73,12 @@ pub struct ConfigArgs {
     pub production_health: bool,
 
     /// With `--resolved`: run duplication analysis in production mode.
-    #[arg(long = "production-dupes", requires = "resolved", help_heading = "Run")]
-    pub production_dupes: bool,
+    #[arg(
+        long = "production-duplication",
+        requires = "resolved",
+        help_heading = "Run"
+    )]
+    pub production_duplication: bool,
 }
 
 /// The command whose rules `fallow config --resolved` applies.
@@ -86,8 +90,8 @@ pub enum ForCommand {
     Audit,
     /// `fallow dead-code`.
     DeadCode,
-    /// `fallow dupes`.
-    Dupes,
+    /// `fallow duplication`.
+    Duplication,
     /// `fallow health`.
     Health,
 }

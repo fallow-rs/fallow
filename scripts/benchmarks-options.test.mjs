@@ -12,9 +12,9 @@ const BENCH_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..", "benchm
 const EMPTY_PATH = makeTempDir("fallow-bench-options-");
 const RUNS_SCRIPTS = [
   "bench.mjs",
-  "bench-dupes.mjs",
+  "bench-duplication.mjs",
   "bench-circular.mjs",
-  "compare-dupes-rolling.mjs",
+  "compare-duplication-rolling.mjs",
 ];
 
 const runBench = (script, args) =>
@@ -47,9 +47,9 @@ test("bench.mjs rejects a fractional --warmup before the build", () => {
   );
 });
 
-test("compare-dupes-rolling.mjs rejects a negative --samples before the build", () => {
+test("compare-duplication-rolling.mjs rejects a negative --samples before the build", () => {
   assertRejected(
-    runBench("compare-dupes-rolling.mjs", ["--samples=-1"]),
+    runBench("compare-duplication-rolling.mjs", ["--samples=-1"]),
     /--samples must be a non-negative integer/,
   );
 });
@@ -97,9 +97,9 @@ test("bench-circular.mjs rejects an unknown argument before the build", () => {
   assertRejected(runBench("bench-circular.mjs", ["--bogus"]), /Unknown argument: --bogus/);
 });
 
-test("compare-dupes-rolling.mjs rejects an unknown argument before the build", () => {
+test("compare-duplication-rolling.mjs rejects an unknown argument before the build", () => {
   assertRejected(
-    runBench("compare-dupes-rolling.mjs", ["--project=x"]),
+    runBench("compare-duplication-rolling.mjs", ["--project=x"]),
     /Unknown argument: --project=x/,
   );
 });

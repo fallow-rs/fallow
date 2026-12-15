@@ -8,7 +8,7 @@
     "unused_files": [],
     "unused_exports": []
   },
-  "dupes": {
+  "duplication": {
     "clone_groups": [],
     "stats": {
       "clone_groups": 0

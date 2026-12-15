@@ -7,7 +7,7 @@ use fallow_config::WorkspaceInfo;
 use rustc_hash::FxHashSet;
 
 use crate::{
-    duplicates::DuplicationReport, resolved_run::Runnable, results::DeadCodeAnalysisArtifacts,
+    duplication::DuplicationReport, resolved_run::Runnable, results::DeadCodeAnalysisArtifacts,
     session::AnalysisSession,
 };
 

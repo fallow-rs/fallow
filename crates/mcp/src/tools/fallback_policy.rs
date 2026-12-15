@@ -86,7 +86,7 @@ mod tests {
             "architecture.rs",
             "audit.rs",
             "check_changed.rs",
-            "dupes.rs",
+            "duplication.rs",
             "health.rs",
         ];
         // The typed route runs first and falls back only when `fallow_engine`

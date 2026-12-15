@@ -72,7 +72,7 @@ takes the same default projects.
    samples only the enabled rules.
 
    The rule of a finding comes from its finding ID (`dc1:<rule>:...`).
-   `health` and `dupes` findings have no finding ID, so the script gives each
+   `health` and `duplication` findings have no finding ID, so the script gives each
    one an ID from its identifying fields: the fingerprint of a clone group,
    the path of an untested file, or the code, path, line and value of a
    styling finding. For each rule and project, the script takes up to 30
@@ -177,7 +177,7 @@ These `health` outputs have no row:
 - hotspots and refactoring targets: they rank files, and a rank is not true
   or false.
 
-`fallow dupes` clone groups and mirrored directories have rows, and so do the
+`fallow duplication` clone groups and mirrored directories have rows, and so do the
 `health` coverage gaps, shallow directories and styling findings. Each
 `fallow security` category has its own row, with `--command security`.
 

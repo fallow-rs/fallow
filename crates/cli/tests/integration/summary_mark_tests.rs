@@ -7,7 +7,7 @@
 //!
 //! A run whose findings are all at rule severity `warn` exits 0. Its summary
 //! line shows a warning mark. Only a run that an `error` finding fails shows
-//! the failure mark. The same holds for `dead-code`, `health`, `dupes`,
+//! the failure mark. The same holds for `dead-code`, `health`, `duplication`,
 //! `audit` and the bare combined run.
 //!
 //! `--fail-on-issues` raises every `warn` finding to `error` in `dead-code`,
@@ -208,7 +208,7 @@ const CLONE: &str = "export function copyA(items: number[]): number {
 
 const CLONE_CONFIG: &str = r#"{
   "entry": ["src/index.ts"],
-  "duplicates": { "minTokens": 10, "minLines": 2 },
+  "duplication": { "minTokens": 10, "minLines": 2 },
   "rules": { "unused-exports": "warn" }
 }
 "#;
@@ -233,35 +233,38 @@ fn clone_project() -> tempfile::TempDir {
 }
 
 #[test]
-fn dupes_without_threshold_shows_warning_mark() {
+fn duplication_without_threshold_shows_warning_mark() {
     let dir = clone_project();
-    let output = run_human(Some("dupes"), dir.path(), &[]);
+    let output = run_human(Some("duplication"), dir.path(), &[]);
     assert_exit(&output, 0);
-    insta::assert_snapshot!("summary_mark_dupes_warn", summary_lines(&output));
+    insta::assert_snapshot!("summary_mark_duplication_warn", summary_lines(&output));
 }
 
 #[test]
-fn dupes_summary_without_threshold_shows_warning_mark() {
+fn duplication_summary_without_threshold_shows_warning_mark() {
     let dir = clone_project();
-    let output = run_human(Some("dupes"), dir.path(), &["--summary"]);
+    let output = run_human(Some("duplication"), dir.path(), &["--summary"]);
     assert_exit(&output, 0);
-    insta::assert_snapshot!("summary_mark_dupes_summary_warn", summary_lines(&output));
+    insta::assert_snapshot!(
+        "summary_mark_duplication_summary_warn",
+        summary_lines(&output)
+    );
 }
 
 #[test]
-fn dupes_over_threshold_shows_failure_mark() {
+fn duplication_over_threshold_shows_failure_mark() {
     let dir = clone_project();
-    let output = run_human(Some("dupes"), dir.path(), &["--threshold", "1"]);
+    let output = run_human(Some("duplication"), dir.path(), &["--threshold", "1"]);
     assert_exit(&output, 1);
-    insta::assert_snapshot!("summary_mark_dupes_threshold", summary_lines(&output));
+    insta::assert_snapshot!("summary_mark_duplication_threshold", summary_lines(&output));
 }
 
 #[test]
 fn combined_duplication_section_shows_warning_mark() {
     let dir = clone_project();
-    let output = run_human(None, dir.path(), &["--only", "dupes"]);
+    let output = run_human(None, dir.path(), &["--only", "duplication"]);
     assert_exit(&output, 0);
-    insta::assert_snapshot!("summary_mark_combined_dupes", summary_lines(&output));
+    insta::assert_snapshot!("summary_mark_combined_duplication", summary_lines(&output));
 }
 
 #[test]

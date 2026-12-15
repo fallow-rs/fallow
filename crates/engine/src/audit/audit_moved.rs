@@ -317,7 +317,7 @@ mod tests {
         assert_eq!(dupe_key_parts("complexity:src/a.ts:f"), None);
     }
 
-    fn moved_dupes(
+    fn moved_duplication(
         introduced: &[&str],
         head: &[&str],
         base: &[&str],
@@ -340,10 +340,10 @@ mod tests {
         let head = "dupe:src/one.ts|src/two.ts:dup:abcdef0123459f3c:2";
         let base = "dupe:src/old.ts:dup:abcdef0123459f3c:2";
         let all = ["src/old.ts", "src/one.ts", "src/two.ts"];
-        assert_eq!(moved_dupes(&[head], &[head], &[base], &all), [head]);
+        assert_eq!(moved_duplication(&[head], &[head], &[base], &all), [head]);
         // Other content.
         assert!(
-            moved_dupes(
+            moved_duplication(
                 &[head],
                 &[head],
                 &["dupe:src/old.ts:dup:abcdef012345aaaa:2"],
@@ -352,9 +352,11 @@ mod tests {
             .is_empty()
         );
         // The base group is in a file that the change did not touch.
-        assert!(moved_dupes(&[head], &[head], &[base], &["src/one.ts", "src/two.ts"]).is_empty());
+        assert!(
+            moved_duplication(&[head], &[head], &[base], &["src/one.ts", "src/two.ts"]).is_empty()
+        );
         // A head group still has the base key.
-        assert!(moved_dupes(&[head], &[head, base], &[base], &all).is_empty());
+        assert!(moved_duplication(&[head], &[head, base], &[base], &all).is_empty());
     }
 
     #[test]
@@ -370,7 +372,7 @@ mod tests {
             "src/four.ts",
         ];
         assert_eq!(
-            moved_dupes(&[first, second], &[first, second], &[base], &all).len(),
+            moved_duplication(&[first, second], &[first, second], &[base], &all).len(),
             1
         );
     }

@@ -1408,9 +1408,9 @@ pub fn collect_complexity_findings(report: &fallow_output::HealthReport) -> Vec<
 /// is stable across pure relocation.
 #[must_use]
 pub fn collect_clone_findings(
-    report: &fallow_types::duplicates::DuplicationReport,
+    report: &fallow_types::duplication::DuplicationReport,
 ) -> Vec<CloneInput> {
-    let fingerprints = fallow_engine::duplicates::clone_fingerprints(&report.clone_groups);
+    let fingerprints = fallow_engine::duplication::clone_fingerprints(&report.clone_groups);
     (report.clone_groups.iter().zip(fingerprints))
         .map(|(g, fingerprint)| CloneInput {
             fingerprint,

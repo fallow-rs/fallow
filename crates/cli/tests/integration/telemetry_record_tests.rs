@@ -206,7 +206,7 @@ fn record_with_telemetry_on_spools_one_event() {
             // spooled event stays on disk for the assertion.
             ("FALLOW_API_URL", "http://127.0.0.1:9"),
             ("FALLOW_INTEGRATION_SURFACE", "mcp"),
-            ("FALLOW_MCP_TOOL", "find_dupes"),
+            ("FALLOW_MCP_TOOL", "find_duplication"),
         ],
     );
     assert_eq!(output.code, 0, "record should exit 0: {}", output.stderr);
@@ -217,8 +217,11 @@ fn record_with_telemetry_on_spools_one_event() {
     let raw = std::fs::read_to_string(spool).expect("read spool");
     let lines: Vec<&str> = raw.lines().filter(|line| !line.is_empty()).collect();
     assert_eq!(lines.len(), 1, "one spooled event: {raw}");
-    assert!(lines[0].contains("\"mcp_tool\":\"find_dupes\""), "{raw}");
-    assert!(lines[0].contains("\"workflow\":\"dupes\""), "{raw}");
+    assert!(
+        lines[0].contains("\"mcp_tool\":\"find_duplication\""),
+        "{raw}"
+    );
+    assert!(lines[0].contains("\"workflow\":\"duplication\""), "{raw}");
 }
 
 fn walk(dir: &Path) -> Vec<std::path::PathBuf> {

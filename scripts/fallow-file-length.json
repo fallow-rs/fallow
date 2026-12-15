@@ -11,7 +11,7 @@
   "audit": {
     "worsened": "error",
     "deadCode": false,
-    "dupes": false
+    "duplication": false
   },
   "health": {
     "thresholdOverrides": [

@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use fallow_types::duplicates::{CloneGroup, DuplicationReport};
+use fallow_types::duplication::{CloneGroup, DuplicationReport};
 use fallow_types::output_dead_code::ReachabilityCaveat;
 use fallow_types::results::{AnalysisResults, UnusedExport, UnusedMember};
 
@@ -1371,7 +1371,7 @@ pub fn build_duplication_compact_lines(
     for (index, group) in report.clone_groups.iter().enumerate() {
         let fingerprint = fingerprint_for(group);
         let location = match group.location {
-            fallow_types::duplicates::CloneLocation::Source => String::new(),
+            fallow_types::duplication::CloneLocation::Source => String::new(),
             location => format!(",location={}", location.as_str()),
         };
         for instance in &group.instances {

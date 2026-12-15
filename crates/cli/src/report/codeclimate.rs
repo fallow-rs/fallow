@@ -1,4 +1,4 @@
-use fallow_engine::duplicates::EngineCloneMetadata;
+use fallow_engine::duplication::EngineCloneMetadata;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -9,7 +9,7 @@ use fallow_output::{
     CodeClimateIssue, CodeClimateIssueKind, CodeClimateLines, CodeClimateLocation,
     CodeClimateSeverity, HealthReport, codeclimate_fingerprint_hash, codeclimate_issues_to_value,
 };
-use fallow_types::duplicates::DuplicationReport;
+use fallow_types::duplication::DuplicationReport;
 use fallow_types::results::AnalysisResults;
 
 use super::emit_json;
@@ -122,7 +122,7 @@ pub fn envelope_codeclimate_issues_with_config(
             if matches!(
                 kind,
                 EnvelopeKind::DeadCode
-                    | EnvelopeKind::Dupes
+                    | EnvelopeKind::Duplication
                     | EnvelopeKind::Health
                     | EnvelopeKind::Audit
                     | EnvelopeKind::Combined
@@ -235,9 +235,10 @@ fn saved_native_codeclimate_issues(
             annotate_dead_code_owner(&mut issues, resolver);
             Ok(issues)
         }
-        EnvelopeKind::Dupes => {
-            let report = parse_saved_section::<DuplicationReport>(envelope, "dupes envelope")?;
-            let mut issues = fallow_output::dupes_output::build_duplication_codeclimate::<
+        EnvelopeKind::Duplication => {
+            let report =
+                parse_saved_section::<DuplicationReport>(envelope, "duplication envelope")?;
+            let mut issues = fallow_output::duplication_output::build_duplication_codeclimate::<
                 EngineCloneMetadata,
             >(&report, root);
             annotate_duplication_groups(&mut issues, &report, root, resolver);
@@ -277,7 +278,7 @@ fn saved_native_codeclimate_issues(
             root,
             &rules,
             "/check",
-            "/dupes",
+            "/duplication",
             "/health",
             resolver,
             &[],
@@ -344,7 +345,7 @@ const AUDIT_SECTIONS: &[SavedSection] = &[
     },
     SavedSection {
         name: "duplication",
-        kind: EnvelopeKind::Dupes,
+        kind: EnvelopeKind::Duplication,
         first_decoupled_version: 10,
     },
     SavedSection {
@@ -361,8 +362,8 @@ const COMBINED_SECTIONS: &[SavedSection] = &[
         first_decoupled_version: 11,
     },
     SavedSection {
-        name: "dupes",
-        kind: EnvelopeKind::Dupes,
+        name: "duplication",
+        kind: EnvelopeKind::Duplication,
         first_decoupled_version: 10,
     },
     SavedSection {
@@ -381,7 +382,7 @@ const fn saved_sections(kind: EnvelopeKind) -> &'static [SavedSection] {
         EnvelopeKind::Combined => COMBINED_SECTIONS,
         EnvelopeKind::DeadCode
         | EnvelopeKind::Architecture
-        | EnvelopeKind::Dupes
+        | EnvelopeKind::Duplication
         | EnvelopeKind::Health
         | EnvelopeKind::Security
         | EnvelopeKind::Fix => &[],
@@ -515,7 +516,7 @@ fn validate_current_saved_envelope(
         EnvelopeKind::DeadCode | EnvelopeKind::Architecture => {
             validate_current_dead_code_envelope(kind, envelope)?;
         }
-        EnvelopeKind::Dupes => validate_current_duplication_payload(envelope)?,
+        EnvelopeKind::Duplication => validate_current_duplication_payload(envelope)?,
         EnvelopeKind::Health => validate_current_health_payload(envelope)?,
         EnvelopeKind::Audit => {
             validate_current_audit_envelope(kind, envelope)?;
@@ -524,7 +525,7 @@ fn validate_current_saved_envelope(
                 envelope,
                 &[
                     ("/dead_code", EnvelopeKind::DeadCode),
-                    ("/duplication", EnvelopeKind::Dupes),
+                    ("/duplication", EnvelopeKind::Duplication),
                     ("/complexity", EnvelopeKind::Health),
                 ],
             )?;
@@ -534,7 +535,7 @@ fn validate_current_saved_envelope(
             envelope,
             &[
                 ("/check", EnvelopeKind::DeadCode),
-                ("/dupes", EnvelopeKind::Dupes),
+                ("/duplication", EnvelopeKind::Duplication),
                 ("/health", EnvelopeKind::Health),
             ],
         )?,
@@ -587,7 +588,7 @@ fn validate_current_analysis_sections(
         }
         let result = match section_kind {
             EnvelopeKind::DeadCode => validate_current_dead_code_section(section),
-            EnvelopeKind::Dupes => validate_current_duplication_payload(section),
+            EnvelopeKind::Duplication => validate_current_duplication_payload(section),
             EnvelopeKind::Health => validate_current_health_payload(section),
             EnvelopeKind::Architecture
             | EnvelopeKind::Audit
@@ -623,19 +624,19 @@ fn validate_current_dead_code_section(section: &serde_json::Value) -> Result<(),
 
 fn validate_current_duplication_payload(payload: &serde_json::Value) -> Result<(), String> {
     require_saved_field(
-        EnvelopeKind::Dupes,
+        EnvelopeKind::Duplication,
         payload,
         "clone_groups",
         SavedFieldType::Array,
     )?;
     require_saved_field(
-        EnvelopeKind::Dupes,
+        EnvelopeKind::Duplication,
         payload,
         "clone_families",
         SavedFieldType::Array,
     )?;
     require_saved_field(
-        EnvelopeKind::Dupes,
+        EnvelopeKind::Duplication,
         payload,
         "stats",
         SavedFieldType::Object,
@@ -778,7 +779,7 @@ fn current_schema_version(kind: EnvelopeKind) -> Option<u32> {
     match kind {
         EnvelopeKind::DeadCode => Some(fallow_output::wire::render_version("dead-code")),
         EnvelopeKind::Architecture => Some(fallow_output::wire::render_version("architecture")),
-        EnvelopeKind::Dupes => Some(fallow_output::wire::render_version("dupes")),
+        EnvelopeKind::Duplication => Some(fallow_output::wire::render_version("duplication")),
         EnvelopeKind::Health => Some(fallow_output::wire::render_version("health")),
         EnvelopeKind::Audit => Some(fallow_output::wire::render_version("audit")),
         EnvelopeKind::Combined => Some(fallow_output::wire::render_version("combined")),
@@ -790,7 +791,7 @@ const fn envelope_kind_label(kind: EnvelopeKind) -> &'static str {
     match kind {
         EnvelopeKind::DeadCode => "dead-code",
         EnvelopeKind::Architecture => "architecture",
-        EnvelopeKind::Dupes => "dupes",
+        EnvelopeKind::Duplication => "duplication",
         EnvelopeKind::Health => "health",
         EnvelopeKind::Audit => "audit",
         EnvelopeKind::Security => "security",
@@ -840,17 +841,18 @@ fn saved_multi_analysis_codeclimate(
         issues.extend(dead_code_issues);
     }
     if let Some(report) = duplication {
-        let mut duplication_issues = fallow_output::dupes_output::build_duplication_codeclimate::<
-            EngineCloneMetadata,
-        >(&report, root);
+        let mut duplication_issues =
+            fallow_output::duplication_output::build_duplication_codeclimate::<EngineCloneMetadata>(
+                &report, root,
+            );
         if let Some(introduced) = saved_clone_group_flags(envelope, duplication_pointer) {
-            fallow_output::dupes_output::set_duplication_audit_attribution(
+            fallow_output::duplication_output::set_duplication_audit_attribution(
                 &mut duplication_issues,
                 &report,
                 introduced,
             );
         }
-        fallow_output::dupes_output::set_duplication_audit_grades(
+        fallow_output::duplication_output::set_duplication_audit_grades(
             &mut duplication_issues,
             &report,
             clone_grades,
@@ -996,7 +998,7 @@ pub(super) fn print_grouped_health_codeclimate(
 /// Print duplication analysis results in CodeClimate format.
 pub(super) fn print_duplication_codeclimate(report: &DuplicationReport, root: &Path) -> ExitCode {
     emit_codeclimate(
-        fallow_output::dupes_output::build_duplication_codeclimate::<EngineCloneMetadata>(
+        fallow_output::duplication_output::build_duplication_codeclimate::<EngineCloneMetadata>(
             report, root,
         ),
     )
@@ -1005,7 +1007,7 @@ pub(super) fn print_duplication_codeclimate(report: &DuplicationReport, root: &P
 /// Print duplication CodeClimate output with a per-issue `group` field.
 ///
 /// Mirrors [`print_grouped_health_codeclimate`]: each clone group is attributed
-/// to its largest owner ([`super::dupes_grouping::largest_owner`]) and every
+/// to its largest owner ([`super::duplication_grouping::largest_owner`]) and every
 /// CodeClimate issue emitted for that clone group's instances carries the same
 /// top-level `group` key. Lets GitLab Code Quality and other CodeClimate
 /// consumers partition findings per team / package / directory without
@@ -1015,7 +1017,7 @@ pub(super) fn print_grouped_duplication_codeclimate(
     root: &Path,
     resolver: &OwnershipResolver,
 ) -> ExitCode {
-    let mut issues = fallow_output::dupes_output::build_duplication_codeclimate::<
+    let mut issues = fallow_output::duplication_output::build_duplication_codeclimate::<
         EngineCloneMetadata,
     >(report, root);
     annotate_duplication_groups(&mut issues, report, root, Some(resolver));

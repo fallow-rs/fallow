@@ -653,14 +653,14 @@ fn rule_link(rule_id: &str, docs_url_for_rule: &dyn Fn(&str) -> Option<String>) 
     }
 }
 
-/// Human-readable report title for a fallow command name, e.g. `dupes` maps
+/// Human-readable report title for a fallow command name, e.g. `duplication` maps
 /// to "duplication report".
 #[must_use]
 pub fn command_title(command: &str) -> &'static str {
     match command {
         "dead-code" | "check" => "codebase report",
         "architecture" => "architecture report",
-        "dupes" => "duplication report",
+        "duplication" => "duplication report",
         "health" => "health report",
         "audit" => "audit report",
         "security" => "security report",
@@ -1235,7 +1235,7 @@ mod tests {
     fn command_title_names_each_analysis_command() {
         assert_eq!(command_title("dead-code"), "codebase report");
         assert_eq!(command_title("architecture"), "architecture report");
-        assert_eq!(command_title("dupes"), "duplication report");
+        assert_eq!(command_title("duplication"), "duplication report");
     }
 
     #[test]

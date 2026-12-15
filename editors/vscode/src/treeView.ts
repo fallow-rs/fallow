@@ -11,7 +11,7 @@ import { openFileCommand } from "./openFileCommand.js";
 import type {
   CloneGroupFinding,
   FallowCheckResult,
-  FallowDupesResult,
+  FallowDuplicationResult,
   IssueCategory,
 } from "./types.js";
 import { ISSUE_CATEGORY_LABELS } from "./types.js";
@@ -1027,15 +1027,15 @@ class CloneInstanceItem extends vscode.TreeItem {
   }
 }
 
-export class DuplicatesTreeProvider implements vscode.TreeDataProvider<DuplicateItem> {
-  private result: FallowDupesResult | null = null;
+export class DuplicationTreeProvider implements vscode.TreeDataProvider<DuplicateItem> {
+  private result: FallowDuplicationResult | null = null;
 
   private readonly _onDidChangeTreeData = new vscode.EventEmitter<
     DuplicateItem | undefined | null | void
   >();
   readonly onDidChangeTreeData = this._onDidChangeTreeData.event;
 
-  update(result: FallowDupesResult | null): void {
+  update(result: FallowDuplicationResult | null): void {
     this.result = result;
     this._onDidChangeTreeData.fire();
   }

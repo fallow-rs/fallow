@@ -474,8 +474,8 @@ fn build_brief_subtract_sections(
     if let Some(ref check) = result.check {
         crate::audit::insert_audit_dead_code_json(&mut obj, result, check)?;
     }
-    if let Some(ref dupes) = result.dupes {
-        crate::audit::insert_audit_duplication_json(&mut obj, result, dupes)?;
+    if let Some(ref duplication) = result.duplication {
+        crate::audit::insert_audit_duplication_json(&mut obj, result, duplication)?;
     }
     if let Some(ref health) = result.health {
         crate::audit::insert_audit_health_json(&mut obj, result, health)?;

@@ -1,4 +1,4 @@
-use crate::duplicates::EngineCloneMetadata;
+use crate::duplication::EngineCloneMetadata;
 use crate::programmatic::ComplexityFlags;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -143,7 +143,7 @@ fn audit_in_context(
 ) -> ProgrammaticResult<AuditProgrammaticOutput<EngineCloneMetadata>> {
     let run = resolve_audit_run(options, analysis)?;
     let options =
-        &options_with_audit_config(options, &run.config().audit, &run.config().duplicates);
+        &options_with_audit_config(options, &run.config().audit, &run.config().duplication);
     let changed_files = changed_files_for_run(resolved)?.unwrap_or_default();
     let changed_files_count = changed_files.len();
 
@@ -536,12 +536,12 @@ fn annotate_audit_duplication(
     for ((group, introduced), demoted) in report
         .clone_groups
         .iter_mut()
-        .zip(comparison.dupes.introduced())
-        .zip(comparison.dupes.demoted())
+        .zip(comparison.duplication.introduced())
+        .zip(comparison.duplication.demoted())
     {
         group.introduced = Some(AuditIntroduced(introduced));
         group.demotion_reason =
-            demoted.then_some(fallow_output::dupes_output::CloneDemotionReason::NoAddedLines);
+            demoted.then_some(fallow_output::duplication_output::CloneDemotionReason::NoAddedLines);
     }
     comparison.dupe_regions.annotate_payload(report);
 }
@@ -559,7 +559,7 @@ fn load_audit_baselines(
             readers: super::config_baselines::BaselineReaders {
                 dead_code: options.dead_code != Some(false),
                 health: options.health != Some(false),
-                dupes: options.duplication != Some(false),
+                duplication: options.duplication != Some(false),
             },
             explicit_dead_code: None,
         },
@@ -616,7 +616,7 @@ pub fn resolve_audit_run(
             production: options.production,
             production_dead_code: options.production_dead_code,
             production_health: options.production_health,
-            production_dupes: options.production_dupes,
+            production_duplication: options.production_duplication,
         },
         RouteSettings {
             include_entry_exports: options.include_entry_exports,
@@ -856,8 +856,8 @@ fn run_audit_subanalyses_in_context(
         );
     }
 
-    if production_modes.dead_code_matches_dupes() {
-        return run_shared_dead_code_dupes_audit_subanalyses(
+    if production_modes.dead_code_matches_duplication() {
+        return run_shared_dead_code_duplication_audit_subanalyses(
             &subanalysis_options,
             side,
             changed_files,
@@ -928,7 +928,7 @@ fn run_shared_dead_code_health_audit_subanalyses(
     })
 }
 
-fn run_shared_dead_code_dupes_audit_subanalyses(
+fn run_shared_dead_code_duplication_audit_subanalyses(
     options: &AuditSubanalysisOptions,
     side: AuditSide<'_>,
     changed_files: Option<&FxHashSet<PathBuf>>,
@@ -964,22 +964,22 @@ struct ProjectArtifactAuditOutput {
     dead_code: fallow_output::runtime_output::DeadCodeProgrammaticOutput,
     duplication: fallow_output::runtime_output::DuplicationProgrammaticOutput<EngineCloneMetadata>,
     dead_code_artifacts: Option<DeadCodeAnalysisArtifacts>,
-    duplication_artifacts: Option<crate::duplicates::DuplicationReport>,
+    duplication_artifacts: Option<crate::duplication::DuplicationReport>,
     unscoped_keys: Option<crate::audit::audit_run::UnscopedKeys>,
 }
 
 fn run_dead_code_and_duplication_with_project_artifacts(
     input: ProjectArtifactAuditInput<'_>,
 ) -> ProgrammaticResult<ProjectArtifactAuditOutput> {
-    let dupes_config = super::duplication::build_dupes_config(
+    let duplication_config = super::duplication::build_duplication_config(
         input.duplication_options,
-        &input.session.config().duplicates,
+        &input.session.config().duplication,
     );
     let section_start = Instant::now();
     let project = input
         .session
         .analyze_project_with_artifacts(
-            &dupes_config,
+            &duplication_config,
             ProjectAnalysisArtifactOptions {
                 retain_complexity_artifacts: input.retain_dead_code_artifacts,
                 retain_graph: input.retain_dead_code_artifacts,

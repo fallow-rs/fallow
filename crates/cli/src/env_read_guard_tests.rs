@@ -35,8 +35,8 @@ struct NameOwner {
 const NAME_OWNERS: &[NameOwner] = &[
     NameOwner {
         path: "crates/config/src/run_inputs/env.rs",
-        names: 17,
-        why: "the names of the variables that the snapshot reads",
+        names: 18,
+        why: "the snapshot reads the run variables and the removed duplication variable",
     },
     NameOwner {
         path: "crates/config/src/production_env.rs",
@@ -56,8 +56,8 @@ const NAME_OWNERS: &[NameOwner] = &[
     },
     NameOwner {
         path: "crates/engine/src/resolved_run/resolve.rs",
-        names: 1,
-        why: "the source of the cache directory names the variable of the snapshot value",
+        names: 2,
+        why: "the cache directory source and the replacement for the removed duplication variable",
     },
     NameOwner {
         path: "crates/engine/src/programmatic/run.rs",
@@ -132,7 +132,7 @@ const NAME_CONSTANTS: &[&str] = &[
     "PRODUCTION_ENV",
     "PRODUCTION_DEAD_CODE_ENV",
     "PRODUCTION_HEALTH_ENV",
-    "PRODUCTION_DUPES_ENV",
+    "PRODUCTION_DUPLICATION_ENV",
     "CACHE_DIR_ENV",
     "CACHE_MAX_SIZE_ENV",
     "PACKAGE_BASELINES_ENV",

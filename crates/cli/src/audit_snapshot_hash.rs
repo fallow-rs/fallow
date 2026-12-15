@@ -3,12 +3,12 @@ use xxhash_rust::xxh3::xxh3_64;
 use super::cache::sorted_keys;
 use super::{AuditKeySnapshot, analyses_view, keys};
 use crate::check::CheckResult;
-use crate::dupes::DupesResult;
+use crate::duplication::DuplicationResult;
 use crate::health::HealthResult;
 
 /// Compute the deterministic graph-snapshot hash from the HEAD-side analysis
 /// results plus the resolved base ref + head sha. Reuses [`AuditKeySnapshot::from_view`]
-/// for the six key sets (dead_code / health / dupes / boundary_edges / cycles /
+/// for the six key sets (dead_code / health / duplication / boundary_edges / cycles /
 /// public_api), each sorted, then folds in the base ref and head sha so the same
 /// tree compared against the same base always yields the same hash.
 ///
@@ -17,7 +17,7 @@ use crate::health::HealthResult;
 /// walkthrough whose echoed hash no longer matches is refused on reentry.
 pub(super) fn compute_graph_snapshot_hash(
     check: Option<&CheckResult>,
-    dupes: Option<&DupesResult>,
+    duplication: Option<&DuplicationResult>,
     health: Option<&HealthResult>,
     base_ref: &str,
     head_sha: Option<&str>,
@@ -26,14 +26,14 @@ pub(super) fn compute_graph_snapshot_hash(
     // The HEAD public-export set was computed on the brief path and retained on
     // the check result (`public_api_keys`); reuse it so the hash is exports-aware
     // without re-walking the graph.
-    let snapshot = AuditKeySnapshot::from_view(&analyses_view(check, dupes, health));
+    let snapshot = AuditKeySnapshot::from_view(&analyses_view(check, duplication, health));
     let mut bytes: Vec<u8> = Vec::new();
     // Sorted key sets, each length-prefixed, so the byte stream is unambiguous.
     let health = keys::complexity_baseline_keys(&snapshot.health);
     for set in [
         &snapshot.dead_code,
         &health,
-        &snapshot.dupes,
+        &snapshot.duplication,
         &snapshot.boundary_edges,
         &snapshot.cycles,
         &snapshot.public_api,

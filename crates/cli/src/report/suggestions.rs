@@ -4,17 +4,18 @@
 //! `fallow-output`. This module keeps the CLI-specific probes: environment
 //! toggles, project setup state, git refs, and changed-branch applicability.
 
-use fallow_engine::duplicates::EngineCloneMetadata;
+use fallow_engine::duplication::EngineCloneMetadata;
 use fallow_output::CombinedNextStepsInputFlags;
 use fallow_output::DeadCodeNextStepsInputFlags;
 use std::path::Path;
 
-use fallow_output::dupes_output::DupesReportPayload;
+use fallow_output::duplication_output::DuplicationReportPayload;
 use fallow_output::{
-    CombinedNextStepsInput, DeadCodeNextStepsInput, DupesNextStepsInput, HealthNextStepsInput,
-    ImpactDigestCounts, build_combined_next_steps as build_combined_next_steps_contract,
+    CombinedNextStepsInput, DeadCodeNextStepsInput, DuplicationNextStepsInput,
+    HealthNextStepsInput, ImpactDigestCounts,
+    build_combined_next_steps as build_combined_next_steps_contract,
     build_dead_code_next_steps as build_dead_code_next_steps_contract,
-    build_dupes_next_steps as build_dupes_next_steps_contract, impact_digest_summary,
+    build_duplication_next_steps as build_duplication_next_steps_contract, impact_digest_summary,
     trace_unused_export_input,
 };
 use fallow_types::output::NextStep;
@@ -253,11 +254,11 @@ pub fn loaded_health_baseline() -> Option<crate::output_runtime::LoadedBaselineR
     crate::output_runtime::loaded_baseline_for("health")
 }
 
-/// Next-steps for standalone `fallow dupes`. See [`build_check_next_steps`]
+/// Next-steps for standalone `fallow duplication`. See [`build_check_next_steps`]
 /// for the `offer_setup` parameter contract.
 #[must_use]
-pub fn build_dupes_next_steps(
-    payload: &DupesReportPayload<EngineCloneMetadata>,
+pub fn build_duplication_next_steps(
+    payload: &DuplicationReportPayload<EngineCloneMetadata>,
     root: &Path,
     offer_setup: bool,
     digest: Option<crate::impact::ImpactDigest>,
@@ -267,8 +268,8 @@ pub fn build_dupes_next_steps(
         .iter()
         .map(|group| group.fingerprint.as_str())
         .collect::<Vec<_>>();
-    let loaded_baseline = crate::output_runtime::loaded_baseline_for("dupes");
-    build_dupes_next_steps_contract(DupesNextStepsInput {
+    let loaded_baseline = crate::output_runtime::loaded_baseline_for("duplication");
+    build_duplication_next_steps_contract(DuplicationNextStepsInput {
         suggestions_enabled: suggestions_enabled(),
         clone_fingerprints: &clone_fingerprints,
         offer_setup,
@@ -287,14 +288,14 @@ pub fn build_dupes_next_steps(
 #[must_use]
 pub fn build_combined_next_steps(
     results: Option<&AnalysisResults>,
-    dupes: Option<&DupesReportPayload<EngineCloneMetadata>>,
+    duplication: Option<&DuplicationReportPayload<EngineCloneMetadata>>,
     health: Option<&HealthReport>,
     root: &Path,
     offer_setup: bool,
     digest: Option<crate::impact::ImpactDigest>,
 ) -> Vec<NextStep> {
     let workspace_ref = default_workspace_ref_for_next_step(root);
-    let clone_fingerprints = dupes
+    let clone_fingerprints = duplication
         .map(|payload| {
             payload
                 .clone_groups
@@ -353,11 +354,11 @@ fn build_audit_next_steps(
 #[must_use]
 pub fn top_combined_next_step(
     results: Option<&AnalysisResults>,
-    dupes: Option<&DupesReportPayload<EngineCloneMetadata>>,
+    duplication: Option<&DuplicationReportPayload<EngineCloneMetadata>>,
     health: Option<&HealthReport>,
     root: &Path,
 ) -> Option<NextStep> {
-    build_combined_next_steps(results, dupes, health, root, false, None)
+    build_combined_next_steps(results, duplication, health, root, false, None)
         .into_iter()
         .next()
 }
@@ -370,7 +371,7 @@ mod tests {
     use fallow_output::{
         ComplexityViolation, ExceededThreshold, FindingSeverity, HealthFinding, HealthReport,
     };
-    use fallow_types::duplicates::{
+    use fallow_types::duplication::{
         CloneGroup, CloneInstance, DuplicationReport, DuplicationStats,
     };
     use fallow_types::output_dead_code::UnusedExportFinding;
@@ -466,7 +467,7 @@ mod tests {
         }
     }
 
-    fn dupes_payload() -> DupesReportPayload<EngineCloneMetadata> {
+    fn duplication_payload() -> DuplicationReportPayload<EngineCloneMetadata> {
         let group = CloneGroup {
             instances: vec![
                 clone_instance("/project/src/a.ts", "export const shared = 1;"),
@@ -475,9 +476,9 @@ mod tests {
             token_count: 20,
             line_count: 8,
             similarity: None,
-            location: fallow_types::duplicates::CloneLocation::Source,
+            location: fallow_types::duplication::CloneLocation::Source,
         };
-        DupesReportPayload::<EngineCloneMetadata>::from_report(&DuplicationReport {
+        DuplicationReportPayload::<EngineCloneMetadata>::from_report(&DuplicationReport {
             clone_groups: vec![group],
             near_clone_groups: Vec::new(),
             clone_families: Vec::new(),
@@ -686,14 +687,18 @@ mod tests {
     }
 
     #[test]
-    fn dupes_next_steps_route_payload_fingerprints_to_output_contract() {
-        let payload = dupes_payload();
+    fn duplication_next_steps_route_payload_fingerprints_to_output_contract() {
+        let payload = duplication_payload();
 
-        let steps = build_dupes_next_steps(&payload, Path::new("/project"), false, None);
+        let steps = build_duplication_next_steps(&payload, Path::new("/project"), false, None);
 
         assert_eq!(steps.len(), 1);
         assert_eq!(steps[0].id, "trace-clone");
-        assert!(steps[0].command.starts_with("fallow dupes --trace dup:"));
+        assert!(
+            steps[0]
+                .command
+                .starts_with("fallow duplication --trace dup:")
+        );
         assert_valid(&steps[0]);
     }
 
@@ -704,7 +709,7 @@ mod tests {
             unused_export("/project/src/b.ts", "beta"),
             unused_export("/project/src/a.ts", "alpha"),
         ]);
-        let payload = dupes_payload();
+        let payload = duplication_payload();
         let report = health_report_with_finding();
 
         let steps = build_combined_next_steps(
@@ -768,7 +773,7 @@ mod tests {
         // Exercise CLI adapters and assert the output-owned command contracts.
         let root = PathBuf::from("/project");
         let results = results_with_exports(vec![unused_export("/project/src/a.ts", "alpha")]);
-        let payload = dupes_payload();
+        let payload = duplication_payload();
         let report = health_report_with_finding();
         let mut all = Vec::new();
         all.extend(build_audit_next_steps(Some((&results, &root)), None));
@@ -778,7 +783,7 @@ mod tests {
             true,
             Some(digest(2, 1)),
         ));
-        all.extend(build_dupes_next_steps(&payload, &root, false, None));
+        all.extend(build_duplication_next_steps(&payload, &root, false, None));
         all.extend(build_health_next_steps_contract(health_next_steps_input(
             &report, &root, false, None, None,
         )));

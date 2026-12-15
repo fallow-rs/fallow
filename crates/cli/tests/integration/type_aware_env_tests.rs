@@ -66,10 +66,10 @@ fn a_type_aware_flag_does_not_hide_an_unknown_value() {
     assert!(text.contains(BOOL_MESSAGE), "{text}");
 }
 
-/// `fallow dupes` reads no type-aware setting, so the value does not stop it.
+/// `fallow duplication` reads no type-aware setting, so the value does not stop it.
 #[test]
-fn dupes_ignores_an_unknown_type_aware_value() {
-    let (code, text) = unknown("dupes", &["--format", "json", "--quiet"]);
+fn duplication_ignores_an_unknown_type_aware_value() {
+    let (code, text) = unknown("duplication", &["--format", "json", "--quiet"]);
     assert_eq!(code, 0, "{text}");
 }
 

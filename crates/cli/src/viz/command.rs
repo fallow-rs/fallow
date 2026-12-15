@@ -234,10 +234,10 @@ fn build_viz_data_from_options(opts: &VizOptions<'_>) -> Result<VizData, ExitCod
             ));
         }
     };
-    let duplicates_config = session.config().duplicates.clone();
+    let duplication_config = session.config().duplication.clone();
     let artifacts = match fallow_engine::programmatic::run_combined(SessionProject {
         session: &session,
-        duplication: Some(&duplicates_config),
+        duplication: Some(&duplication_config),
         artifacts: ProjectAnalysisArtifactOptions {
             retain_complexity_artifacts: true,
             retain_graph: true,

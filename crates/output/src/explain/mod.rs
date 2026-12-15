@@ -528,7 +528,7 @@ pub fn rule_by_id(id: &str) -> Option<&'static RuleDef> {
     CHECK_RULES
         .iter()
         .chain(HEALTH_RULES.iter())
-        .chain(DUPES_RULES.iter())
+        .chain(DUPLICATION_RULES.iter())
         .chain(FLAGS_RULES.iter())
         .chain(SECURITY_RULES.iter())
         .chain(AUDIT_RULES.iter())
@@ -543,7 +543,7 @@ pub fn all_rules() -> impl Iterator<Item = &'static RuleDef> {
     CHECK_RULES
         .iter()
         .chain(HEALTH_RULES.iter())
-        .chain(DUPES_RULES.iter())
+        .chain(DUPLICATION_RULES.iter())
         .chain(FLAGS_RULES.iter())
         .chain(SECURITY_RULES.iter())
         .chain(AUDIT_RULES.iter())
@@ -557,8 +557,8 @@ pub fn rule_command(rule: &RuleDef) -> &'static str {
     let owns = |rules: &[RuleDef]| rules.iter().any(|candidate| candidate.id == rule.id);
     if owns(HEALTH_RULES) {
         "health"
-    } else if owns(DUPES_RULES) {
-        "dupes"
+    } else if owns(DUPLICATION_RULES) {
+        "duplication"
     } else if owns(FLAGS_RULES) {
         "flags"
     } else if owns(SECURITY_RULES) {
@@ -721,7 +721,7 @@ pub fn rule_by_token(token: &str) -> Option<&'static RuleDef> {
         CHECK_RULES
             .iter()
             .chain(HEALTH_RULES.iter())
-            .chain(DUPES_RULES.iter())
+            .chain(DUPLICATION_RULES.iter())
             .chain(FLAGS_RULES.iter())
             .chain(SECURITY_RULES.iter())
             .chain(AUDIT_RULES.iter())
@@ -769,7 +769,6 @@ fn health_alias_id(normalized: &str) -> Option<&'static str> {
             Some("fallow/long-file")
         }
         "duplication"
-        | "dupes"
         | "code-duplication"
         | "introduced-clone-group"
         | "introduced-clone-groups" => Some("fallow/code-duplication"),
@@ -1282,7 +1281,7 @@ fn explain_with_labels(
     })
 }
 
-/// Whether `token` names the mirrored directory pairs of `fallow dupes`, in
+/// Whether `token` names the mirrored directory pairs of `fallow duplication`, in
 /// the singular or plural, with or without the `fallow/` prefix, and with a
 /// hyphen, an underscore (the JSON field is `mirrored_directories`) or a space
 /// (the label `Mirrored directory`).
@@ -1356,6 +1355,9 @@ fn nearest_explain_token(issue_type: &str) -> Option<&'static str> {
         .unwrap_or_else(|| issue_type.trim())
         .trim_start_matches("--")
         .replace('_', "-");
+    if normalized.eq_ignore_ascii_case("dupes") {
+        return Some("duplication");
+    }
     let candidates: Vec<&'static str> = all_rules()
         .flat_map(|rule| [bare_rule_id(rule), rule.id])
         .chain(["shared-state", "mirrored-directory"])
@@ -1562,12 +1564,12 @@ pub const HEALTH_RULES: &[RuleDef] = &[
 ];
 
 /// Rule definitions for duplication findings.
-pub const DUPES_RULES: &[RuleDef] = &[RuleDef {
+pub const DUPLICATION_RULES: &[RuleDef] = &[RuleDef {
     id: "fallow/code-duplication",
     category: "Duplication",
     name: "Code Duplication",
     short: "Duplicated code block",
-    full: "A code block that appears in two or more locations with identical or near-identical token sequences. `duplicates.mode` selects exact AST tokens, structural matching with consistent local renames, or loose matching with normalized names and literals. Near matches are advisory. Individual `duplicates.normalization` settings override those mode defaults. Duplicated line counts and percentages include every instance (including the first), counting overlapping ranges in the same file once, while redundant token counts exclude one retained instance per clone group. In `fallow audit`, `introduced-clone-group` sets the verdict impact (`warn` by default, `error` to fail, or `off` to ignore). Under `--gate new-only`, only clone groups introduced by the change count; under `--gate all`, every clone group in changed files counts. When `overrides` match multiple instance files, the strictest severity applies. The `duplicates.threshold` gate works independently of this rule.",
+    full: "A code block that appears in two or more locations with identical or near-identical token sequences. `duplication.mode` selects exact AST tokens, structural matching with consistent local renames, or loose matching with normalized names and literals. Near matches are advisory. Individual `duplication.normalization` settings override those mode defaults. Duplicated line counts and percentages include every instance (including the first), counting overlapping ranges in the same file once, while redundant token counts exclude one retained instance per clone group. In `fallow audit`, `introduced-clone-group` sets the verdict impact (`warn` by default, `error` to fail, or `off` to ignore). Under `--gate new-only`, only clone groups introduced by the change count; under `--gate all`, every clone group in changed files counts. When `overrides` match multiple instance files, the strictest severity applies. The `duplication.threshold` gate works independently of this rule.",
     docs_path: "rules/code-duplication",
 }];
 
@@ -1578,7 +1580,7 @@ pub const AUDIT_RULES: &[RuleDef] = &[
         category: "Audit",
         name: "Weakened Tests",
         short: "The change weakens tests or a coverage threshold",
-        full: "`fallow audit` compares the base and head versions of each changed file and reports how tests or gates were weakened in `kind`: `skip-only` (a new `.skip`, `.only`, `xit`, or `fit`), `removed-tests` (fewer test cases in a file when the total across changed test files also dropped), `assertion-drop` (fewer `expect`, `assert`, or `should` calls in a test file with no test case removed), `coverage-threshold` (a looser coverage or quality threshold), `rule-severity` (a weaker rule severity in the fallow config file, such as `error` to `off`, a removed rule with a weaker default, or a new `overrides` entry disabling a rule for some paths), or `ignore-pattern` (a new or broader ignore entry, or a removed `!` negation in `ignorePatterns` or `ignoreFindings`). Tracked config keys are `ignorePatterns`, `ignoreFindings`, `production.ignore`, `health.ignore`, `duplicates.ignore`, `duplicates.ignoredClones`, `entry`, `supportEntry`, `dynamicallyLoaded`, `publicPackages`, `usedClassMembers`, `ignoreDependencies`, `ignoreBinaries`, `ignoreUnresolvedImports`, `ignoreExports`, `ignoreCatalogReferences`, `ignoreDependencyOverrides`, and `boundaries.coverage.allowUnmatched`. Entries already covered by the base config file or built-in defaults are skipped. Config checks follow relative `extends` files (skipping `npm:` packages and `https://` URLs that cannot be read at the base commit). For `rule-severity` and `ignore-pattern`, fallow applies the stricter of the base and head `weakened-tests` severities and ignores suppression comments in the head config file, so disabling the rule in the same diff still triggers it. Removed tests or assertions are skipped when the deleted lines reference symbols or fixture directories removed in the same diff (excluding names still defined in changed files, names only imported by deleted files, existing directories, and reserved words like `import`). An assertion drop triggers only when assertions make up at least half of the removed code lines, avoiding noise when setup moves into a helper. Defaults to `warn`.",
+        full: "`fallow audit` compares the base and head versions of each changed file and reports how tests or gates were weakened in `kind`: `skip-only` (a new `.skip`, `.only`, `xit`, or `fit`), `removed-tests` (fewer test cases in a file when the total across changed test files also dropped), `assertion-drop` (fewer `expect`, `assert`, or `should` calls in a test file with no test case removed), `coverage-threshold` (a looser coverage or quality threshold), `rule-severity` (a weaker rule severity in the fallow config file, such as `error` to `off`, a removed rule with a weaker default, or a new `overrides` entry disabling a rule for some paths), or `ignore-pattern` (a new or broader ignore entry, or a removed `!` negation in `ignorePatterns` or `ignoreFindings`). Tracked config keys are `ignorePatterns`, `ignoreFindings`, `production.ignore`, `health.ignore`, `duplication.ignore`, `duplication.ignoredClones`, `entry`, `supportEntry`, `dynamicallyLoaded`, `publicPackages`, `usedClassMembers`, `ignoreDependencies`, `ignoreBinaries`, `ignoreUnresolvedImports`, `ignoreExports`, `ignoreCatalogReferences`, `ignoreDependencyOverrides`, and `boundaries.coverage.allowUnmatched`. Entries already covered by the base config file or built-in defaults are skipped. Config checks follow relative `extends` files (skipping `npm:` packages and `https://` URLs that cannot be read at the base commit). For `rule-severity` and `ignore-pattern`, fallow applies the stricter of the base and head `weakened-tests` severities and ignores suppression comments in the head config file, so disabling the rule in the same diff still triggers it. Removed tests or assertions are skipped when the deleted lines reference symbols or fixture directories removed in the same diff (excluding names still defined in changed files, names only imported by deleted files, existing directories, and reserved words like `import`). An assertion drop triggers only when assertions make up at least half of the removed code lines, avoiding noise when setup moves into a helper. Defaults to `warn`.",
         docs_path: "rules/weakened-tests",
     },
     RuleDef {

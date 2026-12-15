@@ -163,11 +163,11 @@ fn flag_fails_an_introduced_warn_clone_group() {
     commit_all(dir, "base");
     fs::write(dir.join("src/b.js"), CLONE.replace("NAME", "b")).unwrap();
 
-    let (code, json) = audit_json(dir, &["--only", "dupes"]);
+    let (code, json) = audit_json(dir, &["--only", "duplication"]);
     assert_eq!(code, 0, "{json}");
     assert_eq!(json["verdict"], "warn");
 
-    let (code, json) = audit_json(dir, &["--only", "dupes", "--fail-on-warnings"]);
+    let (code, json) = audit_json(dir, &["--only", "duplication", "--fail-on-warnings"]);
     assert_eq!(code, 1, "{json}");
     assert_eq!(json["verdict"], "fail");
 }

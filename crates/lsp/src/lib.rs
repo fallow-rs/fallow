@@ -194,7 +194,7 @@ use document_state::{DocumentState, VersionSnapshot};
 #[cfg(test)]
 use fallow_config::DetectionMode;
 #[cfg(test)]
-use fallow_config::DuplicatesConfig;
+use fallow_config::DuplicationConfig;
 use fallow_engine::change_scope::package_baseline_statuses;
 #[cfg(test)]
 use initialization::LspTypeAwareOptions;

@@ -360,7 +360,7 @@ fn full_tables_requires_lean() {
 
 #[test]
 fn lean_is_rejected_on_commands_without_a_lean_envelope() {
-    for command in ["dupes", "audit", "architecture", "fix"] {
+    for command in ["duplication", "audit", "architecture", "fix"] {
         for pretty in [false, true] {
             let mut args = vec!["--format", "json", "--lean", "--quiet"];
             if pretty {
@@ -643,7 +643,7 @@ fn lean_combined_trims_every_section() {
     assert_eq!(lean["profile"], "lean");
     assert_eq!(lean["schema_version"], full["schema_version"]);
     assert_no_empty_arrays(&lean, "root");
-    for section in ["dead_code", "dupes", "health"] {
+    for section in ["dead_code", "duplication", "health"] {
         if let Some(value) = lean.get(section) {
             assert_no_empty_arrays(value, section);
         }

@@ -84,9 +84,9 @@ fn dynamically_loaded_traversal_rejected() {
 }
 
 #[test]
-fn duplicates_ignore_traversal_rejected() {
-    let msg = load_err(r#"{ "duplicates": { "ignore": ["../sibling/**"] } }"#);
-    assert!(msg.contains("duplicates.ignore"), "msg: {msg}");
+fn duplication_ignore_traversal_rejected() {
+    let msg = load_err(r#"{ "duplication": { "ignore": ["../sibling/**"] } }"#);
+    assert!(msg.contains("duplication.ignore"), "msg: {msg}");
     assert!(msg.contains("../sibling/**"), "msg: {msg}");
 }
 
@@ -239,7 +239,7 @@ fn valid_relative_patterns_accepted() {
             "entry": ["src/**/*.ts", "./entry.ts"],
             "ignorePatterns": ["generated/**", "**/*.snap"],
             "dynamicallyLoaded": ["plugins/*.ts"],
-            "duplicates": { "ignore": ["**/*.test.ts"] },
+            "duplication": { "ignore": ["**/*.test.ts"] },
             "health": { "ignore": ["src/legacy/**"] }
         }"#,
     );

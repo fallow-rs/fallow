@@ -344,7 +344,7 @@ Fast PR shards:
   the pattern set and matching it against every discovered file is CPU work
   that does no filesystem probing, and measurement on real projects put it at
   roughly 78 to 88 percent of the stage.
-- `fallow-engine/dupes_detect`: duplicate-detection engine paths (triggered by
+- `fallow-engine/duplication_detect`: duplicate-detection engine paths (triggered by
   `crates/engine/`, `crates/extract/`, `crates/io/`, and `crates/types/` changes).
 - `fallow-engine/similar_code`: similar-code vector validation, retrieval,
   ranking, and the vector cache (triggered by `crates/engine/src/similar_code.rs`
@@ -375,7 +375,7 @@ Fast PR shards:
 Full main/manual shards:
 
 - `fallow-core/scaling_analysis`: larger synthetic scaling probes.
-- `fallow-engine/dupes_pipeline`: full duplicate-detection pipelines at large
+- `fallow-engine/duplication_pipeline`: full duplicate-detection pipelines at large
   project sizes.
 
 `programmatic_commands` still exists for local walltime investigation, but it
@@ -392,7 +392,7 @@ Use the smallest shard that matches the path being measured:
 - Add stable API/session/cache coverage to `programmatic_stable`.
 - Add source-shape extraction probes to `representative_sources`.
 - Add architecture-layer probes to the matching `component_*` shard.
-- Add engine-level duplicate-detection probes to `dupes_detect`; keep only
+- Add engine-level duplicate-detection probes to `duplication_detect`; keep only
   broad parser, graph, and cache probes in `analysis`.
 - Add entry-point discovery probes to `entry_point_discovery`.
 - Add large synthetic or high-variance probes only to full shards.

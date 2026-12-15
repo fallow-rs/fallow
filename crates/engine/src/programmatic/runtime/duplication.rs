@@ -1,11 +1,12 @@
-use crate::duplicates::EngineCloneMetadata;
+use crate::duplication::EngineCloneMetadata;
 use std::time::Instant;
 
 use crate::{change_scope::ChangeScope, session::AnalysisSession};
-use fallow_config::{DuplicatesConfig, PlannedAnalysis};
+use fallow_config::{DuplicationConfig, PlannedAnalysis};
 use fallow_output::{
-    DUPES_SCHEMA_VERSION, DupesNextStepsInput, DupesOutput, DupesOutputInput,
-    build_dupes_next_steps, build_dupes_output, dupes_meta,
+    DUPLICATION_SCHEMA_VERSION, DuplicationNextStepsInput, DuplicationOutput,
+    DuplicationOutputInput, build_duplication_next_steps, build_duplication_output,
+    duplication_meta,
 };
 use rustc_hash::FxHashSet;
 
@@ -18,7 +19,7 @@ use crate::programmatic::next_steps::{
     audit_changed_applicable, setup_pointer_applicable, suggestions_enabled,
 };
 use crate::programmatic::run::{self, ProgrammaticEntry, ResolvedRun, resolve_programmatic_run};
-use fallow_output::dupes_output::{DupesReportPayload, DuplicationGroup};
+use fallow_output::duplication_output::{DuplicationGroup, DuplicationReportPayload};
 use fallow_output::runtime_output::DuplicationProgrammaticOutput;
 
 use super::ProgrammaticResult;
@@ -29,28 +30,28 @@ use super::ProgrammaticResult;
 ///
 /// Returns a structured programmatic error for invalid options, config load
 /// failures, or git changed-file failures.
-pub fn run_dupes<R: DupesRequest>(request: R) -> R::Output {
+pub fn run_duplication<R: DuplicationRequest>(request: R) -> R::Output {
     request.execute()
 }
 
 /// The result depends on whether the caller needs a report or reusable artifacts.
-pub trait DupesRequest {
+pub trait DuplicationRequest {
     /// The report or artifacts requested by the caller.
     type Output;
     /// Run the analysis with the supplied inputs.
     fn execute(self) -> Self::Output;
 }
 
-impl DupesRequest for &DuplicationOptions {
+impl DuplicationRequest for &DuplicationOptions {
     type Output = ProgrammaticResult<DuplicationProgrammaticOutput<EngineCloneMetadata>>;
 
     fn execute(self) -> Self::Output {
-        run_typed_dupes(self)
+        run_typed_duplication(self)
     }
 }
 
 /// Discovery and optional parse data for one duplicate detector pass.
-pub enum DupesSource<'a> {
+pub enum DuplicationSource<'a> {
     /// Use the session's duplication production mode.
     Session(&'a AnalysisSession),
     /// Reuse a walk from a compatible dead-code pass.
@@ -60,26 +61,26 @@ pub enum DupesSource<'a> {
         /// Discovered files, before focus filtering.
         files: &'a [fallow_types::discover::DiscoveredFile],
         /// Tokens from the dead-code parse, if available.
-        shared_parse: Option<&'a crate::duplicates::SharedParseTokens>,
+        shared_parse: Option<&'a crate::duplication::SharedParseTokens>,
         /// Optional audit state for a shared parse.
-        delta_slot: Option<&'a crate::duplicates::AuditDupeDeltaSlot>,
+        delta_slot: Option<&'a crate::duplication::AuditDupeDeltaSlot>,
     },
 }
 
 /// Detector settings after configuration and scope resolution.
-pub struct PreparedDupes<'a> {
+pub struct PreparedDuplication<'a> {
     /// Discovery source for this pass.
-    pub source: DupesSource<'a>,
+    pub source: DuplicationSource<'a>,
     /// Effective detection options.
-    pub config: &'a DuplicatesConfig,
+    pub config: &'a DuplicationConfig,
     /// Keep only groups that touch a changed file.
     pub changed_files: Option<&'a FxHashSet<std::path::PathBuf>>,
     /// Optional token cache.
     pub cache_dir: Option<&'a std::path::Path>,
 }
 
-impl DupesRequest for PreparedDupes<'_> {
-    type Output = crate::duplicates::DuplicationAnalysis;
+impl DuplicationRequest for PreparedDuplication<'_> {
+    type Output = crate::duplication::DuplicationAnalysis;
 
     fn execute(self) -> Self::Output {
         let changed = self
@@ -87,23 +88,25 @@ impl DupesRequest for PreparedDupes<'_> {
             .map(|files| files.iter().cloned().collect::<Vec<_>>());
         let cache = self.cache_dir;
         match self.source {
-            DupesSource::Session(session) => match changed {
-                Some(files) => {
-                    session.find_duplicates_touching_files_with_defaults(self.config, &files, cache)
-                }
-                None => session.find_duplicates_with_defaults(self.config, cache),
+            DuplicationSource::Session(session) => match changed {
+                Some(files) => session.find_duplication_touching_files_with_defaults(
+                    self.config,
+                    &files,
+                    cache,
+                ),
+                None => session.find_duplication_with_defaults(self.config, cache),
             },
-            DupesSource::Walk {
+            DuplicationSource::Walk {
                 config,
                 files,
                 shared_parse,
                 delta_slot,
             } => {
-                let detector = &crate::duplicates::with_stale_marker_check(self.config, config);
+                let detector = &crate::duplication::with_stale_marker_check(self.config, config);
                 match (shared_parse, changed.as_deref()) {
                     (Some(tokens), focus) => {
-                        crate::duplicates::find_duplicates_sharing_parse_with_delta(
-                            &crate::duplicates::SharedParseDuplicationRequest {
+                        crate::duplication::find_duplication_sharing_parse_with_delta(
+                            &crate::duplication::SharedParseDuplicationRequest {
                                 root: &config.root,
                                 files,
                                 config: detector,
@@ -115,7 +118,7 @@ impl DupesRequest for PreparedDupes<'_> {
                         )
                     }
                     (None, Some(focus)) => {
-                        crate::duplicates::find_duplicates_touching_files_with_defaults(
+                        crate::duplication::find_duplication_touching_files_with_defaults(
                             &config.root,
                             files,
                             detector,
@@ -123,7 +126,7 @@ impl DupesRequest for PreparedDupes<'_> {
                             cache,
                         )
                     }
-                    (None, None) => crate::duplicates::find_duplicates_with_defaults(
+                    (None, None) => crate::duplication::find_duplication_with_defaults(
                         &config.root,
                         files,
                         detector,
@@ -136,21 +139,25 @@ impl DupesRequest for PreparedDupes<'_> {
 }
 
 /// A report for cross-reference with dead-code findings on an existing walk.
-pub struct CrossReferenceDupes<'a> {
+pub struct CrossReferenceDuplication<'a> {
     /// The project config of the dead-code pass.
     pub config: &'a fallow_config::ResolvedConfig,
     /// Files retained by that pass.
     pub files: &'a [fallow_types::discover::DiscoveredFile],
 }
 
-impl DupesRequest for CrossReferenceDupes<'_> {
-    type Output = crate::duplicates::DuplicationReport;
+impl DuplicationRequest for CrossReferenceDuplication<'_> {
+    type Output = crate::duplication::DuplicationReport;
     fn execute(self) -> Self::Output {
-        crate::duplicates::find_duplicates(&self.config.root, self.files, &self.config.duplicates)
+        crate::duplication::find_duplication(
+            &self.config.root,
+            self.files,
+            &self.config.duplication,
+        )
     }
 }
 
-fn run_typed_dupes(
+fn run_typed_duplication(
     options: &DuplicationOptions,
 ) -> ProgrammaticResult<DuplicationProgrammaticOutput<EngineCloneMetadata>> {
     let resolved = resolve_programmatic_analysis_context(&options.analysis)?;
@@ -164,7 +171,7 @@ fn run_typed_dupes(
                 readers: super::config_baselines::BaselineReaders {
                     dead_code: false,
                     health: false,
-                    dupes: true,
+                    duplication: true,
                 },
                 explicit_dead_code: None,
             },
@@ -183,7 +190,7 @@ pub(super) fn run_duplication_in_context(
     resolved.install(|| run_duplication_inner(options, resolved, run, false))
 }
 
-/// With `standalone`, the output also states each `duplicates.ignore` glob
+/// With `standalone`, the output also states each `duplication.ignore` glob
 /// that matches no file. In an audit run, the dead-code section states them.
 fn run_duplication_inner(
     options: &DuplicationOptions,
@@ -198,7 +205,7 @@ fn run_duplication_inner(
     let mut result = run_duplication_with_session(options, resolved, &session, None, start)?;
     if standalone {
         result.output.workspace_diagnostics.extend(
-            crate::ignore_list_notes::duplicates_ignore_diagnostics(
+            crate::ignore_list_notes::duplication_ignore_diagnostics(
                 session.config(),
                 session.files(),
             ),
@@ -215,7 +222,7 @@ pub(super) fn run_duplication_with_session(
     start: Instant,
 ) -> ProgrammaticResult<DuplicationProgrammaticOutput<EngineCloneMetadata>> {
     resolved.ensure_not_cancelled("duplication detection")?;
-    let dupes_config = build_dupes_config(options, &session.config().duplicates);
+    let duplication_config = build_duplication_config(options, &session.config().duplication);
     let resolved_changed_files = if changed_files.is_some() {
         None
     } else {
@@ -229,9 +236,9 @@ pub(super) fn run_duplication_with_session(
         resolved
             .measure_changed_since_scope(session.files().iter().map(|file| file.path.as_path()));
     }
-    let analysis = run_dupes(PreparedDupes {
-        source: DupesSource::Session(session),
-        config: &dupes_config,
+    let analysis = run_duplication(PreparedDuplication {
+        source: DuplicationSource::Session(session),
+        config: &duplication_config,
         changed_files: global_files,
         cache_dir,
     });
@@ -256,9 +263,9 @@ pub(super) fn run_duplication_with_session(
 /// The detector result that one duplication run reports.
 pub(super) struct DuplicationRunReport {
     /// The clone groups after every filter.
-    pub report: crate::duplicates::DuplicationReport,
-    /// The clone groups that `duplicates.ignoredClones` hid.
-    pub ignored_clone_groups: Vec<crate::duplicates::IgnoredCloneGroup>,
+    pub report: crate::duplication::DuplicationReport,
+    /// The clone groups that `duplication.ignoredClones` hid.
+    pub ignored_clone_groups: Vec<crate::duplication::IgnoredCloneGroup>,
     /// True when a changed-file set selected the focused detection.
     pub focused_on_changed_files: bool,
 }
@@ -277,19 +284,19 @@ pub(super) fn run_duplication_report_with_session(
         focused_on_changed_files,
     } = run_report;
     // The baseline compares with the whole detector result, before the scope
-    // and `top` narrow the report, as in `fallow dupes`.
-    let dupes_config = build_dupes_config(options, &session.config().duplicates);
-    let baseline_staleness = apply_run_dupes_baseline(
+    // and `top` narrow the report, as in `fallow duplication`.
+    let duplication_config = build_duplication_config(options, &session.config().duplication);
+    let baseline_staleness = apply_run_duplication_baseline(
         &mut report,
         resolved,
         session,
         focused_on_changed_files,
-        &dupes_config,
+        &duplication_config,
     )?;
     let workspace_roots = workspace_roots_for_session(resolved, session.workspaces())?;
-    crate::duplicates::apply_scope(
+    crate::duplication::apply_scope(
         &mut report,
-        &crate::duplicates::DuplicationScope {
+        &crate::duplication::DuplicationScope {
             changes: Some(change_scope),
             diff: resolved.diff.as_ref(),
             workspace_roots: workspace_roots.as_ref(),
@@ -297,11 +304,11 @@ pub(super) fn run_duplication_report_with_session(
         session.root(),
     );
     if let Some(top) = options.top {
-        crate::duplicates::apply_top(&mut report, top, session.root());
+        crate::duplication::apply_top(&mut report, top, session.root());
     }
 
     let root = session.root();
-    let payload = DupesReportPayload::<EngineCloneMetadata>::from_report_with_fragments(
+    let payload = DuplicationReportPayload::<EngineCloneMetadata>::from_report_with_fragments(
         &report,
         options.include_fragments.unwrap_or(true),
     );
@@ -310,7 +317,7 @@ pub(super) fn run_duplication_report_with_session(
         .iter()
         .map(|group| group.fingerprint.as_str())
         .collect::<Vec<_>>();
-    let next_steps = build_dupes_next_steps(DupesNextStepsInput {
+    let next_steps = build_duplication_next_steps(DuplicationNextStepsInput {
         suggestions_enabled: suggestions_enabled(),
         clone_fingerprints: &clone_fingerprints,
         offer_setup: setup_pointer_applicable(root),
@@ -322,7 +329,7 @@ pub(super) fn run_duplication_report_with_session(
     gates.insert_if(
         fallow_output::GateName::DuplicationThreshold,
         fallow_output::duplication_threshold_outcome(
-            dupes_config.threshold,
+            duplication_config.threshold,
             report.stats.duplication_percentage,
             true,
         ),
@@ -334,13 +341,13 @@ pub(super) fn run_duplication_report_with_session(
             fallow_output::error_severity_outcome(stale, true),
         );
     }
-    let mut output: DupesOutput<
-        DupesReportPayload<EngineCloneMetadata>,
+    let mut output: DuplicationOutput<
+        DuplicationReportPayload<EngineCloneMetadata>,
         DuplicationGroup<EngineCloneMetadata>,
-    > = build_dupes_output(DupesOutputInput {
+    > = build_duplication_output(DuplicationOutputInput {
         gate_outcomes: gates.into_option(),
         request_outcomes: resolved.request_outcomes(),
-        schema_version: DUPES_SCHEMA_VERSION,
+        schema_version: DUPLICATION_SCHEMA_VERSION,
         version: env!("CARGO_PKG_VERSION").to_string(),
         elapsed: start.elapsed(),
         report: payload,
@@ -352,7 +359,7 @@ pub(super) fn run_duplication_report_with_session(
         total_issues: None,
         groups: None,
         baseline_staleness,
-        meta: resolved.explain_enabled().then(dupes_meta),
+        meta: resolved.explain_enabled().then(duplication_meta),
         workspace_diagnostics: session.workspace_diagnostics().to_vec(),
         next_steps,
     });
@@ -360,7 +367,7 @@ pub(super) fn run_duplication_report_with_session(
     Ok(DuplicationProgrammaticOutput {
         output,
         root: session.root().to_path_buf(),
-        threshold: dupes_config.threshold,
+        threshold: duplication_config.threshold,
         ignored_clone_groups,
         telemetry_analysis_run_id: None,
     })
@@ -368,16 +375,16 @@ pub(super) fn run_duplication_report_with_session(
 
 /// Hide the clone groups of the duplication baseline of the run, if it has
 /// one, and return the `baseline_staleness` object of the envelope.
-fn apply_run_dupes_baseline(
-    report: &mut crate::duplicates::DuplicationReport,
+fn apply_run_duplication_baseline(
+    report: &mut crate::duplication::DuplicationReport,
     resolved: &ProgrammaticAnalysisContext,
     session: &AnalysisSession,
     focused_on_changed_files: bool,
-    config: &fallow_config::DuplicatesConfig,
+    config: &fallow_config::DuplicationConfig,
 ) -> ProgrammaticResult<Option<fallow_output::BaselineStaleness>> {
     use crate::baseline::{BaselineKind, LoadedBaselineFacts};
 
-    let Some(baseline) = resolved.baseline(BaselineKind::Dupes) else {
+    let Some(baseline) = resolved.baseline(BaselineKind::Duplication) else {
         return Ok(None);
     };
     let path = &baseline.path;
@@ -401,7 +408,7 @@ fn apply_run_dupes_baseline(
         &content,
         session.root(),
         scope_reasons,
-        &crate::baseline::BaselineSettings::dupes(config, session.config().production()),
+        &crate::baseline::BaselineSettings::duplication(config, session.config().production()),
     )
     .map_err(|position| {
         fallow_output::ProgrammaticError::new(
@@ -435,9 +442,9 @@ pub(super) fn load_duplication_session(
 ) -> ProgrammaticResult<AnalysisSession> {
     let duplication = run::runnable(run, PlannedAnalysis::Duplication)?;
     let session = duplication.open_session_adjusted(run::SessionAdjustments {
-        duplicates: Some(build_dupes_config(
+        duplication: Some(build_duplication_config(
             options,
-            &duplication.config().duplicates,
+            &duplication.config().duplication,
         )),
         ..Default::default()
     });
@@ -445,12 +452,12 @@ pub(super) fn load_duplication_session(
 }
 
 /// The duplication config of a programmatic run: each option over the
-/// config, through [`DuplicatesConfig::merged_for_selected_run`].
-pub(super) fn build_dupes_config(
+/// config, through [`DuplicationConfig::merged_for_selected_run`].
+pub(super) fn build_duplication_config(
     options: &DuplicationOptions,
-    config: &DuplicatesConfig,
-) -> DuplicatesConfig {
-    config.merged_for_selected_run(&fallow_config::DupesInputs {
+    config: &DuplicationConfig,
+) -> DuplicationConfig {
+    config.merged_for_selected_run(&fallow_config::DuplicationInputs {
         mode: options.mode,
         near: options.near,
         min_tokens: options.min_tokens,
@@ -470,17 +477,17 @@ mod tests {
 
     #[test]
     fn duplication_options_override_near_and_preserve_reviewed_clones() {
-        let config = DuplicatesConfig {
+        let config = DuplicationConfig {
             near: true,
             ignored_clones: vec!["dup:12345678:2".to_string()],
-            ..DuplicatesConfig::default()
+            ..DuplicationConfig::default()
         };
         let options = DuplicationOptions {
             near: Some(false),
             ..DuplicationOptions::default()
         };
 
-        let merged = build_dupes_config(&options, &config);
+        let merged = build_duplication_config(&options, &config);
 
         assert!(!merged.near);
         assert_eq!(merged.ignored_clones, config.ignored_clones);

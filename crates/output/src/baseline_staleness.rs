@@ -1,7 +1,7 @@
 //! The machine-readable view of a loaded baseline's staleness.
 //!
 //! One shape for every command that accepts `--baseline`, so a consumer reads
-//! the same member names whether the envelope came from `dead-code`, `dupes` or
+//! the same member names whether the envelope came from `dead-code`, `duplication` or
 //! `health`. Carried as `baseline_staleness` at the dead-code and duplication
 //! roots and inside `summary` on health, absent whenever no baseline was loaded.
 //!
@@ -23,7 +23,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 ///
 /// Which names a command can emit differs per command, because the three
 /// narrowing predicates see different state. `dead-code` reads the flags
-/// themselves and can name every channel. `dupes` and `health` see an already
+/// themselves and can name every channel. `duplication` and `health` see an already
 /// resolved changed-file set and report `changed-files`, because at that point
 /// the flag that produced it is gone. `health` reports `workspace` for both
 /// `--workspace` and `--changed-workspaces` for the same reason. A consumer
@@ -403,7 +403,7 @@ pub struct BaselineStaleness {
     /// the current finding it covered, so `fallow baselines prune` can tighten
     /// the slot down to a lower severity.
     ///
-    /// `dead-code` and `dupes` do not emit it. An envelope from a fallow
+    /// `dead-code` and `duplication` do not emit it. An envelope from a fallow
     /// version before this member does not carry it either.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tightenable_entries: Option<usize>,
@@ -419,14 +419,14 @@ pub struct BaselineStaleness {
     /// complexity findings (for example `--score`) still reports it, so a
     /// reader can tell the new functions from the accepted ones.
     ///
-    /// `dead-code` and `dupes` do not emit it. An envelope from a fallow
+    /// `dead-code` and `duplication` do not emit it. An envelope from a fallow
     /// version before this member does not carry it either.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remaining_findings: Option<usize>,
     /// True when this run cannot judge the loaded baseline, because its scope
     /// differs from the scope the file records. `scope_reasons` names each
     /// channel that differs, so on `dead-code` production can appear when only
-    /// the file used production mode. On `dupes` and `health` this is true when
+    /// the file used production mode. On `duplication` and `health` this is true when
     /// the run analyzed only part of the project, and production mode always
     /// counts. The channels differ per command and include a diff, a base ref,
     /// `--changed-since`, `--workspace`, `--changed-workspaces`, `--scope`,
@@ -457,7 +457,7 @@ pub struct BaselineStaleness {
     /// If the caller requires that check, the command exits 2.
     pub gate_trips: bool,
     /// Entries that matched only by following a file move. Only `health` can
-    /// follow one, in its identity baseline mode; `dead-code` and `dupes` match
+    /// follow one, in its identity baseline mode; `dead-code` and `duplication` match
     /// entries by fingerprint and never classify one as moved, so they report
     /// `0`. Always `0` in health's count mode too.
     pub moved_entries: usize,
@@ -477,7 +477,7 @@ pub struct BaselineStaleness {
     pub unrecognised_format: bool,
     /// The command that saved the loaded file, when `unrecognised_format` is
     /// true and the file names a writer this version knows: `dead-code`,
-    /// `dupes` or `health`, the token the file carries in its top-level `kind`.
+    /// `duplication` or `health`, the token the file carries in its top-level `kind`.
     ///
     /// Absent, never null, for this command's own baseline, for a file that
     /// names no writer (an empty file, or a baseline saved before `kind`
@@ -493,7 +493,7 @@ pub struct BaselineStaleness {
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub saved_by: Option<crate::static_str::StaticStr>,
     /// `legacy` when the loaded baseline uses an old key form. For dead-code,
-    /// the file has no `identity`, so some entries hold a line. For `dupes`,
+    /// the file has no `identity`, so some entries hold a line. For `duplication`,
     /// some entries use the clone key that older versions shared between
     /// unrelated groups whose code did not parse on its own. The run still
     /// applies the file. `--save-baseline` rewrites it with current keys.

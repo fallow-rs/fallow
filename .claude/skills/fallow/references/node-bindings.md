@@ -10,7 +10,7 @@ npm install @fallow-cli/fallow-node
 import { computeHealth, detectDeadCode, detectDuplication, detectSimilarCode } from '@fallow-cli/fallow-node';
 
 const deadCode = await detectDeadCode({ root: process.cwd(), explain: true });
-const dupes = await detectDuplication({ root: process.cwd(), mode: 'exact', minTokens: 30 });
+const duplication = await detectDuplication({ root: process.cwd(), mode: 'exact', minTokens: 30 });
 const similarCode = await detectSimilarCode({ root: process.cwd(), files: ['src/services/api.ts'] });
 const health = await computeHealth({ root: process.cwd(), score: true, ownershipEmails: 'handle' });
 ```
@@ -29,4 +29,4 @@ See <https://fallow.tools/docs/integrations/node-bindings/> for the full field r
 
 ## Type the CLI JSON in TypeScript
 
-When a project has `fallow` installed as a dev-dependency and the agent is consuming `--format json` output from TypeScript code, `import type { CheckOutput, HealthOutput, DupesOutput, AuditOutput, FallowJsonOutput } from "fallow/types"` exposes the full output contract. Each envelope's `schema_version` field uses its own JSON-Schema-derived literal type, so a bump fails to compile only at call sites for the affected envelope. Use the version type of the report, such as `CheckSchemaVersion`.
+When a project has `fallow` installed as a dev-dependency and the agent is consuming `--format json` output from TypeScript code, `import type { CheckOutput, HealthOutput, DuplicationOutput, AuditOutput, FallowJsonOutput } from "fallow/types"` exposes the full output contract. Each envelope's `schema_version` field uses its own JSON-Schema-derived literal type, so a bump fails to compile only at call sites for the affected envelope. Use the version type of the report, such as `CheckSchemaVersion`.

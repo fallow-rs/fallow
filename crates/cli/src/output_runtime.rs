@@ -58,7 +58,7 @@ pub fn workspace_patterns() -> Vec<String> {
 /// receives the path the caller wrote, and the path is the only part a
 /// consumer cannot reconstruct from the envelope. One slot per process is
 /// honest because a standalone command loads at most one baseline; `command`
-/// is what keeps a `dupes` render from offering a `dead-code` path when a
+/// is what keeps a `duplication` render from offering a `dead-code` path when a
 /// single process ran both.
 #[derive(Clone, Debug)]
 pub struct LoadedBaselineRecheck {

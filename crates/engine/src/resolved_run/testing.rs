@@ -138,7 +138,7 @@ impl ResolvedRunBuilder {
         for (analysis, on) in &self.production_per_analysis {
             let slot = match analysis {
                 PlannedAnalysis::DeadCode => &mut inputs.production_dead_code,
-                PlannedAnalysis::Duplication => &mut inputs.production_dupes,
+                PlannedAnalysis::Duplication => &mut inputs.production_duplication,
                 PlannedAnalysis::Health => &mut inputs.production_health,
             };
             *slot = Some(given(*on));

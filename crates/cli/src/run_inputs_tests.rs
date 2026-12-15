@@ -24,12 +24,12 @@ const fn flag<T>(value: T, name: &'static str) -> Given<T> {
     }
 }
 
-/// The per-analysis production inputs as `[dead_code, health, dupes]`.
+/// The per-analysis production inputs as `[dead_code, health, duplication]`.
 fn per_analysis(inputs: &RunInputs) -> [Option<Given<bool>>; 3] {
     [
         inputs.production_dead_code,
         inputs.production_health,
-        inputs.production_dupes,
+        inputs.production_duplication,
     ]
 }
 
@@ -45,8 +45,8 @@ fn each_per_analysis_production_flag_sets_its_own_analysis() {
             [None, Some(flag(true, "--production-health")), None],
         ),
         (
-            "--production-dupes",
-            [None, None, Some(flag(true, "--production-dupes"))],
+            "--production-duplication",
+            [None, None, Some(flag(true, "--production-duplication"))],
         ),
     ];
     for (name, expected) in cases {
@@ -190,7 +190,7 @@ fn include_entry_exports_reaches_every_analysis_config() {
     std::fs::write(dir.path().join("package.json"), "{}").expect("package.json");
     std::fs::write(
         dir.path().join(".fallowrc.json"),
-        r#"{"production": {"deadCode": false, "health": true, "dupes": true}}"#,
+        r#"{"production": {"deadCode": false, "health": true, "duplication": true}}"#,
     )
     .expect("config");
     let root = dir.path().to_string_lossy().into_owned();

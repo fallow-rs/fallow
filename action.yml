@@ -8,7 +8,7 @@ branding:
 
 inputs:
   command:
-    description: 'Selects the command that the action runs. The analysis commands are dead-code (unused code), architecture (import cycles, boundaries and policy rules), dupes (code duplication) and health (complexity). The other commands are audit (changed-code check), security (security candidates) and fix (preview or apply fixes for unused code). An empty value runs dead-code, dupes and health in one combined run. The combined run does not run audit, security or fix. The legacy alias check is the same as dead-code.'
+    description: 'Selects the command that the action runs. The analysis commands are dead-code (unused code), architecture (import cycles, boundaries and policy rules), duplication (code duplication) and health (complexity). The other commands are audit (changed-code check), security (security candidates) and fix (preview or apply fixes for unused code). An empty value runs dead-code, duplication and health in one combined run. The combined run does not run audit, security or fix. The legacy alias check is the same as dead-code.'
     required: false
     default: ''
   root:
@@ -38,8 +38,8 @@ inputs:
     description: 'Combined mode only: run health analysis in production mode. `true` passes `--production-health`. `false` keeps the config value `production.health`, which is off by default.'
     required: false
     default: 'false'
-  production-dupes:
-    description: 'Combined mode only: run duplication analysis in production mode. `true` passes `--production-dupes`. `false` keeps the config value `production.dupes`, which is off by default.'
+  production-duplication:
+    description: 'Combined mode only: run duplication analysis in production mode. `true` passes `--production-duplication`. `false` keeps the config value `production.duplication`, which is off by default.'
     required: false
     default: 'false'
   fail-on-issues:
@@ -57,10 +57,10 @@ inputs:
     required: false
     default: 'true'
   baseline:
-    description: 'Path to baseline file for comparison. The dead-code, architecture, dupes and health commands and the combined run use this input. On the combined run it holds the dead-code baseline only: use health-baseline and dupes-baseline for the other two analyses. The fix, audit and security commands reject it with exit 2 (audit uses dead-code-baseline, health-baseline and dupes-baseline).'
+    description: 'Path to baseline file for comparison. The dead-code, architecture, duplication and health commands and the combined run use this input. On the combined run it holds the dead-code baseline only: set baselines.health and baselines.duplication in the config. The fix, audit and security commands reject it with exit 2 (audit uses dead-code-baseline, health-baseline and duplication-baseline).'
     required: false
   save-baseline:
-    description: 'Save the current findings as a baseline file. The dead-code, architecture, dupes and health commands and the combined run use this input. On the combined run it saves the dead-code baseline only: save the others with `fallow health --save-baseline health-baseline.json` and `fallow dupes --save-baseline dupes-baseline.json`. The fix, audit and security commands reject it with exit 2.'
+    description: 'Save the current findings as a baseline file. The dead-code, architecture, duplication and health commands and the combined run use this input. On the combined run it saves the dead-code baseline only: save the others with `fallow health --save-baseline health-baseline.json` and `fallow duplication --save-baseline duplication-baseline.json`. The fix, audit and security commands reject it with exit 2.'
     required: false
   fail-on-stale-baseline:
     description: 'Fail the job when an input or config baseline has stale entries. The combined run checks dead code, health and duplication. A changed-file run checks the whole project again before it decides. If this input is true and the comparison cannot run, the job exits 2 after it publishes the report. Independent of `fail-on-issues`.'
@@ -150,30 +150,29 @@ inputs:
     description: 'Floor delay in seconds between rate-limited retries. Server-supplied Retry-After overrides this when present. Defaults to 2.'
     required: false
     default: '2'
-  # Dupes-specific inputs
-  dupes-mode:
-    description: 'Detection mode for dupes command (exact, structural, loose)'
+  # Duplication-specific inputs
+  duplication-mode:
+    description: 'Detection mode for duplication command (exact, structural, loose)'
     required: false
-    default: 'exact'
   min-tokens:
-    description: 'Minimum token count for a clone group (dupes command)'
+    description: 'Minimum token count for a clone group (duplication command)'
     required: false
   min-lines:
-    description: 'Minimum line count for a clone group (dupes command)'
+    description: 'Minimum line count for a clone group (duplication command)'
     required: false
   threshold:
-    description: 'Fail if duplication exceeds this percentage (dupes command, 0 permits no duplication)'
+    description: 'Fail if duplication exceeds this percentage (duplication command, 0 permits no duplication)'
     required: false
   skip-local:
-    description: 'Only report clone groups with instances in different directories (dupes command). `true` passes `--skip-local`. `false` keeps the config value `duplicates.skipLocal`, which is off by default.'
+    description: 'Only report clone groups with instances in different directories (duplication command). `true` passes `--skip-local`. `false` keeps the config value `duplication.skipLocal`, which is off by default.'
     required: false
     default: 'false'
   cross-language:
-    description: 'Strip TypeScript type annotations to find clone groups across TypeScript and JavaScript files (dupes command). `true` passes `--cross-language`. `false` keeps the config value `duplicates.crossLanguage`, which is off by default.'
+    description: 'Strip TypeScript type annotations to find clone groups across TypeScript and JavaScript files (duplication command). `true` passes `--cross-language`. `false` keeps the config value `duplication.crossLanguage`, which is off by default.'
     required: false
     default: 'false'
   ignore-imports:
-    description: 'Exclude imports, re-exports and top-level static `require` bindings from duplication detection (dupes command). `true` passes `--ignore-imports`. `false` keeps the config value `duplicates.ignoreImports`, which excludes them by default.'
+    description: 'Exclude imports, re-exports and top-level static `require` bindings from duplication detection (duplication command). `true` passes `--ignore-imports`. `false` keeps the config value `duplication.ignoreImports`, which excludes them by default.'
     required: false
     default: 'false'
   # Workspace
@@ -215,7 +214,7 @@ inputs:
     description: 'Fraction of total trace volume below which an invoked function is classified as low_traffic instead of active (health command)'
     required: false
   top:
-    description: 'Show only the N worst offenders (health and dupes commands)'
+    description: 'Show only the N worst offenders (health and duplication commands)'
     required: false
   sort:
     description: 'Sort order for health results: cyclomatic (default), cognitive, lines, or severity (health command)'
@@ -304,8 +303,8 @@ inputs:
   health-baseline:
     description: 'Path to a health baseline for the audit command and the combined run (empty command). Create it with `fallow health --save-baseline health-baseline.json`. On the combined run the baseline input holds the dead-code baseline only, so pass the health baseline here. Other commands ignore it.'
     required: false
-  dupes-baseline:
-    description: 'Path to a duplication baseline for the audit command and the combined run (empty command). Create it with `fallow dupes --save-baseline dupes-baseline.json`. On the combined run the baseline input holds the dead-code baseline only, so pass the duplication baseline here. Other commands ignore it.'
+  duplication-baseline:
+    description: 'Duplication baseline for audit. For a combined run, set baselines.duplication in the config.'
     required: false
   # Regression detection
   fail-on-regression:
@@ -337,16 +336,16 @@ inputs:
     required: false
   # Analysis selectors for the bare invocation and for `audit`
   only:
-    description: 'Run only these analyses when no command is specified or the command is audit (comma-separated: dead-code,architecture,dupes,health). For audit it replaces the audit.deadCode, audit.health and audit.dupes config selection'
+    description: 'Run only these analyses when no command is specified or the command is audit (comma-separated: dead-code,architecture,duplication,health). For audit it replaces the audit.deadCode, audit.health and audit.duplication config selection'
     required: false
   skip:
-    description: 'Skip these analyses when no command is specified or the command is audit (comma-separated: dead-code,architecture,dupes,health). With audit, a baseline input for a skipped analysis fails the run'
+    description: 'Skip these analyses when no command is specified or the command is audit (comma-separated: dead-code,architecture,duplication,health). With audit, a baseline input for a skipped analysis fails the run'
     required: false
   only-analyses:
-    description: 'Version 4 name of only. Use duplication for the duplication analysis. Cannot be combined with only.'
+    description: 'Version 4 name of only. Cannot be combined with only.'
     required: false
   skip-analyses:
-    description: 'Version 4 name of skip. Use duplication for the duplication analysis. Cannot be combined with skip.'
+    description: 'Version 4 name of skip. Cannot be combined with skip.'
     required: false
   # Mutation testing
   mutation:
@@ -379,7 +378,7 @@ outputs:
     description: 'Path to SARIF results file'
     value: ${{ steps.analyze.outputs.sarif }}
   issues:
-    description: 'Number of findings (dead-code and architecture), clone groups (dupes), security candidates (security), findings that the audit gate counts (audit), or fixes proposed/applied (fix). Audit count is gate-aware: with `gate: new-only` (default) it sums attribution.*_introduced, plus attribution.complexity_worsened when `worsened: error`; with `gate: all` it sums summary.* totals. Security count is gate-aware when `security-gate` is set. For audit, prefer `outputs.verdict` for severity-aware gating.'
+    description: 'Number of findings (dead-code and architecture), clone groups (duplication), security candidates (security), findings that the audit gate counts (audit), or fixes proposed/applied (fix). Audit count is gate-aware: with `gate: new-only` (default) it sums attribution.*_introduced, plus attribution.complexity_worsened when `worsened: error`; with `gate: all` it sums summary.* totals. Security count is gate-aware when `security-gate` is set. For audit, prefer `outputs.verdict` for severity-aware gating.'
     value: ${{ steps.analyze.outputs.issues }}
   verdict:
     description: 'Audit verdict (pass/warn/fail). Empty when command is not audit. The threshold step gates on this for audit so warn-tier findings do not fail CI.'
@@ -391,7 +390,7 @@ outputs:
     description: 'true when the analyze step could not enumerate PR-changed files (transient GitHub API failure, expired token, missing permissions); false on the happy path. Always emitted, regardless of whether changed-since was requested. Gate on this in downstream workflow steps to detect when analysis ran unscoped vs scoped.'
     value: ${{ steps.analyze.outputs.changed_files_unavailable }}
   baseline-entries:
-    description: 'Entries in the loaded baseline. Empty when no baseline was loaded or the fallow version predates the staleness envelope. On a pull request these six outputs describe the unscoped baseline re-read, not the scoped analysis, because a scoped run cannot judge a whole-project baseline. They describe the baseline input only, so on the combined run they never describe health-baseline or dupes-baseline.'
+    description: 'Entries in the loaded baseline. Empty when no baseline was loaded or the fallow version predates the staleness envelope. On a pull request these six outputs describe the unscoped baseline re-read, not the scoped analysis, because a scoped run cannot judge a whole-project baseline. They describe the baseline input only, so on the combined run they never describe health-baseline or duplication-baseline.'
     value: ${{ steps.analyze.outputs.baseline_entries }}
   baseline-matched:
     description: 'Baseline entries that matched a current finding. Empty when no baseline was loaded.'
@@ -415,7 +414,7 @@ outputs:
     description: 'true when the loaded file carries no key the running command writes into its own baselines, so it is a baseline another command saved or an object with nothing of that command in it. Empty when no baseline was loaded, when the baseline belongs to the command that read it, or when the fallow version predates the member. A baseline saved on a project with nothing to record is empty and is NOT reported here.'
     value: ${{ steps.analyze.outputs.baseline_unrecognised }}
   baseline-saved-by:
-    description: 'The command that saved the loaded baseline (dead-code, dupes or health), when baseline-unrecognised is true and the file names a writer that fallow knows. A baseline that the architecture command saves is a dead-code baseline, so it reports dead-code. Empty otherwise, and when the fallow version predates the member. The value set is open: a later fallow can add a writer.'
+    description: 'The command that saved the loaded baseline (dead-code, duplication or health), when baseline-unrecognised is true and the file names a writer that fallow knows. A baseline that the architecture command saves is a dead-code baseline, so it reports dead-code. Empty otherwise, and when the fallow version predates the member. The value set is open: a later fallow can add a writer.'
     value: ${{ steps.analyze.outputs.baseline_saved_by }}
   baseline-gate-trips:
     description: 'true when the baseline has unmatched entries, health entries that can tighten to a lower severity, or an unrecognised format. That is what fail-on-stale-baseline exits on. Gate on this in a downstream step to report staleness without failing the job.'
@@ -466,6 +465,18 @@ outputs:
 runs:
   using: 'composite'
   steps:
+    - name: Check removed duplication inputs
+      shell: bash
+      env:
+        OLD_MODE: ${{ inputs.dupes-mode }}
+        OLD_BASELINE: ${{ inputs.dupes-baseline }}
+        OLD_PRODUCTION: ${{ inputs.production-dupes }}
+      run: |
+        if [[ -n "$OLD_MODE$OLD_BASELINE$OLD_PRODUCTION" ]]; then
+          echo "::error::Use duplication-mode, duplication-baseline and production-duplication instead of dupes-mode, dupes-baseline and production-dupes."
+          exit 2
+        fi
+
     - name: Install fallow
       shell: bash
       env:
@@ -632,7 +643,7 @@ runs:
         INPUT_PRODUCTION: ${{ inputs.production }}
         INPUT_PRODUCTION_DEAD_CODE: ${{ inputs.production-dead-code }}
         INPUT_PRODUCTION_HEALTH: ${{ inputs.production-health }}
-        INPUT_PRODUCTION_DUPES: ${{ inputs.production-dupes }}
+        INPUT_PRODUCTION_DUPLICATION: ${{ inputs.production-duplication }}
         INPUT_CHANGED_SINCE: ${{ inputs.changed-since }}
         INPUT_AUTO_CHANGED_SINCE: ${{ inputs.auto-changed-since }}
         PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -645,7 +656,7 @@ runs:
         INPUT_SAVE_BASELINE: ${{ inputs.save-baseline }}
         INPUT_FAIL_ON_STALE_BASELINE: ${{ inputs.fail-on-stale-baseline }}
         INPUT_ARGS: ${{ inputs.args }}
-        INPUT_DUPES_MODE: ${{ inputs.dupes-mode }}
+        INPUT_DUPLICATION_MODE: ${{ inputs.duplication-mode }}
         INPUT_MIN_TOKENS: ${{ inputs.min-tokens }}
         INPUT_MIN_LINES: ${{ inputs.min-lines }}
         INPUT_THRESHOLD: ${{ inputs.threshold }}
@@ -693,7 +704,7 @@ runs:
         INPUT_SECURITY_GATE: ${{ inputs.security-gate }}
         INPUT_DEAD_CODE_BASELINE: ${{ inputs.dead-code-baseline }}
         INPUT_HEALTH_BASELINE: ${{ inputs.health-baseline }}
-        INPUT_DUPES_BASELINE: ${{ inputs.dupes-baseline }}
+        INPUT_DUPLICATION_BASELINE: ${{ inputs.duplication-baseline }}
         INPUT_FAIL_ON_REGRESSION: ${{ inputs.fail-on-regression }}
         INPUT_TOLERANCE: ${{ inputs.tolerance }}
         INPUT_REGRESSION_BASELINE: ${{ inputs.regression-baseline }}

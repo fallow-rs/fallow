@@ -92,11 +92,12 @@ fn rejects_a_legacy_baseline() {
     let root = dir.path();
     write(
         root,
-        "dupes-baseline.json",
-        r#"{"kind":"dupes","clone_groups":[]}"#,
+        "duplication-baseline.json",
+        r#"{"kind":"duplication","clone_groups":[]}"#,
     );
-    let error = run_dead_code_with_baseline(&options(root), Some(Path::new("dupes-baseline.json")))
-        .unwrap_err();
+    let error =
+        run_dead_code_with_baseline(&options(root), Some(Path::new("duplication-baseline.json")))
+            .unwrap_err();
     assert_eq!(error.exit_code, 2);
     assert!(error.message.contains("fallow migrate"));
 }

@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicBool;
 
 use crate::params::{
     AnalyzeParams, ArchitectureParams, AuditParams, CheckChangedParams, CheckRuntimeCoverageParams,
-    CombinedParams, ExplainParams, FeatureFlagsParams, FindDupesParams, HealthParams,
+    CombinedParams, ExplainParams, FeatureFlagsParams, FindDuplicationParams, HealthParams,
     ImpactClosureParams, ImpactParams, ListBoundariesParams, ProjectInfoParams,
     SecurityCandidatesParams, TraceCloneParams, TraceDependencyParams, TraceExportParams,
     TraceFileParams,
@@ -22,14 +22,14 @@ use fallow_engine::programmatic::{
 use fallow_output::explain::serialize_explain_programmatic_json;
 
 use super::super::{
-    VALID_DUPES_MODES,
+    VALID_DUPLICATION_MODES,
     api_runtime::{
         non_empty_path, non_empty_string, programmatic_error_body, resolve_typed_coverage_inputs,
         shared_params, typed_api_value, workspace_patterns_from_param,
     },
     build_analyze_args, build_architecture_args, build_audit_args, build_check_changed_args,
     build_check_runtime_coverage_args, build_explain_args, build_feature_flags_args,
-    build_find_dupes_args, build_get_blast_radius_args, build_get_cleanup_candidates_args,
+    build_find_duplication_args, build_get_blast_radius_args, build_get_cleanup_candidates_args,
     build_get_hot_paths_args, build_get_importance_args, build_health_args, build_impact_args,
     build_impact_closure_args, build_list_boundaries_args, build_project_info_args,
     build_security_candidates_args, build_trace_clone_args, build_trace_dependency_args,
@@ -52,7 +52,7 @@ pub(super) enum CodeModeTool {
     Combined,
     CheckChanged,
     SecurityCandidates,
-    FindDupes,
+    FindDuplication,
     ProjectInfo,
     TraceExport,
     TraceFile,
@@ -83,7 +83,7 @@ impl CodeModeTool {
         Self::Combined,
         Self::CheckChanged,
         Self::SecurityCandidates,
-        Self::FindDupes,
+        Self::FindDuplication,
         Self::ProjectInfo,
         Self::TraceExport,
         Self::TraceFile,
@@ -114,7 +114,7 @@ impl CodeModeTool {
             Self::Combined => 1,
             Self::CheckChanged => 2,
             Self::SecurityCandidates => 3,
-            Self::FindDupes => 4,
+            Self::FindDuplication => 4,
             Self::ProjectInfo => 5,
             Self::TraceExport => 6,
             Self::TraceFile => 7,
@@ -167,7 +167,8 @@ impl CodeModeTool {
                 "mutation testing is not exposed through Code Mode; use the standalone MCP mutation_plan, mutation_inspect or mutation_tasks tool"
                     .to_string(),
             ),
-            "find_dupes" => Ok(Self::FindDupes),
+            "find_dupes" | "findDupes" => Err("Use find_duplication or findDuplication".into()),
+            "find_duplication" => Ok(Self::FindDuplication),
             "project_info" => Ok(Self::ProjectInfo),
             "trace_export" => Ok(Self::TraceExport),
             "trace_file" => Ok(Self::TraceFile),
@@ -200,7 +201,7 @@ impl CodeModeTool {
             Self::Combined => "combined",
             Self::CheckChanged => "check_changed",
             Self::SecurityCandidates => "security_candidates",
-            Self::FindDupes => "find_dupes",
+            Self::FindDuplication => "find_duplication",
             Self::ProjectInfo => "project_info",
             Self::TraceExport => "trace_export",
             Self::TraceFile => "trace_file",
@@ -331,7 +332,7 @@ fn api_route(tool: CodeModeTool) -> Option<ApiRoute> {
         // `fallow-engine` route at all.
         CodeModeTool::Analyze
         | CodeModeTool::CheckArchitecture
-        | CodeModeTool::FindDupes
+        | CodeModeTool::FindDuplication
         | CodeModeTool::CheckHealth
         | CodeModeTool::Audit
         | CodeModeTool::SecurityCandidates
@@ -416,7 +417,7 @@ pub(super) fn build_tool_args(
         | CodeModeTool::Combined
         | CodeModeTool::CheckChanged
         | CodeModeTool::SecurityCandidates
-        | CodeModeTool::FindDupes
+        | CodeModeTool::FindDuplication
         | CodeModeTool::ProjectInfo => build_project_tool_args(tool, params),
         CodeModeTool::TraceExport
         | CodeModeTool::TraceFile
@@ -452,19 +453,19 @@ fn build_project_tool_args(
         }
         CodeModeTool::Combined => {
             let params: CombinedParams = parse_params(params)?;
-            if params.dupes_mode.is_some()
-                || params.dupes_near.is_some()
-                || params.dupes_min_tokens.is_some()
-                || params.dupes_min_lines.is_some()
-                || params.dupes_min_occurrences.is_some()
-                || params.dupes_threshold.is_some()
-                || params.dupes_skip_local.is_some()
-                || params.dupes_cross_language.is_some()
-                || params.dupes_ignore_imports.is_some()
-                || params.dupes_ignore_symlinks.is_some()
+            if params.duplication_mode.is_some()
+                || params.duplication_near.is_some()
+                || params.duplication_min_tokens.is_some()
+                || params.duplication_min_lines.is_some()
+                || params.duplication_min_occurrences.is_some()
+                || params.duplication_threshold.is_some()
+                || params.duplication_skip_local.is_some()
+                || params.duplication_cross_language.is_some()
+                || params.duplication_ignore_imports.is_some()
+                || params.duplication_ignore_symlinks.is_some()
                 || params.score == Some(true)
             {
-                return Err("The combined CLI cannot apply these overrides. Use find_dupes or check_health, or set the options in your config.".into());
+                return Err("The combined CLI cannot apply these overrides. Use find_duplication or check_health, or set the options in your config.".into());
             }
             Ok(build_combined_args(&params))
         }
@@ -476,9 +477,9 @@ fn build_project_tool_args(
             let params: SecurityCandidatesParams = parse_params(params)?;
             build_security_candidates_args(&params)
         }
-        CodeModeTool::FindDupes => {
-            let params: FindDupesParams = parse_params(params)?;
-            build_find_dupes_args(&params)
+        CodeModeTool::FindDuplication => {
+            let params: FindDuplicationParams = parse_params(params)?;
+            build_find_duplication_args(&params)
         }
         CodeModeTool::ProjectInfo => {
             let params: ProjectInfoParams = parse_params(params)?;
@@ -628,16 +629,18 @@ fn combined_options_from_params(
                 params.show_cascade.unwrap_or(false),
             ),
         duplication_options: DuplicationOptions {
-            mode: combined_duplication_mode(params.dupes_mode.as_deref())?,
-            near: params.dupes_near,
-            min_tokens: params.dupes_min_tokens.map(|value| value as usize),
-            min_lines: params.dupes_min_lines.map(|value| value as usize),
-            min_occurrences: params.dupes_min_occurrences.map(|value| value as usize),
-            threshold: params.dupes_threshold,
-            skip_local: params.dupes_skip_local,
-            ignore_symlinks: params.dupes_ignore_symlinks,
-            cross_language: params.dupes_cross_language,
-            ignore_imports: params.dupes_ignore_imports,
+            mode: combined_duplication_mode(params.duplication_mode.as_deref())?,
+            near: params.duplication_near,
+            min_tokens: params.duplication_min_tokens.map(|value| value as usize),
+            min_lines: params.duplication_min_lines.map(|value| value as usize),
+            min_occurrences: params
+                .duplication_min_occurrences
+                .map(|value| value as usize),
+            threshold: params.duplication_threshold,
+            skip_local: params.duplication_skip_local,
+            ignore_symlinks: params.duplication_ignore_symlinks,
+            cross_language: params.duplication_cross_language,
+            ignore_imports: params.duplication_ignore_imports,
             ..DuplicationOptions::default()
         },
         health_options: ComplexityOptions {
@@ -668,8 +671,8 @@ fn combined_duplication_mode(value: Option<&str>) -> Result<Option<DuplicationMo
         Some("weak") => Ok(Some(DuplicationMode::Weak)),
         Some("loose" | "semantic") => Ok(Some(DuplicationMode::Loose)),
         Some(value) => Err(format!(
-            "Invalid dupes_mode '{value}'. Valid values: {}",
-            VALID_DUPES_MODES.join(", ")
+            "Invalid duplication_mode '{value}'. Valid values: {}",
+            VALID_DUPLICATION_MODES.join(", ")
         )),
     }
 }
@@ -843,7 +846,7 @@ mod tests {
                 "checkArchitecture",
                 "checkHealth",
                 "checkRuntimeCoverage",
-                "findDupes",
+                "findDuplication",
                 "getBlastRadius",
                 "getCleanupCandidates",
                 "getHotPaths",
@@ -887,7 +890,7 @@ mod tests {
         for tool in [
             CodeModeTool::Analyze,
             CodeModeTool::CheckArchitecture,
-            CodeModeTool::FindDupes,
+            CodeModeTool::FindDuplication,
             CodeModeTool::CheckHealth,
             CodeModeTool::Audit,
         ] {
@@ -1064,7 +1067,7 @@ mod tests {
     #[test]
     fn combined_forwards_near_detection() {
         let params = CombinedParams {
-            dupes_near: Some(true),
+            duplication_near: Some(true),
             ..CombinedParams::default()
         };
         let options = combined_options_from_params(&params, None, EnvSnapshot::capture())
@@ -1076,7 +1079,7 @@ mod tests {
     fn combined_forwards_ignore_symlinks_in_both_directions() {
         for value in [true, false] {
             let params = CombinedParams {
-                dupes_ignore_symlinks: Some(value),
+                duplication_ignore_symlinks: Some(value),
                 ..CombinedParams::default()
             };
             let options = combined_options_from_params(&params, None, EnvSnapshot::capture())
@@ -1099,9 +1102,9 @@ mod tests {
 
     #[test]
     fn combined_fallback_explains_how_to_apply_overrides() {
-        let params = serde_json::json!({"dupes_mode": "semantic"});
+        let params = serde_json::json!({"duplication_mode": "semantic"});
         let error = build_tool_args(CodeModeTool::Combined, params).unwrap_err();
-        assert!(error.contains("find_dupes"));
+        assert!(error.contains("find_duplication"));
     }
 
     #[test]
@@ -1109,7 +1112,7 @@ mod tests {
         for tool in [
             CodeModeTool::Analyze,
             CodeModeTool::Combined,
-            CodeModeTool::FindDupes,
+            CodeModeTool::FindDuplication,
             CodeModeTool::CheckHealth,
             CodeModeTool::Audit,
         ] {

@@ -1,5 +1,5 @@
 //! `fallow_config::plan_run` decides whether a run executes duplication.
-//! `DuplicatesConfig::runs_by_default` reads the config only, so a caller
+//! `DuplicationConfig::runs_by_default` reads the config only, so a caller
 //! outside `fallow-config` can decide the duplication analysis by another
 //! rule. This test counts each call of it in the production code of every
 //! crate outside `fallow-config`, outside `#[cfg(test)]` items and test
@@ -141,16 +141,16 @@ fn calls_in_source(source: &str) -> syn::Result<usize> {
 #[test]
 fn the_visitor_counts_calls_in_code_and_macros_but_not_in_tests() {
     let source = r#"
-        fn decide(config: &DuplicatesConfig) -> bool {
+        fn decide(config: &DuplicationConfig) -> bool {
             assert!(config.runs_by_default(), "duplication runs");
             let _ = matches!(config.runs_by_default(), true);
-            let _ = format!("{}", DuplicatesConfig::runs_by_default(config));
+            let _ = format!("{}", DuplicationConfig::runs_by_default(config));
             let _ = vec![config.runs_by_default(); 2];
             let _ = matches!(config.runs_by_default(), on if on);
             config.runs_by_default()
         }
         #[cfg(test)]
-        fn in_test(config: &DuplicatesConfig) -> bool {
+        fn in_test(config: &DuplicationConfig) -> bool {
             config.runs_by_default()
         }
     "#;

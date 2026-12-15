@@ -3,7 +3,7 @@
 //! The drift gate compares normalized derived schemas to the committed file.
 
 use super::*;
-use fallow_engine::duplicates::EngineCloneMetadata;
+use fallow_engine::duplication::EngineCloneMetadata;
 
 const BACKWARDS_COMPATIBILITY_DOC: &str =
     include_str!("../../../../../docs/backwards-compatibility.md");
@@ -164,8 +164,8 @@ fn envelope_schema_versions_are_exact_and_independent() {
         ),
         ("HealthSchemaVersion", fallow_output::HEALTH_SCHEMA_VERSION),
         (
-            "DupesSectionSchemaVersion",
-            fallow_output::DUPES_SCHEMA_VERSION,
+            "DuplicationSectionSchemaVersion",
+            fallow_output::DUPLICATION_SCHEMA_VERSION,
         ),
         ("DoctorSchemaVersion", fallow_output::DOCTOR_SCHEMA_VERSION),
         (
@@ -186,8 +186,8 @@ fn envelope_schema_versions_are_exact_and_independent() {
         );
     }
     assert_eq!(
-        derived["DupesSchemaVersion"]["const"],
-        fallow_output::DUPES_SCHEMA_VERSION
+        derived["DuplicationSchemaVersion"]["const"],
+        fallow_output::DUPLICATION_SCHEMA_VERSION
     );
     for name in [
         "CoverageAnalyzeSchemaVersion",
@@ -231,7 +231,7 @@ const REGISTERED_VARIANTS: &[(&str, &str)] = &[
     ("ListBoundaries", "ListBoundariesOutput"),
     ("Workspaces", "WorkspacesOutput"),
     ("Health", "HealthOutput"),
-    ("Dupes", "DupesOutput"),
+    ("Duplication", "DuplicationOutput"),
     ("CheckGrouped", "CheckGroupedOutput"),
     ("ArchitectureGrouped", "ArchitectureGroupedOutput"),
     ("Impact", "ImpactOutput"),
@@ -283,7 +283,7 @@ fn variant_count_is_locked(value: &FallowOutput<EngineCloneMetadata>) -> &'stati
         FallowOutput::ListBoundaries(_) => "ListBoundaries",
         FallowOutput::Workspaces(_) => "Workspaces",
         FallowOutput::Health(_) => "Health",
-        FallowOutput::Dupes(_) => "Dupes",
+        FallowOutput::Duplication(_) => "Duplication",
         FallowOutput::CheckGrouped(_) => "CheckGrouped",
         FallowOutput::ArchitectureGrouped(_) => "ArchitectureGrouped",
         FallowOutput::Impact(_) => "Impact",

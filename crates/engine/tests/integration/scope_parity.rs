@@ -14,8 +14,8 @@ use std::path::Path;
 
 use fallow_engine::programmatic::AnalysisOptions;
 use fallow_engine::programmatic::{
-    CombinedOptions, DeadCodeOptions, DuplicationOptions, run_combined, run_dead_code, run_dupes,
-    serialize_combined_programmatic_json, serialize_dead_code_programmatic_json,
+    CombinedOptions, DeadCodeOptions, DuplicationOptions, run_combined, run_dead_code,
+    run_duplication, serialize_combined_programmatic_json, serialize_dead_code_programmatic_json,
     serialize_duplication_programmatic_json,
 };
 use fallow_types::issue_filter_set::Selection;
@@ -324,7 +324,7 @@ fn package_baselines_scope_standalone_and_combined_duplication() {
     .map(crate::common::analysis)
     .expect("combined JSON");
     assert!(
-        combined["dupes"]["clone_groups"]
+        combined["duplication"]["clone_groups"]
             .as_array()
             .is_some_and(Vec::is_empty)
     );
@@ -368,7 +368,7 @@ fn package_baselines_scope_standalone_and_combined_duplication() {
         ".fallowrc.json",
         r#"{"workspaces":{"changedSince":{"packages/a":"-malformed"}}}"#,
     );
-    let err = run_dupes(&DuplicationOptions {
+    let err = run_duplication(&DuplicationOptions {
         analysis: analysis(root),
         ..DuplicationOptions::default()
     })
@@ -381,7 +381,7 @@ fn duplication(analysis: AnalysisOptions) -> Value {
         analysis,
         ..DuplicationOptions::default()
     };
-    run_dupes(&options)
+    run_duplication(&options)
         .and_then(serialize_duplication_programmatic_json)
         .map(crate::common::analysis)
         .expect("run the programmatic duplication analysis")
@@ -406,7 +406,7 @@ fn a_workspace_scope_keeps_a_clone_group_with_one_instance_in_the_workspace() {
     }));
     assert!(
         scoped.contains(&cross),
-        "`workspace: pkg-a` keeps the whole group, as `fallow dupes --workspace pkg-a` \
+        "`workspace: pkg-a` keeps the whole group, as `fallow duplication --workspace pkg-a` \
          does: a clone group is in scope when one of its instances is. Got {scoped:?}"
     );
 }
@@ -465,7 +465,7 @@ fn audit_ignores_package_baselines_for_every_production_mode_split() {
             base: Some("HEAD".to_string()),
             production_dead_code: Some(mask & 1 != 0),
             production_health: Some(mask & 2 != 0),
-            production_dupes: Some(mask & 4 != 0),
+            production_duplication: Some(mask & 4 != 0),
             ..fallow_engine::programmatic::AuditOptions::default()
         })
         .unwrap_or_else(|error| panic!("audit mask {mask:03b} failed: {error}"));
@@ -503,7 +503,7 @@ fn shared_combined_duplication_follows_the_change_scope() {
         )
         .map(crate::common::analysis)
         .expect("combined JSON");
-        clone_group_files(&combined["dupes"])
+        clone_group_files(&combined["duplication"])
     };
 
     let global = AnalysisOptions {

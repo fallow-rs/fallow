@@ -111,7 +111,11 @@ test("normalize masks nested measurements without dropping their siblings", () =
 test("commandArgs maps bare to no arguments and splits the rest", () => {
   assert.deepEqual(commandArgs("bare"), []);
   assert.deepEqual(commandArgs("security"), ["security"]);
-  assert.deepEqual(commandArgs(" dupes  --mode semantic "), ["dupes", "--mode", "semantic"]);
+  assert.deepEqual(commandArgs(" duplication  --mode semantic "), [
+    "duplication",
+    "--mode",
+    "semantic",
+  ]);
 });
 
 test("parseUserCpu reads the last user line of time -p output", () => {
@@ -129,7 +133,7 @@ test("verdict reports ERROR when a run has no JSON", () => {
 
 test("parseArgs applies the default command set, which includes security", () => {
   const opts = parseArgs(["--base", "a", "--head", "b", "--project", "p"]);
-  assert.deepEqual(opts.commands, ["bare", "security", "health", "dupes"]);
+  assert.deepEqual(opts.commands, ["bare", "security", "health", "duplication"]);
   assert.deepEqual(opts.projects, [resolve("p")]);
 });
 
@@ -309,8 +313,8 @@ test("parseArgs rejects a fractional --timeout-ms", () => {
 });
 
 test("parseArgs reads inline values and repeated options", () => {
-  const opts = parseArgs(["--base=a", "--head=b", "--command", "dupes", "--command=health"]);
-  assert.deepEqual(opts.commands, ["dupes", "health"]);
+  const opts = parseArgs(["--base=a", "--head=b", "--command", "duplication", "--command=health"]);
+  assert.deepEqual(opts.commands, ["duplication", "health"]);
   assert.equal(opts.base, resolve("a"));
 });
 
@@ -474,11 +478,11 @@ test("cache replay keeps its caches out of the project with a relative TMPDIR", 
   assert.deepEqual(readdirSync(result.project), []);
 });
 
-test("parseArgs refuses the dupes command in a cache replay", () => {
+test("parseArgs refuses the duplication command in a cache replay", () => {
   const replayArgs = ["--base", "a", "--head", "b", "--cache-replay"];
   assert.throws(
-    () => parseArgs([...replayArgs, "--command", "dupes --mode semantic"]),
-    /cannot check the dupes command/,
+    () => parseArgs([...replayArgs, "--command", "duplication --mode semantic"]),
+    /cannot check the duplication command/,
   );
   assert.deepEqual(parseArgs([...replayArgs, "--command", "health"]).commands, ["health"]);
 });

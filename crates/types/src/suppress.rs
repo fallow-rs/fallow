@@ -7,7 +7,7 @@ pub use crate::rules::Rule;
 impl Rule {
     /// Whether dead-code stale-suppression detection skips this kind.
     ///
-    /// Non-core kinds are checked by other commands (`fallow dupes`,
+    /// Non-core kinds are checked by other commands (`fallow duplication`,
     /// `fallow health`, `fallow flags`, `fallow audit`) or are manifest-level
     /// rules with no file-scoped core detector consuming them via
     /// `SuppressionContext`.
@@ -105,7 +105,7 @@ impl SuppressionTarget {
 
 /// Issue kinds whose staleness dead-code analysis does not check.
 ///
-/// Covers kinds checked outside dead-code detection (`fallow dupes`,
+/// Covers kinds checked outside dead-code detection (`fallow duplication`,
 /// `fallow health`, `fallow flags`, `fallow audit`) and manifest-level rules
 /// with no file-scoped core detector. Both core stale-suppression filtering
 /// and `fallow suppressions` inventory reporting read this list so they stay

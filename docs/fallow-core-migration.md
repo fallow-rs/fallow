@@ -9,7 +9,7 @@ instead. These Rust crate APIs are integration seams for Fallow's own adapters,
 not semver-stable external consumer surfaces.
 
 Import options and results from their owning crates. Product adapters should
-call the typed `run_*` functions (`run_dead_code`, `run_dupes`,
+call the typed `run_*` functions (`run_dead_code`, `run_duplication`,
 `run_feature_flags`, `run_health`, `run_circular_dependencies`,
 `run_boundary_violations`) and serialize only at their own protocol boundary
 via the matching `serialize_*_programmatic_json` function.
@@ -97,7 +97,7 @@ selects none. For `ComplexitySectionOptions`, `DerivedComplexityOptions` and
 | Removed `collect_feature_flags` and `correlate_with_dead_code` | `fallow_engine::programmatic::run_feature_flags` for typed output before serialization. The `guarded_dead_exports` field on each flag carries the dead-code correlation. |
 
 For duplication clone detection, use
-`fallow_engine::programmatic::run_dupes`. For health, complexity, hotspots, targets, and
+`fallow_engine::programmatic::run_duplication`. For health, complexity, hotspots, targets, and
 coverage-gap output, use `fallow_engine::programmatic::run_health` or
 `fallow_engine::programmatic::run_health_with_runner` for typed output. If a Rust embedder needs
 JSON, call the matching `serialize_*_programmatic_json` function at its

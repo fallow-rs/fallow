@@ -323,9 +323,9 @@ fn the_ci_comment_names_the_file_in_the_gate_summary() {
 
 /// The rejection names every command that runs the gate.
 #[test]
-fn the_dupes_rejection_names_every_gated_command() {
+fn the_duplication_rejection_names_every_gated_command() {
     let project = broken_project(WARN_UNUSED_FILES);
-    let (output, json) = run_json(&project, "dupes", &["--fail-on-parse-error"]);
+    let (output, json) = run_json(&project, "duplication", &["--fail-on-parse-error"]);
     assert_eq!(output.code, 2, "stderr: {}", output.stderr);
     let message = json["message"].as_str().unwrap_or_default();
     for command in ["dead-code", "architecture", "health", "audit", "bare run"] {
@@ -388,9 +388,15 @@ fn commands_without_the_gate_reject_the_flag() {
     let project = broken_project(WARN_UNUSED_FILES);
     let root = root_arg(&project);
     for args in [
-        vec!["dupes", "--root", root, "--fail-on-parse-error"],
+        vec!["duplication", "--root", root, "--fail-on-parse-error"],
         vec!["fix", "--dry-run", "--root", root, "--fail-on-parse-error"],
-        vec!["--root", root, "--only", "dupes", "--fail-on-parse-error"],
+        vec![
+            "--root",
+            root,
+            "--only",
+            "duplication",
+            "--fail-on-parse-error",
+        ],
     ] {
         let output = run_fallow_raw(&args);
         assert_eq!(output.code, 2, "{args:?} stderr: {}", output.stderr);

@@ -11,7 +11,7 @@ import { escapeMarkdownText, normalizeInlineText } from "./markdown-utils.js";
 import type {
   FallowAnalysisScope,
   FallowCheckResult,
-  FallowDupesResult,
+  FallowDuplicationResult,
   IssueTypeConfig,
 } from "./types.js";
 
@@ -143,7 +143,7 @@ export const COUNTED_PARAMS_FIELDS: ReadonlyArray<string> = [
  */
 export const buildParamsFromCli = (
   check: FallowCheckResult | null,
-  dupes: FallowDupesResult | null,
+  duplication: FallowDuplicationResult | null,
   scope: FallowAnalysisScope | null,
 ): AnalysisCompleteParams => {
   // One field for each counted array, named as the LSP names it, so the hover
@@ -159,8 +159,8 @@ export const buildParamsFromCli = (
   return {
     ...(counts as unknown as AnalysisCompleteParams),
     totalIssues: countCheckIssues(check),
-    duplicationPercentage: dupes?.stats.duplication_percentage ?? 0,
-    cloneGroups: dupes?.stats.clone_groups ?? 0,
+    duplicationPercentage: duplication?.stats.duplication_percentage ?? 0,
+    cloneGroups: duplication?.stats.clone_groups ?? 0,
     changedSinceScope: changedSinceScopeFromCli(scope),
     packageBaselines: scope?.package_baselines,
   };

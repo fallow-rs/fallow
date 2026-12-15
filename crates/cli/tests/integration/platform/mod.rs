@@ -8,7 +8,7 @@
 //!
 //! - `oracle` runs the CLI on a generated project with LF line endings and on
 //!   the same project with CRLF or mixed line endings. The outputs of
-//!   `dead-code`, `dupes`, `health` and `audit` must be equal, and a baseline
+//!   `dead-code`, `duplication`, `health` and `audit` must be equal, and a baseline
 //!   that one form saves must give the same result in the other form.
 //! - `seams` and `health_rows` feed backslash and drive-root paths into the
 //!   code that turns a path into a key: display paths, finding ids, baseline

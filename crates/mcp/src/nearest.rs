@@ -175,7 +175,7 @@ mod tests {
     fn a_misspelled_word_still_resolves() {
         assert_eq!(name_affinity("check_health", "check_helth"), 4);
         assert_eq!(
-            nearest_name("check_helth", ["check_health", "find_dupes"]),
+            nearest_name("check_helth", ["check_health", "find_duplication"]),
             Some("check_health")
         );
     }
@@ -184,7 +184,7 @@ mod tests {
     #[test]
     fn a_partial_name_resolves_through_containment() {
         assert_eq!(
-            nearest_name("health", ["check_health", "find_dupes"]),
+            nearest_name("health", ["check_health", "find_duplication"]),
             Some("check_health")
         );
     }

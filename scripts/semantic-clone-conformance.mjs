@@ -227,8 +227,8 @@ const validateFallowReport = (report, testCase, fileNames, fileLineCounts, basel
   if (report === null || typeof report !== "object" || Array.isArray(report)) {
     fail(`${testCase.id}: fallow report must be an object`);
   }
-  if (report.kind !== "dupes") {
-    fail(`${testCase.id}: fallow report kind must be dupes`);
+  if (report.kind !== "duplication") {
+    fail(`${testCase.id}: fallow report kind must be duplication`);
   }
   if (report.schema_version !== baseline.schema_version) {
     fail(
@@ -331,7 +331,7 @@ const summarizeCandidateEvidence = (evidenceRecords, cases) =>
 const invokeFallow = (binary, testCase, corpusRoot, baseline) => {
   const caseRoot = resolve(corpusRoot, dirname(testCase.files[0].fixture));
   const arguments_ = [
-    "dupes",
+    "duplication",
     "--root",
     caseRoot,
     "--mode",

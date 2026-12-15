@@ -19,7 +19,7 @@ use crate::resolved_run::{PerAnalysis, ProductionInputs, decide_production};
 
 /// The production flags of a config load without a resolved run: the global
 /// `--production` override and one override per analysis
-/// (`--production-dead-code`, `--production-health`, `--production-dupes`).
+/// (`--production-dead-code`, `--production-health`, `--production-duplication`).
 ///
 /// The precedence is the precedence of the resolver without environment
 /// variables: the flag of the analysis, then the global override, then the
@@ -36,7 +36,7 @@ pub struct ProductionFlags {
     /// Override for the health analysis.
     pub health: Option<bool>,
     /// Override for the duplication analysis.
-    pub dupes: Option<bool>,
+    pub duplication: Option<bool>,
 }
 
 impl ProductionFlags {
@@ -48,13 +48,13 @@ impl ProductionFlags {
         production: bool,
         dead_code: Option<bool>,
         health: Option<bool>,
-        dupes: Option<bool>,
+        duplication: Option<bool>,
     ) -> Self {
         Self {
             global: if production { Some(true) } else { None },
             dead_code,
             health,
-            dupes,
+            duplication,
         }
     }
 
@@ -64,7 +64,7 @@ impl ProductionFlags {
         match analysis {
             ProductionAnalysis::DeadCode => self.dead_code,
             ProductionAnalysis::Health => self.health,
-            ProductionAnalysis::Dupes => self.dupes,
+            ProductionAnalysis::Duplication => self.duplication,
         }
     }
 
@@ -95,7 +95,7 @@ impl ProductionFlags {
         ProductionModes {
             dead_code: self.mode(ProductionAnalysis::DeadCode),
             health: self.mode(ProductionAnalysis::Health),
-            dupes: self.mode(ProductionAnalysis::Dupes),
+            duplication: self.mode(ProductionAnalysis::Duplication),
         }
     }
 
@@ -123,7 +123,7 @@ impl ProductionFlags {
         ProductionModes {
             dead_code: decided.dead_code.into_value(),
             health: decided.health.into_value(),
-            dupes: decided.dupes.into_value(),
+            duplication: decided.duplication.into_value(),
         }
     }
 
@@ -142,7 +142,7 @@ impl ProductionFlags {
             own_env: PerAnalysis {
                 dead_code: fallback.dead_code,
                 health: fallback.health,
-                dupes: fallback.dupes,
+                duplication: fallback.duplication,
             },
             ..self.as_inputs()
         };
@@ -154,7 +154,7 @@ impl ProductionFlags {
             global: None,
             dead_code: given(&decided.dead_code),
             health: given(&decided.health),
-            dupes: given(&decided.dupes),
+            duplication: given(&decided.duplication),
         }
     }
 
@@ -172,7 +172,7 @@ impl ProductionFlags {
             own_flag: PerAnalysis {
                 dead_code: given(self.dead_code, "ProductionFlags.dead_code"),
                 health: given(self.health, "ProductionFlags.health"),
-                dupes: given(self.dupes, "ProductionFlags.dupes"),
+                duplication: given(self.duplication, "ProductionFlags.duplication"),
             },
             global_env: None,
             own_env: PerAnalysis::default(),

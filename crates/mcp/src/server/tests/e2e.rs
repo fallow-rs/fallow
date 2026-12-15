@@ -13,7 +13,7 @@ use crate::tools::{
     build_analyze_args, build_impact_closure_args, build_project_info_args,
     build_security_candidates_args, build_trace_clone_args, build_trace_dependency_args,
     build_trace_export_args, build_trace_file_args, execute_code_mode, inspect_target, run_analyze,
-    run_find_dupes, run_fix_apply, run_fix_preview, run_tool, run_trace_clone_tool,
+    run_find_duplication, run_fix_apply, run_fix_preview, run_tool, run_trace_clone_tool,
     run_trace_error_tool, run_trace_export_tool,
 };
 
@@ -159,14 +159,14 @@ fn e2e_code_execute_batches_real_analyses_and_reuses_the_memo() {
             const batch = fallow.all([
                 { tool: "project_info", params: { files: true } },
                 { tool: "analyze", params: { issue_types: ["unused-exports"] } },
-                { tool: "find_dupes", params: {} },
+                { tool: "find_duplication", params: {} },
                 { tool: "project_info", params: { files: true } }
             ]);
             return {
                 ok: batch.map((element) => element.ok),
                 fileCount: batch[0].value.file_count,
                 deadCodeKind: batch[1].value.kind,
-                dupesKind: batch[2].value.kind,
+                duplicationKind: batch[2].value.kind,
                 repeated: batch[3].value.file_count
             };
             "#
@@ -188,7 +188,7 @@ fn e2e_code_execute_batches_real_analyses_and_reuses_the_memo() {
     );
     assert!(json["result"]["fileCount"].as_u64().unwrap_or(0) > 0);
     assert_eq!(json["result"]["deadCodeKind"], "dead-code");
-    assert_eq!(json["result"]["dupesKind"], "dupes");
+    assert_eq!(json["result"]["duplicationKind"], "duplication");
     assert_eq!(json["result"]["repeated"], json["result"]["fileCount"]);
 
     let calls = json["calls"].as_array().expect("calls");
@@ -1111,20 +1111,20 @@ async fn e2e_save_paths_outside_the_project_root_are_tool_errors() {
 
 /// A failing duplication threshold is a gate, and an agent must see every gate.
 /// The programmatic duplication route has no threshold comparison, so without
-/// this verdict a direct `find_dupes` call answers with no verdict at all while
+/// this verdict a direct `find_duplication` call answers with no verdict at all while
 /// the same call with an unrelated `group_by` beside it reports one. Both
 /// surfaces must say the same thing.
 #[tokio::test]
-async fn e2e_find_dupes_reports_a_failing_threshold_on_both_routes() {
+async fn e2e_find_duplication_reports_a_failing_threshold_on_both_routes() {
     let bin = fallow_binary();
     let root = fixture_path("duplicate-code");
 
-    let direct = crate::params::FindDupesParams {
+    let direct = crate::params::FindDuplicationParams {
         root: Some(root.to_string_lossy().to_string()),
         threshold: Some(0.1),
         ..Default::default()
     };
-    let grouped = crate::params::FindDupesParams {
+    let grouped = crate::params::FindDuplicationParams {
         root: Some(root.to_string_lossy().to_string()),
         threshold: Some(0.1),
         group_by: Some("directory".to_string()),
@@ -1132,7 +1132,9 @@ async fn e2e_find_dupes_reports_a_failing_threshold_on_both_routes() {
     };
 
     for (label, params) in [("direct", direct), ("grouped", grouped)] {
-        let result = run_find_dupes(&bin, params).await.expect("find_dupes runs");
+        let result = run_find_duplication(&bin, params)
+            .await
+            .expect("find_duplication runs");
         assert_eq!(result.is_error, Some(false), "{label}");
 
         let text = extract_text(&result);
@@ -1159,7 +1161,7 @@ async fn e2e_find_dupes_reports_a_failing_threshold_on_both_routes() {
 /// Write a project with one real clone pair (`a.ts`, `b.ts`) and one pair that
 /// only exists because `link.ts` is a symlink to `real.ts`.
 #[cfg(unix)]
-fn write_symlink_dupes_project(root: &std::path::Path) {
+fn write_symlink_duplication_project(root: &std::path::Path) {
     let block = |name: &str| {
         (0..4)
             .map(|index| {
@@ -1172,20 +1174,25 @@ fn write_symlink_dupes_project(root: &std::path::Path) {
     };
     let src = root.join("src");
     std::fs::create_dir_all(&src).expect("create src");
-    std::fs::write(root.join("package.json"), r#"{"name":"symlink-dupes"}"#)
-        .expect("write package.json");
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"symlink-duplication"}"#,
+    )
+    .expect("write package.json");
     std::fs::write(src.join("real.ts"), block("linked")).expect("write real.ts");
     std::os::unix::fs::symlink("real.ts", src.join("link.ts")).expect("link link.ts");
     std::fs::write(src.join("a.ts"), block("copied")).expect("write a.ts");
     std::fs::write(src.join("b.ts"), block("copied")).expect("write b.ts");
 }
 
-/// Sorted instance files per clone group of a `find_dupes` response.
+/// Sorted instance files per clone group of a `find_duplication` response.
 #[cfg(unix)]
-async fn find_dupes_group_files(params: crate::params::FindDupesParams) -> Vec<Vec<String>> {
-    let result = run_find_dupes(&fallow_binary(), params)
+async fn find_duplication_group_files(
+    params: crate::params::FindDuplicationParams,
+) -> Vec<Vec<String>> {
+    let result = run_find_duplication(&fallow_binary(), params)
         .await
-        .expect("find_dupes runs");
+        .expect("find_duplication runs");
     assert_eq!(result.is_error, Some(false));
     let text = extract_text(&result);
     let json: serde_json::Value = serde_json::from_str(text)
@@ -1209,15 +1216,15 @@ async fn find_dupes_group_files(params: crate::params::FindDupesParams) -> Vec<V
     groups
 }
 
-/// `ignore_symlinks` must reach the engine on the typed `find_dupes` route, in
+/// `ignore_symlinks` must reach the engine on the typed `find_duplication` route, in
 /// both directions: `true` drops the symlinked instance, and `false` wins over
-/// a config `duplicates.ignoreSymlinks: true`.
+/// a config `duplication.ignoreSymlinks: true`.
 #[cfg(unix)]
 #[tokio::test]
-async fn e2e_find_dupes_ignore_symlinks_reaches_the_engine() {
+async fn e2e_find_duplication_ignore_symlinks_reaches_the_engine() {
     let dir = tempfile::tempdir().expect("temporary project");
-    write_symlink_dupes_project(dir.path());
-    let params = |ignore_symlinks: Option<bool>| crate::params::FindDupesParams {
+    write_symlink_duplication_project(dir.path());
+    let params = |ignore_symlinks: Option<bool>| crate::params::FindDuplicationParams {
         root: Some(dir.path().to_string_lossy().to_string()),
         ignore_symlinks,
         no_cache: Some(true),
@@ -1227,25 +1234,25 @@ async fn e2e_find_dupes_ignore_symlinks_reaches_the_engine() {
     let linked = vec!["src/link.ts".to_owned(), "src/real.ts".to_owned()];
 
     assert_eq!(
-        find_dupes_group_files(params(None)).await,
+        find_duplication_group_files(params(None)).await,
         vec![real.clone()]
     );
     assert_eq!(
-        find_dupes_group_files(params(Some(true))).await,
+        find_duplication_group_files(params(Some(true))).await,
         vec![real.clone()]
     );
 
     std::fs::write(
         dir.path().join(".fallowrc.json"),
-        r#"{"duplicates":{"ignoreSymlinks":true}}"#,
+        r#"{"duplication":{"ignoreSymlinks":true}}"#,
     )
     .expect("write config");
     assert_eq!(
-        find_dupes_group_files(params(None)).await,
+        find_duplication_group_files(params(None)).await,
         vec![real.clone()]
     );
     assert_eq!(
-        find_dupes_group_files(params(Some(false))).await,
+        find_duplication_group_files(params(Some(false))).await,
         vec![real, linked]
     );
 }

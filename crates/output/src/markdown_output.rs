@@ -4,7 +4,7 @@ mod caller_review;
 use std::fmt::Write;
 use std::path::Path;
 
-use fallow_types::duplicates::DuplicationReport;
+use fallow_types::duplication::DuplicationReport;
 use fallow_types::output_dead_code::*;
 use fallow_types::results::{AnalysisResults, UnusedExport, UnusedMember};
 

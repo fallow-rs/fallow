@@ -21,7 +21,7 @@ Analysis:
   dead-code      Analyze unused code and dependency hygiene
   guard          Show which architecture rules apply to files before editing
   architecture   Check import cycles, boundaries, and policy rules after editing
-  dupes          Find exact and structural code duplication
+  duplication    Find exact and structural code duplication
   health         Analyze complexity, maintainability, hotspots, and coverage gaps
   flags          Detect feature flag usage patterns
   security       Find local security candidates for verification (opt-in)
@@ -91,7 +91,7 @@ pub const TOP_LEVEL_AFTER_LONG_HELP: &str = concat!(
     "\n\n",
     top_level_extended_command_groups!(),
     "\n\n",
-    "When no command is given, fallow runs dead-code, dupes, and health together.\n",
+    "When no command is given, fallow runs dead-code, duplication, and health together.\n",
     "Use --only-analyses or --skip-analyses to select specific analyses."
 );
 
@@ -234,9 +234,9 @@ pub struct GlobalArgs {
     pub max_file_size: Option<u32>,
 
     /// Compare findings against a saved baseline file. Supported by bare
-    /// `fallow`, `dead-code`, `architecture`, `dupes`, and `health`; other
+    /// `fallow`, `dead-code`, `architecture`, `duplication`, and `health`; other
     /// subcommands reject it. In bare combined mode, this applies to dead-code
-    /// findings only. Set `baselines.health` and `baselines.dupes` for the other analyses.
+    /// findings only. Set `baselines.health` and `baselines.duplication` for the other analyses.
     #[arg(
         hide_short_help = true,
         long,
@@ -269,11 +269,11 @@ pub struct GlobalArgs {
     pub parent_run: Option<String>,
 
     /// Save the current findings as a baseline file. Supported by bare
-    /// `fallow`, `dead-code`, `architecture`, `dupes`, and `health`; other
+    /// `fallow`, `dead-code`, `architecture`, `duplication`, and `health`; other
     /// subcommands reject it. In bare combined mode, this saves the dead-code
     /// baseline only; save the others with
     /// `fallow health --save-baseline health-baseline.json` and
-    /// `fallow dupes --save-baseline dupes-baseline.json`. The path must resolve inside the project
+    /// `fallow duplication --save-baseline duplication-baseline.json`. The path must resolve inside the project
     /// root, its Git work tree, the CI workspace, or a temp directory.
     #[arg(
         hide_short_help = true,
@@ -335,14 +335,14 @@ pub struct GlobalArgs {
 
     /// Run duplication analysis in production mode during a bare combined run.
     ///
-    /// `FALLOW_PRODUCTION_DUPES` sets the same mode and takes precedence over
+    /// `FALLOW_PRODUCTION_DUPLICATION` sets the same mode and takes precedence over
     /// `FALLOW_PRODUCTION`.
     #[arg(
         hide_short_help = true,
-        long = "production-dupes",
+        long = "production-duplication",
         help_heading = "Scope"
     )]
-    pub production_dupes: bool,
+    pub production_duplication: bool,
 
     /// Scope output to selected workspaces. Accepts exact names, glob patterns,
     /// and `!`-prefixed negations, comma-separated or repeated.
@@ -394,7 +394,7 @@ pub struct GlobalArgs {
     pub explain: bool,
 
     /// Show per-pattern counts of skipped files: default duplicate ignores on
-    /// `dupes` and `audit`, and built-in discovery ignores on `dead-code`,
+    /// `duplication` and `audit`, and built-in discovery ignores on `dead-code`,
     /// `audit`, and bare `fallow`.
     #[arg(hide_short_help = true, long, global = true, help_heading = "Output")]
     pub explain_skipped: bool,
@@ -434,7 +434,7 @@ pub struct GlobalArgs {
     /// output, for example to keep the full report as a CI artifact while the
     /// log shows `human` output. The file holds what `--format json` prints;
     /// `--pretty` indents it, `--lean` changes stdout only. Supported by bare
-    /// `fallow`, `dead-code`, `architecture`, `dupes`, `health`, `audit`, and
+    /// `fallow`, `dead-code`, `architecture`, `duplication`, `health`, `audit`, and
     /// `security`. The path must resolve inside the project root, its Git
     /// work tree, the CI workspace, or a temp directory.
     #[arg(
@@ -509,7 +509,7 @@ pub struct GlobalArgs {
     /// merge-base with the upstream or remote default branch). A baseline file
     /// that does not exist at the base ref passes with a note; an unresolvable
     /// base ref (such as in a shallow clone) exits with code 2. Applies to
-    /// `dead-code`, `architecture`, `dupes`, `health`, `audit`, and bare
+    /// `dead-code`, `architecture`, `duplication`, `health`, `audit`, and bare
     /// `fallow`, and sets `gate_outcomes["baseline-growth"]` in JSON output.
     #[arg(hide_short_help = true, long, global = true, help_heading = "Gates")]
     pub fail_on_baseline_growth: bool,

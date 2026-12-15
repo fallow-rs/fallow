@@ -183,7 +183,7 @@
         "title": "Fallow: No-op (internal)"
       },
       {
-        "command": "fallow.toggleMuteDuplicates",
+        "command": "fallow.toggleMuteDuplication",
         "title": "Fallow: Toggle Hide Code-Duplication Findings",
         "icon": "$(eye-closed)"
       },
@@ -608,7 +608,7 @@
           "scope": "resource",
           "type": "boolean",
           "default": true,
-          "description": "Omit clone instances whose path is a symlink or lies under a symlinked directory. When unset, the project config `duplicates.ignoreSymlinks` decides. Set to false to report symlinked instances when the project config ignores them."
+          "description": "Omit clone instances whose path is a symlink or lies under a symlinked directory. When unset, the project config `duplication.ignoreSymlinks` decides. Set to false to report symlinked instances when the project config ignores them."
         },
         "fallow.production": {
           "scope": "resource",
@@ -810,8 +810,8 @@
           "name": "Unused Code"
         },
         {
-          "id": "fallow.duplicates",
-          "name": "Duplicates"
+          "id": "fallow.duplication",
+          "name": "Duplication"
         },
         {
           "id": "fallow.health",
@@ -831,12 +831,12 @@
       "view/title": [
         {
           "command": "fallow.analyze",
-          "when": "(view == fallow.deadCode || view == fallow.duplicates) && !fallow.hasAnalyzed",
+          "when": "(view == fallow.deadCode || view == fallow.duplication) && !fallow.hasAnalyzed",
           "group": "navigation"
         },
         {
           "command": "fallow.reloadAnalysis",
-          "when": "(view == fallow.deadCode || view == fallow.duplicates) && fallow.hasAnalyzed",
+          "when": "(view == fallow.deadCode || view == fallow.duplication) && fallow.hasAnalyzed",
           "group": "navigation"
         },
         {
@@ -871,12 +871,12 @@
         },
         {
           "command": "fallow.selectWorkspace",
-          "when": "view == fallow.deadCode || view == fallow.duplicates",
+          "when": "view == fallow.deadCode || view == fallow.duplication",
           "group": "navigation@9"
         },
         {
           "command": "fallow.manageDiagnosticMutes",
-          "when": "view == fallow.deadCode || view == fallow.duplicates",
+          "when": "view == fallow.deadCode || view == fallow.duplication",
           "group": "navigation@10"
         },
         {
@@ -947,12 +947,12 @@
         "when": "fallow.hasAnalyzed"
       },
       {
-        "view": "fallow.duplicates",
+        "view": "fallow.duplication",
         "contents": "No duplication results yet.\n[$(search) Run Analysis](command:fallow.analyze)\nFallow detects duplicated code blocks across your project.",
         "when": "!fallow.hasAnalyzed"
       },
       {
-        "view": "fallow.duplicates",
+        "view": "fallow.duplication",
         "contents": "$(check) No code duplication found.",
         "when": "fallow.hasAnalyzed"
       },

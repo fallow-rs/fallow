@@ -12,7 +12,7 @@ import {
   renderStatusBarText,
 } from "../src/statusBar-utils.js";
 import type { AnalysisCompleteParams } from "../src/statusBar-utils.js";
-import type { FallowCheckResult, FallowDupesResult } from "../src/types.js";
+import type { FallowCheckResult, FallowDuplicationResult } from "../src/types.js";
 import { emptyCheck } from "./checkFixtures.js";
 import { ISSUE_TYPE_DEFAULTS } from "../src/generated/issue-types.js";
 
@@ -265,8 +265,8 @@ describe("buildParamsFromCli", () => {
       .toContain("The Git ref was not found\\.");
   });
 
-  it("propagates duplication stats from the dupes result so the tooltip matches the status bar text", () => {
-    const dupes: FallowDupesResult = {
+  it("propagates duplication stats from the duplication result so the tooltip matches the status bar text", () => {
+    const duplication: FallowDuplicationResult = {
       clone_groups: [],
       summary: { by_rule: { "code-duplication": 3 } },
       near_clone_groups: [],
@@ -285,7 +285,7 @@ describe("buildParamsFromCli", () => {
       },
     };
 
-    const params = buildParamsFromCli(null, dupes, null);
+    const params = buildParamsFromCli(null, duplication, null);
     expect(params.duplicationPercentage).toBe(0.8);
     expect(params.cloneGroups).toBe(3);
   });

@@ -9,14 +9,14 @@ Audits changed files for dead code, complexity, duplication, and styling. Return
 |---|---|---|---|
 | `--production-dead-code` | `bool` | `false` | Run dead-code analysis in production mode for this audit |
 | `--production-health` | `bool` | `false` | Run health analysis in production mode for this audit |
-| `--production-dupes` | `bool` | `false` | Run duplication analysis in production mode for this audit |
+| `--production-duplication` | `bool` | `false` | Run duplication analysis in production mode for this audit |
 | `--dead-code-baseline` | `string` | - | Compare dead-code findings against a saved baseline (created by `fallow dead-code --save-baseline`). Dead-code findings in the baseline do not count toward the verdict. |
 | `--health-baseline` | `string` | - | Compare health findings against a saved baseline (created by `fallow health --save-baseline`). Health findings in the baseline do not count toward the verdict. |
-| `--dupes-baseline` | `string` | - | Compare clone groups against a saved baseline (created by `fallow dupes --save-baseline`). Clone groups in the baseline do not count toward the verdict. |
+| `--duplication-baseline` | `string` | - | Compare clone groups against a saved baseline (created by `fallow duplication --save-baseline`). Clone groups in the baseline do not count toward the verdict. |
 | `--max-crap` | `string` | - | Maximum CRAP score threshold (overrides the config file; default: 30.0). Functions at or above this score fail the audit; pair with `--coverage` for measured scores |
 | `--coverage` | `string` | - | Path to Istanbul (`coverage-final.json`) or raw V8 coverage (`NODE_V8_COVERAGE` directory or single JSON file) for measured CRAP scores. Also configurable via `FALLOW_COVERAGE` or `health.coverage`. A relative path resolves against `--root`. |
 | `--coverage-root` | `string` | - | Absolute path prefix to strip from coverage file paths before matching. Use this if coverage was generated under a different checkout root in CI or Docker; also configurable via `FALLOW_COVERAGE_ROOT` or `health.coverageRoot` |
-| `--only-analyses` | `dead-code\|duplication\|health\|architecture` | - | Run only these analyses (comma-separated: `dead-code`, `architecture`, `duplication`, `health`), replacing `audit.deadCode`, `audit.health`, and `audit.dupes`. Review briefs (`--brief`) always run every analysis |
+| `--only-analyses` | `dead-code\|duplication\|health\|architecture` | - | Run only these analyses (comma-separated: `dead-code`, `architecture`, `duplication`, `health`), replacing `audit.deadCode`, `audit.health`, and `audit.duplication`. Review briefs (`--brief`) always run every analysis |
 | `--skip-analyses` | `dead-code\|duplication\|health\|architecture` | - | Skip these analyses (comma-separated: `dead-code`, `architecture`, `duplication`, `health`) in addition to the `audit.*` config settings |
 | `--no-css` | `bool` | `false` | Disable styling analytics in `audit` |
 | `--css-deep` | `bool` | `false` | Enable project-wide styling reachability narrowed to changed files (on by default). Overrides `audit.cssDeep = false` in the config file |
@@ -93,7 +93,7 @@ These are facts and not findings. Both flags are also true for good refactors: a
 
 When a change adds a workspace package or internal workspace dependency, `fallow audit --format json` and the MCP `audit` tool include `workspace_changes`. `workspace_package_added` lists `<manifest>::<name>` keys for workspace packages whose `package.json` did not exist at base, such as `packages/billing/package.json::@acme/billing`. `workspace_dependency_added` lists `<manifest>::<name>` keys for internal workspace dependencies that a changed manifest adds, such as `packages/app/package.json::@acme/shared`. Internal dependencies match the `workspace:` protocol or a discovered workspace package name. The output omits each empty list, and omits `workspace_changes` when both lists are empty.
 
-Human `fallow audit` prints a "Workspace changes" section to stdout, with one line for the added packages and one line for the added dependencies. The runner discovers workspaces from the manifests and `workspaces.patterns`, so the section also appears with `--skip-analyses dead-code`, `--only-analyses dupes`, and `--gate all`. These entries are advisory: they do not change the verdict, the exit code, SARIF, or CodeClimate. With `--workspace` or `--changed-workspaces`, the lists cover only the manifests of the selected workspaces. `fallow audit --brief` reports the same keys in `deltas.workspace_package_added` and `deltas.workspace_dependency_added`, also with `--gate all`.
+Human `fallow audit` prints a "Workspace changes" section to stdout, with one line for the added packages and one line for the added dependencies. The runner discovers workspaces from the manifests and `workspaces.patterns`, so the section also appears with `--skip-analyses dead-code`, `--only-analyses duplication`, and `--gate all`. These entries are advisory: they do not change the verdict, the exit code, SARIF, or CodeClimate. With `--workspace` or `--changed-workspaces`, the lists cover only the manifests of the selected workspaces. `fallow audit --brief` reports the same keys in `deltas.workspace_package_added` and `deltas.workspace_dependency_added`, also with `--gate all`.
 
 ## JSON contract: which fields are severity-aware
 
@@ -132,7 +132,7 @@ fallow audit --format json --quiet --gate all
 # Production code only in a monorepo workspace
 fallow audit --format json --quiet --production --workspace @app/api
 
-# Production-only health, full-tree dead-code and dupes
+# Production-only health, full-tree dead-code and duplication
 fallow audit --format json --quiet --production-health --workspace @app/api
 
 # CI mode (SARIF + fail on issues + quiet)
@@ -142,8 +142,8 @@ fallow audit --ci
 fallow audit \
   --dead-code-baseline fallow-baselines/dead-code.json \
   --health-baseline    fallow-baselines/health.json \
-  --dupes-baseline     fallow-baselines/dupes.json
-# Set baselines.dead_code, baselines.health and baselines.dupes in the config to use these paths for each audit.
+  --duplication-baseline     fallow-baselines/duplication.json
+# Set baselines.dead_code, baselines.health and baselines.duplication in the config to use these paths for each audit.
 # Use the analysis flags above. The global --baseline and --save-baseline flags exit with code 2 on audit.
 ```
 
@@ -193,12 +193,12 @@ fallow audit \
     "summary": { "by_rule": { "complexity": 1 } },
     "findings": [...]
   },
-  "dupes": { "schema_version": 1, "summary": { "by_rule": {} }, "findings": [] }
+  "duplication": { "schema_version": 1, "summary": { "by_rule": {} }, "findings": [] }
 }
 ```
 
 Check the exit code before you use `verdict`. A shallow clone can leave only HEAD as the automatic base. The audit then returns 2 and marks `gate_outcomes["audit-verdict"]` as `skipped`. Fetch the base history and run the audit again. A valid empty diff returns 0.
 
-The `verdict` field is always present. With the default `new-only` gate, the `attribution` object counts introduced vs inherited findings across dead code, complexity, duplication, and styling, and audit sub-results annotate individual findings with `details.introduced`. With `gate=all`, audit skips that extra base-snapshot attribution pass, so introduced/inherited counts stay `0` and per-finding `introduced` fields are omitted. A clone group where each instance lies inside a different instance of one base clone group is inherited: an edit inside one copy of a base clone (a changed line, a renamed parameter) splits the base group into smaller groups, and the change did not write that duplication. A pasted copy in a new file has no base lines, so its clone group stays introduced. A group stays introduced also when every copy holds an added line, because the change then wrote the same text into each copy. Dead code, complexity, and duplication sections follow their respective schemas from the individual commands. Each section carries its own `schema_version`, equal to the version of the `dead-code`, `health` or `dupes` envelope. The root `schema_version` changes only when a root field changes (`verdict`, `summary`, `attribution` and the other root fields). Pin the root version when you read only root fields. Pin the section version when you read a section. When `changed_files_count` is `0`, the audit runs no analysis: the verdict is `pass`, and the output omits `dead_code`, `architecture`, `health` and `dupes`. When the count is above `0`, an absent section means that its `summary.dead_code_skipped`, `summary.complexity_skipped` or `summary.duplication_skipped` flag is `true`. Read `changed_files_count` before you compare a section with the summary. Thresholds for complexity are inherited from `fallow health` config (defaults: cyclomatic 20, cognitive 15).
+The `verdict` field is always present. With the default `new-only` gate, the `attribution` object counts introduced vs inherited findings across dead code, complexity, duplication, and styling, and audit sub-results annotate individual findings with `details.introduced`. With `gate=all`, audit skips that extra base-snapshot attribution pass, so introduced/inherited counts stay `0` and per-finding `introduced` fields are omitted. A clone group where each instance lies inside a different instance of one base clone group is inherited: an edit inside one copy of a base clone (a changed line, a renamed parameter) splits the base group into smaller groups, and the change did not write that duplication. A pasted copy in a new file has no base lines, so its clone group stays introduced. A group stays introduced also when every copy holds an added line, because the change then wrote the same text into each copy. Dead code, complexity, and duplication sections follow their respective schemas from the individual commands. Each section carries its own `schema_version`, equal to the version of the `dead-code`, `health` or `duplication` envelope. The root `schema_version` changes only when a root field changes (`verdict`, `summary`, `attribution` and the other root fields). Pin the root version when you read only root fields. Pin the section version when you read a section. When `changed_files_count` is `0`, the audit runs no analysis: the verdict is `pass`, and the output omits `dead_code`, `architecture`, `health` and `duplication`. When the count is above `0`, an absent section means that its `summary.dead_code_skipped`, `summary.complexity_skipped` or `summary.duplication_skipped` flag is `true`. Read `changed_files_count` before you compare a section with the summary. Thresholds for complexity are inherited from `fallow health` config (defaults: cyclomatic 20, cognitive 15).
 
 Audit materializes a snapshot of the base ref to compare against. The snapshot is not a registered git worktree, so `git worktree list` does not show it and `git worktree prune` has nothing to clean up. When the current checkout has `node_modules`, audit links it into the snapshot so tsconfig `extends` chains into installed packages and path aliases resolve like the working tree. Audit keeps the snapshot in a per-user temp directory and reuses it on the next run against the same base commit. All linked worktrees of one repository share the snapshot. Each changed-code audit reclaims cached snapshots that are older than `audit.cacheMaxAgeDays` (default `30`). It then removes the least recently used snapshots of the repository until the rest fit `audit.cacheMaxSizeMb` (default `10240` MiB per repository). The snapshot of the current run always stays. `fallow cache status` counts the snapshots. `fallow cache prune --dry-run` shows each decision, `--max-age-days` and `--max-size-mb` override the limits for one run, and `fallow cache clear --root <path> --yes` deletes the snapshots of one project.

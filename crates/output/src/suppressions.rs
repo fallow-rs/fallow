@@ -64,7 +64,7 @@ pub struct SuppressionInventorySummary {
     /// The dead-code stale check skips non-core marker kinds (such as
     /// `code-duplication`, `complexity`, or dependency kinds), so this count
     /// leaves them out and `stale_unchecked_kinds` lists every present skipped
-    /// kind. `fallow dupes` reports stale `code-duplication` markers.
+    /// kind. `fallow duplication` reports stale `code-duplication` markers.
     pub stale: usize,
     /// Suppression kinds whose staleness could not be fully checked in this
     /// run.
@@ -128,7 +128,7 @@ pub struct SuppressionInventoryEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_line: Option<u32>,
     /// What is wrong with a range marker. A marker with a problem has no
-    /// effect. Present only on such a marker; `fallow dupes` reports it too.
+    /// effect. Present only on such a marker; `fallow duplication` reports it too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<fallow_types::suppress::RangeMarkerProblemKind>,
     /// How the suppression was authored. `"comment"` in v1; `"jsdoc_tag"` is

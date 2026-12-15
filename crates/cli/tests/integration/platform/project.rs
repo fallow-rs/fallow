@@ -126,7 +126,7 @@ pub fn generate(seed: u64) -> Project {
     project
 }
 
-/// The same function body in each copy, so `dupes` reports one clone group.
+/// The same function body in each copy, so `duplication` reports one clone group.
 fn repeated_block(copy: usize, indent: &str, blank_line: bool) -> String {
     let gap = if blank_line { "\n" } else { "" };
     format!(

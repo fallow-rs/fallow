@@ -1086,7 +1086,7 @@ pub fn render_health_score(lines: &mut Vec<String>, report: &fallow_output::Heal
     if p.duplication.is_some_and(|dp| dp >= 5.0) {
         lines.push(format!(
             "  {}",
-            "Tip: add \"dist\" or \"__generated__\" to duplicates.ignore in your config to exclude from duplication analysis"
+            "Tip: add \"dist\" or \"__generated__\" to duplication.ignore in your config to exclude from duplication analysis"
                 .dimmed()
         ));
     }

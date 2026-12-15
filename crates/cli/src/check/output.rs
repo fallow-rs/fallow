@@ -506,11 +506,9 @@ pub fn run_cross_reference(
     files: &[DiscoveredFile],
     quiet: bool,
 ) {
-    let dupe_report =
-        fallow_engine::programmatic::run_dupes(fallow_engine::programmatic::CrossReferenceDupes {
-            config,
-            files,
-        });
+    let dupe_report = fallow_engine::programmatic::run_duplication(
+        fallow_engine::programmatic::CrossReferenceDuplication { config, files },
+    );
     let cross_ref =
         fallow_engine::cross_reference::cross_reference(&dupe_report, unfiltered_results);
 
@@ -593,7 +591,7 @@ mod tests {
             effect: fallow_config::EffectConfig::default(),
             test_only_exports: fallow_config::TestOnlyExportsConfig::default(),
             low_signal_tests: fallow_config::LowSignalTestsConfig::default(),
-            duplicates: fallow_config::DuplicatesConfig::default(),
+            duplication: fallow_config::DuplicationConfig::default(),
             similar_code: fallow_config::SimilarCodeConfig::default(),
             mutation: fallow_config::MutationConfig::default(),
             health: fallow_config::HealthConfig::default(),

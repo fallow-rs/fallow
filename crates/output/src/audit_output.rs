@@ -45,9 +45,9 @@ pub struct AuditSummary {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub complexity_skipped: bool,
     /// True when the audit selection skips the duplication sub-analysis: by
-    /// `--only-analyses`, `--skip-analyses`, `audit.dupes = false` or `AuditOptions`. The
-    /// config key `duplicates.enabled = false` also skips it, unless
-    /// `audit.dupes`, a flag or an option selects it. The clone-group counts
+    /// `--only-analyses`, `--skip-analyses`, `audit.duplication = false` or `AuditOptions`. The
+    /// config key `duplication.enabled = false` also skips it, unless
+    /// `audit.duplication`, a flag or an option selects it. The clone-group counts
     /// are then 0 and do not mean a clean result. A skip sets this field also
     /// when `changed_files_count` is 0. Omitted when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -321,7 +321,7 @@ where
         .map(serde_json::to_value)
         .transpose()?
         .map(|mut section| {
-            crate::insert_section_schema_version(&mut section, crate::DUPES_SCHEMA_VERSION);
+            crate::insert_section_schema_version(&mut section, crate::DUPLICATION_SCHEMA_VERSION);
             section
         });
     let complexity = input
@@ -492,7 +492,7 @@ pub fn build_audit_sarif(input: AuditSarifOutputInput<'_>) -> serde_json::Value 
         crate::extend_sarif_runs_with_duplication(
             &mut all_runs,
             duplication,
-            crate::SARIF_CATEGORY_AUDIT_DUPES,
+            crate::SARIF_CATEGORY_AUDIT_DUPLICATION,
         );
     }
 
@@ -634,7 +634,7 @@ pub fn build_audit_codeclimate(input: AuditCodeClimateOutputInput) -> serde_json
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fallow_types::duplicates::DuplicationReport;
+    use fallow_types::duplication::DuplicationReport;
 
     fn header_input() -> AuditJsonHeaderInput {
         AuditJsonHeaderInput {
@@ -731,7 +731,7 @@ mod tests {
 
         assert_eq!(
             value["duplication"]["schema_version"],
-            crate::DUPES_SCHEMA_VERSION
+            crate::DUPLICATION_SCHEMA_VERSION
         );
         assert_eq!(
             value["complexity"]["schema_version"],
@@ -749,9 +749,9 @@ mod tests {
     #[test]
     fn audit_sarif_combines_runs_and_duplication_run() {
         let duplication = DuplicationReport {
-            clone_groups: vec![fallow_types::duplicates::CloneGroup {
+            clone_groups: vec![fallow_types::duplication::CloneGroup {
                 instances: vec![
-                    fallow_types::duplicates::CloneInstance {
+                    fallow_types::duplication::CloneInstance {
                         is_symlink: false,
                         file: "src/a.ts".into(),
                         start_line: 1,
@@ -761,7 +761,7 @@ mod tests {
                         fragment: "duplicated();".to_string(),
                         added: None,
                     },
-                    fallow_types::duplicates::CloneInstance {
+                    fallow_types::duplication::CloneInstance {
                         is_symlink: false,
                         file: "src/b.ts".into(),
                         start_line: 1,
@@ -775,7 +775,7 @@ mod tests {
                 token_count: 40,
                 line_count: 12,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                location: fallow_types::duplication::CloneLocation::Source,
             }],
             ..DuplicationReport::default()
         };
@@ -807,7 +807,7 @@ mod tests {
         let run = &value["runs"][1];
         assert_eq!(
             run["automationDetails"]["id"],
-            crate::SARIF_CATEGORY_AUDIT_DUPES
+            crate::SARIF_CATEGORY_AUDIT_DUPLICATION
         );
         assert_eq!(
             run["tool"]["driver"]["rules"][0]["id"],

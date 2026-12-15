@@ -3,24 +3,24 @@
 //! a selection key itself can apply another precedence, so these tests reject
 //! each such read outside the `fallow-config` crate.
 //!
-//! The selection keys are `duplicates.enabled` and the `audit.deadCode`,
-//! `audit.health` and `audit.dupes` keys.
+//! The selection keys are `duplication.enabled` and the `audit.deadCode`,
+//! `audit.health` and `audit.duplication` keys.
 //!
 //! Two checks cover the keys:
-//! - A text needle finds `.duplicates.enabled` in every Rust file, test files
+//! - A text needle finds `.duplication.enabled` in every Rust file, test files
 //!   and macro bodies included.
 //! - A syntax visitor finds each read of a selection key in production code.
 //!
 //! The visitor knows that a binding holds a config section from one of these:
 //! - the declared type of the binding,
 //! - an untyped `let` whose value is a section, such as `config.audit`,
-//! - a destructure of a `duplicates` or `audit` field, such as
-//!   `let ResolvedConfig { duplicates, .. } = config`,
+//! - a destructure of a `duplication` or `audit` field, such as
+//!   `let ResolvedConfig { duplication, .. } = config`,
 //! - an untyped closure parameter of a method on a value that wraps a
-//!   section, such as `config.map(|c| &c.audit).and_then(|audit| audit.dupes)`.
+//!   section, such as `config.map(|c| &c.audit).and_then(|audit| audit.duplication)`.
 //!
 //! Known limit: the visitor cannot see the return type of a method, so
-//! `let audit = config.audit_section(); audit.dupes` passes the guard.
+//! `let audit = config.audit_section(); audit.duplication` passes the guard.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use syn::visit::{self, Visit};
@@ -45,8 +45,8 @@ const TEST_OWNERS: &[SelectionKeyOwner] = &[SelectionKeyOwner {
 }];
 
 #[test]
-fn only_the_config_crate_reads_the_duplicates_enabled_field() {
-    let needle = concat!(".duplicates", ".enabled");
+fn only_the_config_crate_reads_the_duplication_enabled_field() {
+    let needle = concat!(".duplication", ".enabled");
     let offenders: Vec<String> = rust_sources_under(["crates"])
         .into_iter()
         .filter(|source_path| !source_path.starts_with("crates/config/"))
@@ -305,7 +305,7 @@ fn selection_key_reads(source: &str) -> syn::Result<Vec<String>> {
 #[derive(Clone, Copy)]
 enum Section {
     Audit,
-    Duplicates,
+    Duplication,
 }
 
 impl Section {
@@ -314,7 +314,7 @@ impl Section {
     fn from_field(name: &str) -> Option<Self> {
         match name {
             "audit" => Some(Self::Audit),
-            "duplicates" => Some(Self::Duplicates),
+            "duplication" => Some(Self::Duplication),
             _ => None,
         }
     }
@@ -333,8 +333,8 @@ impl Section {
         let name = path.segments.last()?.ident.to_string();
         if name.ends_with("AuditConfig") {
             Some(Self::Audit)
-        } else if name.ends_with("DuplicatesConfig") {
-            Some(Self::Duplicates)
+        } else if name.ends_with("DuplicationConfig") {
+            Some(Self::Duplication)
         } else {
             None
         }
@@ -342,8 +342,8 @@ impl Section {
 
     fn covers(self, field: &str) -> bool {
         match self {
-            Self::Audit => matches!(field, "dead_code" | "health" | "dupes"),
-            Self::Duplicates => field == "enabled",
+            Self::Audit => matches!(field, "dead_code" | "health" | "duplication"),
+            Self::Duplication => field == "enabled",
         }
     }
 }
@@ -707,8 +707,8 @@ fn reads(source: &str) -> Vec<String> {
 
 #[test]
 fn guard_flags_a_read_through_an_untyped_section_binding() {
-    let source = "fn f(config: FallowConfig) -> bool { let audit_cfg = config.audit; audit_cfg.dupes.is_some() }";
-    assert_eq!(reads(source), ["1: audit_cfg.dupes"]);
+    let source = "fn f(config: FallowConfig) -> bool { let audit_cfg = config.audit; audit_cfg.duplication.is_some() }";
+    assert_eq!(reads(source), ["1: audit_cfg.duplication"]);
 }
 
 #[test]
@@ -721,45 +721,47 @@ fn guard_flags_a_read_through_a_typed_binding() {
 fn guard_flags_a_read_through_a_section_field() {
     // The split literal keeps the text needle quiet on this file.
     let source = concat!(
-        "fn f(config: &ResolvedConfig) -> bool { config.duplicates",
+        "fn f(config: &ResolvedConfig) -> bool { config.duplication",
         ".enabled && config.audit.dead_code.is_none() }"
     );
     assert_eq!(
         reads(source),
-        ["1: duplicates.enabled", "1: audit.dead_code"]
+        ["1: duplication.enabled", "1: audit.dead_code"]
     );
 }
 
 #[test]
 fn guard_flags_a_read_inside_a_macro() {
-    let source = "fn f(config: &FallowConfig) -> bool { let audit_cfg = &config.audit; matches!(audit_cfg.dupes, Some(false)) }";
-    assert_eq!(reads(source), ["1: audit_cfg.dupes"]);
+    let source = "fn f(config: &FallowConfig) -> bool { let audit_cfg = &config.audit; matches!(audit_cfg.duplication, Some(false)) }";
+    assert_eq!(reads(source), ["1: audit_cfg.duplication"]);
     let source = "fn f(config: &FallowConfig) { assert!(config.audit.health.is_none()); }";
     assert_eq!(reads(source), ["1: audit.health"]);
 }
 
 #[test]
 fn guard_flags_a_destructure_that_binds_a_key() {
-    let source = "fn f(cfg: &AuditConfig) { let AuditConfig { dupes, health: h, .. } = cfg; }";
+    let source =
+        "fn f(cfg: &AuditConfig) { let AuditConfig { duplication, health: h, .. } = cfg; }";
     assert_eq!(
         reads(source),
-        ["1: AuditConfig.dupes", "1: AuditConfig.health"]
+        ["1: AuditConfig.duplication", "1: AuditConfig.health"]
     );
-    let source = "fn f(cfg: &AuditConfig) { let AuditConfig { dupes: _, health: _, .. } = cfg; }";
+    let source =
+        "fn f(cfg: &AuditConfig) { let AuditConfig { duplication: _, health: _, .. } = cfg; }";
     assert!(reads(source).is_empty());
 }
 
 #[test]
 fn guard_does_not_flag_a_struct_literal_write() {
-    let source = "fn f() -> DuplicatesConfig { DuplicatesConfig { enabled: true, ..DuplicatesConfig::default() } }";
+    let source = "fn f() -> DuplicationConfig { DuplicationConfig { enabled: true, ..DuplicationConfig::default() } }";
     assert!(reads(source).is_empty());
 }
 
 #[test]
 fn guard_skips_test_code() {
     let source = concat!(
-        "#[cfg(test)]\nmod tests {\n    fn f(cfg: &AuditConfig) -> bool { cfg.dupes.is_some() }\n}\n",
-        "impl X {\n    #[cfg(test)]\n    fn g(config: &FallowConfig) -> bool { config.duplicates",
+        "#[cfg(test)]\nmod tests {\n    fn f(cfg: &AuditConfig) -> bool { cfg.duplication.is_some() }\n}\n",
+        "impl X {\n    #[cfg(test)]\n    fn g(config: &FallowConfig) -> bool { config.duplication",
         ".enabled }\n}"
     );
     assert!(reads(source).is_empty());
@@ -785,30 +787,29 @@ fn guard_resolves_the_file_of_a_module_declaration() {
 
 #[test]
 fn guard_does_not_flag_fields_of_other_types() {
-    let source = "fn f(analyses: AuditAnalysisSelection, args: &AuditDispatchArgs) -> bool { analyses.dupes || args.dupes || args.health.is_some() || format!(\"{}\", analyses.dead_code).is_empty() }";
+    let source = "fn f(analyses: AuditAnalysisSelection, args: &AuditDispatchArgs) -> bool { analyses.duplication || args.duplication || args.health.is_some() || format!(\"{}\", analyses.dead_code).is_empty() }";
     assert!(reads(source).is_empty());
 }
 
 #[test]
 fn guard_flags_a_read_through_a_destructured_parent_config() {
-    let source = "fn f(config: &ResolvedConfig) -> bool { let ResolvedConfig { duplicates, .. } = config; duplicates.enabled }";
-    assert_eq!(reads(source), ["1: duplicates.enabled"]);
-    let source = "fn f(config: &FallowConfig) -> bool { let FallowConfig { audit: a, .. } = config; a.dupes.is_some() }";
-    assert_eq!(reads(source), ["1: a.dupes"]);
+    let source = "fn f(config: &ResolvedConfig) -> bool { let ResolvedConfig { duplication, .. } = config; duplication.enabled }";
+    assert_eq!(reads(source), ["1: duplication.enabled"]);
+    let source = "fn f(config: &FallowConfig) -> bool { let FallowConfig { audit: a, .. } = config; a.duplication.is_some() }";
+    assert_eq!(reads(source), ["1: a.duplication"]);
 }
 
 #[test]
 fn guard_flags_a_read_through_an_untyped_closure_parameter() {
-    let source = "fn f(config: Option<&ResolvedConfig>) -> bool { config.map(|c| &c.audit).and_then(|audit| audit.dupes).unwrap_or(true) }";
-    assert_eq!(reads(source), ["1: audit.dupes"]);
+    let source = "fn f(config: Option<&ResolvedConfig>) -> bool { config.map(|c| &c.audit).and_then(|audit| audit.duplication).unwrap_or(true) }";
+    assert_eq!(reads(source), ["1: audit.duplication"]);
     let source = "fn f(load: Option<FallowConfig>) -> Option<bool> { let audit = load.map(|config| config.audit); audit.as_ref().and_then(|a| a.health) }";
     assert_eq!(reads(source), ["1: a.health"]);
 }
 
 #[test]
 fn guard_does_not_bind_a_closure_parameter_of_another_value() {
-    let source =
-        "fn f(args: Option<&AuditDispatchArgs>) -> bool { args.map(|a| a.dupes).unwrap_or(false) }";
+    let source = "fn f(args: Option<&AuditDispatchArgs>) -> bool { args.map(|a| a.duplication).unwrap_or(false) }";
     assert!(reads(source).is_empty());
 }
 
@@ -817,11 +818,11 @@ fn guard_flags_a_read_in_an_owner_file_that_the_owner_does_not_name() {
     let owner = &TEST_OWNERS[0];
     let found = vec![
         "148: config.enabled".to_owned(),
-        "200: cfg.dupes".to_owned(),
+        "200: cfg.duplication".to_owned(),
     ];
     assert_eq!(
         unowned_reads(owner.path, found, TEST_OWNERS),
-        [format!("{}:200: cfg.dupes", owner.path)]
+        [format!("{}:200: cfg.duplication", owner.path)]
     );
     let twice = vec![
         "148: config.enabled".to_owned(),

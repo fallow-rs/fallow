@@ -444,7 +444,7 @@ fn saved_reports_preserve_native_health_duplication_and_combined_output() {
     );
     assert_saved_report_parity(
         &workspace_fixture("tests/fixtures/duplicate-code"),
-        Some("dupes"),
+        Some("duplication"),
     );
     assert_saved_report_parity(
         &workspace_fixture("tests/fixtures/complexity-project"),
@@ -464,7 +464,7 @@ fn saved_reports_preserve_native_health_duplication_and_combined_output() {
     );
     assert_saved_report_parity_with_args(
         &workspace_fixture("tests/fixtures/duplicate-code"),
-        Some("dupes"),
+        Some("duplication"),
         &["--group-by", "directory"],
     );
     assert_saved_report_parity_with_args(
@@ -487,7 +487,7 @@ const PARITY_CASES: &[(&str, &str)] = &[
         "saved_architecture_reports_match_direct_rendering",
     ),
     (
-        "dupes",
+        "duplication",
         "saved_reports_preserve_native_health_duplication_and_combined_output",
     ),
     (
@@ -567,9 +567,9 @@ fn saved_only_joins_have_no_live_render_and_a_covering_test() {
         // component of its focus score, which is not the survivor join of
         // `fallow report`.
         let live_commands: &[&str] = if *flag == "--mutation-report" {
-            &["dead-code", "dupes"]
+            &["dead-code", "duplication"]
         } else {
-            &["dead-code", "dupes", "audit"]
+            &["dead-code", "duplication", "audit"]
         };
         for command in live_commands {
             let live = run(
@@ -1379,7 +1379,7 @@ fn canonical_stdout(output: &Output, label: &str) -> String {
 /// `assert_saved_report_parity` gives the analysis commands this guarantee as
 /// a side effect: it renders each format from a fresh pipeline and compares it
 /// to the saved render. The commands here cannot be replayed through
-/// `fallow report --from`, which reads only the dead-code, dupes, health,
+/// `fallow report --from`, which reads only the dead-code, duplication, health,
 /// audit, security and combined envelopes, so they get the rerun comparison
 /// directly.
 fn assert_rerun_is_byte_identical(root: &Path, args: &[String], env: &[(&str, &str)], label: &str) {

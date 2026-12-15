@@ -300,8 +300,8 @@ const LIST_KEYS: &[ListKey] = &[
     ),
     key("health.ignore", &["health", "ignore"], Effect::Drop, false),
     key(
-        "duplicates.ignore",
-        &["duplicates", "ignore"],
+        "duplication.ignore",
+        &["duplication", "ignore"],
         Effect::Drop,
         false,
     ),
@@ -347,8 +347,8 @@ const LIST_KEYS: &[ListKey] = &[
         false,
     ),
     key(
-        "duplicates.ignoredClones",
-        &["duplicates", "ignoredClones"],
+        "duplication.ignoredClones",
+        &["duplication", "ignoredClones"],
         Effect::Hide,
         false,
     ),
@@ -379,9 +379,20 @@ pub(super) fn nested<'a>(map: &'a Map<String, Value>, path: &[&str]) -> Option<&
     current.get(*last)
 }
 
+/// A base revision can predate v4. Compare its duplication lists under the
+/// current name so a section rename alone does not count as a new exclusion.
+fn base_value<'a>(base: &'a ConfigChain, path: &[&str]) -> Lookup<'a> {
+    base.lookup(|map| match path {
+        ["duplication", field] if !map.contains_key("duplication") => {
+            nested(map, &["duplicates", field])
+        }
+        _ => nested(map, path),
+    })
+}
+
 /// The entries of one list key, `None` when an opaque source can set it.
-fn list_entries(chain: &ConfigChain, path: &[&str]) -> Option<(Vec<Value>, Option<PathBuf>)> {
-    match chain.lookup(|map| nested(map, path)) {
+fn list_entries(value: &Lookup<'_>) -> Option<(Vec<Value>, Option<PathBuf>)> {
+    match value {
         Lookup::Unknown => None,
         Lookup::Unset => Some((Vec::new(), None)),
         Lookup::Set { value, abs } => Some((
@@ -413,9 +424,9 @@ fn normalize(entry: &str) -> String {
 fn base_defaults(key: &ListKey, base: &ConfigChain) -> &'static [&'static str] {
     match key.name {
         "ignorePatterns" => fallow_config::DEFAULT_IGNORE_PATTERNS,
-        "duplicates.ignore" => {
+        "duplication.ignore" => {
             let defaults_off = matches!(
-                base.lookup(|map| nested(map, &["duplicates", "ignoreDefaults"])),
+                base_value(base, &["duplication", "ignoreDefaults"]),
                 Lookup::Set {
                     value: Value::Bool(false),
                     ..
@@ -424,7 +435,7 @@ fn base_defaults(key: &ListKey, base: &ConfigChain) -> &'static [&'static str] {
             if defaults_off {
                 &[]
             } else {
-                crate::duplicates::DUPES_DEFAULT_IGNORES
+                crate::duplication::DUPLICATION_DEFAULT_IGNORES
             }
         }
         _ => &[],
@@ -435,9 +446,10 @@ fn base_defaults(key: &ListKey, base: &ConfigChain) -> &'static [&'static str] {
 fn ignore_weakenings(base: &ConfigChain, head: &ConfigChain) -> Vec<Weakening> {
     let mut changes = Vec::new();
     for key in LIST_KEYS {
-        let (Some((base_entries, base_file)), Some((head_entries, head_file))) =
-            (list_entries(base, key.path), list_entries(head, key.path))
-        else {
+        let (Some((base_entries, base_file)), Some((head_entries, head_file))) = (
+            list_entries(&base_value(base, key.path)),
+            list_entries(&head.lookup(|map| nested(map, key.path))),
+        ) else {
             continue;
         };
         let base_list = IgnoreList::new(key, &base_entries);
@@ -950,15 +962,25 @@ mod tests {
     }
 
     #[test]
-    fn a_duplicates_entry_that_a_default_covers_reports_only_without_defaults() {
-        let head = r#"{"duplicates": {"ignore": ["src/.next/**"]}}"#;
+    fn migrating_duplication_reports_only_new_exclusions() {
+        let base = r#"{"duplicates":{"ignore":["scripts/**"],"ignoredClones":["abc"],"ignoreDefaults":false}}"#;
+        let head = r#"{"duplication":{"ignore":["scripts/**","src/.next/**"],"ignoredClones":["abc"],"ignoreDefaults":false}}"#;
+        assert_eq!(
+            single_file_hits(base, head),
+            vec![(1, "duplication.ignore: + src/.next/**".to_owned())]
+        );
+    }
+
+    #[test]
+    fn a_duplication_entry_that_a_default_covers_reports_only_without_defaults() {
+        let head = r#"{"duplication": {"ignore": ["src/.next/**"]}}"#;
         assert!(single_file_hits("{}", head).is_empty());
         assert_eq!(
             single_file_hits(
-                r#"{"duplicates": {"ignoreDefaults": false}}"#,
-                r#"{"duplicates": {"ignoreDefaults": false, "ignore": ["src/.next/**"]}}"#
+                r#"{"duplication": {"ignoreDefaults": false}}"#,
+                r#"{"duplication": {"ignoreDefaults": false, "ignore": ["src/.next/**"]}}"#
             ),
-            vec![(1, "duplicates.ignore: + src/.next/**".to_owned())]
+            vec![(1, "duplication.ignore: + src/.next/**".to_owned())]
         );
         assert!(single_file_hits("{}", r#"{"ignoreFindings": []}"#).is_empty());
     }
@@ -987,11 +1009,11 @@ mod tests {
         assert_eq!(
             single_file_hits(
                 "{}",
-                "{\n\"duplicates\": {\"ignore\": [\"scripts/**\"]},\n\"health\": {\"ignore\": [\"scripts/**\"]}\n}"
+                "{\n\"duplication\": {\"ignore\": [\"scripts/**\"]},\n\"health\": {\"ignore\": [\"scripts/**\"]}\n}"
             ),
             vec![
                 (3, "health.ignore: + scripts/**".to_owned()),
-                (2, "duplicates.ignore: + scripts/**".to_owned()),
+                (2, "duplication.ignore: + scripts/**".to_owned()),
             ]
         );
     }

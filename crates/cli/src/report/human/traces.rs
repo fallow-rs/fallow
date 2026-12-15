@@ -879,7 +879,7 @@ fn build_clone_trace_human_lines(trace: &CloneTrace, root: &Path) -> Vec<String>
     lines.push(format!(
         "  {} {}",
         "Docs:".dimmed(),
-        super::dupes::DOCS_DUPLICATION.dimmed()
+        super::duplication::DOCS_DUPLICATION.dimmed()
     ));
     lines.push(String::new());
     lines
@@ -953,7 +953,7 @@ mod tests {
         ClassMemberTrace, CloneTrace, DependencyTrace, ExportReference, ExportTrace, FileTrace,
         ReExportChain, TracedCloneGroup, TracedExport, TracedReExport,
     };
-    use fallow_types::duplicates::{CloneInstance, RefactoringKind, RefactoringSuggestion};
+    use fallow_types::duplication::{CloneInstance, RefactoringKind, RefactoringSuggestion};
     use fallow_types::trace::NamespacedExportReferences;
 
     use super::*;

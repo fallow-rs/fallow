@@ -22,7 +22,7 @@ use fallow_types::suppress::SuppressionScope;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::detect::CloneDetector;
-use super::types::{CloneGroup, DuplicatesConfig};
+use super::types::{CloneGroup, DuplicationConfig};
 use super::{TokenizedFile, near, shingle_filter};
 use crate::suppress::{Rule, Suppression};
 
@@ -72,7 +72,7 @@ impl StaleMarkerCheck {
         files: &[TokenizedFile],
         small_files: &[(PathBuf, Vec<Suppression>)],
         focus_files: Option<&FxHashSet<PathBuf>>,
-        config: &DuplicatesConfig,
+        config: &DuplicationConfig,
     ) -> Self {
         let usage = if config.check_stale_markers {
             MarkerUsage::collect(files, small_files, focus_files)
@@ -93,7 +93,7 @@ impl StaleMarkerCheck {
         mut self,
         groups: &[CloneGroup],
         detector: &CloneDetector,
-        config: &DuplicatesConfig,
+        config: &DuplicationConfig,
     ) -> Vec<StaleSuppression> {
         self.usage.record(groups);
         if let Some(corpus) = self.check_corpus {
@@ -286,7 +286,7 @@ fn corpus_hides_tokens(files: &[TokenizedFile]) -> bool {
 fn check_pass_corpus(
     files: &[TokenizedFile],
     marker_files: &FxHashSet<PathBuf>,
-    config: &DuplicatesConfig,
+    config: &DuplicationConfig,
 ) -> Vec<TokenizedFile> {
     // Near detection recomputes semantic hashes that can match even when exact
     // token hashes share no shingle, so keep the full unmasked corpus.
@@ -314,7 +314,7 @@ fn run_check_pass(
     mut corpus: Vec<TokenizedFile>,
     focus: &FxHashSet<PathBuf>,
     detector: &CloneDetector,
-    config: &DuplicatesConfig,
+    config: &DuplicationConfig,
 ) {
     let normalization = super::normalize::NormalizationPlan::from(
         fallow_config::ResolvedNormalization::resolve(config.mode, &config.normalization),

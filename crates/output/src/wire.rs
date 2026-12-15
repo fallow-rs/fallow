@@ -188,7 +188,7 @@ const HEALTH: &[(&str, &str)] = &[
     ("styling_findings", "styling"),
     ("prop_drilling_chains", "prop-drilling"),
 ];
-const DUPES: &[(&str, &str)] = &[
+const DUPLICATION: &[(&str, &str)] = &[
     ("clone_groups", "code-duplication"),
     ("stale_suppressions", "stale-suppression"),
 ];
@@ -204,7 +204,7 @@ fn is_check(kind: &str) -> bool {
 fn families(kind: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
     let extra = match kind {
         "health" => HEALTH,
-        "dupes" => DUPES,
+        "duplication" => DUPLICATION,
         "security" => SECURITY,
         _ => &[],
     };
@@ -275,7 +275,7 @@ fn project_section(body: &mut Object, kind: &str) -> Counts {
 const SECTIONS: &[(&str, &str)] = &[
     ("dead_code", "dead-code"),
     ("architecture", "architecture"),
-    ("dupes", "dupes"),
+    ("duplication", "duplication"),
     ("health", "health"),
 ];
 
@@ -336,7 +336,6 @@ fn split_architecture(root: &mut Object) {
 
 fn project_sections(root: &mut Object) {
     rename(root, "check", "dead_code");
-    rename(root, "duplication", "dupes");
     rename(root, "complexity", "health");
     if let Some(meta) = root.get_mut("_meta").and_then(Value::as_object_mut) {
         rename(meta, "check", "dead_code");
@@ -420,7 +419,7 @@ pub fn into_report(mut value: Value) -> Value {
         | "dead-code-grouped"
         | "architecture-grouped"
         | "health"
-        | "dupes"
+        | "duplication"
         | "security" => {
             project_section(root, &kind);
         }
@@ -449,7 +448,7 @@ pub fn render_version(kind: &str) -> u32 {
     match kind {
         "dead-code" | "dead-code-grouped" => 13,
         "architecture" | "architecture-grouped" => 4,
-        "dupes" => 10,
+        "duplication" => 10,
         "health" => 14,
         "combined" => 16,
         "audit" => 15,
@@ -492,7 +491,7 @@ fn restore_rows(body: &mut Object, kind: &str) -> Result<Counts, String> {
             return Err("invalid finding details".into());
         };
         details = fields;
-        if !matches!(kind, "dupes" | "health") {
+        if !matches!(kind, "duplication" | "health") {
             details.insert("finding_id".into(), Value::String(finding_id));
         }
         details.insert("actions".into(), Value::Array(actions));
@@ -684,8 +683,41 @@ pub fn read_similar_code(bytes: &[u8]) -> Result<crate::SimilarCodeOutput, Strin
         .map_err(|error| format!("invalid similar-code candidate envelope: {error}"))
 }
 
+fn read_v3_report(root: &mut Object) -> Result<(), String> {
+    if let Some(section) = root.remove("dupes")
+        && root.insert("duplication".into(), section).is_some()
+    {
+        return Err("Conflicting dupes and duplication report sections".into());
+    }
+    if root.get("kind").and_then(Value::as_str) == Some("dupes") {
+        root.insert("kind".into(), "duplication".into());
+    }
+    if root
+        .get("type_aware")
+        .is_some_and(|v| v.get("enabled").is_some())
+        || has_report_rows(root)
+        || SECTIONS.iter().any(|(key, _)| {
+            root.get(*key)
+                .and_then(Value::as_object)
+                .is_some_and(has_report_rows)
+        })
+        || root
+            .get("groups")
+            .and_then(Value::as_array)
+            .is_some_and(|groups| {
+                groups
+                    .iter()
+                    .filter_map(Value::as_object)
+                    .any(has_report_rows)
+            })
+    {
+        return Err("missing report protocol_version".into());
+    }
+    Ok(())
+}
+
 /// Read a saved report into the model shared by the live renderers.
-/// Reports without a protocol header go through the v3 reader unchanged.
+/// Only the v3 reader accepts the legacy duplication names.
 ///
 /// # Errors
 /// Reject unknown versions, incomplete findings and inconsistent counts.
@@ -694,29 +726,11 @@ pub fn read_report(value: &mut Value) -> Result<(), String> {
         return Ok(());
     };
     let Some(protocol) = root.remove("protocol_version") else {
-        if root
-            .get("type_aware")
-            .is_some_and(|v| v.get("enabled").is_some())
-            || has_report_rows(root)
-            || SECTIONS.iter().any(|(key, _)| {
-                root.get(*key)
-                    .and_then(Value::as_object)
-                    .is_some_and(has_report_rows)
-            })
-            || root
-                .get("groups")
-                .and_then(Value::as_array)
-                .is_some_and(|groups| {
-                    groups
-                        .iter()
-                        .filter_map(Value::as_object)
-                        .any(has_report_rows)
-                })
-        {
-            return Err("missing report protocol_version".into());
-        }
-        return Ok(());
+        return read_v3_report(root);
     };
+    if root.contains_key("dupes") || root.get("kind").and_then(Value::as_str) == Some("dupes") {
+        return Err("The report uses `dupes`. Use `duplication`.".into());
+    }
     if protocol != REPORT_PROTOCOL_VERSION || root.get("schema_version") != Some(&json!(1)) {
         return Err("unsupported report protocol or schema version. Use the Fallow version that wrote the report.".into());
     }
@@ -752,7 +766,6 @@ pub fn read_report(value: &mut Value) -> Result<(), String> {
                     rename(meta, "dead_code", "check");
                 }
             } else {
-                rename(root, "dupes", "duplication");
                 rename(root, "health", "complexity");
             }
             root.insert("schema_version".into(), json!(render_version(&kind)));
@@ -761,7 +774,7 @@ pub fn read_report(value: &mut Value) -> Result<(), String> {
         | "architecture"
         | "dead-code-grouped"
         | "architecture-grouped"
-        | "dupes"
+        | "duplication"
         | "health"
         | "security" => {
             restore_section(root, &kind)?;
@@ -772,7 +785,7 @@ pub fn read_report(value: &mut Value) -> Result<(), String> {
 }
 
 /// Publish the view of a loaded duplication baseline at the root of a
-/// `dupes` section, where the standalone `dupes` envelope carries the same
+/// `duplication` section, where the standalone `duplication` envelope carries the same
 /// key. The section payload is the report alone, so the key is inserted into
 /// the serialized value, as the CLI does.
 ///

@@ -1,9 +1,10 @@
-use crate::check::CheckResultFlags;
-use crate::check::PrintCheckFlags;
-use crate::dupes::DupesRenderFlags;
+use crate::check::{CheckResultFlags, PrintCheckFlags};
+use crate::duplication::{
+    DuplicationRenderFlags, DuplicationRenderOptions, DuplicationResult, print_duplication_result,
+};
 use crate::health::HealthPrintFlags;
 use fallow_engine::audit::{audit_keys, audit_run};
-use fallow_engine::duplicates::EngineCloneMetadata;
+use fallow_engine::duplication::{CloneFingerprintSet, EngineCloneMetadata};
 use std::io::IsTerminal;
 use std::process::ExitCode;
 
@@ -12,7 +13,7 @@ use fallow_config::{AuditGate, OutputFormat, Severity};
 use fallow_output::audit_output::{
     AuditJsonHeaderInput, AuditJsonOutputInput, AuditSarifOutputInput,
 };
-use fallow_output::dupes_output::DupesReportPayload;
+use fallow_output::duplication_output::DuplicationReportPayload;
 use fallow_output::{
     AUDIT_SCHEMA_VERSION, AuditDisplayGate, AuditDisplaySeverity, AuditStylingContextLabelInput,
     PrDecisionConclusion,
@@ -28,7 +29,7 @@ use crate::report::sink::outln;
 
 use super::keys::{
     annotate_dead_code_json, annotate_domain_demotions_json, annotate_domain_json,
-    annotate_dupes_json, annotate_health_json, annotate_stale_suppressions_json,
+    annotate_duplication_json, annotate_health_json, annotate_stale_suppressions_json,
 };
 use super::{AuditResult, AuditSummary, AuditVerdict, DupeDemotionDiffSource};
 use complexity_notes::worsened_class_label;
@@ -175,9 +176,9 @@ fn audit_loaded_any_baseline(result: &AuditResult) -> bool {
         .as_ref()
         .is_some_and(|check| check.baseline_staleness.is_some())
         || result
-            .dupes
+            .duplication
             .as_ref()
-            .is_some_and(|dupes| dupes.baseline_staleness.is_some())
+            .is_some_and(|duplication| duplication.baseline_staleness.is_some())
         || result
             .health
             .as_ref()
@@ -270,14 +271,10 @@ fn audit_render_root(result: &AuditResult) -> std::path::PathBuf {
     result
         .check
         .as_ref()
-        .map(|check| check.config.root.clone())
-        .or_else(|| {
-            result
-                .health
-                .as_ref()
-                .map(|health| health.config.root.clone())
-        })
-        .or_else(|| result.dupes.as_ref().map(|dupes| dupes.config.root.clone()))
+        .map(|r| &r.config.root)
+        .or_else(|| result.health.as_ref().map(|r| &r.config.root))
+        .or_else(|| result.duplication.as_ref().map(|r| &r.config.root))
+        .cloned()
         .unwrap_or_else(|| std::path::PathBuf::from("."))
 }
 
@@ -398,9 +395,9 @@ fn audit_baseline_advisory(result: &AuditResult) -> Option<String> {
         );
     }
     if let Some(staleness) = result
-        .dupes
+        .duplication
         .as_ref()
-        .and_then(|dupes| dupes.baseline_staleness.as_ref())
+        .and_then(|duplication| duplication.baseline_staleness.as_ref())
     {
         sections.insert(
             "duplication".to_owned(),
@@ -455,7 +452,7 @@ fn print_audit_human(result: &AuditResult, quiet: bool, explain: bool, output: O
     let has_health_findings = quiet::complexity_section_has_rows(result, quiet);
     let has_dupe_groups = result.summary.duplication_clone_groups > 0;
     // Styling is verdict-neutral but must still surface when it is the ONLY
-    // signal (a project clean of dead-code/complexity/dupes but with styling
+    // signal (a project clean of dead-code/complexity/duplication but with styling
     // candidates), else the styling summary is invisible on the common case.
     let has_styling = result.health.as_ref().is_some_and(|h| {
         !h.report.styling_findings.is_empty()
@@ -480,9 +477,9 @@ fn print_audit_human(result: &AuditResult, quiet: bool, explain: bool, output: O
         print_audit_workspace_changes_section(result, show_headers);
     }
 
-    if !has_dupe_groups && let Some(ref dupes) = result.dupes {
-        crate::dupes::print_default_ignore_note(dupes, quiet);
-        crate::dupes::print_audit_min_occurrences_note(dupes, quiet);
+    if !has_dupe_groups && let Some(ref duplication) = result.duplication {
+        crate::duplication::print_default_ignore_note(duplication, quiet);
+        crate::duplication::print_audit_min_occurrences_note(duplication, quiet);
     }
 
     print_audit_edited_accepted_clones(result);
@@ -508,11 +505,11 @@ pub fn print_audit_findings(result: &AuditResult, quiet: bool, explain: bool, sh
     }
 
     if result.summary.duplication_clone_groups > 0
-        && let Some(ref dupes) = result.dupes
+        && let Some(ref duplication) = result.duplication
     {
-        print_audit_duplication_section(dupes, quiet, explain, show_headers);
+        print_audit_duplication_section(duplication, quiet, explain, show_headers);
         if explain {
-            print_audit_demoted_groups(result, dupes);
+            print_audit_demoted_groups(result, duplication);
         }
     }
 
@@ -631,7 +628,7 @@ fn print_audit_dead_code_section(
 }
 
 fn print_audit_duplication_section(
-    dupes: &crate::dupes::DupesResult,
+    duplication: &DuplicationResult,
     quiet: bool,
     explain: bool,
     show_headers: bool,
@@ -640,9 +637,9 @@ fn print_audit_duplication_section(
         show_headers,
         "── Duplication ────────────────────────────────────",
     );
-    let _ = crate::dupes::print_dupes_result(&crate::dupes::DupesRenderOptions {
-        result: dupes,
-        flags: fallow_types::flag_set!(DupesRenderFlags {
+    let _ = print_duplication_result(&DuplicationRenderOptions {
+        result: duplication,
+        flags: fallow_types::flag_set!(DuplicationRenderFlags {
             QUIET: quiet,
             EXPLAIN: explain,
             SUMMARY_HEADING: true,
@@ -651,11 +648,8 @@ fn print_audit_duplication_section(
     });
 }
 
-/// One line for each accepted clone that the change edited in every copy.
-/// The `duplicates.ignoredClones` entry still accepts the clone in the audit,
-/// but `fallow dupes` matches the entry by text, so the config needs the new
-/// keys (issue #4968). The line prints also under `--quiet`, because the
-/// config change is an action.
+/// Show replacement keys even with `--quiet`. Audit accepts edited copies,
+/// but `fallow duplication` needs the new text fingerprints in `duplication.ignoredClones`.
 fn print_audit_edited_accepted_clones(result: &AuditResult) {
     let Some(comparison) = result.comparison.as_ref() else {
         return;
@@ -669,7 +663,7 @@ fn print_audit_edited_accepted_clones(result: &AuditResult) {
         outln!(
             "  {}",
             format!(
-                "edited accepted clone: duplicates.ignoredClones entry {} still accepts it in this audit; replace it with {}",
+                "edited accepted clone: duplication.ignoredClones entry {} still accepts it in this audit; replace it with {}",
                 region.accepted_by.join(", "),
                 region.ignore_hint.join(", ")
             )
@@ -678,10 +672,8 @@ fn print_audit_edited_accepted_clones(result: &AuditResult) {
     }
 }
 
-/// Per-group demotion detail under `--explain`: one line per introduced clone
-/// group the new-only gate reclassified as inherited, capped like the clone
-/// listing, plus one line naming the diff that decided it (issue #2220).
-fn print_audit_demoted_groups(result: &AuditResult, dupes: &crate::dupes::DupesResult) {
+/// Show which diff made each introduced clone count as inherited.
+fn print_audit_demoted_groups(result: &AuditResult, duplication: &DuplicationResult) {
     let Some(comparison) = result.comparison.as_ref() else {
         return;
     };
@@ -692,22 +684,21 @@ fn print_audit_demoted_groups(result: &AuditResult, dupes: &crate::dupes::DupesR
         outln!("  {}", "demotion check skipped: no diff available".dimmed());
         return;
     }
-    if comparison.dupes.demoted_count() == 0 {
+    if comparison.duplication.demoted_count() == 0 {
         return;
     }
-    let root = &dupes.config.root;
-    let fingerprints =
-        fallow_engine::duplicates::CloneFingerprintSet::from_groups(&dupes.report.clone_groups);
-    let rule = fallow_output::dupes_output::CloneDemotionReason::NoAddedLines.wire_name();
+    let root = &duplication.config.root;
+    let fingerprints = CloneFingerprintSet::from_groups(&duplication.report.clone_groups);
+    let rule = fallow_output::duplication_output::CloneDemotionReason::NoAddedLines.wire_name();
     let gate = serde_json::to_value(result.attribution.gate)
         .ok()
         .and_then(|value| value.as_str().map(str::to_owned))
         .unwrap_or_default();
-    let demoted_groups: Vec<&fallow_types::duplicates::CloneGroup> = dupes
+    let demoted_groups: Vec<&fallow_types::duplication::CloneGroup> = duplication
         .report
         .clone_groups
         .iter()
-        .zip(comparison.dupes.demoted())
+        .zip(comparison.duplication.demoted())
         .filter_map(|(group, demoted)| demoted.then_some(group))
         .collect();
     let cap = crate::report::MAX_CLONE_GROUPS;
@@ -1215,7 +1206,7 @@ fn print_audit_inherited_note(result: &AuditResult) {
 fn print_audit_demotion_note(result: &AuditResult) {
     let demoted = result.comparison.as_ref().map_or(0, |comparison| {
         if comparison.dupe_regions.regions().is_empty() {
-            comparison.dupes.demoted_count()
+            comparison.duplication.demoted_count()
         } else {
             comparison.dupe_regions.demoted_count()
         }
@@ -1261,9 +1252,9 @@ pub(super) fn build_audit_json_output(result: &AuditResult) -> Result<serde_json
         _ => None,
     };
     let duplication = result
-        .dupes
+        .duplication
         .as_ref()
-        .map(|dupes| build_audit_duplication_json(result, dupes))
+        .map(|duplication| build_audit_duplication_json(result, duplication))
         .transpose()?;
     let complexity = match (result.health.as_ref(), health_report.as_ref()) {
         (Some(health), Some(report)) => {
@@ -1390,39 +1381,46 @@ fn build_audit_dead_code_json_with_results(
 pub fn insert_audit_duplication_json(
     obj: &mut serde_json::Map<String, serde_json::Value>,
     result: &AuditResult,
-    dupes: &crate::dupes::DupesResult,
+    duplication: &DuplicationResult,
 ) -> Result<(), ExitCode> {
-    let json = build_audit_duplication_json(result, dupes)?;
+    let json = build_audit_duplication_json(result, duplication)?;
     obj.insert("duplication".into(), json);
     Ok(())
 }
 
 fn build_audit_duplication_json(
     result: &AuditResult,
-    dupes: &crate::dupes::DupesResult,
+    duplication: &DuplicationResult,
 ) -> Result<serde_json::Value, ExitCode> {
-    let mut payload = DupesReportPayload::<EngineCloneMetadata>::from_report(&dupes.report);
+    let mut payload =
+        DuplicationReportPayload::<EngineCloneMetadata>::from_report(&duplication.report);
     for finding in &mut payload.clone_groups {
         finding.effective_severity =
-            audit_run::clone_group_effective_severity(&dupes.config, &finding.group);
+            audit_run::clone_group_effective_severity(&duplication.config, &finding.group);
     }
     match serde_json::to_value(&payload) {
         Ok(mut json) => {
-            let root_prefix = format!("{}/", dupes.config.root.display());
+            let root_prefix = format!("{}/", duplication.config.root.display());
             report::strip_root_prefix(&mut json, &root_prefix);
-            insert_duplication_baseline_staleness(&mut json, dupes);
+            insert_duplication_baseline_staleness(&mut json, duplication);
             if let Some(ref base) = result.base_snapshot {
                 if let Some(comparison) = result.comparison.as_ref() {
-                    annotate_domain_json(&mut json, "clone_groups", comparison.dupes.introduced());
+                    let clones = &comparison.duplication;
+                    annotate_domain_json(&mut json, "clone_groups", clones.introduced());
                     annotate_domain_demotions_json(
                         &mut json,
                         "clone_groups",
-                        comparison.dupes.demoted(),
-                        fallow_output::dupes_output::CloneDemotionReason::NoAddedLines,
+                        clones.demoted(),
+                        fallow_output::duplication_output::CloneDemotionReason::NoAddedLines,
                     );
                     comparison.dupe_regions.annotate_json(&mut json);
                 } else {
-                    annotate_dupes_json(&mut json, &dupes.report, &dupes.config.root, &base.dupes);
+                    annotate_duplication_json(
+                        &mut json,
+                        &duplication.report,
+                        &duplication.config.root,
+                        &base.duplication,
+                    );
                 }
             }
             Ok(json)
@@ -1435,20 +1433,20 @@ fn build_audit_duplication_json(
 }
 
 /// Publish the duplication sub-pass's view of its loaded baseline at the audit
-/// `duplication` section root, where the standalone `dupes` envelope carries
+/// `duplication` section root, where the standalone `duplication` envelope carries
 /// the same key.
 ///
 /// Inserted into the serialized value rather than added to
-/// `DupesReportPayload`, because that payload is `serde(flatten)`ed into
-/// `DupesOutput`, which owns a `baseline_staleness` of its own: a typed member
+/// `DuplicationReportPayload`, because that payload is `serde(flatten)`ed into
+/// `DuplicationOutput`, which owns a `baseline_staleness` of its own: a typed member
 /// would put two keys of that name at the standalone envelope root. The audit
 /// section is built from the payload alone and never flows through the
 /// envelope, so this is the only carrier it has.
 fn insert_duplication_baseline_staleness(
     json: &mut serde_json::Value,
-    dupes: &crate::dupes::DupesResult,
+    duplication: &DuplicationResult,
 ) {
-    let Some(loaded) = dupes.baseline_staleness.as_ref() else {
+    let Some(loaded) = duplication.baseline_staleness.as_ref() else {
         return;
     };
     let Some(object) = json.as_object_mut() else {
@@ -1516,9 +1514,9 @@ fn audit_next_steps(result: &AuditResult) -> Vec<fallow_types::output::NextStep>
 /// audit, so both give the same levels.
 fn audit_clone_sarif_grades(
     result: &AuditResult,
-    dupes: &crate::dupes::DupesResult,
+    duplication: &DuplicationResult,
 ) -> Vec<fallow_output::CloneGroupSarifGrade> {
-    let Ok(duplication) = build_audit_duplication_json(result, dupes) else {
+    let Ok(duplication) = build_audit_duplication_json(result, duplication) else {
         return Vec::new();
     };
     fallow_output::audit_clone_sarif_grades(
@@ -1540,19 +1538,18 @@ fn print_audit_sarif(result: &AuditResult) -> ExitCode {
         .as_ref()
         .map(|health| report::api_health_sarif_document(&health.report, &health.config.root));
     let clone_grades = result
-        .dupes
+        .duplication
         .as_ref()
-        .map(|dupes| audit_clone_sarif_grades(result, dupes))
+        .map(|duplication| audit_clone_sarif_grades(result, duplication))
         .unwrap_or_default();
     let combined = fallow_output::audit_output::build_audit_sarif(AuditSarifOutputInput {
         dead_code: check_sarif.as_ref(),
-        duplication: result
-            .dupes
-            .as_ref()
-            .map(|dupes| fallow_output::DuplicationSarifInput {
+        duplication: result.duplication.as_ref().map(|duplication| {
+            fallow_output::DuplicationSarifInput {
                 audit: Some(&clone_grades),
-                ..report::api_duplication_sarif_input(&dupes.report, &dupes.config.root)
-            }),
+                ..report::api_duplication_sarif_input(&duplication.report, &duplication.config.root)
+            }
+        }),
         health: health_sarif.as_ref(),
         diff_risk: Some(&result.diff_risk),
     });

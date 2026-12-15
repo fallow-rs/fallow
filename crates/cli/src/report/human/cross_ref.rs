@@ -97,7 +97,7 @@ mod tests {
     use super::super::plain;
     use super::*;
     use fallow_engine::cross_reference::{CombinedFinding, CrossReferenceResult, DeadCodeKind};
-    use fallow_types::duplicates::CloneInstance;
+    use fallow_types::duplication::CloneInstance;
     use std::path::PathBuf;
 
     #[test]

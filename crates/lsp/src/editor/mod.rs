@@ -11,7 +11,7 @@ use fallow_engine::change_scope::{ChangeScope, ChangeScopeRequest};
 use fallow_engine::package_baselines::PackageBaselineError;
 
 /// Editor-boundary alias for the full duplication report.
-pub type EditorDuplicationReport = fallow_types::duplicates::DuplicationReport;
+pub type EditorDuplicationReport = fallow_types::duplication::DuplicationReport;
 /// Classification of a changed-file git failure for editor integrations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ChangedFilesError {
@@ -540,10 +540,10 @@ impl EditorAnalysisSession {
     /// Returns an engine error when dead-code parsing or analysis fails.
     pub fn analyze_project_with(
         &self,
-        duplicates_config: &fallow_config::DuplicatesConfig,
+        duplication_config: &fallow_config::DuplicationConfig,
         retain_complexity_artifacts: bool,
     ) -> fallow_engine::EngineResult<EditorProjectAnalysisOutput> {
-        self.run_project(Some(duplicates_config), retain_complexity_artifacts, None)
+        self.run_project(Some(duplication_config), retain_complexity_artifacts, None)
     }
 
     /// Run dead-code and duplication analysis, optionally focusing duplication
@@ -558,12 +558,12 @@ impl EditorAnalysisSession {
     /// Returns an engine error when dead-code parsing or analysis fails.
     pub fn analyze_project_with_changed_files(
         &self,
-        duplicates_config: &fallow_config::DuplicatesConfig,
+        duplication_config: &fallow_config::DuplicationConfig,
         retain_complexity_artifacts: bool,
         changed_files: Option<&FxHashSet<PathBuf>>,
     ) -> fallow_engine::EngineResult<EditorProjectAnalysisOutput> {
         self.run_project(
-            self.runs_duplication.then_some(duplicates_config),
+            self.runs_duplication.then_some(duplication_config),
             retain_complexity_artifacts,
             changed_files,
         )
@@ -571,7 +571,7 @@ impl EditorAnalysisSession {
 
     fn run_project(
         &self,
-        duplication: Option<&fallow_config::DuplicatesConfig>,
+        duplication: Option<&fallow_config::DuplicationConfig>,
         retain_complexity_artifacts: bool,
         changed_files: Option<&FxHashSet<PathBuf>>,
     ) -> fallow_engine::EngineResult<EditorProjectAnalysisOutput> {
@@ -615,9 +615,9 @@ impl EditorAnalysisSession {
             },
             self.inner.config(),
         );
-        fallow_engine::duplicates::apply_scope(
+        fallow_engine::duplication::apply_scope(
             &mut output.duplication,
-            &fallow_engine::duplicates::DuplicationScope {
+            &fallow_engine::duplication::DuplicationScope {
                 changes: Some(scope),
                 diff: None,
                 workspace_roots: None,
@@ -644,12 +644,12 @@ impl EditorAnalysisSession {
     }
 
     /// A session of a constructor without a resolved run. No editor action
-    /// names the duplication analysis, so `duplicates.enabled: false` leaves
+    /// names the duplication analysis, so `duplication.enabled: false` leaves
     /// the editor without clone groups, as it leaves the bare `fallow` run.
     #[cfg(any(test, feature = "testing"))]
     fn from_engine(inner: fallow_engine::programmatic::AnalysisSession) -> Self {
         Self {
-            runs_duplication: inner.config().duplicates.runs_by_default(),
+            runs_duplication: inner.config().duplication.runs_by_default(),
             inner,
         }
     }

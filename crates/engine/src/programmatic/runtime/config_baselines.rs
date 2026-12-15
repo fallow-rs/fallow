@@ -27,7 +27,7 @@ pub const CONFIG_BASELINE_MISSING: &str = "FALLOW_CONFIG_BASELINE_MISSING";
 pub(super) struct BaselineReaders {
     pub dead_code: bool,
     pub health: bool,
-    pub dupes: bool,
+    pub duplication: bool,
 }
 
 /// The baseline file of each analysis of one run.
@@ -35,7 +35,7 @@ pub(super) struct BaselineReaders {
 pub struct RunBaselines {
     dead_code: Option<EffectiveBaseline>,
     health: Option<EffectiveBaseline>,
-    dupes: Option<EffectiveBaseline>,
+    duplication: Option<EffectiveBaseline>,
 }
 
 impl RunBaselines {
@@ -44,7 +44,7 @@ impl RunBaselines {
         match kind {
             BaselineKind::DeadCode => self.dead_code.as_ref(),
             BaselineKind::Health => self.health.as_ref(),
-            BaselineKind::Dupes => self.dupes.as_ref(),
+            BaselineKind::Duplication => self.duplication.as_ref(),
         }
     }
 }
@@ -94,7 +94,7 @@ pub(super) fn load_run_baselines(
             load.explicit_dead_code,
         )?,
         health: pick(BaselineKind::Health, load.readers.health, None)?,
-        dupes: pick(BaselineKind::Dupes, load.readers.dupes, None)?,
+        duplication: pick(BaselineKind::Duplication, load.readers.duplication, None)?,
     };
     // The entry point of a run records the files once. A second record for
     // the same context keeps the first.

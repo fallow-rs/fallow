@@ -334,7 +334,7 @@ fn non_core_markers_report_stale_unchecked_kinds_in_json_and_human() {
     assert_eq!(human_out.code, 0, "stderr: {}", human_out.stderr);
     assert!(
         human_out.stderr.contains("code-duplication, complexity")
-            && human_out.stderr.contains("`fallow dupes`"),
+            && human_out.stderr.contains("`fallow duplication`"),
         "human stderr should list unchecked non-core kinds: {}",
         human_out.stderr
     );
@@ -380,7 +380,7 @@ fn code_duplication_range_marker_populates_stale_unchecked_kinds_and_human_note(
     assert_eq!(human_out.code, 0, "stderr: {}", human_out.stderr);
     assert!(
         human_out.stderr.contains("code-duplication")
-            && human_out.stderr.contains("`fallow dupes`"),
+            && human_out.stderr.contains("`fallow duplication`"),
         "human stderr should explain code-duplication omission: {}",
         human_out.stderr
     );

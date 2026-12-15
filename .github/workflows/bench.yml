@@ -250,10 +250,10 @@ jobs:
             cache_key: full-scaling-analysis
             package: fallow-core
             bench: scaling_analysis
-          - label: engine dupes pipeline
-            cache_key: full-engine-dupes-pipeline
+          - label: engine duplication pipeline
+            cache_key: full-engine-duplication-pipeline
             package: fallow-engine
-            bench: dupes_pipeline
+            bench: duplication_pipeline
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

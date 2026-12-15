@@ -237,7 +237,7 @@ fn loaded_from_text(text: String, label: &str, quiet: bool) -> LoadedDiff {
 
 /// Process-wide cache for the diff index resolved at startup, so combined
 /// runs do not re-read stdin (impossible) or re-parse the same file three
-/// times across `check`, `dupes`, and `health`.
+/// times across `check`, `duplication`, and `health`.
 ///
 /// Populated once by `main()` via [`init_shared_diff`] after CLI parsing;
 /// every subsystem queries it via [`shared_diff_index`] at filter time.

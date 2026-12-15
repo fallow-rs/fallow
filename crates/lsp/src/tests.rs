@@ -4,7 +4,7 @@ use crate::editor::editor_results::{
     BoundaryViolation, BoundaryViolationFinding, SecuritySeverity, UnusedExport,
     UnusedExportFinding, UnusedFile, UnusedFileFinding,
 };
-use fallow_types::duplicates::{CloneGroup, CloneInstance, DuplicationStats};
+use fallow_types::duplication::{CloneGroup, CloneInstance, DuplicationStats};
 use serde_json::json;
 use tower::{Service, ServiceExt};
 use tower_lsp_server::jsonrpc::Request;
@@ -1137,7 +1137,7 @@ fn initialization_duplication_options_reads_vscode_payload() {
 
 #[test]
 fn lsp_duplication_options_override_project_config() {
-    let project = DuplicatesConfig {
+    let project = DuplicationConfig {
         mode: DetectionMode::Weak,
         near: true,
         min_tokens: 50,
@@ -1150,7 +1150,7 @@ fn lsp_duplication_options_override_project_config() {
         ignore_symlinks: false,
         ignore: vec!["generated/**".to_string()],
         ignored_clones: vec!["dup:12345678:2".to_string()],
-        ..DuplicatesConfig::default()
+        ..DuplicationConfig::default()
     };
     let options = LspDuplicationOptions {
         mode: Some(DetectionMode::Loose),
@@ -1544,12 +1544,12 @@ fn analyze_project_root_applies_lsp_duplication_options() {
     std::fs::create_dir_all(root.join("src")).expect("create src dir");
     std::fs::write(
         root.join("package.json"),
-        r#"{"name":"lsp-dupes-options","private":true,"main":"src/a.ts"}"#,
+        r#"{"name":"lsp-duplication-options","private":true,"main":"src/a.ts"}"#,
     )
     .expect("write package");
     std::fs::write(
         root.join(".fallowrc.jsonc"),
-        r#"{"duplicates":{"minTokens":5,"minLines":1,"minOccurrences":2}}"#,
+        r#"{"duplication":{"minTokens":5,"minLines":1,"minOccurrences":2}}"#,
     )
     .expect("write config");
     let source = r"
@@ -1614,13 +1614,13 @@ fn lsp_symlink_clone_groups(project_ignores: bool, override_value: Option<bool>)
     std::fs::create_dir_all(&src).expect("create src dir");
     std::fs::write(
         root.join("package.json"),
-        r#"{"name":"lsp-dupes-symlinks","private":true,"main":"src/real.ts"}"#,
+        r#"{"name":"lsp-duplication-symlinks","private":true,"main":"src/real.ts"}"#,
     )
     .expect("write package");
     std::fs::write(
         root.join(".fallowrc.jsonc"),
         format!(
-            r#"{{"duplicates":{{"minTokens":5,"minLines":1,"ignoreSymlinks":{project_ignores}}}}}"#
+            r#"{{"duplication":{{"minTokens":5,"minLines":1,"ignoreSymlinks":{project_ignores}}}}}"#
         ),
     )
     .expect("write config");
@@ -3543,7 +3543,7 @@ fn muted_analysis_output(source: &Path) -> BlockingAnalysisOutput {
             token_count: 5,
             line_count: 1,
             similarity: None,
-            location: fallow_types::duplicates::CloneLocation::Source,
+            location: fallow_types::duplication::CloneLocation::Source,
         }],
         stats: DuplicationStats {
             clone_groups: 1,
@@ -3953,9 +3953,9 @@ fn uri_is_stale_dirty_snapshot_is_stale() {
 fn lsp_duplication_options_min_occurrences_below_2_defers_to_config() {
     // The LSP clamps min_occurrences to >= 2; a value of 1 is nonsensical
     // for clone detection and must fall back to the project config value.
-    let project = DuplicatesConfig {
+    let project = DuplicationConfig {
         min_occurrences: 3,
-        ..DuplicatesConfig::default()
+        ..DuplicationConfig::default()
     };
     let options = LspDuplicationOptions {
         min_occurrences: Some(1),
@@ -3971,7 +3971,7 @@ fn lsp_duplication_options_min_occurrences_below_2_defers_to_config() {
 
 #[test]
 fn lsp_duplication_options_all_none_preserves_project_config() {
-    let project = DuplicatesConfig {
+    let project = DuplicationConfig {
         mode: DetectionMode::Loose,
         near: true,
         min_tokens: 99,
@@ -3982,7 +3982,7 @@ fn lsp_duplication_options_all_none_preserves_project_config() {
         cross_language: true,
         ignore_imports: true,
         ignore_symlinks: true,
-        ..DuplicatesConfig::default()
+        ..DuplicationConfig::default()
     };
     let options = LspDuplicationOptions::default(); // all None
 

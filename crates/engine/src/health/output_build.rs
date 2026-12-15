@@ -345,7 +345,7 @@ fn build_health_output_grouping<R: super::HealthGroupResolver>(
             .targets
             .as_deref()
             .unwrap_or(&input.derived_sections.targets),
-        dupes_report: input.derived_sections.dupes_report.as_ref(),
+        duplication_report: input.derived_sections.duplication_report.as_ref(),
         needs_file_scores: input.build.needs_file_scores,
         action_ctx: input.action_ctx,
     })
@@ -433,7 +433,7 @@ struct HealthGroupingContextInput<'a, R> {
     hotspots: &'a [HotspotEntry],
     vital_data: &'a HealthVitalData,
     targets: &'a [RefactoringTarget],
-    dupes_report: Option<&'a crate::duplicates::DuplicationReport>,
+    duplication_report: Option<&'a crate::duplication::DuplicationReport>,
     needs_file_scores: bool,
     action_ctx: &'a fallow_output::HealthActionContext,
 }
@@ -468,11 +468,11 @@ fn build_health_grouping_from_context<R: super::HealthGroupResolver>(
                     .flags
                     .contains(HealthExecutionFlags::SCORE_ONLY_OUTPUT),
             }),
-            dupes_report: input
+            duplication_report: input
                 .opts
                 .flags
                 .contains(HealthExecutionFlags::SCORE)
-                .then_some(input.dupes_report)
+                .then_some(input.duplication_report)
                 .flatten(),
             action_ctx: input.action_ctx,
             group_filter: input.opts.group_filter,

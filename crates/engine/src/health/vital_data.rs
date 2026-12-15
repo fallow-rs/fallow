@@ -40,7 +40,7 @@ pub struct HealthVitalDataInput<'a> {
     pub(crate) score_output: Option<&'a scoring::FileScoreOutput>,
     pub(crate) file_scores_slice: &'a [FileHealthScore],
     pub(crate) hotspots: &'a [HotspotEntry],
-    pub(crate) dupes_report: Option<&'a crate::duplicates::DuplicationReport>,
+    pub(crate) duplication_report: Option<&'a crate::duplication::DuplicationReport>,
     pub(crate) candidate_paths: &'a rustc_hash::FxHashSet<std::path::PathBuf>,
     pub(crate) total_files: usize,
     pub(crate) config: &'a ResolvedConfig,
@@ -212,7 +212,7 @@ pub fn prepare_health_vital_data(
 
     let health_score = compute_health_score_metrics(
         input.opts,
-        input.dupes_report,
+        input.duplication_report,
         &mut vital_signs,
         &mut counts,
         total_files_scoped,
@@ -251,13 +251,13 @@ pub fn prepare_health_vital_data(
 
 fn compute_health_score_metrics(
     opts: &HealthExecutionOptions<'_>,
-    dupes_report: Option<&crate::duplicates::DuplicationReport>,
+    duplication_report: Option<&crate::duplication::DuplicationReport>,
     vital_signs: &mut fallow_output::VitalSigns,
     counts: &mut fallow_output::VitalSignsCounts,
     total_files_scoped: usize,
 ) -> Option<HealthScore> {
     if opts.flags.contains(HealthExecutionFlags::SCORE)
-        && let Some(report) = dupes_report
+        && let Some(report) = duplication_report
     {
         apply_duplication_metrics(vital_signs, counts, &report.stats);
     }

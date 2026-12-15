@@ -56,7 +56,7 @@ fn report_protocol_preserves_findings_and_saved_rendering() {
     for (command, project) in [
         ("dead-code", "basic-project"),
         ("architecture", "boundary-violations"),
-        ("dupes", "duplicate-code"),
+        ("duplication", "duplicate-code"),
         ("health", "complexity-project"),
     ] {
         let root = fixture_path(project);
@@ -150,4 +150,21 @@ fn combined_report_cannot_lose_findings_through_legacy_fallback() {
         .expect("combined report")
         .remove("dead_code");
     assert!(fallow_output::wire::read_report(&mut missing_section).is_err());
+}
+
+#[test]
+fn legacy_duplication_names_are_only_valid_in_v3_reports() {
+    for mut report in [
+        serde_json::json!({"kind":"dupes","clone_groups":[]}),
+        serde_json::json!({"kind":"combined","dupes":{"clone_groups":[]}}),
+    ] {
+        let mut current = report.clone();
+        current["protocol_version"] = 1.into();
+        let err = fallow_output::wire::read_report(&mut current).unwrap_err();
+        assert!(err.contains("Use `duplication`"));
+        fallow_output::wire::read_report(&mut report).unwrap();
+        assert!(
+            report["kind"] == "duplication" || report["duplication"]["clone_groups"].is_array()
+        );
+    }
 }

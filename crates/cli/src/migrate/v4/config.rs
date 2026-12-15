@@ -1,5 +1,5 @@
 use fallow_config::{
-    DuplicatesConfig, KNOWN_RULE_NAMES, PartialRulesConfig, closest_known_rule_name,
+    DuplicationConfig, KNOWN_RULE_NAMES, PartialRulesConfig, closest_known_rule_name,
 };
 use serde_json::{Map, Value, json};
 
@@ -34,6 +34,12 @@ pub(super) fn upgrade(
                 .into(),
         );
     }
+    if let Some(root) = config.as_object_mut()
+        && let Some(section) = root.remove("duplicates")
+        && root.insert("duplication".into(), section).is_some()
+    {
+        return Err("Conflicting duplicates and duplication sections".into());
+    }
     move_paths(config, notes)?;
     if let Some(value) = config
         .pointer("/regression/baseline")
@@ -62,6 +68,9 @@ pub(super) fn upgrade(
     for (section, old, new) in [
         ("workspaces", "packages", "patterns"),
         ("baselines", "deadCode", "dead_code"),
+        ("baselines", "dupes", "duplication"),
+        ("production", "dupes", "duplication"),
+        ("audit", "dupes", "duplication"),
     ] {
         if let Some(fields) = config.get_mut(section).and_then(Value::as_object_mut)
             && let Some(value) = fields.remove(old)
@@ -74,7 +83,7 @@ pub(super) fn upgrade(
             ));
         }
     }
-    upgrade_duplicates(config, effective)?;
+    upgrade_duplication(config, effective)?;
     Ok(())
 }
 
@@ -160,10 +169,10 @@ fn move_paths(config: &mut Value, notes: &mut Vec<String>) -> Result<(), String>
             continue;
         }
         let paths = section(config, "baselines")?;
-        let name = if name == "deadCode" {
-            "dead_code"
-        } else {
-            name
+        let name = match name {
+            "deadCode" => "dead_code",
+            "dupes" => "duplication",
+            _ => name,
         };
         if paths
             .insert(name.into(), path.clone())
@@ -183,45 +192,50 @@ fn move_paths(config: &mut Value, notes: &mut Vec<String>) -> Result<(), String>
     Ok(())
 }
 
-fn upgrade_duplicates(config: &mut Value, effective: &Value) -> Result<(), String> {
-    let mode = config["duplicates"]["mode"].as_str();
+fn upgrade_duplication(config: &mut Value, effective: &Value) -> Result<(), String> {
+    let mode = config["duplication"]["mode"].as_str();
     let implicit = mode.is_none();
     if matches!(mode, Some("exact" | "structural" | "loose")) {
         return Ok(());
     }
-    if let Some(section) = config.get_mut("duplicates").and_then(Value::as_object_mut)
+    if let Some(section) = config.get_mut("duplication").and_then(Value::as_object_mut)
         && section.get("threshold").and_then(Value::as_f64) == Some(0.0)
     {
         section.remove("threshold");
     }
-    let dupes: DuplicatesConfig = config
-        .get("duplicates")
+    let duplication: DuplicationConfig = config
+        .get("duplication")
         .map(|value| serde_json::from_value(value.clone()))
         .transpose()
         .map_err(|e| e.to_string())?
         .unwrap_or_default();
-    let pin = effective["duplicates"]["threshold"]
+    let pin = effective
+        .get("duplication")
+        .unwrap_or_else(|| &effective["duplicates"])["threshold"]
         .as_f64()
         .is_some_and(|v| v > 0.0)
-        || config.pointer("/baselines/dupes").is_some()
-        || config["duplicates"].get("ignoredClones").is_some()
-        || !dupes.ignored_clones.is_empty()
-        || dupes.threshold.is_some();
-    let identifiers = dupes.normalization.ignore_identifiers.unwrap_or(false);
+        || config.pointer("/baselines/duplication").is_some()
+        || config["duplication"].get("ignoredClones").is_some()
+        || !duplication.ignored_clones.is_empty()
+        || duplication.threshold.is_some();
+    let identifiers = duplication
+        .normalization
+        .ignore_identifiers
+        .unwrap_or(false);
     if implicit && !pin && !identifiers {
         return Ok(());
     }
-    let old = dupes.mode;
+    let old = duplication.mode;
     let new = match old {
         fallow_config::DetectionMode::Loose => "loose",
         _ => "exact",
     };
-    let section = section(config, "duplicates")?;
+    let section = section(config, "duplication")?;
     section.insert("mode".into(), new.into());
     if pin {
         section.entry("ignoreSymlinks").or_insert(false.into());
     }
-    let resolved = fallow_config::ResolvedNormalization::resolve(old, &dupes.normalization);
+    let resolved = fallow_config::ResolvedNormalization::resolve(old, &duplication.normalization);
     if old == fallow_config::DetectionMode::Weak || new == "loose" || resolved.ignore_identifiers {
         let flags = section
             .entry("normalization")
@@ -243,7 +257,7 @@ fn upgrade_duplicates(config: &mut Value, effective: &Value) -> Result<(), Strin
         if resolved.ignore_identifiers {
             flags.insert(
                 "consistentIdentifiers".into(),
-                dupes
+                duplication
                     .normalization
                     .consistent_identifiers
                     .unwrap_or(false)
@@ -288,26 +302,26 @@ mod tests {
                 json!({"mode":"loose","normalization":{"consistentIdentifiers":true,"ignoreNumericValues":false,"ignoreStringValues":true}}),
             ),
         ] {
-            let upgraded = migrate(json!({"duplicates":old}), false).unwrap();
-            assert_eq!(upgraded["duplicates"], new, "{old}");
+            let upgraded = migrate(json!({"duplication":old}), false).unwrap();
+            assert_eq!(upgraded["duplication"], new, "{old}");
         }
     }
 
     #[test]
     fn gates_pin_an_implicit_mode() {
         for value in [
-            json!({"duplicates":{"ignoredClones":["dup:0123abcd0123abcd:2"]}}),
-            json!({"duplicates":{"threshold":0.1}}),
-            json!({"baselines":{"dupes":"clones.json"}}),
+            json!({"duplication":{"ignoredClones":["dup:0123abcd0123abcd:2"]}}),
+            json!({"duplication":{"threshold":0.1}}),
+            json!({"baselines":{"duplication":"clones.json"}}),
             json!({"audit":{"dupesBaseline":"clones.json"}}),
         ] {
             assert_eq!(
-                migrate(value, false).unwrap()["duplicates"]["mode"],
+                migrate(value, false).unwrap()["duplication"]["mode"],
                 "exact"
             );
         }
         assert!(
-            migrate(json!({"duplicates":{"minLines":6}}), false).unwrap()["duplicates"]
+            migrate(json!({"duplication":{"minLines":6}}), false).unwrap()["duplication"]
                 .get("mode")
                 .is_none()
         );
@@ -316,11 +330,11 @@ mod tests {
     #[test]
     fn disabled_v3_threshold_does_not_become_a_zero_gate() {
         let result = migrate(
-            json!({"duplicates":{"threshold":0}, "regression":{}}),
+            json!({"duplication":{"threshold":0}, "regression":{}}),
             false,
         )
         .unwrap();
-        assert_eq!(result, json!({"duplicates":{}}));
+        assert_eq!(result, json!({"duplication":{}}));
     }
 
     #[test]
@@ -341,7 +355,7 @@ mod tests {
     #[test]
     fn conflicting_or_unknown_keys_require_review() {
         for value in [
-            json!({"duplicates":{"ignoredClones":["dup:12345678:2"]}}),
+            json!({"duplication":{"ignoredClones":["dup:12345678:2"]}}),
             json!({"rules":{"unused-exportss":"off","unused-exports":"error"}}),
             json!({"rules":{"unused-exportss":"off","unused-export":"error"}}),
             json!({"rules":{"no-such-rule-ever":"warn"}}),

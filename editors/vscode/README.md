@@ -11,7 +11,7 @@ Keep TypeScript and JavaScript codebases clean in your editor. Real-time diagnos
 - **Refactor code actions**: extract duplicate code into a shared function
 - **Code Lens**: the number of importing files above each used export declaration, with click-to-navigate (opens Peek References panel)
 - **Hover information**: export usage status, unused status, and duplicate block locations
-- **Tree views**: browse unused code by issue type and duplicates by clone family in the sidebar
+- **Tree views**: browse unused code by issue type and duplication by clone family in the sidebar
 - **Health view**: project health score and grade, complexity findings (click to open `file:line`), plus churn-and-complexity hotspot candidates and refactoring candidates (framed as heuristics to verify, not facts). Runs a separate `fallow health` analysis when the view is first opened.
 - **Security Candidates view** (opt-in): surfaces local `client-server-leak` and tainted-sink CWE findings from `fallow security` as UNVERIFIED candidates for you or an AI agent to verify, never confirmed vulnerabilities. Off by default. When enabled, it runs a separate `fallow security` scan when the view is opened.
 - **Runtime Coverage view**: point Fallow at a local runtime-coverage capture to see hot paths and cleanup candidates (safe-to-delete and review-required), framed as candidates to verify, not facts. Local-only and offline (cloud/continuous monitoring is never invoked). Requires the fallow-cov sidecar (and a runtime-coverage license or trial when a license is present): run `fallow coverage setup` first. Loads only when you point it at a capture.
@@ -74,7 +74,7 @@ Duplicate-code findings can span many lines and drown out TypeScript / ESLint di
 
 - A right-click **Quick Fix** on any Fallow squiggle: "Mute Fallow `<category>` findings in this workspace."
 - The filter icon in the Fallow sidebar title bar opens the diagnostic mute manager.
-- The four commands above; bind a keyboard shortcut to `fallow.toggleMuteDuplicates` for one-keystroke noise control.
+- The four commands above; bind a keyboard shortcut to `fallow.toggleMuteDuplication` for one-keystroke noise control.
 - **Hide findings in the editor** in the menu of the Fallow status bar item hides every Fallow squiggle with one click; the item then shows a closed-eye icon.
 - The Fallow language status item (right gutter of the status bar) appears with a yellow indicator whenever anything is muted; click it to open the manage picker.
 

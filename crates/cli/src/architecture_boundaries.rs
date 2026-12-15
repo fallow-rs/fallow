@@ -285,7 +285,7 @@ fn engine_adapter_modules_are_explicit_public_boundaries() {
         "pub mod cross_reference;",
         "pub mod dead_code;",
         "pub mod discover;",
-        "pub mod duplicates;",
+        "pub mod duplication;",
         "pub mod health;",
         "pub mod module_graph;",
         "pub mod plugins;",
@@ -420,13 +420,13 @@ fn cli_audit_styling_rendering_uses_output_contract_helpers() {
 }
 
 #[test]
-fn include_dupes_reuses_dead_code_discovery_artifacts() {
+fn include_duplication_reuses_dead_code_discovery_artifacts() {
     let check = read_source_without_line_comments("crates/cli/src/check/mod.rs")
         .expect("read check module");
     let output = read_source_without_line_comments("crates/cli/src/check/output.rs")
         .expect("read check output module");
     assert!(
-        check.contains("opts.flags.contains(CheckFlags::INCLUDE_DUPES)")
+        check.contains("opts.flags.contains(CheckFlags::INCLUDE_DUPLICATION)")
             && check.contains("cli_production::open_session(opts.run")
             && check.contains("DeadCodeRetention::Files")
             && check.contains("programmatic::run_dead_code(")
@@ -435,12 +435,12 @@ fn include_dupes_reuses_dead_code_discovery_artifacts() {
             )
             .is_ok_and(|source| source
                 .contains("analyze_dead_code_with_reuse_artifacts(false, trace, true)")),
-        "check --include-dupes must retain discovered files from the shared AnalysisSession dead-code run"
+        "check --include-duplication must retain discovered files from the shared AnalysisSession dead-code run"
     );
     assert!(
         check.contains("result.retained_files.as_deref()")
             || check.contains("result\n            .retained_files\n            .as_deref()"),
-        "check --include-dupes must pass retained discovered files into cross-reference"
+        "check --include-duplication must pass retained discovered files into cross-reference"
     );
     assert!(
         !output.contains("discover_files_with_plugin_scopes"),
@@ -696,17 +696,17 @@ fn grouped_health_reuses_project_duplication_artifacts() {
     let grouping = read_source_without_line_comments("crates/engine/src/health/grouping.rs")
         .expect("read health grouping");
     assert!(
-        output_build.contains("derived_sections.dupes_report.as_ref()"),
+        output_build.contains("derived_sections.duplication_report.as_ref()"),
         "health grouping must receive the already computed project duplication report"
     );
     assert!(
-        grouping.contains("dupes_report: Option<&'a DuplicationReport>"),
+        grouping.contains("duplication_report: Option<&'a DuplicationReport>"),
         "health grouping must model duplication as an artifact input"
     );
     assert!(
-        !grouping.contains("find_duplicates(")
-            && !grouping.contains("find_duplicates_cached(")
-            && !grouping.contains("duplicates::find_duplicates"),
+        !grouping.contains("find_duplication(")
+            && !grouping.contains("find_duplication_cached(")
+            && !grouping.contains("duplication::find_duplication"),
         "health grouping must not run an additional duplicate analysis per group"
     );
 }
@@ -921,11 +921,11 @@ fn assert_engine_dead_code_facade_has_no_analysis_bypasses() {
         );
     }
 
-    let cli_dupes =
-        read_source_without_line_comments("crates/cli/src/dupes.rs").expect("read cli dupes");
+    let cli_duplication = read_source_without_line_comments("crates/cli/src/duplication.rs")
+        .expect("read cli duplication");
     assert!(
-        !cli_dupes.contains("discover_files_with_plugin_scopes"),
-        "standalone dupes must use AnalysisSession discovery instead of direct discovery"
+        !cli_duplication.contains("discover_files_with_plugin_scopes"),
+        "standalone duplication must use AnalysisSession discovery instead of direct discovery"
     );
 
     let config_src = read_source_without_line_comments("crates/engine/src/project_config/mod.rs")
@@ -974,29 +974,29 @@ fn engine_owns_duplication_pure_helpers_without_core_adapter() {
     let core_backend = read_source_without_line_comments("crates/engine/src/core_backend.rs")
         .expect("read engine core backend source");
     // The core detector copy is deleted, so routing through the old core
-    // duplicates module can no longer compile; only the adapter-struct
+    // duplication module can no longer compile; only the adapter-struct
     // guard remains.
     assert!(
         !core_backend.contains("pub struct BackendCloneFingerprintSet"),
         "duplication detector code must stay engine-owned instead of core_backend adapter: BackendCloneFingerprintSet"
     );
 
-    let duplicates =
-        read_source_without_line_comments("crates/engine/src/duplicates.rs").expect("read source");
+    let duplication =
+        read_source_without_line_comments("crates/engine/src/duplication.rs").expect("read source");
     for forbidden in [
         "core_backend::clone_fingerprint",
         "core_backend::fingerprint_for_fragment",
         "core_backend::dominant_identifier",
         "core_backend::refresh_clone_families",
         "core_backend::source_token_kinds_equivalent",
-        "core_backend::find_duplicates",
-        "core_backend::find_duplicates_cached",
-        "core_backend::find_duplicates_with_defaults",
-        "core_backend::find_duplicates_touching_files_with_defaults",
+        "core_backend::find_duplication",
+        "core_backend::find_duplication_cached",
+        "core_backend::find_duplication_with_defaults",
+        "core_backend::find_duplication_touching_files_with_defaults",
     ] {
         assert!(
-            !duplicates.contains(forbidden),
-            "engine duplicates module must not route detector behavior through {forbidden}"
+            !duplication.contains(forbidden),
+            "engine duplication module must not route detector behavior through {forbidden}"
         );
     }
 
@@ -1004,9 +1004,9 @@ fn engine_owns_duplication_pure_helpers_without_core_adapter() {
         read_source_without_line_comments("crates/engine/src/duplication_detector/mod.rs")
             .expect("read engine duplication detector source");
     assert!(
-        detector.contains("fn tokenize_corpus_for_duplicates")
+        detector.contains("fn tokenize_corpus_for_duplication")
             && detector.contains("fn detect_and_postprocess")
-            && detector.contains("pub fn find_duplicates"),
+            && detector.contains("pub fn find_duplication"),
         "engine duplication detector must own tokenization and clone detection entry points"
     );
 }
@@ -1279,7 +1279,7 @@ fn hosts_do_not_reference_core_or_cli_sources() {
 
 #[test]
 fn mcp_api_routes_honor_ambient_changed_since_scope() {
-    let tools = "analyze audit code_mode_tools decision_surface dupes flags health \
+    let tools = "analyze audit code_mode_tools decision_surface duplication flags health \
                  list_boundaries project_info trace";
     for name in tools.split_whitespace() {
         let source_path = format!("crates/mcp/src/tools/{name}.rs");
@@ -1328,7 +1328,7 @@ fn engine_root_facade_does_not_reexport_private_adapter_helpers() {
         "analyze_retaining_modules",
         "analyze_with_file_hashes",
         "filter_to_workspaces",
-        "pub use duplicates::",
+        "pub use duplication::",
         "pub use changed_files::",
         "pub use churn::",
         "pub use cross_reference::",

@@ -26,8 +26,8 @@ use crate::Cli;
 use crate::cli_format::Format;
 use crate::exit_codes::exit_invalid_input;
 use crate::explain::{
-    AUDIT_RULES, CHECK_RULES, DUPES_RULES, FLAGS_RULES, HEALTH_RULES, MUTATION_RULES, RuleDef,
-    SECURITY_RULES, rule_docs_url, rule_severity_key,
+    AUDIT_RULES, CHECK_RULES, DUPLICATION_RULES, FLAGS_RULES, HEALTH_RULES, MUTATION_RULES,
+    RuleDef, SECURITY_RULES, rule_docs_url, rule_severity_key,
 };
 
 pub use cli_reference::SchemaArgs;
@@ -134,7 +134,7 @@ pub fn build_cli_schema(cmd: &clap::Command) -> serde_json::Value {
         "related_schemas": {
             "note": "This manifest lists RULES, capabilities, presets, and the taste catalog. To author a config FILE you also need its shape, which is a separate schema.",
             "config_schema_command": "fallow schema config",
-            "config_schema_note": "Full JSON Schema of the config file: every top-level key (rules, entry, ignorePatterns, ignoreFindings, workspaces, boundaries, duplicates, health, security, rulePacks, production, cache, ...) and its shape. entry declares entry points; ignorePatterns excludes files from analysis; ignoreFindings hides source-owned dead-code findings after analysis while keeping files in the module graph. fallow also auto-honors package.json exports/main/module for library public APIs.",
+            "config_schema_note": "Full JSON Schema of the config file: every top-level key (rules, entry, ignorePatterns, ignoreFindings, workspaces, boundaries, duplication, health, security, rulePacks, production, cache, ...) and its shape. entry declares entry points; ignorePatterns excludes files from analysis; ignoreFindings hides source-owned dead-code findings after analysis while keeping files in the module graph. fallow also auto-honors package.json exports/main/module for library public APIs.",
             "rule_pack_schema_command": "fallow schema rule-pack",
             "rule_pack_schema_note": "JSON Schema for a declarative rule pack referenced from rulePacks.",
             "plugin_schema_command": "fallow schema plugin",
@@ -298,8 +298,8 @@ fn issue_types_schema() -> serde_json::Value {
     for rule in HEALTH_RULES {
         rows.push(issue_type_row(rule, "health", &default_severities));
     }
-    for rule in DUPES_RULES {
-        rows.push(issue_type_row(rule, "dupes", &default_severities));
+    for rule in DUPLICATION_RULES {
+        rows.push(issue_type_row(rule, "duplication", &default_severities));
     }
     for rule in FLAGS_RULES {
         rows.push(issue_type_row(rule, "flags", &default_severities));
@@ -621,7 +621,7 @@ fn apply_standalone_issue_meta(bare_id: &str, m: &mut IssueTypeMeta) {
     match bare_id {
         "code-duplication" => {
             m.suppress = Some(("code-duplication", false));
-            m.note = Some("Reported by fallow dupes (and bare fallow / fallow audit)");
+            m.note = Some("Reported by fallow duplication (and bare fallow / fallow audit)");
         }
         "feature-flag" => {
             m.suppress = Some(("feature-flag", false));
@@ -993,7 +993,7 @@ mod tests {
         let rows = schema["issue_types"].as_array().unwrap();
         let expected = CHECK_RULES.len()
             + HEALTH_RULES.len()
-            + DUPES_RULES.len()
+            + DUPLICATION_RULES.len()
             + FLAGS_RULES.len()
             + SECURITY_RULES.len()
             + AUDIT_RULES.len()
@@ -1012,7 +1012,7 @@ mod tests {
         for rule in CHECK_RULES
             .iter()
             .chain(HEALTH_RULES)
-            .chain(DUPES_RULES)
+            .chain(DUPLICATION_RULES)
             .chain(FLAGS_RULES)
             .chain(SECURITY_RULES)
             .chain(AUDIT_RULES)
@@ -1647,7 +1647,12 @@ mod tests {
                 .find(|t| t["name"] == name)
                 .unwrap_or_else(|| panic!("{name} in mcp_tools"))
         };
-        for name in ["analyze", "check_changed", "find_dupes", "check_health"] {
+        for name in [
+            "analyze",
+            "check_changed",
+            "find_duplication",
+            "check_health",
+        ] {
             assert_eq!(row(name)["read_only"], false, "{name} read_only");
             assert_eq!(
                 row(name)["modifies_source"],

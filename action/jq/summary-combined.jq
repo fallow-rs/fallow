@@ -20,7 +20,7 @@ def file_link(path; start; end_line):
 def dead_code_docs: "https://fallow.tools/docs/explanations/dead-code/";
 def docs(anchor): dead_code_docs + "#" + anchor;
 def health_docs: "https://fallow.tools/docs/explanations/health/";
-def dupes_docs: "https://fallow.tools/docs/explanations/duplication/";
+def duplication_docs: "https://fallow.tools/docs/explanations/duplication/";
 def clone_rank:
   (.spread // 0) as $spread |
   ([1000000000, 1047319732, 1075000000, 1094639463, 1109873014, 1122319732, 1132843281, 1141959195, 1150000000][([$spread, 8] | min)]) as $weight |
@@ -70,16 +70,16 @@ def prod_hot_path_label($n):
 # stays right. `clone_groups_omitted` counts only the second, and no combined
 # envelope carries it today because the bare command takes no `--top`, so this
 # is byte-identical now and stays correct if that ever changes.
-(((.dupes.clone_groups // []) | length) + (.dupes.clone_groups_omitted // 0)) as $dupes |
+(((.duplication.clone_groups // []) | length) + (.duplication.clone_groups_omitted // 0)) as $duplication |
 (count(.health.summary; "functions_above_threshold")) as $complex |
 (($complex) + (prod_failing_findings | length)) as $health |
 (prod_failing_findings | length) as $prod_failing |
 (prod_advisory_findings | length) as $prod_advisory |
 (prod_hot_paths | length) as $hot_paths |
-($check + $dupes + $health) as $total |
+($check + $duplication + $health) as $total |
 (.health.vital_signs // {}) as $vitals |
 (.health.summary // {}) as $summary |
-(.dupes.stats // {}) as $dupes_stats |
+(.duplication.stats // {}) as $duplication_stats |
 
 # Health delta header (only when --score is present)
 (if .health.health_score then
@@ -125,7 +125,7 @@ else
   # One-line status
   (if $check > 0 then ":warning: **\($check)** code \(if $check == 1 then "issue" else "issues" end)" else ":white_check_mark: No code issues" end) +
   " \u00b7 " +
-  (if $dupes > 0 then ":warning: **\($dupes)** clone \(if $dupes == 1 then "group" else "groups" end)" else ":white_check_mark: No duplication" end) +
+  (if $duplication > 0 then ":warning: **\($duplication)** clone \(if $duplication == 1 then "group" else "groups" end)" else ":white_check_mark: No duplication" end) +
   " \u00b7 " +
   (if $health > 0 then ":warning: **\($health)** health \(if $health == 1 then "finding" else "findings" end)" else ":white_check_mark: No blocking health findings" end) +
   (if $prod_advisory > 0 then " \u00b7 :information_source: **\($prod_advisory)** coverage advisory finding\(if $prod_advisory == 1 then "" else "s" end)" else "" end) +
@@ -133,7 +133,7 @@ else
   "\n\n" +
 
   # Pointer to inline comments
-  (if $check > 0 or $dupes > 0 or $health > 0 then
+  (if $check > 0 or $duplication > 0 or $health > 0 then
     "See inline review comments for per-finding details.\n\n"
   else "" end) +
 
@@ -199,16 +199,16 @@ else
   else "" end) +
 
   # Duplication breakdown
-  (if $dupes > 0 then
-    ((.dupes.clone_groups // []) | sort_by(clone_rank)) as $groups |
-    ($dupes_stats.files_with_clones // 0) as $files_with_clones |
-    "<details>\n<summary><strong><a href=\"\(dupes_docs)\">Duplication</a> (\($dupes) \(if $dupes == 1 then "group" else "groups" end) · \($dupes_stats.duplicated_lines // 0) lines · \(pct($dupes_stats.duplication_percentage // 0))%)</strong></summary>\n\n" +
+  (if $duplication > 0 then
+    ((.duplication.clone_groups // []) | sort_by(clone_rank)) as $groups |
+    ($duplication_stats.files_with_clones // 0) as $files_with_clones |
+    "<details>\n<summary><strong><a href=\"\(duplication_docs)\">Duplication</a> (\($duplication) \(if $duplication == 1 then "group" else "groups" end) · \($duplication_stats.duplicated_lines // 0) lines · \(pct($duplication_stats.duplication_percentage // 0))%)</strong></summary>\n\n" +
     "| Locations | Lines | Tokens |\n|:----------|------:|-------:|\n" +
     ([$groups[:5][] |
       ([(.instances // [])[] | file_link(.file; .start_line; .end_line)] | join("<br>")) as $locs |
       "| \($locs) | \(.line_count) | \(.token_count) |"
     ] | join("\n")) +
-    (if $dupes > 5 then "\n\n*… and \($dupes - 5) more groups.*" else "" end) +
+    (if $duplication > 5 then "\n\n*… and \($duplication - 5) more groups.*" else "" end) +
     "\n\nAcross \($files_with_clones) \(if $files_with_clones == 1 then "file" else "files" end).\n\n</details>\n\n"
   else "" end) +
 

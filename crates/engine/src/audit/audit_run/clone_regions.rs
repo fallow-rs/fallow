@@ -12,7 +12,7 @@
 //!   line of it.
 //! - `inherited-edited`: each member group lies inside a base group, and the
 //!   change edited one or more of its copies. Each copy grows by fewer lines
-//!   than `duplicates.minLines`. The rule reads the line count only, so a
+//!   than `duplication.minLines`. The rule reads the line count only, so a
 //!   rewrite that keeps the size of every copy is an edit, also when it
 //!   writes many new identical lines.
 //!
@@ -22,32 +22,33 @@
 //! An `ignoredClones` entry follows an accepted clone through the audit
 //! match. The engine key of the entry does not change.
 
-use crate::duplicates::EngineCloneMetadata;
+use crate::duplication::EngineCloneMetadata;
 use std::path::Path;
 
 use crate::changed_files::RenamedFile;
-use crate::duplicates::{CloneFingerprintSet, IgnoredCloneGroup};
+use crate::duplication::{CloneFingerprintSet, IgnoredCloneGroup};
 use crate::module_graph::relative_key_path;
 use fallow_output::DiffIndex;
-use fallow_types::duplicates::{CloneGroup, CloneInstance};
+use fallow_types::duplication::{CloneGroup, CloneInstance};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::audit::audit_keys::{ChangedPaths, dupe_group_key};
 use crate::audit::audit_moved::moved_dupe_group_keys;
 use crate::diff_risk::clones::{AcceptedCloneGroup, BaseCloneGroup, CloneSpan};
-use fallow_output::dupes_output::{
-    CloneDemotionReason, CloneRegionFinding, CloneRegionGrade, CloneRegionSpan, DupesReportPayload,
+use fallow_output::duplication_output::{
+    CloneDemotionReason, CloneRegionFinding, CloneRegionGrade, CloneRegionSpan,
+    DuplicationReportPayload,
 };
 
 /// The head side of the region match.
 pub struct CloneRegionHead<'a> {
     /// Head clone groups in output order.
     pub groups: &'a [&'a CloneGroup],
-    /// Head clone groups that `duplicates.ignoredClones` hid.
+    /// Head clone groups that `duplication.ignoredClones` hid.
     pub ignored: &'a [IgnoredCloneGroup],
     /// Root that key paths are relative to.
     pub root: &'a Path,
-    /// The `duplicates.minLines` of the run: the fewest lines of a clone.
+    /// The `duplication.minLines` of the run: the fewest lines of a clone.
     pub min_lines: usize,
 }
 
@@ -57,7 +58,7 @@ pub struct CloneRegionBase<'a> {
     pub keys: &'a FxHashSet<String>,
     /// Instance locations of the base clone groups, at base paths.
     pub groups: &'a [BaseCloneGroup],
-    /// Base clone groups that `duplicates.ignoredClones` hid, at base paths.
+    /// Base clone groups that `duplication.ignoredClones` hid, at base paths.
     pub accepted: &'a [AcceptedCloneGroup],
     /// The renamed files of the change.
     pub renames: &'a [RenamedFile],
@@ -104,7 +105,7 @@ pub struct CloneRegion {
     pub accepted_by: Vec<String>,
     /// The `ignoredClones` keys of the member groups, when the region follows
     /// an accepted base clone that the change edited. The config needs these
-    /// keys so that `fallow dupes` hides the edited clone too.
+    /// keys so that `fallow duplication` hides the edited clone too.
     pub ignore_hint: Vec<String>,
     /// Member groups that the change wrote no line of, although their key is
     /// not in the base (issue #2164).
@@ -184,7 +185,10 @@ impl CloneRegions {
     /// Set the `region` index and the instance `added` marks of each clone
     /// group and the `clone_regions` list of a typed duplication payload
     /// whose groups are the graded head groups, in the same order.
-    pub(crate) fn annotate_payload(&self, payload: &mut DupesReportPayload<EngineCloneMetadata>) {
+    pub(crate) fn annotate_payload(
+        &self,
+        payload: &mut DuplicationReportPayload<EngineCloneMetadata>,
+    ) {
         if self.regions.is_empty() {
             return;
         }

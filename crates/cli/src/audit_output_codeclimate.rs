@@ -1,7 +1,7 @@
 //! CodeClimate issues of an audit run. The CI comment and review renderers
 //! take the typed issues.
 
-use fallow_engine::duplicates::EngineCloneMetadata;
+use fallow_engine::duplication::EngineCloneMetadata;
 use std::process::ExitCode;
 
 use fallow_output::audit_output::AuditCodeClimateOutputInput;
@@ -45,28 +45,31 @@ pub(super) fn build_audit_codeclimate_issues(
             }
             issues
         }),
-        duplication: result.dupes.as_ref().map_or_else(Vec::new, |dupes| {
-            let mut issues = fallow_output::dupes_output::build_duplication_codeclimate::<
-                EngineCloneMetadata,
-            >(&dupes.report, &dupes.config.root);
-            if result.base_snapshot.is_some()
-                && let Some(comparison) = result.comparison.as_ref()
-            {
-                fallow_output::dupes_output::set_duplication_audit_attribution(
-                    &mut issues,
-                    &dupes.report,
-                    comparison.dupes.introduced(),
-                );
-            }
-            if !dupes.report.clone_groups.is_empty() {
-                fallow_output::dupes_output::set_duplication_audit_grades(
-                    &mut issues,
-                    &dupes.report,
-                    &super::audit_clone_sarif_grades(result, dupes),
-                );
-            }
-            issues
-        }),
+        duplication: result
+            .duplication
+            .as_ref()
+            .map_or_else(Vec::new, |duplication| {
+                let mut issues = fallow_output::duplication_output::build_duplication_codeclimate::<
+                    EngineCloneMetadata,
+                >(&duplication.report, &duplication.config.root);
+                if result.base_snapshot.is_some()
+                    && let Some(comparison) = result.comparison.as_ref()
+                {
+                    fallow_output::duplication_output::set_duplication_audit_attribution(
+                        &mut issues,
+                        &duplication.report,
+                        comparison.duplication.introduced(),
+                    );
+                }
+                if !duplication.report.clone_groups.is_empty() {
+                    fallow_output::duplication_output::set_duplication_audit_grades(
+                        &mut issues,
+                        &duplication.report,
+                        &super::audit_clone_sarif_grades(result, duplication),
+                    );
+                }
+                issues
+            }),
         health: result.health.as_ref().map_or_else(Vec::new, |health| {
             fallow_output::build_health_codeclimate(&health.report, &health.config.root)
         }),

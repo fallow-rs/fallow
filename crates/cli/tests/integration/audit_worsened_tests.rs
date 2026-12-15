@@ -104,7 +104,7 @@ fn audit(dir: &Path, extra: &[&str]) -> Run {
         "--no-cache",
         "--no-css",
         "--skip",
-        "dupes",
+        "duplication",
     ];
     args.extend_from_slice(extra);
     let output = run_fallow_raw(&args);
@@ -228,7 +228,7 @@ fn human_compact_and_markdown_name_the_grown_values() {
         "--no-cache",
         "--no-css",
         "--skip",
-        "dupes",
+        "duplication",
     ];
     let compact = run_fallow_raw(&[&base[..], &["--format", "compact"]].concat());
     assert!(
@@ -269,7 +269,7 @@ fn sarif_and_codeclimate_carry_the_attribution() {
         "--no-cache",
         "--no-css",
         "--skip",
-        "dupes",
+        "duplication",
         "--quiet",
     ];
     let sarif = parse_json(&run_fallow_raw(
@@ -403,7 +403,7 @@ fn growth_that_a_merge_brings_in_from_main_is_not_worsened() {
             "--no-cache",
             "--no-css",
             "--skip",
-            "dupes",
+            "duplication",
             "--worsened",
             "error",
         ],
@@ -470,7 +470,7 @@ fn review_comments_carry_the_attribution_and_the_gate_context() {
             "--no-cache",
             "--no-css",
             "--skip",
-            "dupes",
+            "duplication",
         ]));
         let from_saved = parse_json(&run_fallow_raw(&[
             "report", "--from", saved_path, "--root", root, "--format", format, "--quiet",
@@ -515,7 +515,7 @@ fn review_comments_under_gate_all_keep_the_plain_label() {
         "--no-cache",
         "--no-css",
         "--skip",
-        "dupes",
+        "duplication",
     ]));
     let old = review_comment_body(&review, "old");
     assert!(old.starts_with("**error** [`"), "{old}");
@@ -535,7 +535,7 @@ fn live_review(dir: &Path) -> serde_json::Value {
         "--no-cache",
         "--no-css",
         "--skip",
-        "dupes",
+        "duplication",
     ]))
 }
 

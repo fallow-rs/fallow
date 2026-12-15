@@ -38,7 +38,7 @@ fn project_and_outside_file() -> (TempDir, TempDir, std::path::PathBuf) {
 fn baseline_flags_refuse_a_link_out_of_the_project() {
     for (command, flag) in [
         ("dead-code", "--baseline"),
-        ("dupes", "--baseline"),
+        ("duplication", "--baseline"),
         ("health", "--baseline"),
         ("dead-code", "--regression-baseline"),
     ] {
@@ -75,7 +75,7 @@ fn baseline_flags_refuse_a_link_out_of_the_project() {
 fn baseline_parse_errors_name_the_position_only() {
     for (command, flag) in [
         ("dead-code", "--baseline"),
-        ("dupes", "--baseline"),
+        ("duplication", "--baseline"),
         ("health", "--baseline"),
         ("dead-code", "--regression-baseline"),
     ] {

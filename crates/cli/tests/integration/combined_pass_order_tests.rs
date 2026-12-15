@@ -33,11 +33,11 @@ fn a_failed_duplication_pass_still_saves_the_dead_code_baseline() {
     let saved = dir.path().join("dead-code-baseline.json");
     std::fs::write(
         dir.path().join(".fallowrc.json"),
-        r#"{"baselines":{"dupes":"invalid-dupes-baseline.json"}}"#,
+        r#"{"baselines":{"duplication":"invalid-duplication-baseline.json"}}"#,
     )
     .unwrap();
 
-    std::fs::write(dir.path().join("invalid-dupes-baseline.json"), "{").unwrap();
+    std::fs::write(dir.path().join("invalid-duplication-baseline.json"), "{").unwrap();
     let output = run_fallow_raw(&[
         "--root",
         root,
@@ -50,7 +50,7 @@ fn a_failed_duplication_pass_still_saves_the_dead_code_baseline() {
 
     assert_eq!(
         output.code, 2,
-        "an invalid dupes baseline is an input error"
+        "an invalid duplication baseline is an input error"
     );
     assert!(
         saved.exists(),

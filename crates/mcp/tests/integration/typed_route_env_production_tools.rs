@@ -23,7 +23,7 @@ const PRODUCTION_VARIABLES: [&str; 4] = [
     "FALLOW_PRODUCTION",
     "FALLOW_PRODUCTION_DEAD_CODE",
     "FALLOW_PRODUCTION_HEALTH",
-    "FALLOW_PRODUCTION_DUPES",
+    "FALLOW_PRODUCTION_DUPLICATION",
 ];
 
 /// The JSON output of one `fallow` command under `env` only, with no other
@@ -477,13 +477,13 @@ const CLONE_BODY: &str = "export function build(items: number[]): number {
 /// A clone between two story files. Production mode for duplication leaves
 /// story files out.
 #[test]
-fn find_dupes_typed_route_reads_fallow_production_dupes() {
+fn find_duplication_typed_route_reads_fallow_production_duplication() {
     let project = tempfile::tempdir().expect("project dir");
     let root = project.path();
     write(
         root,
         "package.json",
-        r#"{"name":"production-dupes","private":true,"main":"src/index.ts"}"#,
+        r#"{"name":"production-duplication","private":true,"main":"src/index.ts"}"#,
     );
     write(root, "src/index.ts", "export const used = 1;\n");
     write(root, "src/one.stories.ts", CLONE_BODY);
@@ -494,19 +494,19 @@ fn find_dupes_typed_route_reads_fallow_production_dupes() {
             .unwrap_or_else(|| panic!("clone_groups: {envelope}"))
     };
 
-    let without = cli_json(root, &[], &["dupes"]);
+    let without = cli_json(root, &[], &["duplication"]);
     assert_eq!(clone_groups(&without), 1, "the fixture has one clone");
-    let env = [("FALLOW_PRODUCTION_DUPES", "1")];
-    let cli = cli_json(root, &env, &["dupes"]);
-    let typed = typed_json(&env, "find_dupes", root, &serde_json::json!({}));
+    let env = [("FALLOW_PRODUCTION_DUPLICATION", "1")];
+    let cli = cli_json(root, &env, &["duplication"]);
+    let typed = typed_json(&env, "find_duplication", root, &serde_json::json!({}));
     assert_eq!(clone_groups(&cli), 0, "the CLI leaves story files out");
     assert_eq!(clone_groups(&typed), clone_groups(&cli));
 }
 
-/// The CLI route of `trace_clone` runs `fallow dupes --trace`, which reads
-/// `FALLOW_PRODUCTION_DUPES`. The clone has one instance in a story file.
+/// The CLI route of `trace_clone` runs `fallow duplication --trace`, which reads
+/// `FALLOW_PRODUCTION_DUPLICATION`. The clone has one instance in a story file.
 #[test]
-fn trace_clone_typed_route_reads_fallow_production_dupes() {
+fn trace_clone_typed_route_reads_fallow_production_duplication() {
     let project = tempfile::tempdir().expect("project dir");
     let root = project.path();
     write(
@@ -524,9 +524,9 @@ fn trace_clone_typed_route_reads_fallow_production_dupes() {
             .unwrap_or_else(|| panic!("instances: {trace}"))
             .len()
     };
-    let env = [("FALLOW_PRODUCTION_DUPES", "1")];
+    let env = [("FALLOW_PRODUCTION_DUPLICATION", "1")];
 
-    let cli = cli_json(root, &env, &["dupes", "--trace", "src/one.ts:2"]);
+    let cli = cli_json(root, &env, &["duplication", "--trace", "src/one.ts:2"]);
     let typed = typed_json(
         &env,
         "trace_clone",

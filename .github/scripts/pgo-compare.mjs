@@ -2,7 +2,7 @@
 //
 // Usage:
 //   node pgo-compare.mjs --base <bin> --pgo <bin> --fixtures <dir>
-//     [--projects query,vite,astro] [--commands check,dupes,health]
+//     [--projects query,vite,astro] [--commands check,duplication,health]
 //     [--rounds 7] [--perf] [--min-gain 0.05] [--summary <file>]
 //
 // Each round runs base and PGO once per case, and the order alternates per
@@ -21,7 +21,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 const DEFAULT_PROJECTS = "query,vite,astro";
-const DEFAULT_COMMANDS = "check,dupes,health";
+const DEFAULT_COMMANDS = "check,duplication,health";
 const DEFAULT_ROUNDS = "7";
 // Fallow exits 0 without error findings and 1 with error findings.
 const ACCEPTED_EXIT_CODES = new Set([0, 1]);

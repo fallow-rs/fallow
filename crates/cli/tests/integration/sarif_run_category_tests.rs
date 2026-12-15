@@ -154,10 +154,10 @@ fn report_from(saved: &Path, root: &str) -> Value {
     parse_json(&output)
 }
 
-const BARE_CATEGORIES: [&str; 3] = ["fallow/dead-code/", "fallow/dupes/", "fallow/health/"];
+const BARE_CATEGORIES: [&str; 3] = ["fallow/dead-code/", "fallow/duplication/", "fallow/health/"];
 const AUDIT_CATEGORIES: [&str; 3] = [
     "fallow/audit/dead-code/",
-    "fallow/audit/dupes/",
+    "fallow/audit/duplication/",
     "fallow/audit/health/",
 ];
 

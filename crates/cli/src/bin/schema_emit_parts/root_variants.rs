@@ -77,7 +77,11 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
         &["HealthOutput"],
         "`fallow health --format json`.",
     ),
-    ("dupes", &["DupesOutput"], "`fallow dupes --format json`."),
+    (
+        "duplication",
+        &["DuplicationOutput"],
+        "`fallow duplication --format json`.",
+    ),
     (
         "dead-code-grouped",
         &["CheckGroupedOutput"],
@@ -126,7 +130,7 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
     (
         "combined",
         &["CombinedOutput"],
-        "Bare `fallow --format json` (combined dead code, architecture, duplication and health).\nRequired `schema_version`, `version`, and `elapsed_ms`, with optional\n`dead_code`, `architecture`, `dupes` and `health` subreports.",
+        "Bare `fallow --format json` (combined dead code, architecture, duplication and health).\nRequired `schema_version`, `version`, and `elapsed_ms`, with optional\n`dead_code`, `architecture`, `duplication` and `health` subreports.",
     ),
     (
         "feature-flags",

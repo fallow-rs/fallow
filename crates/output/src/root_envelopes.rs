@@ -91,13 +91,13 @@ where
 ///
 /// Returns a serde error when the provided envelope cannot be converted to a
 /// JSON value.
-pub fn serialize_combined_json_output<Check, Dupes, Health>(
-    output: CombinedOutput<Check, Dupes, Health>,
+pub fn serialize_combined_json_output<Check, Duplication, Health>(
+    output: CombinedOutput<Check, Duplication, Health>,
     analysis_run_id: Option<&str>,
 ) -> Result<serde_json::Value, serde_json::Error>
 where
     Check: Serialize,
-    Dupes: Serialize,
+    Duplication: Serialize,
     Health: Serialize,
 {
     let mut value = serde_json::to_value(output)?;
@@ -284,7 +284,7 @@ pub enum AuditCommand {
     feature = "schema",
     schemars(title = "fallow --format json (bare, combined)")
 )]
-pub struct CombinedOutput<Check, Dupes, Health> {
+pub struct CombinedOutput<Check, Duplication, Health> {
     /// Combined output schema version.
     #[cfg_attr(feature = "schema", schemars(with = "CombinedSchemaVersion"))]
     pub schema_version: SchemaVersion,
@@ -311,7 +311,7 @@ pub struct CombinedOutput<Check, Dupes, Health> {
     /// never "nothing failed". See [`crate::RequestOutcomes`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_outcomes: Option<crate::RequestOutcomes>,
-    /// Applied package Git refs of the `check` and `dupes` sections. The map
+    /// Applied package Git refs of the `check` and `duplication` sections. The map
     /// does not narrow the `health` section.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub package_baselines: Vec<crate::PackageBaselineStatus>,
@@ -325,7 +325,7 @@ pub struct CombinedOutput<Check, Dupes, Health> {
     pub check: Option<Check>,
     /// Duplication section of the combined run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dupes: Option<Dupes>,
+    pub duplication: Option<Duplication>,
     /// Health section of the combined run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub health: Option<Health>,
@@ -357,7 +357,7 @@ pub struct SkippedAnalysis {
     /// Why the run skips the analysis.
     pub reason: SkipReasonName,
     /// The config key that turns the analysis off, for example
-    /// `duplicates.enabled`. Present only for `off-by-config`.
+    /// `duplication.enabled`. Present only for `off-by-config`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config_key: Option<String>,
 }
@@ -369,7 +369,7 @@ pub struct SkippedAnalysis {
 pub enum SkippedAnalysisName {
     /// The dead-code analysis: the `check` section.
     DeadCode,
-    /// The duplication analysis: the `dupes` section.
+    /// The duplication analysis: the `duplication` section.
     Duplication,
     /// The health analysis: the `health` section.
     Health,
@@ -395,7 +395,7 @@ pub struct CombinedMeta {
     pub check: Option<Meta>,
     /// `_meta` block for the duplication section.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dupes: Option<Meta>,
+    pub duplication: Option<Meta>,
     /// `_meta` block for the health section.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub health: Option<Meta>,
@@ -439,7 +439,7 @@ pub enum FallowOutput<
     ListBoundaries,
     Workspaces,
     Health,
-    Dupes,
+    Duplication,
     CheckGrouped,
     ArchitectureGrouped,
     Impact,
@@ -508,9 +508,9 @@ pub enum FallowOutput<
     /// `fallow health --format json`.
     #[serde(rename = "health")]
     Health(Health),
-    /// `fallow dupes --format json`.
-    #[serde(rename = "dupes")]
-    Dupes(Dupes),
+    /// `fallow duplication --format json`.
+    #[serde(rename = "duplication")]
+    Duplication(Duplication),
     /// `fallow dead-code --format json --group-by <mode>`.
     #[serde(rename = "dead-code-grouped")]
     CheckGrouped(CheckGrouped),
@@ -736,7 +736,7 @@ mod tests {
                 elapsed_ms: ElapsedMs(42),
                 meta: None,
                 check: Some(json!({ "summary": { "total_issues": 0 } })),
-                dupes: None::<serde_json::Value>,
+                duplication: None::<serde_json::Value>,
                 health: None::<serde_json::Value>,
                 workspace_diagnostics: Vec::new(),
                 next_steps: Vec::new(),

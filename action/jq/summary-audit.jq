@@ -108,7 +108,7 @@ def styling_rows:
 ($summary.dead_code_issues // 0) as $dead |
 ($summary.complexity_findings // 0) as $complex |
 (if (.duplication.clone_regions // null) != null then (.duplication.clone_regions | length)
- else ($summary.duplication_clone_groups // 0) end) as $dupes |
+ else ($summary.duplication_clone_groups // 0) end) as $duplication |
 ((.complexity.styling_findings // []) | length) as $styling |
 (.changed_files_count // 0) as $files |
 (.elapsed_ms // 0) as $elapsed |
@@ -125,7 +125,7 @@ styling_rows as $styling_rows |
 (if ($summary.complexity_skipped // false) then "| Complexity | skipped | - | - |\n"
  else "| Complexity | \($complex) | \($attr.complexity_introduced // 0) | \($attr.complexity_inherited // 0) |\n" end) +
 (if ($summary.duplication_skipped // false) then "| Duplication | skipped | - | - |\n"
- else "| Duplication | \($dupes) | \($attr.duplication_introduced // 0) | \($attr.duplication_inherited // 0) |\n" end) +
+ else "| Duplication | \($duplication) | \($attr.duplication_introduced // 0) | \($attr.duplication_inherited // 0) |\n" end) +
 (if ($summary.complexity_skipped // false) then "| Styling | skipped | - | - |\n\n"
  else "| Styling | \($styling) | \($attr.styling_introduced // 0) | \($attr.styling_inherited // 0) |\n\n" end) +
 (if ($attr.duplication_demoted // 0) > 0 then

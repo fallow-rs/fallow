@@ -24,7 +24,7 @@ pub(super) fn record_audit_impact(
         findings.extend(crate::impact::collect_complexity_findings(&health.report));
     }
     let clones = result
-        .dupes
+        .duplication
         .as_ref()
         .map(|d| crate::impact::collect_clone_findings(&d.report));
     let empty_supps: Vec<fallow_types::results::ActiveSuppression> = Vec::new();

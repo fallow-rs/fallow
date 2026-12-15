@@ -1,4 +1,4 @@
-use crate::duplicates::EngineCloneMetadata;
+use crate::duplication::EngineCloneMetadata;
 use crate::programmatic::CombinedFlags;
 use fallow_output::CombinedNextStepsInputFlags;
 use std::{path::PathBuf, time::Instant};
@@ -89,7 +89,7 @@ pub struct SessionProject<'a> {
     /// The caller retains the session for subsequent requests.
     pub session: &'a AnalysisSession,
     /// Omit this to run only the dead-code analysis.
-    pub duplication: Option<&'a fallow_config::DuplicatesConfig>,
+    pub duplication: Option<&'a fallow_config::DuplicationConfig>,
     /// Retained artifacts and the changed-file focus for duplicate detection.
     pub artifacts: ProjectAnalysisArtifactOptions,
 }
@@ -108,7 +108,7 @@ impl CombinedRequest for SessionProject<'_> {
                 self.artifacts.retain_complexity_artifacts,
                 self.artifacts.retain_graph,
             )?,
-            duplication: crate::duplicates::DuplicationReport::default(),
+            duplication: crate::duplication::DuplicationReport::default(),
             ignored_clone_groups: Vec::new(),
             changed_files: self.artifacts.changed_files,
             source_fingerprints: self
@@ -124,16 +124,16 @@ pub struct CombinedResults<C, D, H> {
     /// Dead-code findings.
     pub check: Option<C>,
     /// Clone groups.
-    pub dupes: Option<D>,
+    pub duplication: Option<D>,
     /// Health report.
     pub health: Option<H>,
 }
 
 /// Order of the dead-code and duplication passes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CheckDupesSchedule {
+pub enum CheckDuplicationSchedule {
     /// Detect duplicates on the tokens from the dead-code parse.
-    DupesOnCheckParse,
+    DuplicationOnCheckParse,
     /// Run independent passes on separate walks.
     Concurrent,
 }
@@ -144,11 +144,11 @@ fallow_types::flag_set! {
         /// Run the dead code analysis.
         CHECK,
         /// Run the duplication analysis.
-        DUPES,
+        DUPLICATION,
         /// Health can use the dead-code parse.
         SHARE_HEALTH,
         /// Share duplication results across analyses.
-        SHARE_DUPES,
+        SHARE_DUPLICATION,
         /// Keep the discovered files for later analysis.
         RETAIN_FILES,
     }
@@ -157,12 +157,12 @@ fallow_types::flag_set! {
 impl CombinedPlan {
     /// Sections can share files only if they use the same production mode.
     #[must_use]
-    pub fn new(modes: ProductionModes, check: bool, dupes: bool, health: bool) -> Self {
+    pub fn new(modes: ProductionModes, check: bool, duplication: bool, health: bool) -> Self {
         fallow_types::flag_set!(CombinedPlan {
             CHECK: check,
-            DUPES: dupes,
+            DUPLICATION: duplication,
             SHARE_HEALTH: check && health && modes.dead_code_matches_health(),
-            SHARE_DUPES: check && dupes && modes.dead_code_matches_dupes(),
+            SHARE_DUPLICATION: check && duplication && modes.dead_code_matches_duplication(),
         })
     }
 
@@ -171,11 +171,11 @@ impl CombinedPlan {
     pub fn audit_side(
         modes: ProductionModes,
         check: bool,
-        dupes: bool,
+        duplication: bool,
         retain_modules: bool,
         snapshot: fallow_config::AnalysisSnapshot,
     ) -> Self {
-        Self::new(modes, check, dupes, retain_modules).with_value(
+        Self::new(modes, check, duplication, retain_modules).with_value(
             CombinedPlan::RETAIN_FILES,
             matches!(snapshot, fallow_config::AnalysisSnapshot::Current) && modes.all_match(),
         )
@@ -183,11 +183,13 @@ impl CombinedPlan {
 
     /// The dead-code pass can supply tokens while it keeps modules for health.
     #[must_use]
-    pub const fn schedule(self) -> CheckDupesSchedule {
-        if self.contains(CombinedPlan::SHARE_HEALTH) && self.contains(CombinedPlan::SHARE_DUPES) {
-            CheckDupesSchedule::DupesOnCheckParse
+    pub const fn schedule(self) -> CheckDuplicationSchedule {
+        if self.contains(CombinedPlan::SHARE_HEALTH)
+            && self.contains(CombinedPlan::SHARE_DUPLICATION)
+        {
+            CheckDuplicationSchedule::DuplicationOnCheckParse
         } else {
-            CheckDupesSchedule::Concurrent
+            CheckDuplicationSchedule::Concurrent
         }
     }
 
@@ -200,11 +202,11 @@ impl CombinedPlan {
         crate::resolved_run::WalkedFiles,
         crate::resolved_run::Runnable<'_>,
     )> {
-        if self.schedule() == CheckDupesSchedule::DupesOnCheckParse
+        if self.schedule() == CheckDuplicationSchedule::DuplicationOnCheckParse
             && let AnalysisSlot::Runs(check) = run.analysis(PlannedAnalysis::DeadCode)
-            && let AnalysisSlot::Runs(dupes) = run.analysis(PlannedAnalysis::Duplication)
+            && let AnalysisSlot::Runs(duplication) = run.analysis(PlannedAnalysis::Duplication)
         {
-            return Some((check.walk_files(), dupes));
+            return Some((check.walk_files(), duplication));
         }
         None
     }
@@ -223,7 +225,7 @@ pub struct CombinedPasses<'a, C, D, H, E> {
     /// Independent dead-code pass.
     pub check: &'a (dyn Fn() -> Result<Option<C>, E> + Sync),
     /// Run duplication with the previous check when it retained the file list.
-    pub dupes: &'a DuplicationPass<'a, C, D, E>,
+    pub duplication: &'a DuplicationPass<'a, C, D, E>,
     /// Consume retained findings after the first two passes succeed.
     pub finish: &'a FinishPass<'a, C, D, H, E>,
 }
@@ -232,16 +234,16 @@ impl<C: Send, D: Send, H, E: Send> CombinedRequest for CombinedPasses<'_, C, D, 
     type Output = Result<CombinedResults<C, D, H>, E>;
 
     fn execute(self) -> Self::Output {
-        let (check, dupes) = if self.plan.contains(CombinedPlan::SHARE_DUPES)
+        let (check, duplication) = if self.plan.contains(CombinedPlan::SHARE_DUPLICATION)
             && let Some(shared) = self.shared
         {
             shared()?
         } else if self.plan.contains(CombinedPlan::CHECK)
-            && self.plan.contains(CombinedPlan::DUPES)
+            && self.plan.contains(CombinedPlan::DUPLICATION)
             && !self.plan.contains(CombinedPlan::RETAIN_FILES)
         {
-            let (check, dupes) = rayon::join(self.check, || (self.dupes)(None));
-            (check?, dupes?)
+            let (check, duplication) = rayon::join(self.check, || (self.duplication)(None));
+            (check?, duplication?)
         } else {
             let check = self
                 .plan
@@ -249,17 +251,17 @@ impl<C: Send, D: Send, H, E: Send> CombinedRequest for CombinedPasses<'_, C, D, 
                 .then(self.check)
                 .transpose()?
                 .flatten();
-            let dupes = self
+            let duplication = self
                 .plan
-                .contains(CombinedPlan::DUPES)
-                .then(|| (self.dupes)(check.as_ref()))
+                .contains(CombinedPlan::DUPLICATION)
+                .then(|| (self.duplication)(check.as_ref()))
                 .transpose()?
                 .flatten();
-            (check, dupes)
+            (check, duplication)
         };
         let mut results = CombinedResults {
             check,
-            dupes,
+            duplication,
             health: None,
         };
         (self.finish)(&mut results)?;
@@ -308,7 +310,7 @@ fn run_typed_combined(
                 readers: super::config_baselines::BaselineReaders {
                     dead_code: options.flags.contains(CombinedFlags::DEAD_CODE),
                     health: options.flags.contains(CombinedFlags::HEALTH),
-                    dupes: options.flags.contains(CombinedFlags::DUPLICATION),
+                    duplication: options.flags.contains(CombinedFlags::DUPLICATION),
                 },
                 explicit_dead_code: None,
             },
@@ -365,7 +367,7 @@ fn resolve_combined_run(
             health: options.flags.contains(CombinedFlags::HEALTH),
             production_dead_code: options.production_dead_code,
             production_health: options.production_health,
-            production_dupes: options.production_dupes,
+            production_duplication: options.production_duplication,
         },
         RouteSettings {
             include_entry_exports: options.flags.contains(CombinedFlags::INCLUDE_ENTRY_EXPORTS),
@@ -417,7 +419,7 @@ fn health_runs_alone(
 /// The options with the plan of the run: the run plans each analysis with
 /// [`fallow_config::plan_run`], as the bare `fallow` command does. A run that
 /// selects only the duplication analysis names it. A run with another
-/// analysis runs duplication by default, so `duplicates.enabled: false` turns
+/// analysis runs duplication by default, so `duplication.enabled: false` turns
 /// it off.
 fn options_with_run_plan(options: &CombinedOptions, run: &ResolvedRun) -> CombinedOptions {
     let runs = |analysis| matches!(run.analysis(analysis), AnalysisSlot::Runs(_));
@@ -486,7 +488,7 @@ fn prepare_combined_options(
 ) -> PreparedCombinedOptions {
     PreparedCombinedOptions {
         dead_code: combined_dead_code_options(options, production_modes.dead_code),
-        duplication: combined_duplication_options(options, production_modes.dupes),
+        duplication: combined_duplication_options(options, production_modes.duplication),
         health: combined_health_options(options, production_modes.health),
     }
 }
@@ -496,9 +498,9 @@ struct CombinedCheck {
     artifacts: Option<DeadCodeAnalysisArtifacts>,
 }
 
-struct CombinedDupes {
+struct CombinedDuplication {
     output: fallow_output::runtime_output::DuplicationProgrammaticOutput<EngineCloneMetadata>,
-    pre_computed_duplication: Option<crate::duplicates::DuplicationReport>,
+    pre_computed_duplication: Option<crate::duplication::DuplicationReport>,
 }
 
 fn run_combined_sections(
@@ -519,7 +521,7 @@ fn run_combined_sections(
         options.flags.contains(CombinedFlags::HEALTH),
     );
     let session = if plan.contains(CombinedPlan::SHARE_HEALTH)
-        || plan.contains(CombinedPlan::SHARE_DUPES)
+        || plan.contains(CombinedPlan::SHARE_DUPLICATION)
     {
         resolved.ensure_not_cancelled("config load and file discovery")?;
         let session = super::dead_code::load_dead_code_session(&prepared.dead_code, resolved, run)?;
@@ -551,13 +553,13 @@ fn run_combined_sections(
                 artifacts: None,
             }))
         },
-        dupes: &|_| {
+        duplication: &|_| {
             let output = super::duplication::run_duplication_in_context(
                 &prepared.duplication,
                 resolved,
                 run,
             )?;
-            Ok(Some(CombinedDupes {
+            Ok(Some(CombinedDuplication {
                 output,
                 pre_computed_duplication: None,
             }))
@@ -581,10 +583,9 @@ fn run_combined_sections(
                                 .check
                                 .as_mut()
                                 .and_then(|check| check.artifacts.take()),
-                            results
-                                .dupes
-                                .as_mut()
-                                .and_then(|dupes| dupes.pre_computed_duplication.take()),
+                            results.duplication.as_mut().and_then(|duplication| {
+                                duplication.pre_computed_duplication.take()
+                            }),
                         )?
                     } else {
                         run_health_in_run(&prepared.health, resolved, run)?
@@ -596,7 +597,7 @@ fn run_combined_sections(
     })?;
     Ok(CombinedSectionRun {
         dead_code: results.check.map(|check| check.output),
-        duplication: results.dupes.map(|dupes| dupes.output),
+        duplication: results.duplication.map(|duplication| duplication.output),
         health: results.health,
         root: session
             .as_ref()
@@ -617,7 +618,7 @@ struct CombinedProjectArtifactRun<'a> {
 
 fn run_combined_with_project_artifacts(
     run: CombinedProjectArtifactRun<'_>,
-) -> ProgrammaticResult<(Option<CombinedCheck>, Option<CombinedDupes>)> {
+) -> ProgrammaticResult<(Option<CombinedCheck>, Option<CombinedDuplication>)> {
     let CombinedProjectArtifactRun {
         options,
         resolved,
@@ -658,7 +659,7 @@ fn run_combined_with_project_artifacts(
             output: check.output,
             artifacts: retain.then_some(check.artifacts),
         }),
-        duplication.map(|output| CombinedDupes {
+        duplication.map(|output| CombinedDuplication {
             output,
             pre_computed_duplication,
         }),
@@ -713,13 +714,13 @@ fn analyze_project_artifacts_for_combined(
     run: &CombinedProjectArtifactRun<'_>,
     retain_dead_code_artifacts: bool,
 ) -> ProgrammaticResult<ProjectAnalysisArtifacts> {
-    let dupes_config = super::duplication::build_dupes_config(
+    let duplication_config = super::duplication::build_duplication_config(
         &run.prepared.duplication,
-        &run.session.config().duplicates,
+        &run.session.config().duplication,
     );
     run_combined(SessionProject {
         session: run.session,
-        duplication: Some(&dupes_config),
+        duplication: Some(&duplication_config),
         artifacts: ProjectAnalysisArtifactOptions {
             retain_complexity_artifacts: retain_dead_code_artifacts,
             retain_graph: retain_dead_code_artifacts,

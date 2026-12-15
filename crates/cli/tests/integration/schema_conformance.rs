@@ -239,7 +239,7 @@ fn cli_json_documents_conform_to_output_schema() {
         "architecture-grouped",
     );
     run_and_validate(&schema, root, &["health"], "health");
-    run_and_validate(&schema, root, &["dupes"], "dupes");
+    run_and_validate(&schema, root, &["duplication"], "duplication");
     run_and_validate(&schema, root, &["security"], "security");
     run_and_validate(&schema, root, &[], "combined");
     run_and_validate(&schema, root, &["suppressions"], "suppression-inventory");
@@ -468,7 +468,7 @@ fn resolved_run_view_conforms_to_output_schema() {
     );
     let validator = jsonschema::draft7::new(&view_schema).expect("compile ResolvedRunView");
 
-    for for_command in ["combined", "audit", "dupes"] {
+    for for_command in ["combined", "audit", "duplication"] {
         let output = Command::new(fallow_bin())
             .args(["config", "--resolved", "--for", for_command, "--root"])
             .arg(fixture.path())

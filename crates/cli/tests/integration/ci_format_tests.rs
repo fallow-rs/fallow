@@ -14,11 +14,11 @@ fn grouped_clone_issues_keep_the_owner_of_each_region_in_live_and_saved_reports(
     let render = |command, args: &[&str]| {
         run_fallow_in_root(command, root, &[options.as_slice(), args].concat())
     };
-    let saved = render("dupes", &["--format", "json"]);
-    let envelope = root.join("dupes.json");
+    let saved = render("duplication", &["--format", "json"]);
+    let envelope = root.join("duplication.json");
     std::fs::write(&envelope, saved.stdout).expect("save the duplication report");
     for output in [
-        render("dupes", &["--format", "codeclimate"]),
+        render("duplication", &["--format", "codeclimate"]),
         render(
             "report",
             &[

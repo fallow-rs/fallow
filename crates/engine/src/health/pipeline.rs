@@ -7,7 +7,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::{path::PathBuf, sync::Arc};
 
 use crate::{
-    duplicates::DuplicationReport,
+    duplication::DuplicationReport,
     results::{AnalysisResults, DeadCodeAnalysisArtifacts},
 };
 

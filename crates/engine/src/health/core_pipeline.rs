@@ -4,7 +4,7 @@ use crate::health::HealthExecutionFlags;
 use crate::health::analysis_data::HealthAnalysisDataInputFlags;
 use fallow_config::ResolvedConfig;
 
-use crate::{duplicates::DuplicationReport, results::DeadCodeAnalysisArtifacts};
+use crate::{duplication::DuplicationReport, results::DeadCodeAnalysisArtifacts};
 
 use super::analysis_data::{
     HealthAnalysisData, HealthAnalysisDataInput, prepare_health_analysis_data,

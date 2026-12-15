@@ -22,7 +22,7 @@ const CONFIG: &str = r#"{
   "baselines": {
     "dead_code": "baselines/dead-code.json",
     "health": "baselines/health.json",
-    "dupes": "baselines/dupes.json"
+    "duplication": "baselines/duplication.json"
   }
 }
 "#;
@@ -106,7 +106,7 @@ fn root_arg(dir: &TempDir) -> &str {
 }
 
 fn save_all(dir: &TempDir) {
-    for kind in ["dead-code", "health", "dupes"] {
+    for kind in ["dead-code", "health", "duplication"] {
         let path = dir.path().join(format!("baselines/{kind}.json"));
         let output = run_fallow_raw(&[
             kind,
@@ -184,7 +184,7 @@ fn prune_removes_fixed_entries_so_the_stale_gate_passes() {
     let dir = project();
     save_all(&dir);
     fix_one_of_each(&dir);
-    for kind in ["dead-code", "health", "dupes"] {
+    for kind in ["dead-code", "health", "duplication"] {
         assert_eq!(
             stale_gate(&dir, kind).code,
             1,
@@ -194,7 +194,7 @@ fn prune_removes_fixed_entries_so_the_stale_gate_passes() {
 
     let (output, json) = prune(&dir, &[]);
     assert_eq!(output.code, 0, "{}", output.stderr);
-    for kind in ["dead-code", "health", "dupes"] {
+    for kind in ["dead-code", "health", "duplication"] {
         let file = file_status(&json, kind);
         assert_eq!(file["status"], "pruned", "{json}");
         assert!(
@@ -204,30 +204,34 @@ fn prune_removes_fixed_entries_so_the_stale_gate_passes() {
     }
     assert_eq!(json["actions"][0]["type"], "stage-baselines");
 
-    for kind in ["dead-code", "health", "dupes"] {
+    for kind in ["dead-code", "health", "duplication"] {
         let gate = stale_gate(&dir, kind);
         assert_eq!(gate.code, 0, "{kind}: {}", gate.stderr);
     }
 }
 
-/// A dupes baseline names the duplication analysis, so prune runs it also when
-/// `duplicates.enabled` is `false` in the config.
+/// A duplication baseline names the duplication analysis, so prune runs it also when
+/// `duplication.enabled` is `false` in the config.
 #[test]
-fn prune_runs_duplication_for_a_dupes_baseline_when_the_config_disables_it() {
+fn prune_runs_duplication_for_a_duplication_baseline_when_the_config_disables_it() {
     let dir = project();
     save_all(&dir);
     write(
         dir.path(),
         ".fallowrc.json",
         r#"{
-  "duplicates": { "enabled": false },
-  "baselines": { "dupes": "baselines/dupes.json" }
+  "duplication": { "enabled": false },
+  "baselines": { "duplication": "baselines/duplication.json" }
 }
 "#,
     );
     let (output, json) = prune(&dir, &["--check"]);
     assert_eq!(output.code, 0, "{}", output.stderr);
-    assert_eq!(file_status(&json, "dupes")["status"], "unchanged", "{json}");
+    assert_eq!(
+        file_status(&json, "duplication")["status"],
+        "unchanged",
+        "{json}"
+    );
 }
 
 #[test]
@@ -269,16 +273,16 @@ fn prune_skips_a_baseline_with_shared_clone_keys() {
     let dir = project();
     save_all(&dir);
     let legacy =
-        r#"{"kind":"dupes","normalized_clone_fingerprints":["dup:c77b3abb6f87acd9-r1:2"]}"#;
-    write(dir.path(), "baselines/dupes.json", legacy);
+        r#"{"kind":"duplication","normalized_clone_fingerprints":["dup:c77b3abb6f87acd9-r1:2"]}"#;
+    write(dir.path(), "baselines/duplication.json", legacy);
 
     let (output, json) = prune(&dir, &[]);
     assert_eq!(output.code, 2, "{}", output.stderr);
-    let dupes = file_status(&json, "dupes");
-    assert_eq!(dupes["status"], "refused");
-    assert_eq!(dupes["reason_code"], "parse-error");
+    let duplication = file_status(&json, "duplication");
+    assert_eq!(duplication["status"], "refused");
+    assert_eq!(duplication["reason_code"], "parse-error");
     assert_eq!(
-        std::fs::read_to_string(dir.path().join("baselines/dupes.json")).unwrap(),
+        std::fs::read_to_string(dir.path().join("baselines/duplication.json")).unwrap(),
         legacy
     );
     assert!(json.to_string().contains("fallow migrate"));
@@ -410,7 +414,7 @@ fn only_filters_targets_repeats_flags_and_rejects_conflicting_baseline_flags() {
         "{hyphen_json}"
     );
 
-    let (multi, multi_json) = prune(&dir, &["--only", "dupes", "--only", "dead-code"]);
+    let (multi, multi_json) = prune(&dir, &["--only", "duplication", "--only", "dead-code"]);
     assert_eq!(multi.code, 0, "{}", multi.stderr);
     let kinds: Vec<&str> = multi_json["files"]
         .as_array()
@@ -418,7 +422,7 @@ fn only_filters_targets_repeats_flags_and_rejects_conflicting_baseline_flags() {
         .iter()
         .map(|file| file["kind"].as_str().unwrap())
         .collect();
-    assert_eq!(kinds, ["dead-code", "dupes"]);
+    assert_eq!(kinds, ["dead-code", "duplication"]);
     assert_eq!(
         std::fs::read(dir.path().join("baselines/health.json")).unwrap(),
         health_before,

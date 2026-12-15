@@ -10,7 +10,7 @@ import {
   stripArgument,
 } from "../src/analysis-utils.js";
 import { compareVersions } from "../src/cli-args-utils.js";
-import type { FallowCheckResult, FallowDupesResult } from "../src/types.js";
+import type { FallowCheckResult, FallowDuplicationResult } from "../src/types.js";
 import { emptyCheck } from "./checkFixtures.js";
 
 const baseOptions = {
@@ -21,24 +21,24 @@ const baseOptions = {
   workspace: "",
   configPath: "",
   allowRemoteExtends: false,
-  dupesMode: undefined,
-  dupesNear: undefined,
-  dupesThreshold: undefined,
-  dupesMinTokens: undefined,
-  dupesMinLines: undefined,
+  duplicationMode: undefined,
+  duplicationNear: undefined,
+  duplicationThreshold: undefined,
+  duplicationMinTokens: undefined,
+  duplicationMinLines: undefined,
   minOccurrences: undefined,
-  dupesSkipLocal: undefined,
-  dupesCrossLanguage: undefined,
-  dupesIgnoreImports: undefined,
-  dupesIgnoreSymlinks: undefined,
+  duplicationSkipLocal: undefined,
+  duplicationCrossLanguage: undefined,
+  duplicationIgnoreImports: undefined,
+  duplicationIgnoreSymlinks: undefined,
   cliVersion: null,
 };
 
-const dupesResult = (
+const duplicationResult = (
   cloneGroups: number,
   totalFiles: number,
   duplicationPercentage: number,
-): FallowDupesResult => ({
+): FallowDuplicationResult => ({
   clone_groups: [],
   summary: { by_rule: { "code-duplication": cloneGroups } },
   near_clone_groups: [],
@@ -63,8 +63,8 @@ describe("buildAnalysisArgs", () => {
     const result = buildAnalysisArgs({
       ...baseOptions,
       cliVersion: "4.0.0",
-      dupesMode: "exact",
-      dupesIgnoreImports: false,
+      duplicationMode: "exact",
+      duplicationIgnoreImports: false,
     });
     expect(result.args).toEqual(buildAnalysisArgs(baseOptions).args);
     expect(result.needsDuplicationConfig).toBe(true);
@@ -118,15 +118,15 @@ describe("buildAnalysisArgs", () => {
   it("forwards every configured duplication knob when enabled", () => {
     const { args, skipped } = buildAnalysisArgs({
       ...baseOptions,
-      dupesMode: "mild",
-      dupesNear: true,
-      dupesThreshold: 0,
-      dupesMinTokens: 80,
-      dupesMinLines: 8,
+      duplicationMode: "mild",
+      duplicationNear: true,
+      duplicationThreshold: 0,
+      duplicationMinTokens: 80,
+      duplicationMinLines: 8,
       minOccurrences: 3,
-      dupesSkipLocal: true,
-      dupesCrossLanguage: true,
-      dupesIgnoreImports: true,
+      duplicationSkipLocal: true,
+      duplicationCrossLanguage: true,
+      duplicationIgnoreImports: true,
       cliVersion: "3.15.0",
     });
 
@@ -157,7 +157,7 @@ describe("buildAnalysisArgs", () => {
   it("omits near detection for older CLI versions", () => {
     const { args, skipped } = buildAnalysisArgs({
       ...baseOptions,
-      dupesNear: true,
+      duplicationNear: true,
       cliVersion: "3.14.0",
     });
 
@@ -168,7 +168,7 @@ describe("buildAnalysisArgs", () => {
   it("forwards --dupes-no-ignore-imports when the user opts out (false) on a new CLI", () => {
     const { args, skipped } = buildAnalysisArgs({
       ...baseOptions,
-      dupesIgnoreImports: false,
+      duplicationIgnoreImports: false,
       cliVersion: "2.96.0",
     });
     expect(args).toContain("--dupes-no-ignore-imports");
@@ -179,7 +179,7 @@ describe("buildAnalysisArgs", () => {
   it("skips --dupes-no-ignore-imports on an older CLI (default was already count-imports)", () => {
     const { args, skipped } = buildAnalysisArgs({
       ...baseOptions,
-      dupesIgnoreImports: false,
+      duplicationIgnoreImports: false,
       cliVersion: "2.95.0",
     });
     expect(args).not.toContain("--dupes-no-ignore-imports");
@@ -189,7 +189,7 @@ describe("buildAnalysisArgs", () => {
   it("forwards --dupes-ignore-symlinks when the setting is true", () => {
     const { args, skipped } = buildAnalysisArgs({
       ...baseOptions,
-      dupesIgnoreSymlinks: true,
+      duplicationIgnoreSymlinks: true,
       cliVersion: "3.32.0",
     });
     expect(args).toContain("--dupes-ignore-symlinks");
@@ -200,7 +200,7 @@ describe("buildAnalysisArgs", () => {
   it("forwards --dupes-no-ignore-symlinks when the user opts out (false)", () => {
     const { args, skipped } = buildAnalysisArgs({
       ...baseOptions,
-      dupesIgnoreSymlinks: false,
+      duplicationIgnoreSymlinks: false,
       cliVersion: "3.32.0",
     });
     expect(args).toContain("--dupes-no-ignore-symlinks");
@@ -211,7 +211,7 @@ describe("buildAnalysisArgs", () => {
   it("skips the symlink flags on a CLI without symlink support", () => {
     const { args, skipped } = buildAnalysisArgs({
       ...baseOptions,
-      dupesIgnoreSymlinks: true,
+      duplicationIgnoreSymlinks: true,
       cliVersion: "3.31.0",
     });
     expect(args).not.toContain("--dupes-ignore-symlinks");
@@ -229,10 +229,10 @@ describe("buildAnalysisArgs", () => {
   it("omits --dupes-min-occurrences and records the skip when the CLI predates it", () => {
     const { args, skipped } = buildAnalysisArgs({
       ...baseOptions,
-      dupesMinTokens: 50,
-      dupesMinLines: 5,
+      duplicationMinTokens: 50,
+      duplicationMinLines: 5,
       minOccurrences: 5,
-      dupesSkipLocal: true,
+      duplicationSkipLocal: true,
       cliVersion: "2.87.0",
     });
     expect(args).not.toContain("--dupes-min-tokens");
@@ -321,7 +321,7 @@ describe("buildAnalysisArgs", () => {
 
 describe("buildCleanAnalysisSummary", () => {
   it("summarizes a clean dead-code and duplication run without claiming non-JS languages", () => {
-    const summary = buildCleanAnalysisSummary(emptyCheck(), dupesResult(0, 63, 0));
+    const summary = buildCleanAnalysisSummary(emptyCheck(), duplicationResult(0, 63, 0));
 
     expect(summary.notification).toBe(
       "Fallow: no issues found in analyzed JS/TS files (63 analyzed JS/TS files).",
@@ -333,7 +333,7 @@ describe("buildCleanAnalysisSummary", () => {
     ]);
   });
 
-  it("does not imply duplication passed when dupes output is unavailable", () => {
+  it("does not imply duplication passed when duplication output is unavailable", () => {
     const summary = buildCleanAnalysisSummary(emptyCheck(), null);
 
     expect(summary.notification).toBe(
@@ -384,7 +384,7 @@ describe("countCheckIssues", () => {
 
 describe("countDuplicationGroups", () => {
   it("uses duplication stats for duplicate-group notification routing", () => {
-    expect(countDuplicationGroups(dupesResult(2, 5, 12.5))).toBe(2);
+    expect(countDuplicationGroups(duplicationResult(2, 5, 12.5))).toBe(2);
     expect(countDuplicationGroups(null)).toBe(0);
   });
 });

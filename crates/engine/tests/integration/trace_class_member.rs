@@ -167,7 +167,7 @@ fn run_trace_clone_missing_fingerprint_errors_with_help() {
         .as_deref()
         .expect("not-found error should carry help");
     assert!(
-        help.contains("find_dupes"),
-        "help should point at find_dupes: {help}"
+        help.contains("find_duplication"),
+        "help should point at find_duplication: {help}"
     );
 }

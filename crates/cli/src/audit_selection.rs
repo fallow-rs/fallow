@@ -7,14 +7,14 @@ fallow_types::flag_set! {
     pub struct AuditAnalysisSelectionFlags {
         DEAD_CODE,
         HEALTH,
-        DUPES,
-        /// `duplicates.enabled` is false, whatever the flags select.
-        DUPLICATES_OFF_IN_CONFIG,
+        DUPLICATION,
+        /// `duplication.enabled` is false, whatever the flags select.
+        DUPLICATION_OFF_IN_CONFIG,
     }
 }
 
 /// The sub-analyses one audit runs, resolved from `--only`, `--skip` and the
-/// `audit.deadCode` / `audit.health` / `audit.dupes` config keys.
+/// `audit.deadCode` / `audit.health` / `audit.duplication` config keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AuditAnalysisSelection {
     pub(crate) flags: AuditAnalysisSelectionFlags,
@@ -29,7 +29,7 @@ impl AuditAnalysisSelection {
         flags: fallow_types::flag_set!(AuditAnalysisSelectionFlags {
             DEAD_CODE: true,
             HEALTH: true,
-            DUPES: true,
+            DUPLICATION: true,
         }),
         architecture: ArchitectureSelection::All,
     };
@@ -45,7 +45,7 @@ impl AuditAnalysisSelection {
 
     /// Whether the dead-code and health sub-analyses run with every dead-code
     /// finding. The duplication sub-analysis can run or not.
-    pub const fn is_full_without_dupes(self) -> bool {
+    pub const fn is_full_without_duplication(self) -> bool {
         self.flags.contains(AuditAnalysisSelectionFlags::DEAD_CODE)
             && self.flags.contains(AuditAnalysisSelectionFlags::HEALTH)
             && matches!(self.architecture, ArchitectureSelection::All)
@@ -56,15 +56,17 @@ impl AuditAnalysisSelection {
     ///
     /// A skipped analysis reports no findings, which Impact would credit as
     /// resolved. So only a full selection writes a record. Duplication that
-    /// `duplicates.enabled: false` turned off for the project is no skip of
+    /// `duplication.enabled: false` turned off for the project is no skip of
     /// one run: the other findings still need a history. A record whose run
     /// did not execute duplication credits no clone group as resolved and
     /// keeps the clone groups that an earlier run stored.
     pub const fn records_impact(self) -> bool {
-        self.is_full_without_dupes()
-            && (self.flags.contains(AuditAnalysisSelectionFlags::DUPES)
+        self.is_full_without_duplication()
+            && (self
+                .flags
+                .contains(AuditAnalysisSelectionFlags::DUPLICATION)
                 || self
                     .flags
-                    .contains(AuditAnalysisSelectionFlags::DUPLICATES_OFF_IN_CONFIG))
+                    .contains(AuditAnalysisSelectionFlags::DUPLICATION_OFF_IN_CONFIG))
     }
 }

@@ -565,7 +565,10 @@ fn bare_only_architecture_reports_the_architecture_findings() {
     }
     assert_eq!(array_len(&bare_json["check"], "circular_dependencies"), 1);
     assert_eq!(array_len(&bare_json["check"], "unused_exports"), 0);
-    assert!(bare_json.get("dupes").is_none(), "no duplication section");
+    assert!(
+        bare_json.get("duplication").is_none(),
+        "no duplication section"
+    );
     assert!(bare_json.get("health").is_none(), "no health section");
 }
 
@@ -592,7 +595,7 @@ fn bare_skip_architecture_drops_only_the_architecture_findings() {
         "the other dead-code findings stay"
     );
     assert!(
-        skipped_json.get("dupes").is_some(),
+        skipped_json.get("duplication").is_some(),
         "duplication still runs"
     );
     assert_eq!(

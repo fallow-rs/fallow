@@ -1,9 +1,9 @@
 //! The machine-readable verdict of every gate a run evaluated.
 //!
 //! One shape for every command that can fail a build, so a consumer reads the
-//! same members whether the envelope came from `dead-code`, `dupes`, `health`,
+//! same members whether the envelope came from `dead-code`, `duplication`, `health`,
 //! `audit` or `security`. Carried as `gate_outcomes` at the envelope root. The
-//! CLI always emits it with the command's default exit rule, except on `dupes`,
+//! CLI always emits it with the command's default exit rule, except on `duplication`,
 //! which has no default rule.
 //!
 //! Every entry is a projection of the rule that decides the exit code, computed
@@ -52,8 +52,8 @@ pub use fallow_report_protocol::{GateFile, GateFileReason, GateOutcome, GateStat
 /// no flag armed a gate: `error-severity-findings` on `dead-code`, `check` and
 /// the combined run (with `health-findings` when the combined run analyzed
 /// health), `health-findings` on `health`, `security-advisory` on `security`
-/// and `audit-verdict` on `audit`. `dupes` has no default exit rule, so a
-/// `dupes` run that armed no gate carries no object and always exits 0. The
+/// and `audit-verdict` on `audit`. `duplication` has no default exit rule, so a
+/// `duplication` run that armed no gate carries no object and always exits 0. The
 /// typed programmatic API runs no CLI gate and leaves the object absent.
 ///
 /// A change-scoped baseline check or a security advisory that a configured
@@ -88,7 +88,7 @@ pub enum GateName {
     /// `--threshold`: duplication exceeded the configured percentage.
     /// `observed` is the duplication percentage.
     DuplicationThreshold,
-    /// `--fail-on-issues` or `--ci` on `dupes` and on the bare run: at least
+    /// `--fail-on-issues` or `--ci` on `duplication` and on the bare run: at least
     /// one clone group remains after the baseline and suppression filters.
     /// `observed` is the number of clone groups and `threshold` is zero.
     DuplicationFindings,

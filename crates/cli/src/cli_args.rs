@@ -9,7 +9,7 @@ use crate::cli_agent::AgentCli;
 use crate::cli_format::Format;
 use crate::cli_hooks::HooksCli;
 use crate::cli_impact::{ImpactCli, ImpactSortCli};
-use crate::dupes::DupesMode;
+use crate::duplication::DuplicationMode;
 use crate::health::SortBy;
 use crate::runtime_support::{AnalysisKind, GroupBy};
 #[path = "cli_args_min_occurrences.rs"]
@@ -225,7 +225,7 @@ pub enum Command {
     Workspaces,
 
     /// Find code duplication and clone groups across the project.
-    Dupes(Box<DupesArgs>),
+    Duplication(Box<DuplicationArgs>),
 
     /// Analyze cyclomatic and cognitive complexity, maintainability, hotspots,
     /// and coverage gaps.
@@ -249,7 +249,7 @@ pub enum Command {
     /// line, kind, level, and reason, plus project totals and a stale
     /// cross-reference. `summary.stale` counts markers checked by the dead-code
     /// stale pass; marker kinds that pass skips (such as `code-duplication`,
-    /// `complexity`, or dependency kinds, where `fallow dupes` checks
+    /// `complexity`, or dependency kinds, where `fallow duplication` checks
     /// `code-duplication`) and core kinds with unverified type-aware groups
     /// appear in `summary.stale_unchecked_kinds`. Exits 0 on normal inventory
     /// output; exits 2 on invalid input or when `--type-aware-require complete`
@@ -294,7 +294,7 @@ pub enum Command {
     /// every finding in changed files without running a base snapshot.
     ///
     /// Global `--baseline` and `--save-baseline` are rejected on `audit`; use
-    /// `--dead-code-baseline`, `--health-baseline`, and `--dupes-baseline`
+    /// `--dead-code-baseline`, `--health-baseline`, and `--duplication-baseline`
     /// instead because each analysis uses its own baseline format.
     Audit(Box<AuditArgs>),
 
@@ -379,7 +379,7 @@ pub enum Command {
     /// formats.
     Report {
         /// Path to a JSON results file produced by `--format json`
-        /// (`dead-code`, `architecture`, `dupes`, `health`, `audit`,
+        /// (`dead-code`, `architecture`, `duplication`, `health`, `audit`,
         /// `security`, or bare combined mode).
         #[arg(long, value_name = "PATH")]
         from: PathBuf,
@@ -549,9 +549,8 @@ pub enum BaselineKindArg {
     DeadCode,
     /// Health baseline (`baselines.health`).
     Health,
-    /// Duplication baseline (`baselines.dupes`).
-    #[value(name = "duplication", alias = "dupes")]
-    Dupes,
+    /// Duplication baseline (`baselines.duplication`).
+    Duplication,
 }
 
 impl From<BaselineKindArg> for fallow_engine::baseline::BaselineKind {
@@ -559,7 +558,7 @@ impl From<BaselineKindArg> for fallow_engine::baseline::BaselineKind {
         match kind {
             BaselineKindArg::DeadCode => Self::DeadCode,
             BaselineKindArg::Health => Self::Health,
-            BaselineKindArg::Dupes => Self::Dupes,
+            BaselineKindArg::Duplication => Self::Duplication,
         }
     }
 }
@@ -570,7 +569,7 @@ pub enum BaselinesCli {
     /// downgraded health severity buckets.
     ///
     /// Reads the files configured under `baselines.dead_code`,
-    /// `baselines.health`, and `baselines.dupes`, runs a full-project analysis
+    /// `baselines.health`, and `baselines.duplication`, runs a full-project analysis
     /// (respecting `--production` and the config file), removes entries that
     /// match no current finding, and tightens health severity slots down to the
     /// lower severities they cover. Use `--only-analyses` to select specific baseline
@@ -605,9 +604,9 @@ pub enum BaselinesCli {
         #[arg(long, value_name = "PATH", help_heading = "Baselines")]
         health_baseline: Option<PathBuf>,
 
-        /// Duplication baseline file to prune. Overrides `baselines.dupes`.
+        /// Duplication baseline file to prune. Overrides `baselines.duplication`.
         #[arg(long, value_name = "PATH", help_heading = "Baselines")]
-        dupes_baseline: Option<PathBuf>,
+        duplication_baseline: Option<PathBuf>,
 
         /// Coverage input for CRAP scores, matching `fallow health --coverage`.
         /// Pass the same input used when saving the health baseline.

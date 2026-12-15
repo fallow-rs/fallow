@@ -315,7 +315,10 @@ fn write_targets(cli: &Cli, root: &Path) -> Vec<(&'static str, PathBuf, WriteTar
     let mut targets = if matches!(
         cli.command,
         None | Some(
-            Command::Check(_) | Command::Architecture(_) | Command::Dupes(_) | Command::Health(_)
+            Command::Check(_)
+                | Command::Architecture(_)
+                | Command::Duplication(_)
+                | Command::Health(_)
         )
     ) {
         save_targets(cli, root)

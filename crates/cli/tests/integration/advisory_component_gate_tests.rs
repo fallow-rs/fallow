@@ -14,7 +14,7 @@ fn project(rule: &str, severity: &str) -> tempfile::TempDir {
     rules[rule] = json!(severity);
     std::fs::write(
         project.path().join(".fallowrc.json"),
-        json!({"rules": rules, "duplicates": {"enabled": false}}).to_string(),
+        json!({"rules": rules, "duplication": {"enabled": false}}).to_string(),
     )
     .unwrap();
     project

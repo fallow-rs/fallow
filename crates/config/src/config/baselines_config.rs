@@ -33,23 +33,23 @@ pub struct BaselinesConfig {
     pub health: Option<String>,
 
     /// Path to the duplication baseline file created by
-    /// `fallow dupes --save-baseline <path>`, resolved relative to the project
-    /// root. Used by `fallow dupes`, bare `fallow`, `fallow audit`, and
+    /// `fallow duplication --save-baseline <path>`, resolved relative to the project
+    /// root. Used by `fallow duplication`, bare `fallow`, `fallow audit`, and
     /// `fallow baselines prune` if no baseline flag is passed.
     ///
-    /// Pass `--baseline` on `fallow dupes` (or `--dupes-baseline` on bare
+    /// Pass `--baseline` on `fallow duplication` (or `--duplication-baseline` on bare
     /// `fallow` and `fallow audit`) to override it, or `--no-baseline` to
     /// disable it for that run. A missing file fails the run unless you are
     /// saving this baseline. Older fallow versions reject this key as unknown,
     /// so pair it with `minimumVersion`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dupes: Option<String>,
+    pub duplication: Option<String>,
 }
 
 impl BaselinesConfig {
     /// True when no key is set, so serialization can omit the section.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
-        self.dead_code.is_none() && self.health.is_none() && self.dupes.is_none()
+        self.dead_code.is_none() && self.health.is_none() && self.duplication.is_none()
     }
 }

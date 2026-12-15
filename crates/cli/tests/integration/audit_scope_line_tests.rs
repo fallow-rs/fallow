@@ -49,7 +49,7 @@ fn scope_line_starts_the_range_at_the_merge_base() {
         "--no-cache",
         "--no-css",
         "--skip",
-        "dupes",
+        "duplication",
     ]);
 
     let expected = format!("vs main ({}..HEAD)", base_short.trim());

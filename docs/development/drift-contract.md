@@ -19,7 +19,7 @@ to the harness, as the test that failed before the fix.
     the same functions. The Node test `crates/napi/test.mjs` checks the
     marshaling of the Node bindings: it compares the finding keys of
     `detectDeadCode`, `detectDuplication` and `computeHealth` with the CLI
-    `dead-code`, `dupes` and `health` output, without a scope and with one
+    `dead-code`, `duplication` and `health` output, without a scope and with one
     workspace.
   - the `fallow-lsp` server over stdio, one editor session per case with the
     initialization options of the VS Code extension. I15 reads the counts of
@@ -40,7 +40,7 @@ The harness builds keys with one normalizer per envelope shape
 | Envelope | Issue kind | Path | Symbol | Line |
 |---|---|---|---|---|
 | Dead code | The array name, for example `unused_exports` | `path`, or `files` joined with ` -> `. A package cycle joins the sorted `path` values of its `edges`. A boundary violation joins `from_path` and `to_path`. A duplicate export joins the sorted `path` values of its `locations` | The first present field from `export_name`, `package_name`, `member_name`, `name`, `specifier`, `entry_name`, `catalog_name`, `parameter_name`, `callee`, `rule_id`. With `parent_name`, the key is `parent_name.symbol`. A package cycle joins `packages`, a boundary violation joins `from_zone`, `to_zone` and `import_specifier`, and a policy violation joins `pack`, `rule_id` and `matched` | `line`, min `locations[].line`, or 0 |
-| Dupes | `code-duplication`, one key for each clone group | The instance files joined with ` -> ` | Each instance as `file:start-end` | The first start line |
+| Duplication | `code-duplication`, one key for each clone group | The instance files joined with ` -> ` | Each instance as `file:start-end` | The first start line |
 | Health | `complexity`, one key for each entry in `findings` | `path` | Function `name` | `line` |
 | Combined | The three sections above | | | |
 | Audit | The three sections above, split into introduced and inherited | | | |
@@ -53,7 +53,7 @@ family at most and no family order to compare. Unit tests guard the order of
 the duplication arrays instead. `DuplicationReport::sort` sets the order, and
 `group_into_families` builds the families in the same order. So a filter that
 rebuilds the families keeps the order, and every scope filter and the baseline
-filter also sort the report through `duplicates::refresh_scoped_report`. The
+filter also sort the report through `duplication::refresh_scoped_report`. The
 tests are in `crates/engine/src/changed_files.rs`,
 `crates/engine/src/baseline/mod.rs` and
 `crates/engine/src/duplication_detector/families.rs`.
@@ -90,12 +90,12 @@ tests are in `crates/engine/src/changed_files.rs`,
 
 ### I2: surface equality
 
-- **Statement**: for the same project and flags, the dead-code, dupes and
+- **Statement**: for the same project and flags, the dead-code, duplication and
   health finding sets are equal on the CLI, on MCP (typed path and
   CLI-fallback path) and on `fallow_engine::programmatic` in-process.
-- **Surfaces**: CLI `dead-code`, `dupes` and `health`; MCP `analyze`,
-  `find_dupes` and `check_health`; `fallow_engine::programmatic::run_dead_code`,
-  `run_dupes` and `run_health`. A separate case compares CLI
+- **Surfaces**: CLI `dead-code`, `duplication` and `health`; MCP `analyze`,
+  `find_duplication` and `check_health`; `fallow_engine::programmatic::run_dead_code`,
+  `run_duplication` and `run_health`. A separate case compares CLI
   `architecture`, MCP `check_architecture` (typed path, and the CLI path
   through a `baseline` with no entries) and `fallow_engine::programmatic::run_architecture`,
   and also compares their finding ids. Fixed controls also compare `flags`,
@@ -110,9 +110,9 @@ tests are in `crates/engine/src/changed_files.rs`,
 
 - **Statement**: each section of bare `fallow` equals the standalone command
   with the same flags and baselines.
-- **Surfaces**: CLI bare `fallow` against `dead-code`, `dupes`, `health` and
+- **Surfaces**: CLI bare `fallow` against `dead-code`, `duplication`, `health` and
   `fallow_engine::programmatic::run_combined`.
-  Bare `fallow` loads the baselines with `--baseline`, `--dupes-baseline` and
+  Bare `fallow` loads the baselines with `--baseline`, `--duplication-baseline` and
   `--health-baseline`, the names `audit` uses.
 - **Comparison**: finding keys for each section. The harness compares each
   project twice: without baselines, and with a partial baseline of each
@@ -133,7 +133,7 @@ tests are in `crates/engine/src/changed_files.rs`,
 - **Surfaces**: CLI `audit`.
 - **Comparison**: finding keys, split by attribution. The harness builds the
   expected split without the audit code:
-  - The head findings are the keys of `dead-code`, `dupes` and `health` on
+  - The head findings are the keys of `dead-code`, `duplication` and `health` on
     the head commit. A key is in scope when one of its paths is a changed
     file: a file whose content differs from the base commit, or a new path.
     A dependency finding has its manifest as its path.
@@ -155,7 +155,7 @@ tests are in `crates/engine/src/changed_files.rs`,
   - A clone group with a new identity is inherited when it is an edit of a
     base clone group: each copy maps through the diff into a different copy
     of one base group, at the same relative place, and grows by fewer lines
-    than the `duplicates.minLines` of the case config. The base group may
+    than the `duplication.minLines` of the case config. The base group may
     have more copies. This is the `inherited-edited` grade of a clone region
     (#4968), and the harness calls the same check as the audit
     (`fallow_engine::audit::audit_run::edits_base_clone`). The audit grades clone
@@ -193,8 +193,8 @@ tests are in `crates/engine/src/changed_files.rs`,
 
 - **Statement**: adding a suppression comment or a baseline entry never adds a
   finding, on any command.
-- **Surfaces**: CLI `dead-code`, `dupes`, `health` and bare `fallow` for
-  suppression comments; CLI `dead-code`, `dupes` and `health` for baselines.
+- **Surfaces**: CLI `dead-code`, `duplication`, `health` and bare `fallow` for
+  suppression comments; CLI `dead-code`, `duplication` and `health` for baselines.
   For a dead-code baseline, `fallow_engine::programmatic::run_dead_code_with_baseline` must
   also give the same keys as the CLI with the partial baseline. Both read the
   file with `fallow_engine::baseline::apply_dead_code_baseline`.
@@ -205,7 +205,7 @@ tests are in `crates/engine/src/changed_files.rs`,
   reports a subset of the partial baseline, which reports a subset of no
   baseline.
 - **Positive control**: on a fixed project, each finding with a suppression
-  comment disappears from `dead-code`, `dupes`, `health` and bare `fallow`, and
+  comment disappears from `dead-code`, `duplication`, `health` and bare `fallow`, and
   a full baseline removes every finding of each analysis. Without this control,
   a run that ignores comments and baselines passes every subset check.
 - **Finding ids**: a dead-code finding that stays in the report keeps its
@@ -226,11 +226,11 @@ tests are in `crates/engine/src/changed_files.rs`,
 - **Statement**: every machine envelope carries a verdict in `gate_outcomes`,
   and that verdict equals the verdict of the human run. The exit code follows
   the documented rule for each command.
-- **Surfaces**: CLI `dead-code`, `architecture`, `dupes`, `health`,
+- **Surfaces**: CLI `dead-code`, `architecture`, `duplication`, `health`,
   `security`, `audit` and bare `fallow`, in JSON and in the human format.
-  `dead-code`, `architecture`, `dupes`, `health` and bare `fallow` also in
+  `dead-code`, `architecture`, `duplication`, `health` and bare `fallow` also in
   grouped JSON (`--group-by directory`).
-  MCP `analyze`, `find_dupes` and `check_health` on the CLI-fallback path.
+  MCP `analyze`, `find_duplication` and `check_health` on the CLI-fallback path.
   Each case also arms gates beyond the default rules:
   - `security --gate new --changed-since` against the base commit,
   - `dead-code` and bare `fallow` with `--fail-on-regression` against a
@@ -258,7 +258,7 @@ tests are in `crates/engine/src/changed_files.rs`,
     `--changed-since`, and every surface hides it (I8). The generator writes no
     config file, so only this project reaches per-file severity.
 - **Designed exceptions**:
-  - `dupes` has no default exit rule. Its envelope carries `gate_outcomes`
+  - `duplication` has no default exit rule. Its envelope carries `gate_outcomes`
     only when a gate armed, and an absent object means that the run passed.
     `--fail-on-issues` and `--ci` arm `duplication-findings`.
   - `fallow_engine::programmatic` and the MCP typed path run no CLI gate and publish no
@@ -297,8 +297,8 @@ tests are in `crates/engine/src/changed_files.rs`,
     example `unused_dependencies`) whatever changed. Whether a dependency is
     unused is a fact about the whole graph, not about one file.
   - A clone group is in scope when one of its instances is in scope.
-  - MCP `find_dupes` has no `production` parameter, so the harness does not
-    compare MCP for dupes with `--production`.
+  - MCP `find_duplication` has no `production` parameter, so the harness does not
+    compare MCP for duplication with `--production`.
   - `--production` can add findings, so it has only the equality check.
 - **Positive controls**:
   - On a fixed workspace project, one clone group has an instance in `pkg-a`
@@ -310,7 +310,7 @@ tests are in `crates/engine/src/changed_files.rs`,
     with `--no-package-baselines`.
 - **Status**: checked by the harness. The scope filters have one
   implementation each in `fallow-engine`: `dead_code::apply_scope`,
-  `duplicates::apply_scope` and the diff filters in `diff_scope`. The CLI and
+  `duplication::apply_scope` and the diff filters in `diff_scope`. The CLI and
   `fallow_engine::programmatic` call them. The three dead-code scope filters share one
   visitor, `retain_in_scope` in `crates/engine/src/result_scope.rs`, and each
   scope is a `ResultScope` type.
@@ -435,7 +435,7 @@ in the issue registry. It runs both commands with flat JSON and with
 - **Surfaces**: `fallow-lsp` over stdio, and the CLI.
 - **Comparison**: the count of each category. A field counts the array of the
   same name in snake case. `boundaryViolations` counts the three boundary
-  arrays, and `cloneGroups` counts `dupes.clone_groups`. A non-empty CLI array
+  arrays, and `cloneGroups` counts `duplication.clone_groups`. A non-empty CLI array
   that no field counts fails the check, so a new category must get a field.
   The `enforced` fields (`enforcedPropDrillingChains`,
   `enforcedThinWrappers`, `enforcedDuplicatePropShapes`) count only the
@@ -621,7 +621,7 @@ live render, so it has no `PARITY_CASES` entry. Add it to `SAVED_ONLY_JOINS`
 in `report_parity_tests.rs` with the name of its covering test.
 `saved_only_joins_have_no_live_render_and_a_covering_test` checks that the
 row refuses `report --from`, that `report --help` lists the flag, that the
-covering test passes the flag, and that the live `dead-code`, `dupes` and
+covering test passes the flag, and that the live `dead-code`, `duplication` and
 `audit` commands reject it.
 
 ## Add an invariant

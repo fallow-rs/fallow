@@ -136,7 +136,7 @@ fn accepted_command_lines_have_no_rejection() {
     for args in [
         &["--save-baseline", "b.json"][..],
         &["dead-code", "--save-baseline", "b.json"],
-        &["dupes", "--ci"],
+        &["duplication", "--ci"],
         &["health", "--group-by", "owner", "--group", "src"],
         &["security", "--sarif-file", "s.sarif"],
         &["doctor", "--format", "json", "--quiet"],
@@ -152,7 +152,7 @@ fn a_command_without_a_baseline_rejects_the_baseline_options() {
     assert_eq!(
         rejection(&["fix", "--save-baseline", "b.json"]).as_deref(),
         Some(
-            "`fallow fix` does not load or save a baseline, so `--save-baseline` has no effect. Use `--save-baseline` with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow dupes` or `fallow health`, or use `fallow audit --dead-code-baseline`, `--health-baseline` or `--dupes-baseline`."
+            "`fallow fix` does not load or save a baseline, so `--save-baseline` has no effect. Use `--save-baseline` with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow duplication` or `fallow health`, or use `fallow audit --dead-code-baseline`, `--health-baseline` or `--duplication-baseline`."
         )
     );
     for (args, option) in [
@@ -241,7 +241,7 @@ fn doctor_rejects_every_option_except_project_presentation_and_ignored_noops() {
 
 #[test]
 fn commands_without_a_report_reject_the_output_and_gate_options() {
-    let message = "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation";
+    let message = "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation";
     for args in [
         &["init", "--ci"][..],
         &["schema", "--output-file", "x.json"],
@@ -255,9 +255,9 @@ fn commands_without_a_report_reject_the_output_and_gate_options() {
 #[test]
 fn only_sarif_writers_accept_sarif_file() {
     assert_eq!(
-        rejection(&["dupes", "--sarif-file", "x.sarif"]).as_deref(),
+        rejection(&["duplication", "--sarif-file", "x.sarif"]).as_deref(),
         Some(
-            "`fallow dupes` does not write a SARIF file, so `--sarif-file` has no effect. Use `--format sarif` with `--output-file`, or use `--sarif-file` with bare `fallow`, `fallow dead-code`, `fallow architecture` or `fallow security`."
+            "`fallow duplication` does not write a SARIF file, so `--sarif-file` has no effect. Use `--format sarif` with `--output-file`, or use `--sarif-file` with bare `fallow`, `fallow dead-code`, `fallow architecture` or `fallow security`."
         )
     );
     let other = rejection(&["fix", "--sarif-file", "x.sarif"]).expect("fix rejects it");
@@ -289,7 +289,7 @@ fn the_remaining_command_checks_come_from_the_table() {
     assert_eq!(
         rejection(&["audit", "--baseline", "b.json"]).as_deref(),
         Some(
-            "audit uses per-analysis baselines. Use --dead-code-baseline, --health-baseline, or --dupes-baseline (or save them with `fallow dead-code|health|dupes --save-baseline <file>`)"
+            "audit uses per-analysis baselines. Use --dead-code-baseline, --health-baseline, or --duplication-baseline (or save them with `fallow dead-code|health|duplication --save-baseline <file>`)"
         )
     );
     assert_eq!(
@@ -310,13 +310,14 @@ fn an_option_before_the_subcommand_counts() {
 
 #[test]
 fn analysis_commands_without_a_regression_baseline_reject_the_regression_options() {
-    let message = rejection(&["dupes", "--save-regression-baseline"]).expect("dupes rejects it");
+    let message =
+        rejection(&["duplication", "--save-regression-baseline"]).expect("duplication rejects it");
     assert!(
-        message.starts_with("`fallow dupes` has no regression baseline, so `--save-regression-baseline` has no effect."),
+        message.starts_with("`fallow duplication` has no regression baseline, so `--save-regression-baseline` has no effect."),
         "{message}"
     );
     assert!(
-        message.contains("fallow dupes --baseline <file>"),
+        message.contains("fallow duplication --baseline <file>"),
         "{message}"
     );
     let message = rejection(&["health", "--fail-on-regression"]).expect("health rejects it");
@@ -397,7 +398,7 @@ fn the_baseline_hint_names_each_baseline_command() {
     let Support::Rejected { message } = row.default else {
         panic!("--baseline rejects a command without a baseline");
     };
-    for command in ["dead-code", "architecture", "dupes", "health"] {
+    for command in ["dead-code", "architecture", "duplication", "health"] {
         assert_eq!(row.support_for(command), Support::Supported, "{command}");
         assert!(
             message.contains(&format!("`fallow {command}`")),
@@ -416,7 +417,7 @@ fn lean_applies_to_the_commands_with_a_lean_envelope() {
     ] {
         assert_eq!(rejection(accepted), None, "{accepted:?}");
     }
-    for command in ["dupes", "audit", "architecture", "list", "doctor"] {
+    for command in ["duplication", "audit", "architecture", "list", "doctor"] {
         assert_eq!(
             rejection(&[command, "--lean"]).as_deref(),
             Some(
@@ -429,7 +430,7 @@ fn lean_applies_to_the_commands_with_a_lean_envelope() {
 
 #[test]
 fn the_impact_statusline_rejects_the_output_and_gate_options() {
-    let gate = "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation";
+    let gate = "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation";
     for option in ["--ci", "--fail-on-issues"] {
         assert_eq!(
             rejection(&["impact", "statusline", option]).as_deref(),
@@ -516,7 +517,7 @@ fn the_regression_options_keep_their_error_order() {
     };
     assert_eq!(
         first(&[
-            "dupes",
+            "duplication",
             "--tolerance",
             "2",
             "--regression-baseline",
@@ -526,7 +527,7 @@ fn the_regression_options_keep_their_error_order() {
     );
     assert_eq!(
         first(&[
-            "dupes",
+            "duplication",
             "--tolerance",
             "2",
             "--save-regression-baseline",
@@ -595,8 +596,8 @@ fn a_command_that_does_not_read_a_file_option_rejects_it() {
         Some(not_read("impact statusline", "--diff-file"))
     );
     assert_eq!(
-        rejection(&["dupes", "--type-aware-project", "tsconfig.json"]),
-        Some(not_read("dupes", "--type-aware-project"))
+        rejection(&["duplication", "--type-aware-project", "tsconfig.json"]),
+        Some(not_read("duplication", "--type-aware-project"))
     );
     assert_eq!(
         rejection(&["dead-code", "--type-aware-project", "tsconfig.json"]),

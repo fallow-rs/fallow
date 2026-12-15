@@ -60,7 +60,7 @@ fn run(root: &Path, args: &[&str], env: &[(&str, &str)]) -> CommandOutput {
         "FALLOW_PRODUCTION",
         "FALLOW_PRODUCTION_DEAD_CODE",
         "FALLOW_PRODUCTION_HEALTH",
-        "FALLOW_PRODUCTION_DUPES",
+        "FALLOW_PRODUCTION_DUPLICATION",
         "FALLOW_FORMAT",
         "FALLOW_QUIET",
     ] {
@@ -289,19 +289,19 @@ fn viz_dup_lines(page: &str, path: &str) -> u64 {
 /// the files have no duplicated lines.
 #[cfg(feature = "viz")]
 #[test]
-fn viz_duplication_uses_the_dupes_mode() {
+fn viz_duplication_uses_the_duplication_mode() {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path();
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::create_dir_all(root.join("tests")).unwrap();
     std::fs::write(
         root.join("package.json"),
-        r#"{"name":"viz-dupes","main":"src/index.ts"}"#,
+        r#"{"name":"viz-duplication","main":"src/index.ts"}"#,
     )
     .unwrap();
     std::fs::write(
         root.join(".fallowrc.json"),
-        r#"{"production":{"deadCode":false,"dupes":true}}"#,
+        r#"{"production":{"deadCode":false,"duplication":true}}"#,
     )
     .unwrap();
     std::fs::write(root.join("src/index.ts"), "export const main = 1;\n").unwrap();

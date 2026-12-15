@@ -18,7 +18,7 @@ use super::{
     compute_vital_signs_and_counts,
 };
 use crate::vital_signs;
-use crate::{discover::FileId, duplicates::DuplicationReport, source::ModuleInfo};
+use crate::{discover::FileId, duplication::DuplicationReport, source::ModuleInfo};
 use fallow_output::{
     ComplexityViolation, FileHealthScore, FindingSeverity, GroupTrendStatus, HealthActionsMeta,
     HealthFinding, HealthGroup, HealthGrouping, HealthScore, HotspotEntry, HotspotFinding,
@@ -57,7 +57,7 @@ pub(super) struct HealthGroupingInput<'a> {
     /// Refactoring targets before `--top`.
     pub targets: &'a [RefactoringTarget],
     pub(super) flags: HealthGroupingInputFlags,
-    pub dupes_report: Option<&'a DuplicationReport>,
+    pub duplication_report: Option<&'a DuplicationReport>,
     pub action_ctx: &'a fallow_output::HealthActionContext,
     /// `--group` selector patterns.
     pub group_filter: Option<&'a [String]>,
@@ -478,16 +478,16 @@ fn apply_group_duplication_metrics(
     vital_signs: &mut VitalSigns,
     counts: &mut VitalSignsCounts,
 ) {
-    let Some(report) = input.dupes_report else {
+    let Some(report) = input.duplication_report else {
         return;
     };
     let stats = group_clone_coverage(report, paths).into_stats(
-        crate::duplicates::CorpusTotals {
+        crate::duplication::CorpusTotals {
             files: paths.len(),
             lines: total_lines_for_paths(input, paths),
             tokens: report.stats.total_tokens,
         },
-        crate::duplicates::CarriedCounters::default(),
+        crate::duplication::CarriedCounters::default(),
     );
     apply_duplication_metrics(vital_signs, counts, &stats);
 }
@@ -503,7 +503,7 @@ const MIN_CLONE_INSTANCES: usize = 2;
 /// group counts only its own instances, so it counts only its own lines. A
 /// clone that spans two groups thus lowers the score of each group, and the
 /// group `duplicated_lines` sum to the project value when the groups
-/// partition the files. `dupes --group-by` uses a different rule: it assigns
+/// partition the files. `duplication --group-by` uses a different rule: it assigns
 /// each clone group to the owner with the most instances.
 ///
 /// The `duplicated_tokens` of the result has no meaning for a health group.
@@ -511,8 +511,8 @@ const MIN_CLONE_INSTANCES: usize = 2;
 fn group_clone_coverage<'a>(
     report: &'a DuplicationReport,
     paths: &FxHashSet<PathBuf>,
-) -> crate::duplicates::CloneCoverage<'a> {
-    let mut coverage = crate::duplicates::CloneCoverage::default();
+) -> crate::duplication::CloneCoverage<'a> {
+    let mut coverage = crate::duplication::CloneCoverage::default();
     for group in &report.clone_groups {
         if group.instances.len() < MIN_CLONE_INSTANCES {
             continue;
@@ -701,7 +701,7 @@ fn absent_group_status(selection: &StoredSelection, key: &str) -> GroupTrendStat
 
 #[cfg(test)]
 mod tests {
-    use fallow_types::duplicates::{CloneGroup, CloneInstance};
+    use fallow_types::duplication::{CloneGroup, CloneInstance};
 
     use super::*;
 
@@ -788,13 +788,13 @@ mod tests {
             token_count: 40,
             line_count: 10,
             similarity: None,
-            location: fallow_types::duplicates::CloneLocation::Source,
+            location: fallow_types::duplication::CloneLocation::Source,
         }
     }
 
     #[test]
     fn group_coverage_counts_only_the_lines_inside_the_group() {
-        use crate::duplicates::{CarriedCounters, CorpusTotals};
+        use crate::duplication::{CarriedCounters, CorpusTotals};
 
         let report = DuplicationReport {
             clone_groups: vec![clone_group(vec![
@@ -822,7 +822,7 @@ mod tests {
 
     #[test]
     fn group_coverage_merges_overlapping_clones_and_skips_single_instances() {
-        use crate::duplicates::{CarriedCounters, CorpusTotals};
+        use crate::duplication::{CarriedCounters, CorpusTotals};
 
         let report = DuplicationReport {
             clone_groups: vec![

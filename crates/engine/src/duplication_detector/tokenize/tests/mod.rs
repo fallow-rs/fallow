@@ -18,7 +18,7 @@ mod type_stripping;
 mod typescript;
 
 use super::*;
-use crate::duplicates::token_types::point_span;
+use crate::duplication::token_types::point_span;
 use std::path::PathBuf;
 
 fn tokenize(code: &str) -> Vec<SourceToken> {

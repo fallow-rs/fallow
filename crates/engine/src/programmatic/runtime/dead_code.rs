@@ -85,9 +85,9 @@ impl DeadCodeRequest for &DeadCodeOptions {
 }
 
 /// A duplication pass that uses the parse of the dead-code pass.
-pub trait DupesOnSharedParse: Sync {
+pub trait DuplicationOnSharedParse: Sync {
     /// The store that the parse gives the duplication tokens to.
-    fn tokens(&self) -> &crate::duplicates::SharedParseTokens;
+    fn tokens(&self) -> &crate::duplication::SharedParseTokens;
     /// Run the duplication pass. The dead-code pass calls this at most once,
     /// after its parse, on a helper thread beside its module graph and its
     /// detectors.
@@ -110,7 +110,7 @@ pub enum DeadCodeRetention<'a> {
     /// Share parsed modules with health and optional duplication or audit passes.
     Health {
         /// Collect duplication tokens during parsing.
-        dupes: Option<&'a dyn DupesOnSharedParse>,
+        duplication: Option<&'a dyn DuplicationOnSharedParse>,
         /// Capture reusable state for the base pass.
         delta: Option<&'a crate::audit_delta::AuditDeadCodeDeltaSlot>,
     },
@@ -148,7 +148,7 @@ impl<'a> SessionDeadCode<'a> {
         Self {
             session,
             retention: DeadCodeRetention::Health {
-                dupes: None,
+                duplication: None,
                 delta: None,
             },
         }
@@ -175,21 +175,24 @@ impl DeadCodeRequest for SessionDeadCode<'_> {
             DeadCodeRetention::Files { trace } => {
                 session.analyze_dead_code_with_reuse_artifacts(false, trace, true)
             }
-            DeadCodeRetention::Health { dupes, delta } => {
-                let result = match (dupes, delta) {
-                    (Some(dupes), Some(slot)) => session
+            DeadCodeRetention::Health { duplication, delta } => {
+                let result = match (duplication, delta) {
+                    (Some(duplication), Some(slot)) => session
                         .analyze_dead_code_sharing_parse_capturing_delta(
                             true,
                             true,
-                            dupes.tokens(),
+                            duplication.tokens(),
                             slot,
-                            &|| dupes.run(),
+                            &|| duplication.run(),
                         ),
-                    (Some(dupes), None) => {
-                        session.analyze_dead_code_sharing_parse(true, true, dupes.tokens(), &|| {
-                            dupes.run();
-                        })
-                    }
+                    (Some(duplication), None) => session.analyze_dead_code_sharing_parse(
+                        true,
+                        true,
+                        duplication.tokens(),
+                        &|| {
+                            duplication.run();
+                        },
+                    ),
                     (None, Some(slot)) => session
                         .analyze_dead_code_with_shared_artifacts_capturing_delta(true, true, slot),
                     (None, None) => session.analyze_dead_code_with_shared_artifacts(true, true),
@@ -249,7 +252,7 @@ fn load_dead_code_baseline(
             readers: super::config_baselines::BaselineReaders {
                 dead_code: true,
                 health: false,
-                dupes: false,
+                duplication: false,
             },
             explicit_dead_code: baseline,
         },

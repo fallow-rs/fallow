@@ -317,13 +317,13 @@ fn approved_dependency_allows_reviewed_package_while_blocking_other_additions() 
         "expected lodash finding, got: {json}"
     );
 
-    // Health-only and dupes-only runs (under both new-only and all gates) must
+    // Health-only and duplication-only runs (under both new-only and all gates) must
     // enforce added-dependency for unapproved lodash while honoring approved zod.
     for extra in [
         &["--only", "health", "--no-baseline"][..],
         &["--only", "health", "--gate", "all", "--no-baseline"][..],
-        &["--only", "dupes", "--no-baseline"][..],
-        &["--only", "dupes", "--gate", "all", "--no-baseline"][..],
+        &["--only", "duplication", "--no-baseline"][..],
+        &["--only", "duplication", "--gate", "all", "--no-baseline"][..],
     ] {
         let (code, json) = audit_json(dir, extra);
         assert_eq!(code, 1, "lodash must fail under {extra:?}: {json}");

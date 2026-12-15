@@ -35,7 +35,7 @@ fn group(instances: Vec<CloneInstance>) -> CloneGroup {
         token_count: 40,
         line_count: 6,
         similarity: None,
-        location: fallow_types::duplicates::CloneLocation::Source,
+        location: fallow_types::duplication::CloneLocation::Source,
     }
 }
 
@@ -51,7 +51,7 @@ fn base_group(instances: Vec<CloneSpan>) -> BaseCloneGroup {
     BaseCloneGroup { instances }
 }
 
-/// The default `duplicates.minLines`.
+/// The default `duplication.minLines`.
 const MIN_LINES: usize = 5;
 
 /// The base clone of most rows: `src/a.js:1-16` and `src/b.js:1-16`.

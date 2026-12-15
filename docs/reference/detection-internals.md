@@ -232,7 +232,7 @@ error by suppressing a downstream detector.
 - Framework and component intelligence:
   `crates/core/src/analyze/react_intel.rs`, route and render analyzers, and
   `crates/core/src/plugins/`.
-- Duplication: `crates/engine/src/duplicates.rs` and
+- Duplication: `crates/engine/src/duplication.rs` and
   `crates/engine/src/duplication_detector/`.
 - Health, hotspots, ownership, targets, coverage gaps, and styling:
   `crates/engine/src/health/`.
@@ -723,7 +723,7 @@ error by suppressing a downstream detector.
 - Duplication token or normalization changes require the duplication cache
   version to move with the changed semantics.
 - Exact duplication uses the configured strict, mild, weak, or semantic token
-  normalization. The opt-in `duplicates.near` pass is orthogonal: it compares
+  normalization. The opt-in `duplication.near` pass is orthogonal: it compares
   function-like spans with semantic shingles while retaining exact results from
   the configured mode. Candidate generation is deterministically bounded and
   reports skipped comparisons instead of hiding incomplete work.
@@ -1457,7 +1457,7 @@ and bin paths, Iconify names, JSX runtime packages, Module Federation runtime
 calls), and hides their source-owned findings and stale suppressions. The
 graph-cache resolver payload is written before the modules turn inert, and the
 persisted graph is keyed on the entry-point set, so a warm cache from the other
-mode gives the cold result. The files stay discovered and parsed, so `dupes`
+mode gives the cold result. The files stay discovered and parsed, so `duplication`
 does not change. The production `health` vital signs that come from dead code,
 such as `dead_export_pct`, follow the new result.
 
@@ -1568,7 +1568,7 @@ generated output, so caveating findings would fire on most projects and make
 `fallow fix` withhold `delete-file` and `remove-export` project-wide. A human
 run mentions the counts only under `--explain-skipped` on `check`, `dead-code`,
 `audit` and the default run, the same flag that widens the duplication note on
-`dupes` and `audit`. The one exception is a run that discovered no source files
+`duplication` and `audit`. The one exception is a run that discovered no source files
 at all while a built-in pattern excluded some: that run says so on stderr
 without the flag, on the same commands, because it has nothing else to report
 and a green result would be misleading. That line states two measured facts
@@ -2281,13 +2281,13 @@ code-duplication` suppress clones in a range of lines (issue #4706).
   border. A cut part then meets the normal `minTokens` and `minLines`
   thresholds or is not reported. Near clones come from their own token
   stream, so the detector drops each near instance that overlaps a range.
-- `fallow dupes` (and so `fallow audit`) reports the problems in
+- `fallow duplication` (and so `fallow audit`) reports the problems in
   `range_marker_problems`. `fallow suppressions` lists a range with
   `level: "range"` and `end_line`, and a marker with a problem with its
   `problem`. `require-suppression-reason` reads the reason of the start
   marker.
 - The token cache stores the range scope and the problems, so a change of
-  the marker semantics needs a `DUPES_CACHE_VERSION` bump. `ModuleInfo`
+  the marker semantics needs a `DUPLICATION_CACHE_VERSION` bump. `ModuleInfo`
   carries the problems for the inventory, which `CACHE_VERSION` covers.
 
 ## Clone group location
@@ -2295,24 +2295,24 @@ code-duplication` suppress clones in a range of lines (issue #4706).
 `duplication_detector::location` sets `CloneGroup::location` after the line
 suppressions and before the `ignoredClones` filter (issue #5249). A file is a
 test file when `fallow_core::discover::test_file_patterns()` or a
-`duplicates.tests.patterns` glob matches its root-relative path. The detector
+`duplication.tests.patterns` glob matches its root-relative path. The detector
 does not read the plugin test patterns: plugin detection costs about as much
-as the duplication pass, and `fallow dupes` does not run it.
+as the duplication pass, and `fallow duplication` does not run it.
 
 - After the `ignoredClones` filter, `apply_test_minimums` drops each `test`
-  group below `duplicates.tests.minTokens` or `duplicates.tests.minLines`, and
+  group below `duplication.tests.minTokens` or `duplication.tests.minLines`, and
   the stats are computed again. A `mixed` group keeps the global minimums.
 - `stats.clone_groups_below_test_minimum` counts the dropped groups, and
   human output prints a note.
 - A test minimum at or below the global minimum has no effect: the detector
   does not find groups below `minTokens` and `minLines`.
-- `DUPES_DEFAULT_IGNORES` removes `*.test.*`, `*.spec.*`, `__tests__` and
+- `DUPLICATION_DEFAULT_IGNORES` removes `*.test.*`, `*.spec.*`, `__tests__` and
   `__mocks__` files before detection. With the defaults on, a `test` group
-  comes from the other test patterns or from `duplicates.tests.patterns`.
+  comes from the other test patterns or from `duplication.tests.patterns`.
 - A file outside the root is never a test file, so a `test` directory above
   the root does not tag a group.
 - The token cache does not store the location, so a change of
-  `duplicates.tests` needs no `DUPES_CACHE_VERSION` bump.
+  `duplication.tests` needs no `DUPLICATION_CACHE_VERSION` bump.
 
 ## Duplication tokens
 
@@ -2323,7 +2323,7 @@ of all identifiers and literals of the file are in one buffer. A reader gets a
 `TokenRef` with a `TokenKindRef` that borrows its text. The token visitor
 writes into the stream, so it allocates no string for each token. The token
 cache stores the parts of the stream, so a change of `PackedKind` or of the
-text layout needs a `DUPES_CACHE_VERSION` bump.
+text layout needs a `DUPLICATION_CACHE_VERSION` bump.
 
 In a bare run where health shares the parse of the dead-code analysis, the
 duplication analysis uses that parse (issue #5793):
@@ -2331,7 +2331,7 @@ duplication analysis uses that parse (issue #5793):
 - `SharedParseTokens` implements `fallow_extract::ProgramObserver`. The
   extraction parse gives it each JavaScript or TypeScript program that it
   parses from source. A cache hit, a file that nests too deep, a markup file
-  and a file that a `duplicates.ignore` pattern skips give no tokens.
+  and a file that a `duplication.ignore` pattern skips give no tokens.
 - The store tokenizes the program of the first parse with the same visitor,
   JSX retry and normalization as the duplication tokenizer. The extraction
   parse allows a top-level `return` for a module kind that the extension does
@@ -2352,7 +2352,7 @@ duplication analysis uses that parse (issue #5793):
 
 ## Stale clone suppressions
 
-`fallow dupes` reports a `code-duplication` marker that hides no clone in
+`fallow duplication` reports a `code-duplication` marker that hides no clone in
 `stale_suppressions` (issue #5406). The dead-code run never checks these
 markers: `CodeDuplication` is in `NON_CORE_KINDS`.
 
@@ -2375,10 +2375,10 @@ markers: `CodeDuplication` is in `NON_CORE_KINDS`.
 - The session writes the severity of the `stale-suppressions` rule onto each
   entry, and removes the list when the rule is `off`. When the rule is `off`
   and no override applies, `with_stale_marker_check` sets
-  `DuplicatesConfig::check_stale_markers` to `false`, and the detector skips
+  `DuplicationConfig::check_stale_markers` to `false`, and the detector skips
   the check. This field is not a config key. The CLI raises `warn` to `error`
   under `--fail-on-issues`. An entry at `error` fails the
-  `error-severity-findings` gate of `fallow dupes` and the bare run.
+  `error-severity-findings` gate of `fallow duplication` and the bare run.
 
 ## Adding or changing an analyzer
 

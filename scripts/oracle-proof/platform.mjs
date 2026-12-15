@@ -34,21 +34,21 @@ const OPTIONAL_MODULES = [
       ["crates/engine/src/baseline/mod.rs", "pub fn from_results_with_identity"],
       ["crates/engine/src/baseline/mod.rs", "pub fn apply_dead_code_baseline"],
     ],
-    // The baseline module can define the function or re-export it from dupes_load.
+    // The baseline module can define the function or re-export it from duplication_load.
     supports: (tree) =>
       hasAnchor(tree, ["crates/engine/src/baseline/mod.rs", "pub fn filter_new_clone_groups"]) ||
-      (hasAnchor(tree, ["crates/engine/src/baseline/mod.rs", "pub use dupes_load::{"]) &&
+      (hasAnchor(tree, ["crates/engine/src/baseline/mod.rs", "pub use duplication_load::{"]) &&
         hasAnchor(tree, [
-          "crates/engine/src/baseline/dupes_load.rs",
+          "crates/engine/src/baseline/duplication_load.rs",
           "pub fn filter_new_clone_groups",
         ])),
-    output: ["crates/engine/src/duplicates.rs", "EngineCloneMetadata"],
+    output: ["crates/engine/src/duplication.rs", "EngineCloneMetadata"],
     legacy: "build_duplication_codeclimate",
     adapt: (source) =>
       source
-        .replace("use fallow_engine::duplicates::EngineCloneMetadata;\n", "")
+        .replace("use fallow_engine::duplication::EngineCloneMetadata;\n", "")
         .replace(
-          "fallow_output::dupes_output::build_duplication_codeclimate::<EngineCloneMetadata>",
+          "fallow_output::duplication_output::build_duplication_codeclimate::<EngineCloneMetadata>",
           `${legacyApi.module}::build_duplication_codeclimate`,
         ),
   },
@@ -142,7 +142,7 @@ export const platform = {
   fixes: [
     {
       commit: "bbb3e0233",
-      scope: "the JSON output of dupes in the CRLF form",
+      scope: "the JSON output of duplication in the CRLF form",
       reason:
         "the commit has one test binary per file and fewer output formats, and its CodeClimate clone fingerprints still have the bug that the oracle keeps as an ignored test",
       build: ["cargo", ["test", "-p", "fallow-cli", "--test", "platform_oracle", "--no-run"]],
@@ -154,7 +154,7 @@ export const platform = {
           "fallow-cli",
           "--test",
           "platform_oracle",
-          "platform::oracle::dupes_match_across_line_endings",
+          "platform::oracle::duplication_match_across_line_endings",
         ],
       ],
       env: { FALLOW_PLATFORM_FORMATS: "json" },

@@ -32,7 +32,7 @@ export function visibleRuleCounts(result: CheckResult) {
   });
   return { by_rule: Object.fromEntries(visible) };
 }
-export type DupesResult = Omit<Wire.DupesReportPayload, "findings"> & {
+export type DuplicationResult = Omit<Wire.DuplicationReportPayload, "findings"> & {
   clone_groups: Wire.CloneGroupFinding[];
 };
 export type HealthReport = Omit<Wire.HealthReport, "findings"> & {
@@ -42,7 +42,7 @@ export type HealthOutput = Omit<Wire.HealthOutput, "findings"> & HealthReport;
 export type SecurityOutput = Wire.SecurityOutput & { security_findings: Wire.SecurityFinding[] };
 export type CombinedResult = Wire.CombinedOutput & {
   check?: CheckResult;
-  dupes?: DupesResult;
+  duplication?: DuplicationResult;
 };
 
 type Row = { rule: string; details: object; actions: unknown[]; finding_id: string };
@@ -55,7 +55,18 @@ function expand({ details, actions, finding_id }: Row) {
 // rows in the health view. Older CLI builds already return that view.
 export function parseReport(text: string): unknown {
   const report = JSON.parse(text);
-  if (report.protocol_version === undefined) return report;
+  if (report.protocol_version === undefined) {
+    // The v3 CLI returns the grouped clone view directly.
+    if (Object.hasOwn(report, "dupes")) {
+      report.duplication = report.dupes;
+      delete report.dupes;
+    }
+    if (report.kind === "dupes") report.kind = "duplication";
+    return report;
+  }
+  if (Object.hasOwn(report, "dupes") || report.kind === "dupes") {
+    throw new Error("This report uses dupes. Update Fallow to use duplication.");
+  }
   if (report.protocol_version !== 1 || report.schema_version !== 1) {
     throw new Error("Unsupported Fallow report version. Update the Fallow extension.");
   }
@@ -71,8 +82,8 @@ export function parseReport(text: string): unknown {
     report.check = check;
     if (report._meta) report._meta.check = report._meta.dead_code;
   }
-  if (report.dupes) {
-    report.dupes.clone_groups = report.dupes.findings
+  if (report.duplication) {
+    report.duplication.clone_groups = report.duplication.findings
       .filter((row: Row) => row.rule === "code-duplication")
       .map(expand);
   }

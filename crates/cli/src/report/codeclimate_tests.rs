@@ -2,7 +2,7 @@ use super::*;
 use crate::report::grouping;
 use crate::report::test_helpers::sample_results;
 use fallow_config::RulesConfig;
-use fallow_engine::duplicates::EngineCloneMetadata;
+use fallow_engine::duplication::EngineCloneMetadata;
 use fallow_output::{CodeClimateAnnotationField, annotate_codeclimate_issues};
 use fallow_types::output_dead_code::*;
 use fallow_types::results::*;
@@ -290,7 +290,7 @@ fn current_parent_envelopes_accept_null_optional_sections() {
         "version": env!("CARGO_PKG_VERSION"),
         "elapsed_ms": 0,
         "check": null,
-        "dupes": null,
+        "duplication": null,
         "health": null
     });
 
@@ -330,8 +330,8 @@ fn every_current_saved_analysis_envelope_requires_its_root_header() {
             fallow_output::wire::render_version("dead-code"),
         ),
         (
-            EnvelopeKind::Dupes,
-            fallow_output::wire::render_version("dupes"),
+            EnvelopeKind::Duplication,
+            fallow_output::wire::render_version("duplication"),
         ),
         (
             EnvelopeKind::Health,
@@ -2330,12 +2330,12 @@ fn health_codeclimate_runtime_finding_with_none_invocations_shows_untracked() {
 }
 
 // ---------------------------------------------------------------------------
-// fallow_output::dupes_output::build_duplication_codeclimate
+// fallow_output::duplication_output::build_duplication_codeclimate
 // ---------------------------------------------------------------------------
 
 #[test]
 fn duplication_codeclimate_one_issue_per_instance() {
-    use fallow_types::duplicates::{
+    use fallow_types::duplication::{
         CloneGroup, CloneInstance, DuplicationReport, DuplicationStats,
     };
     let root = PathBuf::from("/project");
@@ -2366,7 +2366,7 @@ fn duplication_codeclimate_one_issue_per_instance() {
             token_count: 20,
             line_count: 10,
             similarity: None,
-            location: fallow_types::duplicates::CloneLocation::Source,
+            location: fallow_types::duplication::CloneLocation::Source,
         }],
         near_clone_groups: Vec::new(),
         clone_families: vec![],
@@ -2376,7 +2376,7 @@ fn duplication_codeclimate_one_issue_per_instance() {
         stats: DuplicationStats::default(),
     };
     let output = codeclimate_issues_to_value(
-        &fallow_output::dupes_output::build_duplication_codeclimate::<EngineCloneMetadata>(
+        &fallow_output::duplication_output::build_duplication_codeclimate::<EngineCloneMetadata>(
             &report, &root,
         ),
     );
@@ -2399,7 +2399,7 @@ fn duplication_codeclimate_one_issue_per_instance() {
 
 #[test]
 fn duplication_codeclimate_description_uses_stable_clone_handle_not_ordinal() {
-    use fallow_types::duplicates::{
+    use fallow_types::duplication::{
         CloneGroup, CloneInstance, DuplicationReport, DuplicationStats,
     };
     let root = PathBuf::from("/project");
@@ -2419,7 +2419,7 @@ fn duplication_codeclimate_description_uses_stable_clone_handle_not_ordinal() {
                 token_count: 5,
                 line_count: 8,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                location: fallow_types::duplication::CloneLocation::Source,
             },
             CloneGroup {
                 instances: vec![CloneInstance {
@@ -2435,7 +2435,7 @@ fn duplication_codeclimate_description_uses_stable_clone_handle_not_ordinal() {
                 token_count: 3,
                 line_count: 6,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                location: fallow_types::duplication::CloneLocation::Source,
             },
         ],
         near_clone_groups: Vec::new(),
@@ -2446,7 +2446,7 @@ fn duplication_codeclimate_description_uses_stable_clone_handle_not_ordinal() {
         stats: DuplicationStats::default(),
     };
     let output = codeclimate_issues_to_value(
-        &fallow_output::dupes_output::build_duplication_codeclimate::<EngineCloneMetadata>(
+        &fallow_output::duplication_output::build_duplication_codeclimate::<EngineCloneMetadata>(
             &report, &root,
         ),
     );
@@ -2467,7 +2467,7 @@ fn duplication_codeclimate_description_uses_stable_clone_handle_not_ordinal() {
     let mut reordered = report;
     reordered.clone_groups.reverse();
     let reordered_output = codeclimate_issues_to_value(
-        &fallow_output::dupes_output::build_duplication_codeclimate::<EngineCloneMetadata>(
+        &fallow_output::duplication_output::build_duplication_codeclimate::<EngineCloneMetadata>(
             &reordered, &root,
         ),
     );
@@ -2499,7 +2499,7 @@ fn duplication_codeclimate_description_uses_stable_clone_handle_not_ordinal() {
 
 #[test]
 fn duplication_codeclimate_empty_report_produces_empty_array() {
-    use fallow_types::duplicates::{DuplicationReport, DuplicationStats};
+    use fallow_types::duplication::{DuplicationReport, DuplicationStats};
     let root = PathBuf::from("/project");
     let report = DuplicationReport {
         clone_groups: vec![],
@@ -2511,7 +2511,7 @@ fn duplication_codeclimate_empty_report_produces_empty_array() {
         stats: DuplicationStats::default(),
     };
     let output = codeclimate_issues_to_value(
-        &fallow_output::dupes_output::build_duplication_codeclimate::<EngineCloneMetadata>(
+        &fallow_output::duplication_output::build_duplication_codeclimate::<EngineCloneMetadata>(
             &report, &root,
         ),
     );
@@ -2520,7 +2520,7 @@ fn duplication_codeclimate_empty_report_produces_empty_array() {
 
 #[test]
 fn duplication_codeclimate_fingerprints_are_unique_across_instances() {
-    use fallow_types::duplicates::{
+    use fallow_types::duplication::{
         CloneGroup, CloneInstance, DuplicationReport, DuplicationStats,
     };
     let root = PathBuf::from("/project");
@@ -2551,7 +2551,7 @@ fn duplication_codeclimate_fingerprints_are_unique_across_instances() {
             token_count: 5,
             line_count: 4,
             similarity: None,
-            location: fallow_types::duplicates::CloneLocation::Source,
+            location: fallow_types::duplication::CloneLocation::Source,
         }],
         near_clone_groups: Vec::new(),
         clone_families: vec![],
@@ -2561,7 +2561,7 @@ fn duplication_codeclimate_fingerprints_are_unique_across_instances() {
         stats: DuplicationStats::default(),
     };
     let output = codeclimate_issues_to_value(
-        &fallow_output::dupes_output::build_duplication_codeclimate::<EngineCloneMetadata>(
+        &fallow_output::duplication_output::build_duplication_codeclimate::<EngineCloneMetadata>(
             &report, &root,
         ),
     );
@@ -2691,11 +2691,11 @@ fn saved_section_older_than_decoupling_is_not_legacy() {
     });
     assert!(!saved_schema_is_legacy(EnvelopeKind::Audit, &envelope));
 
-    // Dupes 10 is the first section version in a decoupled parent.
+    // Duplication 10 is the first section version in a decoupled parent.
     let combined = serde_json::json!({
         "schema_version": fallow_output::wire::render_version("combined"),
-        "dupes": {
-            "schema_version": fallow_output::wire::render_version("dupes") - 1,
+        "duplication": {
+            "schema_version": fallow_output::wire::render_version("duplication") - 1,
             "clone_groups": []
         }
     });

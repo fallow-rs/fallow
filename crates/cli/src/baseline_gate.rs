@@ -15,7 +15,7 @@
 //! returning silently.
 //!
 //! The verdict is the exit code plus one stderr line, in every output format.
-//! A machine consumer reads it from the envelope instead: `dead-code`, `dupes`
+//! A machine consumer reads it from the envelope instead: `dead-code`, `duplication`
 //! and `health` publish `baseline_staleness`, whose `gate_trips` is this gate's
 //! rule computed by [`fallow_engine::baseline::stale_baseline_gate_trips`] and
 //! [`health_stale_baseline_gate_trips`], so a CI integration that
@@ -61,12 +61,12 @@ pub struct LoadedBaselineStaleness {
     /// value. Two reads of the same path can give two answers.
     pub saved_by: Option<BaselineKind>,
     /// True when the baseline uses a legacy key form: a dead-code baseline
-    /// without `identity`, or a `dupes` baseline with keys from the shared
+    /// without `identity`, or a `duplication` baseline with keys from the shared
     /// empty-sequence bucket of issue #3290. Always false for `health`.
     pub legacy_keys: bool,
     /// The `baseline-install-state-mismatch` diagnostic, when the dead-code
     /// baseline was saved in another install state than this run. Always
-    /// `None` for `dupes` and `health`.
+    /// `None` for `duplication` and `health`.
     pub install_state: Option<fallow_types::workspace::WorkspaceDiagnostic>,
     /// Where the path of the file came from, for `baseline_staleness.source`.
     pub source: Option<fallow_output::BaselineSource>,

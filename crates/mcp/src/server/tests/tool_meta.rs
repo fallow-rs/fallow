@@ -19,7 +19,7 @@ const LARGE_RESULT_TOOLS: [&str; 18] = [
     "check_health",
     "check_runtime_coverage",
     "code_execute",
-    "find_dupes",
+    "find_duplication",
     "fix_preview",
     "get_blast_radius",
     "get_cleanup_candidates",

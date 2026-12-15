@@ -588,7 +588,7 @@ describe("DiagnosticFilter pull-mode middleware", () => {
     expect((result as { kind: string }).kind).toBe("unchanged");
   });
 
-  it("does not cache pull results, so refresh never duplicates open-file diagnostics into the push collection", async () => {
+  it("does not cache pull results, so refresh never duplication open-file diagnostics into the push collection", async () => {
     const f = new DiagnosticFilter(memento() as never);
     const c = collection();
     const refreshPullDiagnostics = vi.fn();

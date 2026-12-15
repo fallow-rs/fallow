@@ -831,7 +831,7 @@ mod tests {
         AnalysisResults, BoundaryViolation, BoundaryViolationFinding, CircularDependency,
         CircularDependencyEdge, CircularDependencyFinding,
     };
-    use fallow_types::duplicates::{DuplicationReport, DuplicationStats};
+    use fallow_types::duplication::{DuplicationReport, DuplicationStats};
     use ls_types::{DiagnosticSeverity, NumberOrString, Uri};
 
     use crate::diagnostics::build_diagnostics_for_test;

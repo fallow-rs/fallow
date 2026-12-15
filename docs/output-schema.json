@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Fallow JSON Output Schemas",
-  "description": "Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `list-boundaries`, `list-workspaces`, `health`, `dupes`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`, `mutation-verify-tests`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. A `--lean` document is not a root branch: it validates against `LeanOutput`.",
+  "description": "Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `list-boundaries`, `list-workspaces`, `health`, `duplication`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`, `mutation-verify-tests`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. A `--lean` document is not a root branch: it validates against `LeanOutput`.",
   "oneOf": [
     {
       "$ref": "#/definitions/FallowOutput"
@@ -55,7 +55,7 @@
           "items": {
             "$ref": "#/definitions/PackageBaselineStatus"
           },
-          "description": "Applied package Git refs of the `check` and `dupes` sections. The map\ndoes not narrow the `health` section."
+          "description": "Applied package Git refs of the `check` and `duplication` sections. The map\ndoes not narrow the `health` section."
         },
         "_meta": {
           "anyOf": [
@@ -68,10 +68,10 @@
           ],
           "description": "`_meta` block. A `--format json` run of the CLI always sets\n`telemetry.analysis_run_id`. With `--explain`, it also holds one block\nfor each section."
         },
-        "dupes": {
+        "duplication": {
           "anyOf": [
             {
-              "$ref": "#/definitions/CombinedDupesSection"
+              "$ref": "#/definitions/CombinedDuplicationSection"
             },
             {
               "type": "null"
@@ -295,6 +295,17 @@
           ],
           "description": "Dead-code findings scoped to the audit changeset. Absent when\n`changed_files_count` is 0, because the audit then runs no analysis.\nAlso absent when `summary.dead_code_skipped` is true."
         },
+        "duplication": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CombinedDuplicationSection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Duplication findings scoped to the audit changeset. Absent when\n`changed_files_count` is 0, because the audit then runs no analysis.\nAlso absent when `summary.duplication_skipped` is true."
+        },
         "diff_risk": {
           "anyOf": [
             {
@@ -356,17 +367,6 @@
           "type": "string",
           "const": "audit",
           "description": "Output discriminator. The root envelope always has the value `audit`. An envelope nested in another envelope has no `kind`."
-        },
-        "dupes": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/CombinedDupesSection"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Duplication findings scoped to the audit changeset. Absent when\n`changed_files_count` is 0, because the audit then runs no analysis.\nAlso absent when `summary.duplication_skipped` is true."
         },
         "health": {
           "anyOf": [
@@ -459,7 +459,7 @@
     },
     "AuditIntroduced": {
       "type": "boolean",
-      "description": "Audit-mode marker emitted on each finding when `fallow audit --format json`\nruns with a base ref. `true` means the finding's structural key was not\npresent at the base ref (introduced by the current changeset); `false`\nmeans it was inherited. Clone groups compare by content, not by key alone:\n`true` means the group adds a copy that the base did not have, or makes\ntwo different pieces of old code equal, and no `duplicates.ignoredClones`\nentry accepts it. A group whose copies the change edited inside one base\nclone serializes `false`, and its region has the grade `inherited-edited`\n(issue #4968). A clone group whose key is new but whose instances contain\nno added line from the diff (a group re-shaped by removing duplication\nelsewhere) is demoted to inherited and serializes `false` (issue #2164).\nSuch demoted groups additionally carry a `demotion_reason` field naming the\nrule, and their regions are counted in `attribution.duplication_demoted`\n(issue #2220).\n\nOutside of audit sub-results the field is omitted, so call sites typically\nhold `Option<AuditIntroduced>`. Renders to the JSON wire as a bare boolean."
+      "description": "Audit-mode marker emitted on each finding when `fallow audit --format json`\nruns with a base ref. `true` means the finding's structural key was not\npresent at the base ref (introduced by the current changeset); `false`\nmeans it was inherited. Clone groups compare by content, not by key alone:\n`true` means the group adds a copy that the base did not have, or makes\ntwo different pieces of old code equal, and no `duplication.ignoredClones`\nentry accepts it. A group whose copies the change edited inside one base\nclone serializes `false`, and its region has the grade `inherited-edited`\n(issue #4968). A clone group whose key is new but whose instances contain\nno added line from the diff (a group re-shaped by removing duplication\nelsewhere) is demoted to inherited and serializes `false` (issue #2164).\nSuch demoted groups additionally carry a `demotion_reason` field naming the\nrule, and their regions are counted in `attribution.duplication_demoted`\n(issue #2220).\n\nOutside of audit sub-results the field is omitted, so call sites typically\nhold `Option<AuditIntroduced>`. Renders to the JSON wire as a bare boolean."
     },
     "ExplainOutput": {
       "type": "object",
@@ -974,7 +974,7 @@
           "items": {
             "$ref": "#/definitions/WorkspaceDiagnostic"
           },
-          "description": "Non-fatal diagnostics about the project itself, from all three stages\nthat record them (issue #473):\n\n- workspace discovery, at config load: `undeclared-workspace`,\n  `malformed-package-json`, `glob-matched-no-package-json`,\n  `workspace-glob-outside-root`, `workspace-pattern-dir-missing`,\n  `nested-project-root`, `malformed-tsconfig`,\n  `tsconfig-reference-dir-missing`;\n- source discovery, during the file walk: `skipped-large-file`,\n  `skipped-minified-file`, `skipped-source-dotdir`,\n  `excluded-by-default-ignore`, `source-read-failure`,\n  `source-parse-degraded`, `source-nesting-too-deep`;\n- dead-code analysis, from the dependency-catalog and override\n  detectors: `malformed-pnpm-workspace-yaml`,\n  `bun-lockb-override-resolution-skipped`;\n- framework plugins, while they read their own build configs:\n  `plugin-config-unreadable`, `plugin-effect-not-modeled`;\n- the dead-code result, for config patterns that matched nothing:\n  `ignore-dependencies-glob-unmatched`,\n  `ignore-findings-pattern-unmatched`.\n\nAnalysis-stage and plugin-stage kinds therefore reach only the envelopes\nwhose run includes a dead-code analyze pass, never a standalone\n`fallow dupes --format json`. `path` is project-root-relative with\nforward slashes; the array is omitted when empty. The same list is\nrepeated on each top-level command's envelope so single-command\nconsumers see it without having to look at a separate top-level field.\n\nA diagnostic here is advisory and never withholds a finding. Where an\nentry reports a source file this run never fully analyzed\n(`source-parse-degraded`, `source-nesting-too-deep`,\n`source-read-failure`, `skipped-large-file`, `skipped-minified-file`,\n`skipped-source-dotdir`) it can distort a verdict, so the affected\n`unused_files[]`, `unused_exports[]`, and dependency entries\nadditionally carry the caveat themselves in their own\noptional `reachability_caveats[]` array, and a reader who never scrolls\nback up to this list still sees it. `fallow fix` reads the same array\nand withholds the removal while a caveat stands.\n\n`excluded-by-default-ignore` is the one source-discovery kind that\nreports unseen files without raising a caveat. It names a built-in\nignore pattern (`**/dist/**`, `**/build/**`, `**/coverage/**`, or one\nof the four minified-bundle globs) that removed candidate source files\nfrom the walk, which is designed behavior on generated output rather\nthan a degraded run, so it is advisory only and no finding inherits it.\nOne entry per pattern, never per file, so the array stays bounded on a\nproject of any size. Gitignored trees are pruned before the walk sees\nthem and count zero, and `**/node_modules/**` is never reported:\ninstalled dependencies are not the first-party source the kind is\nabout."
+          "description": "Non-fatal diagnostics about the project itself, from all three stages\nthat record them (issue #473):\n\n- workspace discovery, at config load: `undeclared-workspace`,\n  `malformed-package-json`, `glob-matched-no-package-json`,\n  `workspace-glob-outside-root`, `workspace-pattern-dir-missing`,\n  `nested-project-root`, `malformed-tsconfig`,\n  `tsconfig-reference-dir-missing`;\n- source discovery, during the file walk: `skipped-large-file`,\n  `skipped-minified-file`, `skipped-source-dotdir`,\n  `excluded-by-default-ignore`, `source-read-failure`,\n  `source-parse-degraded`, `source-nesting-too-deep`;\n- dead-code analysis, from the dependency-catalog and override\n  detectors: `malformed-pnpm-workspace-yaml`,\n  `bun-lockb-override-resolution-skipped`;\n- framework plugins, while they read their own build configs:\n  `plugin-config-unreadable`, `plugin-effect-not-modeled`;\n- the dead-code result, for config patterns that matched nothing:\n  `ignore-dependencies-glob-unmatched`,\n  `ignore-findings-pattern-unmatched`.\n\nAnalysis-stage and plugin-stage kinds therefore reach only the envelopes\nwhose run includes a dead-code analyze pass, never a standalone\n`fallow duplication --format json`. `path` is project-root-relative with\nforward slashes; the array is omitted when empty. The same list is\nrepeated on each top-level command's envelope so single-command\nconsumers see it without having to look at a separate top-level field.\n\nA diagnostic here is advisory and never withholds a finding. Where an\nentry reports a source file this run never fully analyzed\n(`source-parse-degraded`, `source-nesting-too-deep`,\n`source-read-failure`, `skipped-large-file`, `skipped-minified-file`,\n`skipped-source-dotdir`) it can distort a verdict, so the affected\n`unused_files[]`, `unused_exports[]`, and dependency entries\nadditionally carry the caveat themselves in their own\noptional `reachability_caveats[]` array, and a reader who never scrolls\nback up to this list still sees it. `fallow fix` reads the same array\nand withholds the removal while a caveat stands.\n\n`excluded-by-default-ignore` is the one source-discovery kind that\nreports unseen files without raising a caveat. It names a built-in\nignore pattern (`**/dist/**`, `**/build/**`, `**/coverage/**`, or one\nof the four minified-bundle globs) that removed candidate source files\nfrom the walk, which is designed behavior on generated output rather\nthan a degraded run, so it is advisory only and no finding inherits it.\nOne entry per pattern, never per file, so the array stays bounded on a\nproject of any size. Gitignored trees are pruned before the walk sees\nthem and count zero, and `**/node_modules/**` is never reported:\ninstalled dependencies are not the first-party source the kind is\nabout."
         },
         "next_steps": {
           "type": "array",
@@ -1724,7 +1724,7 @@
               "type": "null"
             }
           ],
-          "description": "Per-group health score recomputed from the per-group vital signs. Absent\nwhen --score was not requested. The duplication penalty counts each\nclone group with two or more instances in total and one or more in\nthis group, and counts only the lines of the instances in this group.\nA clone that spans two groups thus lowers the score of each group.\n`dupes --group-by` assigns each clone group to one owner instead."
+          "description": "Per-group health score recomputed from the per-group vital signs. Absent\nwhen --score was not requested. The duplication penalty counts each\nclone group with two or more instances in total and one or more in\nthis group, and counts only the lines of the instances in this group.\nA clone that spans two groups thus lowers the score of each group.\n`duplication --group-by` assigns each clone group to one owner instead."
         },
         "trend": {
           "anyOf": [
@@ -3019,11 +3019,11 @@
       ],
       "description": "Result of complexity analysis for reporting."
     },
-    "DupesOutput": {
+    "DuplicationOutput": {
       "type": "object",
       "properties": {
         "schema_version": {
-          "$ref": "#/definitions/DupesSchemaVersion"
+          "$ref": "#/definitions/DuplicationSchemaVersion"
         },
         "version": {
           "description": "Fallow CLI version that produced this output.",
@@ -3136,7 +3136,7 @@
               "type": "null"
             }
           ],
-          "description": "The verdict of every gate this run armed, keyed by name, absent when\nit armed none. `dupes` has no default exit rule: a run with no armed\ngate always exits 0, so an absent object means that the run passed.\n`--fail-on-issues` and `--ci` arm `duplication-findings`, which fails\non any clone group. A gate fails the build when `status` is `fail` and\n`enforced` is true. See [`crate::GateOutcomes`]."
+          "description": "The verdict of every gate this run armed, keyed by name, absent when\nit armed none. `duplication` has no default exit rule: a run with no armed\ngate always exits 0, so an absent object means that the run passed.\n`--fail-on-issues` and `--ci` arm `duplication-findings`, which fails\non any clone group. A gate fails the build when `status` is `fail` and\n`enforced` is true. See [`crate::GateOutcomes`]."
         },
         "request_outcomes": {
           "anyOf": [
@@ -3172,7 +3172,7 @@
           "items": {
             "$ref": "#/definitions/WorkspaceDiagnostic"
           },
-          "description": "Workspace-discovery and source-discovery diagnostics for the run\n(issue #473). See `CheckOutput::workspace_diagnostics` for the full\ncontract; the same list is repeated on each top-level command's\nenvelope so single-command consumers see it without having to look at\na separate top-level field. A standalone `fallow dupes` run has no\ndead-code analyze pass, so the two analysis-stage kinds never appear\nhere."
+          "description": "Workspace-discovery and source-discovery diagnostics for the run\n(issue #473). See `CheckOutput::workspace_diagnostics` for the full\ncontract; the same list is repeated on each top-level command's\nenvelope so single-command consumers see it without having to look at\na separate top-level field. A standalone `fallow duplication` run has no\ndead-code analyze pass, so the two analysis-stage kinds never appear\nhere."
         },
         "next_steps": {
           "type": "array",
@@ -3183,8 +3183,8 @@
         },
         "kind": {
           "type": "string",
-          "const": "dupes",
-          "description": "Output discriminator. The root envelope always has the value `dupes`. An envelope nested in another envelope has no `kind`."
+          "const": "duplication",
+          "description": "Output discriminator. The root envelope always has the value `duplication`. An envelope nested in another envelope has no `kind`."
         },
         "findings": {
           "type": "array",
@@ -3240,8 +3240,8 @@
         "type_aware",
         "exit_code"
       ],
-      "description": "Envelope emitted by `fallow dupes --format json`.\n\n`Report` and `Group` are generic so the envelope can live in\n`fallow-output` while duplication report wrappers and grouped output\ninternals continue to migrate out of CLI/API-specific crates.",
-      "title": "fallow dupes --format json"
+      "description": "Envelope emitted by `fallow duplication --format json`.\n\n`Report` and `Group` are generic so the envelope can live in\n`fallow-output` while duplication report wrappers and grouped output\ninternals continue to migrate out of CLI/API-specific crates.",
+      "title": "fallow duplication --format json"
     },
     "DuplicationGroup": {
       "type": "object",
@@ -3318,7 +3318,7 @@
     },
     "SchemaVersion": {
       "type": "integer",
-      "description": "Schema version for this output format (independent of tool version). Bump\npolicy: Additive changes (new optional top-level fields, new optional struct\nfields, new array entries, new MCP tools, new CLI flags that map to new\noptional fields) do NOT bump the version; consumers receive new fields\nwithout breaking. Breaking changes (renamed fields, removed fields, type\nchanges, enum-variant removals, semantic changes to existing fields) DO\nbump. Additions to existing enum-valued required fields bump the affected\nenvelope version so strict JSON Schema consumers can migrate.\n`ComplexityContributionKind` is non-exhaustive so Rust consumers retain a\nwildcard. To\ndetect newly-added fields without a bump, check field presence via\nJSON-key existence rather than gating on the version. v4 was introduced\nalongside fallow-cov-protocol 0.2 (per-finding verdict, stable IDs, evidence\nblock, renamed summary fields); v5 introduced health_score formula_version 2\nwith scale-invariant scoring semantics; v6 widened `AddToConfigAction.value`\nfrom a scalar string to `oneOf: [string, array]` so the new `ignoreExports`\naction can carry a paste-ready array of `{ file, exports }` rule objects\n(the legacy `ignoreDependencies` etc. variants still emit strings, so\nconsumers that switch on `config_key` keep working unchanged). v8 added the\nrequired duplication `spread` field and changed `duplicated_tokens` to count\nredundant copies, excluding the retained copy in each group. Envelopes\nembedding health use their own version marker, so health-only contract\nchanges do not advance dead-code or unrelated sibling envelopes. The\nruntime-coverage block is extended additively as the protocol evolves\n(currently 0.3, which adds an optional capture_quality summary field). Other\nadditive examples: dupes --group-by adds optional grouped_by, total_issues,\ngroups fields without bumping."
+      "description": "Schema version for this output format (independent of tool version). Bump\npolicy: Additive changes (new optional top-level fields, new optional struct\nfields, new array entries, new MCP tools, new CLI flags that map to new\noptional fields) do NOT bump the version; consumers receive new fields\nwithout breaking. Breaking changes (renamed fields, removed fields, type\nchanges, enum-variant removals, semantic changes to existing fields) DO\nbump. Additions to existing enum-valued required fields bump the affected\nenvelope version so strict JSON Schema consumers can migrate.\n`ComplexityContributionKind` is non-exhaustive so Rust consumers retain a\nwildcard. To\ndetect newly-added fields without a bump, check field presence via\nJSON-key existence rather than gating on the version. v4 was introduced\nalongside fallow-cov-protocol 0.2 (per-finding verdict, stable IDs, evidence\nblock, renamed summary fields); v5 introduced health_score formula_version 2\nwith scale-invariant scoring semantics; v6 widened `AddToConfigAction.value`\nfrom a scalar string to `oneOf: [string, array]` so the new `ignoreExports`\naction can carry a paste-ready array of `{ file, exports }` rule objects\n(the legacy `ignoreDependencies` etc. variants still emit strings, so\nconsumers that switch on `config_key` keep working unchanged). v8 added the\nrequired duplication `spread` field and changed `duplicated_tokens` to count\nredundant copies, excluding the retained copy in each group. Envelopes\nembedding health use their own version marker, so health-only contract\nchanges do not advance dead-code or unrelated sibling envelopes. The\nruntime-coverage block is extended additively as the protocol evolves\n(currently 0.3, which adds an optional capture_quality summary field). Other\nadditive examples: duplication --group-by adds optional grouped_by, total_issues,\ngroups fields without bumping."
     },
     "ToolVersion": {
       "type": "string",
@@ -5170,7 +5170,7 @@
         "auto_fixable",
         "description"
       ],
-      "description": "Actions for each `CloneGroupFinding` and `AttributedCloneGroupFinding` in\n`crates/output/src/dupes_output.rs`. The action types are `extract-shared`,\n`suppress-line`, and `suppress-range`."
+      "description": "Actions for each `CloneGroupFinding` and `AttributedCloneGroupFinding` in\n`crates/output/src/duplication_output.rs`. The action types are `extract-shared`,\n`suppress-line`, and `suppress-range`."
     },
     "UnusedFile": {
       "type": "object",
@@ -5981,11 +5981,11 @@
         },
         "fragment": {
           "type": "string",
-          "description": "The actual source code fragment.\n\nOmitted from JSON when the caller asked for a location-only payload\n(`fallow dupes --no-fragments`, and the MCP `find_dupes` default). The\nfive location fields above address the same text, so a consumer that\nwants the source reads it from the file."
+          "description": "The actual source code fragment.\n\nOmitted from JSON when the caller asked for a location-only payload\n(`fallow duplication --no-fragments`, and the MCP `find_duplication` default). The\nfive location fields above address the same text, so a consumer that\nwants the source reads it from the file."
         },
         "is_symlink": {
           "type": "boolean",
-          "description": "Whether the file path is a symlink, or lies under a symlinked\ndirectory, inside the project root. Omitted when `false`.\n\nA clone with a symlinked instance can be the same file under two\npaths, not copied code. `duplicates.ignoreSymlinks` (or\n`fallow dupes --ignore-symlinks`) removes these instances."
+          "description": "Whether the file path is a symlink, or lies under a symlinked\ndirectory, inside the project root. Omitted when `false`.\n\nA clone with a symlinked instance can be the same file under two\npaths, not copied code. `duplication.ignoreSymlinks` (or\n`fallow duplication --ignore-symlinks`) removes these instances."
         },
         "added": {
           "type": [
@@ -6114,15 +6114,15 @@
         },
         "clone_groups_below_min_occurrences": {
           "type": "integer",
-          "description": "Number of clone groups hidden by `duplicates.minOccurrences`. Absent (or\n`0`) when the filter is at its default of `2` and nothing was hidden.\nThis counter covers only the minimum-occurrence filter."
+          "description": "Number of clone groups hidden by `duplication.minOccurrences`. Absent (or\n`0`) when the filter is at its default of `2` and nothing was hidden.\nThis counter covers only the minimum-occurrence filter."
         },
         "clone_groups_below_test_minimum": {
           "type": "integer",
-          "description": "Number of `test` clone groups hidden by `duplicates.tests.minTokens` or\n`duplicates.tests.minLines`. Absent (or `0`) when nothing was hidden."
+          "description": "Number of `test` clone groups hidden by `duplication.tests.minTokens` or\n`duplication.tests.minLines`. Absent (or `0`) when nothing was hidden."
         },
         "clone_groups_ignored": {
           "type": "integer",
-          "description": "Number of clone groups hidden by `duplicates.ignoredClones`."
+          "description": "Number of clone groups hidden by `duplication.ignoredClones`."
         },
         "near_candidates_skipped": {
           "type": "integer",
@@ -8936,7 +8936,7 @@
         },
         "duplication_skipped": {
           "type": "boolean",
-          "description": "True when the audit selection skips the duplication sub-analysis: by\n`--only-analyses`, `--skip-analyses`, `audit.dupes = false` or `AuditOptions`. The\nconfig key `duplicates.enabled = false` also skips it, unless\n`audit.dupes`, a flag or an option selects it. The clone-group counts\nare then 0 and do not mean a clean result. A skip sets this field also\nwhen `changed_files_count` is 0. Omitted when false."
+          "description": "True when the audit selection skips the duplication sub-analysis: by\n`--only-analyses`, `--skip-analyses`, `audit.duplication = false` or `AuditOptions`. The\nconfig key `duplication.enabled = false` also skips it, unless\n`audit.duplication`, a flag or an option selects it. The clone-group counts\nare then 0 and do not mean a clean result. A skip sets this field also\nwhen `changed_files_count` is 0. Omitted when false."
         },
         "complexity_findings": {
           "type": "integer",
@@ -9169,7 +9169,7 @@
           "description": "Group by GitLab CODEOWNERS `[Section]` header name."
         }
       ],
-      "description": "Resolver mode label for grouped envelopes (dead-code, dupes, health).\n\n`owner` groups by CODEOWNERS team, `directory` groups by top-level\ndirectory prefix, `package` groups by workspace package name, `section`\ngroups by GitLab CODEOWNERS `[Section]` header name."
+      "description": "Resolver mode label for grouped envelopes (dead-code, duplication, health).\n\n`owner` groups by CODEOWNERS team, `directory` groups by top-level\ndirectory prefix, `package` groups by workspace package name, `section`\ngroups by GitLab CODEOWNERS `[Section]` header name."
     },
     "CodeClimateIssueKind": {
       "oneOf": [
@@ -10166,17 +10166,17 @@
           ]
         },
         {
-          "description": "`fallow dupes --format json`.",
+          "description": "`fallow duplication --format json`.",
           "allOf": [
             {
-              "$ref": "#/definitions/DupesOutput"
+              "$ref": "#/definitions/DuplicationOutput"
             },
             {
               "type": "object",
               "properties": {
                 "kind": {
                   "type": "string",
-                  "const": "dupes"
+                  "const": "duplication"
                 }
               },
               "required": [
@@ -10390,7 +10390,7 @@
           ]
         },
         {
-          "description": "Bare `fallow --format json` (combined dead code, architecture, duplication and health).\nRequired `schema_version`, `version`, and `elapsed_ms`, with optional\n`dead_code`, `architecture`, `dupes` and `health` subreports.",
+          "description": "Bare `fallow --format json` (combined dead code, architecture, duplication and health).\nRequired `schema_version`, `version`, and `elapsed_ms`, with optional\n`dead_code`, `architecture`, `duplication` and `health` subreports.",
           "allOf": [
             {
               "$ref": "#/definitions/CombinedOutput"
@@ -10905,11 +10905,11 @@
         },
         "fragment": {
           "type": "string",
-          "description": "The actual source code fragment.\n\nOmitted from JSON when the caller asked for a location-only payload\n(`fallow dupes --no-fragments`, and the MCP `find_dupes` default). The\nfive location fields above address the same text, so a consumer that\nwants the source reads it from the file."
+          "description": "The actual source code fragment.\n\nOmitted from JSON when the caller asked for a location-only payload\n(`fallow duplication --no-fragments`, and the MCP `find_duplication` default). The\nfive location fields above address the same text, so a consumer that\nwants the source reads it from the file."
         },
         "is_symlink": {
           "type": "boolean",
-          "description": "Whether the file path is a symlink, or lies under a symlinked\ndirectory, inside the project root. Omitted when `false`.\n\nA clone with a symlinked instance can be the same file under two\npaths, not copied code. `duplicates.ignoreSymlinks` (or\n`fallow dupes --ignore-symlinks`) removes these instances."
+          "description": "Whether the file path is a symlink, or lies under a symlinked\ndirectory, inside the project root. Omitted when `false`.\n\nA clone with a symlinked instance can be the same file under two\npaths, not copied code. `duplication.ignoreSymlinks` (or\n`fallow duplication --ignore-symlinks`) removes these instances."
         },
         "added": {
           "type": [
@@ -13092,7 +13092,7 @@
         },
         "fingerprint": {
           "type": "string",
-          "description": "Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow dupes --trace dup:<fp>`.\nComputed from the group's instances, so it matches the top-level\n`clone_groups[].fingerprint` for the same clone."
+          "description": "Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow duplication --trace dup:<fp>`.\nComputed from the group's instances, so it matches the top-level\n`clone_groups[].fingerprint` for the same clone."
         },
         "spread": {
           "type": "integer",
@@ -13116,7 +13116,7 @@
         "spread",
         "actions"
       ],
-      "description": "Wire-shape envelope for an [`AttributedCloneGroup`] finding (per-bucket\nduplication attribution emitted under `fallow dupes --group-by`).\nFlattens the attributed group and carries the same typed\n`CloneGroupAction` array as `CloneGroupFinding`; no `introduced`\nfield because `fallow audit` does not run on grouped output."
+      "description": "Wire-shape envelope for an [`AttributedCloneGroup`] finding (per-bucket\nduplication attribution emitted under `fallow duplication --group-by`).\nFlattens the attributed group and carries the same typed\n`CloneGroupAction` array as `CloneGroupFinding`; no `introduced`\nfield because `fallow audit` does not run on grouped output."
     },
     "CloneFamilyActionType": {
       "oneOf": [
@@ -13236,7 +13236,7 @@
         },
         "fingerprint": {
           "type": "string",
-          "description": "Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow dupes --trace dup:<fp>` (and\nthe `trace_clone` MCP tool) to deep-dive this group; shown alongside\neach group in the human listing."
+          "description": "Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow duplication --trace dup:<fp>` (and\nthe `trace_clone` MCP tool) to deep-dive this group; shown alongside\neach group in the human listing."
         },
         "spread": {
           "type": "integer",
@@ -13276,7 +13276,7 @@
               "type": "null"
             }
           ],
-          "description": "Set only by `fallow audit` under `--gate new-only`, on groups whose\n`introduced` flag the gate demoted to `false`: why the demotion\nhappened. `None` everywhere else, including `fallow dupes\n--format json` (issue #2220)."
+          "description": "Set only by `fallow audit` under `--gate new-only`, on groups whose\n`introduced` flag the gate demoted to `false`: why the demotion\nhappened. `None` everywhere else, including `fallow duplication\n--format json` (issue #2220)."
         },
         "region": {
           "type": [
@@ -13307,7 +13307,7 @@
       ],
       "description": "Wire-shape envelope for a [`CloneGroup`] finding. Flattens the bare\ngroup via `#[serde(flatten)]` and carries a typed `actions` array plus\nthe optional audit-mode `introduced` flag. The typed envelope replaced\nthe legacy JSON post-pass injection; a guard test in\n`crates/cli/src/report/json.rs` rejects any reintroduced post-pass."
     },
-    "DupesReportPayload": {
+    "DuplicationReportPayload": {
       "type": "object",
       "properties": {
         "near_clone_groups": {
@@ -13366,7 +13366,7 @@
         "findings",
         "summary"
       ],
-      "description": "Wire-shape payload for `fallow dupes --format json` (the body that\nflattens into the `DupesOutput` envelope and is also\nemitted under the `dupes` / `duplication` key inside the combined and\naudit envelopes).\n\nMirrors [`DuplicationReport`] field-for-field, except `clone_groups`\nand `clone_families` carry the typed wrapper envelopes instead of bare\nfindings, so the schema (and any TS / agent consumer) sees the typed\n`actions[]` natively."
+      "description": "Wire-shape payload for `fallow duplication --format json` (the body that\nflattens into the `DuplicationOutput` envelope and is also\nemitted under the `duplication` key inside the combined and\naudit envelopes).\n\nMirrors [`DuplicationReport`] field-for-field, except `clone_groups`\nand `clone_families` carry the typed wrapper envelopes instead of bare\nfindings, so the schema (and any TS / agent consumer) sees the typed\n`actions[]` natively."
     },
     "CoverageAnalyzeSchemaVersion": {
       "type": "integer",
@@ -13556,7 +13556,7 @@
             "kind",
             "size_bytes"
           ],
-          "description": "A source file was skipped at discovery because it exceeds the configured\nper-file size limit (`--max-file-size` / `FALLOW_MAX_FILE_SIZE`, default\n5 MB). The file is never read, parsed, or analyzed, guarding against the\nout-of-memory blowup a single multi-MB generated/vendored/bundled file\ncauses (issue #1086). Surfaced by source discovery, not workspace\ndiscovery, but shares this channel so the skip is visible in\n`workspace_diagnostics[]` on `fallow dead-code / dupes / health` JSON."
+          "description": "A source file was skipped at discovery because it exceeds the configured\nper-file size limit (`--max-file-size` / `FALLOW_MAX_FILE_SIZE`, default\n5 MB). The file is never read, parsed, or analyzed, guarding against the\nout-of-memory blowup a single multi-MB generated/vendored/bundled file\ncauses (issue #1086). Surfaced by source discovery, not workspace\ndiscovery, but shares this channel so the skip is visible in\n`workspace_diagnostics[]` on `fallow dead-code / duplication / health` JSON."
         },
         {
           "type": "object",
@@ -13587,7 +13587,7 @@
           "required": [
             "kind"
           ],
-          "description": "A dot-prefixed directory was not traversed by source discovery even\nthough it contains at least one source file the project has not\nexcluded. Hidden directories are skipped by default apart from a small\nconvention allowlist (`.storybook`, `.vitepress`, `.well-known`,\n`.changeset`, `.github`) and the directories an active framework plugin\nor a `package.json` script reference contributes, so files inside are\nnever parsed and their imports and exports are invisible to every\nanalysis. A file, export or dependency that only the directory uses can\nbe reported as unused. A `!<dir>/**` entry in `ignorePatterns` adds the\ndirectory to traversal (issue #2452). Or add the file to `entry`, the\nexport to `ignoreExports` or the dependency to `ignoreDependencies` to\nstop that false positive, or add the directory to `ignorePatterns` to\nsilence this (issue #461). Running\nfallow with `--root` against the directory analyzes it on its own and\ndoes not fix the main run (issue #2797).\n\n\"Not excluded\" is measured the way the run measures it: a directory\nwhose contents are gitignored, or excluded by `ignorePatterns`, or (on\na `--production` run) excluded as test or story files, never earns this\ndiagnostic, because the advertised remedies would find nothing there\neither. Generated tool output and non-git VCS metadata are excluded by\nname.\n\nThe advisory is best-effort and bounded: one run inspects a fixed\nnumber of skipped directories with a fixed I/O budget, in sorted path\norder, so a pathological tree yields a deterministic prefix rather than\nan unbounded array or an unbounded scan. The stderr note says \"at\nleast\" when a ceiling bound the run.\n\nSurfaced by source discovery, not workspace discovery, but shares this\nchannel so the skip is visible in `workspace_diagnostics[]` on\n`fallow dead-code / dupes / health` JSON.\n\nUnlike the two skipped-file kinds beside it, this one is capped. To\nbound the directory reads the check costs, a run classifies at most 64\ncandidate directories and spends at most 1024 directory entries across\nall of them, so on a project that exceeds either ceiling the array is a\nprefix of the skipped directories rather than all of them, and the\nstderr note says \"at least N\". No measured repository comes close to\neither ceiling. A consumer needing an exact total should run fallow\nwith `--root` against the tree rather than infer one from this array."
+          "description": "A dot-prefixed directory was not traversed by source discovery even\nthough it contains at least one source file the project has not\nexcluded. Hidden directories are skipped by default apart from a small\nconvention allowlist (`.storybook`, `.vitepress`, `.well-known`,\n`.changeset`, `.github`) and the directories an active framework plugin\nor a `package.json` script reference contributes, so files inside are\nnever parsed and their imports and exports are invisible to every\nanalysis. A file, export or dependency that only the directory uses can\nbe reported as unused. A `!<dir>/**` entry in `ignorePatterns` adds the\ndirectory to traversal (issue #2452). Or add the file to `entry`, the\nexport to `ignoreExports` or the dependency to `ignoreDependencies` to\nstop that false positive, or add the directory to `ignorePatterns` to\nsilence this (issue #461). Running\nfallow with `--root` against the directory analyzes it on its own and\ndoes not fix the main run (issue #2797).\n\n\"Not excluded\" is measured the way the run measures it: a directory\nwhose contents are gitignored, or excluded by `ignorePatterns`, or (on\na `--production` run) excluded as test or story files, never earns this\ndiagnostic, because the advertised remedies would find nothing there\neither. Generated tool output and non-git VCS metadata are excluded by\nname.\n\nThe advisory is best-effort and bounded: one run inspects a fixed\nnumber of skipped directories with a fixed I/O budget, in sorted path\norder, so a pathological tree yields a deterministic prefix rather than\nan unbounded array or an unbounded scan. The stderr note says \"at\nleast\" when a ceiling bound the run.\n\nSurfaced by source discovery, not workspace discovery, but shares this\nchannel so the skip is visible in `workspace_diagnostics[]` on\n`fallow dead-code / duplication / health` JSON.\n\nUnlike the two skipped-file kinds beside it, this one is capped. To\nbound the directory reads the check costs, a run classifies at most 64\ncandidate directories and spends at most 1024 directory entries across\nall of them, so on a project that exceeds either ceiling the array is a\nprefix of the skipped directories rather than all of them, and the\nstderr note says \"at least N\". No measured repository comes close to\neither ceiling. A consumer needing an exact total should run fallow\nwith `--root` against the tree rather than infer one from this array."
         },
         {
           "type": "object",
@@ -14291,7 +14291,7 @@
           "properties": {
             "kind": {
               "type": "string",
-              "const": "duplicates-ignore-unmatched"
+              "const": "duplication-ignore-unmatched"
             },
             "pattern": {
               "type": "string",
@@ -14302,7 +14302,7 @@
             "kind",
             "pattern"
           ],
-          "description": "A `duplicates.ignore` glob that matched no file of the dead-code run\n(issue #5167). Not for a `--production` run. `path` is the root. Not\ndegraded."
+          "description": "A `duplication.ignore` glob that matched no file of the dead-code run\n(issue #5167). Not for a `--production` run. `path` is the root. Not\ndegraded."
         },
         {
           "type": "object",
@@ -14473,7 +14473,7 @@
             },
             "flag": {
               "type": "string",
-              "description": "The flag, as the user spelled it, such as `--dupes-baseline`."
+              "description": "The flag, as the user spelled it, such as `--duplication-baseline`."
             },
             "analysis": {
               "type": "string",
@@ -14497,7 +14497,7 @@
             "analysis",
             "reason"
           ],
-          "description": "A flag of the request had no effect on the run, for example\n`--dupes-baseline` when the config turns the duplication analysis off,\nor `--production` on a command that does not read the production mode.\nThe run goes on. `path` is the root. Not degraded: the run measured\nwhat the config and the command ask for."
+          "description": "A flag of the request had no effect on the run, for example\n`--duplication-baseline` when the config turns the duplication analysis off,\nor `--production` on a command that does not read the production mode.\nThe run goes on. `path` is the root. Not degraded: the run measured\nwhat the config and the command ask for."
         },
         {
           "type": "object",
@@ -14699,7 +14699,7 @@
     "CombinedMeta": {
       "type": "object",
       "properties": {
-        "dupes": {
+        "duplication": {
           "anyOf": [
             {
               "$ref": "#/definitions/Meta"
@@ -17410,7 +17410,7 @@
         },
         "fingerprint": {
           "type": "string",
-          "description": "Stable duplicate-group handle, matching `dupes --trace dup:<id>`."
+          "description": "Stable duplicate-group handle, matching `duplication --trace dup:<id>`."
         }
       },
       "required": [
@@ -24350,7 +24350,7 @@
         },
         "stale": {
           "type": "integer",
-          "description": "Markers that also appear as stale-suppression findings in this run.\nJoins against the dead-code stale-suppression detector by file and kind.\nThe dead-code stale check skips non-core marker kinds (such as\n`code-duplication`, `complexity`, or dependency kinds), so this count\nleaves them out and `stale_unchecked_kinds` lists every present skipped\nkind. `fallow dupes` reports stale `code-duplication` markers."
+          "description": "Markers that also appear as stale-suppression findings in this run.\nJoins against the dead-code stale-suppression detector by file and kind.\nThe dead-code stale check skips non-core marker kinds (such as\n`code-duplication`, `complexity`, or dependency kinds), so this count\nleaves them out and `stale_unchecked_kinds` lists every present skipped\nkind. `fallow duplication` reports stale `code-duplication` markers."
         },
         "stale_unchecked_kinds": {
           "type": "array",
@@ -24451,7 +24451,7 @@
               "type": "null"
             }
           ],
-          "description": "What is wrong with a range marker. A marker with a problem has no\neffect. Present only on such a marker; `fallow dupes` reports it too."
+          "description": "What is wrong with a range marker. A marker with a problem has no\neffect. Present only on such a marker; `fallow duplication` reports it too."
         },
         "origin": {
           "description": "How the suppression was authored. `\"comment\"` in v1; `\"jsdoc_tag\"` is\nreserved for a follow-up if `@expected-unused` entries enter the\nactive inventory.",
@@ -24638,6 +24638,17 @@
           ],
           "description": "Dead-code findings scoped to the audit changeset. Absent when\n`changed_files_count` is 0, because the audit then runs no analysis."
         },
+        "duplication": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/DuplicationReportPayload"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Duplication findings scoped to the audit changeset. Absent when\n`changed_files_count` is 0, because the audit then runs no analysis."
+        },
         "branching": {
           "anyOf": [
             {
@@ -24686,17 +24697,6 @@
           "type": "string",
           "const": "audit-brief",
           "description": "Output discriminator. The root envelope always has the value `audit-brief`. An envelope nested in another envelope has no `kind`."
-        },
-        "dupes": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/DupesReportPayload"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Duplication findings scoped to the audit changeset. Absent when\n`changed_files_count` is 0, because the audit then runs no analysis."
         },
         "health": {
           "anyOf": [
@@ -27905,7 +27905,7 @@
       "type": "integer",
       "const": 1
     },
-    "DupesSchemaVersion": {
+    "DuplicationSchemaVersion": {
       "type": "integer",
       "const": 1
     },
@@ -30914,7 +30914,7 @@
             "integer",
             "null"
           ],
-          "description": "Health only: matched entries whose saved severity bucket is higher than\nthe current finding it covered, so `fallow baselines prune` can tighten\nthe slot down to a lower severity.\n\n`dead-code` and `dupes` do not emit it. An envelope from a fallow\nversion before this member does not carry it either."
+          "description": "Health only: matched entries whose saved severity bucket is higher than\nthe current finding it covered, so `fallow baselines prune` can tighten\nthe slot down to a lower severity.\n\n`dead-code` and `duplication` do not emit it. An envelope from a fallow\nversion before this member does not carry it either."
         },
         "current_findings": {
           "type": "integer",
@@ -30925,11 +30925,11 @@
             "integer",
             "null"
           ],
-          "description": "Health only: the number of functions above a complexity threshold that\nthe baseline does not accept. This is a count of functions, like\n`summary.functions_above_threshold`, not a count of baseline entries,\nand it is the value before `--top`. A run that does not list the\ncomplexity findings (for example `--score`) still reports it, so a\nreader can tell the new functions from the accepted ones.\n\n`dead-code` and `dupes` do not emit it. An envelope from a fallow\nversion before this member does not carry it either."
+          "description": "Health only: the number of functions above a complexity threshold that\nthe baseline does not accept. This is a count of functions, like\n`summary.functions_above_threshold`, not a count of baseline entries,\nand it is the value before `--top`. A run that does not list the\ncomplexity findings (for example `--score`) still reports it, so a\nreader can tell the new functions from the accepted ones.\n\n`dead-code` and `duplication` do not emit it. An envelope from a fallow\nversion before this member does not carry it either."
         },
         "change_scoped": {
           "type": "boolean",
-          "description": "True when this run cannot judge the loaded baseline, because its scope\ndiffers from the scope the file records. `scope_reasons` names each\nchannel that differs, so on `dead-code` production can appear when only\nthe file used production mode. On `dupes` and `health` this is true when\nthe run analyzed only part of the project, and production mode always\ncounts. The channels differ per command and include a diff, a base ref,\n`--changed-since`, `--workspace`, `--changed-workspaces`, `--scope`,\n`--file`, an issue-type filter, and production mode. Both `stale` and\n`gate_trips` are false whenever this is true."
+          "description": "True when this run cannot judge the loaded baseline, because its scope\ndiffers from the scope the file records. `scope_reasons` names each\nchannel that differs, so on `dead-code` production can appear when only\nthe file used production mode. On `duplication` and `health` this is true when\nthe run analyzed only part of the project, and production mode always\ncounts. The channels differ per command and include a diff, a base ref,\n`--changed-since`, `--workspace`, `--changed-workspaces`, `--scope`,\n`--file`, an issue-type filter, and production mode. Both `stale` and\n`gate_trips` are false whenever this is true."
         },
         "stale": {
           "type": "boolean",
@@ -30945,7 +30945,7 @@
         },
         "moved_entries": {
           "type": "integer",
-          "description": "Entries that matched only by following a file move. Only `health` can\nfollow one, in its identity baseline mode; `dead-code` and `dupes` match\nentries by fingerprint and never classify one as moved, so they report\n`0`. Always `0` in health's count mode too."
+          "description": "Entries that matched only by following a file move. Only `health` can\nfollow one, in its identity baseline mode; `dead-code` and `duplication` match\nentries by fingerprint and never classify one as moved, so they report\n`0`. Always `0` in health's count mode too."
         },
         "unrecognised_format": {
           "type": "boolean",
@@ -30953,11 +30953,11 @@
         },
         "saved_by": {
           "type": "string",
-          "description": "The command that saved the loaded file, when `unrecognised_format` is\ntrue and the file names a writer this version knows: `dead-code`,\n`dupes` or `health`, the token the file carries in its top-level `kind`.\n\nAbsent, never null, for this command's own baseline, for a file that\nnames no writer (an empty file, or a baseline saved before `kind`\nexisted) and for a `kind` token this version does not know. The value\nset is open: a later release can add a writer, so treat an unknown value\nas \"another command\". The CLI computes it once per loaded baseline and\nuses the same value for its stderr note."
+          "description": "The command that saved the loaded file, when `unrecognised_format` is\ntrue and the file names a writer this version knows: `dead-code`,\n`duplication` or `health`, the token the file carries in its top-level `kind`.\n\nAbsent, never null, for this command's own baseline, for a file that\nnames no writer (an empty file, or a baseline saved before `kind`\nexisted) and for a `kind` token this version does not know. The value\nset is open: a later release can add a writer, so treat an unknown value\nas \"another command\". The CLI computes it once per loaded baseline and\nuses the same value for its stderr note."
         },
         "format": {
           "type": "string",
-          "description": "`legacy` when the loaded baseline uses an old key form. For dead-code,\nthe file has no `identity`, so some entries hold a line. For `dupes`,\nsome entries use the clone key that older versions shared between\nunrelated groups whose code did not parse on its own. The run still\napplies the file. `--save-baseline` rewrites it with current keys.\nAbsent for a current baseline and on `health`. The value set is open."
+          "description": "`legacy` when the loaded baseline uses an old key form. For dead-code,\nthe file has no `identity`, so some entries hold a line. For `duplication`,\nsome entries use the clone key that older versions shared between\nunrelated groups whose code did not parse on its own. The run still\napplies the file. `--save-baseline` rewrites it with current keys.\nAbsent for a current baseline and on `health`. The value set is open."
         },
         "scope_reasons": {
           "type": "array",
@@ -31113,7 +31113,7 @@
         {
           "type": "string",
           "const": "duplication-findings",
-          "description": "`--fail-on-issues` or `--ci` on `dupes` and on the bare run: at least\none clone group remains after the baseline and suppression filters.\n`observed` is the number of clone groups and `threshold` is zero."
+          "description": "`--fail-on-issues` or `--ci` on `duplication` and on the bare run: at least\none clone group remains after the baseline and suppression filters.\n`observed` is the number of clone groups and `threshold` is zero."
         },
         {
           "type": "string",
@@ -31196,7 +31196,7 @@
           "description": "`health --fail-on-stale-threshold-override` or the\n`health.failOnStaleThresholdOverride` config key: a\n`thresholdOverrides` entry is out of date. At level `no-match`, an\nentry fails when it matches no analyzed file or function. At level\n`stale`, an entry also fails when its ceilings for one threshold\ndimension change no result on every unit that it matches. `observed`\nis the number of failing entries, `threshold` is zero, and\n`threshold_label` is the level. `threshold_overrides[]` holds the rows\nof each entry. `skipped` when the run analyzed part of the project\n(`--changed-since`, `--workspace`, a diff, or production mode)."
         }
       ],
-      "description": "Which gate an outcome describes.\n\nTaken from the exit-code sites rather than from any integration's input\nlist, because a gate a consumer cannot name is exactly the one whose verdict\ngoes missing. Serialized as kebab-case and published as an open set: a name\nthat a consumer does not recognize means \"some gate\", not an error.\n\nThe default exit rule of a command is always in `gate_outcomes`, also when\nno flag armed a gate: `error-severity-findings` on `dead-code`, `check` and\nthe combined run (with `health-findings` when the combined run analyzed\nhealth), `health-findings` on `health`, `security-advisory` on `security`\nand `audit-verdict` on `audit`. `dupes` has no default exit rule, so a\n`dupes` run that armed no gate carries no object and always exits 0. The\ntyped programmatic API runs no CLI gate and leaves the object absent.\n\nA change-scoped baseline check or a security advisory that a configured\n`--gate` shadows can report `skipped`. A shallow clone with no base\nreports a skipped audit verdict and exits 2. `type-aware-fallback`\nis always `skipped`. `--report-only` keeps each computed verdict\nand sets `enforced` to false.\nOnly `audit-verdict` reports `warn`."
+      "description": "Which gate an outcome describes.\n\nTaken from the exit-code sites rather than from any integration's input\nlist, because a gate a consumer cannot name is exactly the one whose verdict\ngoes missing. Serialized as kebab-case and published as an open set: a name\nthat a consumer does not recognize means \"some gate\", not an error.\n\nThe default exit rule of a command is always in `gate_outcomes`, also when\nno flag armed a gate: `error-severity-findings` on `dead-code`, `check` and\nthe combined run (with `health-findings` when the combined run analyzed\nhealth), `health-findings` on `health`, `security-advisory` on `security`\nand `audit-verdict` on `audit`. `duplication` has no default exit rule, so a\n`duplication` run that armed no gate carries no object and always exits 0. The\ntyped programmatic API runs no CLI gate and leaves the object absent.\n\nA change-scoped baseline check or a security advisory that a configured\n`--gate` shadows can report `skipped`. A shallow clone with no base\nreports a skipped audit verdict and exits 2. `type-aware-fallback`\nis always `skipped`. `--report-only` keeps each computed verdict\nand sets `enforced` to false.\nOnly `audit-verdict` reports `warn`."
     },
     "GateOutcomes": {
       "type": "object",
@@ -31374,14 +31374,14 @@
           "description": "`--include-entry-exports` or the `includeEntryExports` config key. It\nchanges which exports `unused-exports` reports, so the run judges a\ndifferent export surface than a run without it."
         }
       ],
-      "description": "One channel that narrows a run, or that differs between a run and a saved\nbaseline.\n\nSerialized as kebab-case inside `scope_reasons` and published as an open\nset, the same tolerate-unknown contract `gate_outcomes` keys carry: a name\nthis build does not emit means \"some narrowing\", not an error.\n\nWhich names a command can emit differs per command, because the three\nnarrowing predicates see different state. `dead-code` reads the flags\nthemselves and can name every channel. `dupes` and `health` see an already\nresolved changed-file set and report `changed-files`, because at that point\nthe flag that produced it is gone. `health` reports `workspace` for both\n`--workspace` and `--changed-workspaces` for the same reason. A consumer\nmust therefore not assume a given command emits a given name."
+      "description": "One channel that narrows a run, or that differs between a run and a saved\nbaseline.\n\nSerialized as kebab-case inside `scope_reasons` and published as an open\nset, the same tolerate-unknown contract `gate_outcomes` keys carry: a name\nthis build does not emit means \"some narrowing\", not an error.\n\nWhich names a command can emit differs per command, because the three\nnarrowing predicates see different state. `dead-code` reads the flags\nthemselves and can name every channel. `duplication` and `health` see an already\nresolved changed-file set and report `changed-files`, because at that point\nthe flag that produced it is gone. `health` reports `workspace` for both\n`--workspace` and `--changed-workspaces` for the same reason. A consumer\nmust therefore not assume a given command emits a given name."
     },
-    "CombinedDupesSection": {
+    "CombinedDuplicationSection": {
       "type": "object",
       "properties": {
         "schema_version": {
-          "description": "Duplication output schema version of the section body: the version of\nthe standalone `dupes` envelope.",
-          "$ref": "#/definitions/DupesSectionSchemaVersion"
+          "description": "Duplication output schema version of the section body: the version of\nthe standalone `duplication` envelope.",
+          "$ref": "#/definitions/DuplicationSectionSchemaVersion"
         },
         "near_clone_groups": {
           "type": "array",
@@ -31431,7 +31431,7 @@
               "type": "null"
             }
           ],
-          "description": "This run's view of the loaded duplication baseline, present only when\n`--dupes-baseline` loaded one. Read `change_scoped` before dividing\n`matched_entries` by `baseline_entries`: a narrowed run can report\n`matched_entries: 0` on a healthy baseline."
+          "description": "This run's view of the loaded duplication baseline, present only when\n`--duplication-baseline` loaded one. Read `change_scoped` before dividing\n`matched_entries` by `baseline_entries`: a narrowed run can report\n`matched_entries: 0` on a healthy baseline."
         },
         "findings": {
           "type": "array",
@@ -31451,7 +31451,7 @@
         "findings",
         "summary"
       ],
-      "description": "Wire shape of the `dupes` section inside the bare combined envelope and of\nthe `duplication` section inside the audit envelope.\n\nThe section is the standalone payload plus its own `schema_version` and the\nview of the loaded duplication baseline. The standalone `dupes` envelope\ncarries the same `baseline_staleness` key at its root."
+      "description": "Wire shape of the `duplication` section inside the bare combined envelope and of\nthe `duplication` section inside the audit envelope.\n\nThe section is the standalone payload plus its own `schema_version` and the\nview of the loaded duplication baseline. The standalone `duplication` envelope\ncarries the same `baseline_staleness` key at its root."
     },
     "EffectiveSeverity": {
       "oneOf": [
@@ -33429,7 +33429,7 @@
           "items": {
             "$ref": "#/definitions/WorkspaceDiagnostic"
           },
-          "description": "Non-fatal diagnostics about the project itself, from all three stages\nthat record them (issue #473):\n\n- workspace discovery, at config load: `undeclared-workspace`,\n  `malformed-package-json`, `glob-matched-no-package-json`,\n  `workspace-glob-outside-root`, `workspace-pattern-dir-missing`,\n  `nested-project-root`, `malformed-tsconfig`,\n  `tsconfig-reference-dir-missing`;\n- source discovery, during the file walk: `skipped-large-file`,\n  `skipped-minified-file`, `skipped-source-dotdir`,\n  `excluded-by-default-ignore`, `source-read-failure`,\n  `source-parse-degraded`, `source-nesting-too-deep`;\n- dead-code analysis, from the dependency-catalog and override\n  detectors: `malformed-pnpm-workspace-yaml`,\n  `bun-lockb-override-resolution-skipped`;\n- framework plugins, while they read their own build configs:\n  `plugin-config-unreadable`, `plugin-effect-not-modeled`;\n- the dead-code result, for config patterns that matched nothing:\n  `ignore-dependencies-glob-unmatched`,\n  `ignore-findings-pattern-unmatched`.\n\nAnalysis-stage and plugin-stage kinds therefore reach only the envelopes\nwhose run includes a dead-code analyze pass, never a standalone\n`fallow dupes --format json`. `path` is project-root-relative with\nforward slashes; the array is omitted when empty. The same list is\nrepeated on each top-level command's envelope so single-command\nconsumers see it without having to look at a separate top-level field.\n\nA diagnostic here is advisory and never withholds a finding. Where an\nentry reports a source file this run never fully analyzed\n(`source-parse-degraded`, `source-nesting-too-deep`,\n`source-read-failure`, `skipped-large-file`, `skipped-minified-file`,\n`skipped-source-dotdir`) it can distort a verdict, so the affected\n`unused_files[]`, `unused_exports[]`, and dependency entries\nadditionally carry the caveat themselves in their own\noptional `reachability_caveats[]` array, and a reader who never scrolls\nback up to this list still sees it. `fallow fix` reads the same array\nand withholds the removal while a caveat stands.\n\n`excluded-by-default-ignore` is the one source-discovery kind that\nreports unseen files without raising a caveat. It names a built-in\nignore pattern (`**/dist/**`, `**/build/**`, `**/coverage/**`, or one\nof the four minified-bundle globs) that removed candidate source files\nfrom the walk, which is designed behavior on generated output rather\nthan a degraded run, so it is advisory only and no finding inherits it.\nOne entry per pattern, never per file, so the array stays bounded on a\nproject of any size. Gitignored trees are pruned before the walk sees\nthem and count zero, and `**/node_modules/**` is never reported:\ninstalled dependencies are not the first-party source the kind is\nabout."
+          "description": "Non-fatal diagnostics about the project itself, from all three stages\nthat record them (issue #473):\n\n- workspace discovery, at config load: `undeclared-workspace`,\n  `malformed-package-json`, `glob-matched-no-package-json`,\n  `workspace-glob-outside-root`, `workspace-pattern-dir-missing`,\n  `nested-project-root`, `malformed-tsconfig`,\n  `tsconfig-reference-dir-missing`;\n- source discovery, during the file walk: `skipped-large-file`,\n  `skipped-minified-file`, `skipped-source-dotdir`,\n  `excluded-by-default-ignore`, `source-read-failure`,\n  `source-parse-degraded`, `source-nesting-too-deep`;\n- dead-code analysis, from the dependency-catalog and override\n  detectors: `malformed-pnpm-workspace-yaml`,\n  `bun-lockb-override-resolution-skipped`;\n- framework plugins, while they read their own build configs:\n  `plugin-config-unreadable`, `plugin-effect-not-modeled`;\n- the dead-code result, for config patterns that matched nothing:\n  `ignore-dependencies-glob-unmatched`,\n  `ignore-findings-pattern-unmatched`.\n\nAnalysis-stage and plugin-stage kinds therefore reach only the envelopes\nwhose run includes a dead-code analyze pass, never a standalone\n`fallow duplication --format json`. `path` is project-root-relative with\nforward slashes; the array is omitted when empty. The same list is\nrepeated on each top-level command's envelope so single-command\nconsumers see it without having to look at a separate top-level field.\n\nA diagnostic here is advisory and never withholds a finding. Where an\nentry reports a source file this run never fully analyzed\n(`source-parse-degraded`, `source-nesting-too-deep`,\n`source-read-failure`, `skipped-large-file`, `skipped-minified-file`,\n`skipped-source-dotdir`) it can distort a verdict, so the affected\n`unused_files[]`, `unused_exports[]`, and dependency entries\nadditionally carry the caveat themselves in their own\noptional `reachability_caveats[]` array, and a reader who never scrolls\nback up to this list still sees it. `fallow fix` reads the same array\nand withholds the removal while a caveat stands.\n\n`excluded-by-default-ignore` is the one source-discovery kind that\nreports unseen files without raising a caveat. It names a built-in\nignore pattern (`**/dist/**`, `**/build/**`, `**/coverage/**`, or one\nof the four minified-bundle globs) that removed candidate source files\nfrom the walk, which is designed behavior on generated output rather\nthan a degraded run, so it is advisory only and no finding inherits it.\nOne entry per pattern, never per file, so the array stays bounded on a\nproject of any size. Gitignored trees are pruned before the walk sees\nthem and count zero, and `**/node_modules/**` is never reported:\ninstalled dependencies are not the first-party source the kind is\nabout."
         },
         "next_steps": {
           "type": "array",
@@ -38074,7 +38074,7 @@
         "exit_code"
       ],
       "title": "fallow --format json --lean",
-      "description": "Root of a `--format json --lean` document.\n\nThe body is the envelope of the same `kind`, with these changes:\n\n- Arrays that are empty are left out: at the root, in each `groups[]`\n  entry, and in each combined section (`check`, `dupes`, `health`).\n- Dead-code `summary` counts that are zero are left out (the dead-code\n  root and the combined `check` section).\n- `workspace_diagnostics` holds one entry per `kind`: the first\n  diagnostic of the kind plus `count` when the kind has more than one.\n- The health tables `hotspots`, `file_scores` and `large_functions` keep\n  their first rows (10 by default, the `--top` value when given, all rows\n  with `--full-tables`). `<table>_omitted` counts the rows left out. With\n  `fallow health --top`, the analysis cuts the tables first, so a table\n  that `--top` cut has no `<table>_omitted` count.\n- Repeated action text is in `_meta.actions`. An action without a text\n  field reads it from `_meta.actions[<type>].<field>`.\n\n`schema_version` is the version of the full envelope of the same `kind`."
+      "description": "Root of a `--format json --lean` document.\n\nThe body is the envelope of the same `kind`, with these changes:\n\n- Arrays that are empty are left out: at the root, in each `groups[]`\n  entry, and in each combined section (`check`, `duplication`, `health`).\n- Dead-code `summary` counts that are zero are left out (the dead-code\n  root and the combined `check` section).\n- `workspace_diagnostics` holds one entry per `kind`: the first\n  diagnostic of the kind plus `count` when the kind has more than one.\n- The health tables `hotspots`, `file_scores` and `large_functions` keep\n  their first rows (10 by default, the `--top` value when given, all rows\n  with `--full-tables`). `<table>_omitted` counts the rows left out. With\n  `fallow health --top`, the analysis cuts the tables first, so a table\n  that `--top` cut has no `<table>_omitted` count.\n- Repeated action text is in `_meta.actions`. An action without a text\n  field reads it from `_meta.actions[<type>].<field>`.\n\n`schema_version` is the version of the full envelope of the same `kind`."
     },
     "LeanOutputKind": {
       "oneOf": [
@@ -40724,7 +40724,7 @@
             "string",
             "null"
           ],
-          "description": "The config key that turns the analysis off, for example\n`duplicates.enabled`. Present only for `off-by-config`."
+          "description": "The config key that turns the analysis off, for example\n`duplication.enabled`. Present only for `off-by-config`."
         }
       },
       "required": [
@@ -40743,7 +40743,7 @@
         {
           "type": "string",
           "const": "duplication",
-          "description": "The duplication analysis: the `dupes` section."
+          "description": "The duplication analysis: the `duplication` section."
         },
         {
           "type": "string",
@@ -40891,8 +40891,8 @@
         },
         {
           "type": "string",
-          "const": "dupes",
-          "description": "`fallow dupes` and the duplication routes."
+          "const": "duplication",
+          "description": "`fallow duplication` and the duplication routes."
         },
         {
           "type": "string",
@@ -41768,14 +41768,14 @@
           "items": {
             "type": "string"
           },
-          "description": "The `duplicates.ignoredClones` entries that accept the region. An\nentry accepts an `inherited-edited` region when it matched the base\nclone, and an `introduced` region when it hid the head group of each\nnew copy."
+          "description": "The `duplication.ignoredClones` entries that accept the region. An\nentry accepts an `inherited-edited` region when it matched the base\nclone, and an `introduced` region when it hid the head group of each\nnew copy."
         },
         "ignore_hint": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "The keys to put in `duplicates.ignoredClones` in place of\n`accepted_by`, so that `fallow dupes` also hides the edited clone.\nPresent only for an accepted `inherited-edited` region."
+          "description": "The keys to put in `duplication.ignoredClones` in place of\n`accepted_by`, so that `fallow duplication` also hides the edited clone.\nPresent only for an accepted `inherited-edited` region."
         },
         "demotion_reason": {
           "anyOf": [
@@ -41812,7 +41812,7 @@
         {
           "type": "string",
           "const": "inherited-edited",
-          "description": "Each member group lies inside a base group, at the same place of each\nbase copy, and the change edited one or more of its copies. Each copy\ngrows by fewer lines than `duplicates.minLines`. A rewrite that keeps\nthe size of every copy counts as an edit. The region does not fail the\ngate."
+          "description": "Each member group lies inside a base group, at the same place of each\nbase copy, and the change edited one or more of its copies. Each copy\ngrows by fewer lines than `duplication.minLines`. A rewrite that keeps\nthe size of every copy counts as an edit. The region does not fail the\ngate."
         }
       ],
       "description": "The audit grade of a clone region."
@@ -42779,9 +42779,9 @@
           "description": "The group has instances in test files and in other files."
         }
       ],
-      "description": "Where the instances of a clone group are.\n\nA test file is a file that a built-in test pattern (`**/*.test.*`,\n`**/*.spec.*`, `**/__tests__/**`, `**/test/**` and others) or a\n`duplicates.tests.patterns` glob matches."
+      "description": "Where the instances of a clone group are.\n\nA test file is a file that a built-in test pattern (`**/*.test.*`,\n`**/*.spec.*`, `**/__tests__/**`, `**/test/**` and others) or a\n`duplication.tests.patterns` glob matches."
     },
-    "DupesSectionSchemaVersion": {
+    "DuplicationSectionSchemaVersion": {
       "type": "integer",
       "const": 1,
       "description": "Schema projection for the duplication section of the audit and combined\nenvelopes. The section always carries the CLI version lineage."
@@ -52936,7 +52936,7 @@
         },
         "fingerprint": {
           "type": "string",
-          "description": "Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow dupes --trace dup:<fp>` (and\nthe `trace_clone` MCP tool) to deep-dive this group; shown alongside\neach group in the human listing."
+          "description": "Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow duplication --trace dup:<fp>` (and\nthe `trace_clone` MCP tool) to deep-dive this group; shown alongside\neach group in the human listing."
         },
         "spread": {
           "type": "integer",
@@ -52969,7 +52969,7 @@
               "type": "null"
             }
           ],
-          "description": "Set only by `fallow audit` under `--gate new-only`, on groups whose\n`introduced` flag the gate demoted to `false`: why the demotion\nhappened. `None` everywhere else, including `fallow dupes\n--format json` (issue #2220)."
+          "description": "Set only by `fallow audit` under `--gate new-only`, on groups whose\n`introduced` flag the gate demoted to `false`: why the demotion\nhappened. `None` everywhere else, including `fallow duplication\n--format json` (issue #2220)."
         },
         "region": {
           "type": [
@@ -53118,7 +53118,7 @@
         },
         "fingerprint": {
           "type": "string",
-          "description": "Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow dupes --trace dup:<fp>`.\nComputed from the group's instances, so it matches the top-level\n`clone_groups[].fingerprint` for the same clone."
+          "description": "Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow duplication --trace dup:<fp>`.\nComputed from the group's instances, so it matches the top-level\n`clone_groups[].fingerprint` for the same clone."
         },
         "spread": {
           "type": "integer",
@@ -53134,7 +53134,7 @@
         "fingerprint",
         "spread"
       ],
-      "description": "Wire-shape envelope for an [`AttributedCloneGroup`] finding (per-bucket\nduplication attribution emitted under `fallow dupes --group-by`).\nFlattens the attributed group and carries the same typed\n`CloneGroupAction` array as `CloneGroupFinding`; no `introduced`\nfield because `fallow audit` does not run on grouped output."
+      "description": "Wire-shape envelope for an [`AttributedCloneGroup`] finding (per-bucket\nduplication attribution emitted under `fallow duplication --group-by`).\nFlattens the attributed group and carries the same typed\n`CloneGroupAction` array as `CloneGroupFinding`; no `introduced`\nfield because `fallow audit` does not run on grouped output."
     },
     "GroupedDuplicationFinding": {
       "oneOf": [
@@ -53776,7 +53776,7 @@
           "items": {
             "$ref": "#/definitions/WorkspaceDiagnostic"
           },
-          "description": "Non-fatal diagnostics about the project itself, from all three stages\nthat record them (issue #473):\n\n- workspace discovery, at config load: `undeclared-workspace`,\n  `malformed-package-json`, `glob-matched-no-package-json`,\n  `workspace-glob-outside-root`, `workspace-pattern-dir-missing`,\n  `nested-project-root`, `malformed-tsconfig`,\n  `tsconfig-reference-dir-missing`;\n- source discovery, during the file walk: `skipped-large-file`,\n  `skipped-minified-file`, `skipped-source-dotdir`,\n  `excluded-by-default-ignore`, `source-read-failure`,\n  `source-parse-degraded`, `source-nesting-too-deep`;\n- dead-code analysis, from the dependency-catalog and override\n  detectors: `malformed-pnpm-workspace-yaml`,\n  `bun-lockb-override-resolution-skipped`;\n- framework plugins, while they read their own build configs:\n  `plugin-config-unreadable`, `plugin-effect-not-modeled`;\n- the dead-code result, for config patterns that matched nothing:\n  `ignore-dependencies-glob-unmatched`,\n  `ignore-findings-pattern-unmatched`.\n\nAnalysis-stage and plugin-stage kinds therefore reach only the envelopes\nwhose run includes a dead-code analyze pass, never a standalone\n`fallow dupes --format json`. `path` is project-root-relative with\nforward slashes; the array is omitted when empty. The same list is\nrepeated on each top-level command's envelope so single-command\nconsumers see it without having to look at a separate top-level field.\n\nA diagnostic here is advisory and never withholds a finding. Where an\nentry reports a source file this run never fully analyzed\n(`source-parse-degraded`, `source-nesting-too-deep`,\n`source-read-failure`, `skipped-large-file`, `skipped-minified-file`,\n`skipped-source-dotdir`) it can distort a verdict, so the affected\n`unused_files[]`, `unused_exports[]`, and dependency entries\nadditionally carry the caveat themselves in their own\noptional `reachability_caveats[]` array, and a reader who never scrolls\nback up to this list still sees it. `fallow fix` reads the same array\nand withholds the removal while a caveat stands.\n\n`excluded-by-default-ignore` is the one source-discovery kind that\nreports unseen files without raising a caveat. It names a built-in\nignore pattern (`**/dist/**`, `**/build/**`, `**/coverage/**`, or one\nof the four minified-bundle globs) that removed candidate source files\nfrom the walk, which is designed behavior on generated output rather\nthan a degraded run, so it is advisory only and no finding inherits it.\nOne entry per pattern, never per file, so the array stays bounded on a\nproject of any size. Gitignored trees are pruned before the walk sees\nthem and count zero, and `**/node_modules/**` is never reported:\ninstalled dependencies are not the first-party source the kind is\nabout."
+          "description": "Non-fatal diagnostics about the project itself, from all three stages\nthat record them (issue #473):\n\n- workspace discovery, at config load: `undeclared-workspace`,\n  `malformed-package-json`, `glob-matched-no-package-json`,\n  `workspace-glob-outside-root`, `workspace-pattern-dir-missing`,\n  `nested-project-root`, `malformed-tsconfig`,\n  `tsconfig-reference-dir-missing`;\n- source discovery, during the file walk: `skipped-large-file`,\n  `skipped-minified-file`, `skipped-source-dotdir`,\n  `excluded-by-default-ignore`, `source-read-failure`,\n  `source-parse-degraded`, `source-nesting-too-deep`;\n- dead-code analysis, from the dependency-catalog and override\n  detectors: `malformed-pnpm-workspace-yaml`,\n  `bun-lockb-override-resolution-skipped`;\n- framework plugins, while they read their own build configs:\n  `plugin-config-unreadable`, `plugin-effect-not-modeled`;\n- the dead-code result, for config patterns that matched nothing:\n  `ignore-dependencies-glob-unmatched`,\n  `ignore-findings-pattern-unmatched`.\n\nAnalysis-stage and plugin-stage kinds therefore reach only the envelopes\nwhose run includes a dead-code analyze pass, never a standalone\n`fallow duplication --format json`. `path` is project-root-relative with\nforward slashes; the array is omitted when empty. The same list is\nrepeated on each top-level command's envelope so single-command\nconsumers see it without having to look at a separate top-level field.\n\nA diagnostic here is advisory and never withholds a finding. Where an\nentry reports a source file this run never fully analyzed\n(`source-parse-degraded`, `source-nesting-too-deep`,\n`source-read-failure`, `skipped-large-file`, `skipped-minified-file`,\n`skipped-source-dotdir`) it can distort a verdict, so the affected\n`unused_files[]`, `unused_exports[]`, and dependency entries\nadditionally carry the caveat themselves in their own\noptional `reachability_caveats[]` array, and a reader who never scrolls\nback up to this list still sees it. `fallow fix` reads the same array\nand withholds the removal while a caveat stands.\n\n`excluded-by-default-ignore` is the one source-discovery kind that\nreports unseen files without raising a caveat. It names a built-in\nignore pattern (`**/dist/**`, `**/build/**`, `**/coverage/**`, or one\nof the four minified-bundle globs) that removed candidate source files\nfrom the walk, which is designed behavior on generated output rather\nthan a degraded run, so it is advisory only and no finding inherits it.\nOne entry per pattern, never per file, so the array stays bounded on a\nproject of any size. Gitignored trees are pruned before the walk sees\nthem and count zero, and `**/node_modules/**` is never reported:\ninstalled dependencies are not the first-party source the kind is\nabout."
         },
         "next_steps": {
           "type": "array",

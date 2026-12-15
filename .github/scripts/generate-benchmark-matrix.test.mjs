@@ -33,7 +33,7 @@ test("global benchmark files select every fast benchmark", () => {
 test("similar-code changes select the similar-code shard", () => {
   assert.deepEqual(names(selectFastTargets(["crates/engine/benches/similar_code.rs"])), [
     "component_engine",
-    "dupes_detect",
+    "duplication_detect",
     "lsp_save_publish",
     "programmatic_stable",
     "similar_code",
@@ -113,7 +113,7 @@ test("health ingestion and CRAP scoring changes select engine benchmark coverage
   ]) {
     assert.deepEqual(names(selectFastTargets([file])), [
       "component_engine",
-      "dupes_detect",
+      "duplication_detect",
       "lsp_save_publish",
       "programmatic_stable",
     ]);
@@ -168,7 +168,7 @@ test("trace API, companion and benchmark changes select the stable programmatic 
   ]) {
     assert.deepEqual(names(selectFastTargets([file])), [
       "component_engine",
-      "dupes_detect",
+      "duplication_detect",
       "lsp_save_publish",
       "programmatic_stable",
     ]);

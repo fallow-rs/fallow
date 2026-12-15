@@ -87,7 +87,7 @@ pub(super) const ENVIRONMENT_VARIABLES: &[EnvironmentVariable] = &[
         "Set to true or false to override production mode for health analysis.",
     ),
     var(
-        "FALLOW_PRODUCTION_DUPES",
+        "FALLOW_PRODUCTION_DUPLICATION",
         ANALYSIS,
         None,
         "Set to true or false to override production mode for duplication analysis.",

@@ -148,13 +148,13 @@ pub struct RunHandover<'a> {
     pub walked_files: Option<&'a WalkedFilesSlot>,
     /// A duplication pass that runs on the parse of this analysis. Only an
     /// analysis that keeps its modules for health runs it.
-    pub dupes_on_parse: Option<&'a dyn DupesOnSharedParse>,
+    pub duplication_on_parse: Option<&'a dyn DuplicationOnSharedParse>,
     /// Slot that captures HEAD's reusable dead-code state for an in-memory
     /// audit base pass.
     pub delta_base: Option<&'a fallow_engine::audit_delta::AuditDeadCodeDeltaSlot>,
 }
 
-pub use fallow_engine::programmatic::DupesOnSharedParse;
+pub use fallow_engine::programmatic::DuplicationOnSharedParse;
 
 fallow_types::flag_set! {
     /// Flags for [`CheckOptions`].
@@ -166,7 +166,7 @@ fallow_types::flag_set! {
         USE_SHARED_DIFF_INDEX,
         /// Fail the run when a loaded `baseline` has entries that match nothing.
         FAIL_ON_STALE_BASELINE,
-        INCLUDE_DUPES,
+        INCLUDE_DUPLICATION,
         EXPLAIN,
         /// Report unused exports in entry files instead of auto-marking them as used.
         INCLUDE_ENTRY_EXPORTS,
@@ -265,7 +265,7 @@ fallow_types::flag_set! {
         /// Whether `--fail-on-stale-baseline` was requested.
         FAIL_ON_STALE_BASELINE,
         /// Whether this run asked for the expanded skipped-file notes
-        /// (`--explain-skipped`), carried on the result the way `DupesResult`
+        /// (`--explain-skipped`), carried on the result the way `DuplicationResult`
         /// carries it so every human-output site reads one owned value instead of
         /// re-plumbing the flag (issue #2638).
         EXPLAIN_SKIPPED,
@@ -474,10 +474,10 @@ fn run_check_analysis(
     use fallow_engine::programmatic::{DeadCodeRetention, SessionDeadCode};
     let retention = if opts.flags.contains(CheckFlags::RETAIN_MODULES_FOR_HEALTH) {
         DeadCodeRetention::Health {
-            dupes: opts.handover.dupes_on_parse,
+            duplication: opts.handover.duplication_on_parse,
             delta: opts.handover.delta_base,
         }
-    } else if opts.flags.contains(CheckFlags::INCLUDE_DUPES) {
+    } else if opts.flags.contains(CheckFlags::INCLUDE_DUPLICATION) {
         DeadCodeRetention::Files {
             trace: opts.trace_opts.any_active(),
         }
@@ -771,9 +771,9 @@ fn complete_check_execution(input: CheckCompletionInput<'_>) -> CheckResult {
     );
 
     let retained_files_for_cross_reference =
-        if opts.flags.contains(CheckFlags::INCLUDE_DUPES) && retained_modules.is_some() {
+        if opts.flags.contains(CheckFlags::INCLUDE_DUPLICATION) && retained_modules.is_some() {
             retained_files.clone()
-        } else if opts.flags.contains(CheckFlags::INCLUDE_DUPES) {
+        } else if opts.flags.contains(CheckFlags::INCLUDE_DUPLICATION) {
             retained_files.take()
         } else {
             None
@@ -1754,10 +1754,10 @@ pub fn run_check(opts: &CheckOptions<'_>) -> ExitCode {
         },
     );
 
-    if opts.flags.contains(CheckFlags::INCLUDE_DUPES) {
+    if opts.flags.contains(CheckFlags::INCLUDE_DUPLICATION) {
         let Some(files) = result.retained_files.as_deref() else {
             return emit_input_error(
-                "internal error: --include-dupes analysis did not retain discovered files",
+                "internal error: --include-duplication analysis did not retain discovered files",
                 opts.output,
             );
         };

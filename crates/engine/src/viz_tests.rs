@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use fallow_config::{BoundaryConfig, BoundaryZone, FallowConfig};
 use fallow_graph::graph::ModuleGraph;
 use fallow_graph::resolve::{ResolveResult, ResolvedImport, ResolvedModule};
-use fallow_types::duplicates::{CloneGroup, CloneInstance};
+use fallow_types::duplication::{CloneGroup, CloneInstance};
 use fallow_types::extract::ImportInfo;
 use fallow_types::output_dead_code::{BoundaryViolationFinding, CircularDependencyFinding};
 use fallow_types::output_format::OutputFormat;
@@ -128,7 +128,7 @@ fn clone_group(instances: Vec<CloneInstance>) -> CloneGroup {
         token_count: 12,
         line_count: 3,
         similarity: None,
-        location: fallow_types::duplicates::CloneLocation::Source,
+        location: fallow_types::duplication::CloneLocation::Source,
     }
 }
 

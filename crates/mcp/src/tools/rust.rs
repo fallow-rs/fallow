@@ -26,7 +26,7 @@ use rmcp::model::{CallToolResult, ContentBlock};
 use serde::Serialize;
 
 use crate::params::{
-    AnalyzeParams, ArchitectureParams, FindDupesParams, HealthParams, MutationInspectParams,
+    AnalyzeParams, ArchitectureParams, FindDuplicationParams, HealthParams, MutationInspectParams,
     MutationPlanParams,
 };
 use fallow_mutation_runner::MutationRunScope;
@@ -222,7 +222,7 @@ fn push_value(args: &mut Vec<String>, flag: &str, value: Option<impl ToString>) 
     }
 }
 
-const DUPES_PARAMS: &[&str] = &["root", "mode", "min_tokens", "min_lines", "threshold"];
+const DUPLICATION_PARAMS: &[&str] = &["root", "mode", "min_tokens", "min_lines", "threshold"];
 const HEALTH_PARAMS: &[&str] = &["root", "max_cyclomatic", "max_cognitive"];
 const ARCHITECTURE_PARAMS: &[&str] = &["root", "boundaries"];
 const ANALYZE_PARAMS: &[&str] = &["root"];
@@ -314,16 +314,19 @@ pub fn mutation_inspect_call(
     })
 }
 
-/// `find_dupes` runs `cargo fallow dupes`.
-pub fn dupes_call(params: &FindDupesParams, manifest: &Path) -> Result<RustCall, String> {
-    check_params("find_dupes", params, DUPES_PARAMS)?;
+/// `find_duplication` runs `cargo fallow dupes`.
+pub fn duplication_call(
+    params: &FindDuplicationParams,
+    manifest: &Path,
+) -> Result<RustCall, String> {
+    check_params("find_duplication", params, DUPLICATION_PARAMS)?;
     let mut args = base_args("dupes", manifest);
     push_value(&mut args, "--mode", params.mode.as_deref());
     push_value(&mut args, "--min-tokens", params.min_tokens);
     push_value(&mut args, "--min-lines", params.min_lines);
     push_value(&mut args, "--threshold", params.threshold);
     Ok(RustCall {
-        tool: "find_dupes",
+        tool: "find_duplication",
         args,
     })
 }
@@ -366,9 +369,27 @@ pub async fn run_rust_call(
             not_found_body(binary),
         )]));
     }
-    run_tool(binary, call.tool, &call.args)
-        .await
-        .map(explain_missing_map)
+    run_tool(binary, call.tool, &call.args).await.map(|result| {
+        if call.tool == "find_duplication" {
+            duplication_report(result)
+        } else {
+            explain_missing_map(result)
+        }
+    })
+}
+
+/// The cargo-fallow executable still uses its own command name as the report kind.
+fn duplication_report(result: CallToolResult) -> CallToolResult {
+    if result.is_error != Some(true)
+        && let [content] = result.content.as_slice()
+        && let Some(text) = content.as_text()
+        && let Ok(mut report) = serde_json::from_str::<serde_json::Value>(&text.text)
+        && report["kind"] == "dupes"
+    {
+        report["kind"] = "duplication".into();
+        return CallToolResult::success(vec![ContentBlock::text(report.to_string())]);
+    }
+    result
 }
 
 /// A missing coverage map keeps the message and the help of `cargo-fallow`,
@@ -489,17 +510,17 @@ mod tests {
     }
 
     #[test]
-    fn dupes_maps_the_supported_params_to_flags() {
-        let params = FindDupesParams {
+    fn duplication_maps_the_supported_params_to_flags() {
+        let params = FindDuplicationParams {
             root: Some("/repo".into()),
             mode: Some("semantic".into()),
             min_tokens: Some(40),
             min_lines: Some(4),
             threshold: Some(2.5),
-            ..FindDupesParams::default()
+            ..FindDuplicationParams::default()
         };
-        let call = dupes_call(&params, Path::new("/repo/Cargo.toml")).expect("supported");
-        assert_eq!(call.tool, "find_dupes");
+        let call = duplication_call(&params, Path::new("/repo/Cargo.toml")).expect("supported");
+        assert_eq!(call.tool, "find_duplication");
         assert_eq!(
             call.args,
             [
@@ -523,12 +544,12 @@ mod tests {
 
     #[test]
     fn an_unsupported_param_gives_a_typed_error_that_names_it() {
-        let params = FindDupesParams {
+        let params = FindDuplicationParams {
             workspace: Some("app".into()),
             skip_local: Some(true),
-            ..FindDupesParams::default()
+            ..FindDuplicationParams::default()
         };
-        let body = dupes_call(&params, Path::new("Cargo.toml")).expect_err("unsupported");
+        let body = duplication_call(&params, Path::new("Cargo.toml")).expect_err("unsupported");
         let value: serde_json::Value = serde_json::from_str(&body).expect("json body");
         assert_eq!(value["error"], true);
         assert_eq!(value["exit_code"], 2);
@@ -536,17 +557,17 @@ mod tests {
         assert_eq!(value["context"], CONTEXT);
         assert_eq!(
             value["message"],
-            "find_dupes on a Rust workspace does not support: skip_local, workspace"
+            "find_duplication on a Rust workspace does not support: skip_local, workspace"
         );
     }
 
     #[test]
     fn a_false_flag_counts_as_not_set() {
-        let params = FindDupesParams {
+        let params = FindDuplicationParams {
             skip_local: Some(false),
-            ..FindDupesParams::default()
+            ..FindDuplicationParams::default()
         };
-        assert!(dupes_call(&params, Path::new("Cargo.toml")).is_ok());
+        assert!(duplication_call(&params, Path::new("Cargo.toml")).is_ok());
     }
 
     #[test]
@@ -595,7 +616,7 @@ mod tests {
             .join("cargo-fallow")
             .to_string_lossy()
             .into_owned();
-        let call = dupes_call(&FindDupesParams::default(), Path::new("Cargo.toml"));
+        let call = duplication_call(&FindDuplicationParams::default(), Path::new("Cargo.toml"));
         let result = run_rust_call(&missing, call).await.expect("tool result");
         assert_eq!(result.is_error, Some(true));
         let text = result_text(&result);
@@ -638,13 +659,13 @@ mod tests {
         let dir = workspace(&[]);
         let report = r#"{"schema_version":1,"kind":"dupes","language":"rust","total_issues":1,"gate_outcomes":{},"findings":[]}"#;
         let stub = stub_binary(dir.path(), report, 1);
-        let call = dupes_call(&FindDupesParams::default(), Path::new("Cargo.toml"));
+        let call = duplication_call(&FindDuplicationParams::default(), Path::new("Cargo.toml"));
         let result = run_rust_call(&stub, call).await.expect("tool result");
         assert_ne!(result.is_error, Some(true));
         let value: serde_json::Value =
             serde_json::from_str(&result_text(&result)).expect("json body");
         assert_eq!(value["language"], "rust");
-        assert_eq!(value["kind"], "dupes");
+        assert_eq!(value["kind"], "duplication");
     }
 
     #[cfg(unix)]
@@ -821,7 +842,7 @@ mod tests {
         let mixed = workspace(&["Cargo.toml", "package.json"]);
         let root = root_of(&mixed);
         let report = CallToolResult::success(vec![ContentBlock::text(
-            r#"{"kind":"dupes","warnings":["first"]}"#,
+            r#"{"kind":"duplication","warnings":["first"]}"#,
         )]);
         let result = with_mixed_root_warning(root.as_deref(), Ok(report)).expect("result");
         let value: serde_json::Value =

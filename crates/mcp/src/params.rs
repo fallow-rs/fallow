@@ -205,36 +205,36 @@ pub struct CombinedParams {
     pub threads: Option<usize>,
 
     /// Duplication mode. Use "exact" (default), "structural" or "loose".
-    pub dupes_mode: Option<String>,
+    pub duplication_mode: Option<String>,
 
     /// Report near matches separately. They do not affect duplication statistics.
-    pub dupes_near: Option<bool>,
+    pub duplication_near: Option<bool>,
 
-    /// Override the minimum token count for clones in the dupes section.
-    pub dupes_min_tokens: Option<u32>,
+    /// Override the minimum token count for clones in the duplication section.
+    pub duplication_min_tokens: Option<u32>,
 
-    /// Override the minimum line count for clones in the dupes section.
-    pub dupes_min_lines: Option<u32>,
+    /// Override the minimum line count for clones in the duplication section.
+    pub duplication_min_lines: Option<u32>,
 
-    /// Override the minimum clone occurrences in the dupes section (must be >= 2).
+    /// Override the minimum clone occurrences in the duplication section (must be >= 2).
     #[schemars(range(min = 2))]
-    pub dupes_min_occurrences: Option<u32>,
+    pub duplication_min_occurrences: Option<u32>,
 
-    /// Fail if duplication exceeds this percentage in the dupes section. Zero permits no duplication.
-    pub dupes_threshold: Option<f64>,
+    /// Fail if duplication exceeds this percentage in the duplication section. Zero permits no duplication.
+    pub duplication_threshold: Option<f64>,
 
-    /// Report only the clone groups with instances in two or more directories in the dupes section.
-    pub dupes_skip_local: Option<bool>,
+    /// Report only the clone groups with instances in two or more directories in the duplication section.
+    pub duplication_skip_local: Option<bool>,
 
     /// Skip symlinked files and directories by default. Set false to include them.
-    pub dupes_ignore_symlinks: Option<bool>,
+    pub duplication_ignore_symlinks: Option<bool>,
 
-    /// Enable cross-language duplicate detection in the dupes section.
-    pub dupes_cross_language: Option<bool>,
+    /// Enable cross-language duplicate detection in the duplication section.
+    pub duplication_cross_language: Option<bool>,
 
     /// Exclude imports, re-exports and top-level static `require` bindings from clone detection. Defaults to the
     /// project config.
-    pub dupes_ignore_imports: Option<bool>,
+    pub duplication_ignore_imports: Option<bool>,
 
     /// Include only complexity findings in the health section.
     pub complexity: Option<bool>,
@@ -537,7 +537,7 @@ pub struct InspectSimilarCodeParams {
 }
 
 #[derive(Default, Deserialize, Serialize, JsonSchema)]
-pub struct FindDupesParams {
+pub struct FindDuplicationParams {
     /// Project root; defaults to the working directory.
     pub root: Option<String>,
 
@@ -593,7 +593,7 @@ pub struct FindDupesParams {
     /// a formatting artifact, not copy-paste). Set `false` to count them again.
     pub ignore_imports: Option<bool>,
 
-    /// Show a per-pattern breakdown for default duplicate ignores. `dupes`
+    /// Show a per-pattern breakdown for default duplicate ignores. `duplication`
     /// prints only that breakdown; the built-in discovery ignores are reported
     /// by `check`, `dead-code`, `audit` and the default run.
     /// Human-format only (human/markdown CLI output); MCP JSON responses suppress the note.
@@ -1271,7 +1271,7 @@ pub struct TraceCloneParams {
     #[serde(default)]
     pub line: Option<usize>,
 
-    /// Stable clone-group identity (`dup:<id>`) from a `find_dupes`
+    /// Stable clone-group identity (`dup:<id>`) from a `find_duplication`
     /// `clone_groups[].fingerprint`. Alternative to addressing by `file` plus `line`.
     #[serde(default)]
     pub fingerprint: Option<String>,
@@ -1578,11 +1578,11 @@ pub struct AuditParams {
     pub production_health: Option<bool>,
 
     /// Run only the duplication sub-analysis in production mode.
-    pub production_dupes: Option<bool>,
+    pub production_duplication: Option<bool>,
 
     /// Run only these audit sub-analyses, with the values of bare `fallow
-    /// --only`: `dead-code`, `architecture`, `dupes`, `health`. Replaces the
-    /// `audit.deadCode`, `audit.health` and `audit.dupes` config selection.
+    /// --only`: `dead-code`, `architecture`, `duplication`, `health`. Replaces the
+    /// `audit.deadCode`, `audit.health` and `audit.duplication` config selection.
     /// Cannot be combined with `skip`.
     pub only: Option<Vec<String>>,
 
@@ -1628,7 +1628,7 @@ pub struct AuditParams {
     /// "package", "section". `section` attaches an `owners: string[]` array
     /// to each group in the JSON output. Passed through to the CLI's
     /// `--group-by` flag; propagates to all three sub-analyses (dead-code,
-    /// dupes, health) that audit runs.
+    /// duplication, health) that audit runs.
     pub group_by: Option<String>,
 
     /// Which findings affect the audit verdict. Values: "new-only" or "all".
@@ -1665,11 +1665,11 @@ pub struct AuditParams {
     /// Match health findings by function identity.
     pub health_baseline_mode: Option<BaselineModeParam>,
 
-    /// Path to a duplication baseline file (produced by `fallow dupes
+    /// Path to a duplication baseline file (produced by `fallow duplication
     /// --save-baseline`). When set, clone groups present in the baseline
     /// are excluded from the audit verdict. Passed through to the CLI's
-    /// `--dupes-baseline` flag.
-    pub dupes_baseline: Option<String>,
+    /// `--duplication-baseline` flag.
+    pub duplication_baseline: Option<String>,
 
     /// Ignore the `baselines` config keys, which hide
     /// findings by default, and count every finding. Not with a baseline

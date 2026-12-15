@@ -6,7 +6,7 @@
     reason = "tests use unwrap and expect to keep fixture setup concise"
 )]
 
-use fallow_engine::duplicates::EngineCloneMetadata;
+use fallow_engine::duplication::EngineCloneMetadata;
 use std::fs;
 use std::path::Path;
 

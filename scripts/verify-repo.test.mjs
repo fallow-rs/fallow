@@ -64,7 +64,7 @@ const FULL_ONLY_COMMANDS = [
   ["npm", ["run", "check:self-analysis"]],
   ["npm", ["run", "check:coverage-producers"]],
   ["npm", ["run", "check:semantic-clone-conformance"]],
-  ["npm", ["run", "check:dupes-accuracy"]],
+  ["npm", ["run", "check:duplication-accuracy"]],
   ["cargo", ["check", "--workspace", "--benches"]],
   ["cargo", ["doc", "--workspace", "--no-deps", "--document-private-items"]],
   ["npm", ["--prefix", "crates/napi", "run", "build:debug"]],

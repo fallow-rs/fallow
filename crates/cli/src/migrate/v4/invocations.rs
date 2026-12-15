@@ -235,6 +235,7 @@ const SUBCOMMANDS: &[&str] = &[
     "check",
     "architecture",
     "dupes",
+    "duplication",
     "health",
     "audit",
     "fix",

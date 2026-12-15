@@ -159,7 +159,7 @@ build.
   and framework-config rules. A sink in a component template does not run when
   the module loads, so it does not prune the top-level mutants.
 - `mutation.include` and `mutation.ignore` filter source files for mutation
-  planning without changing discovery for `check`, `health`, or `dupes`. Both
+  planning without changing discovery for `check`, `health`, or `duplication`. Both
   keys accept project-root-relative globs validated with the shared path-glob
   rules (a single `*` stays within one path segment; `**` crosses directories).
   - Top-level `ignorePatterns` and built-in ignores run first during discovery.
@@ -5522,7 +5522,7 @@ reads files only. It runs no test.
   Defaults to `false`. `--ignore-static` and `--no-ignore-static` override it.
   `--recheck` ignores it, and `--plan` refuses both flags.
 - `include` and `ignore` are project-root-relative glob lists that narrow
-  mutation runs without changing `check`, `health`, or `dupes`. `include`
+  mutation runs without changing `check`, `health`, or `duplication`. `include`
   filters `--all` and changed-code runs when non-empty; explicit positional
   CLI paths override `include`. `ignore` excludes matching files from `--all`,
   changed-code, and explicit path runs and takes precedence over `include`.

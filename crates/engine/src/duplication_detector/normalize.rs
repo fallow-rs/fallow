@@ -396,7 +396,7 @@ fn hash_bytes(data: &[u8]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::duplicates::tokenize::{
+    use crate::duplication::tokenize::{
         KeywordType, OperatorType, PunctuationType, SourceToken, TokenKind,
     };
     use oxc_span::Span;
@@ -835,7 +835,7 @@ mod tests {
 
     mod proptests {
         use super::*;
-        use crate::duplicates::tokenize::{
+        use crate::duplication::tokenize::{
             KeywordType, OperatorType, PunctuationType, SourceToken, TokenKind,
         };
         use oxc_span::Span;
@@ -1150,14 +1150,14 @@ export function compute<T>(items: T[], require: (s: string) => T): T[] {
 }
 ";
         let path = std::path::Path::new("sample.tsx");
-        let with_roles = crate::duplicates::tokenize::tokenize_file_with_role_tracking(
+        let with_roles = crate::duplication::tokenize::tokenize_file_with_role_tracking(
             path,
             source,
             super::super::token_types::TypeStripping::None,
             true,
             true,
         );
-        let without_roles = crate::duplicates::tokenize::tokenize_file_with_role_tracking(
+        let without_roles = crate::duplication::tokenize::tokenize_file_with_role_tracking(
             path,
             source,
             super::super::token_types::TypeStripping::None,

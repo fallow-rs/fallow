@@ -789,7 +789,7 @@ mod tests {
         outcomes.insert("sarif-file".to_string(), outcome);
 
         let doc = OuterDoc {
-            kind: "dupes",
+            kind: "duplication",
             inner: FlattenedInner {
                 path: "/project/src/app.ts".to_string(),
                 items: vec![

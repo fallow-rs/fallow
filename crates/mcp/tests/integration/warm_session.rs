@@ -43,7 +43,7 @@ fn typed_tool_answers_are_the_same_bytes_with_and_without_the_warm_store() {
     let trace_export = serde_json::json!({ "file": "src/utils.ts", "export_name": "used" });
     let sequence = |compare: &mut dyn FnMut(&str, &str, &serde_json::Value), step: &str| {
         compare(step, "analyze", &none);
-        compare(step, "find_dupes", &none);
+        compare(step, "find_duplication", &none);
         compare(step, "check_health", &none);
         compare(step, "trace_file", &trace_file);
         compare(step, "trace_export", &trace_export);

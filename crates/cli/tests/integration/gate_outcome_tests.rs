@@ -158,10 +158,10 @@ fn compare_with_baseline(
 #[test]
 fn a_missing_analysis_is_an_input_error_with_or_without_the_gate() {
     let project = cloned_project();
-    for command in ["dead-code", "dupes", "health"] {
+    for command in ["dead-code", "duplication", "health"] {
         let path = project.path().join(format!("{command}.json"));
         save_baseline(command, &project, &path);
-        for reader in ["dead-code", "dupes", "health"] {
+        for reader in ["dead-code", "duplication", "health"] {
             if command == reader {
                 continue;
             }
@@ -219,10 +219,10 @@ fn a_broken_dead_code_baseline_is_still_fatal_rather_than_read_as_empty() {
 fn successive_saves_preserve_the_other_analyses() {
     let project = cloned_project();
     let path = project.path().join("shared.json");
-    for command in ["dead-code", "dupes", "health", "dead-code"] {
+    for command in ["dead-code", "duplication", "health", "dead-code"] {
         save_baseline(command, &project, &path);
     }
-    for reader in ["dead-code", "dupes", "health"] {
+    for reader in ["dead-code", "duplication", "health"] {
         let output = compare_with_baseline(reader, &project, &path, true);
         assert_eq!(output.code, 0, "{reader}: {}", output.stdout);
     }
@@ -234,7 +234,7 @@ fn successive_saves_preserve_the_other_analyses() {
 /// The test uses a scope the analysis itself rejects, which is the one fact that
 /// separates the two orders. `--workspace` on a project with no workspaces fails
 /// during scope resolution. The refusal therefore comes first only when the
-/// command decides it before the analysis. `dupes` is not in the loop, because it
+/// command decides it before the analysis. `duplication` is not in the loop, because it
 /// compares and saves before any scope resolution.
 #[test]
 fn a_save_over_an_invalid_file_is_refused_before_analysis() {
@@ -301,7 +301,7 @@ fn regressed_orphan_project() -> (TempDir, std::path::PathBuf) {
 }
 
 /// The default exit rule of each command, which its envelope always carries.
-/// `dupes` has none: a run with no armed gate always exits 0.
+/// `duplication` has none: a run with no armed gate always exits 0.
 const DEFAULT_RULES: &[(&str, &str)] = &[
     ("dead-code", "error-severity-findings"),
     ("architecture", "error-severity-findings"),
@@ -337,13 +337,18 @@ fn every_envelope_carries_its_default_exit_rule() {
             envelope["gate_outcomes"]
         );
     }
-    let dupes = parse_json(&run(&[
-        "dupes", "--root", root, "--format", "json", "--quiet",
+    let duplication = parse_json(&run(&[
+        "duplication",
+        "--root",
+        root,
+        "--format",
+        "json",
+        "--quiet",
     ]));
     assert!(
-        dupes.get("gate_outcomes").is_none(),
-        "`dupes` has no default exit rule and armed no gate: {}",
-        dupes["gate_outcomes"]
+        duplication.get("gate_outcomes").is_none(),
+        "`duplication` has no default exit rule and armed no gate: {}",
+        duplication["gate_outcomes"]
     );
 }
 
@@ -405,51 +410,51 @@ fn report_only_preserves_failures_and_comparison_errors() {
     }
 }
 
-/// Bare `fallow` applies a dupes baseline and a health baseline, so each
+/// Bare `fallow` applies a duplication baseline and a health baseline, so each
 /// section equals the standalone command with the same baseline.
 #[test]
-fn bare_fallow_applies_dupes_and_health_baselines() {
-    let dupes_project = cloned_project();
-    let dupes_baseline = dupes_project.path().join("dupes-baseline.json");
-    save_baseline("dupes", &dupes_project, &dupes_baseline);
+fn bare_fallow_applies_duplication_and_health_baselines() {
+    let duplication_project = cloned_project();
+    let duplication_baseline = duplication_project.path().join("duplication-baseline.json");
+    save_baseline("duplication", &duplication_project, &duplication_baseline);
     let without = crate::common::parse_analysis(&run(&[
         "--root",
-        root_arg(&dupes_project),
+        root_arg(&duplication_project),
         "--format",
         "json",
         "--quiet",
     ]));
     assert!(
-        !without["dupes"]["clone_groups"]
+        !without["duplication"]["clone_groups"]
             .as_array()
             .expect("clone groups")
             .is_empty(),
         "the fixture has a clone group without the baseline"
     );
     std::fs::write(
-        dupes_project.path().join(".fallowrc.json"),
-        r#"{"baselines":{"dupes":"dupes-baseline.json"}}"#,
+        duplication_project.path().join(".fallowrc.json"),
+        r#"{"baselines":{"duplication":"duplication-baseline.json"}}"#,
     )
     .unwrap();
     let output = run(&[
         "--root",
-        root_arg(&dupes_project),
+        root_arg(&duplication_project),
         "--format",
         "json",
         "--quiet",
     ]);
     let with = crate::common::parse_analysis(&output);
     assert_eq!(
-        with["dupes"]["clone_groups"],
+        with["duplication"]["clone_groups"],
         Value::Array(Vec::new()),
         "the baselined clone group is gone: {}",
         output.stderr
     );
     assert_eq!(
-        with["dupes"]["baseline_staleness"]["matched_entries"],
-        with["dupes"]["baseline_staleness"]["baseline_entries"],
-        "the dupes section says what the baseline matched: {}",
-        with["dupes"]
+        with["duplication"]["baseline_staleness"]["matched_entries"],
+        with["duplication"]["baseline_staleness"]["baseline_entries"],
+        "the duplication section says what the baseline matched: {}",
+        with["duplication"]
     );
 
     let health_project = complex_project();
@@ -496,7 +501,7 @@ fn bare_fallow_applies_dupes_and_health_baselines() {
 
 #[test]
 fn combined_baseline_flags_before_a_subcommand_are_rejected() {
-    for flag in ["--dupes-baseline", "--health-baseline"] {
+    for flag in ["--duplication-baseline", "--health-baseline"] {
         let output = run(&[flag, "x.json", "audit", "--format", "json", "--quiet"]);
         assert_eq!(output.code, 2, "{}", output.stdout);
         let json = parse_json(&output);
@@ -572,7 +577,7 @@ fn the_duplication_threshold_entry_carries_the_numbers_it_compared() {
     let project = cloned_project();
     let root = root_arg(&project);
     let output = run(&[
-        "dupes",
+        "duplication",
         "--root",
         root,
         "--format",
@@ -964,7 +969,7 @@ fn combined_gates_apply_with_or_without_warning_promotion() {
     let cloned = cloned_project();
     std::fs::write(
         cloned.path().join(".fallowrc.json"),
-        r#"{"duplicates":{"threshold":1}}"#,
+        r#"{"duplication":{"threshold":1}}"#,
     )
     .unwrap();
     let threshold = |flag: Option<&str>| {
@@ -972,7 +977,7 @@ fn combined_gates_apply_with_or_without_warning_promotion() {
             "--root",
             root_arg(&cloned),
             "--only",
-            "dupes",
+            "duplication",
             "--format",
             "json",
             "--quiet",
@@ -1193,12 +1198,12 @@ fn dead_code_only_reports_the_issue_filter_when_production_matches() {
 }
 
 #[test]
-fn dupes_does_not_narrow_the_comparison_when_production_matches() {
+fn duplication_does_not_narrow_the_comparison_when_production_matches() {
     let project = cloned_project();
-    let baseline = project.path().join("dupes-baseline.json");
+    let baseline = project.path().join("duplication-baseline.json");
     let baseline_arg = baseline.to_str().expect("utf8");
     let saved = run(&[
-        "dupes",
+        "duplication",
         "--root",
         root_arg(&project),
         "--format",
@@ -1214,7 +1219,7 @@ fn dupes_does_not_narrow_the_comparison_when_production_matches() {
     );
 
     let unscoped = parse_json(&run(&[
-        "dupes",
+        "duplication",
         "--root",
         root_arg(&project),
         "--format",
@@ -1225,9 +1230,9 @@ fn dupes_does_not_narrow_the_comparison_when_production_matches() {
     ]));
     assert_scope_projection_agrees(&unscoped["baseline_staleness"], &[]);
 
-    save_production_baseline("dupes", &project, baseline_arg);
+    save_production_baseline("duplication", &project, baseline_arg);
     let production = parse_json(&run(&[
-        "dupes",
+        "duplication",
         "--root",
         root_arg(&project),
         "--format",
@@ -1425,7 +1430,7 @@ fn a_baseline_this_command_saved_itself_never_earns_the_note() {
     let root = root_arg(&project);
 
     for (command, extra, baseline_name) in [
-        ("dupes", None, "dupes-baseline.json"),
+        ("duplication", None, "duplication-baseline.json"),
         ("health", Some("--complexity"), "health-baseline.json"),
     ] {
         let baseline = project.path().join(baseline_name);

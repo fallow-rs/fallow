@@ -59,7 +59,7 @@ pub struct McpToolInfo {
     pub license_note: Option<&'static str>,
     /// Whether the tool leaves the project untouched. `false` means that the
     /// tool can write a file: `fix_apply` changes source files, and
-    /// `analyze`, `check_changed`, `find_dupes` and `check_health` write a
+    /// `analyze`, `check_changed`, `find_duplication` and `check_health` write a
     /// report or baseline file (a baseline, regression baseline or snapshot)
     /// when the caller asks for one. `submit_feedback` writes no file but can
     /// create a GitHub issue. Use `modifies_source` to tell the cases apart.
@@ -302,10 +302,10 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
         code_mode_alias: None,
     },
     McpToolInfo {
-        name: "find_dupes",
+        name: "find_duplication",
         kind: "analysis",
         description: "Detect code duplication, reporting clone groups and refactoring suggestions",
-        cli_command: Some("fallow dupes --format json --quiet"),
+        cli_command: Some("fallow duplication --format json --quiet"),
         key_params: &[
             "mode",
             "near",
@@ -318,7 +318,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
         license_note: None,
         read_only: false,
         modifies_source: false,
-        code_mode_alias: Some("findDupes"),
+        code_mode_alias: Some("findDuplication"),
     },
     McpToolInfo {
         name: "check_health",
@@ -745,7 +745,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
         name: "trace_clone",
         kind: "trace",
         description: "Inspect a clone group in detail by file location or fingerprint",
-        cli_command: Some("fallow dupes --trace <file:line> --format json --quiet"),
+        cli_command: Some("fallow duplication --trace <file:line> --format json --quiet"),
         key_params: &["file", "line", "fingerprint", "near", "min_occurrences"],
         license: McpToolLicense::Free,
         license_note: None,
@@ -967,9 +967,9 @@ pub const CAPABILITY_PARITY: &[CapabilityParityRow] = &[
     },
     CapabilityParityRow {
         capability: "code duplication",
-        api_runner: Some("run_dupes"),
+        api_runner: Some("run_duplication"),
         napi_export: Some("detectDuplication"),
-        mcp_tool: Some("find_dupes"),
+        mcp_tool: Some("find_duplication"),
         omission_note: None,
     },
     CapabilityParityRow {
@@ -1174,7 +1174,7 @@ pub const CAPABILITY_PARITY: &[CapabilityParityRow] = &[
         napi_export: None,
         mcp_tool: None,
         omission_note: Some(
-            "api-only: the bare `fallow` combined report (dead-code + dupes + health). No napi export and no MCP tool; agents compose the three primitives (analyze / find_dupes / check_health) instead.",
+            "api-only: the bare `fallow` combined report (dead-code + duplication + health). No napi export and no MCP tool; agents compose the three primitives (analyze / find_duplication / check_health) instead.",
         ),
     },
     CapabilityParityRow {
@@ -1572,7 +1572,7 @@ mod tests {
             "fix_apply",
             "analyze",
             "check_changed",
-            "find_dupes",
+            "find_duplication",
             "check_health",
             "submit_feedback",
         ];

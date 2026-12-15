@@ -1536,7 +1536,7 @@ ignorePatterns = ["dist/**"]
 [rules]
 unused-files = "warn"
 
-[duplicates]
+[duplication]
 minTokens = 100
 "#,
     )
@@ -1546,7 +1546,7 @@ minTokens = 100
     assert_eq!(config.entry, vec!["src/index.ts"]);
     assert_eq!(config.ignore_patterns, vec!["dist/**"]);
     assert_eq!(config.rules.unused_files, Severity::Warn);
-    assert_eq!(config.duplicates.min_tokens, 100);
+    assert_eq!(config.duplication.min_tokens, 100);
 }
 
 #[test]

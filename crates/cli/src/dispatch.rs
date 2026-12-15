@@ -2,7 +2,7 @@
 
 use crate::audit::AuditFlags;
 use crate::check::CheckFlags;
-use crate::dupes::DupesFlags;
+use crate::duplication::DuplicationFlags;
 use crate::fix::FixFlags;
 use crate::init::InitFlags;
 use crate::security::SecurityFlags;
@@ -32,15 +32,15 @@ use crate::cli_args::{
 use crate::cli_hooks::run_hooks_command;
 use crate::cli_impact::{ImpactCrossRepoOpts, dispatch_impact};
 use crate::cli_production::{DeadCodeRun, ProductionModes};
-use crate::dupes::{DupesOptions, DupesOverrides};
+use crate::duplication::{DuplicationOptions, DuplicationOverrides};
 use crate::error::emit_input_error;
 use crate::health::HealthOptions;
 use crate::list::ListOptions;
 use crate::runtime_support::AnalysisKind;
 use crate::{
     DEFAULT_MIN_INVOCATIONS_HOT, DispatchContext, audit, baseline_gate, baseline_growth, baselines,
-    check, ci_template, cli_report, combined, config, dupes, explain, fix, flags, guard, health,
-    init, json_style, list, migrate, onboarding, plugin_check, regression,
+    check, ci_template, cli_report, combined, config, duplication, explain, fix, flags, guard,
+    health, init, json_style, list, migrate, onboarding, plugin_check, regression,
     resolve_audit_baseline_path, rule_pack, security, suppressions, trace_chain, trace_dependency,
     trace_error, trace_path, watch,
 };
@@ -180,7 +180,7 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
         Command::Config(args) => config::run_config_command(dispatch, &args),
         Command::Recommend => onboarding::run_recommend(root, output, dispatch.json_style),
         list @ (Command::Workspaces | Command::List(_)) => dispatch_list_command(&list, dispatch),
-        Command::Dupes(args) => dispatch_dupes_command(*args, dispatch),
+        Command::Duplication(args) => dispatch_duplication_command(*args, dispatch),
         Command::Health(args) => dispatch_health_command(*args, dispatch),
         Command::Flags(args) => {
             let crate::cli_args::FlagsArgs {
@@ -314,7 +314,7 @@ fn dispatch_check_command(
 ) -> ExitCode {
     let filters = check_issue_filters(&args);
     let crate::cli_args::CheckArgs {
-        include_dupes,
+        include_duplication,
         trace,
         trace_file,
         trace_dependency,
@@ -352,7 +352,7 @@ fn dispatch_check_command(
                 symbol_impact,
                 performance: dispatch.cli.performance,
             },
-            include_dupes,
+            include_duplication,
             type_aware: dispatch.cli.type_aware_override(),
             type_aware_project: dispatch.cli.type_aware_project.clone(),
             type_aware_require: dispatch.cli.type_aware_require,
@@ -659,11 +659,11 @@ fn validate_security_blind_spots_flags(flags: &SecurityDerivedFlagState<'_>) -> 
     ))
 }
 
-fn dispatch_dupes_command(
-    args: crate::cli_args::DupesArgs,
+fn dispatch_duplication_command(
+    args: crate::cli_args::DuplicationArgs,
     dispatch: &DispatchContext<'_>,
 ) -> ExitCode {
-    let crate::cli_args::DupesArgs {
+    let crate::cli_args::DuplicationArgs {
         mode,
         near,
         min_tokens,
@@ -688,10 +688,10 @@ fn dispatch_dupes_command(
         Err(code) => return code,
     };
 
-    dispatch_dupes(
+    dispatch_duplication(
         dispatch,
-        &DupesDispatchArgs {
-            overrides: DupesOverrides {
+        &DuplicationDispatchArgs {
+            overrides: DuplicationOverrides {
                 mode,
                 near,
                 threshold,
@@ -970,7 +970,7 @@ fn dispatch_guard_command(dispatch: &DispatchContext<'_>, files: &[String]) -> E
 struct CheckDispatchArgs {
     filters: IssueFilters,
     trace_opts: TraceOptions,
-    include_dupes: bool,
+    include_duplication: bool,
     type_aware: Option<bool>,
     type_aware_project: Vec<std::path::PathBuf>,
     type_aware_require: Option<TypeAwareRequireArg>,
@@ -1075,7 +1075,7 @@ fn dispatch_check_run(
             NO_PACKAGE_BASELINES: cli.no_package_baselines,
             USE_SHARED_DIFF_INDEX: true,
             FAIL_ON_STALE_BASELINE: cli.fail_on_stale_baseline,
-            INCLUDE_DUPES: args.include_dupes,
+            INCLUDE_DUPLICATION: args.include_duplication,
             EXPLAIN: cli.explain,
             INCLUDE_ENTRY_EXPORTS: cli.include_entry_exports,
             SHOW_CASCADE: cli.show_cascade,
@@ -1131,30 +1131,33 @@ pub const fn resolve_negatable_flag(opt_in: bool, opt_out: bool) -> Option<bool>
     }
 }
 
-struct DupesDispatchArgs {
-    overrides: DupesOverrides,
+struct DuplicationDispatchArgs {
+    overrides: DuplicationOverrides,
     top: Option<usize>,
     no_fragments: bool,
     trace: Option<String>,
     scope: Option<std::path::PathBuf>,
 }
 
-fn dispatch_dupes(dispatch: &DispatchContext<'_>, args: &DupesDispatchArgs) -> ExitCode {
+fn dispatch_duplication(
+    dispatch: &DispatchContext<'_>,
+    args: &DuplicationDispatchArgs,
+) -> ExitCode {
     let pending = match dispatch.begin_run() {
         Ok(pending) => pending,
         Err(code) => return code,
     };
     dispatch.gated_command_run(
         &pending,
-        fallow_engine::baseline::BaselineKind::Dupes,
-        baseline_growth::GrowthOwner::Dupes,
-        |run, baseline| dispatch_dupes_run(dispatch, args, run, baseline),
+        fallow_engine::baseline::BaselineKind::Duplication,
+        baseline_growth::GrowthOwner::Duplication,
+        |run, baseline| dispatch_duplication_run(dispatch, args, run, baseline),
     )
 }
 
-fn dispatch_dupes_run(
+fn dispatch_duplication_run(
     dispatch: &DispatchContext<'_>,
-    args: &DupesDispatchArgs,
+    args: &DuplicationDispatchArgs,
     run: &ResolvedRun,
     baseline: Option<&Path>,
 ) -> ExitCode {
@@ -1165,11 +1168,11 @@ fn dispatch_dupes_run(
             Ok(duplication) => duplication,
             Err(code) => return code,
         };
-    dupes::run_dupes(&DupesOptions {
+    duplication::run_duplication(&DuplicationOptions {
         root: dispatch.root,
         output,
         json_style: dispatch.json_style,
-        flags: fallow_types::flag_set!(DupesFlags {
+        flags: fallow_types::flag_set!(DuplicationFlags {
             NO_CACHE: cli.no_cache,
             QUIET: quiet,
             FAIL_ON_STALE_BASELINE: cli.fail_on_stale_baseline,
@@ -1239,7 +1242,7 @@ fallow_types::flag_set! {
 struct AuditDispatchArgs {
     dead_code_baseline: Option<PathBuf>,
     health_baseline: Option<PathBuf>,
-    dupes_baseline: Option<PathBuf>,
+    duplication_baseline: Option<PathBuf>,
     max_crap: Option<f64>,
     coverage: Option<PathBuf>,
     coverage_root: Option<PathBuf>,
@@ -1304,8 +1307,8 @@ fn dispatch_audit(dispatch: &DispatchContext<'_>, args: &AuditDispatchArgs) -> E
             fallow_engine::baseline::BaselineKind::Health,
         ),
         (
-            inputs.dupes_baseline.as_deref(),
-            fallow_engine::baseline::BaselineKind::Dupes,
+            inputs.duplication_baseline.as_deref(),
+            fallow_engine::baseline::BaselineKind::Duplication,
         ),
     ]);
     baseline_growth::run_gated(
@@ -1380,13 +1383,13 @@ fn run_resolved_audit(
             },
             production_dead_code: Some(inputs.production.dead_code),
             production_health: Some(inputs.production.health),
-            production_dupes: Some(inputs.production.dupes),
+            production_duplication: Some(inputs.production.duplication),
             workspace: cli.workspace.as_deref(),
             changed_workspaces: cli.changed_workspaces.as_deref(),
             group_by: cli.group_by,
             dead_code_baseline: inputs.dead_code_baseline.as_deref(),
             health_baseline: inputs.health_baseline.as_deref(),
-            dupes_baseline: inputs.dupes_baseline.as_deref(),
+            duplication_baseline: inputs.duplication_baseline.as_deref(),
             health_baseline_mode: cli.baseline_mode.unwrap_or_default().into(),
             max_crap: args.max_crap,
             coverage: inputs.coverage.as_deref(),
@@ -1428,7 +1431,7 @@ fn dispatch_decision_surface(dispatch: &DispatchContext<'_>, max_decisions: usiz
         for path in [
             &inputs.dead_code_baseline,
             &inputs.health_baseline,
-            &inputs.dupes_baseline,
+            &inputs.duplication_baseline,
         ] {
             if path.is_some() {
                 crate::requests::incomplete_comparison();

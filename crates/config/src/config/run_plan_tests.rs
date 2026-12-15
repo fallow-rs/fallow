@@ -2,7 +2,7 @@ use super::*;
 
 use AnalysisRequest::{Default as D, Excluded as X, Named as N};
 use AnalysisSelection::{Run, Skipped};
-use ConfigKey::{AuditDeadCode, AuditDupes, AuditHealth, DuplicatesEnabled};
+use ConfigKey::{AuditDeadCode, AuditDuplication, AuditHealth, DuplicationEnabled};
 use PlannedAnalysis::{DeadCode, Duplication, Health};
 use RunCommand::{Audit, Combined};
 use SkipReason::{Config, NotRequested};
@@ -86,7 +86,7 @@ const RULE: [Row; 16] = [
         D,
         Some(false),
         Key::Any,
-        Skipped(Config(DuplicatesEnabled)),
+        Skipped(Config(DuplicationEnabled)),
     ),
     row(Some(DeadCode), Some(Audit), D, None, Key::Unset, Run),
     row(Some(DeadCode), Some(Audit), D, None, Key::On, Run),
@@ -114,9 +114,9 @@ const RULE: [Row; 16] = [
         D,
         None,
         Key::Off,
-        Skipped(Config(AuditDupes)),
+        Skipped(Config(AuditDuplication)),
     ),
-    // `audit.dupes: true` wins over `duplicates.enabled: false`.
+    // `audit.duplication: true` wins over `duplication.enabled: false`.
     row(Some(Duplication), Some(Audit), D, None, Key::On, Run),
     row(
         Some(Duplication),
@@ -132,22 +132,22 @@ const RULE: [Row; 16] = [
         D,
         Some(false),
         Key::Unset,
-        Skipped(Config(DuplicatesEnabled)),
+        Skipped(Config(DuplicationEnabled)),
     ),
 ];
 
-fn duplicates(enabled: bool) -> DuplicatesConfig {
-    DuplicatesConfig {
+fn duplication(enabled: bool) -> DuplicationConfig {
+    DuplicationConfig {
         enabled,
-        ..DuplicatesConfig::default()
+        ..DuplicationConfig::default()
     }
 }
 
-fn audit(dead_code: Option<bool>, health: Option<bool>, dupes: Option<bool>) -> AuditConfig {
+fn audit(dead_code: Option<bool>, health: Option<bool>, duplication: Option<bool>) -> AuditConfig {
     AuditConfig {
         dead_code,
         health,
-        dupes,
+        duplication,
         ..AuditConfig::default()
     }
 }
@@ -155,7 +155,7 @@ fn audit(dead_code: Option<bool>, health: Option<bool>, dupes: Option<bool>) -> 
 fn plan(enabled: bool, audit_config: &AuditConfig, request: RunRequest) -> RunPlan {
     plan_run(
         PlanSections {
-            duplicates: &duplicates(enabled),
+            duplication: &duplication(enabled),
             audit: audit_config,
         },
         request,
@@ -165,7 +165,7 @@ fn plan(enabled: bool, audit_config: &AuditConfig, request: RunRequest) -> RunPl
 const fn own_key(analysis: PlannedAnalysis, config: &AuditConfig) -> Option<bool> {
     match analysis {
         PlannedAnalysis::DeadCode => config.dead_code,
-        PlannedAnalysis::Duplication => config.dupes,
+        PlannedAnalysis::Duplication => config.duplication,
         PlannedAnalysis::Health => config.health,
     }
 }
@@ -190,7 +190,7 @@ fn matches_column<T: PartialEq + Copy>(column: Option<T>, value: T) -> bool {
     column.is_none_or(|expected| expected == value)
 }
 
-/// Every command, request triple, `duplicates.enabled` value and `audit.*`
+/// Every command, request triple, `duplication.enabled` value and `audit.*`
 /// triple. Each analysis of each plan equals the one rule row that matches.
 #[test]
 fn plan_run_follows_the_rule_table_for_every_input() {
@@ -217,8 +217,8 @@ fn check_every_config(request: RunRequest, used: &mut [bool; RULE.len()]) {
     for enabled in [true, false] {
         for dead_code in KEY_VALUES {
             for health in KEY_VALUES {
-                for dupes in KEY_VALUES {
-                    let config = audit(dead_code, health, dupes);
+                for duplication in KEY_VALUES {
+                    let config = audit(dead_code, health, duplication);
                     let plan = plan(enabled, &config, request);
                     for analysis in ANALYSES {
                         let matching: Vec<usize> = RULE
@@ -336,20 +336,20 @@ fn from_options_maps_each_option() {
 
 #[test]
 fn selection_reports_the_key_that_turned_it_off() {
-    assert!(Skipped(Config(AuditDupes)).off_by(AuditDupes));
-    assert!(Skipped(Config(DuplicatesEnabled)).off_by(DuplicatesEnabled));
-    assert!(!Skipped(Config(AuditDupes)).off_by(DuplicatesEnabled));
-    assert!(!Skipped(NotRequested).off_by(DuplicatesEnabled));
-    assert!(!Run.off_by(DuplicatesEnabled));
+    assert!(Skipped(Config(AuditDuplication)).off_by(AuditDuplication));
+    assert!(Skipped(Config(DuplicationEnabled)).off_by(DuplicationEnabled));
+    assert!(!Skipped(Config(AuditDuplication)).off_by(DuplicationEnabled));
+    assert!(!Skipped(NotRequested).off_by(DuplicationEnabled));
+    assert!(!Run.off_by(DuplicationEnabled));
 }
 
 #[test]
 fn runs_by_default_is_the_combined_default_plan() {
     for enabled in [true, false] {
-        let config = duplicates(enabled);
+        let config = duplication(enabled);
         let plan = plan_run(
             PlanSections {
-                duplicates: &config,
+                duplication: &config,
                 audit: &AuditConfig::default(),
             },
             RunRequest::from_lists(Combined, &[], &[]),
@@ -362,11 +362,11 @@ fn runs_by_default_is_the_combined_default_plan() {
 #[test]
 fn plan_sections_point_at_the_config_sections() {
     let config = FallowConfig {
-        duplicates: duplicates(false),
+        duplication: duplication(false),
         audit: audit(Some(false), None, None),
         ..FallowConfig::default()
     };
     let sections = config.plan_sections();
-    assert!(!sections.duplicates.enabled);
+    assert!(!sections.duplication.enabled);
     assert_eq!(sections.audit.dead_code, Some(false));
 }

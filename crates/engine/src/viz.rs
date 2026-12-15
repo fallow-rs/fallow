@@ -18,7 +18,7 @@ use serde_json::Value;
 use fallow_config::{ResolvedConfig, WorkspaceInfo};
 use fallow_output::HealthReport;
 use fallow_types::discover::DiscoveredFile;
-use fallow_types::duplicates::{CloneInstance, DuplicationReport};
+use fallow_types::duplication::{CloneInstance, DuplicationReport};
 use fallow_types::extract::{FunctionComplexity, ModuleInfo};
 use fallow_types::results::{AnalysisResults, FeatureFlag, SecurityFinding};
 

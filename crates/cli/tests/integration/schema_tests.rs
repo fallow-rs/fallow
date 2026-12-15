@@ -36,7 +36,33 @@ fn removed_cli_spellings_report_the_replacement() {
         (&["init", "--branch", "main"], "Remove `--branch`"),
         (&["--only", "check"], "--only-analyses dead-code"),
         (&["--skip=check"], "--skip-analyses dead-code"),
-        (&["--dupes-mode", "exact"], "fallow dupes --mode"),
+        (&["dupes"], "fallow duplication"),
+        (&["explain", "dupes"], "fallow explain duplication"),
+        (&["dead-code", "--include-dupes"], "--include-duplication"),
+        (&["--only", "dupes"], "--only-analyses duplication"),
+        (&["--skip=dupes"], "--skip-analyses duplication"),
+        (&["--production-dupes"], "--production-duplication"),
+        (
+            &["audit", "--only-analyses", "dupes"],
+            "--only-analyses duplication",
+        ),
+        (
+            &["config", "--resolved", "--skip-analyses=dupes"],
+            "--skip-analyses duplication",
+        ),
+        (
+            &["baselines", "prune", "--only-analyses", "dupes"],
+            "--only-analyses duplication",
+        ),
+        (
+            &["dead-code", "--only-rules", "dupes"],
+            "--only-analyses duplication",
+        ),
+        (
+            &["audit", "--dupes-baseline", "a.json"],
+            "--duplication-baseline",
+        ),
+        (&["--dupes-mode", "exact"], "fallow duplication --mode"),
         (&["--score"], "fallow health --score"),
         (&["dead-code", "--output=json"], "--format"),
     ] {
@@ -63,6 +89,13 @@ fn removed_config_values_report_the_replacement() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_str().unwrap();
     for (config, replacement) in [
+        (r#"{"duplicates":{}}"#, "duplication"),
+        (r#"{"production":{"dupes":true}}"#, "production.duplication"),
+        (r#"{"audit":{"dupes":true}}"#, "audit.duplication"),
+        (
+            r#"{"baselines":{"dupes":"clones.json"}}"#,
+            "baselines.duplication",
+        ),
         (
             r#"{"workspaces":{"packages":["libs/*"]}}"#,
             "workspaces.patterns",
@@ -74,8 +107,8 @@ fn removed_config_values_report_the_replacement() {
         (r#"{"rules":{"unused-files":"warning"}}"#, "'warn'"),
         (r#"{"rules":{"unused-file":"none"}}"#, "'off'"),
         (
-            r#"{"duplicates":{"ignoredClones":["dup:0123456789abcdef-1:2"]}}"#,
-            "fallow dupes",
+            r#"{"duplication":{"ignoredClones":["dup:0123456789abcdef-1:2"]}}"#,
+            "fallow duplication",
         ),
     ] {
         fs::write(dir.path().join(".fallowrc.json"), config).unwrap();
@@ -106,7 +139,10 @@ fn schema_has_commands_array() {
         "should list dead-code command"
     );
     assert!(names.contains(&"health"), "should list health command");
-    assert!(names.contains(&"dupes"), "should list dupes command");
+    assert!(
+        names.contains(&"duplication"),
+        "should list duplication command"
+    );
     assert!(names.contains(&"inspect"), "should list inspect command");
     assert!(names.contains(&"explain"), "should list explain command");
 }

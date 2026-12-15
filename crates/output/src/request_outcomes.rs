@@ -2,7 +2,7 @@
 //!
 //! One shape for every command that can be asked to scope or shape its report,
 //! so a consumer reads the same members whether the envelope came from
-//! `dead-code`, `dupes`, `health` or `security`. Carried as `request_outcomes`
+//! `dead-code`, `duplication`, `health` or `security`. Carried as `request_outcomes`
 //! at the envelope root, absent whenever the run was asked for nothing.
 //!
 //! This is the mirror image of [`crate::GateOutcomes`]. That object answers

@@ -1,7 +1,7 @@
 {
   "name": "node-duplication-production",
   "files": {
-    ".fallowrc.json": "{\"production\":{\"dupes\":true}}",
+    ".fallowrc.json": "{\"production\":{\"duplication\":true}}",
     "package.json": "{}"
   },
   "inputs": {
@@ -36,17 +36,17 @@
     "cli": {
       "argv": [
         "fallow",
-        "dupes",
+        "duplication",
         "--no-package-baselines"
       ]
     }
   },
   "expected": {
     "surface": "<row>",
-    "command": "dupes",
+    "command": "duplication",
     "analyses.duplication.production": {
       "value": true,
-      "source": "config-file:production.dupes"
+      "source": "config-file:production.duplication"
     },
     "settings.package_baselines": {
       "value": false,

@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use fallow_config::{FallowConfig, Severity};
-use fallow_types::duplicates::{CloneGroup, CloneInstance, DuplicationReport};
+use fallow_types::duplication::{CloneGroup, CloneInstance, DuplicationReport};
 use fallow_types::envelope::AuditIntroduced;
 use fallow_types::extract::MemberKind;
 use fallow_types::output_dead_code::*;
@@ -15,9 +15,9 @@ use fallow_output::{
 };
 
 use super::{
-    AuditDomainLedger, annotate_dead_code_json, annotate_dupes_json, annotate_health_json,
+    AuditDomainLedger, annotate_dead_code_json, annotate_duplication_json, annotate_health_json,
     annotate_stale_suppressions_json, dead_code_audit_ledger, dead_code_keys, dupe_group_key,
-    dupes_keys, health_keys, remap_keys_for_renames, retain_introduced_dead_code,
+    duplication_keys, health_keys, remap_keys_for_renames, retain_introduced_dead_code,
 };
 use crate::module_graph::relative_key_path;
 
@@ -1296,7 +1296,7 @@ fn annotate_health_json_is_noop_when_findings_key_absent() {
     assert_eq!(json_val, original);
 }
 
-// --- annotate_dupes_json and dupe_group_key ---
+// --- annotate_duplication_json and dupe_group_key ---
 
 fn make_clone_group(files: &[PathBuf], fragment: &str) -> CloneGroup {
     CloneGroup {
@@ -1316,7 +1316,7 @@ fn make_clone_group(files: &[PathBuf], fragment: &str) -> CloneGroup {
         token_count: 10,
         line_count: 5,
         similarity: None,
-        location: fallow_types::duplicates::CloneLocation::Source,
+        location: fallow_types::duplication::CloneLocation::Source,
     }
 }
 
@@ -1328,7 +1328,7 @@ fn make_duplication_report(groups: Vec<CloneGroup>) -> DuplicationReport {
         mirrored_directories: Vec::new(),
         range_marker_problems: Vec::new(),
         stale_suppressions: Vec::new(),
-        stats: fallow_types::duplicates::DuplicationStats::default(),
+        stats: fallow_types::duplication::DuplicationStats::default(),
     }
 }
 
@@ -1341,7 +1341,7 @@ fn dupe_group_key_ignores_crlf_line_endings() {
     let key = dupe_group_key(&lf, &root);
     assert_eq!(key, dupe_group_key(&crlf, &root));
     let fingerprints =
-        crate::duplicates::CloneFingerprintSet::from_groups(std::slice::from_ref(&lf));
+        crate::duplication::CloneFingerprintSet::from_groups(std::slice::from_ref(&lf));
     assert!(key.ends_with(&fingerprints.ignored_clone_key_for_group(&lf)));
 }
 
@@ -1411,7 +1411,7 @@ fn annotate_domain_demotions_json_marks_only_demoted_entries() {
         &mut json_val,
         "clone_groups",
         [false, true],
-        fallow_output::dupes_output::CloneDemotionReason::NoAddedLines,
+        fallow_output::duplication_output::CloneDemotionReason::NoAddedLines,
     );
 
     assert!(json_val["clone_groups"][0].get("demotion_reason").is_none());
@@ -1422,7 +1422,7 @@ fn annotate_domain_demotions_json_marks_only_demoted_entries() {
 }
 
 #[test]
-fn dupes_keys_produces_one_key_per_clone_group() {
+fn duplication_keys_produces_one_key_per_clone_group() {
     let root = root();
     let a = root.join("src/a.ts");
     let b = root.join("src/b.ts");
@@ -1431,12 +1431,12 @@ fn dupes_keys_produces_one_key_per_clone_group() {
         make_clone_group(&[a, b], "block two"),
     ];
     let report = make_duplication_report(groups);
-    let keys = dupes_keys(&report, &root);
+    let keys = duplication_keys(&report, &root);
     assert_eq!(keys.len(), 2);
 }
 
 #[test]
-fn annotate_dupes_json_marks_introduced_and_inherited_flags() {
+fn annotate_duplication_json_marks_introduced_and_inherited_flags() {
     let root = root();
     let a = root.join("src/a.ts");
     let b = root.join("src/b.ts");
@@ -1449,21 +1449,21 @@ fn annotate_dupes_json_marks_introduced_and_inherited_flags() {
         "clone_groups": [{}, {}],
     });
 
-    annotate_dupes_json(&mut json_val, &report, &root, &base);
+    annotate_duplication_json(&mut json_val, &report, &root, &base);
 
     assert_eq!(json_val["clone_groups"][0]["introduced"], true);
     assert_eq!(json_val["clone_groups"][1]["introduced"], false);
 }
 
 #[test]
-fn annotate_dupes_json_is_noop_when_clone_groups_key_absent() {
+fn annotate_duplication_json_is_noop_when_clone_groups_key_absent() {
     let root = root();
     let report = make_duplication_report(Vec::new());
     let base = FxHashSet::default();
     let mut json_val = json!({"stats": {}});
     let original = json_val.clone();
 
-    annotate_dupes_json(&mut json_val, &report, &root, &base);
+    annotate_duplication_json(&mut json_val, &report, &root, &base);
 
     assert_eq!(json_val, original);
 }

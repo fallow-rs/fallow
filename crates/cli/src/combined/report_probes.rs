@@ -42,9 +42,9 @@ pub enum NextStepsProbes {
     None,
     /// Probe all facts used by dead-code and combined next steps.
     Full,
-    /// Probe only facts used by standalone `fallow dupes` next steps
+    /// Probe only facts used by standalone `fallow duplication` next steps
     /// (config file presence, git repo check, and impact identity warming).
-    Dupes,
+    Duplication,
 }
 
 /// What the run will read. Only these facts start a `git` process.
@@ -343,7 +343,7 @@ mod tests {
     }
 
     #[test]
-    fn dupes_scope_skips_external_plugin_discovery_and_workspace_ref() {
+    fn duplication_scope_skips_external_plugin_discovery_and_workspace_ref() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tempfile::tempdir().expect("tempdir");
         let root = dunce::canonicalize(dir.path()).expect("canonical tempdir");
@@ -358,20 +358,20 @@ mod tests {
             has_external_plugins: OnceLock::new(),
             impact_snapshot: OnceLock::new(),
         };
-        run_next_step_probes(&probes, NextStepsProbes::Dupes, false);
+        run_next_step_probes(&probes, NextStepsProbes::Duplication, false);
         assert!(probes.has_config_file.get().is_some());
         assert!(probes.is_git_repo.get().is_some());
         assert!(
             probes.has_external_plugins.get().is_none(),
-            "dupes scope must not parse external plugin files"
+            "duplication scope must not parse external plugin files"
         );
         assert!(
             probes.remote_default_ref.get().is_none(),
-            "dupes scope must not compute remote workspace ref"
+            "duplication scope must not compute remote workspace ref"
         );
         assert!(
             probes.impact_snapshot.get().copied().flatten().is_none(),
-            "dupes scope must not snapshot impact digest eligibility early"
+            "duplication scope must not snapshot impact digest eligibility early"
         );
     }
 }

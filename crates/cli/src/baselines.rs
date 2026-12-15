@@ -35,7 +35,7 @@ const HUMAN_REMOVED_KEY_LIMIT: usize = 10;
 pub struct BaselineTargets {
     pub dead_code: Option<PathBuf>,
     pub health: Option<PathBuf>,
-    pub dupes: Option<PathBuf>,
+    pub duplication: Option<PathBuf>,
 }
 
 impl BaselineTargets {
@@ -43,7 +43,7 @@ impl BaselineTargets {
         [
             (BaselineKind::DeadCode, self.dead_code.as_deref()),
             (BaselineKind::Health, self.health.as_deref()),
-            (BaselineKind::Dupes, self.dupes.as_deref()),
+            (BaselineKind::Duplication, self.duplication.as_deref()),
         ]
         .into_iter()
         .filter_map(|(kind, path)| path.map(|path| (kind, path)))
@@ -55,7 +55,7 @@ impl BaselineTargets {
 pub fn prune_targets(
     root: &Path,
     keys: crate::config_baselines::BaselineConfigKeys<'_>,
-    [dead_code, health, dupes]: [&Option<PathBuf>; 3],
+    [dead_code, health, duplication]: [&Option<PathBuf>; 3],
     only: &[BaselineKind],
 ) -> BaselineTargets {
     let selected = |kind| only.is_empty() || only.contains(&kind);
@@ -71,7 +71,7 @@ pub fn prune_targets(
     BaselineTargets {
         dead_code: target(dead_code, BaselineKind::DeadCode),
         health: target(health, BaselineKind::Health),
-        dupes: target(dupes, BaselineKind::Dupes),
+        duplication: target(duplication, BaselineKind::Duplication),
     }
 }
 
@@ -87,7 +87,7 @@ pub struct PruneReplayFlags<'a> {
     pub type_aware_require: Option<String>,
     pub dead_code_baseline: Option<&'a Path>,
     pub health_baseline: Option<&'a Path>,
-    pub dupes_baseline: Option<&'a Path>,
+    pub duplication_baseline: Option<&'a Path>,
     pub coverage: Option<&'a Path>,
     pub coverage_root: Option<&'a Path>,
 }
@@ -367,7 +367,7 @@ fn combined_options<'a>(opts: &'a BaselinesPruneOptions<'a>) -> CombinedOptions<
                 .contains(BaselinesPruneFlags::ALLOW_REMOTE_EXTENDS),
             NO_PACKAGE_BASELINES: true,
             RUN_CHECK: opts.targets.dead_code.is_some(),
-            RUN_DUPES: opts.targets.dupes.is_some(),
+            RUN_DUPLICATION: opts.targets.duplication.is_some(),
             RUN_HEALTH: opts.targets.health.is_some(),
             INCLUDE_ENTRY_EXPORTS: opts.mode_flags.include_entry_exports,
         }),
@@ -376,12 +376,12 @@ fn combined_options<'a>(opts: &'a BaselinesPruneOptions<'a>) -> CombinedOptions<
         changed_since: None,
         baseline: None,
         save_baseline: None,
-        dupes_baseline: None,
+        duplication_baseline: None,
         health_baseline: None,
         health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::Identity,
         production_dead_code: Some(opts.production.dead_code),
         production_health: Some(opts.production.health),
-        production_dupes: Some(opts.production.dupes),
+        production_duplication: Some(opts.production.duplication),
         run: opts.run,
         workspace: None,
         changed_workspaces: None,
@@ -441,18 +441,18 @@ fn prune_one(
                 },
             )
         }
-        BaselineKind::Dupes => {
-            let Some(dupes) = results.dupes.as_ref() else {
+        BaselineKind::Duplication => {
+            let Some(duplication) = results.duplication.as_ref() else {
                 return Err(PruneFailure::MissingAnalysis(
                     "the duplication analysis did not run",
                 ));
             };
-            fallow_engine::baseline::prune_dupes_baseline(
+            fallow_engine::baseline::prune_duplication_baseline(
                 content,
-                &dupes.report,
-                &fallow_engine::baseline::BaselineSettings::dupes(
-                    &dupes.config.duplicates,
-                    opts.production.dupes,
+                &duplication.report,
+                &fallow_engine::baseline::BaselineSettings::duplication(
+                    &duplication.config.duplication,
+                    opts.production.duplication,
                 ),
             )
         }
@@ -509,8 +509,8 @@ fn run_mode(
             production: opts.production.health,
             include_entry_exports: false,
         },
-        BaselineKind::Dupes => BaselineMode {
-            production: opts.production.dupes,
+        BaselineKind::Duplication => BaselineMode {
+            production: opts.production.duplication,
             include_entry_exports: false,
         },
     }
@@ -769,7 +769,7 @@ fn rerun_prune_command(opts: &BaselinesPruneOptions<'_>) -> String {
     for (flag, path) in [
         ("--dead-code-baseline", replay.dead_code_baseline),
         ("--health-baseline", replay.health_baseline),
-        ("--dupes-baseline", replay.dupes_baseline),
+        ("--duplication-baseline", replay.duplication_baseline),
         ("--coverage", replay.coverage),
         ("--coverage-root", replay.coverage_root),
     ] {
@@ -1154,7 +1154,7 @@ mod tests {
 
     fn pruned(path: PathBuf) -> FileOutcome {
         FileOutcome {
-            kind: BaselineKind::Dupes,
+            kind: BaselineKind::Duplication,
             path,
             status: Status::Pruned,
             entries_before: 1,
@@ -1174,16 +1174,16 @@ mod tests {
     #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
     fn a_prune_write_through_a_directory_link_out_of_the_root_is_refused() {
         let outside = tempfile::tempdir().unwrap();
-        std::fs::write(outside.path().join("dupes.json"), "old").unwrap();
+        std::fs::write(outside.path().join("duplication.json"), "old").unwrap();
         let dir = tempfile::tempdir().unwrap();
         let root = dunce::canonicalize(dir.path()).unwrap();
         std::os::unix::fs::symlink(outside.path(), root.join("baselines")).unwrap();
 
-        let mut outcome = pruned(root.join("baselines/dupes.json"));
+        let mut outcome = pruned(root.join("baselines/duplication.json"));
         write_outcome(&mut outcome, &root);
         assert_eq!(outcome.status, Status::Error);
         assert_eq!(
-            std::fs::read_to_string(outside.path().join("dupes.json")).unwrap(),
+            std::fs::read_to_string(outside.path().join("duplication.json")).unwrap(),
             "old"
         );
     }
@@ -1194,14 +1194,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dunce::canonicalize(dir.path()).unwrap();
         std::fs::create_dir(root.join("baselines")).unwrap();
-        std::fs::write(root.join("baselines/dupes.json"), "old").unwrap();
-        let mut outcome = pruned(root.join("baselines/dupes.json"));
+        std::fs::write(root.join("baselines/duplication.json"), "old").unwrap();
+        let mut outcome = pruned(root.join("baselines/duplication.json"));
         write_outcome(&mut outcome, &root);
         assert_eq!(outcome.status, Status::Pruned);
 
         let outside = tempfile::tempdir().unwrap();
-        std::fs::write(outside.path().join("dupes.json"), "old").unwrap();
-        let mut outcome = pruned(outside.path().join("dupes.json"));
+        std::fs::write(outside.path().join("duplication.json"), "old").unwrap();
+        let mut outcome = pruned(outside.path().join("duplication.json"));
         write_outcome(&mut outcome, &root);
         assert_eq!(outcome.status, Status::Pruned);
     }

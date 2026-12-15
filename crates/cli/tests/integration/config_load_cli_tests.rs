@@ -21,7 +21,7 @@ use crate::common::{CommandOutput, fallow_bin, git, parse_json, scrub_analysis_e
 const ANALYSIS_COMMANDS: &[&[&str]] = &[
     &[],
     &["dead-code"],
-    &["dupes"],
+    &["duplication"],
     &["health"],
     &["audit", "--base", "HEAD"],
     &["list"],
@@ -94,7 +94,7 @@ fn run(root: &Path, args: &[&str], envs: &[(&str, &str)]) -> CommandOutput {
         "FALLOW_PRODUCTION",
         "FALLOW_PRODUCTION_DEAD_CODE",
         "FALLOW_PRODUCTION_HEALTH",
-        "FALLOW_PRODUCTION_DUPES",
+        "FALLOW_PRODUCTION_DUPLICATION",
         "FALLOW_MAX_FILE_SIZE",
         "FALLOW_CACHE_DIR",
         "FALLOW_CACHE_MAX_SIZE",
@@ -602,7 +602,7 @@ fn workspace_notices(output: &CommandOutput) -> usize {
 /// A glob of the `workspaces` field that matches two directories without a
 /// `package.json` gives a workspace discovery diagnostic. Each config load of
 /// the main CLI loader prints the notice in human mode. The bare run,
-/// `dead-code`, `dupes`, `health` and `audit` resolve their run once, so they
+/// `dead-code`, `duplication`, `health` and `audit` resolve their run once, so they
 /// print the notice once.
 #[test]
 fn the_workspace_diagnostics_notice_prints_once_per_config_load() {
@@ -625,7 +625,7 @@ fn the_workspace_diagnostics_notice_prints_once_per_config_load() {
     let commands: [(&[&str], usize); 8] = [
         (&[], 1),
         (&["dead-code"], 1),
-        (&["dupes"], 1),
+        (&["duplication"], 1),
         (&["health"], 1),
         (&["audit", "--base", "HEAD"], 1),
         // `fallow list` loads the config in quiet mode and prints its own
@@ -697,7 +697,7 @@ fn the_workspace_discovery_notice_leaves_out_undeclared_workspaces() {
     let commands: [&[&str]; 5] = [
         &[],
         &["dead-code"],
-        &["dupes"],
+        &["duplication"],
         &["health"],
         &["audit", "--base", "HEAD"],
     ];
@@ -735,7 +735,7 @@ fn the_workspace_discovery_notice_leaves_out_undeclared_workspaces() {
 }
 
 /// A flag usage error prints before the config loads: the run prints the
-/// error and no `loaded config` line. For `dead-code` and `dupes`, the flag
+/// error and no `loaded config` line. For `dead-code` and `duplication`, the flag
 /// error also wins over a config that fails validation. The bare run needs
 /// the valid config for its plan, so it stops on the config error first.
 #[test]
@@ -756,8 +756,11 @@ fn a_flag_usage_error_prints_before_the_config_loads() {
             "Error: focused trace and impact queries support human and JSON output",
         ),
         (&["dead-code", "--baseline-base", "main"], growth),
-        (&["dupes", "--baseline-base", "main"], growth),
-        (&["--only", "dupes", "--baseline-base", "main"], growth),
+        (&["duplication", "--baseline-base", "main"], growth),
+        (
+            &["--only", "duplication", "--baseline-base", "main"],
+            growth,
+        ),
         (
             &[
                 "health",
@@ -806,14 +809,14 @@ fn an_audit_with_an_empty_selection_prints_only_the_error() {
     let root = canonical_root(&dir);
     std::fs::write(
         root.join(".fallowrc.json"),
-        r#"{"audit":{"deadCode":false,"health":false,"dupes":false}}"#,
+        r#"{"audit":{"deadCode":false,"health":false,"duplication":false}}"#,
     )
     .unwrap();
     let human = run(&root, &["audit", "--base", "HEAD"], &[]);
     assert_eq!(human.code, 2, "{}", human.stderr);
     assert_eq!(
         human.stderr,
-        "Error: this audit selects no sub-analysis: --skip-analyses, the audit.deadCode, audit.health and audit.dupes config keys, and duplicates.enabled leave nothing to run\n"
+        "Error: this audit selects no sub-analysis: --skip-analyses, the audit.deadCode, audit.health and audit.duplication config keys, and duplication.enabled leave nothing to run\n"
     );
 }
 

@@ -392,14 +392,14 @@ fn format_non_core_unchecked_note(kinds: &[&str]) -> Option<String> {
     }
     if kinds == ["code-duplication"] {
         return Some(
-            "The stale count leaves out code-duplication markers: `fallow dupes` checks them."
+            "The stale count leaves out code-duplication markers: `fallow duplication` checks them."
                 .to_owned(),
         );
     }
     let list = kinds.join(", ");
     if kinds.contains(&"code-duplication") {
         Some(format!(
-            "The stale count leaves out unchecked marker kinds: {list} (`fallow dupes` checks code-duplication markers)."
+            "The stale count leaves out unchecked marker kinds: {list} (`fallow duplication` checks code-duplication markers)."
         ))
     } else {
         Some(format!(
@@ -558,20 +558,20 @@ mod tests {
     fn format_non_core_unchecked_note_covers_duplication_mixed_and_other_kinds() {
         assert_eq!(format_non_core_unchecked_note(&[]), None);
 
-        let dupes_only = format_non_core_unchecked_note(&["code-duplication"])
+        let duplication_only = format_non_core_unchecked_note(&["code-duplication"])
             .expect("duplication-only note should be emitted");
-        assert!(dupes_only.contains("code-duplication"));
-        assert!(dupes_only.contains("`fallow dupes`"));
+        assert!(duplication_only.contains("code-duplication"));
+        assert!(duplication_only.contains("`fallow duplication`"));
 
         let mixed = format_non_core_unchecked_note(&["code-duplication", "unused-dependency"])
             .expect("mixed note should be emitted");
         assert!(mixed.contains("code-duplication, unused-dependency"));
-        assert!(mixed.contains("`fallow dupes`"));
+        assert!(mixed.contains("`fallow duplication`"));
 
         let other_only = format_non_core_unchecked_note(&["complexity", "unused-dependency"])
             .expect("other-only note should be emitted");
         assert!(other_only.contains("complexity, unused-dependency"));
-        assert!(!other_only.contains("`fallow dupes`"));
+        assert!(!other_only.contains("`fallow duplication`"));
     }
 
     fn supp(path: &str) -> ActiveSuppression {

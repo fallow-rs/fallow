@@ -145,8 +145,8 @@ pub struct Duplication {
     pub families: Vec<Family>,
 }
 
-/// The facts of a duplication report: `dupes`, `find_dupes`, the
-/// `dupes` section of `audit`, or the Node bindings.
+/// The facts of a duplication report: `duplication`, `find_duplication`, the
+/// `duplication` section of `audit`, or the Node bindings.
 pub fn duplication(report: &Value) -> Duplication {
     Duplication {
         groups: array(report, "findings")

@@ -53,7 +53,7 @@ pub enum TypeStripping {
 }
 
 impl TypeStripping {
-    pub(super) const fn for_config(config: &fallow_config::DuplicatesConfig) -> Self {
+    pub(super) const fn for_config(config: &fallow_config::DuplicationConfig) -> Self {
         if config.cross_language {
             Self::All
         } else if matches!(config.mode, fallow_config::DetectionMode::Structural) {

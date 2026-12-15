@@ -9,7 +9,7 @@ fn baselines(dead_code: Option<&str>) -> BaselinesConfig {
     BaselinesConfig {
         dead_code: dead_code.map(str::to_owned),
         health: None,
-        dupes: None,
+        duplication: None,
     }
 }
 

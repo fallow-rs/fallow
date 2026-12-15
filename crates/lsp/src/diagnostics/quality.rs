@@ -208,8 +208,8 @@ pub fn push_duplication_diagnostics(
 )]
 fn push_duplication_instance_diagnostic(
     map: &mut FxHashMap<Uri, Vec<Diagnostic>>,
-    group: &fallow_types::duplicates::CloneGroup,
-    instance: &fallow_types::duplicates::CloneInstance,
+    group: &fallow_types::duplication::CloneGroup,
+    instance: &fallow_types::duplication::CloneInstance,
     mapper: &mut PositionMapper,
 ) {
     let Some(inst_uri) = Uri::from_file_path(&instance.file) else {
@@ -258,8 +258,8 @@ fn push_duplication_instance_diagnostic(
     reason = "line/col numbers are bounded by source size"
 )]
 fn duplication_related_info(
-    group: &fallow_types::duplicates::CloneGroup,
-    instance: &fallow_types::duplicates::CloneInstance,
+    group: &fallow_types::duplication::CloneGroup,
+    instance: &fallow_types::duplication::CloneInstance,
     mapper: &mut PositionMapper,
 ) -> Vec<DiagnosticRelatedInformation> {
     let mut related = Vec::new();
@@ -341,7 +341,7 @@ mod tests {
         AnalysisResults, DuplicateExport, DuplicateExportFinding, DuplicateLocation, UnusedExport,
         UnusedExportFinding, UnusedTypeFinding,
     };
-    use fallow_types::duplicates::{
+    use fallow_types::duplication::{
         CloneGroup, CloneInstance, DuplicationReport, DuplicationStats,
     };
     use ls_types::{DiagnosticSeverity, NumberOrString, Uri};
@@ -469,7 +469,7 @@ mod tests {
                 token_count: 50,
                 line_count: 6,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                location: fallow_types::duplication::CloneLocation::Source,
             }],
             near_clone_groups: Vec::new(),
             clone_families: vec![],
@@ -544,7 +544,7 @@ mod tests {
                 token_count: 20,
                 line_count: 5,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                location: fallow_types::duplication::CloneLocation::Source,
             }],
             near_clone_groups: Vec::new(),
             clone_families: vec![],

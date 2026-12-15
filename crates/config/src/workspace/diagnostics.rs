@@ -78,7 +78,7 @@ const GLOB_EXAMPLE_CAP: usize = 3;
 /// Process-wide set of already-emitted diagnostic dedupe keys. Per-instance
 /// keys (`root::kind::path`) and aggregated per-pattern keys
 /// (`root::glob-matched-no-package-json-agg::pattern`) share one set so
-/// combined-mode (check + dupes + health through one loader) and watch-mode
+/// combined-mode (check + duplication + health through one loader) and watch-mode
 /// reruns warn at most once per logical diagnostic. The two key namespaces are
 /// disjoint, so there is no cross-talk.
 fn warned_keys() -> &'static Mutex<FxHashSet<String>> {
@@ -255,7 +255,7 @@ fn per_instance_warning(canonical: &Path, diag: &WorkspaceDiagnostic) -> Planned
 /// Emit `tracing::warn!` lines for a batch of workspace diagnostics.
 ///
 /// Delegates the partition/aggregation decisions to the pure [`plan_warnings`]
-/// and applies the process-wide dedupe so combined-mode (check + dupes + health
+/// and applies the process-wide dedupe so combined-mode (check + duplication + health
 /// through one loader) and watch-mode reruns warn at most once per logical
 /// diagnostic. The returned/stashed `Vec<WorkspaceDiagnostic>` is unaffected;
 /// only the stderr surface is bounded, so structured JSON consumers still see
@@ -405,7 +405,7 @@ pub fn capture_workspace_warnings<F: FnOnce() -> R, R>(body: F) -> (R, Vec<Works
 /// [`super::discover_workspaces_with_diagnostics`] and (after config load
 /// completes) by the analysis pipeline's `find_undeclared_workspaces_*`
 /// pass. Consumers (`fallow list --workspaces`, the JSON envelope on
-/// `fallow dead-code / dupes / health`) read via [`workspace_diagnostics_for`].
+/// `fallow dead-code / duplication / health`) read via [`workspace_diagnostics_for`].
 ///
 /// Canonicalisation matches the dedupe-key canonicalisation in
 /// [`plan_warnings`]: two callers on the same physical root coalesce, and
@@ -987,7 +987,7 @@ mod tests {
                 },
             )],
         );
-        // A sibling analysis (combined-mode dupes/health) re-loads config and
+        // A sibling analysis (combined-mode duplication/health) re-loads config and
         // re-stashes the same workspace-discovery set.
         stash_workspace_diagnostics(root, vec![undeclared()]);
 
@@ -1045,7 +1045,7 @@ mod tests {
         // analysis-stage kinds.
         stash_workspace_diagnostics(root, vec![undeclared()]);
         record_workspace_diagnostics(root, analysis_stage_diagnostics(root));
-        // Combined-mode dupes/health re-load config and re-stash the same
+        // Combined-mode duplication/health re-load config and re-stash the same
         // workspace-discovery set before the JSON envelope is built.
         stash_workspace_diagnostics(root, vec![undeclared()]);
 

@@ -110,7 +110,7 @@ fn a_health_call_loads_the_config_once() {
 #[test]
 fn a_combined_call_lists_each_skipped_analysis_with_its_reason() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let root = project(dir.path(), r#"{"duplicates": {"enabled": false}}"#);
+    let root = project(dir.path(), r#"{"duplication": {"enabled": false}}"#);
     let output = run_combined(&CombinedOptions {
         analysis: analysis(&root),
         flags: CombinedFlags::ALL_DOMAINS.without(CombinedFlags::HEALTH),
@@ -125,7 +125,7 @@ fn a_combined_call_lists_each_skipped_analysis_with_its_reason() {
             {
                 "analysis": "duplication",
                 "reason": "off-by-config",
-                "config_key": "duplicates.enabled"
+                "config_key": "duplication.enabled"
             },
             { "analysis": "health", "reason": "not-requested" }
         ])

@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use fallow_engine::programmatic::AnalysisOptions;
 use fallow_engine::programmatic::{
     CombinedOptions, ComplexityOptions, DeadCodeOptions, DuplicationOptions, run_combined,
-    run_dead_code, run_dead_code_with_baseline, run_dupes, run_health,
+    run_dead_code, run_dead_code_with_baseline, run_duplication, run_health,
     serialize_combined_programmatic_json, serialize_dead_code_programmatic_json,
     serialize_duplication_programmatic_json, serialize_health_programmatic_json,
 };
@@ -105,14 +105,14 @@ fn health(root: &Path, no_baseline: bool) -> Value {
     .expect("run health")
 }
 
-fn dupes(root: &Path, no_baseline: bool) -> Value {
-    run_dupes(&DuplicationOptions {
+fn duplication(root: &Path, no_baseline: bool) -> Value {
+    run_duplication(&DuplicationOptions {
         analysis: analysis(root, no_baseline),
         ..DuplicationOptions::default()
     })
     .and_then(serialize_duplication_programmatic_json)
     .map(crate::common::analysis)
-    .expect("run dupes")
+    .expect("run duplication")
 }
 
 fn combined(root: &Path) -> Value {
@@ -171,7 +171,7 @@ pub fn health_baseline(report: &Value) -> String {
     serde_json::json!({"version":4,"health":{"settings":settings,"identity_finding_counts":identities}}).to_string()
 }
 
-fn dupes_baseline(report: &Value) -> String {
+fn duplication_baseline(report: &Value) -> String {
     let keys: Vec<String> = report["clone_groups"]
         .as_array()
         .into_iter()
@@ -184,11 +184,11 @@ fn dupes_baseline(report: &Value) -> String {
             )
         })
         .collect();
-    let settings = fallow_engine::baseline::BaselineSettings::dupes(
-        &fallow_config::DuplicatesConfig::default(),
+    let settings = fallow_engine::baseline::BaselineSettings::duplication(
+        &fallow_config::DuplicationConfig::default(),
         false,
     );
-    serde_json::json!({"version":4,"dupes":{"settings":settings,"normalized_clone_fingerprints":keys}}).to_string()
+    serde_json::json!({"version":4,"duplication":{"settings":settings,"normalized_clone_fingerprints":keys}}).to_string()
 }
 
 fn assert_config_source(staleness: &Value, matched: u64) {
@@ -311,19 +311,23 @@ fn health_applies_the_health_key() {
 }
 
 #[test]
-fn duplication_applies_the_dupes_key() {
+fn duplication_applies_the_duplication_key() {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = project(dir.path(), "{}");
-    let unfiltered = dupes(&root, false);
+    let unfiltered = duplication(&root, false);
     assert_eq!(clone_group_count(&unfiltered), 1, "{unfiltered:#}");
 
-    let root = project(dir.path(), r#"{"dupes": "dupes.json"}"#);
-    write(&root, "dupes.json", &dupes_baseline(&unfiltered));
-    let report = dupes(&root, false);
+    let root = project(dir.path(), r#"{"duplication": "duplication.json"}"#);
+    write(
+        &root,
+        "duplication.json",
+        &duplication_baseline(&unfiltered),
+    );
+    let report = duplication(&root, false);
     assert_eq!(clone_group_count(&report), 0, "{report:#}");
     assert_config_source(&report["baseline_staleness"], 1);
 
-    let report = dupes(&root, true);
+    let report = duplication(&root, true);
     assert_eq!(clone_group_count(&report), 1, "{report:#}");
 }
 
@@ -333,11 +337,11 @@ fn combined_applies_each_key_to_its_section() {
     let root = project(dir.path(), "{}");
     let unfiltered = combined(&root);
     let health_file = health_baseline(&unfiltered["health"]);
-    let dupes_file = dupes_baseline(&unfiltered["dupes"]);
+    let duplication_file = duplication_baseline(&unfiltered["duplication"]);
 
     let root = project(
         dir.path(),
-        r#"{"dead_code": "dead-code.json", "health": "health.json", "dupes": "dupes.json"}"#,
+        r#"{"dead_code": "dead-code.json", "health": "health.json", "duplication": "duplication.json"}"#,
     );
     write(
         &root,
@@ -345,7 +349,7 @@ fn combined_applies_each_key_to_its_section() {
         &dead_baseline(&[], &["unused-export:src/a.js:unusedA"]),
     );
     write(&root, "health.json", &health_file);
-    write(&root, "dupes.json", &dupes_file);
+    write(&root, "duplication.json", &duplication_file);
     let report = combined(&root);
     assert_eq!(
         unused_export_names(&report["check"]),
@@ -363,8 +367,8 @@ fn combined_applies_each_key_to_its_section() {
         report["health"]["summary"]["baseline_staleness"]["source"], "config",
         "{report:#}"
     );
-    assert_eq!(clone_group_count(&report["dupes"]), 0, "{report:#}");
-    assert_config_source(&report["dupes"]["baseline_staleness"], 1);
+    assert_eq!(clone_group_count(&report["duplication"]), 0, "{report:#}");
+    assert_config_source(&report["duplication"]["baseline_staleness"], 1);
 }
 
 #[test]
@@ -403,7 +407,10 @@ fn a_missing_file_fails_with_the_key_as_context() {
 #[test]
 fn a_runner_without_that_analysis_reads_no_key() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let root = project(dir.path(), r#"{"health": "h.json", "dupes": "x.json"}"#);
+    let root = project(
+        dir.path(),
+        r#"{"health": "h.json", "duplication": "x.json"}"#,
+    );
     dead_code(&root, false);
 }
 
@@ -448,10 +455,10 @@ fn the_filtered_dead_code_runners_apply_the_dead_code_key() {
 #[test]
 fn a_baseline_over_the_read_limit_is_refused() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let root = project(dir.path(), r#"{"dupes": "dupes.json"}"#);
+    let root = project(dir.path(), r#"{"duplication": "duplication.json"}"#);
     let limit = usize::try_from(fallow_io::read_guard::DEFAULT_MAX_READ_BYTES).unwrap();
-    write(&root, "dupes.json", &" ".repeat(limit + 1));
-    let err = run_dupes(&DuplicationOptions {
+    write(&root, "duplication.json", &" ".repeat(limit + 1));
+    let err = run_duplication(&DuplicationOptions {
         analysis: analysis(&root, false),
         ..DuplicationOptions::default()
     })

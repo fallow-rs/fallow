@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Duplication Accuracy Baseline -- evaluate fallow dupes against ground truth
+# Duplication Accuracy Baseline -- evaluate fallow duplication against ground truth
 #
-# Runs fallow dupes in all 4 modes + defaults, captures JSON output, and scores
+# Runs fallow duplication in all 4 modes + defaults, captures JSON output, and scores
 # it with evaluate-results.py against the committed floor. Exits non-zero when a
 # mode drops below the floor.
 #
@@ -51,14 +51,14 @@ run_mode() {
     local min_tokens="${2:-30}"
     local min_lines="${3:-3}"
     local label="${4:-$mode}"
-    local output_file="${RESULTS_DIR}/dupes-${label}.json"
+    local output_file="${RESULTS_DIR}/duplication-${label}.json"
 
     echo "--- Running mode: ${label} ---"
 
     # Exit 1 means findings were reported, which is the normal case here. Only
     # exit 2 and above are execution errors worth aborting on.
     local exit_code=0
-    "${FALLOW_CMD[@]}" dupes \
+    "${FALLOW_CMD[@]}" duplication \
         --mode "${mode}" \
         --min-tokens "${min_tokens}" \
         --min-lines "${min_lines}" \
@@ -69,12 +69,12 @@ run_mode() {
         > "${output_file}" 2>/dev/null || exit_code=$?
 
     if [[ ${exit_code} -ge 2 ]]; then
-        echo "Error: fallow dupes --mode ${mode} exited ${exit_code}" >&2
+        echo "Error: fallow duplication --mode ${mode} exited ${exit_code}" >&2
         exit "${exit_code}"
     fi
 
     if ! python3 -c "import json,sys; json.load(open(sys.argv[1]))" "${output_file}"; then
-        echo "Error: fallow dupes --mode ${mode} did not produce valid JSON" >&2
+        echo "Error: fallow duplication --mode ${mode} did not produce valid JSON" >&2
         exit 2
     fi
 }

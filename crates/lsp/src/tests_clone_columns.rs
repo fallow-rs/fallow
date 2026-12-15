@@ -33,7 +33,7 @@ async fn analyzed_server(root: &Path) -> LspService<FallowLspServer> {
 }
 
 fn write_project(root: &Path) -> (PathBuf, PathBuf) {
-    write_project_with_config(root, r#"{"duplicates":{"minTokens":5,"minLines":2}}"#)
+    write_project_with_config(root, r#"{"duplication":{"minTokens":5,"minLines":2}}"#)
 }
 
 fn write_project_with_config(root: &Path, config: &str) -> (PathBuf, PathBuf) {
@@ -98,15 +98,15 @@ async fn clone_diagnostic_starts_at_the_clone_after_non_ascii_text() {
     );
 }
 
-/// `duplicates.enabled: false` turns the clone diagnostics off in the editor,
+/// `duplication.enabled: false` turns the clone diagnostics off in the editor,
 /// as it turns the duplication analysis off in the bare `fallow` command.
 #[tokio::test(flavor = "current_thread")]
-async fn duplicates_enabled_false_gives_no_clone_diagnostics() {
+async fn duplication_enabled_false_gives_no_clone_diagnostics() {
     let dir = tempfile::tempdir().expect("temp dir");
     let root = dunce::canonicalize(dir.path()).expect("canonical root");
     let (a, b) = write_project_with_config(
         &root,
-        r#"{"duplicates":{"enabled":false,"minTokens":5,"minLines":2}}"#,
+        r#"{"duplication":{"enabled":false,"minTokens":5,"minLines":2}}"#,
     );
 
     let service = analyzed_server(&root).await;

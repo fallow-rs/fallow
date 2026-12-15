@@ -19,7 +19,7 @@ use super::{
     consume_baseline_key, health_finding_counts, match_health_baseline,
     severity_counts_for_dimension, severity_index, severity_tightenings,
 };
-use crate::duplicates::{CloneFingerprintSet, DuplicationReport};
+use crate::duplication::{CloneFingerprintSet, DuplicationReport};
 
 /// One baseline entry that matched no current finding.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -276,16 +276,16 @@ pub fn prune_dead_code_baseline(
 /// Returns [`BaselinePruneRefusal`] when the file is not a duplication baseline
 /// with normalized keys, when it holds the shared clone keys of issue #3290, or
 /// when `production` differs from the mode the file records.
-pub fn prune_dupes_baseline(
+pub fn prune_duplication_baseline(
     content: &str,
     report: &DuplicationReport,
     settings: &BaselineSettings,
 ) -> Result<BaselinePrune, BaselinePruneRefusal> {
     let mut file = parse(content)?;
     let baseline = file
-        .dupes
+        .duplication
         .as_mut()
-        .ok_or_else(|| absent(BaselineKind::Dupes))?;
+        .ok_or_else(|| absent(BaselineKind::Duplication))?;
     check_production(&baseline.settings, settings)?;
     let entries_before = baseline.entry_count();
     let fingerprints = CloneFingerprintSet::from_groups(&report.clone_groups);

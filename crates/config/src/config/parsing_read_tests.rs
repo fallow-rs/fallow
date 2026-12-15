@@ -316,7 +316,7 @@ fn package_config_path_keys_may_name_files_up_to_the_git_top_level() {
 
     for body in [
         r#"{"codeowners": "../../../CODEOWNERS"}"#,
-        r#"{"baselines": {"dupes": "x/../../../../a.json"}}"#,
+        r#"{"baselines": {"duplication": "x/../../../../a.json"}}"#,
     ] {
         let config: FallowConfig = serde_json::from_str(body).unwrap();
         assert!(

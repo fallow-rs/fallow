@@ -1,7 +1,7 @@
 use crate::check::CheckFlags;
-use crate::dupes::DupesFlags;
+use crate::duplication::DuplicationFlags;
 use fallow_engine::health::HealthGateFlags;
-use fallow_engine::programmatic::{CheckDupesSchedule, CombinedPlan};
+use fallow_engine::programmatic::{CheckDuplicationSchedule, CombinedPlan};
 use std::process::ExitCode;
 use std::time::Instant;
 
@@ -13,7 +13,7 @@ use crate::AnalysisKind;
 use crate::check::{
     ArchitectureSelection, CheckOptions, CheckResult, IssueFilters, TraceOptions, WalkedFilesSlot,
 };
-use crate::dupes::{DupesOptions, DupesOverrides, DupesResult};
+use crate::duplication::{DuplicationOptions, DuplicationOverrides, DuplicationResult};
 use crate::health::{HealthOptions, HealthResult};
 use crate::regression;
 use crate::report;
@@ -28,7 +28,7 @@ pub use orientation::print_entry_point_summary;
 
 use impact::{record_combined_cache_state, record_combined_impact};
 use output::{handle_regression_and_summary, print_combined_exit_reason, print_combined_report};
-pub use shared_parse::CombinedDupesOnParse;
+pub use shared_parse::CombinedDuplicationOnParse;
 
 fallow_types::flag_set! {
     /// Flags for [`CombinedOptions`].
@@ -49,7 +49,7 @@ fallow_types::flag_set! {
         PERFORMANCE,
         SUMMARY,
         RUN_CHECK,
-        RUN_DUPES,
+        RUN_DUPLICATION,
         RUN_HEALTH,
         INCLUDE_ENTRY_EXPORTS,
         /// Keep the export and member findings of unused files (`--show-cascade`).
@@ -72,16 +72,16 @@ pub struct CombinedOptions<'a> {
     pub changed_since: Option<&'a str>,
     pub baseline: Option<&'a std::path::Path>,
     pub save_baseline: Option<&'a std::path::Path>,
-    /// The duplication baseline (`baselines.dupes`), applied as standalone
-    /// `dupes --baseline` applies it.
-    pub dupes_baseline: Option<&'a std::path::Path>,
+    /// The duplication baseline (`baselines.duplication`), applied as standalone
+    /// `duplication --baseline` applies it.
+    pub duplication_baseline: Option<&'a std::path::Path>,
     /// The health baseline (`baselines.health`), applied as standalone
     /// `health --baseline` applies it.
     pub health_baseline: Option<&'a std::path::Path>,
     pub health_baseline_mode: fallow_engine::baseline::HealthBaselineMode,
     pub production_dead_code: Option<bool>,
     pub production_health: Option<bool>,
-    pub production_dupes: Option<bool>,
+    pub production_duplication: Option<bool>,
     /// The resolved run of the bare `fallow` command. Each analysis reads its
     /// config and production mode from it.
     pub run: &'a fallow_engine::resolved_run::ResolvedRun,
@@ -98,7 +98,7 @@ pub struct CombinedOptions<'a> {
     pub coverage_root: Option<&'a std::path::Path>,
     /// Positional `[PATH]` scope from bare `fallow [PATH]`: root-joined
     /// absolute file or directory inside the root, threaded into the
-    /// check/dupes/health sub-pipelines. `None` means whole-project scope.
+    /// check/duplication/health sub-pipelines. `None` means whole-project scope.
     pub scope: Option<std::path::PathBuf>,
     pub regression_opts: regression::RegressionOpts<'a>,
 }
@@ -127,7 +127,7 @@ pub fn planned_lists(
 ) -> (Vec<PlannedAnalysis>, Vec<PlannedAnalysis>) {
     let planned = |kind: &AnalysisKind, architecture: Option<PlannedAnalysis>| match kind {
         AnalysisKind::DeadCode => Some(PlannedAnalysis::DeadCode),
-        AnalysisKind::Dupes => Some(PlannedAnalysis::Duplication),
+        AnalysisKind::Duplication => Some(PlannedAnalysis::Duplication),
         AnalysisKind::Health => Some(PlannedAnalysis::Health),
         AnalysisKind::Architecture => architecture,
     };
@@ -150,20 +150,20 @@ pub fn planned_lists(
 #[derive(Clone, Copy)]
 pub struct BareAnalyses {
     pub run_check: bool,
-    pub run_dupes: bool,
+    pub run_duplication: bool,
     pub run_health: bool,
 }
 
 /// The analyses that the bare `fallow` run executes, from its resolved run.
 ///
 /// `--only` and `--skip` select as in [`resolve_analyses`]. Without `--only`,
-/// `duplicates.enabled: false` in the config also turns duplication off, so a
-/// project can disable duplicates and still run them with `--only dupes`.
+/// `duplication.enabled: false` in the config also turns duplication off, so a
+/// project can disable duplication and still run it with `--only duplication`.
 fn bare_analyses(run: &fallow_engine::resolved_run::ResolvedRun) -> BareAnalyses {
     let plan = crate::cli_production::run_plan(run);
     BareAnalyses {
         run_check: plan.dead_code.runs(),
-        run_dupes: plan.duplication.runs(),
+        run_duplication: plan.duplication.runs(),
         run_health: plan.health.runs(),
     }
 }
@@ -216,7 +216,7 @@ pub fn run_combined(opts: &CombinedOptions<'_>) -> ExitCode {
     let _probes = report_probes::begin(&report_probe_request(opts));
     let CombinedResults {
         check: check_result,
-        dupes: dupes_result,
+        duplication: duplication_result,
         health: mut health_result,
     } = match execute_sections(opts, &IssueFilters::default(), true) {
         Ok(results) => results,
@@ -234,7 +234,7 @@ pub fn run_combined(opts: &CombinedOptions<'_>) -> ExitCode {
     finish_combined_run(
         opts,
         check_result.as_ref(),
-        dupes_result.as_ref(),
+        duplication_result.as_ref(),
         health_result.as_ref(),
         total_elapsed,
     )
@@ -242,9 +242,9 @@ pub fn run_combined(opts: &CombinedOptions<'_>) -> ExitCode {
 
 /// The repository facts that the report of this run reads.
 fn report_probe_request<'a>(opts: &'a CombinedOptions<'a>) -> report_probes::ProbeRequest<'a> {
-    let duplicates_off = crate::cli_production::run_plan(opts.run)
+    let duplication_off = crate::cli_production::run_plan(opts.run)
         .duplication
-        .off_by(ConfigKey::DuplicatesEnabled);
+        .off_by(ConfigKey::DuplicationEnabled);
     report_probes::ProbeRequest {
         root: opts.root,
         next_steps: if matches!(opts.output, OutputFormat::Json)
@@ -256,7 +256,7 @@ fn report_probe_request<'a>(opts: &'a CombinedOptions<'a>) -> report_probes::Pro
         },
         head: opts.flags.contains(CombinedFlags::RUN_CHECK)
             && opts.flags.contains(CombinedFlags::RUN_HEALTH)
-            && impact::is_whole_project_run(opts, duplicates_off),
+            && impact::is_whole_project_run(opts, duplication_off),
         snapshot_impact: false,
     }
 }
@@ -275,7 +275,7 @@ fn refuse_badge_for_combined_run(opts: &CombinedOptions<'_>) -> Option<ExitCode>
 
 /// The unrendered results of the analyses a combined run selected.
 pub type CombinedResults =
-    fallow_engine::programmatic::CombinedResults<CheckResult, DupesResult, HealthResult>;
+    fallow_engine::programmatic::CombinedResults<CheckResult, DuplicationResult, HealthResult>;
 
 /// Run the selected analyses as `run_combined` does, but print nothing and
 /// return the results. `fallow baselines prune` reads them.
@@ -306,9 +306,10 @@ fn execute_sections(
     };
     let plan = combined_plan(opts);
     let worker = crate::run_facts::Worker::capture();
-    let check = |walked_files: &WalkedFilesSlot, dupes: Option<&CombinedDupesOnParse<'_>>| {
+    let check = |walked_files: &WalkedFilesSlot,
+                 duplication: Option<&CombinedDuplicationOnParse<'_>>| {
         let options =
-            build_combined_check_options(opts, &filters, &trace_opts, walked_files, dupes);
+            build_combined_check_options(opts, &filters, &trace_opts, walked_files, duplication);
         worker.collect(|| {
             options
                 .as_ref()
@@ -316,35 +317,36 @@ fn execute_sections(
                 .transpose()
         })
     };
-    let shared = plan.shared_walk(opts.run).map(|(walked, dupes)| {
-        let adapter = CombinedDupesOnParse::new(build_combined_dupes_options(opts, dupes));
+    let shared = plan.shared_walk(opts.run).map(|(walked, duplication)| {
+        let adapter =
+            CombinedDuplicationOnParse::new(build_combined_duplication_options(opts, duplication));
         adapter.set_files(Some(walked.files().to_vec()));
         (WalkedFilesSlot::new(Some(walked)), adapter)
     });
-    let shared_pass = shared.as_ref().map(|(files, dupes)| {
+    let shared_pass = shared.as_ref().map(|(files, duplication)| {
         move || {
-            let check = check(files, Some(dupes))?;
-            Ok((check, Some(dupes.finish()?)))
+            let check = check(files, Some(duplication))?;
+            Ok((check, Some(duplication.finish()?)))
         }
     });
     fallow_engine::programmatic::run_combined(fallow_engine::programmatic::CombinedPasses {
         plan,
         shared: shared_pass.as_ref().map(|pass| pass as &_),
         check: &|| check(&WalkedFilesSlot::new(None), None),
-        dupes: &|_| worker.collect(|| run_combined_dupes(opts)),
+        duplication: &|_| worker.collect(|| run_combined_duplication(opts)),
         finish: &|results| {
             if report {
                 record_combined_cache_state(opts, results.check.as_ref());
                 print_combined_deferred_performance(
                     opts,
                     &mut results.check,
-                    results.dupes.as_ref(),
+                    results.duplication.as_ref(),
                 );
             }
             run_combined_health(
                 opts,
                 &mut results.check,
-                &mut results.dupes,
+                &mut results.duplication,
                 &mut results.health,
             )
         },
@@ -356,7 +358,7 @@ fn build_combined_check_options<'a>(
     filters: &'a IssueFilters,
     trace_opts: &'a TraceOptions,
     walked_files: &'a WalkedFilesSlot,
-    dupes_on_parse: Option<&'a CombinedDupesOnParse<'a>>,
+    duplication_on_parse: Option<&'a CombinedDuplicationOnParse<'a>>,
 ) -> Option<CheckOptions<'a>> {
     if !opts.flags.contains(CombinedFlags::RUN_CHECK) {
         return None;
@@ -393,8 +395,8 @@ fn build_combined_check_options<'a>(
         run,
         handover: crate::check::RunHandover {
             walked_files: Some(walked_files),
-            dupes_on_parse: dupes_on_parse
-                .map(|dupes| dupes as &dyn crate::check::DupesOnSharedParse),
+            duplication_on_parse: duplication_on_parse
+                .map(|duplication| duplication as &dyn crate::check::DuplicationOnSharedParse),
             delta_base: None,
         },
         workspace: opts.workspace,
@@ -419,25 +421,26 @@ fn combined_plan(opts: &CombinedOptions<'_>) -> CombinedPlan {
     CombinedPlan::new(
         production_modes(opts),
         opts.flags.contains(CombinedFlags::RUN_CHECK),
-        opts.flags.contains(CombinedFlags::RUN_DUPES),
+        opts.flags.contains(CombinedFlags::RUN_DUPLICATION),
         opts.flags.contains(CombinedFlags::RUN_HEALTH),
     )
 }
 
-fn check_dupes_schedule(opts: &CombinedOptions<'_>) -> CheckDupesSchedule {
+fn check_duplication_schedule(opts: &CombinedOptions<'_>) -> CheckDuplicationSchedule {
     combined_plan(opts).schedule()
 }
 
 fn print_combined_deferred_performance(
     opts: &CombinedOptions<'_>,
     check_result: &mut Option<CheckResult>,
-    dupes_result: Option<&DupesResult>,
+    duplication_result: Option<&DuplicationResult>,
 ) {
     if opts.flags.contains(CombinedFlags::PERFORMANCE)
         && let Some(check) = check_result
         && let Some(ref mut timings) = check.timings
     {
-        timings.duplication_ms = dupes_result.map(|dupes| dupes.elapsed.as_secs_f64() * 1000.0);
+        timings.duplication_ms =
+            duplication_result.map(|duplication| duplication.elapsed.as_secs_f64() * 1000.0);
         // Combined mode does not clock its report output, so no process spans.
         // In both schedules, the duplication pass runs beside dead-code stages.
         // Only when no helper thread can start does it run after them.
@@ -448,14 +451,14 @@ fn print_combined_deferred_performance(
 fn finish_combined_run(
     opts: &CombinedOptions<'_>,
     check_result: Option<&CheckResult>,
-    dupes_result: Option<&DupesResult>,
+    duplication_result: Option<&DuplicationResult>,
     health_result: Option<&HealthResult>,
     total_elapsed: std::time::Duration,
 ) -> ExitCode {
     let gates = match print_combined_report(
         opts,
         check_result,
-        dupes_result,
+        duplication_result,
         health_result,
         total_elapsed,
     ) {
@@ -473,13 +476,13 @@ fn finish_combined_run(
         failed.is_some(),
         opts,
         check_result,
-        dupes_result,
+        duplication_result,
         health_result,
     );
     if let Some(gates) = failed {
         print_combined_exit_reason(opts, check_result, gates);
     }
-    let _ = record_combined_impact(opts, check_result, dupes_result, health_result);
+    let _ = record_combined_impact(opts, check_result, duplication_result, health_result);
 
     if failed.is_some() {
         crate::exit_codes::exit_gate_failed()
@@ -491,7 +494,7 @@ fn finish_combined_run(
 fn run_combined_health(
     opts: &CombinedOptions<'_>,
     check_result: &mut Option<CheckResult>,
-    dupes_result: &mut Option<DupesResult>,
+    duplication_result: &mut Option<DuplicationResult>,
     health_result: &mut Option<HealthResult>,
 ) -> Result<(), ExitCode> {
     if !opts.flags.contains(CombinedFlags::RUN_HEALTH) {
@@ -570,9 +573,9 @@ fn run_combined_health(
             None
         };
     let mut result = if let Some(shared_data) = shared {
-        let pre_computed_duplication = dupes_result
+        let pre_computed_duplication = duplication_result
             .as_mut()
-            .and_then(|dupes| dupes.unfiltered_report.take());
+            .and_then(|duplication| duplication.unfiltered_report.take());
         crate::health::execute_health_with_shared_parse_in(
             &health_opts,
             shared_data,
@@ -632,24 +635,26 @@ fn resolve_combined_type_coupling(
     Ok(Some(coupling_meta))
 }
 
-fn run_combined_dupes(opts: &CombinedOptions<'_>) -> Result<Option<DupesResult>, ExitCode> {
-    let Some(dupes) = runnable(opts, PlannedAnalysis::Duplication) else {
+fn run_combined_duplication(
+    opts: &CombinedOptions<'_>,
+) -> Result<Option<DuplicationResult>, ExitCode> {
+    let Some(duplication) = runnable(opts, PlannedAnalysis::Duplication) else {
         return Ok(None);
     };
-    let dupes_opts = build_combined_dupes_options(opts, dupes);
+    let duplication_opts = build_combined_duplication_options(opts, duplication);
 
-    crate::dupes::execute_dupes(&dupes_opts).map(Some)
+    crate::duplication::execute_duplication(&duplication_opts).map(Some)
 }
 
-fn build_combined_dupes_options<'a>(
+fn build_combined_duplication_options<'a>(
     opts: &'a CombinedOptions<'a>,
-    dupes: fallow_engine::resolved_run::Runnable<'a>,
-) -> DupesOptions<'a> {
-    DupesOptions {
+    duplication: fallow_engine::resolved_run::Runnable<'a>,
+) -> DuplicationOptions<'a> {
+    DuplicationOptions {
         root: opts.root,
         output: opts.output,
         json_style: opts.json_style,
-        flags: fallow_types::flag_set!(DupesFlags {
+        flags: fallow_types::flag_set!(DuplicationFlags {
             NO_CACHE: opts.flags.contains(CombinedFlags::NO_CACHE),
             QUIET: opts.flags.contains(CombinedFlags::QUIET),
             FAIL_ON_STALE_BASELINE: opts.flags.contains(CombinedFlags::FAIL_ON_STALE_BASELINE),
@@ -660,13 +665,13 @@ fn build_combined_dupes_options<'a>(
             EXPLAIN_SKIPPED: opts.flags.contains(CombinedFlags::EXPLAIN_SKIPPED),
             SUMMARY: opts.flags.contains(CombinedFlags::SUMMARY),
             INCLUDE_FRAGMENTS: true,
-            RETAIN_UNFILTERED_REPORT: health_can_reuse_dupes_report(opts),
+            RETAIN_UNFILTERED_REPORT: health_can_reuse_duplication_report(opts),
         }),
-        overrides: DupesOverrides::default(),
+        overrides: DuplicationOverrides::default(),
         top: None,
-        baseline_path: opts.dupes_baseline,
+        baseline_path: opts.duplication_baseline,
         save_baseline_path: None,
-        run: dupes,
+        run: duplication,
         trace: None,
         changed_since: opts.changed_since,
         diff_index: None,
@@ -683,13 +688,13 @@ fn build_combined_dupes_options<'a>(
 /// place of its own duplicate detection. This mirrors the gate of the
 /// programmatic combined runner (`should_precompute_duplication_for_combined_health`).
 ///
-/// The report must cover the same files with the same duplicates config:
+/// The report must cover the same files with the same duplication config:
 /// - dead code, duplication and health share one file walk (all production
 ///   modes match, and the dead-code pass runs);
 /// - no `--changed-since`, because duplication then runs a focused detection;
 /// - no workspace scope, because health then detects over the scoped files.
-fn health_can_reuse_dupes_report(opts: &CombinedOptions<'_>) -> bool {
-    check_dupes_schedule(opts) == CheckDupesSchedule::DupesOnCheckParse
+fn health_can_reuse_duplication_report(opts: &CombinedOptions<'_>) -> bool {
+    check_duplication_schedule(opts) == CheckDuplicationSchedule::DuplicationOnCheckParse
         && opts.changed_since.is_none()
         && opts.workspace.is_none()
         && opts.changed_workspaces.is_none()
@@ -796,7 +801,7 @@ mod tests {
 
     use super::orientation::is_non_production_path;
     use super::resolve_analyses;
-    use super::{CheckDupesSchedule, check_dupes_schedule};
+    use super::{CheckDuplicationSchedule, check_duplication_schedule};
 
     static TEST_CONFIG_PATH: Option<PathBuf> = None;
 
@@ -842,7 +847,7 @@ mod tests {
     /// dead-code analysis. `architecture` in `--skip` keeps it.
     #[test]
     fn resolve_analyses_table_for_every_only_and_skip_list() {
-        use AnalysisKind::{Architecture as A, DeadCode as D, Dupes as U, Health as H};
+        use AnalysisKind::{Architecture as A, DeadCode as D, Duplication as U, Health as H};
         type Row = (
             &'static [AnalysisKind],
             &'static [AnalysisKind],
@@ -972,7 +977,7 @@ mod tests {
             flags: fallow_types::flag_set!(CombinedFlags {
                 QUIET: true,
                 RUN_CHECK: true,
-                RUN_DUPES: true,
+                RUN_DUPLICATION: true,
                 RUN_HEALTH: true,
             }),
             threads: 1,
@@ -980,12 +985,12 @@ mod tests {
             changed_since: None,
             baseline: None,
             save_baseline: None,
-            dupes_baseline: None,
+            duplication_baseline: None,
             health_baseline: None,
             health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
             production_dead_code: None,
             production_health: None,
-            production_dupes: None,
+            production_duplication: None,
             run: combined_run(&[]),
             workspace: None,
             changed_workspaces: None,
@@ -1011,18 +1016,24 @@ mod tests {
     }
 
     #[test]
-    fn dupes_run_on_the_check_parse_only_when_health_shares_the_parse() {
+    fn duplication_run_on_the_check_parse_only_when_health_shares_the_parse() {
         let mut opts = test_combined_options();
-        let on_check_parse = CheckDupesSchedule::DupesOnCheckParse;
+        let on_check_parse = CheckDuplicationSchedule::DuplicationOnCheckParse;
 
-        assert_eq!(check_dupes_schedule(&opts), on_check_parse);
+        assert_eq!(check_duplication_schedule(&opts), on_check_parse);
 
         opts.flags = opts.flags.without(CombinedFlags::RUN_HEALTH);
-        assert_eq!(check_dupes_schedule(&opts), CheckDupesSchedule::Concurrent);
+        assert_eq!(
+            check_duplication_schedule(&opts),
+            CheckDuplicationSchedule::Concurrent
+        );
 
         opts.flags = opts.flags.with(CombinedFlags::RUN_HEALTH);
         opts.run = combined_run(&[(Some(fallow_config::PlannedAnalysis::Duplication), true)]);
-        assert_eq!(check_dupes_schedule(&opts), CheckDupesSchedule::Concurrent);
+        assert_eq!(
+            check_duplication_schedule(&opts),
+            CheckDuplicationSchedule::Concurrent
+        );
 
         opts.run = combined_run(&[
             (None, true),
@@ -1030,7 +1041,7 @@ mod tests {
             (Some(fallow_config::PlannedAnalysis::Health), false),
             (Some(fallow_config::PlannedAnalysis::Duplication), false),
         ]);
-        assert_eq!(check_dupes_schedule(&opts), on_check_parse);
+        assert_eq!(check_duplication_schedule(&opts), on_check_parse);
     }
 
     /// A combined run with every analysis and the given production modes: of

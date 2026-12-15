@@ -32,10 +32,10 @@ export const FAST_BENCHMARKS = [
     ],
   },
   {
-    label: "engine dupes detect",
-    cache_key: "engine-dupes-detect",
+    label: "engine duplication detect",
+    cache_key: "engine-duplication-detect",
     package: "fallow-engine",
-    bench: "dupes_detect",
+    bench: "duplication_detect",
     paths: ["crates/engine/", "crates/extract/", "crates/io/", "crates/types/"],
   },
   {

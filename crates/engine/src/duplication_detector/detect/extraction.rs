@@ -314,8 +314,8 @@ mod tests {
     use super::super::lcp::build_lcp;
     use super::super::suffix_array::build_suffix_array;
     use super::*;
-    use crate::duplicates::normalize::HashedToken;
-    use crate::duplicates::tokenize::{FileTokens, SourceToken, TokenKind};
+    use crate::duplication::normalize::HashedToken;
+    use crate::duplication::tokenize::{FileTokens, SourceToken, TokenKind};
 
     /// Token value that the test files mark as a boundary token.
     const BOUNDARY_TOKEN: u32 = 0;
@@ -329,7 +329,7 @@ mod tests {
                 } else {
                     TokenKind::Identifier(
                         format!("t{token}"),
-                        crate::duplicates::tokenize::IdentifierRole::Local,
+                        crate::duplication::tokenize::IdentifierRole::Local,
                     )
                 },
                 span: Span::new(0, 1),

@@ -351,10 +351,10 @@ fn older_envelope_without_the_new_members_keeps_the_earlier_rule() {
 /// Only health reports the remaining count. Dead code and duplication do not
 /// emit it.
 #[test]
-fn dead_code_and_dupes_do_not_emit_the_remaining_count() {
+fn dead_code_and_duplication_do_not_emit_the_remaining_count() {
     let dir = project();
     let root = dir.path();
-    for command in ["dead-code", "dupes"] {
+    for command in ["dead-code", "duplication"] {
         let path = root
             .join(format!("{command}-baseline.json"))
             .display()

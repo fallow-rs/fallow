@@ -26,7 +26,7 @@ impl WorkspaceDiagnosticKind {
     /// The config setting and the entry of a config entry that had no effect
     /// in the run: an unmatched pattern (`ignoreDependencies`,
     /// `ignoreFindings`, `circularDependencies.allow`, `ignoreExports`,
-    /// `duplicates.ignore`, `health.ignore`) or a redundant entry (`entry`,
+    /// `duplication.ignore`, `health.ignore`) or a redundant entry (`entry`,
     /// `ignoreDependencies`, `ignorePatterns`). `None` for every other kind.
     ///
     /// The human note, the SARIF configuration notifications, the Markdown
@@ -53,8 +53,8 @@ impl WorkspaceDiagnosticKind {
             | Self::IgnoreExportsNameUnmatched { pattern, .. } => {
                 Some(("ignoreExports", pattern.as_str()))
             }
-            Self::DuplicatesIgnoreUnmatched { pattern } => {
-                Some(("duplicates.ignore", pattern.as_str()))
+            Self::DuplicationIgnoreUnmatched { pattern } => {
+                Some(("duplication.ignore", pattern.as_str()))
             }
             Self::HealthIgnoreUnmatched { pattern } => Some(("health.ignore", pattern.as_str())),
             _ => None,
@@ -194,8 +194,8 @@ pub(super) fn config_entry_message(kind: &WorkspaceDiagnosticKind) -> String {
              in this run, so it has no effect. Fix the name if the export was renamed, or \
              remove it from the config."
         ),
-        WorkspaceDiagnosticKind::DuplicatesIgnoreUnmatched { pattern } => format!(
-            "duplicates.ignore glob '{pattern}' matched no file in this run, so it has no \
+        WorkspaceDiagnosticKind::DuplicationIgnoreUnmatched { pattern } => format!(
+            "duplication.ignore glob '{pattern}' matched no file in this run, so it has no \
              effect. A glob is relative to the project root. Fix the glob, or remove it from \
              the config."
         ),

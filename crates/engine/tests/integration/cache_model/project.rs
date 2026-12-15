@@ -5,7 +5,7 @@ use std::fs::{FileTimes, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use fallow_config::{DuplicatesConfig, FallowConfig, OutputFormat, ResolvedConfig};
+use fallow_config::{DuplicationConfig, FallowConfig, OutputFormat, ResolvedConfig};
 
 /// The first modification time that the clock gives. It is far in the past,
 /// so every timestamp looks settled to the caches. That is the hard case: a
@@ -24,7 +24,7 @@ pub struct Options {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Observation {
     pub analysis: serde_json::Value,
-    pub dupes: serde_json::Value,
+    pub duplication: serde_json::Value,
 }
 
 /// A project in a temporary directory.
@@ -125,14 +125,14 @@ impl Project {
         let raw = FallowConfig {
             production: self.options.production.into(),
             ignore_patterns: self.options.ignore_patterns.clone(),
-            duplicates: DuplicatesConfig {
+            duplication: DuplicationConfig {
                 min_tokens: 20,
                 min_lines: 3,
                 // The token cache turns on only above a corpus size. A
                 // template is small, so the threshold is zero to put the
-                // dupes cache under test.
+                // duplication cache under test.
                 min_corpus_size_for_token_cache: 0,
-                ..DuplicatesConfig::default()
+                ..DuplicationConfig::default()
             },
             ..FallowConfig::default()
         };
@@ -176,15 +176,15 @@ impl Project {
                 .results;
         let files = fallow_core::discover::discover_files(&config);
         let cache_dir = (!no_cache).then_some(config.cache_dir.as_path());
-        let dupes = fallow_engine::duplicates::find_duplicates_with_defaults(
+        let duplication = fallow_engine::duplication::find_duplication_with_defaults(
             &config.root,
             &files,
-            &config.duplicates,
+            &config.duplication,
             cache_dir,
         );
         Observation {
             analysis: serde_json::to_value(&analysis).expect("serialize analysis"),
-            dupes: serde_json::to_value(&dupes.report).expect("serialize dupes"),
+            duplication: serde_json::to_value(&duplication.report).expect("serialize duplication"),
         }
     }
 

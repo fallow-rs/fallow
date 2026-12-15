@@ -96,9 +96,9 @@ pub fn audit_run_notices(result: &crate::audit::AuditResult) -> Vec<WorkspaceDia
             .as_ref()
             .map(|check| check.workspace_diagnostics.as_slice()),
         result
-            .dupes
+            .duplication
             .as_ref()
-            .map(|dupes| dupes.workspace_diagnostics.as_slice()),
+            .map(|duplication| duplication.workspace_diagnostics.as_slice()),
         result
             .health
             .as_ref()

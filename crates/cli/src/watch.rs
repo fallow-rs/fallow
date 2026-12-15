@@ -1614,7 +1614,7 @@ mod tests {
             effect: fallow_config::EffectConfig::default(),
             test_only_exports: fallow_config::TestOnlyExportsConfig::default(),
             low_signal_tests: fallow_config::LowSignalTestsConfig::default(),
-            duplicates: fallow_config::DuplicatesConfig::default(),
+            duplication: fallow_config::DuplicationConfig::default(),
             similar_code: fallow_config::SimilarCodeConfig::default(),
             mutation: fallow_config::MutationConfig::default(),
             health: fallow_config::HealthConfig::default(),

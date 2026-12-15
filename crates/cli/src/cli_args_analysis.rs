@@ -10,7 +10,7 @@ pub struct CheckArgs {
 
     /// Also run duplication analysis and cross-reference clone groups with dead code.
     #[arg(long, help_heading = "Scope")]
-    pub include_dupes: bool,
+    pub include_duplication: bool,
 
     /// Trace why an export is used or unused (format: `FILE:EXPORT_NAME`).
     #[arg(long, value_name = "FILE:EXPORT", help_heading = "Tracing")]
@@ -323,12 +323,12 @@ pub struct ListArgs {
     clippy::struct_excessive_bools,
     reason = "clap needs one field per command line flag"
 )]
-pub struct DupesArgs {
+pub struct DuplicationArgs {
     /// Match exact tokens (default), local renames (structural) or all names
     /// and literals (loose). The v3 aliases strict, mild, weak and semantic
     /// are deprecated.
     #[arg(long, help_heading = "Detection")]
-    pub mode: Option<DupesMode>,
+    pub mode: Option<DuplicationMode>,
 
     /// Enable function-scoped near-miss clone detection.
     #[arg(long, help_heading = "Detection")]
@@ -376,7 +376,7 @@ pub struct DupesArgs {
     pub ignore_symlinks: bool,
 
     /// Include symlinked clone instances, overriding
-    /// `duplicates.ignoreSymlinks: true` in the config file.
+    /// `duplication.ignoreSymlinks: true` in the config file.
     #[arg(long, help_heading = "Detection", conflicts_with = "ignore_symlinks")]
     pub no_ignore_symlinks: bool,
 

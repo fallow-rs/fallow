@@ -207,7 +207,7 @@ fn create_clone_report_value() -> serde_json::Value {
             })
         })
         .collect();
-    json!({ "dupes": { "clone_groups": [{ "instances": instances }] } })
+    json!({ "duplication": { "clone_groups": [{ "instances": instances }] } })
 }
 
 fn component_output_strip_root_prefix_clone_report(c: &mut Criterion) {

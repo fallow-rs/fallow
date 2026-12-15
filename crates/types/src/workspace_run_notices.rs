@@ -82,15 +82,15 @@ mod tests {
     }
 
     #[test]
-    fn the_inert_dupes_baseline_message_names_the_key() {
+    fn the_inert_duplication_baseline_message_names_the_key() {
         assert_eq!(
             message(WorkspaceDiagnosticKind::InertFlag {
-                flag: "--dupes-baseline".to_owned(),
+                flag: "--duplication-baseline".to_owned(),
                 analysis: "duplication".to_owned(),
                 reason: "off-by-config".to_owned(),
-                key: Some("duplicates.enabled".to_owned()),
+                key: Some("duplication.enabled".to_owned()),
             }),
-            "--dupes-baseline has no effect: duplicates.enabled is false in the config, so the \
+            "--duplication-baseline has no effect: duplication.enabled is false in the config, so the \
              duplication analysis does not run."
         );
     }

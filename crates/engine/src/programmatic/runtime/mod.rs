@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::{
     dead_code::DeadCodeAnalysisArtifacts,
-    duplicates::DuplicationReport,
+    duplication::DuplicationReport,
     project_config::{self, ConfigFileOptions, ConfigLoadError},
     session::AnalysisSession,
 };
@@ -36,19 +36,23 @@ pub use audit::{AuditComparisonRun, AuditRequest, PreparedAudit};
 pub(crate) use audit::{analysis_options_for_audit, resolve_audit_run};
 pub use combined::run_combined;
 pub use combined::{
-    CheckDupesSchedule, CombinedPasses, CombinedPlan, CombinedRequest, CombinedResults,
+    CheckDuplicationSchedule, CombinedPasses, CombinedPlan, CombinedRequest, CombinedResults,
     SessionProject,
 };
 pub use config_baselines::CONFIG_BASELINE_MISSING;
 pub(crate) use config_baselines::RunBaselines;
-pub use dead_code::{DeadCodeRequest, DeadCodeRetention, DupesOnSharedParse, SessionDeadCode};
+pub use dead_code::{
+    DeadCodeRequest, DeadCodeRetention, DuplicationOnSharedParse, SessionDeadCode,
+};
 pub use dead_code::{
     run_architecture, run_boundary_violations, run_circular_dependencies, run_dead_code,
     run_dead_code_with_baseline,
 };
 pub use decision_surface::run_decision_surface;
-pub use duplication::run_dupes;
-pub use duplication::{CrossReferenceDupes, DupesRequest, DupesSource, PreparedDupes};
+pub use duplication::run_duplication;
+pub use duplication::{
+    CrossReferenceDuplication, DuplicationRequest, DuplicationSource, PreparedDuplication,
+};
 use fallow_output::runtime_output::HealthProgrammaticOutput;
 
 pub use feature_flags::run_feature_flags;
@@ -266,7 +270,7 @@ impl ProgrammaticHealthRunner for EngineHealthRunner {
                     readers: config_baselines::BaselineReaders {
                         dead_code: false,
                         health: true,
-                        dupes: false,
+                        duplication: false,
                     },
                     explicit_dead_code: None,
                 },

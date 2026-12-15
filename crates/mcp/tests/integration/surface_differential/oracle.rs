@@ -167,52 +167,53 @@ fn duplication_agrees(seed: u64) {
     let root = run.root().to_path_buf();
     let base = run.checkout.base.clone();
     let scratch = tempfile::tempdir().expect("scratch dir");
-    let baseline = empty_baseline(scratch.path(), "dupes");
+    let baseline = empty_baseline(scratch.path(), "duplication");
     let mut failures = Failures::default();
 
-    let reference = facts::duplication(&surfaces::cli(&root, &["dupes", "--no-cache"], &[]));
+    let reference = facts::duplication(&surfaces::cli(&root, &["duplication", "--no-cache"], &[]));
     failures.check(reference.families.len() >= 2, || {
         format!("the CLI reports fewer than two clone families: {reference:?}")
     });
 
     let mut candidates: Vec<(&str, Value)> = vec![
         (
-            "CLI `dupes --changed-since <base>`",
+            "CLI `duplication --changed-since <base>`",
             surfaces::cli(
                 &root,
-                &["dupes", "--no-cache", "--changed-since", &base],
+                &["duplication", "--no-cache", "--changed-since", &base],
                 &[],
             ),
         ),
         (
-            "CLI `dupes --baseline <empty>`",
+            "CLI `duplication --baseline <empty>`",
             surfaces::cli(
                 &root,
-                &["dupes", "--no-cache", "--baseline", &baseline],
+                &["duplication", "--no-cache", "--baseline", &baseline],
                 &[],
             ),
         ),
         (
             "CLI `audit --base <base>` duplication",
-            surfaces::cli(&root, &["audit", "--no-cache", "--base", &base], &[])["dupes"].clone(),
+            surfaces::cli(&root, &["audit", "--no-cache", "--base", &base], &[])["duplication"]
+                .clone(),
         ),
         (
-            "MCP `find_dupes`",
+            "MCP `find_duplication`",
             run.mcp
-                .call("find_dupes", &root, &json!({ "no_cache": true })),
+                .call("find_duplication", &root, &json!({ "no_cache": true })),
         ),
         (
-            "MCP `find_dupes` with `changed_since`",
+            "MCP `find_duplication` with `changed_since`",
             run.mcp.call(
-                "find_dupes",
+                "find_duplication",
                 &root,
                 &json!({ "no_cache": true, "changed_since": base }),
             ),
         ),
         (
-            "MCP `find_dupes` with `baseline` (CLI route)",
+            "MCP `find_duplication` with `baseline` (CLI route)",
             run.mcp.call(
-                "find_dupes",
+                "find_duplication",
                 &root,
                 &json!({ "no_cache": true, "baseline": baseline }),
             ),
@@ -220,7 +221,7 @@ fn duplication_agrees(seed: u64) {
         (
             "MCP `audit` duplication",
             run.mcp
-                .call("audit", &root, &json!({ "no_cache": true, "base": base }))["dupes"]
+                .call("audit", &root, &json!({ "no_cache": true, "base": base }))["duplication"]
                 .clone(),
         ),
         (

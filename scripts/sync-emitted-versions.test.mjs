@@ -273,7 +273,7 @@ test("the skill examples carry the schema_version the output schema gives", () =
     result.unidentified.map((site) => `${site.file}:${site.line} ${site.expected.reason}`),
     [],
   );
-  for (const kind of ["dead-code", "dupes", "combined", "audit", "health", "security"]) {
+  for (const kind of ["dead-code", "duplication", "combined", "audit", "health", "security"]) {
     assert.ok(
       result.sites.some((site) => site.kind === kind && site.path.length === 0),
       `the gate must cover the ${kind} example`,

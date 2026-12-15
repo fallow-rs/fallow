@@ -1087,11 +1087,11 @@ fn unmatched_config_pattern_kinds_are_advisory_root_notes() {
             "gone in src/a.ts",
         ),
         (
-            WorkspaceDiagnosticKind::DuplicatesIgnoreUnmatched {
+            WorkspaceDiagnosticKind::DuplicationIgnoreUnmatched {
                 pattern: "src/never/**".to_owned(),
             },
-            "duplicates-ignore-unmatched",
-            "duplicates.ignore",
+            "duplication-ignore-unmatched",
+            "duplication.ignore",
             "src/never/**",
         ),
         (

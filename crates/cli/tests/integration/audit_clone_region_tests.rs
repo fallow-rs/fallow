@@ -40,7 +40,7 @@ fn audit(repo: &Path, base: &str) -> (CommandOutput, serde_json::Value) {
         "--root",
         repo.to_str().unwrap(),
         "--only",
-        "dupes",
+        "duplication",
         "--base",
         base,
         "--no-cache",
@@ -58,10 +58,10 @@ fn regions(json: &serde_json::Value) -> &Vec<serde_json::Value> {
         .unwrap_or_else(|| panic!("expected duplication.clone_regions: {json}"))
 }
 
-/// The `ignoredClones` key of the only clone group of a `fallow dupes` run.
+/// The `ignoredClones` key of the only clone group of a `fallow duplication` run.
 fn only_ignore_key(repo: &Path) -> String {
     let output = run_fallow_raw(&[
-        "dupes",
+        "duplication",
         "--root",
         repo.to_str().unwrap(),
         "--no-cache",
@@ -142,7 +142,7 @@ fn ignored_outer_group_accepts_the_nested_paste() {
     fs::write(
         repo.join(".fallowrc.json"),
         format!(
-            r#"{{"rules":{{"introduced-clone-group":"error"}},"duplicates":{{"ignoredClones":["{key}"]}}}}"#
+            r#"{{"rules":{{"introduced-clone-group":"error"}},"duplication":{{"ignoredClones":["{key}"]}}}}"#
         ),
     )
     .unwrap();
@@ -223,7 +223,7 @@ fn accepted_clone_stays_accepted_after_an_edit_in_every_copy() {
     fs::write(
         repo.join(".fallowrc.json"),
         format!(
-            r#"{{"rules":{{"introduced-clone-group":"error"}},"duplicates":{{"ignoredClones":["{key}"]}}}}"#
+            r#"{{"rules":{{"introduced-clone-group":"error"}},"duplication":{{"ignoredClones":["{key}"]}}}}"#
         ),
     )
     .unwrap();
@@ -252,7 +252,7 @@ fn accepted_clone_stays_accepted_after_an_edit_in_every_copy() {
         "--root",
         repo.to_str().unwrap(),
         "--only",
-        "dupes",
+        "duplication",
         "--base",
         "HEAD~1",
         "--no-cache",
@@ -284,7 +284,7 @@ fn handler_with(extra: &str) -> String {
 
 /// The base holds one clone in `a.js` and `b.js`. The head writes `extra`
 /// into both copies. With `accept`, the base config accepts the base clone.
-/// With `min_lines`, the config sets `duplicates.minLines`.
+/// With `min_lines`, the config sets `duplication.minLines`.
 fn audit_after_block_in_every_copy(
     extra: &str,
     accept: bool,
@@ -296,7 +296,7 @@ fn audit_after_block_in_every_copy(
         fs::write(
             repo.join(".fallowrc.json"),
             format!(
-                r#"{{"rules":{{"introduced-clone-group":"error"}},"duplicates":{{"minLines":{min_lines}}}}}"#
+                r#"{{"rules":{{"introduced-clone-group":"error"}},"duplication":{{"minLines":{min_lines}}}}}"#
             ),
         )
         .unwrap();
@@ -309,7 +309,7 @@ fn audit_after_block_in_every_copy(
         fs::write(
             repo.join(".fallowrc.json"),
             format!(
-                r#"{{"rules":{{"introduced-clone-group":"error"}},"duplicates":{{"ignoredClones":["{key}"]}}}}"#
+                r#"{{"rules":{{"introduced-clone-group":"error"}},"duplication":{{"ignoredClones":["{key}"]}}}}"#
             ),
         )
         .unwrap();
@@ -353,7 +353,7 @@ fn large_block_in_every_copy_of_an_accepted_clone_gets_no_ignore_hint() {
 }
 
 /// Six new lines in every copy grow each copy by six lines. With the default
-/// `duplicates.minLines` (5), the six lines can be a clone alone, so the
+/// `duplication.minLines` (5), the six lines can be a clone alone, so the
 /// region is introduced. With `minLines: 8`, they cannot, so the region is
 /// `inherited-edited` and the gate passes.
 #[test]

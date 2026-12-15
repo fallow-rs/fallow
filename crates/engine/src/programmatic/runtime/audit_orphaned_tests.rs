@@ -1,7 +1,7 @@
 //! `run_audit` reports the unused code that a change creates outside the
 //! changed files, as `fallow audit --gate new-only` does.
 
-use crate::duplicates::EngineCloneMetadata;
+use crate::duplication::EngineCloneMetadata;
 use std::path::Path;
 
 use fallow_config::AuditGate;

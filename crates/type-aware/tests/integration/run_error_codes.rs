@@ -15,8 +15,8 @@ use fallow_engine::programmatic::AnalysisOptions;
 use fallow_engine::programmatic::{
     AuditOptions, CombinedOptions, ComplexityOptions, DeadCodeOptions, DuplicationOptions,
     FeatureFlagsOptions, FeatureFlagsRetirementOptions, ListBoundariesOptions, ProjectInfoOptions,
-    load_health_config, run_combined, run_dead_code, run_dupes, run_feature_flags, run_health,
-    run_list_boundaries, run_project_info,
+    load_health_config, run_combined, run_dead_code, run_duplication, run_feature_flags,
+    run_health, run_list_boundaries, run_project_info,
 };
 use fallow_mutation_runner::{MutationRunOptions, MutationRunScope, plan_mutation};
 use fallow_output::ProgrammaticError;
@@ -156,7 +156,7 @@ fn a_broken_config_keeps_the_code_of_each_route() {
 
     assert_pair("dead code", &dead_code(options.clone()), CONFIG_FAILED);
 
-    let duplication = run_dupes(&DuplicationOptions {
+    let duplication = run_duplication(&DuplicationOptions {
         analysis: options.clone(),
         ..DuplicationOptions::default()
     })
@@ -261,9 +261,9 @@ fn an_invalid_config_keeps_the_code_of_each_route() {
     .expect_err("health fails");
     assert_pair("health", &health, health_failed);
 
-    // `duplicates.enabled: false` leaves the health analysis alone.
+    // `duplication.enabled: false` leaves the health analysis alone.
     let dir = tempfile::tempdir().expect("tempdir");
-    let root = project(dir.path(), Some(r#"{"duplicates": {"enabled": false}}"#));
+    let root = project(dir.path(), Some(r#"{"duplication": {"enabled": false}}"#));
     write(&root, ".fallow/plugins/escape.json", TRAVERSAL_PLUGIN);
     let combined = run_combined(&CombinedOptions {
         analysis: analysis(&root),

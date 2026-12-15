@@ -377,7 +377,7 @@ mod tests {
         for config in [
             r#"{ "codeowners": "linked/CODEOWNERS" }"#,
             r#"{ "health": { "coverage": "linked/coverage-final.json" } }"#,
-            r#"{ "baselines": { "dupes": "linked/dupes.json" } }"#,
+            r#"{ "baselines": { "duplication": "linked/duplication.json" } }"#,
         ] {
             let (_dir, root) = project(config);
             std::os::unix::fs::symlink(outside.path(), root.join("linked")).expect("link");

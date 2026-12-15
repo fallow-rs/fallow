@@ -130,7 +130,7 @@ fn workflow_for_mcp_tool(tool: &str) -> (Workflow, AnalysisMode) {
             Workflow::DeadCode
         }
         "check_architecture" => Workflow::Architecture,
-        "find_dupes" | "trace_clone" => Workflow::Dupes,
+        "find_duplication" | "trace_clone" => Workflow::Duplication,
         "check_health" => Workflow::Health,
         "audit" => Workflow::Audit,
         "feature_flags" => Workflow::CodeQualityReview,
@@ -169,7 +169,7 @@ mod tests {
             "decision_surface",
             "fallow_explain",
             "feature_flags",
-            "find_dupes",
+            "find_duplication",
             "list_boundaries",
             "project_info",
             "trace_clone",

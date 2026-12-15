@@ -12,7 +12,7 @@ pub const ENVELOPE_VERSION_REFS: &[(&str, &str)] = &[
     ("CombinedOutput", "CombinedSchemaVersion"),
     ("CoverageAnalyzeOutput", "CoverageAnalyzeSchemaVersion"),
     ("CrossRepoImpactReport", "CrossRepoImpactSchemaVersion"),
-    ("DupesOutput", "DupesSchemaVersion"),
+    ("DuplicationOutput", "DuplicationSchemaVersion"),
     ("FeatureFlagsOutput", "FeatureFlagsSchemaVersion"),
     ("HealthOutput", "HealthSchemaVersion"),
     ("ImpactReport", "ImpactReportSchemaVersion"),
@@ -21,6 +21,9 @@ pub const ENVELOPE_VERSION_REFS: &[(&str, &str)] = &[
     ("SecuritySummaryOutput", "SecuritySchemaVersion"),
     ("DoctorOutput", "DoctorSchemaVersion"),
     ("TypeAwareStatusOutput", "TypeAwareStatusSchemaVersion"),
-    ("CombinedDupesSection", "DupesSectionSchemaVersion"),
+    (
+        "CombinedDuplicationSection",
+        "DuplicationSectionSchemaVersion",
+    ),
     ("HealthReportSection", "HealthSchemaVersion"),
 ];

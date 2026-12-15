@@ -18,7 +18,7 @@ use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use fallow_config::DetectionMode as DuplicationMode;
 use fallow_engine::programmatic::{
     AuditOptions, ComplexityOptions, DeadCodeOptions, DuplicationOptions, EngineHealthRunner,
-    run_audit, run_dead_code, run_dupes, run_health_with_runner,
+    run_audit, run_dead_code, run_duplication, run_health_with_runner,
 };
 use fallow_extract::parse_all_files;
 use tempfile::TempDir;
@@ -351,7 +351,11 @@ fn create_duplication_project() -> CommandInput {
     write_file(
         &root,
         "package.json",
-        package_json("bench-next-route-callback-dupes", &[("next", "15.0.0")], ""),
+        package_json(
+            "bench-next-route-callback-duplication",
+            &[("next", "15.0.0")],
+            "",
+        ),
     );
     let route_body = r#"
 const validateRequest = (request: Request): string => {
@@ -791,7 +795,7 @@ fn run_programmatic_combined(input: &CommandInput) {
     };
 
     let _ = run_dead_code(&dead_code).expect("combined dead-code succeeds");
-    let _ = run_dupes(&duplication).expect("combined duplication succeeds");
+    let _ = run_duplication(&duplication).expect("combined duplication succeeds");
     let _ = run_health_with_runner(&health, &EngineHealthRunner).expect("combined health succeeds");
 }
 
@@ -946,7 +950,7 @@ fn editor_workspace_repeated_session_analysis(c: &mut Criterion) {
             |input| {
                 input
                     .session
-                    .analyze_project_with(&input.session.config().duplicates, true)
+                    .analyze_project_with(&input.session.config().duplication, true)
             },
             BatchSize::LargeInput,
         );
@@ -968,7 +972,7 @@ fn duplication_next_route_callbacks_repeated_auth(c: &mut Criterion) {
                         min_occurrences: Some(2),
                         ..DuplicationOptions::default()
                     };
-                    run_dupes(&options)
+                    run_duplication(&options)
                 },
                 BatchSize::LargeInput,
             );

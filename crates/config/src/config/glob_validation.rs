@@ -1,7 +1,7 @@
 //! Validation of user-supplied glob patterns from the config file.
 //!
 //! Fallow accepts filesystem glob patterns in several config fields (`entry`,
-//! `ignorePatterns`, `ignoreFindings`, `dynamicallyLoaded`, `duplicates.ignore`,
+//! `ignorePatterns`, `ignoreFindings`, `dynamicallyLoaded`, `duplication.ignore`,
 //! `mutation.include`, `mutation.ignore`, `health.ignore`,
 //! `health.thresholdOverrides[].files`, `boundaries.zones[].patterns`,
 //! `overrides[].files`, `ignoreExports[].file`, `ignoreCatalogReferences[].consumer`).
@@ -488,7 +488,7 @@ pub fn literal_dir_glob(dir: &str, tail: &str) -> String {
 /// glob; return the compiled glob on success.
 ///
 /// `field` is the dotted-path name of the config field the pattern came from
-/// (e.g. `"entry"`, `"ignorePatterns"`, `"duplicates.ignore"`); it appears
+/// (e.g. `"entry"`, `"ignorePatterns"`, `"duplication.ignore"`); it appears
 /// verbatim in the error message so users can locate the bad value.
 ///
 /// # Errors
@@ -1429,8 +1429,8 @@ mod tests {
 
     #[test]
     fn field_name_in_error_message() {
-        let err = compile_user_glob("../oops", "duplicates.ignore").unwrap_err();
-        assert!(err.to_string().starts_with("duplicates.ignore:"));
+        let err = compile_user_glob("../oops", "duplication.ignore").unwrap_err();
+        assert!(err.to_string().starts_with("duplication.ignore:"));
     }
 
     /// `ignorePatterns` accepts an empty pattern, so `ignoreFindings` rejecting it

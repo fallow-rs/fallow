@@ -5,8 +5,8 @@ pub mod ci;
 pub(crate) mod codeclimate;
 mod compact;
 pub(crate) mod config_pattern_text;
-pub mod dupes_grouping;
-mod dupes_json;
+pub mod duplication_grouping;
+mod duplication_json;
 pub(crate) mod gate_outcome_text;
 pub mod github;
 pub mod github_annotations;
@@ -26,16 +26,16 @@ pub(crate) mod suggestions;
 #[cfg(test)]
 mod test_helpers;
 
-use fallow_engine::duplicates::EngineCloneMetadata;
+use fallow_engine::duplication::EngineCloneMetadata;
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
 
 use fallow_config::{OutputFormat, RulesConfig, Severity};
-use fallow_output::dupes_output::DuplicationGrouping;
+use fallow_output::duplication_output::DuplicationGrouping;
 #[cfg(test)]
 use fallow_output::normalize_uri;
-use fallow_types::duplicates::DuplicationReport;
+use fallow_types::duplication::DuplicationReport;
 use fallow_types::results::AnalysisResults;
 use fallow_types::semantic::SemanticSymbolImpact;
 use fallow_types::trace::{
@@ -47,7 +47,7 @@ use crate::{exit_codes::exit_invalid_input, report::sink::outln};
 pub(crate) use fallow_output::host::{colorize, format_bytes, sink};
 pub use fallow_output::strip_root_prefix;
 pub use grouping::OwnershipResolver;
-pub(crate) use human::dupes::MAX_CLONE_GROUPS;
+pub(crate) use human::duplication::MAX_CLONE_GROUPS;
 pub(crate) use human::health::{render_health_score, render_health_trend};
 #[cfg(feature = "mutation")]
 pub(crate) use human::{build_section_header, format_path};
@@ -132,7 +132,7 @@ fallow_types::flag_set! {
         /// instead of being silently omitted. Defaults `false` for non-css callers.
         CSS_REQUESTED,
         /// Duplication JSON only: whether each clone instance carries its verbatim
-        /// source text. `false` is `fallow dupes --no-fragments`. Every other
+        /// source text. `false` is `fallow duplication --no-fragments`. Every other
         /// renderer and analysis ignores it.
         INCLUDE_FRAGMENTS,
     }
@@ -391,7 +391,7 @@ fn run_fails(ctx: &ReportContext<'_>) -> bool {
 /// Whether a gate of a duplication run fails it, for the mark of the human
 /// status line.
 ///
-/// `dupes` has no default rule: a run that armed no gate has no gate
+/// `duplication` has no default rule: a run that armed no gate has no gate
 /// outcomes and always exits 0, so clones then show the warning mark.
 fn duplication_run_fails(ctx: &ReportContext<'_>) -> bool {
     ctx.gate_outcomes
@@ -798,14 +798,14 @@ pub(crate) fn print_duplication_report(
     output: OutputFormat,
 ) -> ExitCode {
     if let Some(ref resolver) = ctx.group_by {
-        let grouping = dupes_grouping::build_duplication_grouping(report, ctx.root, resolver);
+        let grouping = duplication_grouping::build_duplication_grouping(report, ctx.root, resolver);
         return print_grouped_duplication_report(report, &grouping, ctx, output, resolver);
     }
 
     match output {
         OutputFormat::Human => {
             if ctx.flags.contains(ReportContextFlags::SUMMARY) {
-                human::dupes::print_duplication_summary(
+                human::duplication::print_duplication_summary(
                     report,
                     ctx.elapsed,
                     ctx.flags.contains(ReportContextFlags::QUIET),
@@ -852,10 +852,10 @@ pub(crate) fn print_duplication_report(
         }
         OutputFormat::CodeClimate => codeclimate::print_duplication_codeclimate(report, ctx.root),
         OutputFormat::GithubAnnotations => {
-            print_dupes_github_format(report, ctx, GithubTarget::Annotations)
+            print_duplication_github_format(report, ctx, GithubTarget::Annotations)
         }
         OutputFormat::GithubSummary => {
-            print_dupes_github_format(report, ctx, GithubTarget::Summary)
+            print_duplication_github_format(report, ctx, GithubTarget::Summary)
         }
         ci_format => print_duplication_ci_comment(report, ctx.root, ci_format, ctx, None),
     }
@@ -863,7 +863,7 @@ pub(crate) fn print_duplication_report(
 
 /// Render duplication results in a GitHub-native format from the same JSON
 /// envelope `--format json` serializes.
-fn print_dupes_github_format(
+fn print_duplication_github_format(
     report: &DuplicationReport,
     ctx: &ReportContext<'_>,
     target: GithubTarget,
@@ -882,7 +882,7 @@ fn print_dupes_github_format(
         ctx.workspace_diagnostics,
     ) {
         Ok(envelope) => print_github_format(
-            github_annotations::EnvelopeKind::Dupes,
+            github_annotations::EnvelopeKind::Duplication,
             &envelope,
             ctx.root,
             target,
@@ -902,9 +902,9 @@ fn print_duplication_ci_comment(
     ctx: &ReportContext<'_>,
     grouping_dropped: Option<&str>,
 ) -> ExitCode {
-    let issues = fallow_output::dupes_output::build_duplication_codeclimate::<EngineCloneMetadata>(
-        report, root,
-    );
+    let issues = fallow_output::duplication_output::build_duplication_codeclimate::<
+        EngineCloneMetadata,
+    >(report, root);
     let advisory =
         baseline_advisory_text::advisory_line_for_staleness(ctx.baseline_staleness.as_ref());
     let requests = crate::requests::request_outcomes();
@@ -916,7 +916,7 @@ fn print_duplication_ci_comment(
         grouping_dropped,
     );
     print_ci_comment_format_with_status(
-        "dupes",
+        "duplication",
         &issues,
         output,
         None,
@@ -989,11 +989,11 @@ fn print_grouped_duplication_report(
         // can act on it is the one reading the job log (issue #2691).
         OutputFormat::GithubAnnotations => {
             note_dropped_grouping(Some(grouping.mode), output);
-            print_dupes_github_format(report, ctx, GithubTarget::Annotations)
+            print_duplication_github_format(report, ctx, GithubTarget::Annotations)
         }
         OutputFormat::GithubSummary => {
             note_dropped_grouping(Some(grouping.mode), output);
-            print_dupes_github_format(report, ctx, GithubTarget::Summary)
+            print_duplication_github_format(report, ctx, GithubTarget::Summary)
         }
         OutputFormat::Compact => {
             compact::print_duplication_compact(report, ctx.root);

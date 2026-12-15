@@ -2,7 +2,7 @@ use crate::report::sink::outln;
 use std::path::Path;
 
 use fallow_output::grouped_output::ResultGroup;
-use fallow_types::duplicates::DuplicationReport;
+use fallow_types::duplication::DuplicationReport;
 use fallow_types::results::AnalysisResults;
 
 use super::OwnershipResolver;
@@ -128,11 +128,11 @@ pub fn print_saved_markdown(
 /// The sections of a saved envelope that its markdown document reads.
 enum SavedMarkdown {
     DeadCode(SavedDeadCode),
-    Dupes(DuplicationReport),
+    Duplication(DuplicationReport),
     Health(SavedHealth),
     Combined {
         check: Option<SavedDeadCode>,
-        dupes: Option<Box<DuplicationReport>>,
+        duplication: Option<Box<DuplicationReport>>,
         health: Option<Box<fallow_output::HealthReport>>,
     },
 }
@@ -166,7 +166,10 @@ impl SavedMarkdown {
             EnvelopeKind::DeadCode | EnvelopeKind::Architecture => Ok(Self::DeadCode(
                 SavedDeadCode::parse(envelope, envelope, root, resolver, None)?,
             )),
-            EnvelopeKind::Dupes => Ok(Self::Dupes(parse_saved(envelope, "dupes envelope")?)),
+            EnvelopeKind::Duplication => Ok(Self::Duplication(parse_saved(
+                envelope,
+                "duplication envelope",
+            )?)),
             EnvelopeKind::Health => Ok(Self::Health(SavedHealth {
                 report: Box::new(parse_saved(envelope, "health envelope")?),
                 groups: fallow_output::build_health_groups_markdown(envelope, ""),
@@ -182,7 +185,7 @@ impl SavedMarkdown {
     fn print(&self, root: &Path) {
         match self {
             Self::DeadCode(check) => check.print(root),
-            Self::Dupes(report) => print_duplication_markdown(report, root),
+            Self::Duplication(report) => print_duplication_markdown(report, root),
             Self::Health(health) => {
                 print_health_markdown(&health.report, root);
                 if !health.groups.is_empty() {
@@ -192,13 +195,13 @@ impl SavedMarkdown {
             }
             Self::Combined {
                 check,
-                dupes,
+                duplication,
                 health,
             } => {
                 if let Some(check) = check {
                     check.print(root);
                 }
-                if let Some(report) = dupes {
+                if let Some(report) = duplication {
                     print_duplication_markdown(report, root);
                 }
                 if let Some(report) = health {
@@ -260,15 +263,15 @@ fn parse_saved_combined(
     let check = present_section(envelope, "/check")
         .map(|section| SavedDeadCode::parse(section, envelope, root, None, Some("dead-code")))
         .transpose()?;
-    let dupes = present_section(envelope, "/dupes")
-        .map(|section| parse_saved(section, "section `/dupes`").map(Box::new))
+    let duplication = present_section(envelope, "/duplication")
+        .map(|section| parse_saved(section, "section `/duplication`").map(Box::new))
         .transpose()?;
     let health = present_section(envelope, "/health")
         .map(|section| parse_saved(section, "section `/health`").map(Box::new))
         .transpose()?;
     Ok(SavedMarkdown::Combined {
         check,
-        dupes,
+        duplication,
         health,
     })
 }
@@ -308,7 +311,7 @@ pub fn saved_markdown_unsupported(kind: EnvelopeKind) -> String {
         EnvelopeKind::Fix => "fix",
         EnvelopeKind::DeadCode => "dead-code",
         EnvelopeKind::Architecture => "architecture",
-        EnvelopeKind::Dupes => "dupes",
+        EnvelopeKind::Duplication => "duplication",
         EnvelopeKind::Health => "health",
         EnvelopeKind::Combined => "combined",
     };

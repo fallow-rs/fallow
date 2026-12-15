@@ -407,6 +407,7 @@ fn option_spellings(arg: &clap::Arg) -> Vec<String> {
 /// The optional root path would otherwise accept a removed command as a file.
 fn removed_command(name: &str) -> Option<&'static str> {
     Some(match name {
+        "dupes" => "Use `fallow duplication`.",
         "check" => "Use `fallow dead-code`.",
         "review" => "Use `fallow audit --brief`.",
         "setup-hooks" => {
@@ -436,7 +437,10 @@ fn migration_error(error: clap::Error) -> clap::Error {
         "--health-baseline" => {
             "Use `fallow health --baseline`, `fallow audit --health-baseline` or `baselines.health`.".to_owned()
         }
-        "--dupes-baseline" => "Use `fallow dupes --baseline`, `fallow audit --dupes-baseline` or `baselines.dupes`.".to_owned(),
+        "--include-dupes" | "--production-dupes" => {
+            format!("Use `{}`.", flag.replace("dupes", "duplication"))
+        }
+        "--dupes-baseline" | "--duplication-baseline" => "Use `fallow duplication --baseline`, `fallow audit --duplication-baseline`, `fallow baselines prune --duplication-baseline` or `baselines.duplication`.".to_owned(),
         "--score" | "--trend" | "--trend-from" | "--coverage" | "--coverage-root"
         | "--save-snapshot" | "--churn-file"
             if error.kind() == ErrorKind::UnknownArgument =>
@@ -448,6 +452,13 @@ fn migration_error(error: clap::Error) -> clap::Error {
             return clap::Error::raw(
                 ErrorKind::InvalidValue,
                 format!("`{flag} check` was removed. Use `{flag} dead-code`."),
+            );
+        }
+        "--only-analyses" | "--skip-analyses" | "--only" | "--skip" | "--kind" | "--for" if matches!(error.get(ContextKind::InvalidValue), Some(ContextValue::String(value)) if value == "dupes") =>
+        {
+            return clap::Error::raw(
+                ErrorKind::InvalidValue,
+                format!("`{flag} dupes` was removed. Use `{flag} duplication`."),
             );
         }
         "--only-analyses" | "--skip-analyses" | "--only" | "--skip" if error.kind() == ErrorKind::InvalidValue => {
@@ -470,7 +481,7 @@ fn migration_error(error: clap::Error) -> clap::Error {
         | "--dupes-no-ignore-imports"
         | "--dupes-ignore-symlinks"
         | "--dupes-no-ignore-symlinks" => {
-            format!("Use `fallow dupes --{}`.", &flag["--dupes-".len()..])
+            format!("Use `fallow duplication --{}`.", &flag["--dupes-".len()..])
         }
         _ => return error,
     };
@@ -1003,7 +1014,7 @@ fn json_file_without_report_error(cli: &Cli) -> Option<&'static str> {
         {
             Some(TRACE_JSON_FILE_MESSAGE)
         }
-        Some(Command::Dupes(args)) if args.trace.is_some() => Some(TRACE_JSON_FILE_MESSAGE),
+        Some(Command::Duplication(args)) if args.trace.is_some() => Some(TRACE_JSON_FILE_MESSAGE),
         Some(Command::Audit(args))
             if args.walkthrough_guide || args.walkthrough || args.walkthrough_file.is_some() =>
         {
@@ -1064,11 +1075,11 @@ fn global_filter_error(cli: &Cli) -> Option<&'static str> {
             "Use --only-analyses or --skip-analyses on the bare run, after `audit` or after `config --resolved`. For baselines, pass --only-analyses after `baselines prune`.",
         );
     }
-    if (cli.production_dead_code || cli.production_health || cli.production_dupes)
+    if (cli.production_dead_code || cli.production_health || cli.production_duplication)
         && cli.command.is_some()
     {
         return Some(
-            "--production-dead-code, --production-health, and --production-dupes can only be used without a subcommand. For audit, pass them after `audit`",
+            "--production-dead-code, --production-health, and --production-duplication can only be used without a subcommand. For audit, pass them after `audit`",
         );
     }
     if !cli.only.is_empty() && !cli.skip.is_empty() {
@@ -1214,7 +1225,12 @@ mod tests {
     #[test]
     fn a_bare_run_without_the_reading_analysis_rejects_its_option() {
         for args in [
-            &["--only", "dupes", "--type-aware-project", "tsconfig.json"][..],
+            &[
+                "--only",
+                "duplication",
+                "--type-aware-project",
+                "tsconfig.json",
+            ][..],
             &[
                 "--skip",
                 "dead-code,architecture,health",

@@ -45,17 +45,17 @@ impl DuplicationScope {
                 flags.mode(analysis)
             }
         };
-        if mode(ProductionAnalysis::Dupes) == mode(ProductionAnalysis::DeadCode) {
+        if mode(ProductionAnalysis::Duplication) == mode(ProductionAnalysis::DeadCode) {
             return Self::SameAsSession;
         }
-        let dupes = ConfigFile {
+        let duplication = ConfigFile {
             config: file.config.clone(),
             path: file.path.clone(),
             chain: file.chain.clone(),
         }
-        .for_analysis(ProductionAnalysis::Dupes, flags);
+        .for_analysis(ProductionAnalysis::Duplication, flags);
         Self::Own {
-            config: Box::new(dupes.config),
+            config: Box::new(duplication.config),
             options,
             env: Box::new(env.clone()),
             given: Box::default(),
@@ -112,7 +112,7 @@ pub fn config_for_project_with_load_options(
 /// resolution, so the rules that production mode turns off are off, as with
 /// the CLI `--production` flag. The config holds the production mode of dead
 /// code. Duplication in a session of this config uses its own production mode,
-/// as `fallow dupes` does.
+/// as `fallow duplication` does.
 ///
 /// # Errors
 ///

@@ -1,10 +1,10 @@
 //! Duplication statistics for a report or a group of files.
 
-use fallow_types::duplicates::{CloneGroup, CloneInstance, DuplicationStats};
+use fallow_types::duplication::{CloneGroup, CloneInstance, DuplicationStats};
 use rustc_hash::FxHashMap;
 use std::path::Path;
 
-/// A clone group that a `duplicates.ignoredClones` entry hid from the report.
+/// A clone group that a `duplication.ignoredClones` entry hid from the report.
 ///
 /// The audit reads these groups, so an accepted clone stays accepted when a
 /// change edits it or pastes it again.
@@ -47,7 +47,7 @@ pub struct CarriedCounters {
     pub clone_families: usize,
     /// Number of clone groups that the `minOccurrences` filter hid.
     pub clone_groups_below_min_occurrences: usize,
-    /// Number of `test` clone groups that `duplicates.tests` hid.
+    /// Number of `test` clone groups that `duplication.tests` hid.
     pub clone_groups_below_test_minimum: usize,
     /// Number of clone groups that `ignoredClones` hid.
     pub clone_groups_ignored: usize,

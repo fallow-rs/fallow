@@ -61,7 +61,7 @@ const REGRESSION_FLAGS: [(&str, &[&str]); 4] = [
 #[test]
 fn analysis_commands_without_a_regression_baseline_reject_every_regression_flag() {
     let (_dir, root) = write_project();
-    for command in [&["dupes"][..], &["health"][..], &["audit"][..]] {
+    for command in [&["duplication"][..], &["health"][..], &["audit"][..]] {
         for (flag, args) in REGRESSION_FLAGS {
             let output = run(&root, command, args);
             assert_eq!(
@@ -84,7 +84,7 @@ fn analysis_commands_without_a_regression_baseline_reject_every_regression_flag(
 #[test]
 fn a_non_default_tolerance_is_rejected_where_no_regression_gate_runs() {
     let (_dir, root) = write_project();
-    let output = run(&root, &["dupes"], &["--tolerance", "2"]);
+    let output = run(&root, &["duplication"], &["--tolerance", "2"]);
     assert_eq!(output.code, 2, "{}", output.stdout);
     assert!(error_message(&output).contains("--tolerance"));
 }
@@ -93,7 +93,7 @@ fn a_non_default_tolerance_is_rejected_where_no_regression_gate_runs() {
 fn a_bare_run_without_dead_code_rejects_the_regression_flags() {
     let (_dir, root) = write_project();
     for selection in [
-        &["--only", "dupes"][..],
+        &["--only", "duplication"][..],
         &["--only", "health"][..],
         &["--skip", "dead-code,architecture"][..],
     ] {

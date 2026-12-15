@@ -60,7 +60,7 @@ mod count_delta;
 mod discovery_note;
 mod dispatch;
 mod doctor;
-mod dupes;
+mod duplication;
 pub mod explain;
 mod ext_dispatch;
 mod fix;
@@ -1034,7 +1034,7 @@ fn run_combined_scoped(
             PERFORMANCE: cli.performance,
             SUMMARY: cli.summary,
             RUN_CHECK: analyses.run_check,
-            RUN_DUPES: analyses.run_dupes,
+            RUN_DUPLICATION: analyses.run_duplication,
             RUN_HEALTH: analyses.run_health,
             INCLUDE_ENTRY_EXPORTS: cli.include_entry_exports,
             SHOW_CASCADE: cli.show_cascade,
@@ -1045,12 +1045,12 @@ fn run_combined_scoped(
         changed_since: cli.changed_since.as_deref(),
         baseline: baselines.dead_code.as_deref(),
         save_baseline: cli.save_baseline.as_deref(),
-        dupes_baseline: baselines.dupes.as_deref(),
+        duplication_baseline: baselines.duplication.as_deref(),
         health_baseline: baselines.health.as_deref(),
         health_baseline_mode: cli.baseline_mode.unwrap_or_default().into(),
         production_dead_code: Some(production.dead_code),
         production_health: Some(production.health),
-        production_dupes: Some(production.dupes),
+        production_duplication: Some(production.duplication),
         run,
         workspace: cli.workspace.as_deref(),
         changed_workspaces: cli.changed_workspaces.as_deref(),

@@ -58,7 +58,7 @@ fn options<'a>(
     opts.changed_since = Some("HEAD");
     opts.production_dead_code = None;
     opts.production_health = None;
-    opts.production_dupes = None;
+    opts.production_duplication = None;
     opts
 }
 
@@ -210,9 +210,9 @@ fn a_saved_baseline_path_does_not_change_the_base_key() {
         dead_code.dead_code_baseline = Some(path);
         let mut health = options(root, &config_path, &cache_dir);
         health.health_baseline = Some(path);
-        let mut dupes = options(root, &config_path, &cache_dir);
-        dupes.dupes_baseline = Some(path);
-        for with in [&dead_code, &health, &dupes] {
+        let mut duplication = options(root, &config_path, &cache_dir);
+        duplication.duplication_baseline = Some(path);
+        for with in [&dead_code, &health, &duplication] {
             assert_eq!(
                 key_hash(with),
                 without,

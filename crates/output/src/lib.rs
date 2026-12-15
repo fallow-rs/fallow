@@ -47,8 +47,8 @@ mod dead_code_codeclimate;
 mod dead_code_sarif;
 mod diff;
 mod doctor;
-mod dupes;
-pub mod dupes_output;
+mod duplication;
+pub mod duplication_output;
 mod entry_weight;
 pub mod exit_code;
 pub mod explain;
@@ -286,16 +286,17 @@ pub use doctor::{
     DoctorOutput, DoctorRemediation, DoctorStatus, DoctorSummary, serialize_doctor_json_output,
 };
 #[cfg(feature = "schema")]
-pub use dupes::DupesSectionSchemaVersion;
-pub use dupes::{
+pub use duplication::DuplicationSectionSchemaVersion;
+pub use duplication::{
     CloneFamilyAction, CloneFamilyActionType, CloneGroupAction, CloneGroupActionType,
-    DUPES_SCHEMA_VERSION, DupesOutput, DupesOutputInput, build_dupes_output, clone_family_actions,
-    clone_group_actions, serialize_dupes_json_output, write_dupes_json_output,
+    DUPLICATION_SCHEMA_VERSION, DuplicationOutput, DuplicationOutputInput,
+    build_duplication_output, clone_family_actions, clone_group_actions,
+    serialize_duplication_json_output, write_duplication_json_output,
 };
-pub use dupes_output::{
+pub use duplication_output::{
     AttributedCloneGroup, AttributedCloneGroupFinding, AttributedInstance, CloneFamilyFinding,
-    CloneGroupFinding, CombinedDupesSection, DupesReportPayload, DuplicationGroup,
-    DuplicationGrouping,
+    CloneGroupFinding, CombinedDuplicationSection, DuplicationGroup, DuplicationGrouping,
+    DuplicationReportPayload,
 };
 pub use entry_weight::{
     DominatingImportOutput, EagerPackageOutput, EntryWeightBaseComparison, EntryWeightDelta,
@@ -514,11 +515,11 @@ pub use mutation_revert::{
 };
 pub use next_steps::{
     AuditNextStepsInput, BaselineRecheckInput, CombinedNextStepsInput, CombinedNextStepsInputFlags,
-    DeadCodeNextStepsInput, DeadCodeNextStepsInputFlags, DupesNextStepsInput, HealthNextStepsInput,
-    HealthNextStepsInputFlags, ImpactDigestCounts, TraceUnusedExportInput, build_audit_next_steps,
-    build_audit_next_steps_input, build_combined_next_steps, build_dead_code_next_steps,
-    build_dupes_next_steps, build_health_next_steps, build_health_next_steps_input,
-    impact_digest_summary, trace_unused_export_input,
+    DeadCodeNextStepsInput, DeadCodeNextStepsInputFlags, DuplicationNextStepsInput,
+    HealthNextStepsInput, HealthNextStepsInputFlags, ImpactDigestCounts, TraceUnusedExportInput,
+    build_audit_next_steps, build_audit_next_steps_input, build_combined_next_steps,
+    build_dead_code_next_steps, build_duplication_next_steps, build_health_next_steps,
+    build_health_next_steps_input, impact_digest_summary, trace_unused_export_input,
 };
 pub use package_baselines::PackageBaselineStatus;
 pub use pr_comment_envelope::{PrCommentEnvelope, PrCommentTruncation};
@@ -535,8 +536,8 @@ pub use pr_status::{PrStatusContext, PrStatusMode, pr_status_contexts_with_mode}
 pub use pr_summary::PrCommentLayout;
 pub use programmatic_error::ProgrammaticError;
 pub use report_contract::{
-    COVERAGE_ANALYZE_DOCS, COVERAGE_SETUP_DOCS, DUPES_DOCS, HEALTH_DOCS, SecurityRuleMeta,
-    coverage_analyze_meta, coverage_setup_meta, dupes_meta, health_meta, security_meta,
+    COVERAGE_ANALYZE_DOCS, COVERAGE_SETUP_DOCS, DUPLICATION_DOCS, HEALTH_DOCS, SecurityRuleMeta,
+    coverage_analyze_meta, coverage_setup_meta, duplication_meta, health_meta, security_meta,
 };
 pub use request_outcomes::{RequestName, RequestOutcome, RequestOutcomes, RequestStatus};
 pub use resolved_run_view::{
@@ -561,8 +562,8 @@ pub use root_envelopes::{
 };
 pub use sarif::{
     GHAS_SARIF_FINGERPRINT_KEY, SARIF_CATEGORY_AUDIT_DEAD_CODE, SARIF_CATEGORY_AUDIT_DIFF_RISK,
-    SARIF_CATEGORY_AUDIT_DUPES, SARIF_CATEGORY_AUDIT_HEALTH, SARIF_CATEGORY_DEAD_CODE,
-    SARIF_CATEGORY_DUPES, SARIF_CATEGORY_HEALTH, SARIF_FINDING_ID_KEY, SARIF_FINGERPRINT_KEY,
+    SARIF_CATEGORY_AUDIT_DUPLICATION, SARIF_CATEGORY_AUDIT_HEALTH, SARIF_CATEGORY_DEAD_CODE,
+    SARIF_CATEGORY_DUPLICATION, SARIF_CATEGORY_HEALTH, SARIF_FINDING_ID_KEY, SARIF_FINGERPRINT_KEY,
     SarifDocumentInput, SarifFindingFields, SarifFindingInput, SarifResultInput, SarifRuleInput,
     SarifSourceSnippetCache, append_sarif_findings, build_sarif_document, build_sarif_result,
     build_sarif_result_with_snippet, build_sarif_rule, ensure_unique_result_fingerprints,

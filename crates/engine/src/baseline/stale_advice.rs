@@ -41,7 +41,7 @@ impl BaselineKind {
     pub const fn entry_noun(self) -> &'static str {
         match self {
             Self::DeadCode => "issue",
-            Self::Dupes => "clone group",
+            Self::Duplication => "clone group",
             Self::Health => "finding",
         }
     }
@@ -60,7 +60,7 @@ impl BaselineKind {
     ) {
         let label = match self {
             Self::DeadCode => "baseline",
-            Self::Dupes => "duplication baseline",
+            Self::Duplication => "duplication baseline",
             Self::Health => "health baseline",
         };
         let entries = staleness.entries;

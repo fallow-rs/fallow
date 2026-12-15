@@ -13,8 +13,8 @@ fn health_meta() -> Value {
     meta_value(crate::health_meta())
 }
 
-fn dupes_meta() -> Value {
-    meta_value(crate::dupes_meta())
+fn duplication_meta() -> Value {
+    meta_value(crate::duplication_meta())
 }
 
 #[test]
@@ -33,7 +33,7 @@ fn all_rules_walks_every_registry_in_order() {
     let expected: Vec<&str> = CHECK_RULES
         .iter()
         .chain(HEALTH_RULES)
-        .chain(DUPES_RULES)
+        .chain(DUPLICATION_RULES)
         .chain(FLAGS_RULES)
         .chain(SECURITY_RULES)
         .chain(AUDIT_RULES)
@@ -55,7 +55,7 @@ fn all_rules_walks_every_registry_in_order() {
 fn rule_command_names_the_owning_registry() {
     assert_eq!(rule_command(&CHECK_RULES[0]), "dead-code");
     assert_eq!(rule_command(&HEALTH_RULES[0]), "health");
-    assert_eq!(rule_command(&DUPES_RULES[0]), "dupes");
+    assert_eq!(rule_command(&DUPLICATION_RULES[0]), "duplication");
     assert_eq!(rule_command(&FLAGS_RULES[0]), "flags");
     assert_eq!(rule_command(&SECURITY_RULES[0]), "security");
 }
@@ -270,8 +270,8 @@ fn check_meta_documents_per_finding_auto_fixable() {
 }
 
 #[test]
-fn health_and_dupes_meta_share_actions_field_definitions() {
-    for meta in [health_meta(), dupes_meta()] {
+fn health_and_duplication_meta_share_actions_field_definitions() {
+    for meta in [health_meta(), duplication_meta()] {
         let defs = meta["field_definitions"].as_object().unwrap();
         assert_eq!(
             defs["actions[]"].as_str().unwrap(),
@@ -299,8 +299,8 @@ fn check_meta_rule_has_required_fields() {
 }
 
 #[test]
-fn dupes_meta_has_metrics() {
-    let meta = dupes_meta();
+fn duplication_meta_has_metrics() {
+    let meta = duplication_meta();
     assert!(meta.get("docs").is_some());
     let metrics = meta["metrics"].as_object().unwrap();
     assert!(metrics.contains_key("duplication_percentage"));
@@ -414,28 +414,32 @@ fn health_rules_all_have_non_empty_fields() {
 }
 
 #[test]
-fn dupes_rules_all_have_fallow_prefix() {
-    for rule in DUPES_RULES {
+fn duplication_rules_all_have_fallow_prefix() {
+    for rule in DUPLICATION_RULES {
         assert!(
             rule.id.starts_with("fallow/"),
-            "dupes rule {} should start with fallow/",
+            "duplication rule {} should start with fallow/",
             rule.id
         );
     }
 }
 
 #[test]
-fn dupes_rules_all_have_non_empty_fields() {
-    for rule in DUPES_RULES {
-        assert!(!rule.name.is_empty(), "dupes rule {} missing name", rule.id);
+fn duplication_rules_all_have_non_empty_fields() {
+    for rule in DUPLICATION_RULES {
+        assert!(
+            !rule.name.is_empty(),
+            "duplication rule {} missing name",
+            rule.id
+        );
         assert!(
             !rule.short.is_empty(),
-            "dupes rule {} missing short description",
+            "duplication rule {} missing short description",
             rule.id
         );
         assert!(
             !rule.full.is_empty(),
-            "dupes rule {} missing full description",
+            "duplication rule {} missing full description",
             rule.id
         );
     }
@@ -572,17 +576,17 @@ fn health_meta_has_all_expected_metrics() {
 }
 
 #[test]
-fn dupes_meta_all_metrics_have_name_and_description() {
-    let meta = dupes_meta();
+fn duplication_meta_all_metrics_have_name_and_description() {
+    let meta = duplication_meta();
     let metrics = meta["metrics"].as_object().unwrap();
     for (key, value) in metrics {
         assert!(
             value.get("name").is_some(),
-            "dupes metric {key} missing 'name'"
+            "duplication metric {key} missing 'name'"
         );
         assert!(
             value.get("description").is_some(),
-            "dupes metric {key} missing 'description'"
+            "duplication metric {key} missing 'description'"
         );
     }
 }
@@ -600,9 +604,9 @@ fn health_meta_docs_url_matches_constant() {
 }
 
 #[test]
-fn dupes_meta_docs_url_matches_constant() {
-    let meta = dupes_meta();
-    assert_eq!(meta["docs"].as_str().unwrap(), crate::DUPES_DOCS);
+fn duplication_meta_docs_url_matches_constant() {
+    let meta = duplication_meta();
+    assert_eq!(meta["docs"].as_str().unwrap(), crate::DUPLICATION_DOCS);
 }
 
 #[test]
@@ -676,7 +680,7 @@ fn every_rule_declares_a_category() {
     for rule in CHECK_RULES
         .iter()
         .chain(HEALTH_RULES)
-        .chain(DUPES_RULES)
+        .chain(DUPLICATION_RULES)
         .chain(FLAGS_RULES)
         .chain(SECURITY_RULES)
     {

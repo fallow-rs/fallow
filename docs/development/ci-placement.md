@@ -89,7 +89,7 @@ runner, except one.
 
 The `Perf label for cache formats` job of `Benchmarks` runs on each pull
 request event that the workflow paths match, also on a label event. It fails when the branch bumps
-`CACHE_VERSION` or `DUPES_CACHE_VERSION` (`crates/extract/src/cache/types.rs`)
+`CACHE_VERSION` or `DUPLICATION_CACHE_VERSION` (`crates/extract/src/cache/types.rs`)
 or `GRAPH_CACHE_VERSION` (`crates/graph/src/cache/mod.rs`) and the pull
 request has no `ci:perf` label. The benchmarks load and save these caches,
 so a format change can change the time of each warm run. Add the label to
@@ -152,7 +152,7 @@ A third job runs the seed sweep of the permutation oracle in
 `crates/cli/tests/integration/permutation`. The test build of the CLI has the
 `permutation-hook` feature of `fallow-config`. With `FALLOW_PERMUTATION_SEED`
 set, the hook permutes the files and config candidates of the parallel source
-walk and the discovered workspace list. The oracle runs `dead-code`, `dupes`,
+walk and the discovered workspace list. The oracle runs `dead-code`, `duplication`,
 `health`, `audit` and `trace` in each `--format` on a generated monorepo,
 with and without the seed, and the output bytes must be the same. Only the
 measured durations and the telemetry run id are removed before the compare.
@@ -165,7 +165,7 @@ day.
 A fourth job runs the seed sweep of the platform oracle in
 `crates/cli/tests/integration/platform`. Each seed generates a project, writes
 it once with LF line endings and once with CRLF or mixed line endings, and
-compares the output of `dead-code`, `dupes`, `health` and `audit` in each
+compares the output of `dead-code`, `duplication`, `health` and `audit` in each
 format. It also saves a baseline in each form and applies it in the other
 form. Pull request CI runs fixed seeds and the seam property tests, which feed
 backslash and drive-root paths into the path key code. The scheduled job runs

@@ -4,7 +4,7 @@ use fallow_config::ResolvedConfig;
 use fallow_output::{ComplexityViolation, FileHealthScore, RefactoringTarget};
 
 use crate::baseline::HealthBaselineData;
-use crate::duplicates::DuplicationReport;
+use crate::duplication::DuplicationReport;
 
 use super::analysis_data::HealthAnalysisData;
 use super::findings_pipeline::save_health_baseline_if_requested;
@@ -109,7 +109,7 @@ fn prepare_health_vital_data_from_sections(
             .hotspots
             .as_deref()
             .unwrap_or(&derived_sections.hotspots),
-        dupes_report: derived_sections.dupes_report.as_ref(),
+        duplication_report: derived_sections.duplication_report.as_ref(),
         candidate_paths: &derived_sections.candidate_paths,
         total_files: input.files.len(),
         config: input.config,

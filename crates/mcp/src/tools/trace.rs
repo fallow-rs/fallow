@@ -22,7 +22,7 @@ use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
 
 use super::{
-    VALID_DUPES_MODES,
+    VALID_DUPLICATION_MODES,
     api_runtime::{
         SharedParams, call_cancellation, json_success, programmatic_error_body, run_api_blocking,
         shared_params, typed_api_value, typed_tool_result, workspace_patterns_from_param,
@@ -336,7 +336,7 @@ pub fn build_trace_clone_args(params: &TraceCloneParams) -> Result<Vec<String>, 
     let trace_spec = trace_clone_spec(params)?;
 
     let mut args = vec![
-        "dupes".to_string(),
+        "duplication".to_string(),
         "--format".to_string(),
         "json".to_string(),
         "--quiet".to_string(),
@@ -371,7 +371,7 @@ fn trace_clone_spec(params: &TraceCloneParams) -> Result<String, String> {
             "provide either file + line OR fingerprint, not both",
         )),
         (false, false) => Err(validation_error_body(
-            "provide file + line (a clone location) or fingerprint (a dup:<id> from find_dupes)",
+            "provide file + line (a clone location) or fingerprint (a dup:<id> from find_duplication)",
         )),
         (true, false) => trace_clone_location(params),
         (false, true) => Ok(params
@@ -428,10 +428,10 @@ fn push_trace_clone_mode(args: &mut Vec<String>, params: &TraceCloneParams) -> R
     let Some(ref mode) = params.mode else {
         return Ok(());
     };
-    if !VALID_DUPES_MODES.contains(&mode.as_str()) {
+    if !VALID_DUPLICATION_MODES.contains(&mode.as_str()) {
         return Err(validation_error_body(format!(
             "Invalid mode '{mode}'. Valid values: {}",
-            VALID_DUPES_MODES.join(", ")
+            VALID_DUPLICATION_MODES.join(", ")
         )));
     }
     args.extend(["--mode".to_string(), mode.clone()]);
@@ -683,7 +683,7 @@ fn trace_clone_target(params: &TraceCloneParams) -> Result<TraceCloneTarget, Str
             "provide either file + line OR fingerprint, not both",
         )),
         (false, false) => Err(validation_error_body(
-            "provide file + line (a clone location) or fingerprint (a dup:<id> from find_dupes)",
+            "provide file + line (a clone location) or fingerprint (a dup:<id> from find_duplication)",
         )),
         (true, false) => trace_clone_location_target(params),
         (false, true) => Ok(TraceCloneTarget::Fingerprint(

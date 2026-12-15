@@ -54,7 +54,7 @@ impl AnalysisSession {
         &self,
         need_complexity: bool,
         retain_graph: bool,
-        tokens: &crate::duplicates::SharedParseTokens,
+        tokens: &crate::duplication::SharedParseTokens,
         after_parse: &(dyn Fn() + Sync),
     ) -> EngineResult<SharedDeadCodeAnalysisArtifacts> {
         self.ensure_not_cancelled("parsing")?;
@@ -90,7 +90,7 @@ impl AnalysisSession {
         &self,
         need_complexity: bool,
         cancellation: Option<&AtomicBool>,
-        tokens: &crate::duplicates::SharedParseTokens,
+        tokens: &crate::duplication::SharedParseTokens,
     ) -> SharedParsedModules {
         let kept = self
             .parsed_cache
@@ -402,9 +402,9 @@ export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n";
         config.runtime = config.runtime.with(ResolvedConfigFlags::NO_CACHE);
         std::fs::write(root.join("src/a.ts"), CLONE).expect("write a");
         let session = AnalysisSession::from_resolved_config(config).expect("session");
-        let tokens = crate::duplicates::SharedParseTokens::new(
+        let tokens = crate::duplication::SharedParseTokens::new(
             root,
-            &fallow_config::DuplicatesConfig::default(),
+            &fallow_config::DuplicationConfig::default(),
         );
         let caller = std::thread::current().id();
         let ran_on = std::sync::Mutex::new(None);
@@ -427,8 +427,8 @@ export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n";
         std::fs::write(root.join("src/a.ts"), CLONE).expect("write a");
         std::fs::write(root.join("src/b.ts"), CLONE).expect("write b");
         let session = AnalysisSession::from_resolved_config(config).expect("session");
-        let dupes = fallow_config::DuplicatesConfig::default();
-        let tokens = crate::duplicates::SharedParseTokens::new(root, &dupes);
+        let duplication = fallow_config::DuplicationConfig::default();
+        let tokens = crate::duplication::SharedParseTokens::new(root, &duplication);
         let runs = std::sync::atomic::AtomicUsize::new(0);
         let clone_groups = std::sync::Mutex::new(None);
         session
@@ -438,10 +438,10 @@ export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n";
                 // parse, so the duplication analysis did not read it again.
                 std::fs::write(root.join("src/b.ts"), "export const other = 1;\n")
                     .expect("rewrite b");
-                let analysis = crate::duplicates::find_duplicates_sharing_parse(
+                let analysis = crate::duplication::find_duplication_sharing_parse(
                     root,
                     session.files(),
-                    &dupes,
+                    &duplication,
                     None,
                     None,
                     &tokens,
@@ -464,8 +464,8 @@ export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n";
         std::fs::write(root.join("src/b.ts"), CLONE).expect("write b");
         let session = AnalysisSession::from_resolved_config(config).expect("session");
         let _kept = session.shared_parsed_modules(true);
-        let dupes = fallow_config::DuplicatesConfig::default();
-        let tokens = crate::duplicates::SharedParseTokens::new(root, &dupes);
+        let duplication = fallow_config::DuplicationConfig::default();
+        let tokens = crate::duplication::SharedParseTokens::new(root, &duplication);
         let runs = std::sync::atomic::AtomicUsize::new(0);
         let clone_groups = std::sync::Mutex::new(None);
         session
@@ -473,10 +473,10 @@ export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n";
                 runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 std::fs::write(root.join("src/b.ts"), "export const other = 1;\n")
                     .expect("rewrite b");
-                let analysis = crate::duplicates::find_duplicates_sharing_parse(
+                let analysis = crate::duplication::find_duplication_sharing_parse(
                     root,
                     session.files(),
-                    &dupes,
+                    &duplication,
                     None,
                     None,
                     &tokens,

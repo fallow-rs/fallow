@@ -55,7 +55,7 @@ pub(super) fn empty_audit_result(
             duplication_skipped: !opts
                 .analyses
                 .flags
-                .contains(AuditAnalysisSelectionFlags::DUPES),
+                .contains(AuditAnalysisSelectionFlags::DUPLICATION),
             complexity_findings: 0,
             max_cyclomatic: None,
             duplication_clone_groups: 0,
@@ -83,7 +83,7 @@ pub(super) fn empty_audit_result(
         output: opts.output,
         performance: opts.flags.contains(AuditFlags::PERFORMANCE),
         check: None,
-        dupes: None,
+        duplication: None,
         health: None,
         elapsed,
         review_deltas: None,

@@ -191,8 +191,8 @@ fn options_carry_value_names_aliases_and_long_help() {
     );
 
     let commands = commands_by_path(&doc);
-    let dupes = &commands["dupes"];
-    let trace = dupes["options"]
+    let duplication = &commands["duplication"];
+    let trace = duplication["options"]
         .as_array()
         .unwrap()
         .iter()
@@ -200,7 +200,7 @@ fn options_carry_value_names_aliases_and_long_help() {
         .unwrap();
     assert!(trace["takes_value"].as_bool().unwrap());
     assert!(trace["value_name"].is_string());
-    let flag = dupes["options"]
+    let flag = duplication["options"]
         .as_array()
         .unwrap()
         .iter()
@@ -256,7 +256,7 @@ fn a_command_flag_does_not_negate_a_global_option_with_a_value() {
     let commands = commands_by_path(&doc);
     let no_config = option(&commands["rule-pack init"], "--no-config");
     assert!(no_config["negates"].is_null(), "{no_config}");
-    let no_ignore_imports = option(&commands["dupes"], "--no-ignore-imports");
+    let no_ignore_imports = option(&commands["duplication"], "--no-ignore-imports");
     assert_eq!(no_ignore_imports["negates"], "--ignore-imports");
     for command in commands.values() {
         for option in command["options"].as_array().unwrap() {
@@ -605,22 +605,22 @@ fn mcp_tools_and_resources_are_in_the_reference() {
 }
 
 #[test]
-fn dupes_options_carry_their_help_heading() {
+fn duplication_options_carry_their_help_heading() {
     let doc = reference();
     let commands = commands_by_path(&doc);
-    let dupes = &commands["dupes"];
-    for option in dupes["options"].as_array().unwrap() {
+    let duplication = &commands["duplication"];
+    for option in duplication["options"].as_array().unwrap() {
         assert!(
             option["help_heading"]
                 .as_str()
                 .is_some_and(|heading| ["Detection", "Output", "Gates"].contains(&heading)),
-            "{} has no dupes help heading",
+            "{} has no duplication help heading",
             option["long"]
         );
     }
-    assert_eq!(option(dupes, "--mode")["help_heading"], "Detection");
-    assert_eq!(option(dupes, "--threshold")["help_heading"], "Gates");
-    assert_eq!(option(dupes, "--trace")["help_heading"], "Output");
+    assert_eq!(option(duplication, "--mode")["help_heading"], "Detection");
+    assert_eq!(option(duplication, "--threshold")["help_heading"], "Gates");
+    assert_eq!(option(duplication, "--trace")["help_heading"], "Output");
 }
 
 /// The help headings that options may use. `fallow <command> --help` and the
@@ -728,7 +728,7 @@ fn options_report_an_optional_value_and_each_value_name() {
     let path = option(&commands["trace"], "--path");
     assert_eq!(path["value_names"], serde_json::json!(["FROM", "TO"]));
     assert_eq!(path["value_optional"], false);
-    let flag = option(&commands["dupes"], "--near");
+    let flag = option(&commands["duplication"], "--near");
     assert_eq!(flag["value_names"], serde_json::json!([]));
     assert_eq!(flag["value_optional"], false);
 }
@@ -919,15 +919,15 @@ fn global_options_carry_their_command_support() {
         .iter()
         .find(|option| option["long"] == "--sarif-file")
         .expect("--sarif-file is global");
-    let dupes = sarif["command_support"]["commands"]
+    let duplication = sarif["command_support"]["commands"]
         .as_array()
         .expect("commands")
         .iter()
-        .find(|entry| entry["command"] == "dupes")
-        .expect("dupes has a status");
-    assert_eq!(dupes["status"], "rejected");
+        .find(|entry| entry["command"] == "duplication")
+        .expect("duplication has a status");
+    assert_eq!(duplication["status"], "rejected");
     assert!(
-        dupes["message"]
+        duplication["message"]
             .as_str()
             .is_some_and(|message| message.contains("does not write a SARIF file"))
     );

@@ -31,7 +31,7 @@
 #   - Automatic cleanup of previous fallow comments on re-runs
 #   - Auto --changed-since in MR context (scopes to changed files)
 #   - Incremental caching of parse results
-#   - All fallow commands: dead-code, architecture, dupes, health, audit, security, fix
+#   - All fallow commands: dead-code, architecture, duplication, health, audit, security, fix
 #   - Configurable failure thresholds
 #
 # Examples:
@@ -43,10 +43,10 @@
 #       FALLOW_COMMAND: "dead-code"
 #
 #   # Duplication check, warn but don't fail
-#   fallow-dupes:
+#   fallow-duplication:
 #     extends: .fallow
 #     variables:
-#       FALLOW_COMMAND: "dupes"
+#       FALLOW_COMMAND: "duplication"
 #       FALLOW_FAIL_ON_ISSUES: "false"
 #
 #   # Full analysis with rich MR comments and inline review
@@ -101,13 +101,13 @@ variables:
   # Core
   FALLOW_VERSION: ""             # Empty reads package.json fallow dependency, then falls back to latest. A range or latest resolves to the installed exact version for the FALLOW_COMMENT, FALLOW_REVIEW and FALLOW_MUTATION scripts
   FALLOW_SKIP_INSTALL: ""        # "true" skips `npm install -g fallow` and uses the fallow already on PATH (e.g. a pnpm-catalog pin installed by a prior `pnpm install`). Fails fast if no fallow is found. Type-aware analysis then needs `fallow-type-aware` at the same version in that install.
-  FALLOW_COMMAND: ""            # Selects the command: dead-code, architecture, dupes, health, audit, security or fix. An empty value runs dead-code, dupes and health in one combined run, without audit, security or fix
+  FALLOW_COMMAND: ""            # Selects the command: dead-code, architecture, duplication, health, audit, security or fix. An empty value runs dead-code, duplication and health in one combined run, without audit, security or fix
   FALLOW_ROOT: "."
   FALLOW_CONFIG: ""             # Path to .fallowrc.json, .fallowrc.jsonc, fallow.toml, or .fallow.toml
   FALLOW_PRODUCTION: ""                # "true"/"false" enables production for every analysis. Empty uses the config file.
   FALLOW_PRODUCTION_DEAD_CODE: ""      # Combined/audit mode: "true"/"false" overrides FALLOW_PRODUCTION for dead-code. Empty defers to it.
   FALLOW_PRODUCTION_HEALTH: ""         # Combined/audit mode: "true"/"false" overrides FALLOW_PRODUCTION for health. Empty defers to it.
-  FALLOW_PRODUCTION_DUPES: ""          # Combined/audit mode: "true"/"false" overrides FALLOW_PRODUCTION for duplication. Empty defers to it.
+  FALLOW_PRODUCTION_DUPLICATION: ""          # Combined/audit mode: "true"/"false" overrides FALLOW_PRODUCTION for duplication. Empty defers to it.
   # Fail the pipeline on findings. For dead-code, check, architecture and the
   # dead-code and architecture sections of the bare run, only findings whose rule is 'error' count,
   # the same as the CLI exit code. A 'warn' finding is reported and does not
@@ -159,7 +159,6 @@ variables:
   FALLOW_BASELINE: ""           # Path to a baseline file; only findings absent from it are reported. FALLOW_COMMAND fix, audit and security reject it (exit 2)
   FALLOW_SAVE_BASELINE: ""      # Save this run's findings as a baseline file for future comparisons. FALLOW_COMMAND fix, audit and security reject it (exit 2)
   FALLOW_HEALTH_BASELINE: ""    # Bare run only (empty FALLOW_COMMAND): a baseline from fallow health --save-baseline health-baseline.json. On the bare run FALLOW_BASELINE holds the dead-code baseline only. Other commands ignore it; audit uses FALLOW_AUDIT_HEALTH_BASELINE
-  FALLOW_DUPES_BASELINE: ""     # Bare run only (empty FALLOW_COMMAND): a baseline from fallow dupes --save-baseline dupes-baseline.json. Other commands ignore it; audit uses FALLOW_AUDIT_DUPES_BASELINE
   FALLOW_FAIL_ON_STALE_BASELINE: "false"  # Check all loaded baselines, independent of FALLOW_FAIL_ON_ISSUES. A stale baseline exits 1. An incomplete required check exits 2 after the report is available.
 
   # Workspace / monorepo
@@ -175,8 +174,8 @@ variables:
   FALLOW_REGRESSION_BASELINE: ""       # Path to a regression baseline file for comparison
   FALLOW_SAVE_REGRESSION_BASELINE: ""  # Save the current finding counts as a regression baseline file
 
-  # Dupes specific
-  FALLOW_DUPES_MODE: "exact"     # exact, structural, loose
+  # Duplication specific
+  FALLOW_DUPLICATION_MODE: ""     # duplication command only: exact, structural, loose
   FALLOW_MIN_TOKENS: ""         # Minimum token count for a clone group
   FALLOW_MIN_LINES: ""          # Minimum line count for a clone group
   FALLOW_THRESHOLD: ""          # Fail if duplication exceeds this %
@@ -212,7 +211,7 @@ variables:
   FALLOW_AUDIT_WORSENED: ""             # warn, error or off: effect of an inherited complexity finding that got worse
   FALLOW_AUDIT_DEAD_CODE_BASELINE: ""   # Baseline from fallow dead-code --save-baseline
   FALLOW_AUDIT_HEALTH_BASELINE: ""      # Baseline from fallow health --save-baseline health-baseline.json
-  FALLOW_AUDIT_DUPES_BASELINE: ""       # Baseline from fallow dupes --save-baseline dupes-baseline.json
+  FALLOW_AUDIT_DUPLICATION_BASELINE: ""       # Baseline from fallow duplication --save-baseline duplication-baseline.json
 
   # Security specific
   FALLOW_SECURITY_GATE: ""       # new or newly-reachable
@@ -225,10 +224,10 @@ variables:
   FALLOW_THREADS: ""
 
   # Bare invocation selectors
-  FALLOW_ONLY: ""               # Bare run and audit. Comma-separated: dead-code,architecture,dupes,health
+  FALLOW_ONLY: ""               # Bare run and audit. Comma-separated: dead-code,architecture,duplication,health
   FALLOW_SKIP: ""               # Bare run and audit. Same values as FALLOW_ONLY. With audit, a FALLOW_AUDIT_*_BASELINE for a skipped analysis fails the run
-  FALLOW_ONLY_ANALYSES: ""      # Version 4 name of FALLOW_ONLY. duplication is the version 4 name of dupes
-  FALLOW_SKIP_ANALYSES: ""      # Version 4 name of FALLOW_SKIP. duplication is the version 4 name of dupes
+  FALLOW_ONLY_ANALYSES: ""      # Version 4 name of FALLOW_ONLY
+  FALLOW_SKIP_ANALYSES: ""      # Version 4 name of FALLOW_SKIP
 
   # Mutation testing. The run executes the project tests, so the job must
   # install the dependencies first (see the example above). A merge request
@@ -525,10 +524,27 @@ variables:
       fi
 
       # ── Validate inputs ──────────────────────────────────────────────
+      for old in FALLOW_DUPES_MODE FALLOW_DUPES_BASELINE FALLOW_AUDIT_DUPES_BASELINE FALLOW_PRODUCTION_DUPES; do
+        if [[ "$old" = FALLOW_DUPES_BASELINE && -v "$old" ]]; then
+          echo "ERROR: Use baselines.duplication in the config instead of FALLOW_DUPES_BASELINE."
+          exit 2
+        fi
+        if [[ -v "$old" ]]; then
+          echo "ERROR: $old was removed. Use ${old/DUPES/DUPLICATION}."
+          exit 2
+        fi
+      done
       case "$FALLOW_COMMAND" in
-        ""|dead-code|check|architecture|dupes|health|audit|security|fix) ;;
-        *) echo "ERROR: Invalid command: ${FALLOW_COMMAND}. Must be dead-code, architecture, dupes, health, audit, security, fix, or empty (the combined run of dead-code, dupes and health)."; exit 2 ;;
+        ""|dead-code|check|architecture|duplication|health|audit|security|fix) ;;
+        dupes) echo "ERROR: Use FALLOW_COMMAND=duplication instead of FALLOW_COMMAND=dupes."; exit 2 ;;
+        *) echo "ERROR: Invalid command: ${FALLOW_COMMAND}. Must be dead-code, architecture, duplication, health, audit, security, fix, or empty (the combined run of dead-code, duplication and health)."; exit 2 ;;
       esac
+      for analyses in "${FALLOW_ONLY:-}" "${FALLOW_SKIP:-}" "${FALLOW_ONLY_ANALYSES:-}" "${FALLOW_SKIP_ANALYSES:-}"; do
+        if [[ ",${analyses// /}," == *,dupes,* ]]; then
+          echo "ERROR: Use duplication instead of dupes in the analysis list."
+          exit 2
+        fi
+      done
       if [ -n "${FALLOW_ONLY_ANALYSES:-}" ]; then
         if [ -n "${FALLOW_ONLY:-}" ]; then
           echo "ERROR: Set FALLOW_ONLY_ANALYSES or FALLOW_ONLY, not both. FALLOW_ONLY_ANALYSES is the version 4 name of FALLOW_ONLY."
@@ -567,8 +583,12 @@ variables:
           RULE_LIST_FLAG="--skip-rules=${FALLOW_SKIP_RULES}"
         fi
       fi
+      if [ -z "$FALLOW_COMMAND" ] && { [ -n "${FALLOW_DUPLICATION_BASELINE:-}" ] || [ -n "${FALLOW_THRESHOLD:-}" ] || [ -n "${FALLOW_DUPLICATION_MODE:-}" ]; }; then
+        echo "ERROR: For a combined run, set baselines.duplication, duplication.threshold and duplication.mode in the config."
+        exit 2
+      fi
       if [ "$FALLOW_COMMAND" = "audit" ] && { [ -n "$FALLOW_BASELINE" ] || [ -n "$FALLOW_SAVE_BASELINE" ]; }; then
-        echo "ERROR: The audit command does not support FALLOW_BASELINE/FALLOW_SAVE_BASELINE. Use FALLOW_AUDIT_DEAD_CODE_BASELINE, FALLOW_AUDIT_HEALTH_BASELINE, or FALLOW_AUDIT_DUPES_BASELINE instead."
+        echo "ERROR: The audit command does not support FALLOW_BASELINE/FALLOW_SAVE_BASELINE. Use FALLOW_AUDIT_DEAD_CODE_BASELINE, FALLOW_AUDIT_HEALTH_BASELINE, or FALLOW_AUDIT_DUPLICATION_BASELINE instead."
         exit 2
       fi
       # audit cannot judge a whole-project baseline, and FALLOW_BASELINE is
@@ -577,20 +597,20 @@ variables:
       # green pipeline plus a note --quiet removes.
       if [ "$FALLOW_COMMAND" = "audit" ] \
         && printf '%s' "$FALLOW_ARGS" | grep -q -- '--fail-on-stale-baseline'; then
-        echo "ERROR: --fail-on-stale-baseline in FALLOW_ARGS cannot apply to command: audit, which analyzes only the files that changed against its base and cannot judge a whole-project baseline. Run the gate on dead-code, dupes or health."
+        echo "ERROR: --fail-on-stale-baseline in FALLOW_ARGS cannot apply to command: audit, which analyzes only the files that changed against its base and cannot judge a whole-project baseline. Run the gate on dead-code, duplication or health."
         exit 2
       fi
       # The stale-baseline gate reads the analysis envelope, so it needs a
       # baseline to judge and a command that reports one.
       # True when the bare run reads a health or duplication baseline beside
       # FALLOW_BASELINE, which holds the dead-code baseline only there: from a
-      # variable, or from the health or dupes key of the baselines config
+      # variable, or from the health or duplication key of the baselines config
       # section. A flag in FALLOW_ARGS counts too: the run then loads the
       # baseline, although the template never sees its path.
       bare_run_has_section_baseline() {
         [ -z "$FALLOW_COMMAND" ] || return 1
-        [ -n "${RESOLVED_HEALTH_BASELINE:-}" ] || [ -n "${RESOLVED_DUPES_BASELINE:-}" ] \
-          || bare_section_flag_in_args health || bare_section_flag_in_args dupes
+        [ -n "${RESOLVED_HEALTH_BASELINE:-}" ] || [ -n "${RESOLVED_DUPLICATION_BASELINE:-}" ] \
+          || bare_section_flag_in_args health || bare_section_flag_in_args duplication
       }
       # True when FALLOW_ARGS passes the flag --<name>, alone or with =.
       # The analysis splits FALLOW_ARGS on spaces and tabs, so both separate
@@ -649,7 +669,7 @@ variables:
         return 1
       }
       # Print the path that the config names for one baselines key (dead_code,
-      # health or dupes), when the run reads it. The CLI reads no config
+      # health or duplication), when the run reads it. The CLI reads no config
       # baseline under --no-baseline, or for a baseline that the run saves.
       # A second argument "saves" marks that the run saves this baseline.
       # Prints nothing when the config cannot be read: the run itself
@@ -672,9 +692,6 @@ variables:
         skip=$(printf '%s,%s,%s,%s' "${FALLOW_SKIP:-}" "${FALLOW_SKIP_ANALYSES:-}" "$(args_flag_values skip | tr '\n' ',')" "$(args_flag_values skip-analyses | tr '\n' ',')")
         only=${only// /}
         skip=${skip// /}
-        [ "$name" = "dupes" ] && name="duplication"
-        only=${only//dupes/duplication}
-        skip=${skip//dupes/duplication}
         if [ -n "${only//,/}" ]; then
           case ",${only}," in
             *",${name},"*) return 1 ;;
@@ -718,11 +735,11 @@ variables:
       # of the command, or the dead-code baseline of the bare run.
       RESOLVED_BASELINE="$FALLOW_BASELINE"
       RESOLVED_HEALTH_BASELINE=""
-      RESOLVED_DUPES_BASELINE=""
+      RESOLVED_DUPLICATION_BASELINE=""
       case "$FALLOW_COMMAND" in
         ""|dead-code|check|architecture) CONFIG_BASELINE_KEY=dead_code ;;
         health) CONFIG_BASELINE_KEY=health ;;
-        dupes) CONFIG_BASELINE_KEY=dupes ;;
+        duplication) CONFIG_BASELINE_KEY=duplication ;;
         *) CONFIG_BASELINE_KEY="" ;;
       esac
       if [ -z "$RESOLVED_BASELINE" ] && [ -n "$CONFIG_BASELINE_KEY" ] && ! args_have_flag baseline \
@@ -743,12 +760,12 @@ variables:
           RESOLVED_HEALTH_BASELINE=$(config_path_from_job "$(config_baseline_for_run health)")
           reject_config_control health "$RESOLVED_HEALTH_BASELINE"
         fi
-        RESOLVED_DUPES_BASELINE="${FALLOW_DUPES_BASELINE:-}"
-        if [ -z "$RESOLVED_DUPES_BASELINE" ] && ! bare_section_flag_in_args dupes \
-            && ! bare_run_skips dupes; then
+        RESOLVED_DUPLICATION_BASELINE=""
+        if [ -z "$RESOLVED_DUPLICATION_BASELINE" ] && ! bare_section_flag_in_args duplication \
+            && ! bare_run_skips duplication; then
           load_config_baselines || true
-          RESOLVED_DUPES_BASELINE=$(config_path_from_job "$(config_baseline_for_run dupes)")
-          reject_config_control dupes "$RESOLVED_DUPES_BASELINE"
+          RESOLVED_DUPLICATION_BASELINE=$(config_path_from_job "$(config_baseline_for_run duplication)")
+          reject_config_control duplication "$RESOLVED_DUPLICATION_BASELINE"
         fi
       fi
       if [ "$FALLOW_FAIL_ON_STALE_BASELINE" = "true" ]; then
@@ -760,7 +777,7 @@ variables:
           if [ "$CONFIG_BASELINES_STATE" = "failed" ]; then
             printf '%s\n' "ERROR: FALLOW_FAIL_ON_STALE_BASELINE cannot tell whether the config names a baseline, because fallow config failed: ${CONFIG_BASELINES_ERROR}"
           elif [ -z "$FALLOW_COMMAND" ]; then
-            echo "ERROR: FALLOW_FAIL_ON_STALE_BASELINE has no baseline to judge. Set FALLOW_BASELINE, FALLOW_HEALTH_BASELINE or FALLOW_DUPES_BASELINE or the baselines section of the config, or turn the gate off."
+            echo "ERROR: FALLOW_FAIL_ON_STALE_BASELINE has no baseline to judge. Set FALLOW_BASELINE, FALLOW_HEALTH_BASELINE or the baselines section of the config, or turn the gate off."
           else
             echo "ERROR: FALLOW_FAIL_ON_STALE_BASELINE has no baseline to judge. Set FALLOW_BASELINE or the baselines section of the config, or turn the gate off."
           fi
@@ -768,13 +785,13 @@ variables:
         fi
         case "$FALLOW_COMMAND" in
           fix|security)
-            echo "ERROR: The ${FALLOW_COMMAND} command reports no baseline staleness, so FALLOW_FAIL_ON_STALE_BASELINE cannot apply. Run the gate on dead-code, dupes or health."
+            echo "ERROR: The ${FALLOW_COMMAND} command reports no baseline staleness, so FALLOW_FAIL_ON_STALE_BASELINE cannot apply. Run the gate on dead-code, duplication or health."
             exit 2
             ;;
         esac
       fi
       if [ "$FALLOW_COMMAND" = "fix" ] && { [ -n "$FALLOW_BASELINE" ] || [ -n "$FALLOW_SAVE_BASELINE" ]; }; then
-        echo "ERROR: The fix command does not load or save a baseline, so FALLOW_BASELINE and FALLOW_SAVE_BASELINE have no effect. Remove them, or set FALLOW_COMMAND to dead-code, dupes, health, or empty (runs all)."
+        echo "ERROR: The fix command does not load or save a baseline, so FALLOW_BASELINE and FALLOW_SAVE_BASELINE have no effect. Remove them, or set FALLOW_COMMAND to dead-code, duplication, health, or empty (runs all)."
         exit 2
       fi
       # FALLOW_SAVE_BASELINE runs before the comparison, so a baseline re-saved
@@ -787,7 +804,7 @@ variables:
       # When it names the file that a health or duplication baseline variable
       # reads, the run replaces that baseline with one it cannot read.
       if [ -z "$FALLOW_COMMAND" ] && [ -n "$FALLOW_SAVE_BASELINE" ]; then
-        for section_var in FALLOW_HEALTH_BASELINE FALLOW_DUPES_BASELINE; do
+        for section_var in FALLOW_HEALTH_BASELINE RESOLVED_DUPLICATION_BASELINE; do
           if [ "${!section_var:-}" = "$FALLOW_SAVE_BASELINE" ]; then
             echo "WARNING: FALLOW_SAVE_BASELINE and ${section_var} name the same file (${FALLOW_SAVE_BASELINE}). On the bare run FALLOW_SAVE_BASELINE writes the dead-code baseline, so this run replaces that file with a baseline it cannot read. Save to a different path."
           fi
@@ -941,7 +958,7 @@ variables:
       if [ -z "$FALLOW_COMMAND" ]; then
         [ "$FALLOW_PRODUCTION_DEAD_CODE" = "true" ] && ARGS+=(--production-dead-code)
         [ "$FALLOW_PRODUCTION_HEALTH" = "true" ] && ARGS+=(--production-health)
-        [ "$FALLOW_PRODUCTION_DUPES" = "true" ] && ARGS+=(--production-dupes)
+        [ "$FALLOW_PRODUCTION_DUPLICATION" = "true" ] && ARGS+=(--production-duplication)
       fi
       [ -n "$FALLOW_CHANGED_SINCE" ]    && ARGS+=(--changed-since "$FALLOW_CHANGED_SINCE")
       [ -n "$FALLOW_BASELINE" ]         && ARGS+=(--baseline "$FALLOW_BASELINE")
@@ -1057,8 +1074,8 @@ variables:
           [ -n "$FALLOW_REGRESSION_BASELINE" ] && ARGS+=(--regression-baseline "$FALLOW_REGRESSION_BASELINE")
           [ -n "$FALLOW_SAVE_REGRESSION_BASELINE" ] && ARGS+=(--save-regression-baseline "$FALLOW_SAVE_REGRESSION_BASELINE")
           ;;
-        dupes)
-          ARGS+=(--mode "$FALLOW_DUPES_MODE")
+        duplication)
+          ARGS+=(--mode "${FALLOW_DUPLICATION_MODE:-exact}")
           [ -n "$FALLOW_MIN_TOKENS" ]          && ARGS+=(--min-tokens "$FALLOW_MIN_TOKENS")
           [ -n "$FALLOW_MIN_LINES" ]           && ARGS+=(--min-lines "$FALLOW_MIN_LINES")
           [ -n "$FALLOW_THRESHOLD" ]           && ARGS+=(--threshold "$FALLOW_THRESHOLD")
@@ -1109,10 +1126,10 @@ variables:
         audit)
           [ "$FALLOW_PRODUCTION_DEAD_CODE" = "true" ] && ARGS+=(--production-dead-code)
           [ "$FALLOW_PRODUCTION_HEALTH" = "true" ] && ARGS+=(--production-health)
-          [ "$FALLOW_PRODUCTION_DUPES" = "true" ] && ARGS+=(--production-dupes)
+          [ "$FALLOW_PRODUCTION_DUPLICATION" = "true" ] && ARGS+=(--production-duplication)
           [ -n "$FALLOW_AUDIT_DEAD_CODE_BASELINE" ] && ARGS+=(--dead-code-baseline "$FALLOW_AUDIT_DEAD_CODE_BASELINE")
           [ -n "$FALLOW_AUDIT_HEALTH_BASELINE" ] && ARGS+=(--health-baseline "$FALLOW_AUDIT_HEALTH_BASELINE")
-          [ -n "$FALLOW_AUDIT_DUPES_BASELINE" ] && ARGS+=(--dupes-baseline "$FALLOW_AUDIT_DUPES_BASELINE")
+          [ -n "$FALLOW_AUDIT_DUPLICATION_BASELINE" ] && ARGS+=(--duplication-baseline "$FALLOW_AUDIT_DUPLICATION_BASELINE")
           [ -n "$FALLOW_MAX_CRAP" ]           && ARGS+=(--max-crap "$FALLOW_MAX_CRAP")
           [ -n "$FALLOW_COVERAGE" ]           && ARGS+=(--coverage "$FALLOW_COVERAGE")
           [ -n "$FALLOW_COVERAGE_ROOT" ]      && ARGS+=(--coverage-root "$FALLOW_COVERAGE_ROOT")
@@ -1131,8 +1148,6 @@ variables:
           [ "$FALLOW_DRY_RUN" = "true" ] && ARGS+=(--dry-run) || ARGS+=(--yes)
           ;;
         "")
-          ARGS+=(--dupes-mode "$FALLOW_DUPES_MODE")
-          [ -n "$FALLOW_THRESHOLD" ]         && ARGS+=(--dupes-threshold "$FALLOW_THRESHOLD")
           [ "$FALLOW_SCORE" = "true" ]        && ARGS+=(--score)
           [ "$FALLOW_TREND" = "true" ]        && ARGS+=(--trend)
           [ -n "$FALLOW_COVERAGE" ]           && ARGS+=(--coverage "$FALLOW_COVERAGE")
@@ -1144,10 +1159,7 @@ variables:
               ARGS+=(--save-snapshot "$FALLOW_SAVE_SNAPSHOT")
             fi
           fi
-          # On the bare run --baseline holds the dead-code baseline only. Health
-          # and duplication read their baselines through their own flags.
           [ -n "${FALLOW_HEALTH_BASELINE:-}" ] && ARGS+=(--health-baseline "$FALLOW_HEALTH_BASELINE")
-          [ -n "${FALLOW_DUPES_BASELINE:-}" ]  && ARGS+=(--dupes-baseline "$FALLOW_DUPES_BASELINE")
           ;;
       esac
 
@@ -1225,7 +1237,7 @@ variables:
       staleness_selector() {
         case "$1" in
           .dead_code) key=dead_code ;;
-          .dupes|.duplication) key=dupes ;;
+          .duplication) key=duplication ;;
           .health.summary|.complexity.summary) key=health ;;
           *) return 1 ;;
         esac
@@ -1324,7 +1336,7 @@ variables:
         if [ "$FALLOW_PRODUCTION" = "true" ]; then return 1; fi
         if [ "$FALLOW_PRODUCTION_DEAD_CODE" = "true" ]; then return 1; fi
         if [ "$FALLOW_PRODUCTION_HEALTH" = "true" ]; then return 1; fi
-        if [ "$FALLOW_PRODUCTION_DUPES" = "true" ]; then return 1; fi
+        if [ "$FALLOW_PRODUCTION_DUPLICATION" = "true" ]; then return 1; fi
         if [ -n "$FALLOW_WORKSPACE" ]; then return 1; fi
         if [ -n "$FALLOW_CHANGED_WORKSPACES" ]; then return 1; fi
         return 0
@@ -1480,13 +1492,12 @@ variables:
 
       # ── Bare-run section baselines ──
       # The bare run reads FALLOW_BASELINE as the dead-code baseline, and
-      # FALLOW_HEALTH_BASELINE and FALLOW_DUPES_BASELINE through their own
-      # flags. The // chain above reads the dead-code object only. These two
+      # health and duplication as separate baselines. The // chain above reads the dead-code object only. These two
       # baselines get their own lines and arm the same gate. Each row is
       # label:jq-section:command:variable.
       BARE_SECTION_ROWS=(
         'health:.health.summary:health:RESOLVED_HEALTH_BASELINE'
-        'dupes:.dupes:dupes:RESOLVED_DUPES_BASELINE'
+        'duplication:.duplication:duplication:RESOLVED_DUPLICATION_BASELINE'
       )
       BARE_SECTION_GATE_FAILURES=()
 
@@ -1511,7 +1522,7 @@ variables:
       bare_variable_for_writer() {
         case "$1" in
           dead-code) printf 'FALLOW_BASELINE' ;;
-          dupes) printf 'FALLOW_DUPES_BASELINE' ;;
+          duplication) printf 'baselines.duplication' ;;
           health) printf 'FALLOW_HEALTH_BASELINE' ;;
         esac
       }
@@ -1606,7 +1617,7 @@ variables:
       STALE_REREAD=false
       if [ -n "$RESOLVED_BASELINE" ] && [ -z "$BASELINE_ENTRIES" ]; then
         if [ "$FALLOW_FAIL_ON_STALE_BASELINE" = "true" ]; then
-          stale_baseline_stand_down "it reported no baseline staleness" "A fallow that predates this feature cannot report it: pin a current version, or run the gate on dead-code, dupes or health."
+          stale_baseline_stand_down "it reported no baseline staleness" "A fallow that predates this feature cannot report it: pin a current version, or run the gate on dead-code, duplication or health."
         fi
       elif [ "$BASELINE_CHANGE_SCOPED" = "true" ]; then
         if template_can_rerun_unscoped; then
@@ -1646,7 +1657,7 @@ variables:
       # nothing to judge says so here instead of a silent pass.
       if [ "$FALLOW_FAIL_ON_STALE_BASELINE" = "true" ] && [ "$STALE_GATE_STOOD_DOWN" = "false" ] \
           && [ -z "$BASELINE_ENTRIES" ] && [ -n "$SECTION_STALENESS_FILE" ] \
-          && ! jq -e '[.baseline_staleness.health?, .baseline_staleness.dupes?, .health.summary.baseline_staleness?, .dupes.baseline_staleness?] | any(. != null)' \
+          && ! jq -e '[.baseline_staleness.health?, .baseline_staleness.duplication?, .health.summary.baseline_staleness?, .duplication.baseline_staleness?] | any(. != null)' \
             "$SECTION_STALENESS_FILE" > /dev/null 2>&1; then
         stale_baseline_stand_down "the run loaded no baseline" "Check the baseline variables and the baselines section of the config."
       fi
@@ -1666,11 +1677,11 @@ variables:
         local file=$1 row label command input section entries unrecognised saved_by path
         # label:jq-prefix:command:variable. The label names the envelope
         # section a reader goes looking in; the command is what they have to
-        # run, and the two differ: duplication is served by fallow dupes and
+        # run, and the two differ: duplication is served by fallow duplication and
         # complexity by fallow health.
         for row in \
           'dead-code:.dead_code:dead-code:FALLOW_AUDIT_DEAD_CODE_BASELINE' \
-          'duplication:.duplication:dupes:FALLOW_AUDIT_DUPES_BASELINE' \
+          'duplication:.duplication:duplication:FALLOW_AUDIT_DUPLICATION_BASELINE' \
           'complexity:.complexity.summary:health:FALLOW_AUDIT_HEALTH_BASELINE'
         do
           label=${row%%:*}
@@ -1836,12 +1847,12 @@ variables:
       # before --top, so it is the count when a baseline is loaded.
       case "$FALLOW_COMMAND" in
         dead-code|check|architecture) ISSUES=$(jq -r '.total_issues // 0' fallow-results.json) ;;
-        dupes)           ISSUES=$(jq -r '.stats.clone_groups // 0' fallow-results.json) ;;
+        duplication)           ISSUES=$(jq -r '.stats.clone_groups // 0' fallow-results.json) ;;
         health)          ISSUES=$(jq -r '((.baseline_staleness.remaining_findings // .summary.baseline_staleness.remaining_findings // .summary.functions_above_threshold // 0) + ((.runtime_coverage.findings // []) | map(select(.verdict == "safe_to_delete" or .verdict == "review_required" or .verdict == "low_traffic")) | length))' fallow-results.json) ;;
         audit)           ISSUES=$(jq -r 'if (.attribution.gate // "new-only") == "all" then ((.summary.dead_code_issues // 0) + (.summary.complexity_findings // 0) + (.summary.duplication_clone_groups // 0) + ((.health.findings // [] | map(select(.rule | startswith("css-"))) | length) + ((.complexity.styling_findings // []) | length)) + (.attribution.diff_risk_introduced // 0)) else ((.attribution.dead_code_introduced // 0) + (.attribution.complexity_introduced // 0) + (if (.attribution.worsened // "warn") == "error" then (.attribution.complexity_worsened // 0) else 0 end) + (.attribution.duplication_introduced // 0) + (.attribution.styling_introduced // 0) + (.attribution.diff_risk_introduced // 0)) end' fallow-results.json) ;;
         security)        ISSUES=$(jq -r 'if .gate then (.gate.new_count // 0) else (.summary.security_findings // ((.findings // .security_findings // []) | length)) end' fallow-results.json) ;;
         fix)             ISSUES=$(jq -r '(.fixes | length)' fallow-results.json) ;;
-        "")              ISSUES=$(jq -r '(((.dead_code.total_issues // .check.total_issues // 0) + (.architecture.total_issues // 0)) + ((.dupes.summary.by_rule["code-duplication"] // ((.dupes.clone_groups // []) | length)) + (.dupes.clone_groups_omitted // 0)) + (.baseline_staleness.health.remaining_findings // .health.summary.baseline_staleness.remaining_findings // .health.summary.functions_above_threshold // 0) + ((.health.runtime_coverage.findings // []) | map(select(.verdict == "safe_to_delete" or .verdict == "review_required" or .verdict == "low_traffic")) | length))' fallow-results.json) ;;
+        "")              ISSUES=$(jq -r '(((.dead_code.total_issues // .check.total_issues // 0) + (.architecture.total_issues // 0)) + ((.duplication.summary.by_rule["code-duplication"] // ((.duplication.clone_groups // []) | length)) + (.duplication.clone_groups_omitted // 0)) + (.baseline_staleness.health.remaining_findings // .health.summary.baseline_staleness.remaining_findings // .health.summary.functions_above_threshold // 0) + ((.health.runtime_coverage.findings // []) | map(select(.verdict == "safe_to_delete" or .verdict == "review_required" or .verdict == "low_traffic")) | length))' fallow-results.json) ;;
       esac
 
       if ! echo "$ISSUES" | grep -qE '^[0-9]+$'; then
@@ -2010,6 +2021,10 @@ variables:
       }
 
       gate_is_owned() {
+        # Combined runs read the threshold from the project config.
+        if [ "$1" = "duplication-threshold" ] && [ -z "${FALLOW_COMMAND:-}" ] && [ "$HAS_GATE_OUTCOMES" = "true" ]; then
+          return 0
+        fi
         local value
         value=$(gate_owning_value "$1")
         case "$value" in
@@ -2398,7 +2413,7 @@ variables:
           case "$FALLOW_COMMAND" in
             dead-code|check) GATE_FAILURES+=("Fallow found ${GATE_ISSUES} unused code issues${GATE_ISSUES_LABEL}") ;;
             architecture)    GATE_FAILURES+=("Fallow found ${GATE_ISSUES} architecture issues${GATE_ISSUES_LABEL}") ;;
-            dupes)           GATE_FAILURES+=("Fallow found ${ISSUES} clone groups") ;;
+            duplication)           GATE_FAILURES+=("Fallow found ${ISSUES} clone groups") ;;
             health)          GATE_FAILURES+=("Fallow found ${ISSUES} health findings") ;;
             security)        GATE_FAILURES+=("Fallow found ${ISSUES} security candidates") ;;
             fix)             GATE_FAILURES+=("Fallow found ${ISSUES} fixable issues") ;;

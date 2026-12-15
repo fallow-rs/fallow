@@ -88,7 +88,7 @@ fn resolved_view_names_the_source_of_each_production_mode() {
     assert_eq!(analyses["duplication"]["production"]["value"], false);
     assert_eq!(
         analyses["duplication"]["production"]["source"]["key"],
-        "production.dupes"
+        "production.duplication"
     );
     assert_eq!(analyses["health"]["production"]["value"], true);
     assert_eq!(
@@ -223,7 +223,7 @@ fn resolved_view_of_one_analysis_rejects_only_and_skip() {
     let tmp = project(&[]);
     for (for_command, flag) in [
         ("dead-code", "--only"),
-        ("dupes", "--only"),
+        ("duplication", "--only"),
         ("health", "--skip"),
     ] {
         let output = config(

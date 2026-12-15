@@ -179,7 +179,8 @@ fn command_args(
     let path = |p: &Path| p.to_str().expect("utf8 path").to_owned();
     let args: Vec<String> = match command {
         BARE_RUN => Vec::new(),
-        "dead-code" | "architecture" | "dupes" | "health" | "security" | "watch" | "mutation" => {
+        "dead-code" | "architecture" | "duplication" | "health" | "security" | "watch"
+        | "mutation" => {
             vec![command.to_owned()]
         }
         "security blind-spots" => vec!["security".into(), "blind-spots".into()],
@@ -857,7 +858,7 @@ fn a_missing_type_aware_project_fails_without_a_reader() {
     let project = committed_fixture();
     let missing = project.path().join("missing-project.json");
     let missing_arg = missing.to_str().expect("utf8 path");
-    for args in [&["audit", "--base", "HEAD"][..], &["--only", "dupes"]] {
+    for args in [&["audit", "--base", "HEAD"][..], &["--only", "duplication"]] {
         let mut cmd = Command::new(fallow_bin());
         cmd.env("RUST_LOG", "").env("NO_COLOR", "1");
         scrub_analysis_env(&mut cmd);

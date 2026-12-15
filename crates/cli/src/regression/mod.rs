@@ -31,7 +31,7 @@ pub fn external_baseline(
         git_sha: None,
         analysis_identity: input.analysis_identity.clone(),
         dead_code: Some(CheckCounts::from_config_baseline(input)),
-        dupes: None,
+        duplication: None,
         entry_weight: None,
         flags: None,
     };
@@ -51,13 +51,19 @@ pub fn upgrade_external_baseline(source: &str) -> Result<Option<String>, String>
         return Ok(None);
     }
     let fields = file.as_object_mut().ok_or("Expected a regression object")?;
-    let Some(check) = fields.remove("check") else {
+    if !fields.contains_key("check") && !fields.contains_key("dupes") {
         return Ok(None);
-    };
-    if !check.is_object() || file.get("dead_code").is_some() {
-        return Err("Invalid or conflicting sections in fallow-regression.json".into());
     }
-    file["dead_code"] = check;
+    for (old, new) in [("check", "dead_code"), ("dupes", "duplication")] {
+        if let Some(section) = fields.remove(old) {
+            if !section.is_object() || fields.contains_key(new) {
+                return Err(format!(
+                    "Invalid or conflicting {old} and {new} regression sections"
+                ));
+            }
+            fields.insert(new.into(), section);
+        }
+    }
     file["schema_version"] = counts::REGRESSION_SCHEMA_VERSION.into();
     let text = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
     serde_json::from_str::<counts::RegressionBaseline>(&text).map_err(|e| e.to_string())?;

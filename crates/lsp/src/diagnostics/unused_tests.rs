@@ -11,7 +11,7 @@ use crate::editor::editor_results::{
     UnusedExportFinding, UnusedFile, UnusedFileFinding, UnusedMember,
     UnusedOptionalDependencyFinding, UnusedStoreMemberFinding, UnusedTypeFinding,
 };
-use fallow_types::duplicates::{DuplicationReport, DuplicationStats};
+use fallow_types::duplication::{DuplicationReport, DuplicationStats};
 use ls_types::{DiagnosticSeverity, DiagnosticTag, NumberOrString, Uri};
 
 use crate::diagnostics::{FIRST_LINE_RANGE, build_diagnostics_for_test};

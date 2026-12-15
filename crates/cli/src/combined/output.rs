@@ -1,11 +1,11 @@
 use crate::check::CheckResultFlags;
 use crate::check::PrintCheckFlags;
 use crate::combined::CombinedFlags;
-use crate::dupes::DupesRenderFlags;
+use crate::duplication::DuplicationRenderFlags;
 use crate::exit_codes::INVALID_INPUT;
 use crate::health::HealthPrintFlags;
 use crate::report::sink::outln;
-use fallow_engine::duplicates::EngineCloneMetadata;
+use fallow_engine::duplication::EngineCloneMetadata;
 use fallow_engine::health::HealthGateFlags;
 use std::io::IsTerminal;
 use std::path::Path;
@@ -14,11 +14,11 @@ use std::process::ExitCode;
 use crate::report::colorize::Colorize;
 use fallow_config::OutputFormat;
 use fallow_output::combined_output::{CombinedCheckJsonSection, CombinedJsonOutputInput};
-use fallow_output::dupes_output::DupesReportPayload;
+use fallow_output::duplication_output::DuplicationReportPayload;
 use fallow_output::{CodeClimateIssue, codeclimate_issues_to_value};
 
 use crate::check::CheckResult;
-use crate::dupes::DupesResult;
+use crate::duplication::DuplicationResult;
 use crate::error::emit_input_error;
 use crate::health::HealthResult;
 use crate::regression;
@@ -34,14 +34,14 @@ use super::orientation::{
 pub(super) fn print_combined_report(
     opts: &CombinedOptions<'_>,
     check_result: Option<&CheckResult>,
-    dupes_result: Option<&DupesResult>,
+    duplication_result: Option<&DuplicationResult>,
     health_result: Option<&HealthResult>,
     total_elapsed: std::time::Duration,
 ) -> Result<Option<fallow_output::GateOutcomes>, ExitCode> {
     let config = check_result
         .map(|r| &r.config)
         .or_else(|| health_result.map(|r| &r.config))
-        .or_else(|| dupes_result.map(|r| &r.config));
+        .or_else(|| duplication_result.map(|r| &r.config));
     let codeowners_cfg = config.and_then(|c| c.codeowners.as_deref());
     let workspace_patterns = config.map_or(&[][..], |c| c.workspace_patterns.as_slice());
     let resolver = crate::build_ownership_resolver(
@@ -51,11 +51,11 @@ pub(super) fn print_combined_report(
         workspace_patterns,
         opts.output,
     )?;
-    print_section_ignore_list_notes(opts, check_result, dupes_result, health_result);
+    print_section_ignore_list_notes(opts, check_result, duplication_result, health_result);
     crate::json_file::write(|style| {
         let sections = CombinedSections {
             check: check_result,
-            dupes: dupes_result,
+            duplication: duplication_result,
             health: health_result,
         };
         print_combined_json(combined_json_input(opts, sections, total_elapsed), style)
@@ -64,17 +64,23 @@ pub(super) fn print_combined_report(
     if print_machine_combined_report(
         opts,
         check_result,
-        dupes_result,
+        duplication_result,
         health_result,
         total_elapsed,
     )? {
-        print_machine_baseline_notes(opts, check_result, dupes_result, health_result);
+        print_machine_baseline_notes(opts, check_result, duplication_result, health_result);
     } else {
-        print_human_sections(opts, check_result, dupes_result, health_result, resolver)?;
+        print_human_sections(
+            opts,
+            check_result,
+            duplication_result,
+            health_result,
+            resolver,
+        )?;
     }
     Ok(combined_gate_outcomes(
         check_result,
-        dupes_result,
+        duplication_result,
         health_result,
         CombinedGateFlags {
             fail_on_stale_baseline: opts.flags.contains(CombinedFlags::FAIL_ON_STALE_BASELINE),
@@ -84,17 +90,17 @@ pub(super) fn print_combined_report(
 }
 
 /// Print the notes that only the duplication or health section states, for
-/// example the `duplicates.ignore` globs of a `--only dupes` run. The
+/// example the `duplication.ignore` globs of a `--only duplication` run. The
 /// dead-code section prints its own notes, so an entry that it also states
 /// gets no second note.
 fn print_section_ignore_list_notes(
     opts: &CombinedOptions<'_>,
     check_result: Option<&CheckResult>,
-    dupes_result: Option<&DupesResult>,
+    duplication_result: Option<&DuplicationResult>,
     health_result: Option<&HealthResult>,
 ) {
     let stated = check_result.map_or(&[][..], |check| check.workspace_diagnostics.as_slice());
-    let sections: Vec<fallow_config::WorkspaceDiagnostic> = dupes_result
+    let sections: Vec<fallow_config::WorkspaceDiagnostic> = duplication_result
         .map(|result| result.workspace_diagnostics.as_slice())
         .into_iter()
         .chain(health_result.map(|result| result.workspace_diagnostics.as_slice()))
@@ -117,7 +123,7 @@ fn print_section_ignore_list_notes(
 fn print_machine_baseline_notes(
     opts: &CombinedOptions<'_>,
     check_result: Option<&CheckResult>,
-    dupes_result: Option<&DupesResult>,
+    duplication_result: Option<&DuplicationResult>,
     health_result: Option<&HealthResult>,
 ) {
     crate::baseline_gate::gate_failed(
@@ -127,9 +133,9 @@ fn print_machine_baseline_notes(
         opts.root,
     );
     crate::baseline_gate::gate_failed(
-        dupes_result.and_then(|result| result.baseline_staleness.as_ref()),
+        duplication_result.and_then(|result| result.baseline_staleness.as_ref()),
         opts.flags.contains(CombinedFlags::FAIL_ON_STALE_BASELINE),
-        fallow_engine::baseline::BaselineKind::Dupes,
+        fallow_engine::baseline::BaselineKind::Duplication,
         opts.root,
     );
     if let Some(result) = health_result {
@@ -144,7 +150,7 @@ fn print_machine_baseline_notes(
 fn print_machine_combined_report(
     opts: &CombinedOptions<'_>,
     check_result: Option<&CheckResult>,
-    dupes_result: Option<&DupesResult>,
+    duplication_result: Option<&DuplicationResult>,
     health_result: Option<&HealthResult>,
     total_elapsed: std::time::Duration,
 ) -> Result<bool, ExitCode> {
@@ -155,7 +161,7 @@ fn print_machine_combined_report(
             opts,
             CombinedSections {
                 check: check_result,
-                dupes: dupes_result,
+                duplication: duplication_result,
                 health: health_result,
             },
             total_elapsed,
@@ -176,11 +182,11 @@ fn print_machine_combined_report(
             combined_machine_success(code)
         }
         OutputFormat::Sarif => {
-            let code = print_combined_sarif(check_result, dupes_result, health_result);
+            let code = print_combined_sarif(check_result, duplication_result, health_result);
             combined_machine_success(code)
         }
         OutputFormat::CodeClimate => {
-            let code = print_combined_codeclimate(check_result, dupes_result, health_result);
+            let code = print_combined_codeclimate(check_result, duplication_result, health_result);
             combined_machine_success(code)
         }
         OutputFormat::PrCommentGithub | OutputFormat::PrCommentGitlab => print_combined_pr_comment(
@@ -320,12 +326,12 @@ fn print_combined_review(
 ) -> Result<bool, ExitCode> {
     let CombinedJsonPrintInput {
         check_result,
-        dupes_result,
+        duplication_result,
         health_result,
         ..
     } = input;
     let status_note = combined_status_note(input, opts.output)?;
-    let issues = build_combined_codeclimate_issues(check_result, dupes_result, health_result);
+    let issues = build_combined_codeclimate_issues(check_result, duplication_result, health_result);
     let code = report::ci::review::print_review_envelope_from_codeclimate_issues(
         "combined",
         combined_provider(github),
@@ -344,7 +350,7 @@ fn print_combined_review(
 fn print_human_sections(
     opts: &CombinedOptions<'_>,
     check_result: Option<&CheckResult>,
-    dupes_result: Option<&DupesResult>,
+    duplication_result: Option<&DuplicationResult>,
     health_result: Option<&HealthResult>,
     resolver: Option<report::OwnershipResolver>,
 ) -> Result<(), ExitCode> {
@@ -380,12 +386,12 @@ fn print_human_sections(
     }
 
     let has_any_findings = check_result.is_some_and(|result| result.results.total_issues() > 0)
-        || dupes_result.is_some_and(|result| !result.report.clone_groups.is_empty())
+        || duplication_result.is_some_and(|result| !result.report.clone_groups.is_empty())
         || health_result.is_some_and(|result| !result.report.findings.is_empty());
     print_combined_hints(
         opts,
         check_result,
-        dupes_result,
+        duplication_result,
         health_result,
         show_headers,
         has_any_findings,
@@ -395,7 +401,7 @@ fn print_human_sections(
     // envelope owns those gates, so propagate only errors from the printer.
     for code in [
         print_check_section(opts, check_result, resolver, show_headers),
-        print_dupes_section(opts, dupes_result, show_headers),
+        print_duplication_section(opts, duplication_result, show_headers),
         print_health_section(opts, health_result, show_headers),
     ] {
         if code != ExitCode::SUCCESS && code != crate::exit_codes::exit_gate_failed() {
@@ -408,7 +414,7 @@ fn print_human_sections(
 fn print_combined_hints(
     opts: &CombinedOptions<'_>,
     check_result: Option<&CheckResult>,
-    dupes_result: Option<&DupesResult>,
+    duplication_result: Option<&DuplicationResult>,
     health_result: Option<&HealthResult>,
     show_headers: bool,
     has_any_findings: bool,
@@ -428,11 +434,11 @@ fn print_combined_hints(
     );
     println!();
 
-    let dupes_payload = dupes_result
-        .map(|result| DupesReportPayload::<EngineCloneMetadata>::from_report(&result.report));
+    let duplication_payload = duplication_result
+        .map(|result| DuplicationReportPayload::<EngineCloneMetadata>::from_report(&result.report));
     if let Some(step) = crate::report::suggestions::top_combined_next_step(
         check_result.map(|result| &result.results),
-        dupes_payload.as_ref(),
+        duplication_payload.as_ref(),
         health_result.map(|result| &result.report),
         opts.root,
     ) {
@@ -483,21 +489,21 @@ fn print_check_section(
     )
 }
 
-fn print_dupes_section(
+fn print_duplication_section(
     opts: &CombinedOptions<'_>,
-    dupes_result: Option<&DupesResult>,
+    duplication_result: Option<&DuplicationResult>,
     show_headers: bool,
 ) -> ExitCode {
-    let Some(result) = dupes_result else {
+    let Some(result) = duplication_result else {
         return ExitCode::SUCCESS;
     };
     if show_headers {
         eprintln!();
         eprintln!("── Duplication ────────────────────────────────────");
     }
-    crate::dupes::print_dupes_result(&crate::dupes::DupesRenderOptions {
+    crate::duplication::print_duplication_result(&crate::duplication::DuplicationRenderOptions {
         result,
-        flags: fallow_types::flag_set!(DupesRenderFlags {
+        flags: fallow_types::flag_set!(DuplicationRenderFlags {
             QUIET: opts.flags.contains(CombinedFlags::QUIET),
             EXPLAIN: opts.flags.contains(CombinedFlags::EXPLAIN),
             SUMMARY: opts.flags.contains(CombinedFlags::SUMMARY),
@@ -575,7 +581,7 @@ pub(super) fn print_combined_exit_reason(
 /// The gates of a bare run that already printed their own failure line.
 ///
 /// The regression outcome prints when the run is not quiet. On the human path,
-/// the dupes section prints the threshold line in every mode, and the
+/// the duplication section prints the threshold line in every mode, and the
 /// dead-code section prints the type-aware completeness line when the run is
 /// not quiet.
 fn combined_own_lines(
@@ -602,7 +608,7 @@ pub(super) fn handle_regression_and_summary(
     failed: bool,
     opts: &CombinedOptions<'_>,
     check_result: Option<&CheckResult>,
-    dupes_result: Option<&DupesResult>,
+    duplication_result: Option<&DuplicationResult>,
     health_result: Option<&HealthResult>,
 ) {
     let quiet = opts.flags.contains(CombinedFlags::QUIET);
@@ -615,8 +621,14 @@ pub(super) fn handle_regression_and_summary(
     }
 
     if failed && !quiet {
-        let failed = failed_analyses(opts, check_result, dupes_result, health_result);
-        print_failure_summary(opts.root, failed, check_result, dupes_result, health_result);
+        let failed = failed_analyses(opts, check_result, duplication_result, health_result);
+        print_failure_summary(
+            opts.root,
+            failed,
+            check_result,
+            duplication_result,
+            health_result,
+        );
     }
 }
 
@@ -629,19 +641,19 @@ pub(super) fn handle_regression_and_summary(
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 struct FailedAnalyses {
     dead_code: bool,
-    dupes: bool,
+    duplication: bool,
     health: bool,
 }
 
 fn failed_analyses(
     opts: &CombinedOptions<'_>,
     check_result: Option<&CheckResult>,
-    dupes_result: Option<&DupesResult>,
+    duplication_result: Option<&DuplicationResult>,
     health_result: Option<&HealthResult>,
 ) -> FailedAnalyses {
     let gates = combined_gate_outcomes(
         check_result,
-        dupes_result,
+        duplication_result,
         health_result,
         CombinedGateFlags {
             fail_on_stale_baseline: opts.flags.contains(CombinedFlags::FAIL_ON_STALE_BASELINE),
@@ -664,7 +676,7 @@ fn failed_analyses_from_gates(gates: &fallow_output::GateOutcomes) -> FailedAnal
     };
     FailedAnalyses {
         dead_code: fails(&[GateName::ErrorSeverityFindings, GateName::Regression]),
-        dupes: fails(&[
+        duplication: fails(&[
             GateName::DuplicationThreshold,
             GateName::DuplicationFindings,
         ]),
@@ -677,10 +689,10 @@ fn print_failure_summary(
     root: &Path,
     failed: FailedAnalyses,
     check_result: Option<&CheckResult>,
-    dupes_result: Option<&DupesResult>,
+    duplication_result: Option<&DuplicationResult>,
     health_result: Option<&HealthResult>,
 ) {
-    let parts = failure_summary_parts(failed, check_result, dupes_result, health_result);
+    let parts = failure_summary_parts(failed, check_result, duplication_result, health_result);
     if parts.is_empty() {
         return;
     }
@@ -697,7 +709,7 @@ fn print_failure_summary(
 fn failure_summary_parts(
     failed: FailedAnalyses,
     check_result: Option<&CheckResult>,
-    dupes_result: Option<&DupesResult>,
+    duplication_result: Option<&DuplicationResult>,
     health_result: Option<&HealthResult>,
 ) -> Vec<String> {
     let mut parts = Vec::new();
@@ -719,16 +731,16 @@ fn failure_summary_parts(
             }
         }
     }
-    if let Some(r) = dupes_result {
+    if let Some(r) = duplication_result {
         // A stale marker at `error` fails the shared error-severity gate.
         let stale = if failed.dead_code {
             crate::gates::error_severity_count(&r.report.stale_suppressions)
         } else {
             0
         };
-        let groups = failed.dupes.then_some(r.report.clone_groups.len());
+        let groups = failed.duplication.then_some(r.report.clone_groups.len());
         if groups.is_some() || stale > 0 {
-            parts.push(dupes_failure_label(groups, stale));
+            parts.push(duplication_failure_label(groups, stale));
         }
     }
     if failed.health
@@ -764,8 +776,8 @@ fn check_failure_label(section: &str, issues: usize, total_delta: Option<i64>) -
     )
 }
 
-/// `dupes (<n> clone group[s])` for the `Failed:` line.
-fn dupes_failure_label(groups: Option<usize>, stale: usize) -> String {
+/// `duplication (<n> clone group[s])` for the `Failed:` line.
+fn duplication_failure_label(groups: Option<usize>, stale: usize) -> String {
     let mut counts = Vec::new();
     if let Some(groups) = groups {
         counts.push(count_label(groups, "clone group", "clone groups"));
@@ -777,7 +789,7 @@ fn dupes_failure_label(groups: Option<usize>, stale: usize) -> String {
             "stale suppressions",
         ));
     }
-    format!("dupes ({})", counts.join(", "))
+    format!("duplication ({})", counts.join(", "))
 }
 
 fn health_failure_nudge(root: &Path, health_result: Option<&HealthResult>) -> String {
@@ -825,11 +837,11 @@ fn print_failure_followups(root: &Path) {
     }
 }
 
-/// Print combined JSON output wrapping check, dupes, and health results.
+/// Print combined JSON output wrapping check, duplication, and health results.
 #[derive(Clone, Copy)]
 struct CombinedJsonPrintInput<'a> {
     check_result: Option<&'a CheckResult>,
-    dupes_result: Option<&'a DupesResult>,
+    duplication_result: Option<&'a DuplicationResult>,
     health_result: Option<&'a HealthResult>,
     root: &'a std::path::Path,
     elapsed: std::time::Duration,
@@ -843,7 +855,7 @@ struct CombinedJsonPrintInput<'a> {
 #[derive(Clone, Copy)]
 struct CombinedSections<'a> {
     check: Option<&'a CheckResult>,
-    dupes: Option<&'a DupesResult>,
+    duplication: Option<&'a DuplicationResult>,
     health: Option<&'a HealthResult>,
 }
 
@@ -854,7 +866,7 @@ fn combined_json_input<'a>(
 ) -> CombinedJsonPrintInput<'a> {
     CombinedJsonPrintInput {
         check_result: sections.check,
-        dupes_result: sections.dupes,
+        duplication_result: sections.duplication,
         health_result: sections.health,
         root: opts.root,
         elapsed,
@@ -912,7 +924,7 @@ fn combined_workspace_diagnostics(
             .health_result
             .map(|result| result.workspace_diagnostics.clone()),
         input
-            .dupes_result
+            .duplication_result
             .map(|result| result.workspace_diagnostics.clone()),
     ]
     .into_iter()
@@ -926,12 +938,12 @@ fn combined_workspace_diagnostics(
 fn build_combined_json_output(
     input: CombinedJsonPrintInput<'_>,
 ) -> Result<serde_json::Value, ExitCode> {
-    let dupes_payload = input
-        .dupes_result
-        .map(|result| DupesReportPayload::<EngineCloneMetadata>::from_report(&result.report));
+    let duplication_payload = input
+        .duplication_result
+        .map(|result| DuplicationReportPayload::<EngineCloneMetadata>::from_report(&result.report));
     let next_steps = combined_next_steps(
         input.check_result,
-        dupes_payload.as_ref(),
+        duplication_payload.as_ref(),
         input.health_result,
         input.root,
     );
@@ -943,12 +955,12 @@ fn build_combined_json_output(
                 .check_result
                 .map(|run| run.package_baselines.as_slice()),
             input
-                .dupes_result
+                .duplication_result
                 .map(|run| run.package_baselines.as_slice()),
         ]),
         gate_outcomes: combined_gate_outcomes(
             input.check_result,
-            input.dupes_result,
+            input.duplication_result,
             input.health_result,
             input.gate_flags,
         ),
@@ -960,7 +972,7 @@ fn build_combined_json_output(
             config_fixable: input.config_fixable,
             extras: check_json_extras_for_combined(result),
         }),
-        dupes: dupes_payload.as_ref(),
+        duplication: duplication_payload.as_ref(),
         health: input.health_result.map(|result| &result.report),
         root: input.root,
         elapsed: input.elapsed,
@@ -975,9 +987,9 @@ fn build_combined_json_output(
         skipped: Vec::new(),
     })
     .and_then(|mut envelope| {
-        if let Some(section) = envelope.get_mut("dupes") {
+        if let Some(section) = envelope.get_mut("duplication") {
             let baseline = input
-                .dupes_result
+                .duplication_result
                 .and_then(|result| result.baseline_staleness.as_ref())
                 .map(|loaded| loaded.to_envelope(0));
             fallow_output::wire::insert_baseline_staleness(section, baseline.as_ref())?;
@@ -989,13 +1001,13 @@ fn build_combined_json_output(
 
 fn combined_next_steps(
     check: Option<&CheckResult>,
-    dupes_payload: Option<&DupesReportPayload<EngineCloneMetadata>>,
+    duplication_payload: Option<&DuplicationReportPayload<EngineCloneMetadata>>,
     health: Option<&HealthResult>,
     root: &std::path::Path,
 ) -> Vec<fallow_types::output::NextStep> {
     crate::report::suggestions::build_combined_next_steps(
         check.map(|result| &result.results),
-        dupes_payload,
+        duplication_payload,
         health.map(|result| &result.report),
         root,
         crate::report::suggestions::setup_pointer_applicable(root),
@@ -1103,7 +1115,7 @@ fn combined_identity_incomplete(
 ///
 /// Always present when any analysis ran. It carries the default exit rule of
 /// each section that ran: `error-severity-findings` for dead code and
-/// `health-findings` for health. Dupes has no default rule. With these rules
+/// `health-findings` for health. Duplication has no default rule. With these rules
 /// in it, the `status` members say whether the human run of the same flags
 /// fails.
 ///
@@ -1113,7 +1125,7 @@ fn combined_identity_incomplete(
 /// gate.
 fn combined_gate_outcomes(
     check_result: Option<&CheckResult>,
-    dupes_result: Option<&DupesResult>,
+    duplication_result: Option<&DuplicationResult>,
     health_result: Option<&HealthResult>,
     flags: CombinedGateFlags,
 ) -> Option<fallow_output::GateOutcomes> {
@@ -1123,7 +1135,7 @@ fn combined_gate_outcomes(
             check_result
                 .and_then(|result| result.baseline_staleness.as_ref())
                 .map(|loaded| loaded.to_envelope(0)),
-            dupes_result
+            duplication_result
                 .and_then(|result| result.baseline_staleness.as_ref())
                 .map(|loaded| loaded.to_envelope(0)),
             health_result.and_then(|result| result.report.summary.baseline_staleness),
@@ -1136,14 +1148,14 @@ fn combined_gate_outcomes(
                 .runtime
                 .contains(fallow_config::ResolvedConfigFlags::SEMANTIC_REFINABLE_CAPPED)
         }),
-        duplication: dupes_result.and_then(|result| {
+        duplication: duplication_result.and_then(|result| {
             Some((
                 result.threshold?,
                 result.report.stats.duplication_percentage,
             ))
         }),
-        clone_groups: dupes_result.map(|result| result.report.stats.clone_groups),
-        error_findings: combined_error_findings(check_result, dupes_result),
+        clone_groups: duplication_result.map(|result| result.report.stats.clone_groups),
+        error_findings: combined_error_findings(check_result, duplication_result),
         health_blocking_findings: health_result
             .map(|result| result.report.findings.iter().filter(|f| f.blocks()).count()),
         health_coverage_gaps: health_result.and_then(|result| {
@@ -1157,11 +1169,11 @@ fn combined_gate_outcomes(
 }
 
 /// The findings at `error` severity: the dead-code findings plus the stale
-/// `code-duplication` markers of the dupes section. `None` when neither
+/// `code-duplication` markers of the duplication section. `None` when neither
 /// section can hold one.
 fn combined_error_findings(
     check_result: Option<&CheckResult>,
-    dupes_result: Option<&DupesResult>,
+    duplication_result: Option<&DuplicationResult>,
 ) -> Option<usize> {
     let check = check_result.map(|result| {
         crate::check::rules::count_error_severity_issues(
@@ -1171,7 +1183,7 @@ fn combined_error_findings(
             result.flags.contains(CheckResultFlags::FAIL_ON_ISSUES),
         )
     });
-    let stale_markers = dupes_result
+    let stale_markers = duplication_result
         .map(|result| &result.report.stale_suppressions)
         .filter(|stale| !stale.is_empty())
         .map(|stale| crate::gates::error_severity_count(stale));
@@ -1255,7 +1267,7 @@ fn json_output_error(error: &serde_json::Error) -> ExitCode {
 /// Print combined SARIF with multiple runs (one per analysis).
 fn print_combined_sarif(
     check: Option<&CheckResult>,
-    dupes: Option<&DupesResult>,
+    duplication: Option<&DuplicationResult>,
     health: Option<&HealthResult>,
 ) -> ExitCode {
     let mut all_runs = Vec::new();
@@ -1273,11 +1285,11 @@ fn print_combined_sarif(
         );
     }
 
-    if let Some(result) = dupes {
+    if let Some(result) = duplication {
         fallow_output::extend_sarif_runs_with_duplication(
             &mut all_runs,
             report::api_duplication_sarif_input(&result.report, &result.config.root),
-            fallow_output::SARIF_CATEGORY_DUPES,
+            fallow_output::SARIF_CATEGORY_DUPLICATION,
         );
     }
 
@@ -1311,10 +1323,10 @@ fn print_combined_sarif(
 /// Print combined `CodeClimate` output merging all analyses into one JSON array.
 fn print_combined_codeclimate(
     check: Option<&CheckResult>,
-    dupes: Option<&DupesResult>,
+    duplication: Option<&DuplicationResult>,
     health: Option<&HealthResult>,
 ) -> ExitCode {
-    let value = build_combined_codeclimate(check, dupes, health);
+    let value = build_combined_codeclimate(check, duplication, health);
     match serde_json::to_string_pretty(&value) {
         Ok(json) => {
             outln!("{json}");
@@ -1329,10 +1341,10 @@ fn print_combined_codeclimate(
 
 fn build_combined_codeclimate(
     check: Option<&CheckResult>,
-    dupes: Option<&DupesResult>,
+    duplication: Option<&DuplicationResult>,
     health: Option<&HealthResult>,
 ) -> serde_json::Value {
-    let mut all_issues = build_combined_codeclimate_issues(check, dupes, health);
+    let mut all_issues = build_combined_codeclimate_issues(check, duplication, health);
     // Rebase at the wire boundary only: the same issues feed the sticky summary,
     // whose diff filter matches on analysis-root-relative paths.
     crate::report::codeclimate::rebase_codeclimate_paths(&mut all_issues);
@@ -1345,7 +1357,7 @@ fn build_combined_codeclimate(
 /// and the presentation prefix belongs at the wire boundary.
 fn build_combined_codeclimate_issues(
     check: Option<&CheckResult>,
-    dupes: Option<&DupesResult>,
+    duplication: Option<&DuplicationResult>,
     health: Option<&HealthResult>,
 ) -> Vec<CodeClimateIssue> {
     let mut all_issues: Vec<CodeClimateIssue> = Vec::new();
@@ -1357,9 +1369,9 @@ fn build_combined_codeclimate_issues(
         ));
     }
 
-    if let Some(result) = dupes {
+    if let Some(result) = duplication {
         all_issues.extend(
-            fallow_output::dupes_output::build_duplication_codeclimate::<EngineCloneMetadata>(
+            fallow_output::duplication_output::build_duplication_codeclimate::<EngineCloneMetadata>(
                 &result.report,
                 &result.config.root,
             ),
@@ -1418,17 +1430,17 @@ mod tests {
 
     #[test]
     fn insert_empty_optional_sections_leaves_combined_map_unchanged() {
-        let dupes = fallow_output::combined_output::serialize_combined_dupes_json::<
-            fallow_engine::duplicates::EngineCloneMetadata,
+        let duplication = fallow_output::combined_output::serialize_combined_duplication_json::<
+            fallow_engine::duplication::EngineCloneMetadata,
         >(None, std::path::Path::new("."))
-        .expect("empty dupes section should serialize");
+        .expect("empty duplication section should serialize");
         let health = fallow_output::combined_output::serialize_combined_health_json(
             None,
             std::path::Path::new("."),
         )
         .expect("empty health section should serialize");
 
-        assert!(dupes.is_none());
+        assert!(duplication.is_none());
         assert!(health.is_none());
     }
 
@@ -1569,14 +1581,23 @@ mod tests {
     }
 
     #[test]
-    fn dupes_failure_label_counts_in_the_right_number() {
-        use super::dupes_failure_label;
-        assert_eq!(dupes_failure_label(Some(1), 0), "dupes (1 clone group)");
-        assert_eq!(dupes_failure_label(Some(2), 0), "dupes (2 clone groups)");
-        assert_eq!(dupes_failure_label(None, 1), "dupes (1 stale suppression)");
+    fn duplication_failure_label_counts_in_the_right_number() {
+        use super::duplication_failure_label;
         assert_eq!(
-            dupes_failure_label(Some(2), 3),
-            "dupes (2 clone groups, 3 stale suppressions)"
+            duplication_failure_label(Some(1), 0),
+            "duplication (1 clone group)"
+        );
+        assert_eq!(
+            duplication_failure_label(Some(2), 0),
+            "duplication (2 clone groups)"
+        );
+        assert_eq!(
+            duplication_failure_label(None, 1),
+            "duplication (1 stale suppression)"
+        );
+        assert_eq!(
+            duplication_failure_label(Some(2), 3),
+            "duplication (2 clone groups, 3 stale suppressions)"
         );
     }
 
@@ -1610,7 +1631,7 @@ mod tests {
             failed_analyses_from_gates(&gates),
             FailedAnalyses {
                 dead_code: true,
-                dupes: false,
+                duplication: false,
                 health: false,
             }
         );

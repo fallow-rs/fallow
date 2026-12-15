@@ -30,7 +30,7 @@
       "section": "commands",
       "row": "audit",
       "column": "Key Flags",
-      "seed": "`--production-dead-code`, `--production-health`, `--production-dupes`, `--dead-code-baseline`, `--health-baseline`, `--dupes-baseline`, `--max-crap`, `--coverage`"
+      "seed": "`--production-dead-code`, `--production-health`, `--production-duplication`, `--dead-code-baseline`, `--health-baseline`, `--duplication-baseline`, `--max-crap`, `--coverage`"
     },
     {
       "section": "commands",
@@ -102,7 +102,7 @@
       "section": "commands",
       "row": "config",
       "column": "Key Flags",
-      "seed": "`--path`, `--resolved`, `--for`, `--only-analyses`, `--skip-analyses`, `--production-dead-code`, `--production-health`, `--production-dupes`"
+      "seed": "`--path`, `--resolved`, `--for`, `--only-analyses`, `--skip-analyses`, `--production-dead-code`, `--production-health`, `--production-duplication`"
     },
     {
       "section": "commands",
@@ -160,13 +160,13 @@
     },
     {
       "section": "commands",
-      "row": "dupes",
+      "row": "duplication",
       "column": "Key Flags",
       "seed": "`--mode`, `--near`, `--min-tokens`, `--min-lines`, `--min-occurrences`, `--skip-local`, `--cross-language`, `--ignore-imports`"
     },
     {
       "section": "commands",
-      "row": "dupes",
+      "row": "duplication",
       "column": "Purpose",
       "seed": "Find code duplication and clone groups across the project"
     },
@@ -888,7 +888,7 @@
       "section": "issue-types",
       "row": "code-duplication",
       "column": "Description",
-      "seed": "Duplicated code block; Reported by fallow dupes (and bare fallow / fallow audit)"
+      "seed": "Duplicated code block; Reported by fallow duplication (and bare fallow / fallow audit)"
     },
     {
       "section": "issue-types",
@@ -1474,7 +1474,7 @@
     },
     {
       "section": "mcp-tools",
-      "row": "find_dupes",
+      "row": "find_duplication",
       "column": "Description",
       "seed": "Detect code duplication, reporting clone groups and refactoring suggestions"
     },

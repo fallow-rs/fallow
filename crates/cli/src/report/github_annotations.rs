@@ -2,7 +2,7 @@
 //! annotations (`::error` / `::warning` / `::notice` lines on stdout).
 //!
 //! The per-kind titles and message templates were first ported from the
-//! bundled action's jq renderers (`action/jq/annotations-{check,dupes,
+//! bundled action's jq renderers (`action/jq/annotations-{check,duplication,
 //! health}.jq`); the security emitter is net-new (the jq layer has no security
 //! annotations). This renderer is now the source of truth for fallow 3.4.2 and
 //! later. The action keeps the jq files as frozen legacy renderers for older
@@ -41,7 +41,7 @@ pub enum EnvelopeKind {
     /// `fallow architecture`: the dead-code body with its own `kind` and
     /// `schema_version`.
     Architecture,
-    Dupes,
+    Duplication,
     Health,
     Audit,
     Combined,
@@ -198,20 +198,20 @@ pub(crate) fn collect_annotations(
         EnvelopeKind::DeadCode | EnvelopeKind::Architecture => {
             collect_check(envelope, pm, &mut out);
         }
-        EnvelopeKind::Dupes => collect_dupes(envelope, &mut out),
+        EnvelopeKind::Duplication => collect_duplication(envelope, &mut out),
         EnvelopeKind::Health => collect_health(envelope, &mut out),
         EnvelopeKind::Security => collect_security(envelope, &mut out),
         EnvelopeKind::Audit => {
             collect_section(envelope, "dead_code", pm, &mut out, collect_check);
             collect_value_section(envelope, "complexity", &mut out, collect_health);
             collect_value_section(envelope, "complexity", &mut out, collect_audit_styling);
-            collect_audit_dupes(envelope, &mut out);
+            collect_audit_duplication(envelope, &mut out);
             collect_value_section(envelope, "diff_risk", &mut out, collect_diff_risk);
         }
         EnvelopeKind::Combined => {
             collect_section(envelope, "check", pm, &mut out, collect_check);
             collect_value_section(envelope, "health", &mut out, collect_health);
-            collect_value_section(envelope, "dupes", &mut out, collect_dupes);
+            collect_value_section(envelope, "duplication", &mut out, collect_duplication);
         }
         // The bundled action no-ops annotations for the fix command
         // (`action/scripts/annotate.sh` skips fix), so the native renderer
@@ -1363,7 +1363,7 @@ fn short_path(path: &str) -> String {
     }
 }
 
-fn collect_dupes(env: &Value, out: &mut Vec<Annotation>) {
+fn collect_duplication(env: &Value, out: &mut Vec<Annotation>) {
     collect_clone_groups(env, &[], out);
     collect_range_marker_problems(env, out);
     collect_check_suppressions(env, out);
@@ -1372,7 +1372,7 @@ fn collect_dupes(env: &Value, out: &mut Vec<Annotation>) {
 /// The duplication section of an audit. Each clone instance takes the level
 /// of the audit grade, the same grade as the audit SARIF output: `error`,
 /// `warning` or `notice`.
-fn collect_audit_dupes(envelope: &Value, out: &mut Vec<Annotation>) {
+fn collect_audit_duplication(envelope: &Value, out: &mut Vec<Annotation>) {
     let Some(section) = envelope
         .get("duplication")
         .filter(|section| !section.is_null())
@@ -1866,15 +1866,16 @@ mod tests {
 
     #[test]
     fn range_markers_get_their_own_annotations_and_directive() {
-        let dupes = serde_json::json!({
-            "kind": "dupes",
+        let duplication = serde_json::json!({
+            "kind": "duplication",
             "clone_groups": [],
             "range_marker_problems": [
                 { "path": "src/a.ts", "line": 4, "problem": "not_own_line" },
                 { "path": "src/a.ts", "line": 9, "problem": "unsupported_kind", "token": "unused-export" },
             ]
         });
-        let annotations = collect_annotations(EnvelopeKind::Dupes, &dupes, PackageManager::Npm);
+        let annotations =
+            collect_annotations(EnvelopeKind::Duplication, &duplication, PackageManager::Npm);
         let lines: Vec<(&str, Option<u64>, &str)> = annotations
             .iter()
             .map(|a| (a.path.as_str(), a.line, a.title.as_str()))

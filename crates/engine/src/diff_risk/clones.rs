@@ -33,7 +33,7 @@ pub struct BaseCloneGroup {
     pub instances: Vec<CloneSpan>,
 }
 
-/// A base clone group that a `duplicates.ignoredClones` entry hid. The paths
+/// A base clone group that a `duplication.ignoredClones` entry hid. The paths
 /// are base paths.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AcceptedCloneGroup {

@@ -1639,7 +1639,7 @@ fn missing_meta_framework_prerequisites(
 /// "prepare" step. Without these, the tsconfig extends chain breaks and
 /// extensionless imports fail wholesale (e.g. 2000+ unresolved imports).
 ///
-/// Deduped per framework so combined-mode (check + dupes + health through one
+/// Deduped per framework so combined-mode (check + duplication + health through one
 /// loader) does not re-warn. The advice is generic and does not name the root,
 /// so one line per process per framework is the right bound (issue #637).
 fn check_meta_framework_prerequisites(active_plugins: &[&dyn Plugin], root: &Path) {

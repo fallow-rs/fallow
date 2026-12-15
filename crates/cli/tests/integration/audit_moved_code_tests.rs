@@ -70,7 +70,7 @@ fn audit(dir: &Path) -> Value {
     parse_analysis(&output)
 }
 
-const DEAD_CODE_CONFIG: &str = r#"{"entry": ["src/index.js"], "duplicates": {"minLines": 1000}}"#;
+const DEAD_CODE_CONFIG: &str = r#"{"entry": ["src/index.js"], "duplication": {"minLines": 1000}}"#;
 
 /// `(export name, introduced)` of each unused export, sorted.
 fn unused_exports(json: &Value) -> Vec<(String, bool)> {

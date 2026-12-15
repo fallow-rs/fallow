@@ -9,7 +9,7 @@ use crate::PathMatcher;
 use serde::{Deserialize, Serialize};
 
 use super::boundaries::ResolvedBoundaryConfig;
-use super::duplicates_config::DuplicatesConfig;
+use super::duplication_config::DuplicationConfig;
 use super::entry_effect::EntryEffectRecord;
 use super::flags::FlagsConfig;
 use super::format::OutputFormat;
@@ -312,7 +312,7 @@ pub struct ResolvedConfig {
     /// Which `circularDependencies.allow` entries matched a cycle in the
     /// latest cycle detection (issue #4623).
     pub circular_dependencies_allow_effect: EntryEffectRecord,
-    /// Which `ignoreExports`, `duplicates.ignore` and `health.ignore`
+    /// Which `ignoreExports`, `duplication.ignore` and `health.ignore`
     /// entries matched a file or an export in the latest dead-code pass
     /// (issue #5167).
     pub ignore_list_effect: super::IgnoreListEffect,
@@ -391,7 +391,7 @@ pub struct ResolvedConfig {
     /// Options for the `low-signal-tests` rule, passed through unchanged.
     pub low_signal_tests: super::LowSignalTestsConfig,
     /// Clone-detection settings, passed through unchanged.
-    pub duplicates: DuplicatesConfig,
+    pub duplication: DuplicationConfig,
     /// Explicit similar-code candidate settings, passed through unchanged.
     pub similar_code: SimilarCodeConfig,
     /// Explicit mutation-testing settings, passed through unchanged.
@@ -487,7 +487,7 @@ pub struct ResolvedConfig {
 /// cache setting does not change the analysis fingerprint.
 const NON_DETECTION_CONFIG_KEYS: &[&str] = &[
     "minimumVersion",
-    "duplicates",
+    "duplication",
     "similarCode",
     "mutation",
     "health",
@@ -1229,7 +1229,7 @@ impl FallowConfig {
             effect: self.effect,
             test_only_exports: self.test_only_exports,
             low_signal_tests: self.low_signal_tests,
-            duplicates: self.duplicates,
+            duplication: self.duplication,
             similar_code: self.similar_code,
             mutation: self.mutation,
             health: self.health,

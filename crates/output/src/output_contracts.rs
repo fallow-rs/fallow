@@ -7,14 +7,14 @@ pub type AuditOutput<M> = crate::AuditOutput<
     crate::AuditSummary,
     crate::AuditAttribution,
     crate::CheckOutput,
-    crate::CombinedDupesSection<M>,
+    crate::CombinedDuplicationSection<M>,
     crate::HealthReportSection,
 >;
 
-/// Concrete combined check + dupes + health envelope for full analyses.
+/// Concrete combined check + duplication + health envelope for full analyses.
 pub type CombinedOutput<M> = crate::CombinedOutput<
     crate::CheckOutput,
-    crate::CombinedDupesSection<M>,
+    crate::CombinedDuplicationSection<M>,
     crate::HealthReportSection,
 >;
 
@@ -114,7 +114,7 @@ pub type ReviewBriefWireOutput<M> = crate::ReviewBriefWireOutput<
     crate::AuditSummary,
     crate::AuditAttribution,
     crate::CheckOutput,
-    crate::DupesReportPayload<M>,
+    crate::DuplicationReportPayload<M>,
     crate::HealthReport,
 >;
 
@@ -154,7 +154,7 @@ pub type FallowOutput<M> = crate::FallowOutput<
     ListBoundariesOutput,
     WorkspacesOutput,
     crate::HealthOutput<crate::HealthReport, crate::HealthGroup>,
-    crate::DupesOutput<crate::DupesReportPayload<M>, crate::DuplicationGroup<M>>,
+    crate::DuplicationOutput<crate::DuplicationReportPayload<M>, crate::DuplicationGroup<M>>,
     crate::CheckGroupedOutput,
     crate::CheckGroupedOutput,
     ImpactOutput,

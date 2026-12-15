@@ -60,7 +60,7 @@ fn run(root: &Path, args: &[&str]) -> CommandOutput {
     for name in [
         "FALLOW_PRODUCTION_DEAD_CODE",
         "FALLOW_PRODUCTION_HEALTH",
-        "FALLOW_PRODUCTION_DUPES",
+        "FALLOW_PRODUCTION_DUPLICATION",
         "FALLOW_FORMAT",
         "FALLOW_QUIET",
     ] {

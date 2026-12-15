@@ -144,7 +144,7 @@ mod tests {
 
     use super::*;
     use crate::discover::{DiscoveredFile, FileId};
-    use crate::duplicates::detector::{DuplicatesConfig, detect_duplicates};
+    use crate::duplication::detector::{DuplicationConfig, detect_duplication};
 
     const CODE: &str = r#"
 export function repeatedHelper(input: string): string {
@@ -209,12 +209,12 @@ export function otherHelper(value: number): number {
         (dir, files)
     }
 
-    fn config(ignore_symlinks: bool) -> DuplicatesConfig {
-        DuplicatesConfig {
+    fn config(ignore_symlinks: bool) -> DuplicationConfig {
+        DuplicationConfig {
             min_tokens: 5,
             min_lines: 2,
             ignore_symlinks,
-            ..DuplicatesConfig::default()
+            ..DuplicationConfig::default()
         }
     }
 
@@ -243,7 +243,7 @@ export function otherHelper(value: number): number {
     #[test]
     fn symlinked_instances_are_reported_and_marked_when_included() {
         let (dir, files) = fixture();
-        let report = detect_duplicates(dir.path(), &files, &config(false), None, None).report;
+        let report = detect_duplication(dir.path(), &files, &config(false), None, None).report;
         let mut groups = instances(&report, dir.path());
         groups.sort();
         assert_eq!(
@@ -462,7 +462,7 @@ export function otherHelper(value: number): number {
     #[test]
     fn ignore_symlinks_drops_symlinked_instances_and_keeps_real_duplication() {
         let (dir, files) = fixture();
-        let report = detect_duplicates(dir.path(), &files, &config(true), None, None).report;
+        let report = detect_duplication(dir.path(), &files, &config(true), None, None).report;
         assert_eq!(
             instances(&report, dir.path()),
             vec![vec![
@@ -497,7 +497,7 @@ export function otherHelper(value: number): number {
             },
         ];
 
-        let analysis = detect_duplicates(dir.path(), &files, &config(true), None, None);
+        let analysis = detect_duplication(dir.path(), &files, &config(true), None, None);
         assert_eq!(analysis.report.stats.total_files, 1);
         assert_eq!(
             analysis.default_ignore_skips.total, 0,

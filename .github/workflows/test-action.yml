@@ -257,8 +257,8 @@ jobs:
           fi
           echo "Clean project reported 0 issues"
 
-  test-dupes:
-    name: Test dupes command
+  test-duplication:
+    name: Test duplication command
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -272,18 +272,18 @@ jobs:
         with:
           node-version: 22
 
-      - name: Run action with dupes command
+      - name: Run action with duplication command
         id: fallow
         uses: ./
         env:
           FALLOW_SKIP_BINARY_VERIFY: "1"
         with:
-          command: dupes
+          command: duplication
           root: tests/fixtures/duplicate-code
           format: json
           fail-on-issues: false
 
-      - name: Verify dupes JSON results
+      - name: Verify duplication JSON results
         env:
           RESULTS_PATH: ${{ steps.fallow.outputs.results }}
           ISSUES: ${{ steps.fallow.outputs.issues }}
@@ -295,10 +295,10 @@ jobs:
 
           jq empty "$RESULTS_PATH"
 
-          # Verify dupes-specific fields
+          # Verify duplication-specific fields
           jq -e '.stats.clone_groups' "$RESULTS_PATH" > /dev/null
           jq -e '.stats.total_files' "$RESULTS_PATH" > /dev/null
-          echo "Dupes JSON structure validated"
+          echo "Duplication JSON structure validated"
 
           # Issues output should match clone_groups
           JSON_GROUPS=$(jq -r '.stats.clone_groups' "$RESULTS_PATH")
@@ -435,16 +435,16 @@ jobs:
           fi
           jq empty "$RESULTS_PATH"
 
-          # Combined output nests results under .dead_code, .dupes, .health
+          # Combined output nests results under .dead_code, .duplication, .health
           jq -e '(.dead_code // .check)' "$RESULTS_PATH" > /dev/null
-          jq -e '.dupes' "$RESULTS_PATH" > /dev/null
+          jq -e '.duplication' "$RESULTS_PATH" > /dev/null
           jq -e '.health' "$RESULTS_PATH" > /dev/null
 
           # Verify nested structure
           jq -e '(.dead_code // .check).total_issues' "$RESULTS_PATH" > /dev/null
-          jq -e '.dupes.stats.clone_groups' "$RESULTS_PATH" > /dev/null
+          jq -e '.duplication.stats.clone_groups' "$RESULTS_PATH" > /dev/null
           jq -e '.health.summary.functions_above_threshold' "$RESULTS_PATH" > /dev/null
-          echo "Combined JSON validated: check + dupes + health, $ISSUES total issues"
+          echo "Combined JSON validated: check + duplication + health, $ISSUES total issues"
 
   test-comment:
     name: Test PR comment

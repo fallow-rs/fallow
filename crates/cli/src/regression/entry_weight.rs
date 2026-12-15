@@ -204,9 +204,9 @@ pub fn save_entry_weight_baseline(
         dead_code: existing
             .as_ref()
             .and_then(|existing| existing.dead_code.clone()),
-        dupes: existing
+        duplication: existing
             .as_ref()
-            .and_then(|existing| existing.dupes.clone()),
+            .and_then(|existing| existing.duplication.clone()),
         entry_weight: Some(counts),
         flags: existing.and_then(|existing| existing.flags),
     };

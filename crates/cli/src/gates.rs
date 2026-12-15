@@ -20,8 +20,8 @@
 //! flag armed a gate: `error-severity-findings` on `dead-code`, `check` and the
 //! combined run, `health-findings` on `health`, `security-advisory` on
 //! `security` and `audit-verdict` on `audit`. A JSON reader then sees a failing
-//! run without the exit code. `dupes` has no default rule, so a `dupes` run
-//! that armed nothing publishes no object and always exits 0. On `dupes`,
+//! run without the exit code. `duplication` has no default rule, so a `duplication` run
+//! that armed nothing publishes no object and always exits 0. On `duplication`,
 //! `--fail-on-issues` arms [`GateName::DuplicationFindings`].
 //!
 //! `--report-only` keeps each verdict and disables enforcement for all formats.
@@ -339,7 +339,7 @@ pub use fallow_output::duplication_threshold_outcome;
 ///
 /// `clone_groups` is the count after the baseline and suppression filters,
 /// which is the count the report shows. Any clone group fails the gate.
-/// Always enforced when armed: `dupes` and every format of the bare run exit
+/// Always enforced when armed: `duplication` and every format of the bare run exit
 /// on it.
 pub fn duplication_findings_outcome(
     clone_groups: usize,
@@ -400,9 +400,9 @@ pub fn check_gate_outcomes(input: &CheckGateInputs<'_>) -> Option<GateOutcomes> 
     finish(gates)
 }
 
-/// The inputs of [`dupes_gate_outcomes`].
+/// The inputs of [`duplication_gate_outcomes`].
 #[derive(Clone, Copy)]
-pub struct DupesGateInputs<'a> {
+pub struct DuplicationGateInputs<'a> {
     pub threshold: Option<f64>,
     pub duplication_percentage: f64,
     pub clone_groups: usize,
@@ -415,12 +415,12 @@ pub struct DupesGateInputs<'a> {
 
 /// The gates a duplication run evaluated.
 ///
-/// The threshold verdict is the same [`crate::dupes::exceeds_threshold`] call
+/// The threshold verdict is the same [`crate::duplication::exceeds_threshold`] call
 /// that the exit path makes, so the published status and the process status
-/// cannot disagree. `dupes` has no default rule: a run that arms no gate
+/// cannot disagree. `duplication` has no default rule: a run that arms no gate
 /// publishes no object.
-pub fn dupes_gate_outcomes(input: &DupesGateInputs<'_>) -> Option<GateOutcomes> {
-    let DupesGateInputs {
+pub fn duplication_gate_outcomes(input: &DuplicationGateInputs<'_>) -> Option<GateOutcomes> {
+    let DuplicationGateInputs {
         threshold,
         duplication_percentage,
         clone_groups,
@@ -453,7 +453,7 @@ pub fn dupes_gate_outcomes(input: &DupesGateInputs<'_>) -> Option<GateOutcomes> 
     );
     gates.insert_if(
         GateName::BaselineGrowth,
-        crate::baseline_growth::recorded_outcome(crate::baseline_growth::GrowthOwner::Dupes),
+        crate::baseline_growth::recorded_outcome(crate::baseline_growth::GrowthOwner::Duplication),
     );
     finish(gates)
 }
@@ -696,7 +696,7 @@ pub fn audit_gate_outcomes(
 pub struct CombinedGateInputs<'a> {
     /// The regression outcome of the dead-code section.
     pub regression: Option<&'a crate::regression::RegressionOutcome>,
-    /// The baselines each section loaded: dead code, dupes, health.
+    /// The baselines each section loaded: dead code, duplication, health.
     pub baselines: [Option<fallow_output::BaselineStaleness>; 3],
     /// `--fail-on-stale-baseline`.
     pub fail_on_stale_baseline: bool,
@@ -706,10 +706,10 @@ pub struct CombinedGateInputs<'a> {
     /// No type-aware sidecar was found for the dead-code section. See
     /// [`type_aware_fallback_outcome`].
     pub type_aware_sidecar_missing: bool,
-    /// The duplication threshold and the measured percentage, when the dupes
+    /// The duplication threshold and the measured percentage, when the duplication
     /// section ran.
     pub duplication: Option<(f64, f64)>,
-    /// The number of clone groups the dupes section reports, when it ran.
+    /// The number of clone groups the duplication section reports, when it ran.
     pub clone_groups: Option<usize>,
     /// The number of findings at `error` severity in the dead-code section,
     /// when it ran.

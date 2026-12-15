@@ -130,7 +130,7 @@ pub fn first_bare_run_option(cli: &Cli) -> Option<&'static str> {
     [
         (cli.production_dead_code, "--production-dead-code"),
         (cli.production_health, "--production-health"),
-        (cli.production_dupes, "--production-dupes"),
+        (cli.production_duplication, "--production-duplication"),
         (!cli.only.is_empty(), "--only-analyses"),
         (!cli.skip.is_empty(), "--skip-analyses"),
     ]
@@ -455,7 +455,7 @@ mod tests {
                 "markdown",
                 "--ci",
                 "--baseline",
-                "--dupes",
+                "--duplication",
             ] {
                 assert!(
                     !help.contains(unsupported),

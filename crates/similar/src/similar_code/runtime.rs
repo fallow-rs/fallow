@@ -1069,7 +1069,7 @@ fn enrich_graph_and_clones(
     result: &mut InspectEnrichment,
 ) {
     let artifacts = match session.analyze_project_with_artifacts(
-        &session.config().duplicates,
+        &session.config().duplication,
         ProjectAnalysisArtifactOptions {
             retain_graph: true,
             ..ProjectAnalysisArtifactOptions::default()
@@ -1392,7 +1392,7 @@ fn churn_commits_for(churn: &fallow_engine::churn::ChurnResult, path: &Path) -> 
 }
 
 fn deterministic_clone_coverage(
-    report: &fallow_engine::duplicates::DuplicationReport,
+    report: &fallow_engine::duplication::DuplicationReport,
     root: &Path,
     location: &SimilarCodeLocation,
 ) -> f64 {
@@ -1405,7 +1405,7 @@ fn deterministic_clone_coverage(
     for group in &report.clone_groups {
         if !matches!(
             group.kind(),
-            fallow_engine::duplicates::CloneGroupKind::Exact
+            fallow_engine::duplication::CloneGroupKind::Exact
         ) {
             continue;
         }

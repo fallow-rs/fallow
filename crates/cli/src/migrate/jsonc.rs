@@ -37,7 +37,7 @@ pub(super) fn generate_jsonc(result: &MigrationResult, has_local_schema: bool) -
         "ignoreExportsUsedInFile",
         "audit",
         "rules",
-        "duplicates",
+        "duplication",
     ];
     entries.sort_by_key(|(k, _)| {
         key_order

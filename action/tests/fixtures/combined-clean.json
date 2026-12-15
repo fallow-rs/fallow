@@ -26,7 +26,7 @@
     "misconfigured_dependency_overrides": [],
     "re_export_cycles": []
   },
-  "dupes": {
+  "duplication": {
     "clone_groups": [],
     "clone_families": [],
     "stats": {
