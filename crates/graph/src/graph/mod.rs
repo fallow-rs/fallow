@@ -338,7 +338,7 @@ pub struct ImportedSymbolRef<'a> {
     /// (`declare module './x' { interface A {} }`) declares. Such a name
     /// credits only an export that the declaration can merge into
     /// (issue #6547).
-    pub(crate) is_augmentation: bool,
+    is_augmentation: bool,
     /// Runtime module mechanism that created this symbol edge.
     mechanism: ModuleLoadMechanism,
     /// How the importer uses the local binding. TypeScript keeps an import
