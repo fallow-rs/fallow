@@ -5,6 +5,6 @@
   `--preserve-v3-severities` to keep v3 rule defaults. The command stops if a
   baseline lacks the identities that v4 needs. The command writes the
   baseline and config files in the v4 format, so v4 reads them with no second
-  migration. It also upgrades the regression file `fallow-regression.json`.
+  migration. Rule keys become the report codes of the rules. It also upgrades the regression file `fallow-regression.json`.
   Use `--regression-baseline <path>` to upgrade a regression file at another
   path.

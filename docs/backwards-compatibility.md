@@ -1671,4 +1671,22 @@ indicates an input or write error. The command checks all files before it
 writes. If a baseline has no usable identities, run the recovery command
 on the source revision that produced the baseline.
 
+The command writes each file in the format that v4 reads:
+
+- Each rule key is the report code of the rule, for example
+  `unused-export` for `unused-exports`. The `boundary-violation` key sets
+  `boundary-violation`, `boundary-coverage` and `boundary-call-violation`,
+  except a rule that has its own key. `require-suppression-reason` becomes
+  `missing-suppression-reason`.
+- `baselines.deadCode` becomes `baselines.dead_code`, and
+  `workspaces.packages` becomes `workspaces.patterns`.
+- Baseline files use snake_case names, for example the `dead_code` section
+  and `type_aware`.
+- Regression files use schema 3 with a `dead_code` section. The command
+  upgrades `fallow-regression.json` and the file of
+  `--regression-baseline <path>`.
+
+An extended config that needs one of these changes stops the command.
+Migrate that config first with `--config <path>`.
+
 The existing `fallow migrate` import commands keep their v3 formats.
