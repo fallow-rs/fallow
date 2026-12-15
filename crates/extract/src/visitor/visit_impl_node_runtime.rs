@@ -368,30 +368,38 @@ impl ModuleInfoExtractor {
     }
 
     /// Whether `expr` is the file path of the current module: `__filename`,
+    /// `import.meta.filename`, `import.meta.path`,
     /// `fileURLToPath(import.meta.url)`, or a binding of one of them.
     fn is_current_module_file_expression(&self, expr: &Expression<'_>) -> bool {
         match expr {
             Expression::Identifier(ident) => {
                 self.module_path_binding(ident.name.as_str()) == Some(ModulePathBinding::File)
             }
+            Expression::StaticMemberExpression(member) => {
+                matches!(member.property.name.as_str(), "filename" | "path")
+                    && matches!(&member.object, Expression::ImportMeta(_))
+            }
             Expression::CallExpression(call) => {
                 self.is_file_url_to_path_callee(&call.callee)
                     && call.arguments.first().is_some_and(is_meta_url_arg)
+            }
+            Expression::ParenthesizedExpression(paren) => {
+                self.is_current_module_file_expression(&paren.expression)
             }
             _ => false,
         }
     }
 
     /// Whether `expr` is the directory of the current module: `__dirname`,
-    /// `import.meta.dirname`, `path.dirname(<current module file>)`, or a
-    /// binding of one of them.
+    /// `import.meta.dirname`, `import.meta.dir`, `path.dirname(<current module file>)`,
+    /// or a binding of one of them.
     fn is_current_module_dir_expression(&self, expr: &Expression<'_>) -> bool {
         match expr {
             Expression::Identifier(ident) => {
                 self.module_path_binding(ident.name.as_str()) == Some(ModulePathBinding::Directory)
             }
             Expression::StaticMemberExpression(member) => {
-                member.property.name == "dirname"
+                matches!(member.property.name.as_str(), "dirname" | "dir")
                     && matches!(&member.object, Expression::ImportMeta(_))
             }
             Expression::CallExpression(call) => {
@@ -464,33 +472,34 @@ impl ModuleInfoExtractor {
         if let Some(source) = self.module_dir_join_source(call) {
             return local_fork_source(&source).into_iter().collect();
         }
-        let Expression::StaticMemberExpression(member) = &call.callee else {
-            return Vec::new();
-        };
-        if member.property.name != "resolve" {
+        if !self.is_node_path_call(&call.callee, &["resolve"]) {
             return Vec::new();
         }
-        let Expression::Identifier(object) = &member.object else {
+        let Some((base, segments)) = call.arguments.split_first() else {
             return Vec::new();
         };
-        if !self
-            .node_path_namespace_bindings
-            .contains(object.name.as_str())
+        if segments.is_empty()
+            || !base
+                .as_expression()
+                .is_some_and(|base| self.is_current_module_file_expression(base))
         {
             return Vec::new();
         }
-        if !call
-            .arguments
-            .first()
-            .and_then(Argument::as_expression)
-            .is_some_and(|base| self.is_current_module_file_expression(base))
-        {
-            return Vec::new();
+        let mut combined = String::new();
+        for segment in segments {
+            let Argument::StringLiteral(lit) = segment else {
+                return Vec::new();
+            };
+            let text = lit.value.text();
+            if text.starts_with('/') || text.starts_with('\\') {
+                return Vec::new();
+            }
+            if !combined.is_empty() && !combined.ends_with(['/', '\\']) && !text.is_empty() {
+                combined.push('/');
+            }
+            combined.push_str(&text);
         }
-        let Some(Argument::StringLiteral(relative)) = call.arguments.get(1) else {
-            return Vec::new();
-        };
-        normalize_module_file_relative_path(&relative.value.text())
+        normalize_module_file_relative_path(&combined)
             .and_then(|source| local_fork_source(&source))
             .into_iter()
             .collect()

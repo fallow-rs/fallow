@@ -1,7 +1,8 @@
 //! Trusted module-relative path expressions (issue #3711).
 //!
 //! A path that starts from the module location (`import.meta.url`,
-//! `import.meta.dirname`, `import.meta.filename`, `__dirname`, `__filename`)
+//! `import.meta.dirname`, `import.meta.dir`, `import.meta.filename`,
+//! `import.meta.path`, `__dirname`, `__filename`)
 //! or the process working directory (`process.cwd()`), and adds only literal
 //! segments, cannot carry caller input. Security sink capture treats such an
 //! argument like a literal, so it does not become a path-traversal candidate.
@@ -17,7 +18,7 @@ use super::super::visit_constant_bindings::{LocalBinding, LocalConstValue};
 use super::unwrap_static_expr;
 
 /// `import.meta` properties that hold the module location.
-const TRUSTED_IMPORT_META_PROPERTIES: &[&str] = &["url", "dirname", "filename"];
+const TRUSTED_IMPORT_META_PROPERTIES: &[&str] = &["url", "dirname", "dir", "filename", "path"];
 
 /// CommonJS module-location globals.
 const TRUSTED_MODULE_GLOBALS: &[&str] = &["__dirname", "__filename"];

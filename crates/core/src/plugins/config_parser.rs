@@ -1670,15 +1670,15 @@ fn single_returned_expression<'a>(body: &'a FunctionBody<'a>) -> Option<&'a Expr
     }
 }
 
-/// True when an expression is a "current directory" anchor: the `__dirname`
-/// CommonJS global or its ESM equivalent `import.meta.dirname` (Node 20.11+).
-/// As the leading argument of `resolve(...)` / `join(...)` it is dropped so the
-/// remaining literal segments yield a config-directory-relative path.
+/// True when an expression is a "current directory" anchor (`__dirname`,
+/// `import.meta.dirname`, or Bun's `import.meta.dir`). Dropped as the leading
+/// argument of `resolve(...)` / `join(...)` to yield a config-relative path.
 pub(crate) fn is_dirname_anchor(expr: &Expression) -> bool {
     match expr {
         Expression::Identifier(id) => id.name == "__dirname",
         Expression::StaticMemberExpression(member) => {
-            member.property.name == "dirname" && is_import_meta_expression(&member.object)
+            matches!(member.property.name.as_str(), "dirname" | "dir")
+                && is_import_meta_expression(&member.object)
         }
         _ => false,
     }
@@ -2546,14 +2546,14 @@ mod tests {
 
     #[test]
     fn string_or_array_import_meta_dirname_anchor() {
-        let source = r#"
-            import { resolve } from "node:path";
-            export default {
-                build: { lib: { entry: resolve(import.meta.dirname, "src/index.ts") } },
-            };
-        "#;
-        let result = extract_config_string_or_array(source, &ts_path(), &["build", "lib", "entry"]);
-        assert_eq!(result, vec!["src/index.ts"]);
+        for anchor in ["import.meta.dirname", "import.meta.dir"] {
+            let source = format!(
+                "import {{ resolve }} from \"node:path\";\nexport default {{ build: {{ lib: {{ entry: resolve({anchor}, \"src/index.ts\") }} }} }};"
+            );
+            let result =
+                extract_config_string_or_array(&source, &ts_path(), &["build", "lib", "entry"]);
+            assert_eq!(result, vec!["src/index.ts"], "anchor {anchor}");
+        }
     }
 
     #[test]

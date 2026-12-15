@@ -1351,6 +1351,19 @@ fn child_process_fork_credits_dirname_globals() {
 }
 
 #[test]
+fn child_process_fork_resolves_multi_segment_import_meta_path_and_respects_shadowing() {
+    let sources = dynamic_sources(
+        "import { fork } from 'node:child_process';\n\
+         import path from 'node:path';\n\
+         fork(path.resolve(import.meta.path, '../workers', 'child.js'));\n\
+         fork(path.resolve(import.meta.path, '../workers', dynamicName));\n\
+         function shadowed(path) { fork(path.resolve(import.meta.path, '../shadowed.js')); }",
+    );
+
+    assert_eq!(sources, vec!["./workers/child.js".to_string()]);
+}
+
+#[test]
 fn child_process_fork_skips_computed_join_segment() {
     let sources = dynamic_sources(
         "import { fork } from 'node:child_process';\n\
