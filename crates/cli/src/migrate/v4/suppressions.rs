@@ -15,7 +15,8 @@ use super::suppression_tokens::{TokenRewrite, suppression_token};
 /// The text that each line suppression comment starts with.
 const MARKER: &str = "fallow-ignore-";
 
-/// Add an edit for each analyzed source file with a v3 suppression token.
+/// Add an edit for each analyzed source file and for `pnpm-workspace.yaml`
+/// when they have a v3 suppression token.
 ///
 /// # Errors
 ///
@@ -46,7 +47,7 @@ pub(super) fn add_edits(plan: &mut Plan, settings: &FallowConfig) -> Result<(), 
             plan.add(edit)?;
         }
     }
-    Ok(())
+    add_workspace_edit(plan)
 }
 
 /// Rewrite the suppression tokens of one file. Each note starts with the
@@ -55,32 +56,114 @@ fn rewrite(path: &Path, source: &str) -> (String, Vec<String>) {
     let mut replacements = Vec::new();
     let mut notes = Vec::new();
     for offset in fallow_engine::source::suppression_target_offsets(path, source) {
-        let line = source[..offset].matches('\n').count() + 1;
-        for (start, token) in tokens(source, offset) {
-            match suppression_token(token) {
-                TokenRewrite::Keep => {}
-                TokenRewrite::Replace(code) => replacements.push((start, token.len(), code)),
-                TokenRewrite::Boundary(code) => {
-                    notes.push(format!(
-                        "{line}: v3 applies {token} to the boundary-violation, boundary-coverage \
-                         and boundary-call-violation rules. v4 applies {code} only to its own \
-                         rule. Add the other boundary codes that this comment needs."
-                    ));
-                    if code != token {
-                        replacements.push((start, token.len(), code));
-                    }
+        marker_edits(source, offset, &mut replacements, &mut notes);
+    }
+    (apply(source, replacements), notes)
+}
+
+/// A token replacement: byte offset, old length, new text.
+type Replacement = (usize, usize, String);
+
+/// The replacements and notes for the marker whose targets start at `offset`.
+fn marker_edits(
+    source: &str,
+    offset: usize,
+    replacements: &mut Vec<Replacement>,
+    notes: &mut Vec<String>,
+) {
+    let line = source[..offset].matches('\n').count() + 1;
+    for (start, token) in tokens(source, offset) {
+        match suppression_token(token) {
+            TokenRewrite::Keep => {}
+            TokenRewrite::Replace(code) => replacements.push((start, token.len(), code)),
+            TokenRewrite::Boundary(code) => {
+                notes.push(format!(
+                    "{line}: v3 applies {token} to the boundary-violation, boundary-coverage \
+                     and boundary-call-violation rules. v4 applies {code} only to its own \
+                     rule. Add the other boundary codes that this comment needs."
+                ));
+                if code != token {
+                    replacements.push((start, token.len(), code));
                 }
-                TokenRewrite::Unknown => notes.push(format!(
-                    "{line}: {token} is not a rule code. v4 reports it as a stale suppression."
-                )),
             }
+            TokenRewrite::Unknown => notes.push(format!(
+                "{line}: {token} is not a rule code. v4 reports it as a stale suppression."
+            )),
         }
     }
+}
+
+fn apply(source: &str, mut replacements: Vec<Replacement>) -> String {
+    replacements.sort_by_key(|(start, _, _)| *start);
     let mut text = source.to_owned();
     for (start, len, code) in replacements.into_iter().rev() {
         text.replace_range(start..start + len, &code);
     }
-    (text, notes)
+    text
+}
+
+/// The pnpm workspace file. Its `#` comments can suppress an unused catalog
+/// entry.
+const PNPM_WORKSPACE: &str = "pnpm-workspace.yaml";
+
+/// Add an edit for the `#` suppression comments of `pnpm-workspace.yaml`.
+///
+/// A line that starts with `#` can be text inside a multi-line string. The
+/// rewrite changes a line only when the YAML value of the file stays the
+/// same without the content of that line.
+fn add_workspace_edit(plan: &mut Plan) -> Result<(), String> {
+    let path = plan.root.join(PNPM_WORKSPACE);
+    if !path.is_file() {
+        return Ok(());
+    }
+    let mut edit = Edit::read(&plan.root, &path)?;
+    let Ok(original) = fallow_config::yaml::parse(&edit.before) else {
+        return Ok(());
+    };
+    let mut replacements = Vec::new();
+    let mut notes = Vec::new();
+    let mut line_start = 0;
+    for line in edit.before.split_inclusive('\n') {
+        let start = line_start;
+        line_start += line.len();
+        let Some(hash) = line
+            .find('#')
+            .filter(|hash| line[..*hash].trim().is_empty())
+        else {
+            continue;
+        };
+        let comment = line[hash + 1..].trim_end_matches(['\n', '\r']);
+        let lead = comment.len() - comment.trim_start().len();
+        let Some(marker) = ["fallow-ignore-next-line", "fallow-ignore-file"]
+            .into_iter()
+            .find(|marker| comment[lead..].starts_with(marker))
+        else {
+            continue;
+        };
+        let comment_start = start + hash + 1;
+        let blank = format!(
+            "{}{}{}",
+            &edit.before[..comment_start],
+            " ".repeat(comment.len()),
+            &edit.before[comment_start + comment.len()..]
+        );
+        if fallow_config::yaml::parse(&blank).ok() != Some(original.clone()) {
+            continue;
+        }
+        let offset = comment_start + lead + marker.len();
+        marker_edits(&edit.before, offset, &mut replacements, &mut notes);
+    }
+    plan.notes.extend(
+        notes
+            .into_iter()
+            .map(|note| format!("{PNPM_WORKSPACE}:{note}")),
+    );
+    let after = apply(&edit.before, replacements);
+    if after != edit.before {
+        edit.after = after;
+        plan.add(edit)?;
+    }
+    Ok(())
 }
 
 /// The target tokens after `offset`, with their byte offsets. The list ends
@@ -186,5 +269,32 @@ const text = \"// fallow-ignore-next-line coverage-gaps\";
             "<!-- fallow-ignore-file coverage-gaps -->\n",
         );
         assert_eq!(out, "<!-- fallow-ignore-file coverage-gap -->\n");
+    }
+
+    #[test]
+    fn workspace_comments_change_and_string_text_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let source = "catalog:\n  # fallow-ignore-next-line unused-catalog-entries -- reserved\n  a: ^1.0.0\n  # fallow-ignore-next-line catalog\n  b: ^1.0.0\n  c: \"hello\n    # fallow-ignore-next-line unused-catalog-entries\"\n  # fallow-ignore-next-line unused-catalog-entri\n  d: ^1.0.0\n";
+        std::fs::write(root.join(PNPM_WORKSPACE), source).unwrap();
+        let mut plan = Plan::new(&root);
+        add_workspace_edit(&mut plan).unwrap();
+        let diff = &plan.changes()[0].diff;
+        assert!(
+            diff.contains("+  # fallow-ignore-next-line unused-catalog-entry -- reserved"),
+            "{diff}"
+        );
+        assert!(
+            diff.contains("+  # fallow-ignore-next-line unused-catalog-entry\n"),
+            "{diff}"
+        );
+        assert!(!diff.contains("+    # fallow"), "{diff}");
+        assert!(
+            plan.notes
+                .iter()
+                .any(|note| note.starts_with("pnpm-workspace.yaml:8: unused-catalog-entri")),
+            "{:?}",
+            plan.notes
+        );
     }
 }
