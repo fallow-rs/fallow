@@ -269,12 +269,30 @@ fn plan(
     Ok(plan)
 }
 
+/// Build the `.fallowrc.json` object created when no config file exists and
+/// `--preserve-v3-defaults` is passed.
+fn default_preserved_config() -> Result<Value, String> {
+    let mut config = json!({
+        "rules": {},
+        "security": {
+            "candidates": [
+                fallow_types::security_rules::SECURITY_SINKS_GROUP,
+                fallow_types::security_rules::SERVER_LEAKS_GROUP
+            ]
+        }
+    });
+    let effective = config.clone();
+    config::pin_severities(&mut config, &effective)?;
+    rule_codes::to_v4(&mut config, Vec::new())?;
+    Ok(config)
+}
+
 /// A project without a Fallow config can still have regression files, or create
 /// `.fallowrc.json` when `--preserve-v3-defaults` is passed.
 fn no_config_plan(root: &Path, regression: Option<&Path>, preserve: bool) -> Result<Plan, String> {
     let mut plan = Plan::new(root);
     if preserve {
-        let config = security::default_preserved_config()?;
+        let config = default_preserved_config()?;
         let content = format!(
             "{}\n",
             serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?

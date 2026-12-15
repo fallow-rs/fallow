@@ -221,7 +221,7 @@ fn migrate_v4_security_categories_preserves_security_findings_and_exit_code() {
         serde_json::from_str(&fs::read_to_string(root.join(".fallowrc.json")).unwrap()).unwrap();
     assert_eq!(migrated["rules"]["security-sinks"], "off");
     assert_eq!(migrated["rules"]["command-injection"], "error");
-    assert!(migrated["rules"].get("code-injection").is_none());
+    assert_eq!(migrated["rules"]["code-injection"], "off");
     assert!(migrated["security"].get("categories").is_none());
     assert_eq!(
         migrated["security"]["requestReceivers"],
@@ -332,7 +332,7 @@ fn migrate_v4_handles_empty_include_opt_in_excludes_and_dropped_category_ids() {
         serde_json::from_str(&fs::read_to_string(dir2.path().join(".fallowrc.json")).unwrap())
             .unwrap();
     assert_eq!(migrated2["rules"]["security-sinks"], "off");
-    assert!(migrated2["rules"].get("command-injection").is_none());
+    assert_eq!(migrated2["rules"]["command-injection"], "off");
 
     // 3. Unknown and graph IDs are dropped with notes; opt-in excludes get explicit `"off"`.
     let dir3 = tempfile::tempdir().unwrap();

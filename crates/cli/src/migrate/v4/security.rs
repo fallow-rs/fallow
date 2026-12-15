@@ -6,8 +6,7 @@
 //! `--preserve-v3-defaults` is requested.
 
 use fallow_types::security_rules::{
-    SECURITY_SINKS_GROUP, SERVER_LEAKS_GROUP, is_security_sink_code, is_server_leak_code,
-    is_v4_security_rule_name,
+    SECURITY_SINKS_GROUP, SERVER_LEAKS_GROUP, is_security_sink_code, is_v4_security_rule_name,
 };
 use rustc_hash::FxHashSet;
 use serde_json::{Map, Value, json};
@@ -70,6 +69,9 @@ pub(super) fn upgrade_security(
         .filter(|v| !v.is_null())
         .cloned();
 
+    if config.pointer("/security/categories").is_some() && categories.is_none() {
+        remove_categories_field(config);
+    }
     let surviving_included = if let Some(categories) = categories {
         let migrated = migrate_categories(config, effective, &categories, notes)?;
         remove_categories_field(config);
@@ -78,6 +80,9 @@ pub(super) fn upgrade_security(
         None
     };
 
+    if !preserve && !has_candidates(config, effective) {
+        notes.push("By default v4 reports only source-backed security matches except for client-server-leak, insecure-randomness, postmessage-wildcard-origin and weak-crypto. Use --preserve-v3-defaults to keep the v3 detection scope.".to_owned());
+    }
     if preserve && !has_candidates(config, effective) {
         let candidates = match surviving_included {
             Some(mut ids) => {
@@ -94,21 +99,6 @@ pub(super) fn upgrade_security(
     }
 
     Ok(())
-}
-
-/// Build the `.fallowrc.json` object created when no config file exists and
-/// `--preserve-v3-defaults` is passed.
-pub(super) fn default_preserved_config() -> Result<Value, String> {
-    let mut config = json!({
-        "rules": {},
-        "security": {
-            "candidates": [SECURITY_SINKS_GROUP, SERVER_LEAKS_GROUP]
-        }
-    });
-    let effective = config.clone();
-    super::config::pin_severities(&mut config, &effective)?;
-    super::rule_codes::to_v4(&mut config, Vec::new())?;
-    Ok(config)
 }
 
 fn has_candidates(config: &Value, effective: &Value) -> bool {
@@ -134,11 +124,11 @@ fn migrate_categories(
     let include = read_category_list(map.get("include"), "security.categories.include", notes)?;
     let exclude = read_category_list(map.get("exclude"), "security.categories.exclude", notes)?;
 
+    if let Some(excluded) = &exclude {
+        migrate_exclude_categories(config, excluded, notes)?;
+    }
     if let Some(include_list) = include {
         migrate_include_categories(config, effective, include_list, exclude.as_deref(), notes)
-    } else if let Some(exclude_list) = exclude {
-        migrate_exclude_categories(config, exclude_list, notes)?;
-        Ok(None)
     } else {
         Ok(None)
     }
@@ -159,8 +149,12 @@ fn migrate_include_categories(
             surviving.push(id);
         }
     }
+    if surviving.is_empty() {
+        notes.push("No included v3 sink remains, so rules.security-sinks is off.".to_owned());
+    }
     let enabled_severity = if effective["rules"]
         .get("security-sink")
+        .or_else(|| effective["rules"].get(SECURITY_SINKS_GROUP))
         .and_then(Value::as_str)
         == Some("error")
     {
@@ -175,38 +169,25 @@ fn migrate_include_categories(
         rules.insert(id.clone(), Value::String(enabled_severity.into()));
     }
     rewrite_override_sinks_for_include(config, &surviving);
-    if surviving.is_empty() {
-        notes.push(
-            "Migrated empty security.categories.include to `rules.security-sinks: \"off\"`.".into(),
-        );
-    } else {
-        notes.push(
-            "Migrated security.categories to per-code `rules` entries (`security-sinks: \"off\"` \
-             plus the included sink codes)."
-                .into(),
-        );
-    }
+    notes.push(
+        "Migrated security.categories to per-code `rules` entries (`security-sinks: \"off\"` \
+         plus the included sink codes)."
+            .into(),
+    );
     Ok(Some(surviving))
 }
 
 fn migrate_exclude_categories(
     config: &mut Value,
-    exclude_list: Vec<String>,
+    excluded: &[String],
     notes: &mut Vec<String>,
 ) -> Result<(), String> {
-    let mut excluded = Vec::new();
-    let mut seen = FxHashSet::default();
-    for id in exclude_list {
-        if seen.insert(id.clone()) {
-            excluded.push(id);
-        }
-    }
     if !excluded.is_empty() {
         let rules = ensure_object(config, "rules")?;
-        for id in &excluded {
+        for id in excluded {
             rules.insert(id.clone(), Value::String("off".into()));
         }
-        rewrite_override_sinks_for_exclude(config, &excluded);
+        rewrite_override_sinks_for_exclude(config, excluded);
     }
     notes.push(
         "Migrated security.categories.exclude to per-code `\"off\"` entries under `rules`.".into(),
@@ -230,17 +211,8 @@ fn read_category_list(
         let id = item
             .as_str()
             .ok_or_else(|| format!("{field} entries must be strings."))?;
-        if id == SERVER_LEAKS_GROUP || is_server_leak_code(id) {
-            notes.push(format!(
-                "Dropped `{id}` from {field}. `security.categories` only filters security-sinks \
-                 rules; configure `rules.{id}` directly."
-            ));
-            continue;
-        }
         if !is_security_sink_code(id) {
-            notes.push(format!(
-                "Dropped unknown security category `{id}` from {field}."
-            ));
+            notes.push(format!("Dropped {id:?} from {field}. It did not select a sink in v3. Graph checks are independent."));
             continue;
         }
         out.push(id.to_owned());
@@ -309,4 +281,65 @@ fn ensure_object<'a>(config: &'a mut Value, key: &str) -> Result<&'a mut Object,
         .or_insert_with(|| json!({}))
         .as_object_mut()
         .ok_or_else(|| format!("{key} must be an object"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migration_keeps_graph_checks_independent_and_pins_only_on_request() -> Result<(), String> {
+        for include in [
+            json!([]),
+            json!(["unknown"]),
+            json!(["server-only-import", "client-server-leak"]),
+            json!(["ssrf"]),
+        ] {
+            for preserve in [false, true] {
+                let mut config = json!({"security":{"categories":{"include":include,"exclude":["ssrf","hardcoded-secret"]},"requestReceivers":["request"]}});
+                let mut notes = Vec::new();
+                upgrade_security(&mut config, &json!({}), preserve, &mut notes)?;
+                assert_eq!(
+                    config["rules"],
+                    json!({"security-sinks":"off","ssrf":"off","hardcoded-secret":"off"})
+                );
+                assert_eq!(config["security"]["requestReceivers"], json!(["request"]));
+                assert!(config["security"].get("categories").is_none());
+                assert_eq!(
+                    config["security"].get("candidates").cloned(),
+                    preserve.then(|| json!(["server-leaks"]))
+                );
+                assert!(notes.iter().any(|note| note.contains("No included")));
+                if include != json!([]) && include != json!(["ssrf"]) {
+                    assert!(notes.iter().any(|note| note.contains("Dropped")));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn masks_survive_path_overrides_and_keep_inherited_levels() -> Result<(), String> {
+        let mut config = json!({"security":{"categories":{"include":["sql-injection","ssrf","secret-to-network"],"exclude":["ssrf"]}},
+            "overrides":[{"files":["src/**"],"rules":{"security-sink":"warn"}}]});
+        upgrade_security(
+            &mut config,
+            &json!({"rules":{"security-sinks":"error"}}),
+            true,
+            &mut Vec::new(),
+        )?;
+        assert_eq!(
+            config["rules"],
+            json!({"security-sinks":"off","sql-injection":"error","secret-to-network":"error","ssrf":"off"})
+        );
+        assert_eq!(
+            config["overrides"][0]["rules"],
+            json!({"ssrf":"off","sql-injection":"warn","secret-to-network":"warn"})
+        );
+        assert_eq!(
+            config["security"]["candidates"],
+            json!(["sql-injection", "secret-to-network", "server-leaks"])
+        );
+        Ok(())
+    }
 }
