@@ -607,7 +607,7 @@ pub fn invalid(message: impl Into<String>) -> CallToolResult {
 }
 #[tool_router]
 impl FallowMcp {
-    /// Find unused files, unused exports, unused packages, duplicate code, import cycles and feature flags. Check complexity, the health score and the duplication gate. To check boundaries, use `kind = architecture` and `only_rules = ["boundaries"]`. The default kind is combined.
+    /// Find unused files, unused exports, unused packages, duplicate code, import cycles and feature flags. Check complexity, the health score and the duplication gate. To check boundaries, use `kind = architecture` and `only_rules = ["boundaries"]`. The default kind is combined. See fallow://tools/analyze.
     #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
     async fn analyze(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("analyze", params.0).await
@@ -697,7 +697,7 @@ impl FallowMcp {
         self.dispatch("coverage", params.0).await
     }
 
-    /// List project entry points, plugins, architecture boundaries or suppressions. Select a view. The default returns project information. To find violations, use analyze with kind = architecture.
+    /// List project entry points, plugins, architecture boundaries or suppressions. Select a view. The default returns project information. To find violations, use analyze with kind = architecture. See fallow://tools/project.
     #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
     async fn project(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("project", params.0).await
