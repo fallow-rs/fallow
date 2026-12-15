@@ -15,6 +15,7 @@
 //! This subcommand is a paid-tier workflow. It runs only when the user
 //! invokes it explicitly; no other fallow command touches the network.
 
+use fallow_engine::programmatic::{DeadCodeRetention, SessionDeadCode, run_dead_code};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
@@ -23,7 +24,7 @@ use std::process::ExitCode;
 use fallow_config::ResolvedConfig;
 use fallow_cov_protocol::{FunctionIdentity, IdentityResolution, function_identity_id};
 use fallow_engine::churn::{ChurnResult, ChurnTrend, FileChurn, analyze_churn_cached, parse_since};
-use fallow_engine::session::AnalysisSession;
+use fallow_engine::programmatic::AnalysisSession;
 use fallow_engine::source::inventory::{
     InventoryComplexity, InventoryEntry, walk_source_with_complexity,
 };
@@ -778,7 +779,10 @@ fn collect_graph_context(
     scope: &PathScope,
     functions: &mut [InventoryFunction],
 ) -> (CallerEdges, InventoryRoutes) {
-    let artifacts = match session.analyze_dead_code_retaining_files(false, true) {
+    let artifacts = match run_dead_code(SessionDeadCode {
+        session,
+        retention: DeadCodeRetention::Files { trace: true },
+    }) {
         Ok(artifacts) => artifacts,
         Err(err) => {
             eprintln!(

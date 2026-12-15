@@ -28,8 +28,7 @@ use fallow_config::OutputFormat;
 use fallow_engine::health::{
     HealthDeltaMode, HealthError, HealthExecutionOptions, HealthGateOptions, HealthGroupResolver,
     HealthPipelineInputs, HealthScopeInputs, HealthSeams, HealthSharedParseData, HealthSort,
-    PathGroup, execute_health_inner_with_baseline, execute_health_inner_with_delta,
-    validate_health_churn_file,
+    PathGroup, validate_health_churn_file,
 };
 use fallow_engine::resolved_run::Runnable;
 
@@ -311,11 +310,13 @@ fn execute_health_with_shared_parse_and_config_with_delta<'a>(
         workspaces,
         workspace_diagnostics,
     };
-    let result = if let Some(mode) = delta_mode {
-        execute_health_inner_with_delta(opts, pipeline_input, scope_inputs, &seams, Some(mode))
-    } else {
-        execute_health_inner_with_baseline(opts, pipeline_input, scope_inputs, &seams)
-    };
+    let result = fallow_engine::programmatic::execute_health_pipeline(
+        opts,
+        pipeline_input,
+        scope_inputs,
+        &seams,
+        delta_mode,
+    );
     // Release HEAD's `Arc<[ModuleInfo]>` synchronously when capturing delta so
     // `AuditDeadCodeDeltaState` gets exclusive ownership for zero-copy in-place
     // base module patching.
@@ -364,63 +365,15 @@ fn execute_health_with_config_and_seams(
     config_ms: f64,
     seams: &HealthSeams<'_>,
 ) -> Result<HealthResult, ExitCode> {
-    let t = Instant::now();
-    let adjustments = fallow_engine::resolved_run::SessionAdjustments {
-        fail_on_parse_error: config.fail_on_parse_error,
-        call_facts_requested: config.call_facts_requested,
-        ..Default::default()
-    };
-    drop(config);
-    let session = run.open_session_adjusted(adjustments);
-    let discover_ms = t.elapsed().as_secs_f64() * 1000.0;
-    let parts = session.parsed_parts_uncached(true);
-    let pre_computed_analysis =
-        fallow_engine::health::should_precompute_dead_code_analysis(opts, session.config())
-            .then(|| session.analyze_dead_code_with_parsed_modules(&parts.modules))
-            .transpose()
-            .map_err(|e| emit_input_error(&format!("analysis failed: {e}"), opts.output))?;
-    let config = parts.config;
-    let files = parts.files;
-    let modules = parts.modules;
-    let workspaces = parts.workspaces;
-    let mut workspace_diagnostics = if pre_computed_analysis.is_some() {
-        session.current_workspace_diagnostics()
-    } else {
-        parts.workspace_diagnostics
-    };
-    workspace_diagnostics.extend(fallow_engine::ignore_list_notes::health_ignore_diagnostics(
-        &config, &files,
-    ));
-    let parse_ms = parts.parse_ms;
-    let parse_cpu_ms = parts.parse_cpu_ms;
-
-    let scope_inputs = build_health_scope_inputs(opts, &config, &files)?;
-    execute_health_inner_with_baseline(
-        opts,
-        HealthPipelineInputs {
-            config,
-            files,
-            modules: modules.into(),
-            config_ms,
-            discover_ms,
-            parse_ms,
-            parse_cpu_ms,
-            shared_parse: false,
-            dead_code_results: None,
-            styling_artifacts: None,
-            pre_computed_analysis,
-            pre_computed_duplication: None,
-            workspaces,
-            workspace_diagnostics,
-        },
-        scope_inputs,
-        seams,
-    )
-    .map(|(analysis, saved_baseline_mode)| HealthResult {
-        analysis,
-        saved_baseline_mode,
-    })
-    .map_err(|e| health_err_to_exit(e, opts.output))
+    let input = fallow_engine::programmatic::prepare_health_pipeline(opts, config, run, config_ms)
+        .map_err(|e| emit_input_error(&format!("analysis failed: {e}"), opts.output))?;
+    let scope_inputs = build_health_scope_inputs(opts, &input.config, &input.files)?;
+    fallow_engine::programmatic::execute_health_pipeline(opts, input, scope_inputs, seams, None)
+        .map(|(analysis, saved_baseline_mode)| HealthResult {
+            analysis,
+            saved_baseline_mode,
+        })
+        .map_err(|e| health_err_to_exit(e, opts.output))
 }
 
 /// Run `fallow health` and print the report. `run` is the health analysis

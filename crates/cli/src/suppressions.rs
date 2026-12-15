@@ -6,6 +6,7 @@
 //! a detector: exits 0 on normal inventory output, and exits 2 on invalid
 //! input or when `--type-aware-require complete` fails.
 
+use fallow_engine::programmatic::{SessionDeadCode, run_dead_code};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
@@ -97,7 +98,7 @@ pub fn run_suppressions(opts: &SuppressionsOptions<'_>) -> ExitCode {
     // The dead-code execute path is what populates `active_suppressions` and
     // `stale_suppressions`; presence capture is uniform across all suppression
     // kinds (complexity and code-duplication markers included).
-    let mut results = match session.analyze_dead_code_with_artifacts(false, false) {
+    let mut results = match run_dead_code(SessionDeadCode::findings(&session)) {
         Ok(artifacts) => artifacts.results,
         Err(err) => return emit_input_error(&format!("Analysis error: {err}"), opts.output),
     };

@@ -39,6 +39,7 @@ pub use combined::{
 };
 pub use config_baselines::CONFIG_BASELINE_MISSING;
 pub(crate) use config_baselines::RunBaselines;
+pub use dead_code::{DeadCodeRequest, DeadCodeRetention, DupesOnSharedParse, SessionDeadCode};
 pub use dead_code::{
     run_architecture, run_boundary_violations, run_circular_dependencies, run_dead_code,
     run_dead_code_with_baseline,

@@ -15,7 +15,7 @@ use super::{AffectedTestsArgs, ListOptions};
 /// Read the changed files of `--base` and build the selection.
 pub(super) fn collect(
     opts: &ListOptions<'_>,
-    session: &fallow_engine::session::AnalysisSession,
+    session: &fallow_engine::programmatic::AnalysisSession,
     args: &AffectedTestsArgs<'_>,
 ) -> Result<AffectedTests, ExitCode> {
     let base = args.base;
@@ -67,7 +67,7 @@ pub(super) fn collect(
 /// package.
 fn selected_workspace<'s>(
     opts: &ListOptions<'_>,
-    session: &'s fallow_engine::session::AnalysisSession,
+    session: &'s fallow_engine::programmatic::AnalysisSession,
     args: &AffectedTestsArgs<'_>,
 ) -> Result<Option<&'s fallow_config::WorkspaceInfo>, ExitCode> {
     let Some(patterns) = args.workspace else {

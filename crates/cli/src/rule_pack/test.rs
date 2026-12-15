@@ -1,3 +1,4 @@
+use fallow_engine::programmatic::{SessionDeadCode, run_dead_code};
 use std::process::ExitCode;
 
 use fallow_config::{OutputFormat, ResolvedConfig, RulePackRule, Severity};
@@ -53,13 +54,14 @@ fn analyze_rule_pack(
     config: &ResolvedConfig,
     output: OutputFormat,
 ) -> Result<(Vec<RuleSummary>, Vec<PolicyViolationFinding>), ExitCode> {
-    let analysis = crate::cli_production::dead_code_runnable(run, output)?
-        .open_session_adjusted(fallow_engine::resolved_run::SessionAdjustments {
+    let session = crate::cli_production::dead_code_runnable(run, output)?.open_session_adjusted(
+        fallow_engine::resolved_run::SessionAdjustments {
             rules: Some(config.rules.clone()),
             rule_packs: Some((config.rule_packs.clone(), config.rule_pack_sources.clone())),
             ..Default::default()
-        })
-        .analyze_dead_code()
+        },
+    );
+    let analysis = run_dead_code(SessionDeadCode::findings(&session))
         .map_err(|error| crate::error::emit_input_error(error.message(), output))?;
     let mut findings = analysis.results.policy_violations;
     for finding in &mut findings {

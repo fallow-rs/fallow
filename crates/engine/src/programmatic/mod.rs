@@ -9,6 +9,8 @@ pub mod analysis_context;
 pub mod coverage;
 pub mod decision_surface;
 pub mod dependency_deltas;
+mod health_pipeline;
+pub use health_pipeline::{execute_health_pipeline, prepare_health_pipeline};
 mod list_runtime;
 mod next_steps;
 pub mod ownership;
@@ -33,6 +35,7 @@ pub use runtime::{
     CheckDupesSchedule, CombinedPasses, CombinedPlan, CombinedRequest, CombinedResults,
     SessionProject,
 };
+pub use runtime::{DeadCodeRequest, DeadCodeRetention, DupesOnSharedParse, SessionDeadCode};
 pub use runtime::{
     EngineHealthRunner, ProgrammaticHealthAnalysis, ProgrammaticHealthNextStepFacts,
     ProgrammaticHealthRun, ProgrammaticHealthRunner, TraceCloneBenchmarkResult,
@@ -68,6 +71,9 @@ pub type SemanticRefinement =
     ) -> Result<Option<fallow_types::envelope::TypeAwareMeta>, ProgrammaticError>;
 
 pub use crate::project_analysis::{ProjectAnalysisArtifactOptions, ProjectAnalysisOutput};
+pub use crate::public_api::{
+    PublicApiEntryPoints, public_api_entry_paths_for_graph, public_api_entry_points_for_graph,
+};
 pub use crate::session::{AnalysisSession, SessionParseCounts};
 pub mod audit_base;
 pub mod context;

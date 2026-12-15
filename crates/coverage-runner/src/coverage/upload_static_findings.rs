@@ -23,6 +23,7 @@
 //! This subcommand is a paid-tier workflow. It runs only when the user invokes
 //! it explicitly; no other fallow command touches the network.
 
+use fallow_engine::programmatic::{SessionDeadCode, run_dead_code};
 use std::fmt;
 use std::path::Path;
 use std::process::ExitCode;
@@ -168,9 +169,8 @@ fn analyze_findings(
 ) -> Result<Vec<StaticFinding>, UploadError> {
     let dead_code = upload_common::dead_code(run)?;
     let config = dead_code.config().clone();
-    let results = dead_code
-        .open_session()
-        .analyze_dead_code_with_artifacts(false, false)
+    let session = dead_code.open_session();
+    let results = run_dead_code(SessionDeadCode::findings(&session))
         .map(|analysis| analysis.results)
         .map_err(|err| UploadError::Validation(format!("analysis failed: {err}")))?;
     Ok(collect_findings(&config, &results))

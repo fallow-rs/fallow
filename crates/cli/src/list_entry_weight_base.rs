@@ -7,6 +7,7 @@
 //! the review brief (`audit_critical_entries.rs`). Each runtime entry of
 //! either revision is one row.
 
+use fallow_engine::programmatic::{DeadCodeRetention, SessionDeadCode, run_dead_code};
 use std::path::Path;
 
 use fallow_config::PlannedAnalysis;
@@ -164,11 +165,13 @@ fn base_side(
         quiet: true,
         ..Default::default()
     });
-    let graph = session
-        .analyze_dead_code_with_shared_artifacts(false, true)
-        .map_err(analysis_error)?
-        .graph
-        .ok_or_else(|| "--base: the base analysis kept no module graph".to_string())?;
+    let graph = run_dead_code(SessionDeadCode {
+        session: &session,
+        retention: DeadCodeRetention::Trace,
+    })
+    .map_err(analysis_error)?
+    .graph
+    .ok_or_else(|| "--base: the base analysis kept no module graph".to_string())?;
     let entries = runtime_entry_paths(&graph, base_root);
     // A base entry is named by its head path, so a renamed entry is one row.
     let mut head_named: Vec<String> = entries

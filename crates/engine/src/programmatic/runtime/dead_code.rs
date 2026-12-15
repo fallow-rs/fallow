@@ -62,7 +62,148 @@ pub(super) struct SessionDeadCodeRun<'a> {
 /// failures. When the environment or `typeAware.enabled` turns on type-aware
 /// analysis that the options leave off, it returns
 /// [`crate::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED`].
-pub fn run_dead_code(options: &DeadCodeOptions) -> ProgrammaticResult<DeadCodeProgrammaticOutput> {
+pub fn run_dead_code<R: DeadCodeRequest>(request: R) -> R::Output {
+    request.execute()
+}
+
+/// The result depends on whether the caller needs a report or reusable artifacts.
+pub trait DeadCodeRequest {
+    /// The report or artifacts requested by the caller.
+    type Output;
+    /// Run the analysis with the supplied inputs.
+    fn execute(self) -> Self::Output;
+}
+
+impl DeadCodeRequest for &DeadCodeOptions {
+    type Output = ProgrammaticResult<DeadCodeProgrammaticOutput>;
+
+    fn execute(self) -> Self::Output {
+        run_typed_dead_code(self)
+    }
+}
+
+/// A duplication pass that uses the parse of the dead-code pass.
+pub trait DupesOnSharedParse: Sync {
+    /// The store that the parse gives the duplication tokens to.
+    fn tokens(&self) -> &crate::duplicates::SharedParseTokens;
+    /// Run the duplication pass. The dead-code pass calls this at most once,
+    /// after its parse, on a helper thread beside its module graph and its
+    /// detectors.
+    fn run(&self);
+}
+
+/// Artifacts needed after a session pass.
+pub enum DeadCodeRetention<'a> {
+    /// Keep findings only.
+    Findings,
+    /// Retain the graph without trace data for source edits.
+    Graph,
+    /// Keep the graph and trace evidence.
+    Trace,
+    /// Keep the discovery for a subsequent duplication pass.
+    Files {
+        /// Also retain the graph and trace evidence.
+        trace: bool,
+    },
+    /// Share parsed modules with health and optional duplication or audit passes.
+    Health {
+        /// Collect duplication tokens during parsing.
+        dupes: Option<&'a dyn DupesOnSharedParse>,
+        /// Capture reusable state for the base pass.
+        delta: Option<&'a crate::audit_delta::AuditDeadCodeDeltaSlot>,
+    },
+}
+
+impl DeadCodeRetention<'_> {
+    /// Keep the graph only if the caller needs trace evidence.
+    #[must_use]
+    pub const fn findings(trace: bool) -> Self {
+        if trace { Self::Trace } else { Self::Findings }
+    }
+}
+
+/// A dead-code request on a resolved session.
+pub struct SessionDeadCode<'a> {
+    /// The caller owns discovery and cancellation.
+    pub session: &'a AnalysisSession,
+    /// Select only the artifacts the caller consumes.
+    pub retention: DeadCodeRetention<'a>,
+}
+
+impl<'a> SessionDeadCode<'a> {
+    /// Run only the detectors.
+    #[must_use]
+    pub const fn findings(session: &'a AnalysisSession) -> Self {
+        Self {
+            session,
+            retention: DeadCodeRetention::Findings,
+        }
+    }
+
+    /// Retain the graph and modules for health or coverage.
+    #[must_use]
+    pub const fn health(session: &'a AnalysisSession) -> Self {
+        Self {
+            session,
+            retention: DeadCodeRetention::Health {
+                dupes: None,
+                delta: None,
+            },
+        }
+    }
+}
+
+impl DeadCodeRequest for SessionDeadCode<'_> {
+    type Output = crate::EngineResult<crate::dead_code::SharedDeadCodeAnalysisArtifacts>;
+
+    fn execute(self) -> Self::Output {
+        let session = self.session;
+        match self.retention {
+            DeadCodeRetention::Findings => {
+                session.analyze_dead_code_with_shared_artifacts(false, false)
+            }
+            DeadCodeRetention::Graph => session.analyze_dead_code_with_reuse_artifacts(
+                false,
+                crate::session_graph::GraphChoice::GraphOnly,
+                false,
+            ),
+            DeadCodeRetention::Trace => {
+                session.analyze_dead_code_with_shared_artifacts(false, true)
+            }
+            DeadCodeRetention::Files { trace } => {
+                session.analyze_dead_code_with_reuse_artifacts(false, trace, true)
+            }
+            DeadCodeRetention::Health { dupes, delta } => {
+                let result = match (dupes, delta) {
+                    (Some(dupes), Some(slot)) => session
+                        .analyze_dead_code_sharing_parse_capturing_delta(
+                            true,
+                            true,
+                            dupes.tokens(),
+                            slot,
+                            &|| dupes.run(),
+                        ),
+                    (Some(dupes), None) => {
+                        session.analyze_dead_code_sharing_parse(true, true, dupes.tokens(), &|| {
+                            dupes.run();
+                        })
+                    }
+                    (None, Some(slot)) => session
+                        .analyze_dead_code_with_shared_artifacts_capturing_delta(true, true, slot),
+                    (None, None) => session.analyze_dead_code_with_shared_artifacts(true, true),
+                };
+                if delta.is_some() {
+                    session.clear_parsed_cache();
+                }
+                result
+            }
+        }
+    }
+}
+
+fn run_typed_dead_code(
+    options: &DeadCodeOptions,
+) -> ProgrammaticResult<DeadCodeProgrammaticOutput> {
     run_dead_code_with_baseline(options, None)
 }
 
@@ -587,8 +728,7 @@ fn analyze_dead_code_results(
 }
 
 fn analyze_session_dead_code(session: &AnalysisSession) -> ProgrammaticResult<AnalysisResults> {
-    session
-        .analyze_dead_code()
+    run_dead_code(SessionDeadCode::findings(session))
         .map(|analysis| analysis.results)
         .map_err(|err| {
             map_engine_error(
@@ -608,8 +748,8 @@ pub(super) fn run_dead_code_with_session_artifacts(
     run: SessionDeadCodeRun<'_>,
 ) -> ProgrammaticResult<DeadCodeProgrammaticRunWithArtifacts> {
     resolved.ensure_not_cancelled("dead-code analysis")?;
-    let mut artifacts = session
-        .analyze_dead_code_with_artifacts(true, true)
+    let mut artifacts = run_dead_code(SessionDeadCode::health(session))
+        .map(crate::dead_code::SharedDeadCodeAnalysisArtifacts::into_owned)
         .map_err(|err| {
             map_engine_error(
                 &err,
@@ -852,13 +992,8 @@ fn refine_with_unfiltered_unused_files(
         std::mem::replace(&mut results.unused_files, unfiltered_unused_files);
     let outcome = refine(options, filters, session, results);
     results.unused_files = reported_unused_files;
-    if options.requested() {
-        // Reconciliation can add findings, so rule severities are resolved
-        // again over the refined set. The pass removes findings and writes
-        // each gate severity again, so repeating it is idempotent. Mirrors
-        // EditorAnalysisSession.
-        crate::dead_code::apply_rule_severities(results, session.config());
-    }
+    // Reconciliation can add findings that need rule severities.
+    crate::dead_code::apply_rule_severities(results, session.config());
     outcome
 }
 

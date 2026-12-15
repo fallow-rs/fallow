@@ -1,3 +1,4 @@
+use fallow_engine::programmatic::{DeadCodeRetention, SessionDeadCode, run_dead_code};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
@@ -377,7 +378,10 @@ fn collect_semantic_evidence(
             ..Default::default()
         });
     let config = session.config();
-    let analysis = match session.analyze_dead_code_with_artifacts(false, true) {
+    let analysis = match run_dead_code(SessionDeadCode {
+        session: &session,
+        retention: DeadCodeRetention::Trace,
+    }) {
         Ok(analysis) => analysis,
         Err(error) => {
             return semantic_error_sections(
@@ -403,7 +407,7 @@ fn collect_semantic_evidence(
             Some(config.type_aware.require.into()),
         );
     };
-    let entry_points = fallow_engine::project_analysis::public_api_entry_paths_for_graph(
+    let entry_points = fallow_engine::programmatic::public_api_entry_paths_for_graph(
         graph,
         config,
         session.workspaces(),

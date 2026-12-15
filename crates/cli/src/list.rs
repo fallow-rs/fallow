@@ -350,7 +350,7 @@ fn collect_entry_weight(
     opts: &ListOptions<'_>,
     config: &fallow_config::ResolvedConfig,
     run: fallow_engine::resolved_run::Runnable<'_>,
-    session: &fallow_engine::session::AnalysisSession,
+    session: &fallow_engine::programmatic::AnalysisSession,
     entry_points: &[fallow_engine::discover::EntryPoint],
 ) -> Result<fallow_output::EntryWeightListing, ExitCode> {
     let (mut listing, graph) =
@@ -488,7 +488,7 @@ const fn needs_file_discovery(
 fn collect_inventory(
     opts: &ListOptions<'_>,
     show_all: bool,
-    session: Option<&fallow_engine::session::AnalysisSession>,
+    session: Option<&fallow_engine::programmatic::AnalysisSession>,
 ) -> Result<Option<fallow_engine::list_inventory::ListingInventory>, ExitCode> {
     if !(opts.plugins || opts.entry_points || opts.entry_weight || show_all) {
         return Ok(None);

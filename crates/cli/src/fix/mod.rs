@@ -1,3 +1,4 @@
+use fallow_engine::programmatic::{DeadCodeRetention, SessionDeadCode, run_dead_code};
 use rustc_hash::FxHashSet;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -91,9 +92,11 @@ fn run_analyze(
 ) -> Result<AnalyzedProject, ExitCode> {
     let session = crate::cli_production::open_session(run, config)
         .map_err(|e| crate::error::emit_input_error(&format!("Analysis error: {e}"), output))?;
-    let output_struct = session
-        .analyze_dead_code_keeping_graph()
-        .map_err(|e| crate::error::emit_input_error(&format!("Analysis error: {e}"), output))?;
+    let output_struct = run_dead_code(SessionDeadCode {
+        session: &session,
+        retention: DeadCodeRetention::Graph,
+    })
+    .map_err(|e| crate::error::emit_input_error(&format!("Analysis error: {e}"), output))?;
     let diagnostics = session.current_workspace_diagnostics();
     let file_hashes = output_struct.file_hashes;
     let (results, graph_facts) = approval::checked_results(

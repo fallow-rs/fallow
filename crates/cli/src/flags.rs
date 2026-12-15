@@ -475,7 +475,7 @@ struct RetirementInput<'a> {
 /// Build the retirement report and the diagnostics of its age measurement.
 fn build_retirement_report(
     input: RetirementInput<'_>,
-    session: &fallow_engine::session::AnalysisSession,
+    session: &fallow_engine::programmatic::AnalysisSession,
     args: &RetirementArgs,
     opts: &FlagsOptions<'_>,
 ) -> (

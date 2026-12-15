@@ -425,7 +425,13 @@ fn include_dupes_reuses_dead_code_discovery_artifacts() {
     assert!(
         check.contains("opts.include_dupes")
             && check.contains("cli_production::open_session(opts.run")
-            && check.contains(".analyze_dead_code_retaining_files"),
+            && check.contains("DeadCodeRetention::Files")
+            && check.contains("programmatic::run_dead_code(")
+            && read_source_without_line_comments(
+                "crates/engine/src/programmatic/runtime/dead_code.rs"
+            )
+            .is_ok_and(|source| source
+                .contains("analyze_dead_code_with_reuse_artifacts(false, trace, true)")),
         "check --include-dupes must retain discovered files from the shared AnalysisSession dead-code run"
     );
     assert!(
@@ -704,15 +710,22 @@ fn grouped_health_reuses_project_duplication_artifacts() {
 
 #[test]
 fn standalone_health_parse_precompute_does_not_fill_session_cache() {
-    for source_path in [
-        "crates/cli/src/health/mod.rs",
-        "crates/engine/src/health/runner.rs",
-    ] {
-        let source = read_source_without_line_comments(source_path).expect("read health source");
-        assert!(
-            source.contains("parsed_parts_uncached(true)"),
-            "{source_path} must avoid retaining an extra full module vector for one-shot health precompute"
-        );
+    let cli =
+        read_source_without_line_comments("crates/cli/src/health/mod.rs").expect("read CLI health");
+    let pipeline =
+        read_source_without_line_comments("crates/engine/src/programmatic/health_pipeline.rs")
+            .expect("read health pipeline");
+    let runner = read_source_without_line_comments("crates/engine/src/health/runner.rs")
+        .expect("read health runner");
+    assert!(cli.contains("programmatic::prepare_health_pipeline("));
+    assert!(pipeline.contains("prepare_uncached_health(opts, &session)"));
+    assert!(runner.contains("prepare_uncached_health(options, session)"));
+    assert!(
+        runner.contains("session.parsed_parts_uncached(true)"),
+        "standalone health must avoid retaining an extra full module vector"
+    );
+    for source in [cli, pipeline, runner] {
+        assert!(!source.contains("session.parsed_parts(true)"));
     }
 }
 

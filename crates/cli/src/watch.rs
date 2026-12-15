@@ -1,3 +1,4 @@
+use fallow_engine::programmatic::{DeadCodeRetention, SessionDeadCode, run_dead_code};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -439,28 +440,32 @@ fn print_waiting(opts: &WatchOptions<'_>) {
     );
 }
 
+fn open_watch_session(
+    watch: &WatchConfig,
+) -> Result<fallow_engine::programmatic::AnalysisSession, ExitCode> {
+    crate::cli_production::open_session(watch.runnable()?, &watch.config).map_err(|error| {
+        eprintln!("Analysis error: {error}");
+        exit_invalid_input()
+    })
+}
+
 fn analyze_and_report(watch: &WatchConfig, opts: &WatchOptions<'_>) -> ExitCode {
     let start = Instant::now();
     let config = &watch.config;
-    let runnable = match watch.runnable() {
-        Ok(runnable) => runnable,
+    let session = match open_watch_session(watch) {
+        Ok(session) => session,
         Err(code) => return code,
     };
-    let session = match crate::cli_production::open_session(runnable, config) {
-        Ok(session) => session,
+    let mut analysis = match run_dead_code(SessionDeadCode {
+        session: &session,
+        retention: DeadCodeRetention::findings(config.type_aware.enabled),
+    }) {
+        Ok(analysis) => analysis,
         Err(e) => {
             eprintln!("Analysis error: {e}");
             return exit_invalid_input();
         }
     };
-    let mut analysis =
-        match session.analyze_dead_code_with_artifacts(false, config.type_aware.enabled) {
-            Ok(analysis) => analysis,
-            Err(e) => {
-                eprintln!("Analysis error: {e}");
-                return exit_invalid_input();
-            }
-        };
     let type_aware = if config.type_aware.enabled {
         let projects = config
             .type_aware
@@ -469,7 +474,7 @@ fn analyze_and_report(watch: &WatchConfig, opts: &WatchOptions<'_>) -> ExitCode 
             .map(PathBuf::from)
             .collect::<Vec<_>>();
         let entry_points = analysis.graph.as_ref().map_or_else(Vec::new, |graph| {
-            fallow_engine::project_analysis::public_api_entry_paths_for_graph(
+            fallow_engine::programmatic::public_api_entry_paths_for_graph(
                 graph,
                 config,
                 session.workspaces(),
@@ -550,7 +555,7 @@ fn analyze_and_report(watch: &WatchConfig, opts: &WatchOptions<'_>) -> ExitCode 
 /// one-shot `dead-code` run. Watch has no issue-type filter, so it reports
 /// dependency findings.
 fn watch_workspace_diagnostics(
-    session: &fallow_engine::session::AnalysisSession,
+    session: &fallow_engine::programmatic::AnalysisSession,
     config: &fallow_config::ResolvedConfig,
 ) -> Vec<fallow_config::WorkspaceDiagnostic> {
     fallow_types::workspace::merge_workspace_diagnostics(

@@ -3,12 +3,12 @@ use std::process::ExitCode;
 use fallow_config::{
     AnalysisSelection, CommandKind, OutputFormat, PlannedAnalysis, ResolvedConfig, RunPlan,
 };
+use fallow_engine::programmatic::AnalysisSession;
 use fallow_engine::project_config::ConfigLoadError;
 pub use fallow_engine::project_config::ProductionModes;
 use fallow_engine::resolved_run::{
     AnalysisSlot, EmptyCause, ResolveError, ResolvedRun, Runnable, SessionAdjustments,
 };
-use fallow_engine::session::AnalysisSession;
 
 impl crate::DispatchContext<'_> {
     /// Resolve the run of the command line once, and apply the side effects

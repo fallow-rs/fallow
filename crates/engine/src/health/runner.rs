@@ -1,4 +1,4 @@
-//! Engine-owned health runners for non-CLI callers.
+//! Health preparation and ungrouped health runs.
 
 use std::time::Instant;
 use std::{path::PathBuf, sync::Arc};
@@ -87,6 +87,25 @@ impl UngroupedHealthSession {
     }
 }
 
+/// Parse once for a standalone health run. Dead-code analysis can add workspace
+/// diagnostics, so read them again only when that pass ran.
+pub fn prepare_uncached_health(
+    options: &HealthExecutionOptions<'_>,
+    session: &AnalysisSession,
+) -> crate::EngineResult<(
+    crate::session::ParsedAnalysisSessionParts,
+    Option<DeadCodeAnalysisArtifacts>,
+)> {
+    let mut parts = session.parsed_parts_uncached(true);
+    let analysis = super::should_precompute_dead_code_analysis(options, session.config())
+        .then(|| session.analyze_dead_code_with_parsed_modules(&parts.modules))
+        .transpose()?;
+    if analysis.is_some() {
+        parts.workspace_diagnostics = session.current_workspace_diagnostics();
+    }
+    Ok((parts, analysis))
+}
+
 fn run_ungrouped_health_on_session(
     options: &HealthExecutionOptions<'_>,
     ws_roots: Option<crate::workspace_scope::WorkspaceScope>,
@@ -97,17 +116,9 @@ fn run_ungrouped_health_on_session(
     let changed_files = options
         .changed_since
         .and_then(|git_ref| session.changed_files_since(git_ref).ok());
-    let parts = session.parsed_parts_uncached(true);
-    let pre_computed_analysis =
-        super::should_precompute_dead_code_analysis(options, session.config())
-            .then(|| session.analyze_dead_code_with_parsed_modules(&parts.modules))
-            .transpose()
-            .map_err(|_| HealthError::message("analysis failed", 2))?;
-    let workspace_diagnostics = if pre_computed_analysis.is_some() {
-        session.current_workspace_diagnostics()
-    } else {
-        parts.workspace_diagnostics
-    };
+    let (parts, pre_computed_analysis) = prepare_uncached_health(options, session)
+        .map_err(|_| HealthError::message("analysis failed", 2))?;
+    let workspace_diagnostics = parts.workspace_diagnostics;
 
     let changed_files_analyzed = changed_files_analyzed(changed_files.as_ref(), &parts.files);
     run_ungrouped_health_from_parts(

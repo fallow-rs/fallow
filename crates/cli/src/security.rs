@@ -6,6 +6,7 @@
 use crate::report::colorize::Colorize;
 use crate::report::plural;
 use crate::report::sink::outln;
+use fallow_engine::programmatic::{SessionDeadCode, run_dead_code};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -1151,8 +1152,7 @@ fn analyze_security_candidates(
     };
 
     if opts.runtime_coverage.is_none() {
-        return session
-            .analyze_dead_code_with_artifacts(false, false)
+        return run_dead_code(SessionDeadCode::findings(&session))
             .map(|output| SecurityAnalysisState {
                 results: output.results,
                 workspace_diagnostics: session.current_workspace_diagnostics(),
@@ -1164,9 +1164,9 @@ fn analyze_security_candidates(
             .map_err(|err| emit_input_error(&format!("Analysis error: {err}"), opts.output));
     }
 
-    session
-        .analyze_dead_code_with_artifacts(true, true)
-        .map(|mut output| {
+    run_dead_code(SessionDeadCode::health(&session))
+        .map(|output| {
+            let mut output = output.into_owned();
             let modules = output.modules.take();
             let files = output.files.take();
             let results = output.results.clone();

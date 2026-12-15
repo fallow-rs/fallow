@@ -1,5 +1,6 @@
 //! The resolved runs of `fallow coverage analyze`.
 
+use fallow_engine::programmatic::{SessionDeadCode, run_dead_code};
 use std::process::ExitCode;
 
 use fallow_config::OutputFormat;
@@ -13,7 +14,7 @@ use crate::health::HealthOptions;
 /// One dead-code analysis run, kept together with the session so callers can
 /// still read the resolved root and config after the artifacts are produced.
 pub(super) struct StaticAnalysisRun {
-    pub(super) session: fallow_engine::session::AnalysisSession,
+    pub(super) session: fallow_engine::programmatic::AnalysisSession,
     pub(super) artifacts: fallow_engine::dead_code::DeadCodeAnalysisArtifacts,
 }
 
@@ -47,8 +48,8 @@ pub(super) fn run_static_analysis(
     output: OutputFormat,
 ) -> Result<StaticAnalysisRun, ExitCode> {
     let session = crate::cli_production::dead_code_runnable(run, output)?.open_session();
-    let artifacts = session
-        .analyze_dead_code_with_artifacts(true, true)
+    let artifacts = run_dead_code(SessionDeadCode::health(&session))
+        .map(fallow_engine::dead_code::SharedDeadCodeAnalysisArtifacts::into_owned)
         .map_err(|err| emit_input_error(&format!("analysis failed: {err}"), output))?;
     Ok(StaticAnalysisRun { session, artifacts })
 }
