@@ -539,7 +539,7 @@ fn warn_unmatched_boundary_zones(
         }
         // Production mode dropped every file of this zone, so it is empty by
         // design (issue #6167).
-        if config.production && config.boundaries.production_excluded_zones.contains(name) {
+        if config.production() && config.boundaries.production_excluded_zones.contains(name) {
             tracing::debug!(
                 "boundary zone '{name}' matched 0 files because production mode excludes its files"
             );

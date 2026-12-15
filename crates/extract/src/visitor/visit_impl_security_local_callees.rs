@@ -635,7 +635,10 @@ impl ModuleInfoExtractor {
         program: &Program<'_>,
     ) {
         walk::walk_program(self, program);
-        if self.skip_security {
+        if self
+            .flags
+            .contains(crate::visitor::VisitorFlags::SKIP_SECURITY)
+        {
             return;
         }
         let mut dropped = vec![false; self.security_sinks.len()];

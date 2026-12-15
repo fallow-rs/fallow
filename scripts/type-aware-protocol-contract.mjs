@@ -36,10 +36,10 @@ export const PIN_PATH = "crates/type-aware/type-aware-protocol-contract.json";
  * comparable, so `--write` may record the new hash at the same protocol
  * version.
  */
-export const HASH_METHOD = 2;
+export const HASH_METHOD = 3;
 const methodOf = (pin) => pin.hash_method ?? 1;
 
-// Hash method 2 includes the original source paths. Keep them stable when
+// The hash includes the original source paths. Keep them stable when
 // the client moves so the wire version changes only with the protocol.
 const originalRoot = "crates/api";
 const originalPath = (path) => path.replace("crates/type-aware", originalRoot);
@@ -49,8 +49,8 @@ const originalPath = (path) => path.replace("crates/type-aware", originalRoot);
  *
  * - `json`: the protocol manifest without `wire_protocol_version`.
  * - `module`: a whole JavaScript module of the companion, without comments.
- * - `serde`: every item with a serde derive in a Rust file, without comments
- *   and without the test module. `exclude` names public API items that never
+ * - `serde`: every item with a serde derive in a Rust file, without comments,
+ *   lint attributes or the test module. `exclude` names public API items that never
  *   cross the wire. `typeSources` lists the request types that form part of
  *   this module's contract, in wire order before the request itself.
  */
@@ -140,6 +140,60 @@ const normalizeSpace = (text) =>
     .replace(/ ?([^\w\s"'`]) ?/gu, "$1")
     .trim();
 
+/** Split only at the outer commas. A cfg predicate or a reason string can
+ * contain commas and delimiters of its own. */
+const attributeArgs = (text, start) => {
+  const parts = [];
+  let depth = 0;
+  let from = start;
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '"') {
+      i = stringEnd(text, i) - 1;
+      continue;
+    }
+    if (depth === 0 && ",)]".includes(ch)) {
+      const part = text.slice(from, i).trim();
+      if (part) parts.push(part);
+      if (ch !== ",") return { parts, end: i + 1 };
+      from = i + 1;
+    } else if ("([{".includes(ch)) {
+      depth += 1;
+    } else if (")]}".includes(ch)) {
+      depth -= 1;
+    }
+  }
+  throw new Error("unterminated Rust attribute");
+};
+
+const wireAttribute = (meta) => {
+  if (/^(?:expect|allow|warn|deny|forbid)\s*\(/u.test(meta)) return "";
+  const cfg = /^cfg_attr\s*\(/u.exec(meta);
+  if (!cfg) return meta;
+  const [predicate, ...attrs] = attributeArgs(meta, cfg[0].length).parts;
+  const kept = attrs.map(wireAttribute).filter(Boolean);
+  return kept.length ? `cfg_attr(${predicate},${kept.join(",")})` : "";
+};
+
+/** Keep each wire attribute on one line so the reader can include attributes
+ * that precede the serde derive. Ignore attribute syntax in string values. */
+const rustWireSource = (text) => {
+  let out = "";
+  for (let i = 0; i < text.length;) {
+    if (text.startsWith("#[", i)) {
+      const { parts, end } = attributeArgs(text, i + 2);
+      const attr = wireAttribute(parts.join(","));
+      if (attr) out += `#[${attr.replaceAll("\n", " ")}]`;
+      i = end;
+    } else {
+      const next = text[i] === '"' ? stringEnd(text, i) : i + 1;
+      out += text.slice(i, next);
+      i = next;
+    }
+  }
+  return out;
+};
+
 const SERDE_DERIVE = /^\s*#\[derive\([^\]]*\b(?:Serialize|Deserialize)\b/u;
 const ITEM_NAME = /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum)\s+([A-Za-z0-9_]+)/u;
 /** An inline test module. `mod tests;` loads another file and ends nothing. */
@@ -167,7 +221,8 @@ const itemEnd = (lines, start) => {
 /** Each item with a serde derive: its name, its normalized text, and the
  * type names of its fields. The inline test module does not count. */
 export const serdeItems = (source) => {
-  const all = stripComments(source.replace(/\r\n/gu, "\n"), "rust").split("\n");
+  const rust = stripComments(source.replace(/\r\n/gu, "\n"), "rust");
+  const all = rustWireSource(rust).split("\n");
   const testModule = all.findIndex((line) => TEST_MODULE.test(line));
   const lines = testModule === -1 ? all : all.slice(0, testModule);
   const items = [];
@@ -176,7 +231,9 @@ export const serdeItems = (source) => {
       continue;
     }
     const { end, name } = itemEnd(lines, index);
-    const body = lines.slice(index, end + 1);
+    let start = index;
+    while (start > 0 && /^(?:\s*#\[|\s*$)/u.test(lines[start - 1])) start -= 1;
+    const body = lines.slice(start, end + 1);
     items.push({ name, text: normalizeSpace(body.join("\n")), uses: fieldTypes(body) });
     index = end;
   }

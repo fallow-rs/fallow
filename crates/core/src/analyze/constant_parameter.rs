@@ -280,7 +280,7 @@ fn find_constant_parameters(input: &ConstantParameterInput<'_>) -> Evaluation {
     let broken: Vec<&ModuleInfo> = input
         .modules
         .iter()
-        .filter(|module| module.parse_error_count > 0 || module.parse_panicked)
+        .filter(|module| module.parse_error_count > 0 || module.parse_panicked())
         .collect();
     log_broken_modules(input.graph, &broken);
     for module in broken {
@@ -1496,7 +1496,7 @@ fn log_broken_modules(graph: &ModuleGraph, broken: &[&ModuleInfo]) {
         tracing::debug!(
             path = %node.path.display(),
             errors = module.parse_error_count,
-            panicked = module.parse_panicked,
+            panicked = module.parse_panicked(),
             "constant-parameter parse error"
         );
     }

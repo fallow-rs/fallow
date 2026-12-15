@@ -1156,7 +1156,7 @@ fn resolve_plain_specifier(
         return result;
     }
 
-    let flags = FailedSpecifierFlags::new(ctx, from_file, specifier);
+    let flags = FailureFlags::new(ctx, from_file, specifier);
     resolve_file_or_failed(ctx, from_file, specifier, from_style, flags)
 }
 
@@ -1225,7 +1225,7 @@ fn resolve_file_or_failed(
     from_file: &Path,
     specifier: &str,
     from_style: bool,
-    flags: FailedSpecifierFlags,
+    flags: FailureFlags,
 ) -> ResolveResult {
     match resolve_file_with_tsconfig_fallback(ctx, from_file, specifier, from_style) {
         ResolveFileAttempt::Resolved {
@@ -1244,10 +1244,7 @@ fn resolve_file_or_failed(
                 used_tsconfig_fallback,
             )
             .path(),
-            FailedSpecifierFlags {
-                used_tsconfig_fallback,
-                ..flags
-            },
+            flags.with_value(FailureFlags::TSCONFIG_FALLBACK, used_tsconfig_fallback),
         ),
         ResolveFileAttempt::Failed {
             used_tsconfig_fallback,
@@ -1256,10 +1253,7 @@ fn resolve_file_or_failed(
             from_file,
             specifier,
             from_style,
-            FailedSpecifierFlags {
-                used_tsconfig_fallback,
-                ..flags
-            },
+            flags.with_value(FailureFlags::TSCONFIG_FALLBACK, used_tsconfig_fallback),
         ),
     }
 }
@@ -1273,7 +1267,7 @@ fn resolve_resolved_specifier(
     specifier: &str,
     from_style: bool,
     resolved_path: &Path,
-    flags: FailedSpecifierFlags,
+    flags: FailureFlags,
 ) -> ResolveResult {
     let is_scss_importer = from_file
         .extension()
@@ -1284,11 +1278,13 @@ fn resolve_resolved_specifier(
         }
         return ResolveResult::Unresolvable(specifier.to_string());
     }
-    if flags.used_tsconfig_fallback {
+    if flags.contains(FailureFlags::TSCONFIG_FALLBACK) {
         if let Some(result) = try_tsconfig_root_dirs(ctx, from_file, specifier) {
             return result;
         }
-        if (flags.is_bare || flags.is_alias || flags.matches_plugin_alias)
+        if (flags.contains(FailureFlags::IS_BARE)
+            || flags.contains(FailureFlags::IS_ALIAS)
+            || flags.contains(FailureFlags::MATCHES_PLUGIN_ALIAS))
             && let Some(result) =
                 try_nearest_tsconfig_path_alias(ctx, from_file, specifier, from_style)
         {
@@ -1371,22 +1367,22 @@ fn self_reference_package_target(
     }
 }
 
-#[derive(Clone, Copy)]
-struct FailedSpecifierFlags {
-    used_tsconfig_fallback: bool,
-    is_bare: bool,
-    is_alias: bool,
-    matches_plugin_alias: bool,
+fallow_types::flag_set! {
+    struct FailureFlags {
+        TSCONFIG_FALLBACK,
+        IS_BARE,
+        IS_ALIAS,
+        MATCHES_PLUGIN_ALIAS,
+    }
 }
 
-impl FailedSpecifierFlags {
+impl FailureFlags {
     fn new(ctx: &ResolveContext<'_>, from_file: &Path, specifier: &str) -> Self {
-        Self {
-            used_tsconfig_fallback: false,
-            is_bare: is_bare_specifier(specifier),
-            is_alias: is_path_alias(specifier),
-            matches_plugin_alias: matches_plugin_path_alias(ctx, from_file, specifier),
-        }
+        fallow_types::flag_set!(FailureFlags {
+            IS_BARE: is_bare_specifier(specifier),
+            IS_ALIAS: is_path_alias(specifier),
+            MATCHES_PLUGIN_ALIAS: matches_plugin_path_alias(ctx, from_file, specifier),
+        })
     }
 }
 
@@ -1395,15 +1391,17 @@ fn resolve_failed_specifier(
     from_file: &Path,
     specifier: &str,
     from_style: bool,
-    flags: FailedSpecifierFlags,
+    flags: FailureFlags,
 ) -> ResolveResult {
     if let Some(result) = try_failed_primary_fallbacks(
         ctx,
         from_file,
         specifier,
         from_style,
-        flags.used_tsconfig_fallback,
-        flags.is_bare || flags.is_alias || flags.matches_plugin_alias,
+        flags.contains(FailureFlags::TSCONFIG_FALLBACK),
+        flags.contains(FailureFlags::IS_BARE)
+            || flags.contains(FailureFlags::IS_ALIAS)
+            || flags.contains(FailureFlags::MATCHES_PLUGIN_ALIAS),
     ) {
         return result;
     }
@@ -1421,13 +1419,14 @@ fn resolve_failed_specifier(
         return ResolveResult::NpmPackage(pkg_name);
     }
 
-    if flags.is_alias || flags.matches_plugin_alias {
+    if flags.contains(FailureFlags::IS_ALIAS) || flags.contains(FailureFlags::MATCHES_PLUGIN_ALIAS)
+    {
         return resolve_failed_alias_specifier(
             ctx,
             from_file,
             specifier,
             from_style || is_style_file(from_file),
-            flags.is_bare,
+            flags.contains(FailureFlags::IS_BARE),
         );
     }
     resolve_failed_regular_specifier(
@@ -1435,7 +1434,7 @@ fn resolve_failed_specifier(
         from_file,
         specifier,
         from_style,
-        flags.is_bare,
+        flags.contains(FailureFlags::IS_BARE),
         matches_tsconfig_path_alias,
     )
 }

@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::parse::AdditionalModuleFacts;
+use fallow_types::extract::ModuleFlags;
 
 impl ModuleInfoExtractor {
     /// Run every finalize/resolve pass shared by `into_module_info` and
@@ -110,7 +111,13 @@ impl ModuleInfoExtractor {
     }
 
     fn finalize_cjs_provenance(&mut self) {
-        if self.cjs_single_static_object_map && !self.has_cjs_es_module_marker {
+        if self
+            .flags
+            .contains(crate::visitor::VisitorFlags::CJS_SINGLE_STATIC_OBJECT_MAP)
+            && !self
+                .flags
+                .contains(crate::visitor::VisitorFlags::HAS_CJS_ES_MODULE_MARKER)
+        {
             self.semantic_facts
                 .push(SemanticFact::CjsSingleStaticObjectMap);
         }
@@ -224,14 +231,20 @@ impl ModuleInfoExtractor {
                 angular_used_selectors: self.angular_used_selectors,
                 angular_entry_component_refs: self.angular_entry_component_refs,
                 injection_tokens: self.injection_tokens,
-                has_dynamic_component_render: self.has_dynamic_component_render,
+                has_dynamic_component_render: self
+                    .flags
+                    .contains(crate::visitor::VisitorFlags::HAS_DYNAMIC_COMPONENT_RENDER),
             }
             .into_option(),
             sfc_facts: fallow_types::extract::SfcComponentFacts {
                 di_key_sites: self.di_key_sites,
-                has_dynamic_provide: self.has_dynamic_provide,
+                has_dynamic_provide: self
+                    .flags
+                    .contains(crate::visitor::VisitorFlags::HAS_DYNAMIC_PROVIDE),
                 svelte_dispatched_events: self.svelte_dispatched_events,
-                has_dynamic_dispatch: self.has_dynamic_dispatch,
+                has_dynamic_dispatch: self
+                    .flags
+                    .contains(crate::visitor::VisitorFlags::HAS_DYNAMIC_DISPATCH),
                 ..Default::default()
             }
             .into_option(),
@@ -247,8 +260,12 @@ impl ModuleInfoExtractor {
             .into_option(),
             loader_facts: fallow_types::extract::RouteLoaderFacts {
                 load_return_keys: self.load_return_keys,
-                has_unharvestable_load: self.has_unharvestable_load,
-                has_load_data_whole_use: self.has_load_data_whole_use,
+                has_unharvestable_load: self
+                    .flags
+                    .contains(crate::visitor::VisitorFlags::HAS_UNHARVESTABLE_LOAD),
+                has_load_data_whole_use: self
+                    .flags
+                    .contains(crate::visitor::VisitorFlags::HAS_LOAD_DATA_WHOLE_USE),
             }
             .into_option(),
             react_facts: fallow_types::extract::ReactFacts {
@@ -275,9 +292,6 @@ impl ModuleInfoExtractor {
                 command_invocations: self.command_invocations,
             }
             .into_option(),
-            module_flags: fallow_types::extract::ModuleFlags::from_script(
-                self.jsx_runtime_from_config,
-            ),
             file_id,
             exports: self.exports.into(),
             imports: self.imports,
@@ -288,12 +302,27 @@ impl ModuleInfoExtractor {
             member_accesses: self.member_accesses.into(),
             semantic_facts: self.semantic_facts.into(),
             whole_object_uses: self.whole_object_uses.into(),
-            has_cjs_exports: self.has_cjs_exports,
-            has_angular_component_template_url: self.has_angular_component_template_url,
+            module_flags: ModuleFlags::from_script(
+                self.flags
+                    .contains(crate::visitor::VisitorFlags::JSX_RUNTIME_FROM_CONFIG),
+            )
+            .with_value(
+                ModuleFlags::HAS_CJS_EXPORTS,
+                self.flags
+                    .contains(crate::visitor::VisitorFlags::HAS_CJS_EXPORTS),
+            )
+            .with_value(
+                ModuleFlags::HAS_ANGULAR_COMPONENT_TEMPLATE_URL,
+                self.flags
+                    .contains(crate::visitor::VisitorFlags::HAS_ANGULAR_COMPONENT_TEMPLATE_URL),
+            )
+            .with_value(
+                ModuleFlags::HAS_GLOBAL_DECLARATIONS,
+                self.flags
+                    .contains(crate::visitor::VisitorFlags::HAS_GLOBAL_DECLARATIONS),
+            ),
             content_hash,
-            parse_error_count: 0, // Set by the parse layer, like the two below.
-            parse_panicked: false,
-            parse_nesting_too_deep: false,
+            parse_error_count: 0, // Set by the parse layer.
             suppressions,
             unused_import_bindings: Vec::new(),
             type_referenced_import_bindings: Vec::new(),
@@ -313,7 +342,6 @@ impl ModuleInfoExtractor {
             imported_call_sites: self.imported_call_sites.into(),
             import_binding_references: self.import_binding_references.into(),
             proof_facts: proof_sites::module_facts(self.proof_facts),
-            has_global_declarations: self.has_global_declarations,
             triple_slash_reference_paths: self.triple_slash_reference_paths.into_boxed_slice(),
             // Populated in `release_resolution_payload`; empty at construction.
             referenced_import_bindings: Vec::new(),
@@ -405,8 +433,15 @@ impl ModuleInfoExtractor {
             crate::shared_state::bound_merged_facts(&mut semantic_facts);
             info.semantic_facts = semantic_facts.into();
         }
-        info.has_cjs_exports |= self.has_cjs_exports;
-        info.has_angular_component_template_url |= self.has_angular_component_template_url;
+        info.module_flags
+            .insert(fallow_types::flag_set!(ModuleFlags {
+                HAS_CJS_EXPORTS: self
+                    .flags
+                    .contains(crate::visitor::VisitorFlags::HAS_CJS_EXPORTS),
+                HAS_ANGULAR_COMPONENT_TEMPLATE_URL: self
+                    .flags
+                    .contains(crate::visitor::VisitorFlags::HAS_ANGULAR_COMPONENT_TEMPLATE_URL),
+            }));
         info.class_heritage.append(&mut self.class_heritage);
         if !exported_factory_returns.is_empty() {
             let mut merged = std::mem::take(&mut info.exported_factory_returns).to_vec();
@@ -457,8 +492,12 @@ impl ModuleInfoExtractor {
         });
         info.update_loader_facts(|facts| {
             facts.load_return_keys.append(&mut self.load_return_keys);
-            facts.has_unharvestable_load |= self.has_unharvestable_load;
-            facts.has_load_data_whole_use |= self.has_load_data_whole_use;
+            facts.has_unharvestable_load |= self
+                .flags
+                .contains(crate::visitor::VisitorFlags::HAS_UNHARVESTABLE_LOAD);
+            facts.has_load_data_whole_use |= self
+                .flags
+                .contains(crate::visitor::VisitorFlags::HAS_LOAD_DATA_WHOLE_USE);
         });
         info.update_angular_facts(|facts| {
             facts.injection_tokens.append(&mut self.injection_tokens);
@@ -473,15 +512,21 @@ impl ModuleInfoExtractor {
             facts
                 .angular_entry_component_refs
                 .append(&mut self.angular_entry_component_refs);
-            facts.has_dynamic_component_render |= self.has_dynamic_component_render;
+            facts.has_dynamic_component_render |= self
+                .flags
+                .contains(crate::visitor::VisitorFlags::HAS_DYNAMIC_COMPONENT_RENDER);
         });
         info.update_sfc_facts(|facts| {
             facts.di_key_sites.append(&mut self.di_key_sites);
-            facts.has_dynamic_provide |= self.has_dynamic_provide;
+            facts.has_dynamic_provide |= self
+                .flags
+                .contains(crate::visitor::VisitorFlags::HAS_DYNAMIC_PROVIDE);
             facts
                 .svelte_dispatched_events
                 .append(&mut self.svelte_dispatched_events);
-            facts.has_dynamic_dispatch |= self.has_dynamic_dispatch;
+            facts.has_dynamic_dispatch |= self
+                .flags
+                .contains(crate::visitor::VisitorFlags::HAS_DYNAMIC_DISPATCH);
         });
         self.merge_template_emits(info);
     }

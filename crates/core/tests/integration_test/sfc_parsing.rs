@@ -643,7 +643,9 @@ fn sveltekit_remote_exports_are_credited() {
 fn sveltekit_remote_exports_credited_under_include_entry_exports() {
     let root = fixture_path("sveltekit-remote-functions");
     let mut config = create_config(root);
-    config.include_entry_exports = true;
+    config.runtime = config
+        .runtime
+        .with(fallow_config::ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
     let results = crate::run(&config).expect("analysis should succeed");
     let exports = unused_export_pairs(&results);
 

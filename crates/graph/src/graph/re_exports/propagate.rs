@@ -252,12 +252,14 @@ pub(in crate::graph) fn propagate_star_re_export(input: StarReExportPropagation<
             name,
             refs,
             effective_exports,
-            type_resolves,
-            value_resolves,
+            flags: fallow_types::flag_set!(StarFlags {
+                TYPE_RESOLVES: type_resolves,
+                VALUE_RESOLVES: value_resolves,
+                TYPE_ONLY: triggering_is_type_only,
+                SOURCE_HAS_STARS: source_has_star_re_exports,
+            }),
             matching_exports,
             source_id,
-            triggering_is_type_only,
-            source_has_star_re_exports,
             existing_references: &mut existing_references,
             synthetic_stubs: &mut *synthetic_stubs,
             reference_paths,
@@ -450,19 +452,26 @@ fn barrel_star_refs(module: &ModuleNode) -> Vec<(String, Vec<RoutedReference>)> 
         .collect()
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`ApplyStarRefs`].
+    struct StarFlags {
+        TYPE_RESOLVES,
+        VALUE_RESOLVES,
+        TYPE_ONLY,
+        SOURCE_HAS_STARS,
+    }
+}
+
 struct ApplyStarRefs<'a> {
     source: &'a mut ModuleNode,
     name: &'a str,
     refs: &'a [RoutedReference],
     effective_exports: &'a EffectiveExportIndex,
-    type_resolves: bool,
-    value_resolves: bool,
+    flags: StarFlags,
     /// Indices into `source.exports` whose name exactly matches `name`, prebuilt
     /// once per source module by `build_named_export_index` (issue #1843 follow-up).
     matching_exports: &'a [usize],
     source_id: FileId,
-    triggering_is_type_only: bool,
-    source_has_star_re_exports: bool,
     existing_references: &'a mut FxHashSet<RoutedReferenceKey>,
     synthetic_stubs: &'a mut FxHashSet<(FileId, String, bool)>,
     reference_paths: &'a mut ReferencePathInterner,
@@ -472,43 +481,26 @@ struct ApplyStarRefs<'a> {
 /// module, creating a synthetic stub when the source forwards via its own
 /// `export *`. Returns `true` if any reference or stub was added.
 fn apply_star_refs_to_source(input: ApplyStarRefs<'_>) -> bool {
-    let ApplyStarRefs {
-        source,
-        name,
-        refs,
-        effective_exports,
-        type_resolves,
-        value_resolves,
-        matching_exports,
-        source_id,
-        triggering_is_type_only,
-        source_has_star_re_exports,
-        existing_references,
-        synthetic_stubs,
-        reference_paths,
-    } = input;
-
-    if name == "default" {
+    if input.name == "default" {
         return false;
     }
 
-    if !matching_exports.is_empty() {
-        apply_star_refs_to_matching_exports(ApplyMatchingStarRefs {
+    if !input.matching_exports.is_empty() {
+        apply_star_refs_to_matching_exports(input)
+    } else if input.flags.contains(StarFlags::SOURCE_HAS_STARS) {
+        let ApplyStarRefs {
             source,
             name,
             refs,
-            effective_exports,
-            type_resolves,
-            value_resolves,
+            flags,
             source_id,
-            triggering_is_type_only,
-            source_has_star_re_exports,
-            matching_exports,
-            existing_references,
             synthetic_stubs,
             reference_paths,
-        })
-    } else if source_has_star_re_exports {
+            ..
+        } = input;
+        let type_resolves = flags.contains(StarFlags::TYPE_RESOLVES);
+        let value_resolves = flags.contains(StarFlags::VALUE_RESOLVES);
+        let triggering_is_type_only = flags.contains(StarFlags::TYPE_ONLY);
         create_synthetic_exports_for_refs(CreateSyntheticExports {
             source,
             name,
@@ -526,51 +518,37 @@ fn apply_star_refs_to_source(input: ApplyStarRefs<'_>) -> bool {
     }
 }
 
-struct ApplyMatchingStarRefs<'a> {
-    source: &'a mut ModuleNode,
-    name: &'a str,
-    refs: &'a [RoutedReference],
-    effective_exports: &'a EffectiveExportIndex,
-    type_resolves: bool,
-    value_resolves: bool,
-    source_id: FileId,
-    triggering_is_type_only: bool,
-    source_has_star_re_exports: bool,
-    matching_exports: &'a [usize],
-    existing_references: &'a mut FxHashSet<RoutedReferenceKey>,
-    synthetic_stubs: &'a mut FxHashSet<(FileId, String, bool)>,
-    reference_paths: &'a mut ReferencePathInterner,
-}
-
 struct MatchingStarExports {
     type_indices: Vec<usize>,
     value_indices: Vec<usize>,
 }
 
-#[derive(Clone, Copy)]
-struct StarExportTargets {
-    has_type: bool,
-    has_value: bool,
-    type_resolves: bool,
-    value_resolves: bool,
+fallow_types::flag_set! {
+    struct StarExportTargets {
+        HAS_TYPE,
+        HAS_VALUE,
+        TYPE_RESOLVES,
+        VALUE_RESOLVES,
+    }
 }
 
-fn apply_star_refs_to_matching_exports(input: ApplyMatchingStarRefs<'_>) -> bool {
-    let ApplyMatchingStarRefs {
+fn apply_star_refs_to_matching_exports(input: ApplyStarRefs<'_>) -> bool {
+    let ApplyStarRefs {
         source,
         name,
         refs,
         effective_exports,
-        type_resolves,
-        value_resolves,
+        flags,
         source_id,
-        triggering_is_type_only,
-        source_has_star_re_exports,
         matching_exports,
         existing_references,
         synthetic_stubs,
         reference_paths,
     } = input;
+    let type_resolves = flags.contains(StarFlags::TYPE_RESOLVES);
+    let value_resolves = flags.contains(StarFlags::VALUE_RESOLVES);
+    let triggering_is_type_only = flags.contains(StarFlags::TYPE_ONLY);
+    let source_has_star_re_exports = flags.contains(StarFlags::SOURCE_HAS_STARS);
 
     let can_synthesize = source_has_star_re_exports;
     let mut exports =
@@ -643,12 +621,12 @@ fn required_matching_star_exports(
     for routed in refs {
         let (attach_type_exports, attach_value_exports) = star_reference_attach_targets(
             routed.reference.namespace,
-            StarExportTargets {
-                has_type: effective_has_type_exports,
-                has_value: effective_has_value_exports,
-                type_resolves: effective_has_type_exports,
-                value_resolves: effective_has_value_exports,
-            },
+            fallow_types::flag_set!(StarExportTargets {
+                HAS_TYPE: effective_has_type_exports,
+                HAS_VALUE: effective_has_value_exports,
+                TYPE_RESOLVES: effective_has_type_exports,
+                VALUE_RESOLVES: effective_has_value_exports,
+            }),
             triggering_is_type_only,
         );
         needs_type_export |= attach_type_exports;
@@ -789,12 +767,12 @@ fn attach_matching_star_refs(input: AttachMatchingStarRefs<'_>) -> bool {
     for routed in refs {
         let (attach_type_exports, attach_value_exports) = star_reference_attach_targets(
             routed.reference.namespace,
-            StarExportTargets {
-                has_type: !exports.type_indices.is_empty(),
-                has_value: !exports.value_indices.is_empty(),
-                type_resolves,
-                value_resolves,
-            },
+            fallow_types::flag_set!(StarExportTargets {
+                HAS_TYPE: !exports.type_indices.is_empty(),
+                HAS_VALUE: !exports.value_indices.is_empty(),
+                TYPE_RESOLVES: type_resolves,
+                VALUE_RESOLVES: value_resolves,
+            }),
             triggering_is_type_only,
         );
         let routed = through_re_export(*routed, source_id, reference_paths);
@@ -862,12 +840,12 @@ fn create_synthetic_exports_for_refs(input: CreateSyntheticExports<'_>) -> bool 
     for routed in refs {
         let (attach_type_exports, attach_value_exports) = star_reference_attach_targets(
             routed.reference.namespace,
-            StarExportTargets {
-                has_type: true,
-                has_value: !triggering_is_type_only,
-                type_resolves,
-                value_resolves,
-            },
+            fallow_types::flag_set!(StarExportTargets {
+                HAS_TYPE: true,
+                HAS_VALUE: !triggering_is_type_only,
+                TYPE_RESOLVES: type_resolves,
+                VALUE_RESOLVES: value_resolves,
+            }),
             triggering_is_type_only,
         );
         let routed = through_re_export(*routed, source_id, reference_paths);
@@ -1011,14 +989,22 @@ const fn star_reference_attach_targets(
     if triggering_is_type_only || matches!(namespace, ExportNamespace::Type) {
         return type_attach_targets(targets);
     }
-    (false, targets.value_resolves && targets.has_value)
+    (
+        false,
+        targets.contains(StarExportTargets::VALUE_RESOLVES)
+            && targets.contains(StarExportTargets::HAS_VALUE),
+    )
 }
 
 const fn type_attach_targets(targets: StarExportTargets) -> (bool, bool) {
-    if !targets.type_resolves {
+    if !targets.contains(StarExportTargets::TYPE_RESOLVES) {
         return (false, false);
     }
-    (targets.has_type, !targets.has_type && targets.has_value)
+    (
+        targets.contains(StarExportTargets::HAS_TYPE),
+        !targets.contains(StarExportTargets::HAS_TYPE)
+            && targets.contains(StarExportTargets::HAS_VALUE),
+    )
 }
 
 /// Per-module lookup for the import bindings the extractor classified as type

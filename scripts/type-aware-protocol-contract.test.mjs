@@ -227,6 +227,47 @@ test("formatting and comments inside code do not change the hash", (t) => {
   assert.equal(check().length, 1, "a // inside a string is code");
 });
 
+test("lint attributes do not affect the wire hash, but serde, derive and cfg do", (t) => {
+  const { edit, check } = fixture(t);
+  edit(
+    "api/wire.rs",
+    "struct Request",
+    `#[expect(
+    clippy::struct_excessive_bools,
+    reason = "wire fields (including ] and ,)",
+)]
+#[allow(dead_code)]
+#[warn(unused)]
+#[deny(missing_docs)]
+#[cfg_attr(all(test, feature = "wire"), expect(dead_code), allow(unused))]
+struct Request`,
+  );
+  edit("api/wire.rs", "    symbol:", "    #[allow(dead_code)]\n    symbol:");
+  assert.deepEqual(check(), []);
+  edit("api/wire.rs", "    symbol:", '    #[serde(rename = "id")]\n    symbol:');
+  assert.match(check()[0], /wire contract changed/u);
+
+  for (const attr of ["#[cfg(unix)]", "#[derive(Debug)]", '#[serde(rename = "Query")]']) {
+    const wire = fixture(t);
+    wire.edit("api/wire.rs", "#[derive(Serialize)]", `${attr}\n#[derive(Serialize)]`);
+    assert.match(wire.check()[0], /wire contract changed/u, attr);
+  }
+});
+
+test("a conditional serde attribute keeps its predicate and ignores adjacent lints", () => {
+  const hash = (attrs) =>
+    serdeItems(`#[derive(Deserialize)]
+#[cfg_attr(${attrs})]
+struct Query {
+    id: String,
+}
+`)[0].text;
+  const rename = 'serde(rename = "a,b")';
+  assert.equal(hash(`unix, expect(dead_code), ${rename},`), hash(`unix, ${rename}`));
+  assert.notEqual(hash(`unix, ${rename}`), hash(`windows, ${rename}`));
+  assert.notEqual(hash(`unix, ${rename}`), hash('unix, serde(rename = "id")'));
+});
+
 test("only an inline test module ends the contract part of a file", () => {
   const source = `#[path = "wire_tests.rs"]
 mod tests;

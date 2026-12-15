@@ -1,5 +1,7 @@
 //! Parse degradation reported for a source file.
 
+use fallow_types::extract::ModuleFlags;
+
 /// How much of the file the parser actually understood.
 ///
 /// oxc reports recoverable errors for valid-but-newer syntax as well as for
@@ -22,7 +24,9 @@ impl ParseDegradation {
 
     pub fn apply_to(self, module: &mut fallow_types::extract::ModuleInfo) {
         module.parse_error_count = module.parse_error_count.saturating_add(self.error_count);
-        module.parse_panicked |= self.panicked;
+        if self.panicked {
+            module.module_flags.insert(ModuleFlags::PARSE_PANICKED);
+        }
     }
 
     pub fn from_parser(parser_return: &oxc_parser::ParserReturn<'_>) -> Self {

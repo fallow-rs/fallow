@@ -282,7 +282,9 @@ fn a_watchdog_timeout_keeps_the_doubled_retry_after_a_new_companion_takes_the_te
 
     assert_eq!(status(&outcome, "m3"), MutantStatus::Timeout);
     assert!(
-        outcome.results["m3"].retried,
+        outcome.results["m3"]
+            .flags
+            .contains(crate::mutation::scheduler::MutantOutcomeFlags::RETRIED),
         "a fast control run does not settle a timeout with no run result"
     );
 }

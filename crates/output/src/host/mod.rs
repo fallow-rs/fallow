@@ -23,6 +23,10 @@ pub use json_style::{JsonStyle, LeanStyle};
 /// through the process environment allowlist.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The JSON format defines separate fields for these values"
+)]
 pub struct HostContext {
     /// Host protocol version (1).
     pub protocol: u32,

@@ -1,5 +1,6 @@
 use super::super::super::protocol::Adopted;
 use super::*;
+use crate::mutation::scheduler::MutantOutcomeFlags;
 
 const FILES: [&str; 4] = [
     "test/a.test.ts",
@@ -192,7 +193,10 @@ fn the_test_files_of_a_wide_mutant_run_on_more_than_one_idle_worker() {
     );
     let result = &outcome.results["m1"];
     assert_eq!(result.status, MutantStatus::Survived);
-    assert!(result.retried, "a split survivor still gets its retry");
+    assert!(
+        result.flags.contains(MutantOutcomeFlags::RETRIED),
+        "a split survivor still gets its retry"
+    );
     let all: Vec<String> = FILES.iter().map(|file| file_test_id(file)).collect();
     assert_eq!(result.covering_tests, all);
 
@@ -233,9 +237,14 @@ fn a_split_kill_matrix_keeps_each_killing_test() {
         let killer = run.test_ids[0].clone();
         run_result(run, RunStatus::Killed, Some(&killer))
     });
-    let config = ScheduleConfig {
-        kill_matrix: true,
-        ..config(4)
+    let config = {
+        let base = config(4);
+        ScheduleConfig {
+            flags: base
+                .flags
+                .with(crate::mutation::scheduler::ScheduleConfigFlags::KILL_MATRIX),
+            ..base
+        }
     };
     let outcome = run_schedule(&spawner, &wide_plan(), &config).expect("run");
 
@@ -246,7 +255,11 @@ fn a_split_kill_matrix_keeps_each_killing_test() {
     assert_eq!(result.status, MutantStatus::Killed);
     let all: Vec<String> = FILES.iter().map(|file| file_test_id(file)).collect();
     assert_eq!(result.killing_tests, all);
-    assert!(result.kill_matrix_complete);
+    assert!(
+        result
+            .flags
+            .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE)
+    );
     assert_eq!(result.killed_by.as_deref(), Some(all[0].as_str()));
 }
 
@@ -342,7 +355,11 @@ fn a_static_mutant_splits_only_with_fresh_modules_for_each_run() {
         let outcome = run_schedule(&spawner, &wide_plan(), &config(4)).expect("run");
 
         assert_eq!(status(&outcome, "m1"), MutantStatus::Survived);
-        assert!(outcome.results["m1"].static_mutant);
+        assert!(
+            outcome.results["m1"]
+                .flags
+                .contains(MutantOutcomeFlags::STATIC_MUTANT)
+        );
         let runs = mutant_runs(&spawner);
         let whole = runs.iter().all(|(_, tests)| tests.len() == FILES.len());
         assert_eq!(whole, !fresh, "fresh modules {fresh}: {runs:?}");

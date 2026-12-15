@@ -1,3 +1,19 @@
+fallow_types::flag_set! {
+    /// Display settings for human reports.
+    pub(in crate::report) struct HumanFlags {
+        QUIET,
+        SHOW_EXPLAIN_TIP,
+        EXPLAIN,
+        SKIP_SCORE_AND_TREND,
+        /// Whether `--css` was requested. Drives the empty-CSS explanatory note when
+        /// no stylesheet was import-reachable; defaults `false` for non-css callers.
+        CSS_REQUESTED,
+        /// Whether a gate of this run fails it. Picks the mark of the final
+        /// status line.
+        RUN_FAILS,
+    }
+}
+
 pub(super) mod check;
 mod cross_ref;
 pub(super) mod dupes;

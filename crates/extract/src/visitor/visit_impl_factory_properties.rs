@@ -1,5 +1,7 @@
 //! Source-time property receivers of strict object-returning factories.
 
+use crate::visitor::DirectBindingValueFlags;
+use crate::visitor::VisitorFlags;
 use std::sync::LazyLock;
 
 use fallow_types::extract::{FactoryPropertySource, FactoryReturnObjectPropertySourceFact};
@@ -258,7 +260,10 @@ impl ModuleInfoExtractor {
     }
 
     pub(super) fn record_factory_property_class(&mut self, binding: &BindingIdentifier<'_>) {
-        if !self.capture_factory_properties {
+        if !self
+            .flags
+            .contains(VisitorFlags::CAPTURE_FACTORY_PROPERTIES)
+        {
             return;
         }
         self.record_binding_declaration(binding.name.as_str(), binding.span);
@@ -358,7 +363,13 @@ impl ModuleInfoExtractor {
             return;
         };
         let source = self.projection_value_view(source);
-        if source.unknown_properties || !source.factory_constructed {
+        if source
+            .flags
+            .contains(DirectBindingValueFlags::UNKNOWN_PROPERTIES)
+            || !source
+                .flags
+                .contains(DirectBindingValueFlags::FACTORY_CONSTRUCTED)
+        {
             return;
         }
         let local_value = source.constructor_owner == self.active_constructor_function;
@@ -412,7 +423,10 @@ impl ModuleInfoExtractor {
             let mut value_requirements = super::super::BindingRequirements::Empty;
             if let Some(id) = entry.value {
                 let value = self.projection_value_view(id);
-                if value.unknown_properties {
+                if value
+                    .flags
+                    .contains(DirectBindingValueFlags::UNKNOWN_PROPERTIES)
+                {
                     return None;
                 }
                 value_requirements = value.requirements;
@@ -470,7 +484,9 @@ impl ModuleInfoExtractor {
     ) -> Option<FactoryPropertyProof> {
         if let Some((id, entry)) = self.direct_binding_value(path) {
             let value = self.projection_value_view(id);
-            if !value.unknown_properties
+            if !value
+                .flags
+                .contains(DirectBindingValueFlags::UNKNOWN_PROPERTIES)
                 && let Some(mut proof) = value.factory_property.clone()
             {
                 proof.requirements = self.combine_requirements(
@@ -482,7 +498,10 @@ impl ModuleInfoExtractor {
         }
         let (root, remainder) = path.split_once('.')?;
         let (mut value, entry) = self.direct_binding_value(root)?;
-        if !self.projection_value_view(value).unknown_properties
+        if !self
+            .projection_value_view(value)
+            .flags
+            .contains(DirectBindingValueFlags::UNKNOWN_PROPERTIES)
             && let Some(mut proof) = self.projection_value_view(value).factory_property.clone()
             && let FactoryPropertyOrigin::Call { callbacks, .. } = &proof.origin
         {
@@ -504,7 +523,10 @@ impl ModuleInfoExtractor {
         let mut prefix_end = root.len();
         for part in remainder.split('.') {
             let current = self.projection_value_view(value);
-            if current.unknown_properties {
+            if current
+                .flags
+                .contains(DirectBindingValueFlags::UNKNOWN_PROPERTIES)
+            {
                 return None;
             }
             let Some(child) = current.properties.get(part) else {
@@ -552,7 +574,10 @@ impl ModuleInfoExtractor {
                 .declaration_span = Some(id.span);
         }
         if let Expression::ObjectExpression(object) = unwrap_static_expr(expression) {
-            if !self.capture_factory_properties {
+            if !self
+                .flags
+                .contains(VisitorFlags::CAPTURE_FACTORY_PROPERTIES)
+            {
                 return;
             }
             let mut paths = Vec::new();
@@ -580,7 +605,9 @@ impl ModuleInfoExtractor {
         if let Some((value, _)) = self.direct_binding_value(path) {
             let value = self.projection_view_id(value);
             if !self.is_projection_barrier(value)
-                && !self.direct_binding_values[value].unknown_properties
+                && !self.direct_binding_values[value]
+                    .flags
+                    .contains(DirectBindingValueFlags::UNKNOWN_PROPERTIES)
             {
                 self.direct_binding_values[value]
                     .factory_property
@@ -721,7 +748,10 @@ impl ModuleInfoExtractor {
         for part in path.split('.') {
             prefix_end += part.len();
             let current = self.projection_value_view(value);
-            if current.unknown_properties {
+            if current
+                .flags
+                .contains(DirectBindingValueFlags::UNKNOWN_PROPERTIES)
+            {
                 return false;
             }
             let Some(child) = current.properties.get(part) else {
@@ -735,7 +765,9 @@ impl ModuleInfoExtractor {
             else {
                 return false;
             };
-            if child_value.unknown_properties
+            if child_value
+                .flags
+                .contains(DirectBindingValueFlags::UNKNOWN_PROPERTIES)
                 || self.projection_view_id(*result) != self.projection_view_id(root_value)
                 || original != &path[..prefix_end]
             {
@@ -744,7 +776,10 @@ impl ModuleInfoExtractor {
             prefix_end += 1;
             value = *child;
         }
-        !self.projection_value_view(value).unknown_properties
+        !self
+            .projection_value_view(value)
+            .flags
+            .contains(DirectBindingValueFlags::UNKNOWN_PROPERTIES)
     }
 
     pub(super) fn is_factory_property_value(&self, id: usize) -> bool {
@@ -752,7 +787,10 @@ impl ModuleInfoExtractor {
         if value.factory_property.is_some()
             || value.factory_callee.is_some()
             || value.callback_result.is_some()
-            || (self.capture_factory_properties && value.proof.is_some())
+            || (self
+                .flags
+                .contains(VisitorFlags::CAPTURE_FACTORY_PROPERTIES)
+                && value.proof.is_some())
         {
             return true;
         }

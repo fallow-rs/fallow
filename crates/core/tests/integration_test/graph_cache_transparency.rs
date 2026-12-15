@@ -14,6 +14,7 @@
 //! warm run with a cache-free run over generated edit sequences, and check
 //! that the graph cache key covers each path that import resolution reads.
 
+use fallow_config::ResolvedConfigFlags;
 use fallow_core::graph_cache::{GraphCacheFileHashes, GraphCacheManifest, GraphCacheMode};
 use fallow_types::discover::FileId;
 
@@ -155,7 +156,7 @@ fn body_edit_reuses_the_resolver_payload_and_matches_the_cache_free_run() {
     copy_fixture_tree(&fixture_path("barrel-exports"), &root);
     let config = create_config_with_cache(root.clone(), temp.path().join("cache"));
     let mut cache_free = create_config_with_cache(root.clone(), temp.path().join("cold-cache"));
-    cache_free.no_cache = true;
+    cache_free.runtime = cache_free.runtime.with(ResolvedConfigFlags::NO_CACHE);
     let entry = root.join("src/index.ts");
     let original = std::fs::read_to_string(&entry).expect("read the entry file");
 
@@ -458,7 +459,7 @@ fn a_graph_cache_from_another_root_never_reuses_original_checkout_paths() {
     copy_fixture_tree(&original, &relocated);
     let mut relocated_config = create_config_with_cache(relocated.clone(), cache);
     let warm = crate::run(&relocated_config).expect("relocated warm analysis");
-    relocated_config.no_cache = true;
+    relocated_config.runtime = relocated_config.runtime.with(ResolvedConfigFlags::NO_CACHE);
     let cold = crate::run(&relocated_config).expect("relocated uncached analysis");
     assert_eq!(format!("{warm:#?}"), format!("{cold:#?}"));
     assert!(

@@ -3,6 +3,7 @@
 //! of a receiver.
 
 use super::*;
+use crate::visitor::VisitorFlags;
 
 impl<'a> ModuleInfoExtractor {
     /// Record a misplaced `"use client"` / `"use server"` directive: oxc places
@@ -402,7 +403,7 @@ impl<'a> ModuleInfoExtractor {
                 && self.should_harvest_route_load_export(local_name_str)
                 && self.load_return_keys.is_empty()
             {
-                self.has_unharvestable_load = true;
+                self.flags = self.flags.with(VisitorFlags::HAS_UNHARVESTABLE_LOAD);
             }
 
             self.pending_local_export_specifiers
@@ -593,7 +594,10 @@ impl<'a> ModuleInfoExtractor {
             && let Expression::StaticMemberExpression(member) = &call.callee
             && let Expression::Identifier(callee_object) = &member.object
         {
-            if self.capture_subclass_provenance {
+            if self
+                .flags
+                .contains(VisitorFlags::CAPTURE_SUBCLASS_PROVENANCE)
+            {
                 let path = format!("{}.{}", callee_object.name, member.property.name);
                 let awaited = !std::ptr::eq(static_call_init, init);
                 if let Some(value) =
@@ -813,7 +817,7 @@ impl<'a> ModuleInfoExtractor {
         // byte-identity-safe. The `{...data}` script-spread and
         // `{a, ...rest} = data` rest forms are already in `whole_object_uses`.
         if matches!(init, Expression::Identifier(id) if id.name == "data") {
-            self.has_load_data_whole_use = true;
+            self.flags = self.flags.with(VisitorFlags::HAS_LOAD_DATA_WHOLE_USE);
         }
         if let Expression::Identifier(id) = init
             && self.route_loader_data_bindings.contains(id.name.as_str())

@@ -14,17 +14,25 @@ mod affected_tests;
 #[path = "list_entry_weight_base.rs"]
 mod entry_weight_base;
 
+fallow_types::flag_set! {
+    /// Flags for [`ListOptions`].
+    pub(crate) struct ListFlags {
+        ENTRY_POINTS,
+        FILES,
+        PLUGINS,
+        BOUNDARIES,
+        WORKSPACES,
+        /// Show the startup import weight of each runtime entry point.
+        ENTRY_WEIGHT,
+    }
+}
+
 pub struct ListOptions<'a> {
     pub root: &'a std::path::Path,
     pub output: OutputFormat,
     pub json_style: crate::json_style::JsonStyle,
-    pub entry_points: bool,
-    pub files: bool,
-    pub plugins: bool,
-    pub boundaries: bool,
-    pub workspaces: bool,
-    /// Show the startup import weight of each runtime entry point.
-    pub entry_weight: bool,
+    /// Flags for this request.
+    pub(crate) flags: ListFlags,
     /// Regression baseline flags for `--entry-weight`; `None` ignores them.
     pub entry_weight_gate: Option<crate::regression::EntryWeightGate<'a>>,
     /// `--base <REF>` of `--entry-weight`: compare the eager closure of each
@@ -76,7 +84,7 @@ pub fn run_list(opts: &ListOptions<'_>) -> ExitCode {
     let gate = opts
         .entry_weight_gate
         .as_ref()
-        .filter(|_| opts.entry_weight);
+        .filter(|_| opts.flags.contains(ListFlags::ENTRY_WEIGHT));
     if let Some(gate) = gate
         && let Err(code) = validate_entry_weight_gate(opts, gate)
     {
@@ -139,12 +147,7 @@ pub fn benchmark_list_json(
         root,
         output: OutputFormat::Json,
         json_style: crate::json_style::JsonStyle::Compact,
-        entry_points: false,
-        files: false,
-        plugins: false,
-        boundaries: false,
-        workspaces: false,
-        entry_weight: false,
+        flags: ListFlags::empty(),
         entry_weight_gate: None,
         entry_weight_base: None,
         affected_tests: None,
@@ -179,12 +182,7 @@ pub fn benchmark_list_boundaries_json(
         root,
         output: OutputFormat::Json,
         json_style: crate::json_style::JsonStyle::Compact,
-        entry_points: false,
-        files: false,
-        plugins: false,
-        boundaries: true,
-        workspaces: false,
-        entry_weight: false,
+        flags: ListFlags::BOUNDARIES,
         entry_weight_gate: None,
         entry_weight_base: None,
         affected_tests: None,
@@ -215,7 +213,9 @@ fn list_config<'a>(
     ExitCode,
 > {
     let (run, mut config) = crate::cli_production::dead_code_config(opts.run)?;
-    config.quiet = true;
+    config.runtime = config
+        .runtime
+        .with(fallow_config::ResolvedConfigFlags::QUIET);
     Ok((run, config))
 }
 
@@ -252,9 +252,12 @@ fn collect_list_data(
 ) -> Result<ListData, ExitCode> {
     let show_all = should_show_all(opts);
 
-    let need_plugin_result = opts.plugins || opts.entry_points || opts.entry_weight || show_all;
-    let need_files = needs_file_discovery(opts.files, show_all, opts.entry_points, opts.boundaries)
-        || opts.entry_weight
+    let need_plugin_result = opts.flags.contains(ListFlags::PLUGINS)
+        || opts.flags.contains(ListFlags::ENTRY_POINTS)
+        || opts.flags.contains(ListFlags::ENTRY_WEIGHT)
+        || show_all;
+    let need_files = needs_file_discovery(opts.flags, show_all)
+        || opts.flags.contains(ListFlags::ENTRY_WEIGHT)
         || opts.affected_tests.is_some();
     // The workspace listing opens the session for its source walk too: the
     // walk records `skipped-source-dotdir` and the other walk diagnostics,
@@ -268,7 +271,7 @@ fn collect_list_data(
             Ok(session) => Some(session),
             Err(err) => return Err(crate::error::emit_input_error(err.message(), opts.output)),
         }
-    } else if opts.workspaces {
+    } else if opts.flags.contains(ListFlags::WORKSPACES) {
         crate::cli_production::open_session(run, config).ok()
     } else {
         None
@@ -292,7 +295,10 @@ fn collect_list_data(
         Some(inventory) => (Some(inventory.plugins), inventory.entry_points),
         None => (None, None),
     };
-    let entry_weight = match (opts.entry_weight, session.as_ref()) {
+    let entry_weight = match (
+        opts.flags.contains(ListFlags::ENTRY_WEIGHT),
+        session.as_ref(),
+    ) {
         (true, Some(session)) => Some(collect_entry_weight(
             opts,
             config,
@@ -306,13 +312,13 @@ fn collect_list_data(
         (Some(args), Some(session)) => Some(affected_tests::collect(opts, session, &args)?),
         _ => None,
     };
-    let entry_points = if opts.entry_points || show_all {
+    let entry_points = if opts.flags.contains(ListFlags::ENTRY_POINTS) || show_all {
         all_entry_points.map(|entries| scoped_entry_points(entries, opts.scope.as_deref()))
     } else {
         None
     };
 
-    let boundary_data = if opts.boundaries {
+    let boundary_data = if opts.flags.contains(ListFlags::BOUNDARIES) {
         Some(fallow_engine::programmatic::compute_boundary_data(
             config,
             session.as_ref().map(|session| session.files()),
@@ -401,7 +407,7 @@ fn collect_list_workspace_data(
     workspaces: Option<&[fallow_config::WorkspaceInfo]>,
     workspace_diagnostics: Option<&[fallow_config::WorkspaceDiagnostic]>,
 ) -> Result<Option<WorkspaceData>, ExitCode> {
-    if !(opts.workspaces || show_all) {
+    if !(opts.flags.contains(ListFlags::WORKSPACES) || show_all) {
         return Ok(None);
     }
     if let Some(workspaces) = workspaces {
@@ -459,12 +465,12 @@ fn append_undeclared_workspace_diagnostics(
 /// When none of the specific flags is set, the command defaults to
 /// showing everything.
 const fn should_show_all(opts: &ListOptions<'_>) -> bool {
-    !opts.entry_points
-        && !opts.files
-        && !opts.plugins
-        && !opts.boundaries
-        && !opts.workspaces
-        && !opts.entry_weight
+    !opts.flags.contains(ListFlags::ENTRY_POINTS)
+        && !opts.flags.contains(ListFlags::FILES)
+        && !opts.flags.contains(ListFlags::PLUGINS)
+        && !opts.flags.contains(ListFlags::BOUNDARIES)
+        && !opts.flags.contains(ListFlags::WORKSPACES)
+        && !opts.flags.contains(ListFlags::ENTRY_WEIGHT)
         && opts.affected_tests.is_none()
 }
 
@@ -472,13 +478,11 @@ const fn should_show_all(opts: &ListOptions<'_>) -> bool {
 ///
 /// Files must be discovered when showing files, when showing all,
 /// when computing entry points, or when computing boundary file counts.
-const fn needs_file_discovery(
-    files: bool,
-    show_all: bool,
-    entry_points: bool,
-    boundaries: bool,
-) -> bool {
-    files || show_all || entry_points || boundaries
+const fn needs_file_discovery(flags: ListFlags, show_all: bool) -> bool {
+    flags.contains(ListFlags::FILES)
+        || show_all
+        || flags.contains(ListFlags::ENTRY_POINTS)
+        || flags.contains(ListFlags::BOUNDARIES)
 }
 
 /// Run the analysis prelude and entry-point discovery when the listing needs
@@ -490,7 +494,11 @@ fn collect_inventory(
     show_all: bool,
     session: Option<&fallow_engine::programmatic::AnalysisSession>,
 ) -> Result<Option<fallow_engine::list_inventory::ListingInventory>, ExitCode> {
-    if !(opts.plugins || opts.entry_points || opts.entry_weight || show_all) {
+    if !(opts.flags.contains(ListFlags::PLUGINS)
+        || opts.flags.contains(ListFlags::ENTRY_POINTS)
+        || opts.flags.contains(ListFlags::ENTRY_WEIGHT)
+        || show_all)
+    {
         return Ok(None);
     }
     let Some(session) = session else {
@@ -498,7 +506,9 @@ fn collect_inventory(
     };
     fallow_engine::list_inventory::collect_listing_inventory(
         session,
-        opts.entry_points || opts.entry_weight || show_all,
+        opts.flags.contains(ListFlags::ENTRY_POINTS)
+            || opts.flags.contains(ListFlags::ENTRY_WEIGHT)
+            || show_all,
     )
     .map(Some)
     .map_err(|err| crate::error::emit_input_error(err.message(), opts.output))
@@ -595,11 +605,11 @@ fn apply_entry_weight_gate(
 
 fn render_list_json(input: &ListJsonInput<'_>) -> Result<String, String> {
     let has_boundaries = input.boundary_data.is_some();
-    let workspace_only = input.opts.workspaces
-        && !input.opts.plugins
-        && !input.opts.files
-        && !input.opts.entry_points
-        && !input.opts.boundaries;
+    let workspace_only = input.opts.flags.contains(ListFlags::WORKSPACES)
+        && !input.opts.flags.contains(ListFlags::PLUGINS)
+        && !input.opts.flags.contains(ListFlags::FILES)
+        && !input.opts.flags.contains(ListFlags::ENTRY_POINTS)
+        && !input.opts.flags.contains(ListFlags::BOUNDARIES);
     let envelope = if has_boundaries {
         ListJsonEnvelope::Boundaries
     } else if workspace_only {
@@ -633,7 +643,7 @@ fn build_list_json_output_input(
     let opts = input.opts;
     let show_all = input.show_all;
 
-    let plugins = if opts.plugins || show_all {
+    let plugins = if opts.flags.contains(ListFlags::PLUGINS) || show_all {
         input
             .plugin_result
             .map(|plugin_result| plugin_result.active_plugins().to_vec())
@@ -641,7 +651,7 @@ fn build_list_json_output_input(
         None
     };
 
-    let files = if opts.files || show_all {
+    let files = if opts.flags.contains(ListFlags::FILES) || show_all {
         input.discovered.map(|discovered| {
             discovered
                 .iter()
@@ -748,7 +758,7 @@ fn print_list_human(input: &ListHumanInput<'_>) {
     let entry_points = input.entry_points;
     let boundary_data = input.boundary_data;
     let workspace_data = input.workspace_data;
-    if (opts.plugins || show_all)
+    if (opts.flags.contains(ListFlags::PLUGINS) || show_all)
         && let Some(pr) = plugin_result
     {
         eprintln!("Active plugins:");
@@ -757,7 +767,7 @@ fn print_list_human(input: &ListHumanInput<'_>) {
         }
     }
 
-    if (opts.files || show_all)
+    if (opts.flags.contains(ListFlags::FILES) || show_all)
         && let Some(disc) = discovered
     {
         eprintln!("Discovered {} files", disc.len());
@@ -792,7 +802,7 @@ fn print_list_human(input: &ListHumanInput<'_>) {
     }
 
     if let Some(ws) = workspace_data {
-        print_workspace_data_human(opts.root, ws, opts.workspaces);
+        print_workspace_data_human(opts.root, ws, opts.flags.contains(ListFlags::WORKSPACES));
     }
 }
 
@@ -1146,22 +1156,12 @@ mod tests {
 
     use super::*;
 
-    fn make_opts(
-        entry_points: bool,
-        files: bool,
-        plugins: bool,
-        boundaries: bool,
-    ) -> ListOptions<'static> {
+    fn make_opts(flags: ListFlags) -> ListOptions<'static> {
         ListOptions {
             root: std::path::Path::new("/project"),
             output: OutputFormat::Human,
             json_style: crate::json_style::JsonStyle::Compact,
-            entry_points,
-            files,
-            plugins,
-            boundaries,
-            workspaces: false,
-            entry_weight: false,
+            flags,
             entry_weight_gate: None,
             entry_weight_base: None,
             affected_tests: None,
@@ -1176,61 +1176,61 @@ mod tests {
 
     #[test]
     fn show_all_when_no_flags_set() {
-        assert!(should_show_all(&make_opts(false, false, false, false)));
+        assert!(should_show_all(&make_opts(ListFlags::empty())));
     }
 
     #[test]
     fn not_show_all_when_entry_weight_set() {
         let opts = ListOptions {
-            entry_weight: true,
-            ..make_opts(false, false, false, false)
+            flags: ListFlags::ENTRY_WEIGHT,
+            ..make_opts(ListFlags::empty())
         };
         assert!(!should_show_all(&opts));
     }
 
     #[test]
     fn not_show_all_when_entry_points_set() {
-        assert!(!should_show_all(&make_opts(true, false, false, false)));
+        assert!(!should_show_all(&make_opts(ListFlags::ENTRY_POINTS)));
     }
 
     #[test]
     fn not_show_all_when_files_set() {
-        assert!(!should_show_all(&make_opts(false, true, false, false)));
+        assert!(!should_show_all(&make_opts(ListFlags::FILES)));
     }
 
     #[test]
     fn not_show_all_when_plugins_set() {
-        assert!(!should_show_all(&make_opts(false, false, true, false)));
+        assert!(!should_show_all(&make_opts(ListFlags::PLUGINS)));
     }
 
     #[test]
     fn not_show_all_when_boundaries_set() {
-        assert!(!should_show_all(&make_opts(false, false, false, true)));
+        assert!(!should_show_all(&make_opts(ListFlags::BOUNDARIES)));
     }
 
     #[test]
     fn needs_discovery_when_files_requested() {
-        assert!(needs_file_discovery(true, false, false, false));
+        assert!(needs_file_discovery(ListFlags::FILES, false));
     }
 
     #[test]
     fn needs_discovery_when_show_all() {
-        assert!(needs_file_discovery(false, true, false, false));
+        assert!(needs_file_discovery(ListFlags::empty(), true));
     }
 
     #[test]
     fn needs_discovery_when_entry_points_requested() {
-        assert!(needs_file_discovery(false, false, true, false));
+        assert!(needs_file_discovery(ListFlags::ENTRY_POINTS, false));
     }
 
     #[test]
     fn needs_discovery_when_boundaries_requested() {
-        assert!(needs_file_discovery(false, false, false, true));
+        assert!(needs_file_discovery(ListFlags::BOUNDARIES, false));
     }
 
     #[test]
     fn no_discovery_when_only_plugins() {
-        assert!(!needs_file_discovery(false, false, false, false));
+        assert!(!needs_file_discovery(ListFlags::empty(), false));
     }
 
     fn empty_boundary_data() -> BoundaryData {

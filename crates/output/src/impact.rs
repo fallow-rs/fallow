@@ -144,6 +144,10 @@ crate::wire::report_version!(ImpactReportSchemaVersion);
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(title = "fallow impact --format json"))]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The JSON format defines separate fields for these values"
+)]
 pub struct ImpactReport {
     /// Output-shape version for this report, so JSON consumers have a
     /// forward-compat signal independent of the on-disk store version. Always

@@ -37,6 +37,7 @@
     reason = "tests use unwrap/expect/panic to keep fixture setup and schema lookups concise"
 )]
 
+use fallow_engine::programmatic::ComplexityFlags;
 use std::path::{Path, PathBuf};
 
 use fallow_engine::programmatic::AnalysisOptions;
@@ -278,8 +279,7 @@ fn health_document_conforms() {
     let project = small_project();
     let run = run_health(&ComplexityOptions {
         analysis: analysis_at(project.path()),
-        complexity: true,
-        score: true,
+        flags: ComplexityFlags::COMPLEXITY.with(ComplexityFlags::SCORE),
         ..ComplexityOptions::default()
     })
     .expect("health runs");
@@ -319,8 +319,7 @@ fn combined_document_with_workspace_diagnostics_conforms() {
     let run = run_combined(&CombinedOptions {
         analysis: analysis_at(project.path()),
         health_options: ComplexityOptions {
-            complexity: true,
-            score: true,
+            flags: ComplexityFlags::COMPLEXITY.with(ComplexityFlags::SCORE),
             ..ComplexityOptions::default()
         },
         ..CombinedOptions::default()
@@ -344,8 +343,7 @@ fn combined_document_conforms() {
     let run = run_combined(&CombinedOptions {
         analysis: analysis_at(project.path()),
         health_options: ComplexityOptions {
-            complexity: true,
-            score: true,
+            flags: ComplexityFlags::COMPLEXITY.with(ComplexityFlags::SCORE),
             ..ComplexityOptions::default()
         },
         ..CombinedOptions::default()

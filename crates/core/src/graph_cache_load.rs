@@ -21,7 +21,7 @@ pub fn try_load_analysis_graph_cache(
     entry_points: &TimedEntryPoints,
     modules: &[extract::ModuleInfo],
 ) -> Result<GraphCacheHit, Option<CacheRejection>> {
-    if input.config.no_cache {
+    if input.config.no_cache() {
         return Err(None);
     }
 

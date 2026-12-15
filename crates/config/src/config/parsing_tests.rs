@@ -1625,7 +1625,7 @@ fn include_entry_exports_propagates_through_resolve() {
         true,
         None,
     );
-    assert!(resolved.include_entry_exports);
+    assert!(resolved.include_entry_exports());
 }
 
 #[test]
@@ -1648,7 +1648,7 @@ fn fail_on_parse_error_reads_from_json_and_toml_and_reaches_the_resolved_config(
         true,
         None,
     );
-    assert!(resolved.fail_on_parse_error);
+    assert!(resolved.fail_on_parse_error());
 }
 
 #[test]

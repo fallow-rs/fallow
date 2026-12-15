@@ -894,8 +894,8 @@ fn resolved_module_without_export_hints(input: ResolvedModuleBuildInput<'_>) -> 
         member_accesses: Arc::clone(&input.module.member_accesses),
         semantic_facts: Arc::clone(&input.module.semantic_facts),
         whole_object_uses: Arc::clone(&input.module.whole_object_uses),
-        has_cjs_exports: input.module.has_cjs_exports,
-        has_angular_component_template_url: input.module.has_angular_component_template_url,
+        has_cjs_exports: input.module.has_cjs_exports(),
+        has_angular_component_template_url: input.module.has_angular_component_template_url(),
         unused_import_bindings: input
             .module
             .unused_import_bindings

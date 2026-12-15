@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::cli_args::AuditGateRunArgs;
+use crate::dispatch::AuditDispatchArgsFlags;
 
 pub(super) fn dispatch_audit_command(
     args: crate::cli_args::AuditArgs,
@@ -71,28 +72,28 @@ pub(super) fn dispatch_audit_command(
         coverage_root,
         only,
         skip,
-        no_css,
-        css_deep,
-        no_css_deep,
+        flags: fallow_types::flag_set!(AuditDispatchArgsFlags {
+            NO_CSS: no_css,
+            NO_FAIL_ON_WEAKENING: no_fail_on_weakening,
+            BRIEF: brief,
+            WALKTHROUGH_GUIDE: walkthrough_guide,
+            WALKTHROUGH: walkthrough,
+            SHOW_CLEARED: show_cleared,
+            SHOW_DEPRIORITIZED: show_deprioritized,
+        }),
+        css_deep: super::FlagOverride::from_switches(css_deep, no_css_deep),
         gate,
         worsened,
-        fail_on_warnings,
-        no_fail_on_warnings,
+        fail_on_warnings: super::FlagOverride::from_switches(fail_on_warnings, no_fail_on_warnings),
         fail_on_weakening,
-        no_fail_on_weakening,
         gate_test_files: (gate_test_files || no_gate_test_files).then_some(gate_test_files),
         runtime_coverage,
         min_invocations_hot,
         mutation_report,
         gate_marker,
-        brief,
         max_decisions,
-        walkthrough_guide,
         walkthrough_file,
-        walkthrough,
         mark_viewed,
-        show_cleared,
-        show_deprioritized,
         critical_entries,
         scope,
         staged_host: None,

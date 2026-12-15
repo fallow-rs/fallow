@@ -112,7 +112,7 @@ pub(super) fn report(
     changed_files: &FxHashSet<PathBuf>,
 ) -> Option<CriticalEntriesReport> {
     let selectors = opts.critical_entries;
-    if !opts.brief || selectors.is_empty() {
+    if !opts.flags.contains(crate::audit::AuditFlags::BRIEF) || selectors.is_empty() {
         return None;
     }
     let head = check.and_then(|check| check.critical_entries.as_ref());

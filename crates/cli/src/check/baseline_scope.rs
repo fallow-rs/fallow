@@ -29,7 +29,9 @@ pub(super) fn baseline_scope_reasons(
     use fallow_output::ScopeReason;
 
     let diff_scoped = opts.diff_index.is_some()
-        || (opts.use_shared_diff_index
+        || (opts
+            .flags
+            .contains(crate::check::CheckFlags::USE_SHARED_DIFF_INDEX)
             && crate::report::ci::diff_filter::shared_diff_index().is_some());
     fallow_output::BaselineScopeReasons::empty()
         .insert_if(diff_scoped, ScopeReason::Diff)
@@ -49,9 +51,9 @@ pub(super) fn baseline_scope_reasons(
         .insert_if(opts.scope.is_some(), ScopeReason::Scope)
         .insert_if(!opts.file.is_empty(), ScopeReason::File)
         .insert_if(opts.filters.any_active(), ScopeReason::IssueTypeFilter)
-        .insert_if(config.production, ScopeReason::Production)
+        .insert_if(config.production(), ScopeReason::Production)
         .insert_if(
-            config.include_entry_exports,
+            config.include_entry_exports(),
             ScopeReason::IncludeEntryExports,
         )
 }

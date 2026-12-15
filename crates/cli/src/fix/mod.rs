@@ -19,6 +19,24 @@ use approval::{AnalyzedProject, configured_run};
 use commit::{CommitBatch, commit_fix_plan, strip_target_sidechannel};
 pub use fallow_config::is_config_fixable;
 
+fallow_types::flag_set! {
+    /// Flags for [`FixOptions`].
+    pub(crate) struct FixFlags {
+        QUIET,
+        EMIT_OUTPUT,
+        DRY_RUN,
+        YES,
+        /// Refuse to create a new fallow config file when none exists. The
+        /// duplicate-export config-add path is skipped with an explanatory
+        /// entry; source-file fixes proceed normally. Honored by
+        /// `fallow_engine::fix_plan::plan`.
+        NO_CREATE_CONFIG,
+        /// `--show-cascade`: also fix the export and member findings of unused
+        /// files. By default `fix` skips them, as the report hides them.
+        SHOW_CASCADE,
+    }
+}
+
 #[derive(Clone)]
 pub struct FixOptions<'a> {
     pub plan: Option<&'a Path>,
@@ -26,18 +44,11 @@ pub struct FixOptions<'a> {
     pub config_path: &'a Option<PathBuf>,
     pub output: OutputFormat,
     pub json_style: crate::json_style::JsonStyle,
-    pub quiet: bool,
-    pub emit_output: bool,
-    pub dry_run: bool,
-    pub yes: bool,
+    /// Flags for this request.
+    pub(crate) flags: FixFlags,
     /// The resolved run of the command. `None` in a test or a benchmark hook,
     /// which loads the config without production mode.
     pub run: crate::cli_production::DeadCodeRun<'a>,
-    /// Refuse to create a new fallow config file when none exists. The
-    /// duplicate-export config-add path is skipped with an explanatory
-    /// entry; source-file fixes proceed normally. Honored by
-    /// `fallow_engine::fix_plan::plan`.
-    pub no_create_config: bool,
     pub type_aware: Option<bool>,
     pub type_aware_projects: &'a [PathBuf],
     pub type_aware_require: Option<fallow_config::TypeAwareRequire>,
@@ -45,9 +56,6 @@ pub struct FixOptions<'a> {
     /// findings that `dead-code` reports with the same scope; the analysis
     /// itself still runs whole-project so fixability stays sound.
     pub scope: FixScope<'a>,
-    /// `--show-cascade`: also fix the export and member findings of unused
-    /// files. By default `fix` skips them, as the report hides them.
-    pub show_cascade: bool,
 }
 
 pub fn run_fix(opts: &FixOptions<'_>) -> ExitCode {
@@ -61,9 +69,11 @@ pub fn run_fix_with_count(opts: &FixOptions<'_>) -> (ExitCode, usize) {
 }
 
 fn run_fix_impl(opts: &FixOptions<'_>, fix_count: &mut usize) -> ExitCode {
-    let unattended = !opts.dry_run && opts.plan.is_none() && !std::io::stdin().is_terminal();
+    let unattended = !opts.flags.contains(FixFlags::DRY_RUN)
+        && opts.plan.is_none()
+        && !std::io::stdin().is_terminal();
     if unattended {
-        let msg = if opts.yes {
+        let msg = if opts.flags.contains(FixFlags::YES) {
             "Unattended fixes require --plan <FILE>. The --yes and --force flags cannot approve edits."
         } else {
             "Unattended fixes require --plan <FILE>."
@@ -128,12 +138,19 @@ fn execute(opts: &FixOptions<'_>, fix_count: &mut usize) -> Result<ExitCode, Exi
         graph_facts,
         diagnostics,
         workspaces,
-    } = run_analyze(run, &config, opts.output, opts.quiet)?;
+    } = run_analyze(
+        run,
+        &config,
+        opts.output,
+        opts.flags.contains(FixFlags::QUIET),
+    )?;
     approval::narrow_to_report(opts, &config, &workspaces, &mut results)?;
     let bound = opts.plan.is_some()
-        || (opts.emit_output && opts.dry_run && matches!(opts.output, OutputFormat::Json));
+        || (opts.flags.contains(FixFlags::EMIT_OUTPUT)
+            && opts.flags.contains(FixFlags::DRY_RUN)
+            && matches!(opts.output, OutputFormat::Json));
     if results.total_issues() == 0 && !bound {
-        return Ok(if opts.emit_output {
+        return Ok(if opts.flags.contains(FixFlags::EMIT_OUTPUT) {
             emit_empty_fix_output(opts)
         } else {
             ExitCode::SUCCESS
@@ -144,7 +161,7 @@ fn execute(opts: &FixOptions<'_>, fix_count: &mut usize) -> Result<ExitCode, Exi
         fallow_config::classify_config_fix_plan(
             opts.root,
             opts.config_path.as_ref(),
-            opts.no_create_config,
+            opts.flags.contains(FixFlags::NO_CREATE_CONFIG),
         )
     });
     let config_file = match &config_target {
@@ -167,7 +184,7 @@ fn execute(opts: &FixOptions<'_>, fix_count: &mut usize) -> Result<ExitCode, Exi
             diff: approval::render_unified_diff,
         }),
         config_target: config_target.as_ref(),
-        dry_run: opts.dry_run || opts.plan.is_some(),
+        dry_run: opts.flags.contains(FixFlags::DRY_RUN) || opts.plan.is_some(),
         output: if opts.plan.is_some() {
             OutputFormat::Json
         } else {
@@ -281,15 +298,18 @@ fn finalize_fix_run(
         had_write_error = true;
     }
 
-    if opts.emit_output
+    if opts.flags.contains(FixFlags::EMIT_OUTPUT)
         && let Err(code) = emit_fix_output(&FixOutputInput {
             had_write_error,
             output: opts.output,
             json_style: opts.json_style,
-            quiet: opts.quiet,
-            dry_run: opts.dry_run,
+            quiet: opts.flags.contains(FixFlags::QUIET),
+            dry_run: opts.flags.contains(FixFlags::DRY_RUN),
             fixes,
-            plan: context.preview.as_ref().filter(|_| opts.dry_run),
+            plan: context
+                .preview
+                .as_ref()
+                .filter(|_| opts.flags.contains(FixFlags::DRY_RUN)),
             recheck: recheck.as_ref(),
             catalog_applied: catalog_totals.applied,
             catalog_skipped: catalog_totals.skipped,
@@ -326,7 +346,7 @@ fn emit_empty_fix_output(opts: &FixOptions<'_>) -> ExitCode {
     ) {
         let fixes = [];
         match fallow_output::serialize_fix_json_output(fallow_output::FixJsonOutputInput {
-            dry_run: opts.dry_run,
+            dry_run: opts.flags.contains(FixFlags::DRY_RUN),
             fixes: &fixes,
             skipped_content_changed: 0,
             skipped_mixed_line_endings: 0,
@@ -357,7 +377,7 @@ fn emit_empty_fix_output(opts: &FixOptions<'_>) -> ExitCode {
     } else if matches!(opts.output, OutputFormat::GithubAnnotations) {
         // The jq layer emits no annotations for `fix` (annotate.sh's `fix)`
         // case is empty); keep the annotation stream empty.
-    } else if !opts.quiet {
+    } else if !opts.flags.contains(FixFlags::QUIET) {
         eprintln!("No issues to fix.");
     }
     ExitCode::SUCCESS

@@ -1,3 +1,5 @@
+use crate::mutation::MutationPlanRequestFlags;
+use fallow_config::ResolvedConfigFlags;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -35,8 +37,10 @@ pub(super) fn fixture(name: &str) -> PathBuf {
 
 fn session(root: &Path) -> AnalysisSession {
     AnalysisSession::load_with_config(root, None, |config| {
-        config.no_cache = true;
-        config.security_facts_requested = true;
+        config.runtime = config.runtime.with(ResolvedConfigFlags::NO_CACHE);
+        config.runtime = config
+            .runtime
+            .with(ResolvedConfigFlags::SECURITY_FACTS_REQUESTED);
     })
     .expect("fixture loads")
 }
@@ -165,7 +169,9 @@ fn each_file_gets_the_disposition_of_its_static_facts() {
 fn a_function_that_calls_a_side_effect_sink_is_pruned_unless_allowed() {
     let root = fixture("mutation-plan");
     let mut allowed = MutationPlanRequest::new(MutationScope::All);
-    allowed.allow_side_effects = true;
+    allowed
+        .flags
+        .insert(MutationPlanRequestFlags::ALLOW_SIDE_EFFECTS);
     let [default, allowed] = plans(
         &root,
         None,
@@ -802,7 +808,9 @@ fn function_scope_selects_the_whole_function_of_a_changed_parameter_line() {
         let mut request = MutationPlanRequest::new(MutationScope::ChangedSinceBase(
             DiffIndex::from_unified_diff(CLAMP_SIGNATURE_DIFF),
         ));
-        request.function_scope = function_scope;
+        request.flags = request
+            .flags
+            .with_value(MutationPlanRequestFlags::FUNCTION_SCOPE, function_scope);
         request
     };
     let [lines, widened, all] = plans(
@@ -887,7 +895,9 @@ diff --git a/src/adder.ts b/src/adder.ts
             DiffIndex::from_unified_diff(diff),
         ));
         request.operators = Some(vec![Operator::ArithmeticOperator]);
-        request.function_scope = function_scope;
+        request.flags = request
+            .flags
+            .with_value(MutationPlanRequestFlags::FUNCTION_SCOPE, function_scope);
         request
     };
     let [lines, widened] = plans(&root, None, &[request(false), request(true)])
@@ -1164,7 +1174,9 @@ fn a_file_that_declares_a_reserved_name_is_skipped_with_a_reason() {
 fn a_top_level_side_effect_sink_prunes_the_top_level_mutants() {
     let root = fixture("mutation-plan-top-level-sink");
     let mut allowed = MutationPlanRequest::new(MutationScope::All);
-    allowed.allow_side_effects = true;
+    allowed
+        .flags
+        .insert(MutationPlanRequestFlags::ALLOW_SIDE_EFFECTS);
     let [default, allowed] = plans(
         &root,
         None,
@@ -1397,15 +1409,14 @@ fn each_response_shaping_row_names_a_catalogue_row_with_an_io_effect() {
 #[test]
 fn a_function_that_writes_through_an_orm_is_pruned_unless_allowed() {
     let root = fixture("mutation-plan-orm-write");
+    let default = MutationPlanRequest::new(MutationScope::All);
     let mut allowed = MutationPlanRequest::new(MutationScope::All);
-    allowed.allow_side_effects = true;
-    let [default, allowed] = plans(
-        &root,
-        None,
-        &[MutationPlanRequest::new(MutationScope::All), allowed],
-    )
-    .try_into()
-    .expect("two plans");
+    allowed
+        .flags
+        .insert(MutationPlanRequestFlags::ALLOW_SIDE_EFFECTS);
+    let [default, allowed] = plans(&root, None, &[default, allowed])
+        .try_into()
+        .expect("two plans");
     let pruned = MutantDisposition::Pruned(PruneReason::SideEffectSink);
     assert_eq!(
         function_dispositions(&default, "src/save.ts"),
@@ -1741,7 +1752,7 @@ fn a_file_that_the_runner_config_reaches_only_through_type_imports_is_no_config_
     let root = fixture("mutation-config-type-reach");
     let session = session(&root);
     let mut request = MutationPlanRequest::new(MutationScope::All);
-    request.probes = true;
+    request.flags = request.flags.with(MutationPlanRequestFlags::PROBES);
     let plan = plan_mutations_for_session(&session, &request).expect("plan");
     assert_eq!(
         plan.config_support_files,
@@ -1961,9 +1972,12 @@ fn a_keyed_module_that_imports_the_root_manifest_sets_the_plan_fact() {
 #[test]
 fn the_caller_decides_the_probes_before_the_plan_computes_them() {
     let root = fixture("mutation-plan-test-helpers");
-    let request = MutationPlanRequest {
-        probes: true,
-        ..MutationPlanRequest::new(MutationScope::All)
+    let request = {
+        let base = MutationPlanRequest::new(MutationScope::All);
+        MutationPlanRequest {
+            flags: base.flags.with(MutationPlanRequestFlags::PROBES),
+            ..base
+        }
     };
     for probes in [true, false] {
         let mut seen = None;

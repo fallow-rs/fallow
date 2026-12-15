@@ -3,6 +3,7 @@
 use super::visit_helpers::*;
 use super::*;
 use crate::js_text::JsText;
+use crate::visitor::VisitorFlags;
 use crate::{SemanticFact, TypeAliasSurfaceTargetFact};
 
 use super::type_flow::TypeFlow;
@@ -566,11 +567,15 @@ impl ModuleInfoExtractor {
         &mut self,
         method: &MethodDefinition<'_>,
     ) -> MethodVisitState {
+        let in_static_method = self.flags.contains(VisitorFlags::IN_STATIC_METHOD);
+        self.flags = self
+            .flags
+            .with_value(VisitorFlags::IN_STATIC_METHOD, method.r#static);
         MethodVisitState {
             span: self.class_method_function_span.replace(method.value.span),
             independent_this_depth: std::mem::replace(&mut self.independent_this_depth, 0),
             this_result_locals: std::mem::take(&mut self.this_result_locals),
-            in_static_method: std::mem::replace(&mut self.in_static_method, method.r#static),
+            in_static_method,
         }
     }
 
@@ -579,7 +584,9 @@ impl ModuleInfoExtractor {
         self.class_method_function_span = previous.span;
         self.independent_this_depth = previous.independent_this_depth;
         self.this_result_locals = previous.this_result_locals;
-        self.in_static_method = previous.in_static_method;
+        self.flags = self
+            .flags
+            .with_value(VisitorFlags::IN_STATIC_METHOD, previous.in_static_method);
     }
 
     /// Record a `this` binding for an instance method or getter that declares

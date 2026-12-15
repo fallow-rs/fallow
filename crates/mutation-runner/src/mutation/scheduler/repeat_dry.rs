@@ -164,7 +164,11 @@ pub(super) fn repeat_dry_run(
     (facts, target_ids): (&mut DryRunFacts, &mut TargetIds),
     outcome: &mut ScheduleOutcome,
 ) -> Result<(), ScheduleError> {
-    if !config.repeat_dry_run || reserve::expired(config) {
+    if !config
+        .flags
+        .contains(crate::mutation::scheduler::ScheduleConfigFlags::REPEAT_DRY_RUN)
+        || reserve::expired(config)
+    {
         return Ok(());
     }
     let (primary, _) = start_link(spawner, config)?;

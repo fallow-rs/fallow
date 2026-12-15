@@ -5,7 +5,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use fallow_config::{OutputFormat, ResolvedConfig};
+use fallow_config::{OutputFormat, ResolvedConfig, ResolvedConfigFlags};
 use fallow_engine::flag_age::PickaxeProgress;
 use fallow_engine::flag_report::{RetirementRequest, build_retirement_report as build_retirement};
 use fallow_engine::flag_retirement::{
@@ -165,11 +165,10 @@ pub fn run_flags(opts: &FlagsOptions<'_>) -> ExitCode {
         Err(code) => return code,
     };
 
-    let (run, mut config) = match load_flags_config(opts) {
+    let (run, config) = match load_flags_config(opts) {
         Ok(loaded) => loaded,
         Err(code) => return code,
     };
-    config.feature_flags_requested = true;
     if let Err(code) = check_vendor_key_prefix(vendor_export.as_ref(), &config, opts) {
         return code;
     }
@@ -549,7 +548,11 @@ fn warn_on_stale_export(state: &RetirementVendorState) {
 fn load_flags_config<'a>(
     opts: &FlagsOptions<'a>,
 ) -> Result<(fallow_engine::resolved_run::Runnable<'a>, ResolvedConfig), ExitCode> {
-    crate::cli_production::dead_code_config(opts.run)
+    let (run, mut config) = crate::cli_production::dead_code_config(opts.run)?;
+    config
+        .runtime
+        .insert(ResolvedConfigFlags::FEATURE_FLAGS_REQUESTED);
+    Ok((run, config))
 }
 
 /// The files a flags run reports on, from `--changed-since`, `--workspace`

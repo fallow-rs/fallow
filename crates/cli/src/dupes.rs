@@ -1,3 +1,4 @@
+use crate::report::ReportContextFlags;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -45,6 +46,10 @@ impl From<fallow_config::DetectionMode> for DupesMode {
         }
     }
 }
+
+#[path = "dupes_flags.rs"]
+mod flags;
+pub use flags::{DupesFlags, DupesRenderFlags, DupesResultFlags};
 
 /// Overrides from the `dupes` command. Other commands use the project config.
 #[derive(Clone, Copy, Default)]
@@ -95,8 +100,8 @@ pub struct DupesOptions<'a> {
     pub root: &'a std::path::Path,
     pub output: OutputFormat,
     pub json_style: crate::json_style::JsonStyle,
-    pub no_cache: bool,
-    pub quiet: bool,
+    /// Flags for this request.
+    pub(crate) flags: DupesFlags,
     /// CLI overrides of the `duplicates` config.
     pub overrides: DupesOverrides,
     /// Positional `[PATH]` scope: root-joined absolute file or directory inside
@@ -108,44 +113,21 @@ pub struct DupesOptions<'a> {
     pub top: Option<usize>,
     pub baseline_path: Option<&'a std::path::Path>,
     pub save_baseline_path: Option<&'a std::path::Path>,
-    /// Fail the run when a loaded `baseline_path` has entries that match nothing.
-    pub fail_on_stale_baseline: bool,
-    /// `--fail-on-issues` or `--ci`: fail the run when a clone group remains
-    /// after the baseline and suppression filters.
-    pub fail_on_issues: bool,
     /// The duplication analysis of the resolved run.
     pub run: fallow_engine::resolved_run::Runnable<'a>,
     pub trace: Option<&'a str>,
     pub changed_since: Option<&'a str>,
     pub diff_index: Option<&'a crate::report::ci::diff_filter::DiffIndex>,
-    pub use_shared_diff_index: bool,
     pub changed_files: Option<&'a rustc_hash::FxHashSet<std::path::PathBuf>>,
     /// Who owns the change scope. `audit` owns it, so its runs never read
     /// `workspaces.changedSince`.
     pub change_scope_owner: ChangeScopeOwner,
-    /// `--no-package-baselines`: ignore `workspaces.changedSince` for this run.
-    pub no_package_baselines: bool,
     pub workspace: Option<&'a [String]>,
     pub changed_workspaces: Option<&'a str>,
-    pub explain: bool,
-    pub explain_skipped: bool,
-    /// When true, emit a condensed summary instead of full item-level output.
-    pub summary: bool,
     /// `dupes` accepts `--group-by` for parity with `check` / `health`. The
     /// standalone report remains ungrouped, but the shared resolver still
     /// validates unsupported modes so global-flag errors are consistent.
     pub group_by: Option<crate::GroupBy>,
-    /// Emit a timing panel after the report of standalone `fallow dupes`. The
-    /// bare run prints its own panel and ignores this field.
-    pub performance: bool,
-    /// Emit the verbatim source text on each clone instance in `--format json`
-    /// output. `false` is `--no-fragments`: the five location fields still
-    /// address the same code. Human and CI renderers ignore this.
-    pub include_fragments: bool,
-    /// Keep a copy of the detection report before the baseline and scope
-    /// filters in `DupesResult::unfiltered_report`. Combined mode sets this
-    /// when health can use the report in place of a second detection.
-    pub retain_unfiltered_report: bool,
 }
 
 /// Parse a `--trace` spec string into (file_path, line_number).
@@ -232,11 +214,7 @@ pub struct DupesResult {
     /// the human-format note to display the value that was actually applied;
     /// `config.duplicates.min_occurrences` only carries the toml value.
     pub min_occurrences: usize,
-    /// Effective `ignoreImports` (CLI override merged with config). Used by the
-    /// human-format note; `config.duplicates.ignore_imports` only carries the
-    /// toml value, not the resolved CLI/default precedence.
-    pub ignore_imports: bool,
-    pub explain_skipped: bool,
+    pub(crate) flags: DupesResultFlags,
     /// Workspace, source-discovery, and analysis-stage diagnostics as THIS
     /// analysis saw them, mirroring `CheckResult::workspace_diagnostics` and
     /// the programmatic `DuplicationProgrammaticOutput`. Combined mode runs the
@@ -247,16 +225,9 @@ pub struct DupesResult {
     /// the same way on every run (issue #2366). Empty when the run reused
     /// another analysis's discovery: that analysis carries the same list.
     pub workspace_diagnostics: Vec<fallow_config::WorkspaceDiagnostic>,
-    /// Whether `--format json` carries the verbatim source text per clone
-    /// instance. Mirrors `DupesOptions::include_fragments`.
-    pub include_fragments: bool,
     /// When a baseline was loaded: this run's view of it, for the opt-in
     /// stale-baseline gate.
     pub baseline_staleness: Option<crate::baseline_gate::LoadedBaselineStaleness>,
-    /// Whether `--fail-on-stale-baseline` was requested.
-    pub fail_on_stale_baseline: bool,
-    /// Whether `--fail-on-issues` (or `--ci`) was requested.
-    pub fail_on_issues: bool,
     /// The detection report before the baseline and scope filters, when
     /// `DupesOptions::retain_unfiltered_report` was set.
     pub unfiltered_report: Option<DuplicationReport>,
@@ -279,7 +250,9 @@ fn filter_dupes_report(
 ) -> Result<(), ExitCode> {
     let diff_index = match opts.diff_index {
         Some(index) => Some(index),
-        None if opts.use_shared_diff_index => crate::report::ci::diff_filter::shared_diff_index(),
+        None if opts.flags.contains(DupesFlags::USE_SHARED_DIFF_INDEX) => {
+            crate::report::ci::diff_filter::shared_diff_index()
+        }
         None => None,
     };
     let ws_roots = resolve_workspace_scope(
@@ -306,7 +279,7 @@ fn filter_dupes_report(
     fallow_engine::duplicates::apply_duplication_stale_severities(
         &mut report.stale_suppressions,
         config,
-        opts.fail_on_issues,
+        opts.flags.contains(DupesFlags::FAIL_ON_ISSUES),
     );
     Ok(())
 }
@@ -349,7 +322,7 @@ fn change_scope_request<'a>(
         global_ref: opts.changed_since.is_some(),
         files,
         cache: Some(crate::requests::package_baseline_cache()),
-        no_package_baselines: opts.no_package_baselines,
+        no_package_baselines: opts.flags.contains(DupesFlags::NO_PACKAGE_BASELINES),
     }
 }
 
@@ -395,7 +368,8 @@ fn execute_dupes_inner(
                 source: pre.source(&config),
                 config: &dupes_config,
                 changed_files: effective_changed_files,
-                cache_dir: (!opts.no_cache).then_some(config.cache_dir.as_path()),
+                cache_dir: (!opts.flags.contains(DupesFlags::NO_CACHE))
+                    .then_some(config.cache_dir.as_path()),
             });
             (analysis, change_scope)
         }
@@ -410,7 +384,8 @@ fn execute_dupes_inner(
                 source: DupesSource::Session(&session),
                 config: &dupes_config,
                 changed_files: effective_changed_files,
-                cache_dir: (!opts.no_cache).then_some(session.config().cache_dir.as_path()),
+                cache_dir: (!opts.flags.contains(DupesFlags::NO_CACHE))
+                    .then_some(session.config().cache_dir.as_path()),
             });
             workspace_diagnostics = analysis::session_workspace_diagnostics(&session);
             (analysis, change_scope)
@@ -449,7 +424,10 @@ fn execute_dupes_inner(
         return Err(code);
     }
 
-    let unfiltered_report = opts.retain_unfiltered_report.then(|| report.clone());
+    let unfiltered_report = opts
+        .flags
+        .contains(DupesFlags::RETAIN_UNFILTERED_REPORT)
+        .then(|| report.clone());
     // A global ref narrows detection itself, so the baseline sees the scoped
     // report and records the scope. The package map scopes only the report
     // below: the baseline compares the full report and nothing is hidden.
@@ -475,14 +453,20 @@ fn execute_dupes_inner(
         elapsed,
         threshold: dupes_config.threshold,
         min_occurrences: dupes_config.min_occurrences,
-        ignore_imports: dupes_config.ignore_imports,
-        explain_skipped: opts.explain_skipped,
+        flags: dupes_result_flags(opts, dupes_config.ignore_imports),
         workspace_diagnostics,
-        include_fragments: opts.include_fragments,
         baseline_staleness,
-        fail_on_stale_baseline: opts.fail_on_stale_baseline,
-        fail_on_issues: opts.fail_on_issues,
         unfiltered_report,
+    })
+}
+
+fn dupes_result_flags(opts: &DupesOptions<'_>, ignore_imports: bool) -> DupesResultFlags {
+    fallow_types::flag_set!(DupesResultFlags {
+        IGNORE_IMPORTS: ignore_imports,
+        EXPLAIN_SKIPPED: opts.flags.contains(DupesFlags::EXPLAIN_SKIPPED),
+        INCLUDE_FRAGMENTS: opts.flags.contains(DupesFlags::INCLUDE_FRAGMENTS),
+        FAIL_ON_STALE_BASELINE: opts.flags.contains(DupesFlags::FAIL_ON_STALE_BASELINE),
+        FAIL_ON_ISSUES: opts.flags.contains(DupesFlags::FAIL_ON_ISSUES),
     })
 }
 
@@ -499,7 +483,7 @@ fn save_duplication_baseline(
         .map_err(|message| emit_input_error(&message, opts.output))?;
     let mut data = DuplicationBaselineData::from_report(report, &config.root);
     data.settings =
-        fallow_engine::baseline::BaselineSettings::dupes(&config.duplicates, config.production);
+        fallow_engine::baseline::BaselineSettings::dupes(&config.duplicates, config.production());
     file.dupes = Some(data);
     let json = serde_json::to_string_pretty(&file).map_err(|error| {
         emit_input_error(
@@ -526,7 +510,7 @@ fn save_duplication_baseline(
             ));
         }
     }
-    if !opts.quiet {
+    if !opts.flags.contains(DupesFlags::QUIET) {
         eprintln!("Saved duplication baseline to {}", path.display());
     }
     fallow_engine::baseline_location::warn_if_in_cache_dir(path, &config.cache_dir, &config.root);
@@ -540,51 +524,16 @@ mod baseline_file;
 use analysis::resolve_change_scope_for_pre_discovered_files;
 use fallow_engine::programmatic::{DupesSource, PreparedDupes};
 
-/// The presentation choices a mode hands the duplication renderer.
-///
-/// Bundled so an entry point names them rather than passing a row of
-/// positional booleans; `print_dupes_result` keeps the flat signature combined
-/// mode calls.
+/// Display settings for the duplication report.
 pub struct DupesRenderOptions<'a> {
     pub result: &'a DupesResult,
-    pub quiet: bool,
-    pub explain: bool,
-    pub summary: bool,
-    pub summary_heading: bool,
-    pub show_explain_tip: bool,
+    /// Flags for this request.
+    pub(crate) flags: DupesRenderFlags,
     pub json_style: crate::json_style::JsonStyle,
 }
 
-/// Print duplication results for bare `fallow` and return its exit code.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "duplication rendering carries independent report, grouping, and presentation options"
-)]
-pub fn print_dupes_result(
-    result: &DupesResult,
-    quiet: bool,
-    explain: bool,
-    summary: bool,
-    summary_heading: bool,
-    show_explain_tip: bool,
-    json_style: crate::json_style::JsonStyle,
-) -> ExitCode {
-    print_scoped_dupes_result(
-        &DupesRenderOptions {
-            result,
-            quiet,
-            explain,
-            summary,
-            summary_heading,
-            show_explain_tip,
-            json_style,
-        },
-        DupesOptOutScope::Config,
-    )
-}
-
-/// Print duplication results for `fallow audit` and return its exit code.
-pub fn print_audit_dupes_result(options: &DupesRenderOptions<'_>) -> ExitCode {
+/// Print duplication results and return the exit code.
+pub fn print_dupes_result(options: &DupesRenderOptions<'_>) -> ExitCode {
     print_scoped_dupes_result(options, DupesOptOutScope::Config)
 }
 
@@ -594,13 +543,9 @@ fn print_scoped_dupes_result(
 ) -> ExitCode {
     print_dupes_result_with_grouping(DupesResultGroupingInput {
         result: options.result,
-        quiet: options.quiet,
+        flags: options.flags,
         opt_out_scope,
-        explain: options.explain,
         group_by: None,
-        summary: options.summary,
-        summary_heading: options.summary_heading,
-        show_explain_tip: options.show_explain_tip,
         json_style: options.json_style,
     })
 }
@@ -642,13 +587,15 @@ pub fn run_dupes(opts: &DupesOptions<'_>) -> ExitCode {
     };
     print_dupes_result_with_grouping(DupesResultGroupingInput {
         result: &result,
-        quiet: opts.quiet,
+        flags: fallow_types::flag_set!(DupesRenderFlags {
+            QUIET: opts.flags.contains(DupesFlags::QUIET),
+            EXPLAIN: opts.flags.contains(DupesFlags::EXPLAIN),
+            SUMMARY: opts.flags.contains(DupesFlags::SUMMARY),
+            SUMMARY_HEADING: true,
+            SHOW_EXPLAIN_TIP: true,
+        }),
         opt_out_scope: DupesOptOutScope::Subcommand,
-        explain: opts.explain,
         group_by: resolver,
-        summary: opts.summary,
-        summary_heading: true,
-        show_explain_tip: true,
         json_style: opts.json_style,
     })
 }
@@ -711,15 +658,11 @@ fn print_dupes_performance(result: &DupesResult, output: OutputFormat) {
 
 struct DupesResultGroupingInput<'a> {
     result: &'a DupesResult,
-    quiet: bool,
+    flags: DupesRenderFlags,
     /// Which command surface is printing, so the scoped notes name a control
     /// that mode actually honors.
     opt_out_scope: DupesOptOutScope,
-    explain: bool,
     group_by: Option<report::OwnershipResolver>,
-    summary: bool,
-    summary_heading: bool,
-    show_explain_tip: bool,
     json_style: crate::json_style::JsonStyle,
 }
 
@@ -733,9 +676,11 @@ fn print_dupes_result_with_grouping(input: DupesResultGroupingInput<'_>) -> Exit
         threshold: result.threshold,
         duplication_percentage: result.report.stats.duplication_percentage,
         clone_groups: result.report.stats.clone_groups,
-        fail_on_issues: result.fail_on_issues,
+        fail_on_issues: result.flags.contains(DupesResultFlags::FAIL_ON_ISSUES),
         baseline_staleness: baseline_staleness.as_ref(),
-        fail_on_stale_baseline: result.fail_on_stale_baseline,
+        fail_on_stale_baseline: result
+            .flags
+            .contains(DupesResultFlags::FAIL_ON_STALE_BASELINE),
         stale_markers: &result.report.stale_suppressions,
     });
     let mut ctx = report::ReportContext {
@@ -744,32 +689,32 @@ fn print_dupes_result_with_grouping(input: DupesResultGroupingInput<'_>) -> Exit
         rules: &result.config.rules,
         workspace_diagnostics: &result.workspace_diagnostics,
         elapsed: result.elapsed,
-        quiet: input.quiet,
-        explain: input.explain,
+        flags: dupes_report_flags(&input),
         type_aware: None,
         type_aware_scope: None,
         group_by: input.group_by,
         top: None,
-        summary: input.summary,
-        summary_heading: input.summary_heading,
-        show_explain_tip: input.show_explain_tip,
         baseline_matched: None,
         baseline_staleness,
         finding_id_query: None,
         gate_outcomes,
-        config_fixable: false,
         failed_parse_files: 0,
-        skip_score_and_trend: false,
-        css_requested: false,
         json_style: input.json_style,
-        include_fragments: result.include_fragments,
         architecture_layout: report::ArchitectureLayout::Embedded,
     };
-    print_default_ignore_note(result, input.quiet);
-    print_min_occurrences_note(result, input.quiet, input.opt_out_scope);
-    print_reviewed_clones_note(result, input.quiet);
-    print_near_candidates_skipped_note(result, input.quiet);
-    print_ignore_imports_note(result, input.quiet, input.opt_out_scope);
+    print_default_ignore_note(result, input.flags.contains(DupesRenderFlags::QUIET));
+    print_min_occurrences_note(
+        result,
+        input.flags.contains(DupesRenderFlags::QUIET),
+        input.opt_out_scope,
+    );
+    print_reviewed_clones_note(result, input.flags.contains(DupesRenderFlags::QUIET));
+    print_near_candidates_skipped_note(result, input.flags.contains(DupesRenderFlags::QUIET));
+    print_ignore_imports_note(
+        result,
+        input.flags.contains(DupesRenderFlags::QUIET),
+        input.opt_out_scope,
+    );
     report::write_duplication_json_file(&result.report, &mut ctx);
     let report_code = report::print_duplication_report(&result.report, &ctx, result.config.output);
     if report_code != ExitCode::SUCCESS {
@@ -794,7 +739,9 @@ fn print_dupes_result_with_grouping(input: DupesResultGroupingInput<'_>) -> Exit
     // baseline the user explicitly gated on.
     let stale_baseline_failed = crate::baseline_gate::gate_failed(
         result.baseline_staleness.as_ref(),
-        result.fail_on_stale_baseline,
+        result
+            .flags
+            .contains(DupesResultFlags::FAIL_ON_STALE_BASELINE),
         fallow_engine::baseline::BaselineKind::Dupes,
         &result.config.root,
     );
@@ -819,14 +766,28 @@ fn print_dupes_result_with_grouping(input: DupesResultGroupingInput<'_>) -> Exit
         crate::gates::print_exit_reason(&crate::gates::ExitReason {
             gates: ctx.gate_outcomes.as_ref(),
             code,
-            fail_on_issues: result.fail_on_issues,
-            quiet: input.quiet,
+            fail_on_issues: result.flags.contains(DupesResultFlags::FAIL_ON_ISSUES),
+            quiet: input.flags.contains(DupesRenderFlags::QUIET),
             output: result.config.output,
             // The threshold line above prints in every mode.
             own_lines: &[fallow_output::GateName::DuplicationThreshold],
         });
     }
     crate::exit_codes::run_exit_code([code])
+}
+
+fn dupes_report_flags(input: &DupesResultGroupingInput<'_>) -> ReportContextFlags {
+    fallow_types::flag_set!(ReportContextFlags {
+        QUIET: input.flags.contains(DupesRenderFlags::QUIET),
+        EXPLAIN: input.flags.contains(DupesRenderFlags::EXPLAIN),
+        SUMMARY: input.flags.contains(DupesRenderFlags::SUMMARY),
+        SUMMARY_HEADING: input.flags.contains(DupesRenderFlags::SUMMARY_HEADING),
+        SHOW_EXPLAIN_TIP: input.flags.contains(DupesRenderFlags::SHOW_EXPLAIN_TIP),
+        INCLUDE_FRAGMENTS: input
+            .result
+            .flags
+            .contains(DupesResultFlags::INCLUDE_FRAGMENTS),
+    })
 }
 
 /// The default-ignore note lines: how many files the built-in duplicates
@@ -878,7 +839,10 @@ pub fn print_default_ignore_note(result: &DupesResult, quiet: bool) {
         return;
     }
 
-    for line in default_ignore_note_lines(&result.default_ignore_skips, result.explain_skipped) {
+    for line in default_ignore_note_lines(
+        &result.default_ignore_skips,
+        result.flags.contains(DupesResultFlags::EXPLAIN_SKIPPED),
+    ) {
         eprintln!("{line}");
     }
 }
@@ -1044,7 +1008,7 @@ fn ignore_imports_note_lines(scope: DupesOptOutScope) -> Vec<String> {
 /// tells users the report excludes a category and how to opt back in.
 fn print_ignore_imports_note(result: &DupesResult, quiet: bool, scope: DupesOptOutScope) {
     if quiet
-        || !result.ignore_imports
+        || !result.flags.contains(DupesResultFlags::IGNORE_IMPORTS)
         || result.report.clone_groups.is_empty()
         || !matches!(
             result.config.output,
@@ -1132,8 +1096,12 @@ mod tests {
             root,
             output: OutputFormat::Human,
             json_style: crate::json_style::JsonStyle::Compact,
-            no_cache: true,
-            quiet: true,
+            flags: fallow_types::flag_set!(DupesFlags {
+                NO_CACHE: true,
+                QUIET: true,
+                USE_SHARED_DIFF_INDEX: true,
+                INCLUDE_FRAGMENTS: true,
+            }),
             overrides: DupesOverrides {
                 mode: Some(mode),
                 min_tokens: Some(50),
@@ -1145,8 +1113,6 @@ mod tests {
             top: None,
             baseline_path: None,
             save_baseline_path: None,
-            fail_on_stale_baseline: false,
-            fail_on_issues: false,
             run: crate::cli_production::runnable(
                 crate::cli_production::test_run(
                     &crate::cli_production::crate_dir(),
@@ -1159,19 +1125,11 @@ mod tests {
             trace: None,
             changed_since: None,
             diff_index: None,
-            use_shared_diff_index: true,
             changed_files: None,
             change_scope_owner: ChangeScopeOwner::Run,
-            no_package_baselines: false,
             workspace: None,
             changed_workspaces: None,
-            explain: false,
-            explain_skipped: false,
-            summary: false,
             group_by: None,
-            performance: false,
-            include_fragments: true,
-            retain_unfiltered_report: false,
             scope: None,
         }
     }

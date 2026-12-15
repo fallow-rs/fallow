@@ -1,4 +1,5 @@
 use crate::duplicates::EngineCloneMetadata;
+use crate::programmatic::ComplexityFlags;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -712,12 +713,14 @@ fn audit_subanalysis_options(
         complexity: ComplexityOptions {
             analysis: analysis.clone(),
             max_crap: options.max_crap,
-            complexity: true,
-            css: options.css.unwrap_or(true),
-            css_deep: options.css.unwrap_or(true) && options.css_deep.unwrap_or(true),
+            flags: fallow_types::flag_set!(ComplexityFlags {
+                COMPLEXITY: true,
+                CSS: options.css.unwrap_or(true),
+                CSS_DEEP: options.css.unwrap_or(true) && options.css_deep.unwrap_or(true),
+                COVERAGE_RELOCATED: coverage_relocated,
+            }),
             coverage: options.coverage.clone(),
             coverage_root: options.coverage_root.clone(),
-            coverage_relocated,
             ..ComplexityOptions::default()
         },
     }

@@ -1,5 +1,7 @@
 //! Programmatic runtime entry points that avoid depending on `fallow-cli`.
 
+use crate::health::HealthExecutionFlags;
+use crate::programmatic::ComplexityFlags;
 use std::path::{Path, PathBuf};
 
 use crate::{
@@ -121,17 +123,18 @@ pub(super) fn health_may_consume_dead_code_artifacts(
 ) -> bool {
     let sections = derive_complexity_options(options);
     let max_crap = options.max_crap.unwrap_or(config.health.max_crap);
-    sections.file_scores
-        || sections.coverage_gaps
-        || sections.hotspots
-        || sections.targets
-        || sections.force_full
+    sections.contains(crate::programmatic::DerivedComplexityOptions::FILE_SCORES)
+        || sections.contains(crate::programmatic::DerivedComplexityOptions::COVERAGE_GAPS)
+        || sections.contains(crate::programmatic::DerivedComplexityOptions::HOTSPOTS)
+        || sections.contains(crate::programmatic::DerivedComplexityOptions::TARGETS)
+        || sections.contains(crate::programmatic::DerivedComplexityOptions::FORCE_FULL)
         || max_crap > 0.0
 }
 
 pub(super) fn health_may_consume_duplication_report(options: &ComplexityOptions) -> bool {
     let sections = derive_complexity_options(options);
-    sections.score || sections.targets
+    sections.contains(crate::programmatic::DerivedComplexityOptions::SCORE)
+        || sections.contains(crate::programmatic::DerivedComplexityOptions::TARGETS)
 }
 
 /// Runtime probes used by programmatic health output assembly.
@@ -435,20 +438,58 @@ fn derive_programmatic_health_execution_options<'a>(
         root: resolved.root(),
         config_path: resolved.config_path(),
         output: OutputFormat::Human,
-        no_cache: resolved.no_cache(),
+        flags: fallow_types::flag_set!(HealthExecutionFlags {
+            NO_CACHE: resolved.no_cache(),
+            QUIET: true,
+            COMPLEXITY_BREAKDOWN: run.complexity_breakdown,
+            PRODUCTION: resolved.production_override().unwrap_or(false),
+            ALLOW_REMOTE_EXTENDS: resolved.allow_remote_extends(),
+            COMPLEXITY: run
+                .sections
+                .contains(crate::programmatic::DerivedComplexityOptions::COMPLEXITY),
+            FILE_SCORES: run
+                .sections
+                .contains(crate::programmatic::DerivedComplexityOptions::FILE_SCORES),
+            COVERAGE_GAPS: run
+                .sections
+                .contains(crate::programmatic::DerivedComplexityOptions::COVERAGE_GAPS),
+            CONFIG_ACTIVATES_COVERAGE_GAPS: options
+                .flags
+                .contains(ComplexityFlags::CONFIG_ACTIVATES_COVERAGE_GAPS)
+                || !run
+                    .sections
+                    .contains(crate::programmatic::DerivedComplexityOptions::ANY_SECTION),
+            HOTSPOTS: run
+                .sections
+                .contains(crate::programmatic::DerivedComplexityOptions::HOTSPOTS),
+            OWNERSHIP: run
+                .sections
+                .contains(crate::programmatic::DerivedComplexityOptions::OWNERSHIP),
+            TARGETS: run
+                .sections
+                .contains(crate::programmatic::DerivedComplexityOptions::TARGETS),
+            CSS: run.css,
+            CSS_DEEP: run.css_deep,
+            FORCE_FULL: run
+                .sections
+                .contains(crate::programmatic::DerivedComplexityOptions::FORCE_FULL),
+            SCORE_ONLY_OUTPUT: run
+                .sections
+                .contains(crate::programmatic::DerivedComplexityOptions::SCORE_ONLY_OUTPUT),
+            ENFORCE_COVERAGE_GAP_GATE: true,
+            SCORE: run
+                .sections
+                .contains(crate::programmatic::DerivedComplexityOptions::SCORE),
+            EXPLAIN: resolved.explain_enabled(),
+        }),
         threads: resolved.threads(),
-        quiet: true,
-        complexity_breakdown: run.complexity_breakdown,
         thresholds: crate::programmatic::thresholds_to_engine(run.thresholds),
         top: run.top,
         sort: crate::programmatic::complexity_sort_to_engine(run.sort),
-        production: resolved.production_override().unwrap_or(false),
         production_override: resolved.production_override(),
-        allow_remote_extends: resolved.allow_remote_extends(),
         changed_since: resolved.changed_since(),
         changed_files: None,
         diff_index: resolved.diff_index(),
-        use_shared_diff_index: false,
         workspace: resolved.workspace(),
         changed_workspaces: resolved.changed_workspaces(),
         baseline: resolved
@@ -456,33 +497,12 @@ fn derive_programmatic_health_execution_options<'a>(
             .map(|baseline| baseline.path.as_path()),
         save_baseline: None,
         baseline_mode: crate::baseline::HealthBaselineMode::Identity,
-        baseline_mode_explicit: false,
-        complexity: run.sections.complexity,
-        file_scores: run.sections.file_scores,
-        coverage_gaps: run.sections.coverage_gaps,
-        // The programmatic API has no shallow directories option yet.
-        shallow_directories: false,
-        config_activates_coverage_gaps: options.config_activates_coverage_gaps
-            || !run.sections.any_section,
-        hotspots: run.sections.hotspots,
-        ownership: run.sections.ownership,
-        targets: run.sections.targets,
-        css: run.css,
-        css_deep: run.css_deep,
-        force_full: run.sections.force_full,
-        score_only_output: run.sections.score_only_output,
-        enforce_coverage_gap_gate: true,
         effort: run.effort.map(crate::programmatic::target_effort_to_output),
-        score: run.sections.score,
         gates: crate::health::HealthGateOptions::default(),
         since: run.since,
         min_commits: run.min_commits,
-        explain: resolved.explain_enabled(),
-        summary: false,
         save_snapshot: None,
-        trend: false,
         coverage_inputs: crate::programmatic::coverage_inputs_to_engine(run.coverage_inputs),
-        performance: false,
         runtime_coverage: None,
         churn_file: None,
         analysis_identity: fallow_types::semantic::SemanticAnalysisIdentity::default(),
@@ -540,7 +560,9 @@ pub(super) fn run_health_in_run(
 /// `fallow health` runs type coupling from config only when no section is
 /// selected (`health_type_coupling_is_default_section` in the CLI).
 fn health_reads_config_type_aware(options: &ComplexityOptions) -> bool {
-    !options.css && !crate::programmatic::derive_complexity_options(options).any_section
+    !options.flags.contains(ComplexityFlags::CSS)
+        && !crate::programmatic::derive_complexity_options(options)
+            .contains(crate::programmatic::DerivedComplexityOptions::ANY_SECTION)
 }
 
 /// The type-aware check of [`health_reads_config_type_aware`] for a runner

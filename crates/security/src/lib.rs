@@ -83,6 +83,10 @@ struct RawSource {
 }
 
 #[derive(serde::Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Each field maps to a configuration key"
+)]
 struct RawMatcher {
     id: String,
     cwe: u32,
@@ -344,6 +348,8 @@ fn parse_callee_pattern(raw: &str) -> Option<CalleePattern> {
     })
 }
 
+pub use call_forms::MatcherFlags;
+
 /// A parsed, validated matcher with the sink shape resolved to the typed enum
 /// and callee patterns pre-segmented for O(1)-ish matching.
 #[derive(Debug, Clone)]
@@ -358,8 +364,7 @@ pub struct Matcher {
     pub forms: CallForms,
     /// A row that reads several positions reports one candidate per call.
     pub arguments: ArgumentSelector,
-    /// Whether a call of a member of `this` itself (`this.m(x)`) matches the row.
-    pub this_receiver: bool,
+    pub flags: MatcherFlags,
     pub evidence_template: String,
     pub import_provenance: Option<String>,
     /// Framework enabler package gate (issue #861). `None` = global row.
@@ -369,23 +374,13 @@ pub struct Matcher {
     /// Resolved allowlist of admitted argument shapes. `None` admits any
     /// non-literal shape; `Some` requires the captured `arg_kind` to be listed.
     pub arg_kinds: Option<Vec<SinkArgKind>>,
-    /// Whether this matcher only fires when the sink argument traces to a
-    /// configured untrusted source binding.
-    pub requires_source: bool,
     /// When non-empty, narrows `requires_source` to these catalogue source ids
     /// (issue #890): the matched source's id must be one of these. Empty admits
     /// any matched source.
     pub requires_source_kinds: Vec<String>,
-    /// Whether this matcher fires only when the sink argument traces to an
-    /// untrusted source, or the sink module or every direct importer reads
-    /// untrusted input.
-    pub requires_module_source: bool,
     /// Source kinds that neither back this row nor satisfy
     /// `requires_module_source`.
     pub ignored_source_kinds: Vec<String>,
-    /// Whether a deployment-secret source can back this row without naming
-    /// its kind in `requires_source_kinds`.
-    pub secret_sources: bool,
     /// String-literal values admitted by this row.
     pub literal_values: Vec<String>,
     /// String fragments admitted by this row.
@@ -802,16 +797,18 @@ fn parse_matcher_entry(entry: RawMatcher) -> Result<Matcher, String> {
         arg_index: entry.arg_index,
         forms,
         arguments,
-        this_receiver: entry.this_receiver,
+        flags: fallow_types::flag_set!(MatcherFlags {
+            THIS_RECEIVER: entry.this_receiver,
+            REQUIRES_SOURCE: entry.requires_source,
+            REQUIRES_MODULE_SOURCE: entry.requires_module_source,
+            SECRET_SOURCES: entry.secret_sources,
+        }),
         evidence_template: entry.evidence_template,
         import_provenance: entry.import_provenance,
         enabler,
         arg_kinds,
-        requires_source: entry.requires_source,
         requires_source_kinds: entry.requires_source_kinds,
-        requires_module_source: entry.requires_module_source,
         ignored_source_kinds: entry.ignored_source_kinds,
-        secret_sources: entry.secret_sources,
         literal_values: entry.literal_values.unwrap_or_default(),
         literal_contains: entry.literal_contains.unwrap_or_default(),
         literal_integers: entry.literal_integers.unwrap_or_default(),
@@ -1559,7 +1556,9 @@ evidence_template = "   "
             .find(|m| m.id == "mass-assignment")
             .expect("mass-assignment row present");
         assert!(
-            mass_assignment.requires_source,
+            mass_assignment
+                .flags
+                .contains(MatcherFlags::REQUIRES_SOURCE),
             "mass-assignment should only fire for source-backed arguments"
         );
     }

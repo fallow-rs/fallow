@@ -414,6 +414,10 @@ pub struct MutantChange {
 /// One mutant of a run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The JSON format defines separate fields for these values"
+)]
 pub struct MutantResult {
     /// The mutant and its position.
     #[serde(flatten)]

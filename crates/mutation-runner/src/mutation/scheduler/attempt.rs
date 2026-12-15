@@ -5,15 +5,22 @@ use fallow_output::{MutantFailureKind, MutantStatus, MutantTimeoutCause};
 use super::super::protocol::RunResult;
 use super::classification::matrix_evidence;
 use super::window::{round_ms, settles_loop_timeout};
-use super::{Attempt, Job, ScheduleIssue};
+use super::{Attempt, AttemptFlags, Job, ScheduleIssue};
 
 impl Attempt {
+    pub(super) fn record_dropped_tests(&mut self, tests: Vec<String>) {
+        if !tests.is_empty() {
+            self.flags = self.flags.without(AttemptFlags::KILL_MATRIX_COMPLETE);
+        }
+        self.dropped_tests = tests;
+    }
+
     pub(super) fn runtime_error(job: &Job, message: String, stderr_tail: Option<String>) -> Self {
         Self {
             status: MutantStatus::RuntimeError,
             killed_by: None,
             killing_tests: Vec::new(),
-            kill_matrix_complete: false,
+            flags: AttemptFlags::empty(),
             duration_ms: None,
             failure_kind: None,
             issue: Some(Box::new(ScheduleIssue {
@@ -23,15 +30,9 @@ impl Attempt {
                 stderr_tail,
             })),
             dropped_tests: Vec::new(),
-            settled: false,
-            no_result: false,
             host_retry: None,
             timeout_cause: None,
-            error_kill_unconfirmed: false,
-            synthetic_survivor: false,
             capped: None,
-            unchecked_tests: false,
-            isolated_after_pass: false,
         }
     }
 
@@ -42,20 +43,14 @@ impl Attempt {
             status: MutantStatus::NoCoverage,
             killed_by: None,
             killing_tests: Vec::new(),
-            kill_matrix_complete: false,
+            flags: AttemptFlags::SETTLED,
             duration_ms: None,
             failure_kind: None,
             issue: None,
             dropped_tests,
-            settled: true,
-            no_result: false,
             host_retry: None,
             timeout_cause: None,
-            error_kill_unconfirmed: false,
-            synthetic_survivor: false,
             capped: None,
-            unchecked_tests: false,
-            isolated_after_pass: false,
         }
     }
 
@@ -75,26 +70,22 @@ impl Attempt {
             status,
             killed_by,
             killing_tests: Vec::new(),
-            kill_matrix_complete: false,
+            flags: AttemptFlags::empty(),
             duration_ms,
             failure_kind,
             issue: None,
             dropped_tests: Vec::new(),
-            settled: false,
-            no_result: false,
             host_retry: None,
             timeout_cause,
-            error_kill_unconfirmed: false,
-            synthetic_survivor: false,
             capped: None,
-            unchecked_tests: false,
-            isolated_after_pass: false,
         }
     }
 
     /// The control for these results must use the exact test set of the attempt.
     pub(super) fn needs_exact_control(&self, job: &Job) -> bool {
-        (job.watchdog_retry && self.no_result)
+        (job.flags
+            .contains(crate::mutation::scheduler::JobFlags::WATCHDOG_RETRY)
+            && self.flags.contains(AttemptFlags::NO_RESULT))
             || self.failure_kind == Some(MutantFailureKind::Crash)
     }
 
@@ -134,7 +125,29 @@ impl Attempt {
             // A job narrowed by `--mutant-time-cap` leaves later covering
             // tests unrun, so results for its subset never complete the kill
             // matrix (#6147).
-            kill_matrix_complete: kill_matrix_complete && !job.partial_stages,
+            flags: decided
+                .flags
+                .with_value(
+                    AttemptFlags::KILL_MATRIX_COMPLETE,
+                    kill_matrix_complete
+                        && !job
+                            .flags
+                            .contains(crate::mutation::scheduler::JobFlags::PARTIAL_STAGES),
+                )
+                .with_value(
+                    AttemptFlags::ISOLATED_AFTER_PASS,
+                    result.isolated_after_pass,
+                )
+                .with_value(
+                    AttemptFlags::SETTLED,
+                    decided.flags.contains(AttemptFlags::SETTLED)
+                        || decided.status == MutantStatus::Timeout
+                            && result.loop_timeout
+                            && job
+                                .flags
+                                .contains(crate::mutation::scheduler::JobFlags::LOOP_SETTLES)
+                            && settles_loop_timeout(job.loop_budget_ms),
+                ),
             // A runtime with no thread CPU clock checks the loop budget on
             // the wall clock and sends no `loop_timeout`.
             timeout_cause: decided.timeout_cause.map(|cause| {
@@ -144,12 +157,6 @@ impl Attempt {
                     cause
                 }
             }),
-            isolated_after_pass: result.isolated_after_pass,
-            settled: decided.settled
-                || decided.status == MutantStatus::Timeout
-                    && result.loop_timeout
-                    && job.loop_settles
-                    && settles_loop_timeout(job.loop_budget_ms),
             ..decided
         }
     }

@@ -108,13 +108,13 @@ fn extracts_type_only_imports() {
 #[test]
 fn detects_cjs_module_exports() {
     let info = parse_source("module.exports = { foo: 1 };");
-    assert!(info.has_cjs_exports);
+    assert!(info.has_cjs_exports());
 }
 
 #[test]
 fn detects_cjs_exports_property() {
     let info = parse_source("exports.foo = 42;");
-    assert!(info.has_cjs_exports);
+    assert!(info.has_cjs_exports());
     assert_eq!(info.exports.len(), 1);
     assert_eq!(info.exports[0].name, ExportName::Named("foo".to_string()));
 }
@@ -122,7 +122,7 @@ fn detects_cjs_exports_property() {
 #[test]
 fn detects_cjs_module_exports_dot_property() {
     let info = parse_source("module.exports.myFunc = function() {};\nmodule.exports.myConst = 42;");
-    assert!(info.has_cjs_exports);
+    assert!(info.has_cjs_exports());
     assert_eq!(info.exports.len(), 2);
 }
 
@@ -292,7 +292,7 @@ fn no_exports_no_imports() {
     assert!(info.exports.is_empty());
     assert!(info.imports.is_empty());
     assert!(info.re_exports.is_empty());
-    assert!(!info.has_cjs_exports);
+    assert!(!info.has_cjs_exports());
 }
 
 #[test]

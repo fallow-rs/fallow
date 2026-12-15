@@ -195,6 +195,10 @@ pub enum MutationSubcommand {
 
 /// The flags of `fallow mutation`.
 #[derive(Args, Debug, Clone, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "clap needs one field per command line flag"
+)]
 pub struct MutationArgs {
     /// Mutate every source file instead of the changed code, filtered by
     /// `mutation.include` and `mutation.ignore` when configured.

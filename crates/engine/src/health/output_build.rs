@@ -1,5 +1,7 @@
 //! Health output context, grouping, timings, and report assembly.
 
+use crate::health::HealthExecutionFlags;
+use crate::health::grouping::HealthGroupingInputFlags;
 use std::time::Instant;
 
 use fallow_config::{ResolvedConfig, WorkspaceInfo};
@@ -180,7 +182,12 @@ pub(super) fn build_health_output_parts<R: super::HealthGroupResolver>(
         });
     let grouping = grouping.map(|mut built| {
         if let Some(baseline) = vital_data.trend_baseline.as_ref() {
-            grouping::apply_group_trends(&mut built, baseline, &build.config.root, opts.quiet);
+            grouping::apply_group_trends(
+                &mut built,
+                baseline,
+                &build.config.root,
+                opts.flags.contains(HealthExecutionFlags::QUIET),
+            );
         }
         built
     });
@@ -451,11 +458,22 @@ fn build_health_grouping_from_context<R: super::HealthGroupResolver>(
             hotspots: input.hotspots,
             large_functions: &input.vital_data.large_functions,
             targets: input.targets,
-            score_requested: input.opts.score,
-            dupes_report: input.opts.score.then_some(input.dupes_report).flatten(),
-            needs_file_scores: input.needs_file_scores,
-            needs_hotspots: input.opts.hotspots || input.opts.targets,
-            show_vital_signs: !input.opts.score_only_output,
+            flags: fallow_types::flag_set!(HealthGroupingInputFlags {
+                SCORE_REQUESTED: input.opts.flags.contains(HealthExecutionFlags::SCORE),
+                NEEDS_FILE_SCORES: input.needs_file_scores,
+                NEEDS_HOTSPOTS: input.opts.flags.contains(HealthExecutionFlags::HOTSPOTS)
+                    || input.opts.flags.contains(HealthExecutionFlags::TARGETS),
+                SHOW_VITAL_SIGNS: !input
+                    .opts
+                    .flags
+                    .contains(HealthExecutionFlags::SCORE_ONLY_OUTPUT),
+            }),
+            dupes_report: input
+                .opts
+                .flags
+                .contains(HealthExecutionFlags::SCORE)
+                .then_some(input.dupes_report)
+                .flatten(),
             action_ctx: input.action_ctx,
             group_filter: input.opts.group_filter,
             top: input.opts.top,

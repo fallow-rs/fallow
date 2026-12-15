@@ -572,7 +572,7 @@ fn record_unreadable_auto_import_reads(
     plugin_result: &plugins::AggregatedPluginResult,
     config: &ResolvedConfig,
 ) {
-    if !config.auto_imports
+    if !config.auto_imports()
         || plugin_result.auto_imports.is_empty()
         || !plugin_result
             .active_plugins
@@ -620,7 +620,7 @@ struct BuildAnalysisGraphInput<'a> {
 /// time. The cache is gated on `config.no_cache` and is a strict performance
 /// optimization: a cache hit produces identical analysis results.
 fn build_analysis_graph(input: &mut BuildAnalysisGraphInput<'_>) -> graph::ModuleGraph {
-    let caching_enabled = !input.config.no_cache;
+    let caching_enabled = !input.config.no_cache();
     let current_manifest = caching_enabled.then(|| {
         build_graph_cache_manifest(&GraphCacheManifestInput {
             config: input.config,
@@ -799,7 +799,7 @@ fn analyze_root_scripts(
     let pkg_scripts = root_pkg
         .and_then(|pkg| pkg.scripts.clone())
         .unwrap_or_default();
-    let mut scripts_to_analyze = if config.production {
+    let mut scripts_to_analyze = if config.production() {
         scripts::filter_production_scripts(&pkg_scripts)
     } else {
         pkg_scripts.clone()
@@ -807,7 +807,7 @@ fn analyze_root_scripts(
     scripts_to_analyze.extend(scripts::config_task_scripts(
         &config.root,
         "",
-        config.production,
+        config.production(),
     ));
     if scripts_to_analyze.is_empty() {
         return;
@@ -890,7 +890,7 @@ fn analyze_one_workspace_scripts(
     let mut entry_patterns: Vec<(plugins::PathRule, String)> = Vec::new();
     let ws_prefix = workspace_prefix(&config.root, &ws.root);
     let ws_scripts = ws_pkg.scripts.clone().unwrap_or_default();
-    let mut scripts_to_analyze = if config.production {
+    let mut scripts_to_analyze = if config.production() {
         scripts::filter_production_scripts(&ws_scripts)
     } else {
         ws_scripts.clone()
@@ -898,7 +898,7 @@ fn analyze_one_workspace_scripts(
     scripts_to_analyze.extend(scripts::config_task_scripts(
         &ws.root,
         &ws_prefix,
-        config.production,
+        config.production(),
     ));
     if scripts_to_analyze.is_empty() {
         return (
@@ -1097,7 +1097,7 @@ fn run_plugins(
     // patterns against the files the discovery walk already collected (source
     // files unioned with non-source config candidates) instead of re-walking the
     // filesystem. Production keeps the filesystem path (no candidates captured).
-    let candidate_index = (!config.production).then(|| {
+    let candidate_index = (!config.production()).then(|| {
         plugins::registry::ConfigCandidateIndex::build(
             file_paths
                 .iter()
@@ -1186,7 +1186,7 @@ fn run_root_plugins(
                 &config.root,
                 file_paths,
                 &root_config_search_root_refs,
-                config.production,
+                config.production(),
                 candidate_index,
             )
             .map_err(|errors| {
@@ -1227,7 +1227,7 @@ fn run_workspace_plugins(
                     precompiled_config_matchers: &precompiled_matchers,
                     relative_files,
                     skip_config_plugins: &root.active_plugins,
-                    production_mode: config.production,
+                    production_mode: config.production(),
                     candidate_index,
                 }) {
                     Ok(result) => result,
@@ -1276,7 +1276,7 @@ fn gate_auto_import_entry_patterns(
     config: &ResolvedConfig,
     workspaces: &[fallow_config::WorkspaceInfo],
 ) {
-    if !config.auto_imports {
+    if !config.auto_imports() {
         return;
     }
     if !result.active_plugins.iter().any(|name| name == "nuxt") {
@@ -1442,6 +1442,7 @@ mod tests {
     };
     use crate::graph_cache_key::{plugin_config_hash, resolver_options_hash};
     use crate::test_config::default_config;
+    use fallow_config::ResolvedConfigFlags;
     use std::path::{Path, PathBuf};
 
     use fallow_config::{AutoImportKind, AutoImportRule};
@@ -1560,7 +1561,7 @@ mod tests {
             true,
             None,
         );
-        assert!(resolved.auto_imports, "the gate only runs when opted in");
+        assert!(resolved.auto_imports(), "the gate only runs when opted in");
         gate_auto_import_entry_patterns(result, &resolved, &[]);
     }
 
@@ -1905,8 +1906,8 @@ mod tests {
 
     fn session_config(root: &Path) -> fallow_config::ResolvedConfig {
         let mut config = default_config(root);
-        config.no_cache = true;
-        config.quiet = true;
+        config.runtime = config.runtime.with(ResolvedConfigFlags::NO_CACHE);
+        config.runtime = config.runtime.with(ResolvedConfigFlags::QUIET);
         config
     }
 

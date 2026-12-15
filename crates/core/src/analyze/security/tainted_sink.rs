@@ -10,6 +10,7 @@
 //! static path) are surfaced in-band via [`TaintedSinkStats`], never silently
 //! dropped: an empty finding set with a non-zero count is not a clean bill.
 
+use fallow_security::MatcherFlags;
 use std::sync::OnceLock;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -412,7 +413,7 @@ fn matcher_admits_sink(
         && matcher.options_may_enable_satisfied(sink.call_options.as_deref())
         && matcher.options_enabled_satisfied(sink.call_options.as_deref())
         && matcher.context_satisfied(&sink.arg_idents)
-        && (!matcher.requires_source || source.is_some())
+        && (!matcher.flags.contains(MatcherFlags::REQUIRES_SOURCE) || source.is_some())
         // Source-KIND gate (#890): when set, the matched source's id must be one
         // of the listed kinds. Lets `secret-to-network` fire only on a SECRET
         // source, not request input.
@@ -777,7 +778,7 @@ fn module_allows_tainted_sink_scan(
 /// `ignored_source_kinds` never backs the row.
 fn matcher_accepts_source_kind(matcher: &Matcher, id: &str) -> bool {
     !matcher.ignored_source_kinds.iter().any(|kind| kind == id)
-        && (matcher.secret_sources
+        && (matcher.flags.contains(MatcherFlags::SECRET_SOURCES)
             || !matcher.requires_source_kinds.is_empty()
             || !catalogue().is_secret_source(id))
 }
@@ -865,10 +866,13 @@ fn module_source_satisfied(
             .iter()
             .any(|kind| matcher_accepts_source_kind(matcher, kind))
     };
-    !matcher.requires_module_source || source.is_some() || accepts(module_kinds.get(run)) || {
-        let importers = module_kinds.importers(run);
-        !importers.is_empty() && importers.iter().all(accepts)
-    }
+    !matcher.flags.contains(MatcherFlags::REQUIRES_MODULE_SOURCE)
+        || source.is_some()
+        || accepts(module_kinds.get(run))
+        || {
+            let importers = module_kinds.importers(run);
+            !importers.is_empty() && importers.iter().all(accepts)
+        }
 }
 
 /// The active rows that can match the sink, in catalogue order. A row

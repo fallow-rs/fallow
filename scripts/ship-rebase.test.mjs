@@ -623,17 +623,97 @@ test("the script ignores an inherited GIT_DIR and GIT_WORK_TREE", (t) => {
   assert.equal(other.git("log", "--format=%s"), "chore: other");
 });
 
-// A `gh` stand-in that prints the view of a pull request from a fork.
-const forkGh = (repo) => {
+// A `gh` stand-in that prints `view` as the view of every pull request.
+const pullRequestGh = (repo, view) => {
   const bin = join(repo.root, "bin");
   mkdirSync(bin);
-  writeFileSync(
-    join(bin, "gh"),
-    `#!/bin/sh\necho '{"headRefName":"feat","isCrossRepository":true,"maintainerCanModify":false,"headRepository":{"name":"fallow"},"headRepositoryOwner":{"login":"someone"}}'\n`,
-  );
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\necho '${JSON.stringify(view)}'\n`);
   chmodSync(join(bin, "gh"), 0o755);
   return { PATH: `${bin}${delimiter}${process.env.PATH}` };
 };
+
+// A `gh` stand-in that prints the view of a pull request from a fork.
+const forkGh = (repo) =>
+  pullRequestGh(repo, {
+    headRefName: "feat",
+    baseRefName: "main",
+    isCrossRepository: true,
+    maintainerCanModify: false,
+    headRepository: { name: "fallow" },
+    headRepositoryOwner: { login: "someone" },
+  });
+
+/**
+ * `next` forks from `main` and has a commit that `main` does not have.
+ * `feat` forks from `next`. Then `main` and `next` each get one more commit.
+ */
+const nextBaseRepo = (t) => {
+  const repo = createShipRepo("ship-rebase-next-");
+  t.after(repo.cleanup);
+  repo.commit("chore: start", { "src/base.txt": "base\n" });
+  repo.git("push", "--quiet", "origin", "main");
+  repo.git("switch", "--quiet", "-c", "next");
+  repo.commit("feat: next change", { "src/next.txt": "next\n" });
+  repo.git("switch", "--quiet", "-c", "feat");
+  repo.commit("feat: branch change", { "src/branch.txt": "branch\n" });
+  repo.git("push", "--quiet", "origin", "feat");
+  repo.git("switch", "--quiet", "next");
+  repo.commit("feat: next later", { "src/later.txt": "later\n" });
+  repo.git("push", "--quiet", "origin", "next");
+  repo.git("switch", "--quiet", "main");
+  repo.commit("fix: main change", { "src/main.txt": "main\n" });
+  repo.git("push", "--quiet", "origin", "main");
+  return repo;
+};
+
+const nextPullRequestGh = (repo) =>
+  pullRequestGh(repo, {
+    headRefName: "feat",
+    baseRefName: "next",
+    isCrossRepository: false,
+    maintainerCanModify: true,
+  });
+
+test("--pr rebases onto the base branch of the pull request", (t) => {
+  const repo = nextBaseRepo(t);
+
+  const result = repo.runNode(SCRIPT, ["--pr", "12"], nextPullRequestGh(repo));
+
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.output, /Rebased feat onto origin\/next/u);
+  const tip = newTipOf(result);
+  assert.equal(repo.git("rev-parse", `${tip}^`), repo.git("rev-parse", "origin/next"));
+  assert.equal(repo.git("log", "--format=%s", `origin/next..${tip}`), "feat: branch change");
+  const subjects = repo.git("log", "--format=%s", tip).split("\n");
+  assert.equal(subjects.filter((subject) => subject === "feat: next change").length, 1);
+  assert.equal(subjects.includes("fix: main change"), false);
+});
+
+test("--base wins over the base branch of the pull request", (t) => {
+  const repo = nextBaseRepo(t);
+
+  const result = repo.runNode(
+    SCRIPT,
+    ["--pr", "12", "--base", "origin/main"],
+    nextPullRequestGh(repo),
+  );
+
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.output, /Rebased feat onto origin\/main: 2 commits/u);
+  assert.equal(
+    repo.git("log", "--format=%s", `origin/main..${newTipOf(result)}`),
+    "feat: branch change\nfeat: next change",
+  );
+});
+
+test("--if-needed with --pr compares the branch with the base branch of the pull request", (t) => {
+  const repo = nextBaseRepo(t);
+
+  const result = repo.runNode(SCRIPT, ["--pr", "12", "--if-needed"], nextPullRequestGh(repo));
+
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.output, /No rebase needed: feat merges into origin\/next/u);
+});
 
 test("the script refuses a fork pull request without maintainer edits", (t) => {
   const repo = forkRepo(t, {

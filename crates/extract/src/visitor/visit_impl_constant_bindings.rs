@@ -15,6 +15,7 @@
 //! change a binding outside the code that reads it, and the visitor has no
 //! symbol identity, so the check uses the name.
 
+use crate::visitor::VisitorFlags;
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, walk};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -133,7 +134,7 @@ impl ModuleInfoExtractor {
     /// Record the names that `program` writes. An SFC visits several
     /// programs with one extractor, so the set keeps the names of each.
     pub(in crate::visitor) fn record_program_written_names(&mut self, program: &Program<'_>) {
-        if self.skip_security {
+        if self.flags.contains(VisitorFlags::SKIP_SECURITY) {
             return;
         }
         WrittenNames {
@@ -150,7 +151,7 @@ impl ModuleInfoExtractor {
         declarator: &VariableDeclarator<'_>,
         init: &Expression<'_>,
     ) {
-        if self.skip_security || self.namespace_depth > 0 {
+        if self.flags.contains(VisitorFlags::SKIP_SECURITY) || self.namespace_depth > 0 {
             return;
         }
         let BindingPattern::BindingIdentifier(id) = &declarator.id else {
@@ -236,7 +237,7 @@ impl ModuleInfoExtractor {
     /// the guard count to pass to [`Self::pop_equality_guards`].
     pub(in crate::visitor) fn push_equality_guards(&mut self, test: &Expression<'_>) -> usize {
         let previous = self.constant_bindings.guards.len();
-        if self.skip_security || self.namespace_depth > 0 {
+        if self.flags.contains(VisitorFlags::SKIP_SECURITY) || self.namespace_depth > 0 {
             return previous;
         }
         let mut pairs = Vec::new();

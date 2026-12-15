@@ -1,3 +1,5 @@
+use crate::agent_install::AgentInstallFlags;
+use crate::agent_install::AgentUninstallFlags;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -106,14 +108,16 @@ pub fn run_agent_command(
         } => run_agent_install(
             &AgentInstallOptions {
                 root,
-                root_explicit,
+                flags: fallow_types::flag_set!(AgentInstallFlags {
+                    ROOT_EXPLICIT: root_explicit,
+                    USER: user,
+                    DRY_RUN: dry_run,
+                    FORCE: force,
+                    APPROVE: approve,
+                    GITIGNORE_CLAUDE: gitignore_claude,
+                }),
                 harnesses: &harness,
-                user,
                 without: &without,
-                dry_run,
-                force,
-                approve,
-                gitignore_claude,
                 strict: crate::setup_hooks::strict_choice(strict, no_strict),
             },
             output,
@@ -128,11 +132,13 @@ pub fn run_agent_command(
         } => run_agent_uninstall(
             &AgentUninstallOptions {
                 root,
-                root_explicit,
+                flags: fallow_types::flag_set!(AgentUninstallFlags {
+                    ROOT_EXPLICIT: root_explicit,
+                    USER: user,
+                    DRY_RUN: dry_run,
+                    FORCE: force,
+                }),
                 harnesses: &harness,
-                user,
-                dry_run,
-                force,
             },
             output,
             json_style,

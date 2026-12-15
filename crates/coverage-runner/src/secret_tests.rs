@@ -1,7 +1,7 @@
 #[test]
 fn coverage_debug_output_masks_api_keys() {
     for (source, name) in [
-        (include_str!("coverage/analyze.rs"), "AnalyzeArgs"),
+        (include_str!("coverage/analyze_args.rs"), "AnalyzeArgs"),
         (include_str!("coverage/cloud_reads.rs"), "ReviewPacketArgs"),
         (
             include_str!("coverage/cloud_reads.rs"),

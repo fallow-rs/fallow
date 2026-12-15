@@ -8,6 +8,7 @@
 //! questions from the syntax tree. A file that does not parse gets no
 //! index, and so no edit.
 
+use fallow_extract::sfc::SfcScriptFlags;
 use std::path::Path;
 
 use oxc_ast::ast::{
@@ -957,7 +958,10 @@ pub(crate) struct ScriptBlock<'s> {
 /// the engine does not parse here.
 pub(crate) fn script_blocks<'s>(path: &Path, source: &'s str) -> Option<Vec<ScriptBlock<'s>>> {
     let owned = |script: &fallow_extract::sfc::SfcScript| {
-        let source_type = match (script.is_typescript, script.is_jsx) {
+        let source_type = match (
+            script.flags.contains(SfcScriptFlags::IS_TYPESCRIPT),
+            script.flags.contains(SfcScriptFlags::IS_JSX),
+        ) {
             (true, true) => SourceType::tsx(),
             (true, false) => SourceType::ts(),
             (false, true) => SourceType::jsx(),

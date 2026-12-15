@@ -587,7 +587,7 @@ fn local_exports_binding_is_not_a_cjs_export_object() {
         "export const used = () => {\n  const exports = {};\n  exports.named = 1;\n  exports['other'] = 2;\n  Object.defineProperty(exports, '__esModule', { value: true });\n  return exports;\n};\n",
     );
     assert_eq!(named_exports(&info), vec!["used"]);
-    assert!(!info.has_cjs_exports);
+    assert!(!info.has_cjs_exports());
 }
 
 #[test]
@@ -596,14 +596,14 @@ fn local_exports_binding_in_a_block_is_not_a_cjs_export_object() {
         "function f(x) {\n  let exports = {};\n  if (x) exports.__esModule = true;\n  return exports;\n}\nexport { f };\n",
     );
     assert_eq!(named_exports(&info), vec!["f"]);
-    assert!(!info.has_cjs_exports);
+    assert!(!info.has_cjs_exports());
 }
 
 #[test]
 fn module_scope_lexical_exports_binding_is_not_a_cjs_export_object() {
     let info = parse_source("const exports = {};\nexports.named = 1;\nexport default exports;\n");
     assert!(named_exports(&info).is_empty());
-    assert!(!info.has_cjs_exports);
+    assert!(!info.has_cjs_exports());
 }
 
 #[test]
@@ -612,7 +612,7 @@ fn local_module_binding_is_not_the_cjs_module_object() {
         "export function f() {\n  const module = { exports: {} };\n  module.exports = { a: 1 };\n  module.exports.b = 2;\n  return module;\n}\n",
     );
     assert_eq!(named_exports(&info), vec!["f"]);
-    assert!(!info.has_cjs_exports);
+    assert!(!info.has_cjs_exports());
 }
 
 #[test]
@@ -623,7 +623,7 @@ fn exports_parameter_and_module_var_stay_cjs_export_objects() {
     let mut names = named_exports(&info);
     names.sort();
     assert_eq!(names, vec!["a", "b", "c", "d"]);
-    assert!(info.has_cjs_exports);
+    assert!(info.has_cjs_exports());
 }
 
 #[test]
@@ -642,7 +642,7 @@ fn scope_resolution_drops_writes_to_local_bindings() {
         "const write = () => { exports.orderFake = 1; };\nconst exports = {};\nwrite();\nfunction make() {\n  if (true) {\n    var inner = 1;\n  }\n  try {\n    throw {};\n  } catch (module) {\n    module.exports = { catchFake: 1 };\n  }\n  class A {\n    static {\n      var exports = {};\n      exports.staticFake = 1;\n    }\n  }\n  return inner;\n}\nexport { make };\n",
     );
     assert_eq!(named_exports(&info), vec!["make"]);
-    assert!(!info.has_cjs_exports);
+    assert!(!info.has_cjs_exports());
 }
 
 #[test]

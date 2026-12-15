@@ -59,6 +59,10 @@ pub enum ComponentReference {
 
 /// A declared public input, kept distinct from legacy unused-prop facts.
 #[derive(Debug, Clone, PartialEq, Eq, bitcode::Encode, bitcode::Decode)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The cache format stores each field separately"
+)]
 pub struct ComponentPropDeclaration {
     /// Component declaration name. Empty denotes the sole SFC default export.
     pub component: String,

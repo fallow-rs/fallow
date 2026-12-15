@@ -7,6 +7,7 @@
 //! skill resolves its source on its own, so an older npm package without a
 //! newer skill still gets the embedded copy of that skill.
 
+use crate::agent_install::CtxFlags;
 use std::path::{Path, PathBuf};
 
 use super::{
@@ -474,7 +475,7 @@ fn install_one(ctx: &Ctx, target: &Target, source: &Source) -> StepReport {
     };
 
     match inspect(&target.dir) {
-        SkillState::Foreign if !ctx.force => {
+        SkillState::Foreign if !ctx.flags.contains(CtxFlags::FORCE) => {
             return base
                 .with_status(StepStatus::Refused)
                 .reason(Reason::SkillNameTaken)
@@ -502,7 +503,7 @@ fn install_one(ctx: &Ctx, target: &Target, source: &Source) -> StepReport {
             continue;
         }
         changed = true;
-        if ctx.dry_run {
+        if ctx.flags.contains(CtxFlags::DRY_RUN) {
             continue;
         }
         if let Some(parent) = path.parent()
@@ -561,11 +562,11 @@ fn remove_unwritten_managed_files(ctx: &Ctx, target: &Target, files: &[(String, 
             continue;
         }
         removed = true;
-        if !ctx.dry_run {
+        if !ctx.flags.contains(CtxFlags::DRY_RUN) {
             let _ = std::fs::remove_file(&path);
         }
     }
-    if removed && !ctx.dry_run {
+    if removed && !ctx.flags.contains(CtxFlags::DRY_RUN) {
         for sub in managed_dirs(target.skill) {
             let _ = std::fs::remove_dir(target.dir.join(sub));
         }
@@ -642,7 +643,7 @@ fn uninstall_one(ctx: &Ctx, target: &Target) -> StepReport {
                 .with_status(StepStatus::Unchanged)
                 .detail("not present");
         }
-        SkillState::Foreign if !ctx.force => {
+        SkillState::Foreign if !ctx.flags.contains(CtxFlags::FORCE) => {
             return base
                 .with_status(StepStatus::Skipped)
                 .reason(Reason::SkillNameTaken)
@@ -650,7 +651,7 @@ fn uninstall_one(ctx: &Ctx, target: &Target) -> StepReport {
         }
         SkillState::Managed { .. } | SkillState::Foreign => {}
     }
-    if ctx.dry_run {
+    if ctx.flags.contains(CtxFlags::DRY_RUN) {
         return base;
     }
     for relative in managed_files(target.skill) {

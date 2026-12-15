@@ -276,7 +276,7 @@ pub fn requested_rule_off_diagnostics(
         }
         for (rule, severity) in *rules {
             if severity(&config.rules) != Severity::Off
-                || !rule_applies(rule, config.production)
+                || !rule_applies(rule, config.production())
                 || seen.contains(rule)
             {
                 continue;
@@ -403,7 +403,9 @@ mod tests {
             true,
             None,
         );
-        config.production = production;
+        config.runtime = config
+            .runtime
+            .with_value(fallow_config::ResolvedConfigFlags::PRODUCTION, production);
         let off = serde_json::Map::from_iter(
             RULES
                 .iter()

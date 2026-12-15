@@ -8,6 +8,8 @@
 //! and replays only the modified base files in memory without creating a base
 //! worktree.
 
+use crate::audit::AuditAnalysisSelectionFlags;
+use crate::audit::AuditFlags;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -72,14 +74,17 @@ fn run_audit_head_analyses_with_delta(
     changed_files: &FxHashSet<PathBuf>,
     delta: Option<HeadDeltaSlots<'_>>,
 ) -> Result<HeadAnalyses, ExitCode> {
-    let share_dead_code_parse_with_health =
-        opts.analyses.health && run.production_modes().dead_code_matches_health();
+    let share_dead_code_parse_with_health = opts
+        .analyses
+        .flags
+        .contains(AuditAnalysisSelectionFlags::HEALTH)
+        && run.production_modes().dead_code_matches_health();
     let pass = CheckPass {
         run,
         changed_since,
         changed_files: Some(changed_files),
         retain_modules_for_health: share_dead_code_parse_with_health,
-        public_api_signatures: opts.brief,
+        public_api_signatures: opts.flags.contains(AuditFlags::BRIEF),
         snapshot: fallow_config::AnalysisSnapshot::Current,
         handover: RunHandover {
             delta_base: delta.as_ref().map(|d| d.dead_code),
@@ -88,7 +93,7 @@ fn run_audit_head_analyses_with_delta(
         delta_dupes: delta.as_ref().map(|d| d.dupes),
     };
     let (mut check, dupes) = run_audit_check_and_dupes(opts, type_aware, pass)?;
-    let brief_diff_evidence = if opts.brief
+    let brief_diff_evidence = if opts.flags.contains(AuditFlags::BRIEF)
         && let Some(ref mut check) = check
     {
         populate_head_brief_facts(opts, check, changed_since, changed_files)
@@ -158,7 +163,11 @@ fn populate_head_brief_facts(
         });
     check.brief_mutation_survivors = opts.mutation_report.map(|report| {
         let diff_index = diff_evidence.as_ref().and_then(|e| e.diff_index.as_ref());
-        report.brief_survivors(opts.root, opts.quiet, diff_index)
+        report.brief_survivors(
+            opts.root,
+            opts.flags.contains(AuditFlags::QUIET),
+            diff_index,
+        )
     });
     check.search_gaps =
         compute_brief_search_gaps(opts.root, check, changed_files, changed_exports.as_deref());
@@ -228,12 +237,19 @@ fn is_pre_head_eligible(backend: &CliAuditBackend<'_>, input: &AuditRunInput<'_>
     };
     let head_cfg = dead_code.config();
     backend.host_root == opts.root
-        && opts.analyses.dead_code
-        && (opts.analyses.health || opts.brief)
+        && opts
+            .analyses
+            .flags
+            .contains(AuditAnalysisSelectionFlags::DEAD_CODE)
+        && (opts
+            .analyses
+            .flags
+            .contains(AuditAnalysisSelectionFlags::HEALTH)
+            || opts.flags.contains(AuditFlags::BRIEF))
         && backend.head.production_modes().all_match()
         && !backend.type_aware.cli_enabled()
         && !head_cfg.type_aware.enabled
-        && !head_cfg.production
+        && !head_cfg.production()
         && head_cfg.ignore_exports_used_in_file == IgnoreExportsUsedInFileConfig::default()
         && !head_cfg.reads_security_facts()
         && !config_file_in_changed(
@@ -311,7 +327,7 @@ fn head_config_allows_in_memory(
     };
     check.type_aware_meta.is_none()
         && !check.config.type_aware.enabled
-        && !check.config.production
+        && !check.config.production()
         && check.config.ignore_exports_used_in_file == IgnoreExportsUsedInFileConfig::default()
         && !check.config.reads_security_facts()
         && !config_file_in_changed(backend.base_run().config_path.as_deref(), changed_files)
@@ -495,7 +511,12 @@ fn try_compute_in_memory_base(
     else {
         return Ok(None);
     };
-    let dupes_ready = !backend.opts.analyses.dupes || deltas.dupes.is_some();
+    let dupes_ready = !backend
+        .opts
+        .analyses
+        .flags
+        .contains(AuditAnalysisSelectionFlags::DUPES)
+        || deltas.dupes.is_some();
     if !renames.is_empty()
         || !base_is_ancestor
         || !dupes_ready
@@ -509,7 +530,8 @@ fn try_compute_in_memory_base(
     };
     // `--brief` compares base `boundary_edges` and `cycles` in
     // `compute_review_deltas`, so keep full base rules when brief is active.
-    let head_results_for_pruning = (uncached && !backend.opts.brief).then_some(&head_check.results);
+    let head_results_for_pruning = (uncached && !backend.opts.flags.contains(AuditFlags::BRIEF))
+        .then_some(&head_check.results);
     compute_in_memory_base_snapshot(
         backend,
         &head_check.config,
@@ -563,7 +585,9 @@ fn compute_in_memory_base_snapshot(
             dead_code_delta.run_base_delta(
                 base_sources,
                 added_docs,
-                opts.analyses.health,
+                opts.analyses
+                    .flags
+                    .contains(AuditAnalysisSelectionFlags::HEALTH),
                 head_results_for_pruning,
             )
         },
@@ -590,7 +614,7 @@ fn compute_in_memory_base_snapshot(
     // When base snapshot caching is off and HEAD produced no styling findings,
     // no consumer reads base styling keys.
     if !need_base_styling {
-        base_opts.css = false;
+        base_opts.flags = base_opts.flags.without(AuditFlags::CSS);
     }
     let PreparedBaseDeadCode {
         results: base_results,
@@ -689,7 +713,7 @@ fn prepare_base_dead_code(
         filters.architecture_selection.apply(&mut results);
         Some(unselected)
     };
-    let public_api = opts.brief.then(|| {
+    let public_api = opts.flags.contains(AuditFlags::BRIEF).then(|| {
         review_deltas::public_export_keys_for(
             &base_dead_code.graph,
             &config,
@@ -697,7 +721,7 @@ fn prepare_base_dead_code(
             &config.root,
         )
     });
-    let public_api_consumers = opts.brief.then(|| {
+    let public_api_consumers = opts.flags.contains(AuditFlags::BRIEF).then(|| {
         review_deltas::public_export_consumers_for(
             &base_dead_code.graph,
             &config,
@@ -705,17 +729,19 @@ fn prepare_base_dead_code(
             &config.root,
         )
     });
-    let critical_entries = (opts.brief && !opts.critical_entries.is_empty()).then(|| {
-        fallow_engine::critical_entries::critical_entry_side(
-            &base_dead_code.graph,
-            &config.root,
-            opts.critical_entries,
-            false,
-        )
-    });
+    let critical_entries =
+        (opts.flags.contains(AuditFlags::BRIEF) && !opts.critical_entries.is_empty()).then(|| {
+            fallow_engine::critical_entries::critical_entry_side(
+                &base_dead_code.graph,
+                &config.root,
+                opts.critical_entries,
+                false,
+            )
+        });
     let shared_parse = opts
         .analyses
-        .health
+        .flags
+        .contains(AuditAnalysisSelectionFlags::HEALTH)
         .then(|| {
             fallow_engine::health::shared_parse_data_from_artifacts(
                 health_results.as_ref().unwrap_or(&results),

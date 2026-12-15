@@ -9,6 +9,8 @@
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
 
+use fallow_engine::programmatic::CombinedFlags;
+use fallow_engine::programmatic::ComplexityFlags;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -65,8 +67,7 @@ fn combined(root: &Path, selection: CombinedOptions) -> Value {
             ..AnalysisOptions::default()
         },
         health_options: ComplexityOptions {
-            complexity: true,
-            score: true,
+            flags: ComplexityFlags::COMPLEXITY.with(ComplexityFlags::SCORE),
             ..ComplexityOptions::default()
         },
         ..selection
@@ -117,8 +118,9 @@ fn combined_runs_a_duplication_only_selection_with_duplicates_enabled_false() {
     let json = combined(
         dir.path(),
         CombinedOptions {
-            dead_code: false,
-            health: false,
+            flags: CombinedFlags::ALL_DOMAINS
+                .without(CombinedFlags::DEAD_CODE)
+                .without(CombinedFlags::HEALTH),
             ..CombinedOptions::default()
         },
     );

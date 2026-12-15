@@ -69,7 +69,7 @@ pub(super) fn sample_per_line(mutants: &mut [RankEntry], per_line: usize) {
     let mut lines: BTreeMap<(String, u32), Vec<usize>> = BTreeMap::new();
     for (index, entry) in mutants.iter().enumerate() {
         if entry.planned.disposition == MutantDisposition::Planned
-            && entry.planned.mutant.operator.policy().sampled
+            && entry.planned.mutant.operator.policy() == fallow_mutation::MutantPolicy::Standard
         {
             lines
                 .entry((entry.planned.file.clone(), entry.planned.mutant.line))

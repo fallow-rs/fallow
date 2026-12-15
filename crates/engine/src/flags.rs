@@ -519,7 +519,9 @@ mod tests {
 
     fn flag_session(root: &Path) -> crate::EngineResult<AnalysisSession> {
         AnalysisSession::load_with_config(root, None, |config| {
-            config.feature_flags_requested = true;
+            config.runtime = config
+                .runtime
+                .with(fallow_config::ResolvedConfigFlags::FEATURE_FLAGS_REQUESTED);
         })
     }
 

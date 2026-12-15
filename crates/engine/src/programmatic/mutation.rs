@@ -178,6 +178,10 @@ impl RetryScope {
 /// operator names and an authored document path without linking the mutator.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The protocol defines separate fields for these values"
+)]
 pub struct RunOptions<Operators, Authored> {
     /// Shared project, config and cache options.
     pub analysis: AnalysisOptions,

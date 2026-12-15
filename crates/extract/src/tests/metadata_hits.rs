@@ -6,13 +6,7 @@ use fallow_types::source_fingerprint::SourceFingerprint;
 use crate::cache::CacheStore;
 use crate::{ParseNeeds, parse_all_files, parse_all_files_with_mode};
 
-const NO_FACTS: ParseNeeds = ParseNeeds {
-    complexity: false,
-    call_facts: false,
-    flags: false,
-    component_contracts: false,
-    security: false,
-};
+const NO_FACTS: ParseNeeds = crate::ParseNeeds::empty();
 
 fn source_file(root: &std::path::Path, name: &str, source: &str) -> DiscoveredFile {
     let path = root.join(name);
@@ -42,12 +36,10 @@ fn second_parse(
         &files[0].path,
         module,
         fingerprint_of(&metadata),
-        ParseNeeds {
-            flags: true,
-            component_contracts: true,
-            security: true,
-            ..NO_FACTS
-        },
+        NO_FACTS
+            .with(crate::ParseNeeds::FLAGS)
+            .with(crate::ParseNeeds::COMPONENT_CONTRACTS)
+            .with(crate::ParseNeeds::SECURITY),
     );
 
     parse_all_files_with_mode(
@@ -86,20 +78,14 @@ fn a_hit_that_compared_the_content_hash_is_not_a_metadata_hit() {
 
 #[test]
 fn an_entry_without_the_complexity_of_the_run_is_not_a_metadata_hit() {
-    let needs = ParseNeeds {
-        complexity: true,
-        ..NO_FACTS
-    };
+    let needs = NO_FACTS.with(crate::ParseNeeds::COMPLEXITY);
     let second = second_parse(SourceFingerprint::from_metadata, needs);
     assert!(second.metadata_hits.is_empty());
 }
 
 #[test]
 fn an_entry_without_the_call_facts_of_the_run_is_not_a_metadata_hit() {
-    let needs = ParseNeeds {
-        call_facts: true,
-        ..NO_FACTS
-    };
+    let needs = NO_FACTS.with(crate::ParseNeeds::CALL_FACTS);
     let second = second_parse(SourceFingerprint::from_metadata, needs);
     assert!(second.metadata_hits.is_empty());
 }

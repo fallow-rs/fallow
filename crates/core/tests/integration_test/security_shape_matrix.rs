@@ -125,7 +125,9 @@ impl Case {
     /// member of `this` itself (`this.m(x)`) gives one only for a row that
     /// sets `this_receiver`.
     fn expects_candidate(&self, matcher: &Matcher) -> bool {
-        matcher.this_receiver
+        matcher
+            .flags
+            .contains(fallow_security::MatcherFlags::THIS_RECEIVER)
             || !matches!(
                 self.receiver,
                 Receiver::InheritedMethod

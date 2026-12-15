@@ -2,6 +2,9 @@
 //! doubled-timeout retry ended in `survived` or an unconfirmed non-assertion
 //! `error` kill (issue #6127).
 
+use crate::mutation::scheduler::AttemptFlags;
+use crate::mutation::scheduler::JobFlags;
+use crate::mutation::scheduler::MutantOutcomeFlags;
 use fallow_output::{MutantAttempt, MutantStatus};
 use rustc_hash::FxHashMap;
 
@@ -71,7 +74,7 @@ impl TimeoutConfirmQueue {
             return None;
         }
         let (kind, next_job, status) = if attempt.status == MutantStatus::Survived
-            && !job.partial_stages
+            && !job.flags.contains(JobFlags::PARTIAL_STAGES)
             && attempt.dropped_tests.is_empty()
         {
             (
@@ -79,16 +82,22 @@ impl TimeoutConfirmQueue {
                 job.clone().for_timeout_confirmation(),
                 MutantStatus::Survived,
             )
-        } else if attempt.status == MutantStatus::Killed && attempt.error_kill_unconfirmed {
+        } else if attempt.status == MutantStatus::Killed
+            && attempt.flags.contains(AttemptFlags::ERROR_KILL_UNCONFIRMED)
+        {
             (
                 ConfirmKind::TimeoutErrorKill {
                     killed_by: attempt.killed_by.clone(),
                     killing_tests: attempt.killing_tests.clone(),
-                    kill_matrix_complete: attempt.kill_matrix_complete,
+                    kill_matrix_complete: attempt
+                        .flags
+                        .contains(AttemptFlags::KILL_MATRIX_COMPLETE),
                 },
                 Job {
-                    error_kill_retry: true,
-                    watchdog_retry: false,
+                    flags: job
+                        .flags
+                        .with(JobFlags::ERROR_KILL_RETRY)
+                        .without(JobFlags::WATCHDOG_RETRY),
                     ..job.clone()
                 },
                 MutantStatus::Killed,
@@ -144,7 +153,9 @@ fn first_runs_of(suspects: &[Job], outcome: &ScheduleOutcome) -> FirstRuns {
                     duration_ms: first.duration_ms,
                     killed_by: first.killed_by.clone(),
                     killing_tests: first.killing_tests.clone(),
-                    kill_matrix_complete: first.kill_matrix_complete,
+                    kill_matrix_complete: first
+                        .flags
+                        .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE),
                 },
             ))
         })
@@ -242,7 +253,7 @@ pub(super) fn retry_suspects(
         // Keep `retried` false until a queued confirmation finishes, so a
         // budget-interrupted confirmation emits `unretried` without `retried`.
         if finalized && let Some(result) = outcome.results.get_mut(&id) {
-            result.retried = true;
+            result.flags = result.flags.with(MutantOutcomeFlags::RETRIED);
             result.attempts = attempts;
         }
     }
@@ -261,7 +272,7 @@ impl Job {
         let prev_timeout = self.timeout_ms;
         let prev_loop_budget = self.loop_budget_ms;
         let mut confirm = self.for_confirmation();
-        confirm.watchdog_retry = false;
+        confirm.flags = confirm.flags.without(JobFlags::WATCHDOG_RETRY);
         if widened {
             let doubled_confirm = confirm.timeout_ms.saturating_mul(2);
             confirm.timeout_ms = doubled_confirm.max(prev_timeout);
@@ -358,7 +369,7 @@ fn confirm_timeout_retries(
             },
         );
         if let Some(result) = outcome.results.get_mut(&id) {
-            result.retried = true;
+            result.flags = result.flags.with(MutantOutcomeFlags::RETRIED);
             result.attempts = entry.attempts;
         }
     }

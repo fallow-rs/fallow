@@ -1,6 +1,6 @@
 //! `fallow coverage analyze` implementation.
 
-use std::fmt;
+use crate::coverage::RunContextFlags;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
@@ -40,53 +40,9 @@ use fallow_output::{
 
 const RUNTIME_COVERAGE_SCHEMA_VERSION: &str = "1";
 
-#[derive(Clone, Default)]
-pub struct AnalyzeArgs {
-    pub runtime_coverage: Option<PathBuf>,
-    pub cloud: bool,
-    pub api_key: Option<String>,
-    pub api_endpoint: Option<String>,
-    pub repo: Option<String>,
-    pub project_id: Option<String>,
-    pub coverage_period: u16,
-    pub environment: Option<String>,
-    pub commit_sha: Option<String>,
-    pub production: bool,
-    pub min_invocations_hot: u64,
-    pub min_observation_volume: Option<u32>,
-    pub low_traffic_threshold: Option<f64>,
-    pub top: Option<usize>,
-    pub blast_radius: bool,
-    pub importance: bool,
-    /// List every cloud runtime function that found no local counterpart on
-    /// stderr, instead of only counting them in the `cloud_functions_unmatched`
-    /// warning.
-    pub debug_unmatched: bool,
-}
-
-impl fmt::Debug for AnalyzeArgs {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("AnalyzeArgs")
-            .field("runtime_coverage", &self.runtime_coverage)
-            .field("cloud", &self.cloud)
-            .field("api_key", &self.api_key.as_ref().map(|_| "***"))
-            .field("api_endpoint", &self.api_endpoint)
-            .field("repo", &self.repo)
-            .field("project_id", &self.project_id)
-            .field("coverage_period", &self.coverage_period)
-            .field("environment", &self.environment)
-            .field("commit_sha", &self.commit_sha)
-            .field("production", &self.production)
-            .field("min_invocations_hot", &self.min_invocations_hot)
-            .field("min_observation_volume", &self.min_observation_volume)
-            .field("low_traffic_threshold", &self.low_traffic_threshold)
-            .field("top", &self.top)
-            .field("blast_radius", &self.blast_radius)
-            .field("importance", &self.importance)
-            .field("debug_unmatched", &self.debug_unmatched)
-            .finish()
-    }
-}
+#[path = "analyze_args.rs"]
+mod args;
+pub use args::{AnalyzeArgs, AnalyzeArgsFlags};
 
 #[path = "analyze_run.rs"]
 mod static_run;
@@ -98,7 +54,7 @@ pub fn run(args: &AnalyzeArgs, ctx: &RunContext<'_>) -> ExitCode {
     }
 
     let env_cloud = runtime_coverage_source_env_is_cloud();
-    let cloud = args.cloud || env_cloud;
+    let cloud = args.flags.contains(AnalyzeArgsFlags::CLOUD) || env_cloud;
     if cloud && args.runtime_coverage.is_some() {
         return emit_input_error(
             "Choose one runtime coverage source: --cloud or --runtime-coverage <path>.",
@@ -182,11 +138,10 @@ pub fn benchmark_local_json(
         config_path: &config_path,
         output: OutputFormat::Json,
         json_style: crate::json_style::JsonStyle::Compact,
-        quiet: true,
-        no_cache: true,
+        flags: RunContextFlags::QUIET.with(RunContextFlags::NO_CACHE),
+
         threads,
-        explain: false,
-        allow_remote_extends: false,
+
         run_inputs: None,
     };
     let runtime_coverage = fallow_engine::health::RuntimeCoverageOptions {
@@ -195,7 +150,7 @@ pub fn benchmark_local_json(
         min_observation_volume: args.min_observation_volume,
         low_traffic_threshold: args.low_traffic_threshold,
     };
-    let run = command_run(&ctx, args.production)?;
+    let run = command_run(&ctx, args.flags.contains(AnalyzeArgsFlags::PRODUCTION))?;
     let (options, dead_code) = local_health_inputs(&args, &ctx, runtime_coverage, &run)?;
     let request_len = std::sync::atomic::AtomicUsize::new(0);
     let result = crate::health::benchmark_execute_health_with_response(
@@ -250,15 +205,16 @@ fn run_cloud(args: &AnalyzeArgs, ctx: &RunContext<'_>) -> ExitCode {
         Ok(snapshot) => snapshot,
         Err(err) => return emit_cloud_error(&err, ctx.output),
     };
-    let static_index = match build_static_index(ctx, args.production) {
-        Ok(index) => index,
-        Err(code) => return code,
-    };
+    let static_index =
+        match build_static_index(ctx, args.flags.contains(AnalyzeArgsFlags::PRODUCTION)) {
+            Ok(index) => index,
+            Err(code) => return code,
+        };
     let CloudMergeOutput {
         mut report,
         unmatched,
     } = merge_cloud_snapshot(&snapshot, &static_index, args.min_invocations_hot);
-    if args.debug_unmatched {
+    if args.flags.contains(AnalyzeArgsFlags::DEBUG_UNMATCHED) {
         print_unmatched_cloud_functions(&unmatched);
     }
     apply_top_limit(&mut report, args.top);
@@ -1439,7 +1395,12 @@ fn print_runtime_report(
 ) -> ExitCode {
     match ctx.output {
         OutputFormat::Human => print_runtime_human(report, elapsed, args, ctx.root),
-        _ => print_runtime_json(report, elapsed, ctx.explain, ctx.json_style),
+        _ => print_runtime_json(
+            report,
+            elapsed,
+            ctx.flags.contains(RunContextFlags::EXPLAIN),
+            ctx.json_style,
+        ),
     }
 }
 
@@ -1567,10 +1528,10 @@ fn print_runtime_human(
     for finding in report.findings.iter().take(display_limit) {
         outln!("{}", human_finding_line(finding));
     }
-    if args.blast_radius {
+    if args.flags.contains(AnalyzeArgsFlags::BLAST_RADIUS) {
         print_runtime_blast_radius(report, display_limit);
     }
-    if args.importance {
+    if args.flags.contains(AnalyzeArgsFlags::IMPORTANCE) {
         print_runtime_importance(report, display_limit);
     }
     for warning in &report.warnings {
@@ -1650,6 +1611,7 @@ fn print_runtime_importance(report: &RuntimeCoverageReport, display_limit: usize
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use crate::coverage::RunContextFlags;
     use fallow_output::{
         RuntimeCoverageBlastRadiusEntry, RuntimeCoverageCostBasis, RuntimeCoverageImportanceEntry,
     };
@@ -1658,7 +1620,7 @@ pub(super) mod tests {
     #[test]
     fn analyze_args_debug_masks_api_key() {
         let args = AnalyzeArgs {
-            cloud: true,
+            flags: AnalyzeArgsFlags::CLOUD,
             api_key: Some("fallow_live_secret_token_value".to_owned()),
             api_endpoint: Some("https://api.fallow.cloud".to_owned()),
             repo: Some("acme/web".to_owned()),
@@ -1681,7 +1643,13 @@ pub(super) mod tests {
     fn analyze_args_debug_includes_non_secret_options() {
         let args = AnalyzeArgs {
             runtime_coverage: Some(PathBuf::from("coverage-final.json")),
-            cloud: true,
+            flags: fallow_types::flag_set!(AnalyzeArgsFlags {
+                CLOUD: true,
+                PRODUCTION: true,
+                BLAST_RADIUS: true,
+                IMPORTANCE: true,
+                DEBUG_UNMATCHED: true,
+            }),
             api_key: Some("fallow_live_secret_token_value".to_owned()),
             api_endpoint: Some("https://api.example.test".to_owned()),
             repo: Some("acme/web".to_owned()),
@@ -1689,14 +1657,11 @@ pub(super) mod tests {
             coverage_period: 14,
             environment: Some("production".to_owned()),
             commit_sha: Some("abc123".to_owned()),
-            production: true,
+
             min_invocations_hot: 250,
             min_observation_volume: Some(50),
             low_traffic_threshold: Some(0.25),
             top: Some(5),
-            blast_radius: true,
-            importance: true,
-            debug_unmatched: true,
         };
 
         let formatted = format!("{args:?}");
@@ -2017,11 +1982,10 @@ export const register = (app: { get: (path: string, handler: () => string) => vo
             config_path: &config_path,
             output: OutputFormat::Json,
             json_style: crate::json_style::JsonStyle::Compact,
-            quiet: true,
-            no_cache: true,
+            flags: RunContextFlags::QUIET.with(RunContextFlags::NO_CACHE),
+
             threads: 1,
-            explain: false,
-            allow_remote_extends: false,
+
             run_inputs: None,
         };
         let index = build_static_index(&ctx, false).expect("static index should build");
@@ -2072,11 +2036,10 @@ export const orphan = () => {
             config_path: &config_path,
             output: OutputFormat::Json,
             json_style: crate::json_style::JsonStyle::Compact,
-            quiet: true,
-            no_cache: true,
+            flags: RunContextFlags::QUIET.with(RunContextFlags::NO_CACHE),
+
             threads: 1,
-            explain: false,
-            allow_remote_extends: false,
+
             run_inputs: None,
         };
         let index = build_static_index(&ctx, true).expect("static index should build");

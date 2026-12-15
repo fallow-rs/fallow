@@ -2,6 +2,7 @@
 //! `programmatic_stable` benches share, so that both suites measure the
 //! same workspace fixture.
 
+use fallow_engine::programmatic::ComplexityFlags;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -205,13 +206,11 @@ pub fn create_warm_hash_workspace_project() -> ExtractCacheInput {
         let cached = module_to_cached(
             &module,
             fallow_types::source_fingerprint::SourceFingerprint::new(1, 1),
-            fallow_extract::ParseNeeds {
-                complexity: false,
-                call_facts: false,
-                flags: true,
-                component_contracts: true,
-                security: true,
-            },
+            fallow_types::flag_set!(fallow_extract::ParseNeeds {
+                FLAGS: true,
+                COMPONENT_CONTRACTS: true,
+                SECURITY: true,
+            }),
         );
         cache.insert(&file.path, cached);
     }
@@ -232,9 +231,11 @@ pub fn run_programmatic_combined_session(input: &CommandInput) {
         ..DuplicationOptions::default()
     };
     let health = ComplexityOptions {
-        complexity: true,
-        file_scores: true,
-        score: true,
+        flags: fallow_types::flag_set!(ComplexityFlags {
+            COMPLEXITY: true,
+            FILE_SCORES: true,
+            SCORE: true,
+        }),
         ..ComplexityOptions::default()
     };
 

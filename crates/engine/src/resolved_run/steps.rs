@@ -74,7 +74,11 @@ impl GivenSettings {
         // `--include-entry-exports` flag does.
         match self.include_entry_exports {
             Some(true) => config.force_include_entry_exports(),
-            Some(false) => config.include_entry_exports = false,
+            Some(false) => {
+                config.runtime = config
+                    .runtime
+                    .without(fallow_config::ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
+            }
             None => {}
         }
         if self.package_baselines == Some(false) {

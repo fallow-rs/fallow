@@ -1,5 +1,6 @@
 //! Analysis sessions and result types for the language server.
 
+use fallow_engine::resolved_run::SessionAdjustmentsFlags;
 use std::path::{Path, PathBuf};
 
 use rustc_hash::FxHashSet;
@@ -337,7 +338,7 @@ impl EditorAnalysisSession {
             .map_err(|err| fallow_output::ProgrammaticError::new(err.message(), 2))?;
         let inner =
             dead_code.open_session_adjusted(fallow_engine::programmatic::run::SessionAdjustments {
-                apply_type_aware_defaults: true,
+                flags: SessionAdjustmentsFlags::APPLY_TYPE_AWARE_DEFAULTS,
                 type_aware: Some(fallow_config::TypeAwareConfig {
                     enabled: *type_aware.enabled.value(),
                     projects: type_aware

@@ -1,6 +1,7 @@
 //! Share immutable facts across cache hits. Keep the base facts in memory
 //! and decode the optional blocks that each pass requests.
 
+use fallow_types::extract::ModuleFlags;
 use std::cell::RefCell;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -58,7 +59,7 @@ impl<T: Encode> Encode for Borrowed<'_, T> {
 // Only the lists and sparse groups that ModuleInfo owns need separate
 // storage. The cache and all readers share the immutable slices.
 macro_rules! payload {
-    (scalars { $($scalar:ident: $value:ty),* $(,)? }
+    (scalars { $($scalar:ident: $value:ty $(=> $flag:ident)?),* $(,)? }
      lists { $($list:ident: $item:ty),* $(,)? }
      facts { $($field:ident: $ty:ty),* $(,)? }) => {
         #[derive(Debug, Clone, Encode, Decode)]
@@ -74,7 +75,7 @@ macro_rules! payload {
             fn from(module: &crate::ModuleInfo) -> Self {
                 Self {
                     rows: Rows::from(module),
-                    $($scalar: module.$scalar,)*
+                    $($scalar: payload!(@read module, $scalar $(, $flag)?),)*
                     $($list: module.$list.as_slice().into(),)*
                     $($field: Clone::clone(&module.$field),)*
                     jsx_runtime_from_config: module.jsx_runtime_from_config(),
@@ -82,16 +83,20 @@ macro_rules! payload {
             }
         }
     };
+    (@read $module:ident, $field:ident) => { $module.$field };
+    (@read $module:ident, $field:ident, $flag:ident) => {
+        $module.module_flags.contains(ModuleFlags::$flag)
+    };
 }
 
 payload! {
     scalars {
-        has_cjs_exports: bool,
-        has_angular_component_template_url: bool,
+        has_cjs_exports: bool => HAS_CJS_EXPORTS,
+        has_angular_component_template_url: bool => HAS_ANGULAR_COMPONENT_TEMPLATE_URL,
         parse_error_count: u32,
-        parse_panicked: bool,
-        parse_nesting_too_deep: bool,
-        has_global_declarations: bool,
+        parse_panicked: bool => PARSE_PANICKED,
+        parse_nesting_too_deep: bool => PARSE_NESTING_TOO_DEEP,
+        has_global_declarations: bool => HAS_GLOBAL_DECLARATIONS,
     }
     lists {
         unused_import_bindings: String,
@@ -157,11 +162,9 @@ pub fn cached_to_module_opts(
     need_complexity: bool,
     need_call_facts: bool,
 ) -> crate::ModuleInfo {
-    let needs = crate::ParseNeeds {
-        complexity: need_complexity,
-        call_facts: false,
-        ..crate::ParseNeeds::ALL
-    };
+    let needs = crate::ParseNeeds::ALL
+        .with_value(crate::ParseNeeds::COMPLEXITY, need_complexity)
+        .without(crate::ParseNeeds::CALL_FACTS);
     let mut module =
         restore(cached, file_id, needs).unwrap_or_else(|_| crate::ModuleInfo::empty(file_id));
     if need_call_facts {
@@ -229,18 +232,30 @@ fn restore(
     file_id: fallow_types::discover::FileId,
     needs: crate::ParseNeeds,
 ) -> Result<crate::ModuleInfo, &'static str> {
-    let flags: Option<FlagPayload> = decode_scan(cached.flags.as_deref(), needs.flags)?;
+    let flags: Option<FlagPayload> = decode_scan(
+        cached.flags.as_deref(),
+        needs.contains(crate::ParseNeeds::FLAGS),
+    )?;
     let (flag_uses, flag_registry_facts) = flags
         .map(|flags| (flags.uses, flags.registry))
         .unwrap_or_default();
     let component_contracts = decode_scan(
         cached.component_contracts.as_deref(),
-        needs.component_contracts,
+        needs.contains(crate::ParseNeeds::COMPONENT_CONTRACTS),
     )?;
-    let complexity =
-        decode_optional(cached.complexity.as_deref(), needs.complexity)?.unwrap_or_default();
-    let security_facts = decode_optional(cached.security.as_deref(), needs.security)?;
-    let function_contracts = decode_optional(cached.call_facts.as_deref(), needs.call_facts)?;
+    let complexity = decode_optional(
+        cached.complexity.as_deref(),
+        needs.contains(crate::ParseNeeds::COMPLEXITY),
+    )?
+    .unwrap_or_default();
+    let security_facts = decode_optional(
+        cached.security.as_deref(),
+        needs.contains(crate::ParseNeeds::SECURITY),
+    )?;
+    let function_contracts = decode_optional(
+        cached.call_facts.as_deref(),
+        needs.contains(crate::ParseNeeds::CALL_FACTS),
+    )?;
 
     // Each reader owns its mutable lists and sparse groups. The store
     // retains the originals for other readers and the next save.
@@ -266,18 +281,28 @@ fn restore(
         security_facts,
         component_contracts,
         function_contracts,
-        has_cjs_exports: payload.has_cjs_exports,
-        has_angular_component_template_url: payload.has_angular_component_template_url,
+        module_flags: ModuleFlags::from_script(payload.jsx_runtime_from_config)
+            .with_value(ModuleFlags::HAS_CJS_EXPORTS, payload.has_cjs_exports)
+            .with_value(
+                ModuleFlags::HAS_ANGULAR_COMPONENT_TEMPLATE_URL,
+                payload.has_angular_component_template_url,
+            )
+            .with_value(ModuleFlags::PARSE_PANICKED, payload.parse_panicked)
+            .with_value(
+                ModuleFlags::PARSE_NESTING_TOO_DEEP,
+                payload.parse_nesting_too_deep,
+            )
+            .with_value(
+                ModuleFlags::HAS_GLOBAL_DECLARATIONS,
+                payload.has_global_declarations,
+            ),
         parse_error_count: payload.parse_error_count,
-        parse_panicked: payload.parse_panicked,
-        parse_nesting_too_deep: payload.parse_nesting_too_deep,
         unused_import_bindings: payload.unused_import_bindings.into_vec(),
         type_referenced_import_bindings: payload.type_referenced_import_bindings.into_vec(),
         value_referenced_import_bindings: payload.value_referenced_import_bindings.into_vec(),
         class_heritage: payload.class_heritage.into_vec(),
         callee_uses: payload.callee_uses.into_vec(),
         proof_facts: payload.proof_facts,
-        has_global_declarations: payload.has_global_declarations,
         triple_slash_reference_paths: payload.triple_slash_reference_paths,
         effect_facts: payload.effect_facts,
         boundary_facts: payload.boundary_facts,
@@ -288,9 +313,6 @@ fn restore(
         react_facts: payload.react_facts,
         resolver_facts: payload.resolver_facts,
         package_facts: payload.package_facts,
-        module_flags: fallow_types::extract::ModuleFlags::from_script(
-            payload.jsx_runtime_from_config,
-        ),
         line_offsets: Arc::clone(&cached.line_offsets),
         member_accesses: Arc::clone(&cached.member_accesses),
         semantic_facts: shared_or_empty(cached.semantic_facts.as_ref()),
@@ -330,22 +352,22 @@ pub fn module_to_cached(
         rejected: std::sync::OnceLock::new(),
         payload: Arc::new(Payload::from(module)),
         complexity: extracted
-            .complexity
+            .contains(crate::ParseNeeds::COMPLEXITY)
             .then(|| encode_block((!module.complexity.is_empty()).then_some(&module.complexity))),
-        flags: extracted.flags.then(|| {
+        flags: extracted.contains(crate::ParseNeeds::FLAGS).then(|| {
             encode_scan(
                 (!module.flag_uses.is_empty() || module.flag_registry_facts.is_some())
                     .then_some(&flags),
             )
         }),
         call_facts: extracted
-            .call_facts
+            .contains(crate::ParseNeeds::CALL_FACTS)
             .then(|| encode_block(module.function_contracts.as_deref())),
         security: extracted
-            .security
+            .contains(crate::ParseNeeds::SECURITY)
             .then(|| encode_block(module.security_facts.as_deref())),
         component_contracts: extracted
-            .component_contracts
+            .contains(crate::ParseNeeds::COMPONENT_CONTRACTS)
             .then(|| encode_scan(module.component_contracts.as_deref())),
         line_offsets: Arc::clone(&module.line_offsets),
         member_accesses: Arc::clone(&module.member_accesses),
@@ -372,9 +394,7 @@ pub fn module_to_cached_from_parts(
     module_to_cached(
         module,
         fallow_types::source_fingerprint::SourceFingerprint::new(mtime_ns, file_size),
-        crate::ParseNeeds {
-            complexity: !module.complexity.is_empty(),
-            ..crate::ParseNeeds::ALL
-        },
+        crate::ParseNeeds::ALL
+            .with_value(crate::ParseNeeds::COMPLEXITY, !module.complexity.is_empty()),
     )
 }

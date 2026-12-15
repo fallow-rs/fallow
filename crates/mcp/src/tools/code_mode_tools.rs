@@ -1,3 +1,5 @@
+use fallow_engine::programmatic::CombinedFlags;
+use fallow_engine::programmatic::ComplexityFlags;
 use std::sync::Arc;
 use std::sync::LazyLock;
 use std::sync::atomic::AtomicBool;
@@ -616,8 +618,15 @@ fn combined_options_from_params(
     .map_err(|error| programmatic_error_body(&error))?;
     Ok(CombinedOptions {
         analysis,
-        include_entry_exports: params.include_entry_exports.unwrap_or(false),
-        show_cascade: params.show_cascade.unwrap_or(false),
+        flags: CombinedFlags::ALL_DOMAINS
+            .with_value(
+                CombinedFlags::INCLUDE_ENTRY_EXPORTS,
+                params.include_entry_exports.unwrap_or(false),
+            )
+            .with_value(
+                CombinedFlags::SHOW_CASCADE,
+                params.show_cascade.unwrap_or(false),
+            ),
         duplication_options: DuplicationOptions {
             mode: combined_duplication_mode(params.dupes_mode.as_deref())?,
             near: params.dupes_near,
@@ -638,11 +647,13 @@ fn combined_options_from_params(
             max_file_lines: params.max_file_lines,
             coverage: coverage.coverage,
             coverage_root: coverage.coverage_root,
-            complexity: params.complexity.unwrap_or(true),
-            file_scores: params.file_scores.unwrap_or(true),
-            hotspots: params.hotspots.unwrap_or(true),
-            targets: params.targets.unwrap_or(true),
-            score: params.score.unwrap_or(false),
+            flags: fallow_types::flag_set!(ComplexityFlags {
+                COMPLEXITY: params.complexity.unwrap_or(true),
+                FILE_SCORES: params.file_scores.unwrap_or(true),
+                HOTSPOTS: params.hotspots.unwrap_or(true),
+                TARGETS: params.targets.unwrap_or(true),
+                SCORE: params.score.unwrap_or(false),
+            }),
             ..ComplexityOptions::default()
         },
         ..CombinedOptions::default()
@@ -712,6 +723,7 @@ where
 
 #[cfg(test)]
 mod tests {
+    use fallow_engine::programmatic::ComplexityFlags;
     use std::collections::BTreeSet;
 
     use fallow_types::mcp_manifest::{MCP_TOOLS, code_mode_allowlist};
@@ -894,11 +906,36 @@ mod tests {
             combined_options_from_params(&CombinedParams::default(), None, EnvSnapshot::capture())
                 .expect("combined options");
 
-        assert!(options.health_options.complexity);
-        assert!(options.health_options.file_scores);
-        assert!(options.health_options.hotspots);
-        assert!(options.health_options.targets);
-        assert!(!options.health_options.score);
+        assert!(
+            options
+                .health_options
+                .flags
+                .contains(ComplexityFlags::COMPLEXITY)
+        );
+        assert!(
+            options
+                .health_options
+                .flags
+                .contains(ComplexityFlags::FILE_SCORES)
+        );
+        assert!(
+            options
+                .health_options
+                .flags
+                .contains(ComplexityFlags::HOTSPOTS)
+        );
+        assert!(
+            options
+                .health_options
+                .flags
+                .contains(ComplexityFlags::TARGETS)
+        );
+        assert!(
+            !options
+                .health_options
+                .flags
+                .contains(ComplexityFlags::SCORE)
+        );
     }
 
     #[test]

@@ -3,6 +3,29 @@
 
 use std::process::ExitCode;
 
+fallow_types::flag_set! {
+    /// Flags for `SecurityOptions`.
+    pub struct SecurityFlags {
+        /// Disable the extraction cache.
+        NO_CACHE,
+        /// Suppress progress output.
+        QUIET,
+        ALLOW_REMOTE_EXTENDS,
+        /// Exit with code 1 when candidates are found.
+        FAIL_ON_ISSUES,
+        /// Show a compact human summary instead of per-finding detail.
+        SUMMARY,
+        /// Apply the shared `--diff-file` / `--diff-stdin` line filter.
+        USE_SHARED_DIFF_INDEX,
+        /// Include unverified matches from all enabled categories.
+        CANDIDATES,
+        /// `--surface`: include the top-level attack-surface inventory in JSON.
+        SURFACE,
+        /// Include security-specific `_meta` in JSON output.
+        EXPLAIN,
+    }
+}
+
 use fallow_config::{ResolvedConfig, Severity};
 use fallow_security::{report_security_finding, resolve_security_finding_severity};
 use fallow_types::results::SecurityFinding;
@@ -17,13 +40,17 @@ pub(super) fn select_findings(
     findings: &mut Vec<SecurityFinding>,
 ) -> Result<(), ExitCode> {
     let categories = config.security.categories.as_ref();
-    let fail_on_any = opts.gate.is_some() || opts.fail_on_issues;
+    let fail_on_any = opts.gate.is_some() || opts.flags.contains(SecurityFlags::FAIL_ON_ISSUES);
     let check_severity = !fail_on_any && fallow_security::security_rules_can_error(config);
     let mut removed_failure = false;
     let mut retained_failure = false;
     findings.retain(|finding| {
-        let keep = report_security_finding(finding, categories, opts.candidates);
-        if !opts.candidates
+        let keep = report_security_finding(
+            finding,
+            categories,
+            opts.flags.contains(SecurityFlags::CANDIDATES),
+        );
+        if !opts.flags.contains(SecurityFlags::CANDIDATES)
             && (keep || report_security_finding(finding, categories, true))
             && (fail_on_any
                 || (check_severity

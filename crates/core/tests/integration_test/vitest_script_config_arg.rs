@@ -17,7 +17,9 @@ fn relative(path: &std::path::Path, root: &std::path::Path) -> String {
 fn script_config_arg_includes_become_entry_points() {
     let root = fixture_path("vitest-script-config-arg");
     let mut config = create_config(root);
-    config.include_entry_exports = true;
+    config.runtime = config
+        .runtime
+        .with(fallow_config::ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
     let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused_files: Vec<String> = results

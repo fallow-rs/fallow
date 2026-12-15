@@ -41,12 +41,8 @@ const INSTALL_HEADER: &str = "X-Fallow-Install";
 /// Prefix marking the anonymous install grouping token in `telemetry.json`.
 const INSTALL_ID_PREFIX: &str = "inst_";
 
-/// Maximum number of events retained in the spool. The spool grows one line per
-/// telemetry-enabled run and is drained on the next run. Two paths keep it to the
-/// newest `SPOOL_MAX_EVENTS` lines: the drain caps the undelivered tail once it
-/// has delivered part of a backlog, and the over-cap write-path trim
-/// ([`SPOOL_MAX_BYTES`]) bounds it even on a machine where delivery never
-/// succeeds, so the oldest events are dropped rather than letting the file grow.
+/// Keep the newest events after each drain. If delivery fails, the write
+/// path trims the spool when it exceeds [`SPOOL_MAX_BYTES`].
 const SPOOL_MAX_EVENTS: usize = 64;
 /// Hot-path size ceiling for the spool, checked with a single `fstat` on each
 /// append. When the live spool grows past it (a machine that stays offline, so
@@ -290,6 +286,10 @@ struct TelemetryStatus {
 }
 
 #[derive(Debug, Serialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The protocol defines separate fields for these values"
+)]
 struct TelemetryEvent {
     schema_version: u8,
     event: &'static str,

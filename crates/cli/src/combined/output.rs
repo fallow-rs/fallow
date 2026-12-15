@@ -1,6 +1,12 @@
+use crate::check::CheckResultFlags;
+use crate::check::PrintCheckFlags;
+use crate::combined::CombinedFlags;
+use crate::dupes::DupesRenderFlags;
 use crate::exit_codes::INVALID_INPUT;
+use crate::health::HealthPrintFlags;
 use crate::report::sink::outln;
 use fallow_engine::duplicates::EngineCloneMetadata;
+use fallow_engine::health::HealthGateFlags;
 use std::io::IsTerminal;
 use std::path::Path;
 use std::process::ExitCode;
@@ -71,8 +77,8 @@ pub(super) fn print_combined_report(
         dupes_result,
         health_result,
         CombinedGateFlags {
-            fail_on_stale_baseline: opts.fail_on_stale_baseline,
-            fail_on_issues: opts.fail_on_issues,
+            fail_on_stale_baseline: opts.flags.contains(CombinedFlags::FAIL_ON_STALE_BASELINE),
+            fail_on_issues: opts.flags.contains(CombinedFlags::FAIL_ON_ISSUES),
         },
     ))
 }
@@ -100,7 +106,11 @@ fn print_section_ignore_list_notes(
         })
         .cloned()
         .collect();
-    report::config_pattern_text::print_section_stderr_notes(&sections, opts.output, opts.quiet);
+    report::config_pattern_text::print_section_stderr_notes(
+        &sections,
+        opts.output,
+        opts.flags.contains(CombinedFlags::QUIET),
+    );
 }
 
 /// Human section printers already emit these baseline diagnostics.
@@ -112,13 +122,13 @@ fn print_machine_baseline_notes(
 ) {
     crate::baseline_gate::gate_failed(
         check_result.and_then(|result| result.baseline_staleness.as_ref()),
-        opts.fail_on_stale_baseline,
+        opts.flags.contains(CombinedFlags::FAIL_ON_STALE_BASELINE),
         fallow_engine::baseline::BaselineKind::DeadCode,
         opts.root,
     );
     crate::baseline_gate::gate_failed(
         dupes_result.and_then(|result| result.baseline_staleness.as_ref()),
-        opts.fail_on_stale_baseline,
+        opts.flags.contains(CombinedFlags::FAIL_ON_STALE_BASELINE),
         fallow_engine::baseline::BaselineKind::Dupes,
         opts.root,
     );
@@ -126,7 +136,7 @@ fn print_machine_baseline_notes(
         crate::baseline_gate::health_gate_failed(
             result,
             opts.health_baseline,
-            opts.fail_on_stale_baseline,
+            opts.flags.contains(CombinedFlags::FAIL_ON_STALE_BASELINE),
         );
     }
 }
@@ -157,7 +167,7 @@ fn print_machine_combined_report(
         report::config_pattern_text::print_stderr_notes(
             &check.workspace_diagnostics,
             opts.output,
-            opts.quiet,
+            opts.flags.contains(CombinedFlags::QUIET),
         );
     }
     match opts.output {
@@ -289,7 +299,7 @@ fn print_combined_pr_comment(
         opts.root,
         crate::runtime_support::ConfigFlags {
             path: opts.config_path.as_deref(),
-            allow_remote_extends: opts.allow_remote_extends,
+            allow_remote_extends: opts.flags.contains(CombinedFlags::ALLOW_REMOTE_EXTENDS),
         },
         opts.output,
     ))
@@ -338,7 +348,8 @@ fn print_human_sections(
     health_result: Option<&HealthResult>,
     resolver: Option<report::OwnershipResolver>,
 ) -> Result<(), ExitCode> {
-    let show_headers = matches!(opts.output, OutputFormat::Human) && !opts.quiet;
+    let show_headers =
+        matches!(opts.output, OutputFormat::Human) && !opts.flags.contains(CombinedFlags::QUIET);
 
     if show_headers {
         if let Some(result) = health_result {
@@ -355,15 +366,15 @@ fn print_human_sections(
         crate::discovery_note::print_all_source_excluded_warning(
             &result.workspace_diagnostics,
             result.discovered_file_count,
-            result.explain_skipped,
-            opts.quiet,
+            result.flags.contains(CheckResultFlags::EXPLAIN_SKIPPED),
+            opts.flags.contains(CombinedFlags::QUIET),
             opts.output,
         );
         crate::discovery_note::print_default_ignore_exclusion_note(
             opts.root,
             &result.workspace_diagnostics,
-            result.explain_skipped,
-            opts.quiet,
+            result.flags.contains(CheckResultFlags::EXPLAIN_SKIPPED),
+            opts.flags.contains(CombinedFlags::QUIET),
             opts.output,
         );
     }
@@ -452,18 +463,16 @@ fn print_check_section(
     crate::check::print_check_result(
         result,
         crate::check::PrintCheckOptions {
-            quiet: opts.quiet,
-            explain: opts.explain,
-            regression_json: false,
+            flags: fallow_types::flag_set!(PrintCheckFlags {
+                QUIET: opts.flags.contains(CombinedFlags::QUIET),
+                EXPLAIN: opts.flags.contains(CombinedFlags::EXPLAIN),
+                SUMMARY: opts.flags.contains(CombinedFlags::SUMMARY),
+                SUMMARY_HEADING: !show_headers,
+            }),
             group_by: resolver,
             top: None,
-            summary: opts.summary,
-            summary_heading: !show_headers,
-            show_explain_tip: false,
             type_aware_scope: Some("dead-code"),
             json_style: crate::json_style::JsonStyle::Compact,
-            fail_on_parse_error: false,
-            exit_reason: false,
             // The same "Architecture" category with and without `--quiet`.
             architecture_layout: if only_architecture {
                 report::ArchitectureLayout::Only
@@ -486,15 +495,16 @@ fn print_dupes_section(
         eprintln!();
         eprintln!("── Duplication ────────────────────────────────────");
     }
-    crate::dupes::print_dupes_result(
+    crate::dupes::print_dupes_result(&crate::dupes::DupesRenderOptions {
         result,
-        opts.quiet,
-        opts.explain,
-        opts.summary,
-        !show_headers,
-        false,
-        opts.json_style,
-    )
+        flags: fallow_types::flag_set!(DupesRenderFlags {
+            QUIET: opts.flags.contains(CombinedFlags::QUIET),
+            EXPLAIN: opts.flags.contains(CombinedFlags::EXPLAIN),
+            SUMMARY: opts.flags.contains(CombinedFlags::SUMMARY),
+            SUMMARY_HEADING: !show_headers,
+        }),
+        json_style: opts.json_style,
+    })
 }
 
 fn print_health_section(
@@ -515,24 +525,27 @@ fn print_health_section(
     crate::health::print_health_result(
         result,
         crate::health::HealthPrintOptions {
-            quiet: opts.quiet,
-            explain: opts.explain,
+            flags: fallow_types::flag_set!(HealthPrintFlags {
+                QUIET: opts.flags.contains(CombinedFlags::QUIET),
+                EXPLAIN: opts.flags.contains(CombinedFlags::EXPLAIN),
+                SUMMARY: opts.flags.contains(CombinedFlags::SUMMARY),
+                SUMMARY_HEADING: !show_headers,
+                SKIP_SCORE_AND_TREND: true,
+            }),
             gates: fallow_engine::health::HealthGateOptions {
-                report_only: crate::gates::report_only(),
-                fail_on_stale_baseline: opts.fail_on_stale_baseline,
+                flags: HealthGateFlags::empty()
+                    .with_value(HealthGateFlags::REPORT_ONLY, crate::gates::report_only())
+                    .with_value(
+                        HealthGateFlags::FAIL_ON_STALE_BASELINE,
+                        opts.flags.contains(CombinedFlags::FAIL_ON_STALE_BASELINE),
+                    ),
                 // The analysis already promoted `warn` findings, so the print
                 // has no use for the flag.
                 ..fallow_engine::health::HealthGateOptions::default()
             },
             baseline_path: opts.health_baseline,
-            summary: opts.summary,
-            summary_heading: !show_headers,
-            show_explain_tip: false,
             type_aware_scope: Some("health"),
-            skip_score_and_trend: true,
-            css_requested: false,
             json_style: opts.json_style,
-            exit_reason: false,
         },
     )
 }
@@ -544,12 +557,16 @@ pub(super) fn print_combined_exit_reason(
     gates: &fallow_output::GateOutcomes,
 ) {
     let machine = combined_machine_format(opts.output);
-    let own_lines = combined_own_lines(machine, opts.quiet, check_result);
+    let own_lines = combined_own_lines(
+        machine,
+        opts.flags.contains(CombinedFlags::QUIET),
+        check_result,
+    );
     crate::gates::print_exit_reason(&crate::gates::ExitReason {
         gates: Some(gates),
         code: fallow_output::exit_code::EXIT_GATE_FAILED,
-        fail_on_issues: opts.fail_on_issues,
-        quiet: opts.quiet,
+        fail_on_issues: opts.flags.contains(CombinedFlags::FAIL_ON_ISSUES),
+        quiet: opts.flags.contains(CombinedFlags::QUIET),
         output: opts.output,
         own_lines: &own_lines,
     });
@@ -588,7 +605,7 @@ pub(super) fn handle_regression_and_summary(
     dupes_result: Option<&DupesResult>,
     health_result: Option<&HealthResult>,
 ) {
-    let quiet = opts.quiet;
+    let quiet = opts.flags.contains(CombinedFlags::QUIET);
     // The human dead-code section prints the regression verdict itself.
     if !quiet
         && combined_machine_format(opts.output)
@@ -627,8 +644,8 @@ fn failed_analyses(
         dupes_result,
         health_result,
         CombinedGateFlags {
-            fail_on_stale_baseline: opts.fail_on_stale_baseline,
-            fail_on_issues: opts.fail_on_issues,
+            fail_on_stale_baseline: opts.flags.contains(CombinedFlags::FAIL_ON_STALE_BASELINE),
+            fail_on_issues: opts.flags.contains(CombinedFlags::FAIL_ON_ISSUES),
         },
     );
     gates
@@ -841,12 +858,12 @@ fn combined_json_input<'a>(
         health_result: sections.health,
         root: opts.root,
         elapsed,
-        explain: opts.explain,
+        explain: opts.flags.contains(CombinedFlags::EXPLAIN),
         config_fixable: opts.config_path.is_some()
             || fallow_engine::project_config::find_config_file(opts.root).is_some(),
         gate_flags: CombinedGateFlags {
-            fail_on_stale_baseline: opts.fail_on_stale_baseline,
-            fail_on_issues: opts.fail_on_issues,
+            fail_on_stale_baseline: opts.flags.contains(CombinedFlags::FAIL_ON_STALE_BASELINE),
+            fail_on_issues: opts.flags.contains(CombinedFlags::FAIL_ON_ISSUES),
         },
     }
 }
@@ -1113,8 +1130,12 @@ fn combined_gate_outcomes(
         ],
         fail_on_stale_baseline: flags.fail_on_stale_baseline,
         type_aware_failed: combined_type_aware_gate_outcome(check_result, health_result),
-        type_aware_sidecar_missing: check_result
-            .is_some_and(|result| result.config.semantic_refinable_capped),
+        type_aware_sidecar_missing: check_result.is_some_and(|result| {
+            result
+                .config
+                .runtime
+                .contains(fallow_config::ResolvedConfigFlags::SEMANTIC_REFINABLE_CAPPED)
+        }),
         duplication: dupes_result.and_then(|result| {
             Some((
                 result.threshold?,
@@ -1147,7 +1168,7 @@ fn combined_error_findings(
             &result.results,
             &crate::check::effective_check_rules(result),
             Some(&result.config),
-            result.fail_on_issues,
+            result.flags.contains(CheckResultFlags::FAIL_ON_ISSUES),
         )
     });
     let stale_markers = dupes_result
@@ -1357,6 +1378,7 @@ fn build_combined_codeclimate_issues(
 
 #[cfg(test)]
 mod tests {
+    use crate::health::HealthPrintFlags;
     use std::process::ExitCode;
 
     use super::{
@@ -1469,18 +1491,15 @@ mod tests {
         let section_code = crate::health::print_health_result(
             &health,
             crate::health::HealthPrintOptions {
-                quiet: true,
-                explain: false,
+                flags: fallow_types::flag_set!(HealthPrintFlags {
+                    QUIET: true,
+                    SUMMARY_HEADING: true,
+                    SKIP_SCORE_AND_TREND: true,
+                }),
                 gates: fallow_engine::health::HealthGateOptions::default(),
                 baseline_path: None,
-                summary: false,
-                summary_heading: true,
-                show_explain_tip: false,
                 type_aware_scope: Some("health"),
-                skip_score_and_trend: true,
-                css_requested: false,
                 json_style: crate::json_style::JsonStyle::Compact,
-                exit_reason: false,
             },
         );
         assert_eq!(section_code, exit_gate_failed());

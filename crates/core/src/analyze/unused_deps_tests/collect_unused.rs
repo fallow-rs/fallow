@@ -1,4 +1,5 @@
 use super::helpers::*;
+use crate::analyze::unused_deps::DepCategoryConfigFlags;
 use crate::analyze::unused_deps::{UnusedCategoryInput, find_unprovided_import_location};
 
 #[test]
@@ -16,10 +17,8 @@ fn collect_unused_empty_deps_returns_empty() {
     };
     let category = DepCategoryConfig {
         location: DependencyLocation::Dependencies,
-        check_implicit: true,
-        check_known_tooling: false,
-        check_plugin_tooling: true,
-        plugin_tooling_needs_evidence: false,
+        flags: DepCategoryConfigFlags::CHECK_IMPLICIT
+            .with(DepCategoryConfigFlags::CHECK_PLUGIN_TOOLING),
     };
     let result = collect_unused_for_category(UnusedCategoryInput {
         dep_names: vec![],
@@ -48,10 +47,7 @@ fn collect_unused_all_used_returns_empty() {
     };
     let category = DepCategoryConfig {
         location: DependencyLocation::Dependencies,
-        check_implicit: false,
-        check_known_tooling: false,
-        check_plugin_tooling: false,
-        plugin_tooling_needs_evidence: false,
+        flags: DepCategoryConfigFlags::empty(),
     };
     let deps = vec!["react".to_string(), "lodash".to_string()];
     let result = collect_unused_for_category(UnusedCategoryInput {
@@ -81,10 +77,7 @@ fn collect_unused_some_unused_are_flagged() {
     };
     let category = DepCategoryConfig {
         location: DependencyLocation::DevDependencies,
-        check_implicit: false,
-        check_known_tooling: false,
-        check_plugin_tooling: false,
-        plugin_tooling_needs_evidence: false,
+        flags: DepCategoryConfigFlags::empty(),
     };
     let deps = vec![
         "react".to_string(),
@@ -125,10 +118,7 @@ fn collect_unused_implicit_filter_skips_react_dom() {
     };
     let category = DepCategoryConfig {
         location: DependencyLocation::Dependencies,
-        check_implicit: true,
-        check_known_tooling: false,
-        check_plugin_tooling: false,
-        plugin_tooling_needs_evidence: false,
+        flags: DepCategoryConfigFlags::CHECK_IMPLICIT,
     };
     let deps = vec!["react-dom".to_string(), "lodash".to_string()];
     let result = collect_unused_for_category(UnusedCategoryInput {
@@ -159,10 +149,7 @@ fn collect_unused_implicit_filter_disabled_keeps_react_dom() {
     };
     let category = DepCategoryConfig {
         location: DependencyLocation::DevDependencies,
-        check_implicit: false,
-        check_known_tooling: false,
-        check_plugin_tooling: false,
-        plugin_tooling_needs_evidence: false,
+        flags: DepCategoryConfigFlags::empty(),
     };
     let deps = vec!["react-dom".to_string()];
     let result = collect_unused_for_category(UnusedCategoryInput {
@@ -193,10 +180,7 @@ fn collect_unused_known_tooling_filter_credits_library_and_needs_cli_reference()
     };
     let category = DepCategoryConfig {
         location: DependencyLocation::DevDependencies,
-        check_implicit: false,
-        check_known_tooling: true,
-        check_plugin_tooling: false,
-        plugin_tooling_needs_evidence: false,
+        flags: DepCategoryConfigFlags::CHECK_KNOWN_TOOLING,
     };
     // `jsdom` is a catalogue library, credited by name. `jest` is a catalogue
     // command-line tool, credited only by a reference or its own config.
@@ -255,10 +239,7 @@ fn collect_unused_plugin_tooling_filter() {
     };
     let category = DepCategoryConfig {
         location: DependencyLocation::Dependencies,
-        check_implicit: false,
-        check_known_tooling: false,
-        check_plugin_tooling: true,
-        plugin_tooling_needs_evidence: false,
+        flags: DepCategoryConfigFlags::CHECK_PLUGIN_TOOLING,
     };
     let deps = vec!["my-runtime".to_string(), "other".to_string()];
     let result = collect_unused_for_category(UnusedCategoryInput {
@@ -295,10 +276,7 @@ fn collect_unused_plugin_tooling_disabled_keeps_dep() {
     };
     let category = DepCategoryConfig {
         location: DependencyLocation::OptionalDependencies,
-        check_implicit: true,
-        check_known_tooling: false,
-        check_plugin_tooling: false,
-        plugin_tooling_needs_evidence: false,
+        flags: DepCategoryConfigFlags::CHECK_IMPLICIT,
     };
     let deps = vec!["my-runtime".to_string()];
     let result = collect_unused_for_category(UnusedCategoryInput {
@@ -773,10 +751,7 @@ fn unused_dependency_line_points_at_the_entry_of_its_own_section() {
     ] {
         let category = DepCategoryConfig {
             location: location.clone(),
-            check_implicit: false,
-            check_known_tooling: false,
-            check_plugin_tooling: false,
-            plugin_tooling_needs_evidence: false,
+            flags: DepCategoryConfigFlags::empty(),
         };
         let result = collect_unused_for_category(UnusedCategoryInput {
             dep_names: vec!["react".to_string()],

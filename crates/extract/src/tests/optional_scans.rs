@@ -14,20 +14,12 @@ use crate::{ParseNeeds, parse_all_files_with_mode};
 const TSX: &str = "export function Card({ flag }: { flag?: boolean }) { return <p>{String(flag)}</p>; }\n\
 export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n";
 
-const NO_FACTS: ParseNeeds = ParseNeeds {
-    complexity: false,
-    call_facts: false,
-    flags: false,
-    component_contracts: false,
-    security: false,
-};
+const NO_FACTS: ParseNeeds = crate::ParseNeeds::empty();
 
-const SCANS: ParseNeeds = ParseNeeds {
-    flags: true,
-    component_contracts: true,
-    security: true,
-    ..NO_FACTS
-};
+const SCANS: ParseNeeds = NO_FACTS
+    .with(crate::ParseNeeds::FLAGS)
+    .with(crate::ParseNeeds::COMPONENT_CONTRACTS)
+    .with(crate::ParseNeeds::SECURITY);
 
 fn parse_with(path: &str, source: &str, flags: bool, component_contracts: bool) -> ModuleInfo {
     crate::module_parse::parse_source_without_bom(
@@ -39,10 +31,11 @@ fn parse_with(path: &str, source: &str, flags: bool, component_contracts: bool) 
         &crate::module_parse::ExtractionOptions {
             flag_patterns: &FlagPatterns::default(),
             mode: ExtractionMode::Standard,
-            call_facts: false,
-            flags,
-            component_contracts,
-            security: true,
+            needs: fallow_types::flag_set!(crate::ParseNeeds {
+                FLAGS: flags,
+                COMPONENT_CONTRACTS: component_contracts,
+                SECURITY: true,
+            }),
             observer: None,
         },
     )
@@ -138,15 +131,10 @@ fn an_entry_without_the_scans_is_not_served_to_a_run_that_needs_them() {
     record(&mut store, &files[0], module, NO_FACTS);
 
     for needs in [
-        ParseNeeds {
-            flags: true,
-            ..NO_FACTS
-        },
-        ParseNeeds {
-            component_contracts: true,
-            security: true,
-            ..NO_FACTS
-        },
+        NO_FACTS.with(crate::ParseNeeds::FLAGS),
+        NO_FACTS
+            .with(crate::ParseNeeds::COMPONENT_CONTRACTS)
+            .with(crate::ParseNeeds::SECURITY),
     ] {
         let second = parse(&files, &store, needs);
         assert_eq!(second.cache_misses, 1, "{needs:?}");
@@ -154,8 +142,14 @@ fn an_entry_without_the_scans_is_not_served_to_a_run_that_needs_them() {
             .modules
             .first()
             .expect("second parse produces module");
-        assert_eq!(has_flag_facts(module), needs.flags);
-        assert_eq!(has_contracts(module), needs.component_contracts);
+        assert_eq!(
+            has_flag_facts(module),
+            needs.contains(crate::ParseNeeds::FLAGS)
+        );
+        assert_eq!(
+            has_contracts(module),
+            needs.contains(crate::ParseNeeds::COMPONENT_CONTRACTS)
+        );
     }
 }
 
@@ -190,10 +184,7 @@ fn parse_with_security(path: &str, source: &str, security: bool) -> ModuleInfo {
         &crate::module_parse::ExtractionOptions {
             flag_patterns: &FlagPatterns::default(),
             mode: ExtractionMode::Standard,
-            call_facts: false,
-            flags: false,
-            component_contracts: false,
-            security,
+            needs: crate::ParseNeeds::empty().with_value(crate::ParseNeeds::SECURITY, security),
             observer: None,
         },
     )
@@ -264,10 +255,7 @@ fn an_entry_without_security_facts_is_not_served_to_a_security_run() {
         path,
         size_bytes: u64::try_from(source.len()).expect("source length fits u64"),
     }];
-    let security = ParseNeeds {
-        security: true,
-        ..NO_FACTS
-    };
+    let security = NO_FACTS.with(crate::ParseNeeds::SECURITY);
     let mut store = CacheStore::new(project.path());
 
     let first = parse(&files, &store, NO_FACTS);
@@ -314,10 +302,7 @@ fn walk_with_security(path: &str, source: &str, security: bool) -> ModuleInfo {
         &crate::module_parse::ExtractionOptions {
             flag_patterns: &FlagPatterns::default(),
             mode: ExtractionMode::Standard,
-            call_facts: false,
-            flags: false,
-            component_contracts: false,
-            security,
+            needs: crate::ParseNeeds::empty().with_value(crate::ParseNeeds::SECURITY, security),
             observer: None,
         },
     )

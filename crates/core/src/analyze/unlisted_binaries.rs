@@ -500,7 +500,7 @@ fn collect_script_uses(
     let Some(all_scripts) = manifest.pkg.scripts.as_ref() else {
         return;
     };
-    let scripts_to_check = if config.production {
+    let scripts_to_check = if config.production() {
         scripts::filter_production_scripts(all_scripts)
     } else {
         all_scripts.clone()

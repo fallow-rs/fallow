@@ -5,6 +5,7 @@
 )]
 
 use fallow_engine::duplicates::EngineCloneMetadata;
+use fallow_output::DeadCodeNextStepsInputFlags;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -73,14 +74,11 @@ fn api_check_json_document(
             extras: fallow_output::json_output::CheckJsonExtraOutputs::default(),
             workspace_diagnostics: Vec::new(),
             next_steps: build_dead_code_next_steps(DeadCodeNextStepsInput {
-                suggestions_enabled: true,
+                flags: DeadCodeNextStepsInputFlags::SUGGESTIONS_ENABLED,
                 results,
                 root,
-                offer_setup: false,
                 impact_digest: None,
                 workspace_ref: None,
-                audit_changed: false,
-                has_external_plugins: false,
                 baseline_recheck: None,
                 command: "dead-code",
             }),

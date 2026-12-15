@@ -275,7 +275,7 @@ pub(crate) fn prepare_analysis_discovery(config: &ResolvedConfig) -> AnalysisDis
         &config.root,
         &workspaces,
         &config.ignore_patterns,
-        config.quiet,
+        config.quiet(),
     );
 
     let root_pkg = fallow_config::load_dir_package_json(&config.root);

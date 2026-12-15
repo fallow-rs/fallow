@@ -212,6 +212,10 @@ impl Request {
 /// false (fail-closed rule 4).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The protocol defines separate fields for these values"
+)]
 pub struct Capabilities {
     pub per_test_attribution: bool,
     pub test_filter: bool,

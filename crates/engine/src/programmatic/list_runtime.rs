@@ -20,19 +20,27 @@ use fallow_output::{
 
 type ProgrammaticResult<T> = Result<T, ProgrammaticError>;
 
+fallow_types::flag_set! {
+    /// Flags for [`ProjectInfoOptions`].
+    pub struct ProjectInfoFlags {
+        /// Include the resolved entry points in the output.
+        ENTRY_POINTS,
+        /// Include the discovered file list in the output.
+        FILES,
+        /// Include the detected plugin names in the output.
+        PLUGINS,
+        /// Include the boundaries listing in the output.
+        BOUNDARIES,
+    }
+}
+
 /// Options for MCP/project metadata listing through the programmatic API.
 #[derive(Debug, Clone, Default)]
 pub struct ProjectInfoOptions {
     /// Shared analysis options: root, config path, and cache behavior.
     pub analysis: AnalysisOptions,
-    /// Include the resolved entry points in the output.
-    pub entry_points: bool,
-    /// Include the discovered file list in the output.
-    pub files: bool,
-    /// Include the detected plugin names in the output.
-    pub plugins: bool,
-    /// Include the boundaries listing in the output.
-    pub boundaries: bool,
+    /// Flags for this request.
+    pub flags: ProjectInfoFlags,
 }
 
 /// Options for `fallow list --boundaries` through the programmatic API.
@@ -275,7 +283,8 @@ pub fn run_project_info(
             })
             .unwrap_or_default();
         let boundaries = options
-            .boundaries
+            .flags
+            .contains(ProjectInfoFlags::BOUNDARIES)
             .then(|| boundary_data_to_output(&compute_boundary_data(config, discovered_ref)));
         let workspaces = if show_all {
             Some(collect_workspace_output(
@@ -311,8 +320,11 @@ fn project_info_discovered_files(
     session: &crate::session::AnalysisSession,
     changed_files: Option<&rustc_hash::FxHashSet<PathBuf>>,
 ) -> Option<Vec<DiscoveredFile>> {
-    let needs_discovery =
-        options.files || options.entry_points || options.boundaries || options.plugins || show_all;
+    let needs_discovery = options.flags.contains(ProjectInfoFlags::FILES)
+        || options.flags.contains(ProjectInfoFlags::ENTRY_POINTS)
+        || options.flags.contains(ProjectInfoFlags::BOUNDARIES)
+        || options.flags.contains(ProjectInfoFlags::PLUGINS)
+        || show_all;
     needs_discovery.then(|| scoped_discovered_files(session.files(), changed_files))
 }
 
@@ -340,7 +352,10 @@ fn load_list_session(
 }
 
 const fn project_info_should_show_all(options: &ProjectInfoOptions) -> bool {
-    !options.entry_points && !options.files && !options.plugins && !options.boundaries
+    !options.flags.contains(ProjectInfoFlags::ENTRY_POINTS)
+        && !options.flags.contains(ProjectInfoFlags::FILES)
+        && !options.flags.contains(ProjectInfoFlags::PLUGINS)
+        && !options.flags.contains(ProjectInfoFlags::BOUNDARIES)
 }
 
 fn collect_plugins(
@@ -348,7 +363,7 @@ fn collect_plugins(
     show_all: bool,
     plugin_result: Option<&crate::plugins::AggregatedPluginResult>,
 ) -> Option<Vec<String>> {
-    if options.plugins || show_all {
+    if options.flags.contains(ProjectInfoFlags::PLUGINS) || show_all {
         plugin_result.map(|plugin_result| plugin_result.active_plugins().to_vec())
     } else {
         None
@@ -361,7 +376,7 @@ fn collect_files(
     discovered: Option<&[DiscoveredFile]>,
     root: &Path,
 ) -> Option<Vec<String>> {
-    if options.files || show_all {
+    if options.flags.contains(ProjectInfoFlags::FILES) || show_all {
         discovered.map(|files| {
             files
                 .iter()
@@ -381,16 +396,22 @@ fn collect_inventory(
     options: &ProjectInfoOptions,
     show_all: bool,
 ) -> ProgrammaticResult<Option<crate::list_inventory::ListingInventory>> {
-    if !(options.plugins || options.entry_points || show_all) {
+    if !(options.flags.contains(ProjectInfoFlags::PLUGINS)
+        || options.flags.contains(ProjectInfoFlags::ENTRY_POINTS)
+        || show_all)
+    {
         return Ok(None);
     }
-    crate::list_inventory::collect_listing_inventory(session, options.entry_points || show_all)
-        .map(Some)
-        .map_err(|err| {
-            ProgrammaticError::new(err.message(), 2)
-                .with_code("FALLOW_PLUGIN_REGEX_FAILED")
-                .with_context("project_info.plugins")
-        })
+    crate::list_inventory::collect_listing_inventory(
+        session,
+        options.flags.contains(ProjectInfoFlags::ENTRY_POINTS) || show_all,
+    )
+    .map(Some)
+    .map_err(|err| {
+        ProgrammaticError::new(err.message(), 2)
+            .with_code("FALLOW_PLUGIN_REGEX_FAILED")
+            .with_context("project_info.plugins")
+    })
 }
 
 /// Keep the entry points inside the changed-file scope, the way the listed
@@ -797,12 +818,12 @@ mod tests {
 
         let output = serialize_project_info_programmatic_json(
             run_project_info(&ProjectInfoOptions {
+                flags: crate::programmatic::ProjectInfoFlags::empty(),
                 analysis: AnalysisOptions {
                     root: Some(project.path().to_path_buf()),
                     no_cache: true,
                     ..AnalysisOptions::default()
                 },
-                ..ProjectInfoOptions::default()
             })
             .expect("project info should run"),
         )
@@ -821,12 +842,12 @@ mod tests {
         std::fs::write(project.path().join("package.json"), "{").expect("write package");
 
         let err = run_project_info(&ProjectInfoOptions {
+            flags: crate::programmatic::ProjectInfoFlags::empty(),
             analysis: AnalysisOptions {
                 root: Some(project.path().to_path_buf()),
                 no_cache: true,
                 ..AnalysisOptions::default()
             },
-            ..ProjectInfoOptions::default()
         })
         .expect_err("malformed root package.json must fail project info");
 
@@ -861,12 +882,12 @@ mod tests {
 
         let output = serialize_project_info_programmatic_json(
             run_project_info(&ProjectInfoOptions {
+                flags: crate::programmatic::ProjectInfoFlags::empty(),
                 analysis: AnalysisOptions {
                     root: Some(project.path().to_path_buf()),
                     no_cache: true,
                     ..AnalysisOptions::default()
                 },
-                ..ProjectInfoOptions::default()
             })
             .expect("project info should run"),
         )
@@ -912,12 +933,12 @@ mod tests {
 
         let output = serialize_project_info_programmatic_json(
             run_project_info(&ProjectInfoOptions {
+                flags: crate::programmatic::ProjectInfoFlags::empty(),
                 analysis: AnalysisOptions {
                     root: Some(root.to_path_buf()),
                     no_cache: true,
                     ..AnalysisOptions::default()
                 },
-                ..ProjectInfoOptions::default()
             })
             .expect("project info should run"),
         )
@@ -957,9 +978,7 @@ mod tests {
         let project_info = serialize_project_info_programmatic_json(
             run_project_info(&ProjectInfoOptions {
                 analysis: analysis.clone(),
-                files: true,
-                boundaries: true,
-                ..ProjectInfoOptions::default()
+                flags: ProjectInfoFlags::FILES.with(ProjectInfoFlags::BOUNDARIES),
             })
             .expect("project info should run"),
         )

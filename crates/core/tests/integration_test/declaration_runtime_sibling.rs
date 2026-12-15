@@ -29,7 +29,9 @@ fn unused_names_in(results: &AnalysisResults, file: &str) -> Vec<String> {
 fn declaration_sibling_exports_are_credited_by_runtime_imports() {
     let root = fixture_path("declaration-runtime-sibling");
     let mut config = create_config(root);
-    config.include_entry_exports = true;
+    config.runtime = config
+        .runtime
+        .with(fallow_config::ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
 
     let results = crate::run(&config).expect("analysis should succeed");
 

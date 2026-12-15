@@ -1,3 +1,4 @@
+use crate::visitor::VisitorFlags;
 use oxc_ast::ast::*;
 
 use fallow_types::extract::{
@@ -274,7 +275,7 @@ impl ModuleInfoExtractor {
     /// Record the local name of each value import of `href` from React
     /// Router.
     pub(super) fn record_react_router_href_bindings(&mut self, program: &Program<'_>) {
-        if self.skip_security {
+        if self.flags.contains(VisitorFlags::SKIP_SECURITY) {
             return;
         }
         for statement in &program.body {
@@ -299,7 +300,7 @@ impl ModuleInfoExtractor {
     }
 
     pub(super) fn record_sanitizer_function_declaration(&mut self, function: &Function<'_>) {
-        if self.skip_security {
+        if self.flags.contains(VisitorFlags::SKIP_SECURITY) {
             return;
         }
         let (Some(id), Some(body)) = (function.id.as_ref(), function.body.as_deref()) else {
@@ -319,7 +320,7 @@ impl ModuleInfoExtractor {
         declarator: &VariableDeclarator<'_>,
         init: &Expression<'_>,
     ) {
-        if self.skip_security || !self.is_module_scope() {
+        if self.flags.contains(VisitorFlags::SKIP_SECURITY) || !self.is_module_scope() {
             return;
         }
         let BindingPattern::BindingIdentifier(id) = &declarator.id else {
@@ -375,7 +376,7 @@ impl ModuleInfoExtractor {
         local: &str,
         is_type_only: bool,
     ) {
-        if !self.skip_security
+        if !self.flags.contains(VisitorFlags::SKIP_SECURITY)
             && !is_type_only
             && self.is_module_scope()
             && is_dompurify_source(source)
@@ -389,7 +390,10 @@ impl ModuleInfoExtractor {
         declarator: &VariableDeclarator<'_>,
         source: &str,
     ) {
-        if self.skip_security || !self.is_module_scope() || !is_dompurify_source(source) {
+        if self.flags.contains(VisitorFlags::SKIP_SECURITY)
+            || !self.is_module_scope()
+            || !is_dompurify_source(source)
+        {
             return;
         }
         if let BindingPattern::BindingIdentifier(id) = &declarator.id {
@@ -551,7 +555,7 @@ impl ModuleInfoExtractor {
     }
 
     pub(super) fn record_fail_closed_guard_after_statement(&mut self, stmt: &Statement<'_>) {
-        if self.skip_security {
+        if self.flags.contains(VisitorFlags::SKIP_SECURITY) {
             return;
         }
         let Statement::IfStatement(if_stmt) = stmt else {

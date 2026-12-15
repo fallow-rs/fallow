@@ -13,6 +13,7 @@
 //! did not run each covering test, so it is no survivor, and the result
 //! cache does not store it.
 
+use crate::mutation::scheduler::AttemptFlags;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -221,7 +222,7 @@ impl Phase<'_> {
         let (mut ran, mut rest) = (Vec::new(), job.tests.clone());
         let (mut spent_ms, mut survived) = (0_u64, false);
         let mut merged = Attempt::decided(MutantStatus::NoCoverage, None, None);
-        merged.kill_matrix_complete = true;
+        merged.flags = merged.flags.with(AttemptFlags::KILL_MATRIX_COMPLETE);
         let mut budget_ms = cap.cap_ms;
         let mut capped = None;
         loop {
@@ -258,29 +259,36 @@ impl Phase<'_> {
             // partial survivor (#6118).
             merged.status = MutantStatus::Pending;
             merged.dropped_tests.clear();
-            merged.kill_matrix_complete = false;
-            merged.settled = false;
+            merged.flags = merged.flags.without(AttemptFlags::KILL_MATRIX_COMPLETE);
+            merged.flags = merged.flags.without(AttemptFlags::SETTLED);
             merged.capped = Some(Box::new(facts));
             return Ok((job.clone(), merged));
         }
         if survived && continues(merged.status) {
             merged.status = MutantStatus::Survived;
-            merged.settled = false;
+            merged.flags = merged.flags.without(AttemptFlags::SETTLED);
         }
         if rest.is_empty() {
             return Ok((job.clone(), merged));
         }
-        merged.kill_matrix_complete = false;
+        merged.flags = merged.flags.without(AttemptFlags::KILL_MATRIX_COMPLETE);
         if let Ok(mut covering) = cap.covering.lock() {
             covering.insert(job.id.clone(), job.tests.clone());
         }
         let mut partial = narrowed(self.facts, job, ran);
-        partial.partial_stages = true;
+        partial.flags = partial
+            .flags
+            .with(crate::mutation::scheduler::JobFlags::PARTIAL_STAGES);
         // The full key covers the unrun tests in `rest`. Outside
         // `--kill-matrix`, a kill in the ran stages holds regardless of
         // `rest`. A timeout or a `--kill-matrix` run leaves `rest` unchecked,
         // so it must not store under the full key (#6147).
-        if merged.status != MutantStatus::Killed || self.config.kill_matrix {
+        if merged.status != MutantStatus::Killed
+            || self
+                .config
+                .flags
+                .contains(crate::mutation::scheduler::ScheduleConfigFlags::KILL_MATRIX)
+        {
             partial.cache_key = None;
         }
         Ok((partial, merged))
@@ -300,9 +308,19 @@ fn merge(merged: Attempt, stage: Attempt) -> Attempt {
     Attempt {
         killing_tests,
         dropped_tests,
-        kill_matrix_complete: merged.kill_matrix_complete && stage.kill_matrix_complete,
+        flags: stage
+            .flags
+            .with_value(
+                AttemptFlags::KILL_MATRIX_COMPLETE,
+                merged.flags.contains(AttemptFlags::KILL_MATRIX_COMPLETE)
+                    && stage.flags.contains(AttemptFlags::KILL_MATRIX_COMPLETE),
+            )
+            .with_value(
+                AttemptFlags::UNCHECKED_TESTS,
+                merged.flags.contains(AttemptFlags::UNCHECKED_TESTS)
+                    || stage.flags.contains(AttemptFlags::UNCHECKED_TESTS),
+            ),
         issue: stage.issue.or(merged.issue),
-        unchecked_tests: merged.unchecked_tests || stage.unchecked_tests,
         ..stage
     }
 }

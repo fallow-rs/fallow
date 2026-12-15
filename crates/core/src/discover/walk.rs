@@ -294,7 +294,7 @@ fn report_missing_node_modules(config: &ResolvedConfig) -> Vec<WorkspaceDiagnost
     let Some(diagnostic) = fallow_config::missing_node_modules_diagnostic(&config.root) else {
         return Vec::new();
     };
-    if !config.quiet
+    if !config.quiet()
         && should_emit_note_once(format!("node-modules-missing::{}", config.root.display()))
     {
         tracing::warn!("fallow: {}", diagnostic.message);
@@ -326,7 +326,7 @@ fn report_skipped_large_files(
     let mut sorted: Vec<SizedFile> = skipped.to_vec();
     sorted.sort_unstable_by_key(|f| std::cmp::Reverse(f.1));
     let count = skipped.len();
-    if !config.quiet
+    if !config.quiet()
         && should_emit_note_once(format!(
             "skip::{}::{count}::{}",
             config.root.display(),
@@ -368,7 +368,7 @@ fn report_skipped_minified_files(
     let mut sorted: Vec<SizedFile> = skipped.to_vec();
     sorted.sort_unstable_by_key(|f| std::cmp::Reverse(f.1));
     let count = skipped.len();
-    if !config.quiet
+    if !config.quiet()
         && should_emit_note_once(format!(
             "minified::{}::{count}::{}",
             config.root.display(),
@@ -633,7 +633,7 @@ fn report_skipped_source_dotdirs(
         .collect();
 
     let count = reportable.len();
-    if !config.quiet
+    if !config.quiet()
         && should_emit_note_once(format!(
             "dotdir::{}::{count}::{}",
             config.root.display(),
@@ -730,7 +730,7 @@ fn build_largest_files_note(root: &Path, files: &[DiscoveredFile]) -> Option<Str
 /// hang at the parse stage is diagnosable (issue #1086). Visible before the
 /// expensive parse begins, so it survives a subsequent crash.
 fn note_largest_files(config: &ResolvedConfig, files: &[DiscoveredFile]) {
-    if config.quiet {
+    if config.quiet() {
         return;
     }
     if let Some(message) = build_largest_files_note(&config.root, files)
@@ -1076,7 +1076,7 @@ fn build_source_walk_builder(
     let sink = Arc::clone(skipped_dotdirs);
     let root = config.root.clone();
     let ignore_patterns = config.ignore_patterns.clone();
-    let file_types = walk_file_types(!config.production);
+    let file_types = walk_file_types(!config.production());
     let mut walk_builder = fallow_config::parallel_walk_builder(&config.root, move |entry| {
         if walk_skips_file(file_types, entry)
             && !bin_scripts.admits(
@@ -1196,7 +1196,7 @@ pub fn discover_files_config_candidates_and_diagnostics(
 ) -> DiscoveredSources {
     let _span = tracing::info_span!("discover_files").entered();
 
-    let capture_config = !config.production;
+    let capture_config = !config.production();
     let skipped_dotdirs: SkippedDotdirSink = Arc::new(Mutex::new(Vec::new()));
     let walk_builder = build_source_walk_builder(
         config,

@@ -4,6 +4,10 @@ use super::*;
 
 #[derive(clap::Args)]
 #[group(skip)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "clap needs one field per command line flag"
+)]
 pub struct HealthArgs {
     /// Maximum cyclomatic complexity threshold (overrides the config file).
     #[arg(long, help_heading = "Detection")]
@@ -295,6 +299,10 @@ pub struct HealthArgs {
 
 #[derive(clap::Args)]
 #[group(skip)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "clap needs one field per command line flag"
+)]
 pub struct AuditArgs {
     /// Run dead-code analysis in production mode for this audit.
     #[arg(long = "production-dead-code", help_heading = "Scope")]

@@ -27,7 +27,9 @@ impl ModuleInfoExtractor {
     pub(super) fn record_mobx_annotation_members(&mut self, call: &CallExpression<'_>) {
         if self.class_scope_stack.is_empty()
             || self.independent_this_depth > 0
-            || self.in_static_method
+            || self
+                .flags
+                .contains(crate::visitor::VisitorFlags::IN_STATIC_METHOD)
         {
             return;
         }

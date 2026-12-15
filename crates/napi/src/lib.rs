@@ -9,6 +9,8 @@
 
 use fallow_engine::duplicates::EngineCloneMetadata;
 use fallow_engine::programmatic as api;
+use fallow_engine::programmatic::ArchitectureFlags;
+use fallow_engine::programmatic::ComplexityFlags;
 use fallow_engine::programmatic::run::{EnvSnapshot, HostInputs, Surface};
 use napi::bindgen_prelude::{AsyncTask, JsObjectValue, ToNapiValue, Unknown};
 use napi::{Env, ScopedTask, Status};
@@ -501,7 +503,11 @@ impl ToApiOptions for ArchitectureOptions {
     fn to_api(self, env: EnvSnapshot) -> napi::Result<api::ArchitectureOptions> {
         let value = self;
         Ok(api::ArchitectureOptions {
-            shared_state: false,
+            flags: fallow_types::flag_set!(ArchitectureFlags {
+                CYCLES: value.cycles.unwrap_or(false),
+                BOUNDARIES: value.boundaries.unwrap_or(false),
+                POLICY: value.policy.unwrap_or(false),
+            }),
             analysis: map_common_options(
                 CommonOptionsInput {
                     root: value.root,
@@ -527,9 +533,6 @@ impl ToApiOptions for ArchitectureOptions {
                 .into_iter()
                 .map(std::path::PathBuf::from)
                 .collect(),
-            cycles: value.cycles.unwrap_or(false),
-            boundaries: value.boundaries.unwrap_or(false),
-            policy: value.policy.unwrap_or(false),
         })
     }
 }
@@ -717,24 +720,24 @@ impl ToApiOptions for ComplexityOptions {
             max_file_lines: value.max_file_lines,
             top: value.top.map(|n| n as usize),
             sort: parse_complexity_sort(value.sort)?,
-            complexity_breakdown: value.complexity_breakdown.unwrap_or(false),
-            complexity: value.complexity.unwrap_or(false),
-            file_scores: value.file_scores.unwrap_or(false),
-            coverage_gaps: value.coverage_gaps.unwrap_or(false),
-            config_activates_coverage_gaps: false,
-            hotspots: value.hotspots.unwrap_or(false),
-            ownership: value.ownership.unwrap_or(false),
+            flags: fallow_types::flag_set!(ComplexityFlags {
+                COMPLEXITY_BREAKDOWN: value.complexity_breakdown.unwrap_or(false),
+                COMPLEXITY: value.complexity.unwrap_or(false),
+                FILE_SCORES: value.file_scores.unwrap_or(false),
+                COVERAGE_GAPS: value.coverage_gaps.unwrap_or(false),
+                HOTSPOTS: value.hotspots.unwrap_or(false),
+                OWNERSHIP: value.ownership.unwrap_or(false),
+                TARGETS: value.targets.unwrap_or(false),
+                CSS: value.css.unwrap_or(false),
+                CSS_DEEP: value.css_deep.unwrap_or(false),
+                SCORE: value.score.unwrap_or(false),
+            }),
             ownership_emails: parse_ownership_email_mode(value.ownership_emails)?,
-            targets: value.targets.unwrap_or(false),
-            css: value.css.unwrap_or(false),
-            css_deep: value.css_deep.unwrap_or(false),
             effort: parse_target_effort(value.effort)?,
-            score: value.score.unwrap_or(false),
             since: value.since,
             min_commits: value.min_commits,
             coverage: value.coverage.map(std::path::PathBuf::from),
             coverage_root: value.coverage_root.map(std::path::PathBuf::from),
-            coverage_relocated: false,
         })
     }
 }
@@ -1012,6 +1015,7 @@ mod run_parity_tests;
 
 #[cfg(test)]
 mod tests {
+    use fallow_engine::programmatic::ComplexityFlags;
     use std::path::Path;
 
     use super::*;
@@ -1374,21 +1378,25 @@ mod tests {
         assert_eq!(options.max_file_lines, Some(500));
         assert_eq!(options.top, Some(5));
         assert!(matches!(options.sort, api::ComplexitySort::Severity));
-        assert!(options.complexity_breakdown);
-        assert!(options.complexity);
-        assert!(options.file_scores);
-        assert!(options.coverage_gaps);
-        assert!(options.hotspots);
-        assert!(options.ownership);
+        assert!(
+            options
+                .flags
+                .contains(ComplexityFlags::COMPLEXITY_BREAKDOWN)
+        );
+        assert!(options.flags.contains(ComplexityFlags::COMPLEXITY));
+        assert!(options.flags.contains(ComplexityFlags::FILE_SCORES));
+        assert!(options.flags.contains(ComplexityFlags::COVERAGE_GAPS));
+        assert!(options.flags.contains(ComplexityFlags::HOTSPOTS));
+        assert!(options.flags.contains(ComplexityFlags::OWNERSHIP));
         assert!(matches!(
             options.ownership_emails,
             Some(api::OwnershipEmailMode::Hash)
         ));
-        assert!(options.targets);
-        assert!(options.css);
-        assert!(options.css_deep);
+        assert!(options.flags.contains(ComplexityFlags::TARGETS));
+        assert!(options.flags.contains(ComplexityFlags::CSS));
+        assert!(options.flags.contains(ComplexityFlags::CSS_DEEP));
         assert!(matches!(options.effort, Some(api::TargetEffort::High)));
-        assert!(options.score);
+        assert!(options.flags.contains(ComplexityFlags::SCORE));
         assert_eq!(options.since.as_deref(), Some("90d"));
         assert_eq!(options.min_commits, Some(3));
         assert_eq!(

@@ -6,6 +6,7 @@ use crate::extract::{
 use crate::graph::{ExportNamespace, ExportSymbol, ModuleGraph, ReferenceKind, SymbolReference};
 use crate::resolve::{ResolveResult, ResolvedImport, ResolvedModule, ResolvedReExport};
 use crate::suppress::Suppression;
+use fallow_config::ResolvedConfigFlags;
 use oxc_span::Span;
 use std::path::PathBuf;
 
@@ -1931,7 +1932,7 @@ fn unused_exports_include_entry_exports_flag() {
     graph.modules_mut()[0].exports = vec![make_export("main", 10, 20)];
 
     let config_off = test_config();
-    assert!(!config_off.include_entry_exports);
+    assert!(!config_off.include_entry_exports());
     let suppressions = SuppressionContext::empty();
     let (exports_off, _, _stale) = find_unused_exports(
         &graph,
@@ -1947,7 +1948,9 @@ fn unused_exports_include_entry_exports_flag() {
     );
 
     let mut config_on = test_config();
-    config_on.include_entry_exports = true;
+    config_on.runtime = config_on
+        .runtime
+        .with(ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
     let (exports_on, _, _stale) = find_unused_exports(
         &graph,
         &[],

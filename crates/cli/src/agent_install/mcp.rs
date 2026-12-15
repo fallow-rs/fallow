@@ -20,6 +20,7 @@
 //! Anything else is foreign and is neither replaced nor removed without
 //! `--force`.
 
+use crate::agent_install::CtxFlags;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -338,7 +339,7 @@ fn target_file(ctx: &Ctx, harness: Harness) -> Result<PathBuf, String> {
         Harness::Claude => Ok(ctx.root.join(CLAUDE_PROJECT_FILE)),
         Harness::Cursor => Ok(ctx.scope_base()?.join(CURSOR_FILE)),
         Harness::Codex => {
-            if ctx.user
+            if ctx.flags.contains(CtxFlags::USER)
                 && let Some(codex_home) = std::env::var_os("CODEX_HOME")
             {
                 return Ok(PathBuf::from(codex_home).join("config.toml"));
@@ -370,14 +371,14 @@ fn install_for(
             StepReport::new(Some(harness), Step::Mcp, StepStatus::Skipped, ctx.scope())
                 .path(ctx, &path)
                 .reason(Reason::McpEntryUnavailable)
-                .detail(if ctx.user {
+                .detail(if ctx.flags.contains(CtxFlags::USER) {
                     NO_USER_LAUNCHER_DETAIL
                 } else {
                     NO_LAUNCHER_DETAIL
                 }),
         ];
     };
-    if harness == Harness::Claude && ctx.user {
+    if harness == Harness::Claude && ctx.flags.contains(CtxFlags::USER) {
         let env = if skills_on_disk {
             format!("-e {MCP_SKILLS_ENV}={MCP_SKILLS_OFF} ")
         } else {
@@ -442,7 +443,7 @@ fn uninstall_for(ctx: &Ctx, harness: Harness) -> Vec<StepReport> {
     };
     match harness {
         Harness::Claude => {
-            if ctx.user {
+            if ctx.flags.contains(CtxFlags::USER) {
                 return vec![manual_claude_user_step(ctx, Mode::Uninstall)];
             }
             vec![
@@ -469,7 +470,11 @@ fn manual_claude_user_step(ctx: &Ctx, mode: Mode) -> StepReport {
     .reason(Reason::ManualCommand)
     .detail(format!(
         "fallow does not edit ~/.claude.json; run `claude mcp {verb} --scope user {SERVER_KEY}`{}",
-        if ctx.dry_run { " (dry run)" } else { "" }
+        if ctx.flags.contains(CtxFlags::DRY_RUN) {
+            " (dry run)"
+        } else {
+            ""
+        }
     ))
 }
 
@@ -543,7 +548,13 @@ fn json_step(
     if let Some(link) = ctx.symlink_on([path, backup_path(path).as_path()]) {
         return base.symlinked(ctx, &link);
     }
-    let outcome = merge_json_server(path, "mcpServers", entry, ctx.dry_run, ctx.force);
+    let outcome = merge_json_server(
+        path,
+        "mcpServers",
+        entry,
+        ctx.flags.contains(CtxFlags::DRY_RUN),
+        ctx.flags.contains(CtxFlags::FORCE),
+    );
     outcome_report(base, outcome, ctx, path, Reason::InvalidJson)
 }
 
@@ -553,7 +564,7 @@ fn json_step(
 /// command the existing `fallow` entry runs.
 fn approval_after(ctx: &Ctx, json: &StepReport) -> StepReport {
     let managed = matches!(json.status, StepStatus::Written | StepStatus::Unchanged);
-    if managed || !ctx.approve {
+    if managed || !ctx.flags.contains(CtxFlags::APPROVE) {
         return approval_step(ctx, Mode::Install);
     }
     let path = ctx.root.join(CLAUDE_LOCAL_SETTINGS);
@@ -581,7 +592,7 @@ fn approval_step(ctx: &Ctx, mode: Mode) -> StepReport {
         Scope::Local,
     )
     .path(ctx, &path);
-    if mode == Mode::Install && !ctx.approve {
+    if mode == Mode::Install && !ctx.flags.contains(CtxFlags::APPROVE) {
         return base
             .with_status(StepStatus::Skipped)
             .reason(Reason::ApprovalNotRequested)
@@ -601,7 +612,12 @@ fn approval_step(ctx: &Ctx, mode: Mode) -> StepReport {
     } else {
         base
     };
-    match merge_enabled_server(&path, mode == Mode::Install, ctx.dry_run, ctx.force) {
+    match merge_enabled_server(
+        &path,
+        mode == Mode::Install,
+        ctx.flags.contains(CtxFlags::DRY_RUN),
+        ctx.flags.contains(CtxFlags::FORCE),
+    ) {
         Ok(ApprovalOutcome::File(FileOutcome::Changed)) => base.detail("enabledMcpjsonServers"),
         Ok(ApprovalOutcome::ClearedRejection) => base.detail(
             "enabledMcpjsonServers (also cleared an earlier rejection in disabledMcpjsonServers)",
@@ -627,7 +643,7 @@ fn codex_step(
     };
     let base =
         StepReport::new(Some(Harness::Codex), Step::Mcp, status, ctx.scope()).path(ctx, path);
-    let base = if command.is_some() && !ctx.user {
+    let base = if command.is_some() && !ctx.flags.contains(CtxFlags::USER) {
         base.detail(
             "applies once Codex trusts this project; the codex mcp add next action works immediately",
         )
@@ -637,7 +653,13 @@ fn codex_step(
     if let Some(link) = ctx.symlink_on([path, backup_path(path).as_path()]) {
         return base.symlinked(ctx, &link);
     }
-    let outcome = merge_codex(path, command, skills_on_disk, ctx.dry_run, ctx.force);
+    let outcome = merge_codex(
+        path,
+        command,
+        skills_on_disk,
+        ctx.flags.contains(CtxFlags::DRY_RUN),
+        ctx.flags.contains(CtxFlags::FORCE),
+    );
     outcome_report(base, outcome, ctx, path, Reason::InvalidToml)
 }
 

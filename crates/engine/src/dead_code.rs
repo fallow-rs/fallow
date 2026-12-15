@@ -261,17 +261,17 @@ fn analysis_fingerprint_for_version(config: &ResolvedConfig, version: &str) -> S
         ANALYSIS_FINGERPRINT_SCHEME,
         version,
         &config.detection_config_digest,
-        if config.production {
+        if config.production() {
             "production"
         } else {
             "all"
         },
-        if config.include_entry_exports {
+        if config.include_entry_exports() {
             "entry-exports"
         } else {
             "no-entry-exports"
         },
-        if config.show_cascade {
+        if config.show_cascade() {
             "cascade-shown"
         } else {
             "cascade-hidden"
@@ -779,7 +779,7 @@ pub fn apply_rule_severities(results: &mut AnalysisResults, config: &ResolvedCon
 /// does not make its findings visible again. `showCascade` keeps every
 /// finding.
 fn hide_cascade_findings(results: &mut AnalysisResults, config: &ResolvedConfig) {
-    if config.show_cascade {
+    if config.show_cascade() {
         return;
     }
     let reported = results.unused_files.iter().map(|f| &f.file.path);

@@ -2,28 +2,36 @@
 
 use crate::check::ArchitectureSelection;
 
+fallow_types::flag_set! {
+    /// Flags for [`AuditAnalysisSelection`].
+    pub struct AuditAnalysisSelectionFlags {
+        DEAD_CODE,
+        HEALTH,
+        DUPES,
+        /// `duplicates.enabled` is false, whatever the flags select.
+        DUPLICATES_OFF_IN_CONFIG,
+    }
+}
+
 /// The sub-analyses one audit runs, resolved from `--only`, `--skip` and the
 /// `audit.deadCode` / `audit.health` / `audit.dupes` config keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AuditAnalysisSelection {
-    pub dead_code: bool,
-    pub health: bool,
-    pub dupes: bool,
+    pub(crate) flags: AuditAnalysisSelectionFlags,
     /// Which dead-code findings stay in the report (`--only architecture`,
     /// `--skip architecture`).
     pub architecture: ArchitectureSelection,
-    /// `duplicates.enabled` is false, whatever the flags select.
-    pub duplicates_off_in_config: bool,
 }
 
 impl AuditAnalysisSelection {
     /// Every sub-analysis with every dead-code finding: the default.
     pub const ALL: Self = Self {
-        dead_code: true,
-        health: true,
-        dupes: true,
+        flags: fallow_types::flag_set!(AuditAnalysisSelectionFlags {
+            DEAD_CODE: true,
+            HEALTH: true,
+            DUPES: true,
+        }),
         architecture: ArchitectureSelection::All,
-        duplicates_off_in_config: false,
     };
 
     /// The cache-key label of the architecture selection.
@@ -38,7 +46,9 @@ impl AuditAnalysisSelection {
     /// Whether the dead-code and health sub-analyses run with every dead-code
     /// finding. The duplication sub-analysis can run or not.
     pub const fn is_full_without_dupes(self) -> bool {
-        self.dead_code && self.health && matches!(self.architecture, ArchitectureSelection::All)
+        self.flags.contains(AuditAnalysisSelectionFlags::DEAD_CODE)
+            && self.flags.contains(AuditAnalysisSelectionFlags::HEALTH)
+            && matches!(self.architecture, ArchitectureSelection::All)
     }
 
     /// Whether a run with this selection writes an Impact record. The audit
@@ -51,6 +61,10 @@ impl AuditAnalysisSelection {
     /// did not execute duplication credits no clone group as resolved and
     /// keeps the clone groups that an earlier run stored.
     pub const fn records_impact(self) -> bool {
-        self.is_full_without_dupes() && (self.dupes || self.duplicates_off_in_config)
+        self.is_full_without_dupes()
+            && (self.flags.contains(AuditAnalysisSelectionFlags::DUPES)
+                || self
+                    .flags
+                    .contains(AuditAnalysisSelectionFlags::DUPLICATES_OFF_IN_CONFIG))
     }
 }

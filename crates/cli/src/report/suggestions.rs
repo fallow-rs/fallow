@@ -5,6 +5,8 @@
 //! toggles, project setup state, git refs, and changed-branch applicability.
 
 use fallow_engine::duplicates::EngineCloneMetadata;
+use fallow_output::CombinedNextStepsInputFlags;
+use fallow_output::DeadCodeNextStepsInputFlags;
 use std::path::Path;
 
 use fallow_output::dupes_output::DupesReportPayload;
@@ -169,14 +171,16 @@ pub fn build_check_next_steps(
     // so the `recheck-baseline` step reruns the command that ran.
     let loaded_baseline = crate::output_runtime::loaded_baseline_for(command);
     build_dead_code_next_steps_contract(DeadCodeNextStepsInput {
-        suggestions_enabled: suggestions_enabled(),
+        flags: fallow_types::flag_set!(DeadCodeNextStepsInputFlags {
+            SUGGESTIONS_ENABLED: suggestions_enabled(),
+            OFFER_SETUP: offer_setup,
+            AUDIT_CHANGED: audit_changed_applicable(root),
+            HAS_EXTERNAL_PLUGINS: has_external_plugins(root),
+        }),
         results,
         root,
-        offer_setup,
         impact_digest: digest.map(impact_counts),
         workspace_ref: workspace_ref.as_deref(),
-        audit_changed: audit_changed_applicable(root),
-        has_external_plugins: has_external_plugins(root),
         baseline_recheck: loaded_baseline.as_ref().and_then(baseline_recheck_input),
         command,
     })
@@ -305,17 +309,19 @@ pub fn build_combined_next_steps(
     // one shape that loaded a baseline and offered no way to judge it.
     let loaded_baseline = crate::output_runtime::loaded_baseline_for("dead-code");
     build_combined_next_steps_contract(&CombinedNextStepsInput {
-        suggestions_enabled: suggestions_enabled(),
-        has_dead_code_findings: results.is_some_and(|r| r.total_issues() > 0),
+        flags: fallow_types::flag_set!(CombinedNextStepsInputFlags {
+            SUGGESTIONS_ENABLED: suggestions_enabled(),
+            HAS_DEAD_CODE_FINDINGS: results.is_some_and(|r| r.total_issues() > 0),
+            HAS_COMPLEXITY_FINDINGS: health.is_some_and(|h| !h.findings.is_empty()),
+            OFFER_SETUP: offer_setup,
+            AUDIT_CHANGED: audit_changed_applicable(root),
+            HAS_EXTERNAL_PLUGINS: has_external_plugins(root),
+            HAS_UNUSED_FILES: results.is_some_and(|r| !r.unused_files.is_empty()),
+        }),
         trace_unused_export: results.and_then(|r| trace_unused_export_input(r, root)),
         workspace_ref: workspace_ref.as_deref(),
         clone_fingerprints: &clone_fingerprints,
-        has_complexity_findings: health.is_some_and(|h| !h.findings.is_empty()),
-        offer_setup,
         impact_digest: digest.map(impact_counts),
-        audit_changed: audit_changed_applicable(root),
-        has_external_plugins: has_external_plugins(root),
-        has_unused_files: results.is_some_and(|r| !r.unused_files.is_empty()),
         baseline_recheck: loaded_baseline.as_ref().and_then(baseline_recheck_input),
     })
 }
@@ -651,9 +657,21 @@ mod tests {
             None,
         );
 
-        assert!(input.suggestions_enabled);
-        assert!(input.has_findings);
-        assert!(input.offer_setup);
+        assert!(
+            input
+                .flags
+                .contains(fallow_output::HealthNextStepsInputFlags::SUGGESTIONS_ENABLED)
+        );
+        assert!(
+            input
+                .flags
+                .contains(fallow_output::HealthNextStepsInputFlags::HAS_FINDINGS)
+        );
+        assert!(
+            input
+                .flags
+                .contains(fallow_output::HealthNextStepsInputFlags::OFFER_SETUP)
+        );
         assert_eq!(
             input.impact_digest,
             Some(ImpactDigestCounts {

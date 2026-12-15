@@ -29,7 +29,7 @@ pub fn consumer_checked_entries(
     files: &[DiscoveredFile],
     workspaces: &[WorkspaceInfo],
 ) -> FxHashSet<FileId> {
-    if !config.include_entry_exports && !config.workspace_settings.any_include_entry_exports() {
+    if !config.include_entry_exports() && !config.workspace_settings.any_include_entry_exports() {
         return FxHashSet::default();
     }
     config.workspace_settings.bind(&config.root, workspaces);

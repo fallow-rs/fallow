@@ -16,6 +16,8 @@
 //! keeps the loop timeout: a new companion can take tests that a control
 //! run must prove first. After the time budget, the follow-up does not run.
 
+use crate::mutation::scheduler::AttemptFlags;
+use crate::mutation::scheduler::JobFlags;
 use std::time::Duration;
 
 use fallow_output::MutantStatus;
@@ -66,10 +68,12 @@ impl Worker<'_> {
             return attempt;
         }
         if self.link.is_none() || reserve::expired(self.config) {
-            attempt.unchecked_tests = true;
+            attempt.flags = attempt.flags.with(AttemptFlags::UNCHECKED_TESTS);
             return attempt;
         }
-        if !caps.hot_switch || (job.static_mutant && !caps.fresh_modules_per_run) {
+        if !caps.hot_switch
+            || (job.flags.contains(JobFlags::STATIC_MUTANT) && !caps.fresh_modules_per_run)
+        {
             self.reload();
         }
         let request = Request::Run(RunRequest {
@@ -79,24 +83,26 @@ impl Worker<'_> {
             loop_budget_ms: Some(job.loop_budget_ms),
             bail: true,
             worker_mode,
-            isolate_passing_batches: job.isolate_passing_batches,
+            isolate_passing_batches: job.flags.contains(JobFlags::ISOLATE_PASSING_BATCHES),
         });
         let watchdog = Duration::from_millis(job.watchdog_ms());
         let Some(link) = self.link.as_mut() else {
-            attempt.unchecked_tests = true;
+            attempt.flags = attempt.flags.with(AttemptFlags::UNCHECKED_TESTS);
             return attempt;
         };
         let Ok(Response::Run(result)) = link.request(&request, watchdog) else {
             self.reset();
-            attempt.unchecked_tests = true;
+            attempt.flags = attempt.flags.with(AttemptFlags::UNCHECKED_TESTS);
             return attempt;
         };
         let evidence = self.memo.modes.classified(job, rest, &result);
         let AttemptEvidence::TestFailed { killer, kind } = evidence else {
-            attempt.unchecked_tests |= matches!(
+            if matches!(
                 evidence,
                 AttemptEvidence::Fault(_) | AttemptEvidence::HostFailure
-            );
+            ) {
+                attempt.flags.insert(AttemptFlags::UNCHECKED_TESTS);
+            }
             return attempt;
         };
         let duration_ms = attempt
@@ -107,7 +113,10 @@ impl Worker<'_> {
         Attempt {
             failure_kind: kind,
             dropped_tests: attempt.dropped_tests,
-            isolated_after_pass: result.isolated_after_pass,
+            flags: decided.flags.with_value(
+                AttemptFlags::ISOLATED_AFTER_PASS,
+                result.isolated_after_pass,
+            ),
             ..decided
         }
     }

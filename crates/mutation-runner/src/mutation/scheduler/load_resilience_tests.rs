@@ -5,6 +5,7 @@
 //!    kill runs a control check on the failing test and repeats under the
 //!    mutant before being accepted and cached.
 
+use crate::mutation::scheduler::MutantOutcomeFlags;
 use std::sync::atomic::AtomicUsize;
 
 use super::*;
@@ -106,7 +107,7 @@ fn an_unsettled_timeout_whose_doubled_retry_survives_confirms_as_survived() {
 
     let result = &outcome.results["m1"];
     assert_eq!(result.status, MutantStatus::Survived);
-    assert!(result.retried);
+    assert!(result.flags.contains(MutantOutcomeFlags::RETRIED));
     let statuses: Vec<MutantStatus> = result.attempts.iter().map(|a| a.status).collect();
     assert_eq!(
         statuses,
@@ -163,7 +164,7 @@ fn a_watchdog_timeout_whose_retry_survives_widens_confirmation_and_can_kill_with
     let result = &outcome.results["m1"];
     assert_eq!(result.status, MutantStatus::Killed);
     assert_eq!(result.killed_by.as_deref(), Some(tid("t2_extra").as_str()));
-    assert!(result.retried);
+    assert!(result.flags.contains(MutantOutcomeFlags::RETRIED));
     let runs = spawner.runs();
     assert_eq!(runs.len(), 3);
     assert_eq!(runs[1].1.test_ids, vec![tid("t1")]);
@@ -384,7 +385,11 @@ fn an_error_kill_under_load_that_does_not_repeat_under_mutant_is_flaky_and_uncac
     let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &cfg).expect("run");
 
     assert_eq!(status(&outcome, "m2"), MutantStatus::Flaky);
-    assert!(outcome.results["m2"].retried);
+    assert!(
+        outcome.results["m2"]
+            .flags
+            .contains(MutantOutcomeFlags::RETRIED)
+    );
     assert_eq!(m2_runs.load(Ordering::SeqCst), 2);
     assert!(
         !journal.ids().contains(&"m2".to_owned()),
@@ -419,7 +424,11 @@ fn an_error_kill_under_load_that_repeats_under_mutant_after_passing_control_is_k
     let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &cfg).expect("run");
 
     assert_eq!(status(&outcome, "m2"), MutantStatus::Killed);
-    assert!(outcome.results["m2"].retried);
+    assert!(
+        outcome.results["m2"]
+            .flags
+            .contains(MutantOutcomeFlags::RETRIED)
+    );
     assert!(journal.ids().contains(&"m2".to_owned()));
 }
 
@@ -461,7 +470,11 @@ fn an_assertion_kill_under_load_pays_no_extra_cost() {
     let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &config(1)).expect("run");
 
     assert_eq!(status(&outcome, "m2"), MutantStatus::Killed);
-    assert!(!outcome.results["m2"].retried);
+    assert!(
+        !outcome.results["m2"]
+            .flags
+            .contains(MutantOutcomeFlags::RETRIED)
+    );
     let m2_runs = spawner
         .runs()
         .into_iter()
@@ -485,7 +498,11 @@ fn a_fast_error_kill_on_a_quiet_host_pays_no_extra_cost() {
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
 
     assert_eq!(status(&outcome, "m1"), MutantStatus::Killed);
-    assert!(!outcome.results["m1"].retried);
+    assert!(
+        !outcome.results["m1"]
+            .flags
+            .contains(MutantOutcomeFlags::RETRIED)
+    );
     assert_eq!(spawner.runs().len(), 1);
 }
 
@@ -514,7 +531,9 @@ fn load_pressure_expires_after_the_recent_load_window() {
 
     assert_eq!(status(&outcome, "m2"), MutantStatus::Killed);
     assert!(
-        !outcome.results["m2"].retried,
+        !outcome.results["m2"]
+            .flags
+            .contains(MutantOutcomeFlags::RETRIED),
         "expired load pressure must not add extra retries"
     );
 }
@@ -537,7 +556,11 @@ fn a_slow_first_pass_error_kill_confirms_even_without_a_prior_timeout() {
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
 
     assert_eq!(status(&outcome, "m1"), MutantStatus::Flaky);
-    assert!(outcome.results["m1"].retried);
+    assert!(
+        outcome.results["m1"]
+            .flags
+            .contains(MutantOutcomeFlags::RETRIED)
+    );
     assert_eq!(m1_runs.load(Ordering::SeqCst), 2);
 }
 
@@ -571,7 +594,11 @@ fn different_error_killers_in_bail_mode_do_not_confirm_each_other() {
     let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &cfg).expect("run");
 
     assert_eq!(status(&outcome, "m2"), MutantStatus::Flaky);
-    assert!(outcome.results["m2"].retried);
+    assert!(
+        outcome.results["m2"]
+            .flags
+            .contains(MutantOutcomeFlags::RETRIED)
+    );
     assert!(!journal.ids().contains(&"m2".to_owned()));
 }
 
@@ -603,12 +630,18 @@ fn incomplete_first_matrix_error_kill_is_not_journaled_as_complete_on_retry() {
         },
     ));
     let mut cfg = config(1);
-    cfg.kill_matrix = true;
+    cfg.flags = cfg
+        .flags
+        .with(crate::mutation::scheduler::ScheduleConfigFlags::KILL_MATRIX);
     cfg.journal = Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>);
     let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &cfg).expect("run");
 
     assert_eq!(status(&outcome, "m2"), MutantStatus::Killed);
-    assert!(!outcome.results["m2"].kill_matrix_complete);
+    assert!(
+        !outcome.results["m2"]
+            .flags
+            .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE)
+    );
     assert!(
         !journal.ids().contains(&"m2".to_owned()),
         "incomplete first matrix run must not be journaled as complete"
@@ -747,7 +780,9 @@ fn a_load_widened_confirmation_respects_remaining_budget_and_emits_mutually_excl
     assert_eq!(status(&outcome, "m1"), MutantStatus::Survived);
     assert!(outcome.unretried.contains(&"m1".to_owned()));
     assert!(
-        !outcome.results["m1"].retried,
+        !outcome.results["m1"]
+            .flags
+            .contains(MutantOutcomeFlags::RETRIED),
         "unretried and retried must stay mutually exclusive"
     );
     assert!(outcome.results["m1"].attempts.is_empty());
@@ -786,7 +821,11 @@ fn result_cache_stores_confirmed_timeout_survivor_and_skips_budget_interrupted_o
     let cache_cut = Arc::new(open_cache(tmp_cut.path()));
     cfg_cut.cache = Some(Arc::clone(&cache_cut) as Arc<dyn ResultLookup>);
     let outcome_cut = run_schedule(&spawner_cut, &plan(&["m1"]), &cfg_cut).expect("run");
-    assert!(!outcome_cut.results["m1"].retried);
+    assert!(
+        !outcome_cut.results["m1"]
+            .flags
+            .contains(MutantOutcomeFlags::RETRIED)
+    );
     assert!(outcome_cut.unretried.contains(&"m1".to_owned()));
     let counts_cut = cache_cut.record(&outcome_cut);
     assert_eq!(counts_cut.stored, 0);
@@ -814,7 +853,11 @@ fn result_cache_stores_confirmed_timeout_survivor_and_skips_budget_interrupted_o
     let cache_ok = Arc::new(open_cache(tmp_ok.path()));
     cfg_ok.cache = Some(Arc::clone(&cache_ok) as Arc<dyn ResultLookup>);
     let outcome_ok = run_schedule(&spawner_ok, &plan(&["m1"]), &cfg_ok).expect("run");
-    assert!(outcome_ok.results["m1"].retried);
+    assert!(
+        outcome_ok.results["m1"]
+            .flags
+            .contains(MutantOutcomeFlags::RETRIED)
+    );
     assert!(outcome_ok.unretried.is_empty());
     let counts_ok = cache_ok.record(&outcome_ok);
     assert_eq!(counts_ok.stored, 1);

@@ -20,7 +20,9 @@ fn solid_start_entries_and_routes_are_reachable() {
     );
 
     let mut config = create_config(root.to_path_buf());
-    config.include_entry_exports = true;
+    config.runtime = config
+        .runtime
+        .with(fallow_config::ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
     let results = crate::run(&config).expect("analysis should succeed");
     let unused_files = unused_file_paths(&results, root);
     let unused_exports = unused_export_names(&results, root);

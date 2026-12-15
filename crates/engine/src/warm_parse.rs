@@ -365,13 +365,9 @@ mod tests {
     use super::*;
 
     const fn needs(complexity: bool, call_facts: bool) -> fallow_extract::ParseNeeds {
-        fallow_extract::ParseNeeds {
-            complexity,
-            call_facts,
-            flags: false,
-            component_contracts: false,
-            security: false,
-        }
+        fallow_extract::ParseNeeds::empty()
+            .with_value(fallow_extract::ParseNeeds::COMPLEXITY, complexity)
+            .with_value(fallow_extract::ParseNeeds::CALL_FACTS, call_facts)
     }
     use fallow_types::source_fingerprint::TIMESTAMP_SETTLE_WINDOW_NS;
 

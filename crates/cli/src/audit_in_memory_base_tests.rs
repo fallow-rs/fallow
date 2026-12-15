@@ -1,3 +1,4 @@
+use crate::audit::AuditFlags;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -92,52 +93,38 @@ fn test_audit_options<'a>(
         cache_dir,
         output: OutputFormat::Json,
         json_style: crate::json_style::JsonStyle::default(),
-        no_cache: true,
+        flags: fallow_types::flag_set!(AuditFlags {
+            NO_CACHE: true,
+            QUIET: true,
+            CSS: true,
+            CSS_DEEP: true,
+        }),
         threads: 2,
-        quiet: true,
-        allow_remote_extends: false,
         changed_since: None,
-        production: false,
         production_dead_code: None,
         production_health: None,
         production_dupes: None,
         workspace: None,
         changed_workspaces: None,
-        explain: false,
-        explain_skipped: false,
-        performance: false,
         group_by: None,
         dead_code_baseline: None,
         health_baseline: None,
         dupes_baseline: None,
         health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
-        fail_on_stale_baseline: false,
         max_crap: None,
-        file_lines_check: false,
         coverage: None,
         coverage_root: None,
         gate: AuditGate::NewOnly,
         worsened: AuditWorsened::Warn,
         fail_on_warnings: FailOnWarnings::Off,
         fail_on_weakening: WeakeningGate::default(),
-        gate_test_files: false,
-        include_entry_exports: false,
-        show_cascade: false,
-        fail_on_parse_error: false,
         analyses: AuditAnalysisSelection::ALL,
-        css: true,
-        css_deep: true,
         runtime_coverage: None,
         min_invocations_hot: 100,
         mutation_report: None,
-        brief: false,
         max_decisions: 4,
-        walkthrough_guide: false,
-        walkthrough: false,
         mark_viewed: &[],
-        show_cleared: false,
         walkthrough_file: None,
-        show_deprioritized: false,
         critical_entries: &[],
         scope: None,
     }
@@ -279,8 +266,8 @@ fn in_memory_base_matches_worktree_base_snapshot_on_modified_sources_and_markdow
     let config_path = None;
     let cache_dir = root.join(".fallow-cache");
     let mut opts = test_audit_options(&root, &config_path, &cache_dir);
-    opts.no_cache = false;
-    opts.brief = true;
+    opts.flags = opts.flags.without(AuditFlags::NO_CACHE);
+    opts.flags = opts.flags.with(AuditFlags::BRIEF);
     let (outcome, worktree_snapshot) =
         run_in_memory_check(&opts, &root, &cache_dir, "HEAD~1", &changed_files, false);
     let Some(InMemoryBaseOutcome::Computed {
@@ -339,7 +326,7 @@ fn in_memory_base_uses_base_size_and_bom_for_max_file_lines() {
     let config_path = None;
     let cache_dir = root.join(".fallow-cache");
     let mut opts = test_audit_options(&root, &config_path, &cache_dir);
-    opts.no_cache = false;
+    opts.flags = opts.flags.without(AuditFlags::NO_CACHE);
     let (outcome, worktree_snapshot) =
         run_in_memory_check(&opts, &root, &cache_dir, "HEAD~1", &changed_files, true);
     let Some(InMemoryBaseOutcome::Computed {
@@ -690,9 +677,9 @@ fn in_memory_base_replay_full_excludes_added_markdown_and_respects_filters() {
     let config_path = None;
     let cache_dir = root.join(".fallow-cache");
     let mut opts = test_audit_options(&root, &config_path, &cache_dir);
-    opts.no_cache = false;
+    opts.flags = opts.flags.without(AuditFlags::NO_CACHE);
     // `css_deep = false` exercises the ReplayFull branch.
-    opts.css_deep = false;
+    opts.flags = opts.flags.without(AuditFlags::CSS_DEEP);
     let (outcome, worktree_snapshot) =
         run_in_memory_check(&opts, &root, &cache_dir, "HEAD~1", &changed_files, false);
     let Some(InMemoryBaseOutcome::Computed {
@@ -742,7 +729,7 @@ fn in_memory_base_replay_fast_keeps_unchanged_content_changed_tsx() {
     let config_path = None;
     let cache_dir = root.join(".fallow-cache");
     let mut opts = test_audit_options(&root, &config_path, &cache_dir);
-    opts.no_cache = false;
+    opts.flags = opts.flags.without(AuditFlags::NO_CACHE);
     let (outcome, worktree_snapshot) =
         run_in_memory_check(&opts, &root, &cache_dir, "HEAD~1", &changed_files, false);
     let Some(InMemoryBaseOutcome::Computed {
@@ -816,7 +803,10 @@ fn in_memory_base_declines_diverged_base_and_disallowed_modes_before_head() {
 
     // Health off without brief also declines before HEAD.
     let mut no_health_opts = test_audit_options(&root, &config_path, &cache_dir);
-    no_health_opts.analyses.health = false;
+    no_health_opts.analyses.flags = no_health_opts
+        .analyses
+        .flags
+        .without(crate::audit::AuditAnalysisSelectionFlags::HEALTH);
     let no_health_backend = CliAuditBackend {
         opts: &no_health_opts,
         head: &head,
@@ -945,8 +935,8 @@ fn no_cache_audit_without_head_styling_findings_matches_worktree_audit() {
     let cache_dir = root.join(".fallow");
     let config_path = None;
     let mut opts = test_audit_options(&root, &config_path, &cache_dir);
-    opts.css_deep = true;
-    opts.no_cache = true;
+    opts.flags = opts.flags.with(AuditFlags::CSS_DEEP);
+    opts.flags = opts.flags.with(AuditFlags::NO_CACHE);
 
     let head = runs::options_run(&opts).expect("resolved run should load");
     let backend = CliAuditBackend {
@@ -1012,8 +1002,8 @@ fn assert_no_cache_in_memory_matches_worktree_attribution(
     let cache_dir = root.join(".fallow");
     let config_path = None;
     let mut opts = test_audit_options(root, &config_path, &cache_dir);
-    opts.css_deep = true;
-    opts.no_cache = true;
+    opts.flags = opts.flags.with(AuditFlags::CSS_DEEP);
+    opts.flags = opts.flags.with(AuditFlags::NO_CACHE);
 
     let head = runs::options_run(&opts).expect("resolved run should load");
     let backend = CliAuditBackend {

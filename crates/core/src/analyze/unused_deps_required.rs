@@ -24,7 +24,7 @@ pub(super) fn extend(
     let required = plugin_result.map_or(&[][..], |pr| pr.required_dependencies.as_slice());
     for requirement in required {
         let package_name = requirement.package_name.as_str();
-        if (requirement.dev_only && ctx.config.production)
+        if (requirement.dev_only && ctx.config.production())
             || config_path_is_ignored(&requirement.config_path, ctx.config)
             || should_skip_unlisted_package(package_name, ctx)
             || ctx.ignore_deps.suppresses(package_name)

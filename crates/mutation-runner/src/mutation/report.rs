@@ -1,5 +1,6 @@
 //! Builds the public mutation envelopes from the plan and the schedule.
 
+use crate::mutation::scheduler::MutantOutcomeFlags;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -271,7 +272,7 @@ fn mutant_result(mutant: &PlannedMutant, outcome: Option<&ScheduleOutcome>) -> M
             Some(result),
         ) => MutantResult {
             status: result.status,
-            pending_reason: if result.clock_unconfirmed {
+            pending_reason: if result.flags.contains(MutantOutcomeFlags::CLOCK_UNCONFIRMED) {
                 Some(CLOCK_UNCONFIRMED.to_owned())
             } else {
                 capped.map(|_| MUTANT_TIME_CAP_REASON.to_owned())
@@ -280,13 +281,15 @@ fn mutant_result(mutant: &PlannedMutant, outcome: Option<&ScheduleOutcome>) -> M
             estimated_test_ms: capped.map(|capped| capped.estimated_test_ms),
             time_cap_ms: capped.map(|capped| capped.cap_ms),
             killing_tests: result.killing_tests.clone(),
-            kill_matrix_complete: result.kill_matrix_complete,
+            kill_matrix_complete: result
+                .flags
+                .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE),
             killed_by: result.killed_by.clone(),
             failure_kind: result.failure_kind,
             covering_tests: result.covering_tests.clone(),
-            static_mutant: result.static_mutant,
+            static_mutant: result.flags.contains(MutantOutcomeFlags::STATIC_MUTANT),
             duration_ms: result.duration_ms,
-            retried: result.retried,
+            retried: result.flags.contains(MutantOutcomeFlags::RETRIED),
             unretried: outcome.is_some_and(|outcome| {
                 outcome
                     .unretried
@@ -294,8 +297,8 @@ fn mutant_result(mutant: &PlannedMutant, outcome: Option<&ScheduleOutcome>) -> M
                     .is_ok()
             }),
             attempts: result.attempts.clone(),
-            cached: result.cached,
-            resumed: result.resumed,
+            cached: result.flags.contains(MutantOutcomeFlags::CACHED),
+            resumed: result.flags.contains(MutantOutcomeFlags::RESUMED),
             timeout_cause: result.timeout_cause,
             // Target mode (`no-target-coverage`) and `--ignore-static`
             // (`ignored-static`) prune mutants after the dry run.
@@ -326,7 +329,7 @@ pub fn function_results(
 ) -> Vec<MutationFunctionResult> {
     let mut groups: BTreeMap<FunctionKey, MutationFunctionResult> = BTreeMap::new();
     for (mutant, result) in plan.mutants.iter().zip(results) {
-        if !mutant.mutant.operator.policy().scored {
+        if mutant.mutant.operator.policy() != fallow_engine::mutation::MutantPolicy::Standard {
             continue;
         }
         let function = mutant.function.as_ref();
@@ -396,25 +399,32 @@ pub fn reverted_changes(
     ))
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`CompletionFacts`].
+    pub(crate) struct CompletionFactsFlags {
+        WORKTREE_CHANGED,
+        /// The end-of-run worktree check failed.
+        WORKTREE_UNCHECKED,
+        /// The time budget ended, or a signal stopped the run, before each
+        /// survivor and timeout got its retry.
+        UNRETRIED,
+        /// A signal stopped the mutant runs.
+        INTERRUPTED,
+        /// The type check of the survivors failed.
+        TYPECHECK_FAILED,
+    }
+}
+
 /// The facts that decide the completion of a run.
 pub struct CompletionFacts<'a> {
     pub plan: &'a MutationPlan,
     pub results: &'a [MutantResult],
     pub baseline_failures: &'a [MutationBaselineFailure],
-    pub worktree_changed: bool,
-    /// The end-of-run worktree check failed.
-    pub worktree_unchecked: bool,
-    /// The time budget ended, or a signal stopped the run, before each
-    /// survivor and timeout got its retry.
-    pub unretried: bool,
-    /// A signal stopped the mutant runs.
-    pub interrupted: bool,
+    pub(crate) flags: CompletionFactsFlags,
     /// The `path_map` keys that the runner did not load in the dry run.
     pub unloaded_paths: &'a [String],
     /// The static test files that the runner does not list.
     pub undiscovered_test_files: &'a [String],
-    /// The type check of the survivors failed.
-    pub typecheck_failed: bool,
     /// The pending mutants that the scheduler ran in the place of an
     /// uncovered planned mutant.
     pub promoted: &'a [String],
@@ -459,9 +469,9 @@ fn pending_reasons(
     }
     // A signal leaves the same pending mutants as the time budget. The
     // signal is the cause, so the reason names it instead.
-    if facts.interrupted {
+    if facts.flags.contains(CompletionFactsFlags::INTERRUPTED) {
         reasons.push(MutationIncompleteReason::Interrupted);
-    } else if budget_pending || facts.unretried {
+    } else if budget_pending || facts.flags.contains(CompletionFactsFlags::UNRETRIED) {
         reasons.push(MutationIncompleteReason::TimeBudget);
     }
     if capped_pending {
@@ -493,13 +503,16 @@ pub fn completion(facts: &CompletionFacts<'_>) -> MutationCompletion {
     if !facts.baseline_failures.is_empty() {
         reasons.push(MutationIncompleteReason::BaselineFailure);
     }
-    if facts.worktree_changed {
+    if facts.flags.contains(CompletionFactsFlags::WORKTREE_CHANGED) {
         reasons.push(MutationIncompleteReason::WorktreeChanged);
     }
-    if facts.worktree_unchecked {
+    if facts
+        .flags
+        .contains(CompletionFactsFlags::WORKTREE_UNCHECKED)
+    {
         reasons.push(MutationIncompleteReason::WorktreeUnchecked);
     }
-    if facts.typecheck_failed {
+    if facts.flags.contains(CompletionFactsFlags::TYPECHECK_FAILED) {
         reasons.push(MutationIncompleteReason::TypecheckFailed);
     }
     MutationCompletion::from_reasons(reasons)
@@ -697,6 +710,7 @@ pub fn issues(outcome: Option<&ScheduleOutcome>) -> Vec<MutationRunIssue> {
 mod tests {
     use super::super::scheduler::{MutantOutcome, ScheduleTimings};
     use super::*;
+    use crate::mutation::scheduler::MutantOutcomeFlags;
     use fallow_engine::mutation::{
         FunctionFacts, Mutant, MutantChange, MutantId, MutationPlanCounts, Operator, PlannedFile,
         PruneCounts, SkipReason, SkippedFile,
@@ -752,14 +766,17 @@ mod tests {
     #[test]
     fn output_score_filter_agrees_with_operator_policy() {
         // The runner puts authored edits in a separate section before scoring.
-        assert!(!Operator::Authored.policy().scored);
+        assert_eq!(
+            Operator::Authored.policy(),
+            fallow_engine::mutation::MutantPolicy::Authored
+        );
         let mut entry = planned("m", Some(1), MutantDisposition::Planned, None);
         for operator in Operator::ALL {
             entry.mutant.operator = operator;
             let result = mutant_result(&entry, None);
             assert_eq!(
                 !fallow_output::is_reverted_change(&result),
-                operator.policy().scored,
+                operator.policy() == fallow_engine::mutation::MutantPolicy::Standard,
                 "{operator}"
             );
         }
@@ -821,23 +838,18 @@ mod tests {
                     (
                         (*id).to_owned(),
                         MutantOutcome {
-                            clock_unconfirmed: false,
+                            flags: MutantOutcomeFlags::empty().with_value(
+                                MutantOutcomeFlags::RETRIED,
+                                matches!(*status, MutantStatus::Survived | MutantStatus::Timeout),
+                            ),
                             status: *status,
                             prune_reason: None,
                             killing_tests: Vec::new(),
-                            kill_matrix_complete: false,
                             killed_by: (*status == MutantStatus::Killed)
                                 .then(|| "test/a.test.ts::t1".to_owned()),
                             covering_tests: vec!["test/a.test.ts::t1".to_owned()],
-                            static_mutant: false,
                             duration_ms: Some(4),
-                            retried: matches!(
-                                *status,
-                                MutantStatus::Survived | MutantStatus::Timeout
-                            ),
                             attempts: Vec::new(),
-                            cached: false,
-                            resumed: false,
                             timeout_cause: None,
                             failure_kind: None,
                         },
@@ -936,13 +948,9 @@ mod tests {
                 plan: &plan,
                 results: &results,
                 baseline_failures: &[],
-                worktree_changed: false,
-                worktree_unchecked: false,
-                unretried: false,
-                interrupted: false,
+                flags: CompletionFactsFlags::empty(),
                 unloaded_paths: &[],
                 undiscovered_test_files: &[],
-                typecheck_failed: false,
                 promoted: &outcome.promoted,
             })
             .reasons
@@ -981,7 +989,12 @@ mod tests {
             .results
             .get_mut("m2")
             .expect("pending outcome")
-            .clock_unconfirmed = true;
+            .flags = outcome
+            .results
+            .get_mut("m2")
+            .expect("pending outcome")
+            .flags
+            .with(MutantOutcomeFlags::CLOCK_UNCONFIRMED);
         let results = mutant_results(&plan, Some(&outcome));
         let wire = serde_json::to_value(&results).expect("report JSON");
         assert_eq!(wire[0]["failure_kind"], "crash");
@@ -998,13 +1011,9 @@ mod tests {
             plan: &plan,
             results: &results,
             baseline_failures: &[],
-            worktree_changed: false,
-            worktree_unchecked: false,
-            unretried: false,
-            interrupted: false,
+            flags: CompletionFactsFlags::empty(),
             unloaded_paths: &[],
             undiscovered_test_files: &[],
-            typecheck_failed: false,
             promoted: &[],
         });
         assert_eq!(completion.status, MutationCompletionStatus::Partial);
@@ -1045,13 +1054,9 @@ mod tests {
             plan: &plan,
             results: &results,
             baseline_failures: &[],
-            worktree_changed: false,
-            worktree_unchecked: false,
-            unretried: false,
-            interrupted: false,
+            flags: CompletionFactsFlags::empty(),
             unloaded_paths: &[],
             undiscovered_test_files: &[],
-            typecheck_failed: false,
             promoted: &outcome.promoted,
         });
         assert_eq!(
@@ -1143,7 +1148,7 @@ mod tests {
         ]);
         for id in ["m1", "m2", "m4"] {
             if let Some(result) = outcome.results.get_mut(id) {
-                result.static_mutant = true;
+                result.flags = result.flags.with(MutantOutcomeFlags::STATIC_MUTANT);
             }
         }
         let results = mutant_results(&plan, Some(&outcome));
@@ -1174,7 +1179,7 @@ mod tests {
         let mut budgeted = outcome(&[("m1", MutantStatus::Killed), ("m2", MutantStatus::Survived)]);
         budgeted.unretried = vec!["m2".to_owned()];
         if let Some(survivor) = budgeted.results.get_mut("m2") {
-            survivor.retried = false;
+            survivor.flags = survivor.flags.without(MutantOutcomeFlags::RETRIED);
         }
         let marks: Vec<(bool, bool)> = mutant_results(&plan, Some(&budgeted))
             .iter()
@@ -1259,13 +1264,9 @@ mod tests {
             plan: &plan,
             results: &results,
             baseline_failures: &[],
-            worktree_changed: false,
-            worktree_unchecked: false,
-            unretried: false,
-            interrupted: false,
+            flags: CompletionFactsFlags::empty(),
             unloaded_paths: &[],
             undiscovered_test_files: &[],
-            typecheck_failed: false,
             promoted: &[],
         });
         assert_eq!(
@@ -1337,13 +1338,9 @@ mod tests {
             plan: &plan,
             results: &results,
             baseline_failures: &[],
-            worktree_changed: false,
-            worktree_unchecked: false,
-            unretried: false,
-            interrupted: false,
+            flags: CompletionFactsFlags::empty(),
             unloaded_paths: &[],
             undiscovered_test_files: &[],
-            typecheck_failed: false,
             promoted: &[],
         });
         assert_eq!(
@@ -1430,15 +1427,11 @@ mod tests {
         assert_eq!(
             completion(&CompletionFacts {
                 plan: &plan,
+                flags: CompletionFactsFlags::empty(),
                 results: &results,
                 baseline_failures: &[],
-                worktree_changed: false,
-                worktree_unchecked: false,
-                unretried: false,
-                interrupted: false,
                 unloaded_paths: &[],
                 undiscovered_test_files: &[],
-                typecheck_failed: false,
                 promoted: &[],
             })
             .reasons,
@@ -1468,13 +1461,9 @@ mod tests {
             plan: &plan,
             results: &results,
             baseline_failures: &[failure],
-            worktree_changed: true,
-            worktree_unchecked: false,
-            unretried: false,
-            interrupted: false,
+            flags: CompletionFactsFlags::WORKTREE_CHANGED,
             unloaded_paths: &[],
             undiscovered_test_files: &[],
-            typecheck_failed: false,
             promoted: &[],
         });
         assert_eq!(
@@ -1501,13 +1490,9 @@ mod tests {
             plan: &plan,
             results: &results,
             baseline_failures: &[],
-            worktree_changed: false,
-            worktree_unchecked: true,
-            unretried: true,
-            interrupted: false,
+            flags: CompletionFactsFlags::WORKTREE_UNCHECKED.with(CompletionFactsFlags::UNRETRIED),
             unloaded_paths: &[],
             undiscovered_test_files: &[],
-            typecheck_failed: false,
             promoted: &[],
         });
         assert_eq!(
@@ -1536,13 +1521,9 @@ mod tests {
             plan: &plan,
             results: &results,
             baseline_failures: &[],
-            worktree_changed: false,
-            worktree_unchecked: false,
-            unretried: true,
-            interrupted: true,
+            flags: CompletionFactsFlags::UNRETRIED.with(CompletionFactsFlags::INTERRUPTED),
             unloaded_paths: &[],
             undiscovered_test_files: &[],
-            typecheck_failed: false,
             promoted: &[],
         });
         assert_eq!(completion.status, MutationCompletionStatus::Partial);
@@ -1570,13 +1551,9 @@ mod tests {
                 plan: &plan,
                 results: &results,
                 baseline_failures: &[],
-                worktree_changed: false,
-                worktree_unchecked: false,
-                unretried: false,
-                interrupted: false,
+                flags: CompletionFactsFlags::empty(),
                 unloaded_paths: unloaded,
                 undiscovered_test_files: &[],
-                typecheck_failed: false,
                 promoted: &[],
             })
             .reasons
@@ -1605,13 +1582,9 @@ mod tests {
                 plan: &plan,
                 results: &results,
                 baseline_failures: &[],
-                worktree_changed: false,
-                worktree_unchecked: false,
-                unretried: false,
-                interrupted: false,
+                flags: CompletionFactsFlags::empty(),
                 unloaded_paths: &[],
                 undiscovered_test_files: undiscovered,
-                typecheck_failed: false,
                 promoted: &[],
             })
         };
@@ -1654,7 +1627,7 @@ mod tests {
         );
         let mut outcome = outcome(&[("m1", MutantStatus::Killed), ("m2", MutantStatus::Survived)]);
         if let Some(result) = outcome.results.get_mut("m1") {
-            result.cached = true;
+            result.flags = result.flags.with(MutantOutcomeFlags::CACHED);
         }
         let results = mutant_results(&plan, Some(&outcome));
         assert!(results[0].cached);
@@ -1759,7 +1732,7 @@ mod tests {
             ("m3", MutantStatus::Pruned),
         ]);
         let m2 = sched.results.get_mut("m2").expect("m2");
-        m2.static_mutant = true;
+        m2.flags = m2.flags.with(MutantOutcomeFlags::STATIC_MUTANT);
         m2.prune_reason = Some(fallow_output::IGNORED_STATIC_REASON);
         let m3 = sched.results.get_mut("m3").expect("m3");
         m3.prune_reason = Some(NO_TARGET_COVERAGE);
@@ -1783,13 +1756,9 @@ mod tests {
             plan: &plan,
             results: &results,
             baseline_failures: &[],
-            worktree_changed: false,
-            worktree_unchecked: false,
-            unretried: false,
-            interrupted: false,
+            flags: CompletionFactsFlags::empty(),
             unloaded_paths: &[],
             undiscovered_test_files: &[],
-            typecheck_failed: false,
             promoted: &[],
         });
         assert_eq!(done.status, MutationCompletionStatus::Complete);
@@ -1857,7 +1826,7 @@ mod tests {
         );
         let mut sched = outcome(&[("m1", MutantStatus::Pruned)]);
         let m1 = sched.results.get_mut("m1").expect("m1");
-        m1.static_mutant = true;
+        m1.flags = m1.flags.with(MutantOutcomeFlags::STATIC_MUTANT);
         m1.prune_reason = Some(fallow_output::IGNORED_STATIC_REASON);
         let only_ignored = make_report(mutant_results(&one, Some(&sched)));
         assert!(
@@ -1877,7 +1846,7 @@ mod tests {
             ("m2", MutantStatus::NoCoverage),
         ]);
         let m1 = sched_two.results.get_mut("m1").expect("m1");
-        m1.static_mutant = true;
+        m1.flags = m1.flags.with(MutantOutcomeFlags::STATIC_MUTANT);
         m1.prune_reason = Some(fallow_output::IGNORED_STATIC_REASON);
         let with_blocked = make_report(mutant_results(&two, Some(&sched_two)));
         let err = baseline_blocked_run_error(&with_blocked)

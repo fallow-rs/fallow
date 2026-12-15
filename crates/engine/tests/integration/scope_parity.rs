@@ -7,6 +7,9 @@
     reason = "tests use unwrap and expect to keep fixture setup concise"
 )]
 
+use fallow_engine::programmatic::CombinedFlags;
+use fallow_engine::programmatic::ComplexityFlags;
+use fallow_engine::programmatic::ProjectInfoFlags;
 use std::path::Path;
 
 use fallow_engine::programmatic::AnalysisOptions;
@@ -311,8 +314,9 @@ fn package_baselines_scope_standalone_and_combined_duplication() {
     let combined = serialize_combined_programmatic_json(
         run_combined(&CombinedOptions {
             analysis: analysis(root),
-            dead_code: false,
-            health: false,
+            flags: CombinedFlags::ALL_DOMAINS
+                .without(CombinedFlags::DEAD_CODE)
+                .without(CombinedFlags::HEALTH),
             ..CombinedOptions::default()
         })
         .expect("combined analysis"),
@@ -492,7 +496,7 @@ fn shared_combined_duplication_follows_the_change_scope() {
         let combined = serialize_combined_programmatic_json(
             run_combined(&CombinedOptions {
                 analysis,
-                health: false,
+                flags: CombinedFlags::ALL_DOMAINS.without(CombinedFlags::HEALTH),
                 ..CombinedOptions::default()
             })
             .expect("combined analysis"),
@@ -564,7 +568,7 @@ fn programmatic_health_selects_a_workspace_declared_by_config_patterns() {
     let output =
         fallow_engine::programmatic::run_health(&fallow_engine::programmatic::ComplexityOptions {
             analysis: select_config_pattern_workspace(),
-            complexity: true,
+            flags: ComplexityFlags::COMPLEXITY,
             ..fallow_engine::programmatic::ComplexityOptions::default()
         })
         .and_then(fallow_engine::programmatic::serialize_health_programmatic_json)
@@ -578,10 +582,7 @@ fn programmatic_project_info_accepts_a_workspace_declared_by_config_patterns() {
     fallow_engine::programmatic::run_project_info(
         &fallow_engine::programmatic::ProjectInfoOptions {
             analysis: select_config_pattern_workspace(),
-            entry_points: false,
-            files: true,
-            plugins: false,
-            boundaries: false,
+            flags: ProjectInfoFlags::FILES,
         },
     )
     .expect("`workspace` finds the workspace that the config declares");
@@ -798,8 +799,9 @@ fn explicit_diff_places_the_combined_report_scope() {
     let root = dir.path().join("packages/web");
     let options = CombinedOptions {
         analysis: analysis(&root),
-        duplication: false,
-        health: false,
+        flags: CombinedFlags::ALL_DOMAINS
+            .without(CombinedFlags::DUPLICATION)
+            .without(CombinedFlags::HEALTH),
         ..CombinedOptions::default()
     };
     let full = run_combined(&options)

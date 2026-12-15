@@ -425,7 +425,7 @@ pub(super) fn commit_fix_plan(
     plan: CommitBatch,
     fixes: &mut [serde_json::Value],
 ) -> CommitOutcome {
-    if opts.dry_run {
+    if opts.flags.contains(crate::fix::FixFlags::DRY_RUN) {
         return CommitOutcome::empty_for_dry_run();
     }
     let outcome = plan.commit();
