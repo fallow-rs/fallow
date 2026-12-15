@@ -8865,7 +8865,7 @@
         {
           "type": "string",
           "const": "remove_dead_code",
-          "description": "Majority of exports are unused: reduce surface area."
+          "description": "Majority of exports are unused: reduce surface area. When no entry\npoint reaches the file, delete the file."
         },
         {
           "type": "string",

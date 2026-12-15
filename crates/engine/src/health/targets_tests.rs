@@ -210,6 +210,7 @@ fn targets_sorted_by_efficiency_descending() {
         .into_iter()
         .collect(),
         unused_export_names: &rustc_hash::FxHashMap::default(),
+        unused_files: rustc_hash::FxHashSet::default(),
         cycle_members: &rustc_hash::FxHashMap::default(),
         direct_callers: &rustc_hash::FxHashMap::default(),
         clone_siblings: &rustc_hash::FxHashMap::default(),
@@ -326,6 +327,7 @@ fn rule_no_match_clean_file() {
             hotspot: None,
             is_circular: false,
             is_entry: false,
+            is_unused_file: false,
             top_fns: None,
             value_exports: 0,
             strong_pair: None,
@@ -345,6 +347,7 @@ fn rule_circular_dep_high_fan_in() {
             hotspot: None,
             is_circular: true,
             is_entry: false,
+            is_unused_file: false,
             top_fns: None,
             value_exports: 0,
             strong_pair: None,
@@ -369,6 +372,7 @@ fn rule_circular_dep_low_fan_in_fallback() {
             hotspot: None,
             is_circular: true,
             is_entry: false,
+            is_unused_file: false,
             top_fns: None,
             value_exports: 0,
             strong_pair: None,
@@ -397,6 +401,7 @@ fn rule_add_test_coverage() {
             hotspot: None,
             is_circular: false,
             is_entry: false,
+            is_unused_file: false,
             top_fns: None,
             value_exports: 0,
             strong_pair: None,
@@ -423,6 +428,7 @@ fn rule_add_test_coverage_below_density_threshold() {
             hotspot: None,
             is_circular: false,
             is_entry: false,
+            is_unused_file: false,
             top_fns: None,
             value_exports: 0,
             strong_pair: None,
@@ -445,6 +451,7 @@ fn rule_split_high_impact() {
             hotspot: None,
             is_circular: false,
             is_entry: false,
+            is_unused_file: false,
             top_fns: None,
             value_exports: 0,
             strong_pair: None,
@@ -461,6 +468,32 @@ fn rule_split_high_impact() {
 }
 
 #[test]
+fn rule_unused_file_wins_over_split_high_impact() {
+    // The dependents of an unused file are unreachable, so a split is the
+    // wrong fix.
+    let score = make_score(|s| {
+        s.complexity_density = 0.5;
+        s.fan_in = 20;
+    });
+    let (cat, rec) = try_match_rules(
+        RuleMatchContext {
+            score: &score,
+            hotspot: None,
+            is_circular: false,
+            is_entry: false,
+            is_unused_file: true,
+            top_fns: None,
+            value_exports: 0,
+            strong_pair: None,
+        },
+        &default_thresholds(),
+    )
+    .unwrap();
+    assert!(matches!(cat, RecommendationCategory::RemoveDeadCode));
+    assert_eq!(rec, "Delete this unused file, no entry point reaches it");
+}
+
+#[test]
 fn rule_remove_dead_code() {
     let score = make_score(|s| s.dead_code_ratio = 0.6);
     let t = default_thresholds();
@@ -470,6 +503,7 @@ fn rule_remove_dead_code() {
             hotspot: None,
             is_circular: false,
             is_entry: false,
+            is_unused_file: false,
             top_fns: None,
             value_exports: 5,
             strong_pair: None,
@@ -491,6 +525,7 @@ fn rule_dead_code_gate_too_few_exports() {
             hotspot: None,
             is_circular: false,
             is_entry: false,
+            is_unused_file: false,
             top_fns: None,
             value_exports: 2,
             strong_pair: None,
@@ -511,6 +546,7 @@ fn rule_extract_complex_functions() {
             hotspot: None,
             is_circular: false,
             is_entry: false,
+            is_unused_file: false,
             top_fns: Some(&fns),
             value_exports: 0,
             strong_pair: None,
@@ -551,6 +587,7 @@ fn rule_existing_category_wins_over_hidden_coupling() {
             hotspot: None,
             is_circular: false,
             is_entry: false,
+            is_unused_file: false,
             top_fns: Some(&fns),
             value_exports: 0,
             strong_pair: Some((pair.path_b.as_path(), &pair)),
@@ -575,6 +612,7 @@ fn rule_hidden_coupling_when_no_other_rule_matches() {
             hotspot: None,
             is_circular: false,
             is_entry: false,
+            is_unused_file: false,
             top_fns: None,
             value_exports: 0,
             strong_pair: Some((pair.path_b.as_path(), &pair)),
@@ -599,6 +637,7 @@ fn rule_extract_dependencies_not_entry() {
             hotspot: None,
             is_circular: false,
             is_entry: false,
+            is_unused_file: false,
             top_fns: None,
             value_exports: 0,
             strong_pair: None,
@@ -627,6 +666,7 @@ fn rule_extract_dependencies_skipped_for_entry() {
             hotspot: None,
             is_circular: false,
             is_entry: true,
+            is_unused_file: false,
             top_fns: None,
             value_exports: 0,
             strong_pair: None,
@@ -661,6 +701,7 @@ fn rule_urgent_churn_complexity() {
             hotspot: Some(&hotspot),
             is_circular: false,
             is_entry: false,
+            is_unused_file: false,
             top_fns: None,
             value_exports: 0,
             strong_pair: None,
@@ -919,6 +960,7 @@ fn rule_urgent_churn_overrides_circular_dep() {
             hotspot: Some(&hotspot),
             is_circular: true,
             is_entry: false,
+            is_unused_file: false,
             top_fns: None,
             value_exports: 0,
             strong_pair: None,
@@ -947,6 +989,7 @@ fn rule_extract_two_complex_functions() {
             hotspot: None,
             is_circular: false,
             is_entry: false,
+            is_unused_file: false,
             top_fns: Some(&fns),
             value_exports: 0,
             strong_pair: None,
@@ -994,6 +1037,7 @@ fn contributing_factor_hotspot() {
         entry_points: &rustc_hash::FxHashSet::default(),
         value_export_counts: &value_exports,
         unused_export_names: &rustc_hash::FxHashMap::default(),
+        unused_files: rustc_hash::FxHashSet::default(),
         cycle_members: &rustc_hash::FxHashMap::default(),
         direct_callers: &rustc_hash::FxHashMap::default(),
         clone_siblings: &rustc_hash::FxHashMap::default(),
@@ -1021,6 +1065,7 @@ fn contributing_factor_crap() {
         entry_points: &rustc_hash::FxHashSet::default(),
         value_export_counts: &value_exports,
         unused_export_names: &rustc_hash::FxHashMap::default(),
+        unused_files: rustc_hash::FxHashSet::default(),
         cycle_members: &rustc_hash::FxHashMap::default(),
         direct_callers: &rustc_hash::FxHashMap::default(),
         clone_siblings: &rustc_hash::FxHashMap::default(),
@@ -1041,6 +1086,7 @@ struct EmptyAuxData {
     entry_points: rustc_hash::FxHashSet<std::path::PathBuf>,
     value_export_counts: rustc_hash::FxHashMap<std::path::PathBuf, usize>,
     unused_export_names: rustc_hash::FxHashMap<std::path::PathBuf, Vec<String>>,
+    unused_files: rustc_hash::FxHashSet<std::path::PathBuf>,
     cycle_members: rustc_hash::FxHashMap<std::path::PathBuf, Vec<std::path::PathBuf>>,
     direct_callers: rustc_hash::FxHashMap<std::path::PathBuf, Vec<DirectCallerEvidence>>,
     clone_siblings: rustc_hash::FxHashMap<std::path::PathBuf, Vec<CloneSiblingEvidence>>,
@@ -1055,6 +1101,11 @@ impl EmptyAuxData {
             entry_points: &self.entry_points,
             value_export_counts: &self.value_export_counts,
             unused_export_names: &self.unused_export_names,
+            unused_files: self
+                .unused_files
+                .iter()
+                .map(std::path::PathBuf::as_path)
+                .collect(),
             cycle_members: &self.cycle_members,
             direct_callers: &self.direct_callers,
             clone_siblings: &self.clone_siblings,
@@ -1087,6 +1138,30 @@ fn coverage_gap_rule_skips_fully_exempted_file() {
         targets
             .iter()
             .all(|t| t.factors.iter().all(|f| f.metric != "crap_max"))
+    );
+}
+
+#[test]
+fn dead_code_target_for_unused_file_recommends_delete() {
+    // An unreachable importer uses every export, so "remove N unused
+    // exports" contradicts the importer list (issue #6477).
+    let path = std::path::PathBuf::from("/src/lib.js");
+    let scores = vec![make_score(|s| {
+        s.path = path.clone();
+        s.dead_code_ratio = 1.0;
+    })];
+    let mut data = EmptyAuxData::default();
+    data.value_export_counts.insert(path.clone(), 3);
+    data.unused_files.insert(path);
+    let (targets, _) = compute_refactoring_targets(&scores, &data.aux(), &[], 30.0);
+    assert_eq!(targets.len(), 1);
+    assert!(matches!(
+        targets[0].category,
+        RecommendationCategory::RemoveDeadCode
+    ));
+    assert_eq!(
+        targets[0].recommendation,
+        "Delete this unused file, no entry point reaches it"
     );
 }
 
@@ -1172,6 +1247,7 @@ fn contributing_factor_circular_dependency() {
         entry_points: &rustc_hash::FxHashSet::default(),
         value_export_counts: &value_exports,
         unused_export_names: &rustc_hash::FxHashMap::default(),
+        unused_files: rustc_hash::FxHashSet::default(),
         cycle_members: &rustc_hash::FxHashMap::default(),
         direct_callers: &rustc_hash::FxHashMap::default(),
         clone_siblings: &rustc_hash::FxHashMap::default(),
@@ -1200,6 +1276,7 @@ fn contributing_factor_dead_code_with_value_exports() {
         entry_points: &rustc_hash::FxHashSet::default(),
         value_export_counts: &value_exports,
         unused_export_names: &rustc_hash::FxHashMap::default(),
+        unused_files: rustc_hash::FxHashSet::default(),
         cycle_members: &rustc_hash::FxHashMap::default(),
         direct_callers: &rustc_hash::FxHashMap::default(),
         clone_siblings: &rustc_hash::FxHashMap::default(),
@@ -1226,6 +1303,7 @@ fn contributing_factor_fan_out() {
         entry_points: &rustc_hash::FxHashSet::default(),
         value_export_counts: &value_exports,
         unused_export_names: &rustc_hash::FxHashMap::default(),
+        unused_files: rustc_hash::FxHashSet::default(),
         cycle_members: &rustc_hash::FxHashMap::default(),
         direct_callers: &rustc_hash::FxHashMap::default(),
         clone_siblings: &rustc_hash::FxHashMap::default(),
@@ -1254,6 +1332,7 @@ fn contributing_factor_cognitive_complexity() {
         entry_points: &rustc_hash::FxHashSet::default(),
         value_export_counts: &value_exports,
         unused_export_names: &rustc_hash::FxHashMap::default(),
+        unused_files: rustc_hash::FxHashSet::default(),
         cycle_members: &rustc_hash::FxHashMap::default(),
         direct_callers: &rustc_hash::FxHashMap::default(),
         clone_siblings: &rustc_hash::FxHashMap::default(),
@@ -1288,6 +1367,7 @@ fn no_targets_for_clean_files() {
         entry_points: &rustc_hash::FxHashSet::default(),
         value_export_counts: &value_exports,
         unused_export_names: &rustc_hash::FxHashMap::default(),
+        unused_files: rustc_hash::FxHashSet::default(),
         cycle_members: &rustc_hash::FxHashMap::default(),
         direct_callers: &rustc_hash::FxHashMap::default(),
         clone_siblings: &rustc_hash::FxHashMap::default(),
@@ -1311,6 +1391,7 @@ fn rule_split_high_impact_moderate_fan_in_many_functions() {
             hotspot: None,
             is_circular: false,
             is_entry: false,
+            is_unused_file: false,
             top_fns: None,
             value_exports: 0,
             strong_pair: None,

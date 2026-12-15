@@ -71,3 +71,10 @@ pub(super) fn count_unused_exports_by_path(
     }
     map
 }
+
+impl super::AnalysisCountsSnapshot {
+    /// Files that no entry point reaches (absolute paths).
+    pub(crate) fn unused_file_paths(&self) -> &[std::path::PathBuf] {
+        &self.unused_file_paths
+    }
+}

@@ -22,6 +22,8 @@ pub(super) struct TargetAuxData<'a> {
     pub entry_points: &'a rustc_hash::FxHashSet<std::path::PathBuf>,
     pub value_export_counts: &'a rustc_hash::FxHashMap<std::path::PathBuf, usize>,
     pub unused_export_names: &'a rustc_hash::FxHashMap<std::path::PathBuf, Vec<String>>,
+    /// Files that no entry point reaches.
+    pub unused_files: rustc_hash::FxHashSet<&'a std::path::Path>,
     pub cycle_members: &'a rustc_hash::FxHashMap<std::path::PathBuf, Vec<std::path::PathBuf>>,
     pub direct_callers: &'a rustc_hash::FxHashMap<std::path::PathBuf, Vec<DirectCallerEvidence>>,
     pub clone_siblings: &'a rustc_hash::FxHashMap<std::path::PathBuf, Vec<CloneSiblingEvidence>>,
@@ -42,6 +44,12 @@ impl<'a> TargetAuxData<'a> {
             entry_points: &output.entry_points,
             value_export_counts: &output.value_export_counts,
             unused_export_names: &output.unused_export_names,
+            unused_files: output
+                .analysis_snapshot
+                .unused_file_paths()
+                .iter()
+                .map(std::path::PathBuf::as_path)
+                .collect(),
             cycle_members: &output.cycle_members,
             direct_callers: &output.direct_callers,
             clone_siblings,
@@ -200,6 +208,7 @@ fn build_target_for_score(
     let hotspot_score = hotspot.map(|h| h.score);
     let is_circular = aux.circular_files.contains(&score.path);
     let is_entry = aux.entry_points.contains(&score.path);
+    let is_unused_file = aux.unused_files.contains(score.path.as_path());
     let top_fns = aux.top_complex_fns.get(&score.path);
     let value_exports = aux
         .value_export_counts
@@ -230,6 +239,7 @@ fn build_target_for_score(
             hotspot,
             is_circular,
             is_entry,
+            is_unused_file,
             top_fns,
             value_exports,
             strong_pair,
@@ -465,6 +475,7 @@ struct RuleMatchContext<'a> {
     hotspot: Option<&'a HotspotEntry>,
     is_circular: bool,
     is_entry: bool,
+    is_unused_file: bool,
     top_fns: Option<&'a Vec<(String, u32, u16)>>,
     value_exports: usize,
     strong_pair: Option<StrongPair<'a>>,
@@ -479,11 +490,13 @@ fn try_match_rules(
         hotspot,
         is_circular,
         is_entry,
+        is_unused_file,
         top_fns,
         value_exports,
         strong_pair,
     } = ctx;
-    match_churn_complexity(score, hotspot)
+    match_unused_file(is_unused_file)
+        .or_else(|| match_churn_complexity(score, hotspot))
         .or_else(|| match_circular_impact(score, is_circular))
         .or_else(|| match_high_impact_split(score, thresholds))
         .or_else(|| match_dead_code(score, value_exports))
@@ -494,6 +507,18 @@ fn try_match_rules(
         // Last on purpose: hidden coupling only claims files that no earlier
         // rule claims, so existing target categories and baseline keys stay.
         .or_else(|| match_hidden_coupling(strong_pair))
+}
+
+/// The importers and dependents of an unused file are unreachable too. A
+/// delete of the file is the fix, so this rule comes before rules that
+/// recommend a refactor, a split or a removal of exports.
+fn match_unused_file(is_unused_file: bool) -> Option<(RecommendationCategory, String)> {
+    is_unused_file.then(|| {
+        (
+            RecommendationCategory::RemoveDeadCode,
+            "Delete this unused file, no entry point reaches it".into(),
+        )
+    })
 }
 
 fn match_churn_complexity(
