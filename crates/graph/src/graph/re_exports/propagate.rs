@@ -15,7 +15,9 @@ use crate::graph::effective_exports::{
     DeclarationSlotQuery, EffectiveExportBinding, EffectiveExportIndex, EffectiveExportResolution,
     ExportNameId, ExportNamespace,
 };
-use crate::graph::effective_re_exports::InternedEffectiveDeclarationRoute;
+use crate::graph::effective_re_exports::{
+    InternedEffectiveDeclarationRoute, InternedEffectiveDeclarationRoutes,
+};
 use crate::graph::types::{
     ExportSymbol, ModuleNode, ReferenceKind, ReferencePathInterner, RoutedReference,
     RoutedReferenceKey, SymbolReference,
@@ -78,7 +80,7 @@ pub(in crate::graph) struct StarReExportPropagation<'a> {
     pub(in crate::graph) modules: &'a mut [ModuleNode],
     pub(in crate::graph) edges: &'a EdgeTable,
     pub(in crate::graph) edges_by_target: &'a FxHashMap<FileId, Vec<usize>>,
-    pub(in crate::graph) binding_usage: &'a ImportBindingUsageIndex,
+    pub(in crate::graph) binding_usage: &'a ImportBindingUsageIndex<'a>,
     pub(in crate::graph) effective_exports: &'a EffectiveExportIndex,
     pub(in crate::graph) barrel_id: FileId,
     pub(in crate::graph) barrel_idx: usize,
@@ -336,7 +338,7 @@ fn star_refs_for_source(
 fn named_star_refs_for_barrel<'a>(
     edges: &'a EdgeTable,
     edges_by_target: &FxHashMap<FileId, Vec<usize>>,
-    binding_usage: &ImportBindingUsageIndex,
+    binding_usage: &ImportBindingUsageIndex<'_>,
     effective_exports: &EffectiveExportIndex,
     barrel_file_id: FileId,
     reference_paths: &mut ReferencePathInterner,
@@ -361,7 +363,7 @@ fn named_star_refs_for_barrel<'a>(
 
 fn named_refs_for_edge<'a>(
     edge: &EdgeRef<'a>,
-    binding_usage: &ImportBindingUsageIndex,
+    binding_usage: &ImportBindingUsageIndex<'_>,
     effective_exports: &EffectiveExportIndex,
     reference_paths: &mut ReferencePathInterner,
 ) -> Vec<(&'a str, RoutedReference)> {
@@ -371,6 +373,13 @@ fn named_refs_for_edge<'a>(
             continue;
         };
         if name == "default" {
+            continue;
+        }
+        // The re-export edge of the importing module carries this credit.
+        if binding_usage
+            .forward_only
+            .contains(edge.source, symbol.local_name)
+        {
             continue;
         }
 
@@ -1029,8 +1038,9 @@ const fn type_attach_targets(targets: StarExportTargets) -> (bool, bool) {
 /// Reading the `Vec<String>` fields directly made that a linear string scan per
 /// symbol per visit (issue #1843 shape), so the sets are built once per run.
 #[derive(Default)]
-pub(in crate::graph) struct ImportBindingUsageIndex {
+pub(in crate::graph) struct ImportBindingUsageIndex<'a> {
     by_module: FxHashMap<FileId, ModuleBindingUsage>,
+    forward_only: crate::graph::narrowing::ForwardOnlyImportBindings<'a>,
 }
 
 #[derive(Default)]
@@ -1039,8 +1049,21 @@ struct ModuleBindingUsage {
     value: FxHashSet<Box<str>>,
 }
 
-impl ImportBindingUsageIndex {
-    pub(in crate::graph) fn build(module_by_id: &FxHashMap<FileId, &ResolvedModule>) -> Self {
+impl<'a> ImportBindingUsageIndex<'a> {
+    /// See [`ForwardOnlyImportBindings::forwarded_import`].
+    ///
+    /// [`ForwardOnlyImportBindings::forwarded_import`]: crate::graph::narrowing::ForwardOnlyImportBindings::forwarded_import
+    pub(in crate::graph) fn forwarded_import(
+        &self,
+        forwarder: FileId,
+        source: FileId,
+        imported_name: &str,
+    ) -> Option<(oxc_span::Span, ReferenceKind)> {
+        self.forward_only
+            .forwarded_import(forwarder, source, imported_name)
+    }
+
+    pub(in crate::graph) fn build(module_by_id: &FxHashMap<FileId, &'a ResolvedModule>) -> Self {
         let by_module = module_by_id
             .iter()
             .filter(|(_, module)| {
@@ -1063,7 +1086,10 @@ impl ImportBindingUsageIndex {
                 (*file_id, usage)
             })
             .collect();
-        Self { by_module }
+        Self {
+            by_module,
+            forward_only: crate::graph::narrowing::ForwardOnlyImportBindings::build(module_by_id),
+        }
     }
 
     fn has_type_usage(&self, file_id: FileId, local_name: &str) -> bool {
@@ -1165,6 +1191,18 @@ pub(in crate::graph) struct NamedPropagationScratch {
     indices: Vec<usize>,
     type_refs: Vec<RoutedReference>,
     value_refs: Vec<RoutedReference>,
+    /// The modules, other than the source of the entry, whose export slots
+    /// received references in this visit. The scheduler must visit their
+    /// re-export entries again.
+    credited_forwarders: Vec<FileId>,
+}
+
+impl NamedPropagationScratch {
+    pub(in crate::graph) fn drain_credited_forwarders(
+        &mut self,
+    ) -> impl Iterator<Item = FileId> + '_ {
+        self.credited_forwarders.drain(..)
+    }
 }
 
 /// Buffers reused by one export-slot lookup.
@@ -1236,10 +1274,9 @@ pub(in crate::graph) struct EffectiveDeclarationRouteCache {
     routes: FxHashMap<(FileId, ExportNamespace), FxHashMap<Box<str>, Option<CachedRoute>>>,
 }
 
-#[derive(Clone, Copy)]
 struct CachedRoute {
     binding: EffectiveExportBinding,
-    route: InternedEffectiveDeclarationRoute,
+    routes: InternedEffectiveDeclarationRoutes,
 }
 
 struct EffectiveOriginPropagation<'a> {
@@ -1251,43 +1288,43 @@ struct EffectiveOriginPropagation<'a> {
     references: &'a [RoutedReference],
     existing_refs: &'a mut FxHashSet<RoutedReferenceKey>,
     declaration_routes: &'a mut EffectiveDeclarationRouteCache,
+    credited_forwarders: &'a mut Vec<FileId>,
     reference_paths: &'a mut ReferencePathInterner,
 }
 
-fn cached_declaration_route(
-    cache: &mut EffectiveDeclarationRouteCache,
+fn cached_declaration_route<'c>(
+    cache: &'c mut EffectiveDeclarationRouteCache,
     modules: &[ModuleNode],
     effective_exports: &EffectiveExportIndex,
     key: (FileId, &str, ExportNamespace),
     reference_paths: &mut ReferencePathInterner,
-) -> Option<CachedRoute> {
+) -> Option<&'c CachedRoute> {
     let (file_id, name, namespace) = key;
-    if let Some(cached) = cache
-        .routes
-        .get(&(file_id, namespace))
-        .and_then(|by_name| by_name.get(name))
-    {
-        return *cached;
+    let by_name = cache.routes.entry((file_id, namespace)).or_default();
+    if !by_name.contains_key(name) {
+        let route = super::super::effective_re_exports::effective_declaration_route(
+            modules,
+            effective_exports,
+            file_id,
+            name,
+            namespace,
+        )
+        .map(|route| CachedRoute {
+            binding: route.binding,
+            routes: route.intern(reference_paths),
+        });
+        by_name.insert(Box::from(name), route);
     }
-    let cached = super::super::effective_re_exports::effective_declaration_route(
-        modules,
-        effective_exports,
-        file_id,
-        name,
-        namespace,
-    )
-    .map(|route| CachedRoute {
-        binding: route.binding,
-        route: route.intern(reference_paths),
-    });
-    cache
-        .routes
-        .entry((file_id, namespace))
-        .or_default()
-        .insert(Box::from(name), cached);
-    cached
+    by_name.get(name).and_then(Option::as_ref)
 }
 
+/// Route the references of a name that `source_id` only forwards through
+/// `export *`. They go to the origin declaration when star hops alone reach
+/// it, and to each named re-export that the star hops reach first.
+///
+/// A named re-export behind a star barrel must receive the references
+/// itself. Otherwise it is reported as unused although the import resolves
+/// through it (issue #6691).
 fn propagate_to_effective_origin(input: EffectiveOriginPropagation<'_>) -> bool {
     let EffectiveOriginPropagation {
         modules,
@@ -1298,6 +1335,7 @@ fn propagate_to_effective_origin(input: EffectiveOriginPropagation<'_>) -> bool 
         references,
         existing_refs,
         declaration_routes,
+        credited_forwarders,
         reference_paths,
     } = input;
     let Some(cached) = cached_declaration_route(
@@ -1309,10 +1347,44 @@ fn propagate_to_effective_origin(input: EffectiveOriginPropagation<'_>) -> bool 
     ) else {
         return false;
     };
-    let origin_file = cached.binding.origin_file();
-    let Some(origin_slot) = cached.binding.origin_slot() else {
-        return false;
+    let mut changed = false;
+    let mut indices = Vec::new();
+    for forwarder in &cached.routes.forwarders {
+        let Some(module) = modules.get_mut(forwarder.file.0 as usize) else {
+            continue;
+        };
+        collect_namespace_export_indices(
+            module,
+            effective_exports,
+            forwarder.file,
+            &forwarder.name,
+            namespace,
+            SlotBuffers {
+                candidates: &mut Vec::new(),
+                indices: &mut indices,
+            },
+        );
+        let mut credited = false;
+        for &slot in &indices {
+            credited |= attach_routed_references(
+                &mut module.exports[slot],
+                references,
+                forwarder.route,
+                existing_refs,
+                reference_paths,
+            );
+        }
+        if credited {
+            credited_forwarders.push(forwarder.file);
+            changed = true;
+        }
+    }
+
+    let (Some(route), Some(origin_slot)) = (cached.routes.origin, cached.binding.origin_slot())
+    else {
+        return changed;
     };
+    let origin_file = cached.binding.origin_file();
     let mut origin_slots: Vec<usize> = if namespace == ExportNamespace::Type {
         effective_exports
             .declaration_group_slots(cached.binding)
@@ -1323,27 +1395,40 @@ fn propagate_to_effective_origin(input: EffectiveOriginPropagation<'_>) -> bool 
     if origin_slots.is_empty() {
         origin_slots.push(origin_slot);
     }
-    let route = cached.route;
     let Some(origin) = modules.get_mut(origin_file.0 as usize) else {
-        return false;
+        return changed;
     };
-    let mut changed = false;
     for origin_slot in origin_slots {
-        existing_refs.clear();
-        existing_refs.extend(
-            origin.exports[origin_slot]
-                .routed_references()
-                .map(RoutedReference::key),
+        changed |= attach_routed_references(
+            &mut origin.exports[origin_slot],
+            references,
+            route,
+            existing_refs,
+            reference_paths,
         );
-        for reference in references {
-            let routed = RoutedReference {
-                reference: reference.reference,
-                path: route.extend_path(reference.path, reference_paths),
-            };
-            if existing_refs.insert(routed.key()) {
-                origin.exports[origin_slot].push_reference(routed.reference, routed.path);
-                changed = true;
-            }
+    }
+    changed
+}
+
+/// Attach `references` to `export`, each with its path extended along `route`.
+fn attach_routed_references(
+    export: &mut ExportSymbol,
+    references: &[RoutedReference],
+    route: InternedEffectiveDeclarationRoute,
+    existing_refs: &mut FxHashSet<RoutedReferenceKey>,
+    reference_paths: &mut ReferencePathInterner,
+) -> bool {
+    existing_refs.clear();
+    existing_refs.extend(export.routed_references().map(RoutedReference::key));
+    let mut changed = false;
+    for reference in references {
+        let routed = RoutedReference {
+            reference: reference.reference,
+            path: route.extend_path(reference.path, reference_paths),
+        };
+        if existing_refs.insert(routed.key()) {
+            export.push_reference(routed.reference, routed.path);
+            changed = true;
         }
     }
     changed
@@ -1381,17 +1466,24 @@ pub(in crate::graph) struct NamedReExportPropagation<'a> {
     pub(in crate::graph) imported_name: &'a str,
     pub(in crate::graph) exported_name: &'a str,
     pub(in crate::graph) is_type_only: bool,
+    /// The import that this re-export forwards, when the barrel spells the
+    /// re-export as `import { x } from './source'; export { x };` and reads
+    /// `x` nowhere else.
+    pub(in crate::graph) forwarded_import: Option<ForwardedImport>,
     pub(in crate::graph) existing_refs: &'a mut FxHashSet<RoutedReferenceKey>,
     pub(in crate::graph) declaration_routes: &'a mut EffectiveDeclarationRouteCache,
     pub(in crate::graph) scratch: &'a mut NamedPropagationScratch,
     pub(in crate::graph) reference_paths: &'a mut ReferencePathInterner,
 }
 
-/// Fill the per-namespace reference buffers the source module will receive.
+/// Fill the per-namespace reference buffers the source module will receive:
+/// the references of the barrel export, and the forwarded import of a used
+/// forward.
 fn collect_barrel_namespace_references(
     barrel: &ModuleNode,
     exported_name: &str,
     resolves: (bool, bool),
+    forwarded_import: Option<ForwardedImport>,
     buffers: (&mut Vec<RoutedReference>, &mut Vec<RoutedReference>),
 ) {
     let ((type_resolves, value_resolves), (type_refs, value_refs)) = (resolves, buffers);
@@ -1403,6 +1495,60 @@ fn collect_barrel_namespace_references(
     if value_resolves {
         collect_namespace_references(barrel, exported_name, ExportNamespace::Value, value_refs);
     }
+    add_forwarded_import_reference(barrel.file_id, forwarded_import, type_refs, value_refs);
+}
+
+/// The import that a forwarding barrel passes on with a local `export { x }`.
+#[derive(Clone, Copy)]
+pub(in crate::graph) struct ForwardedImport {
+    pub(in crate::graph) import_span: oxc_span::Span,
+    pub(in crate::graph) kind: ReferenceKind,
+    /// The direct path from the barrel to the source. The hop that the
+    /// propagation adds for the source is already on it, so the reference
+    /// keeps the path of a plain import.
+    pub(in crate::graph) path: Option<crate::graph::types::ReferencePathId>,
+}
+
+/// Add the import of a forwarding barrel to the references that its
+/// re-export passes to the source.
+///
+/// A used forward is a consumer of the source too: the forwarding file must
+/// change when the source export changes. An unused forward adds nothing, so
+/// the source export stays unused with it (issue #6694).
+fn add_forwarded_import_reference(
+    barrel_id: FileId,
+    forwarded_import: Option<ForwardedImport>,
+    type_refs: &mut Vec<RoutedReference>,
+    value_refs: &mut Vec<RoutedReference>,
+) {
+    let Some(forwarded) = forwarded_import else {
+        return;
+    };
+    for (namespace, refs) in [
+        (ExportNamespace::Type, type_refs),
+        (ExportNamespace::Value, value_refs),
+    ] {
+        if !refs.is_empty() {
+            refs.push(RoutedReference {
+                reference: SymbolReference {
+                    from_file: barrel_id,
+                    kind: forwarded.kind,
+                    namespace,
+                    import_span: forwarded.import_span,
+                    decorator_metadata: None,
+                },
+                path: forwarded.path,
+            });
+        }
+    }
+}
+
+/// Whether the barrel export credits its source without a consumer.
+///
+/// A JSDoc visibility tag such as `@public` on the barrel export marks it as
+/// public API, so it credits its source like an entry-point export does.
+fn credits_like_an_entry_point(barrel: &ModuleNode, exported_name: &str) -> bool {
+    barrel.is_entry_point() || barrel.export_is_public(exported_name)
 }
 
 pub(in crate::graph) fn propagate_named_re_export(input: NamedReExportPropagation<'_>) -> bool {
@@ -1416,6 +1562,7 @@ pub(in crate::graph) fn propagate_named_re_export(input: NamedReExportPropagatio
         imported_name,
         exported_name,
         is_type_only,
+        forwarded_import,
         existing_refs,
         declaration_routes,
         scratch,
@@ -1444,18 +1591,17 @@ pub(in crate::graph) fn propagate_named_re_export(input: NamedReExportPropagatio
         indices,
         type_refs,
         value_refs,
+        credited_forwarders,
     } = scratch;
     collect_barrel_namespace_references(
         &modules[barrel_idx],
         exported_name,
         (type_resolves, value_resolves),
+        forwarded_import,
         (type_refs, value_refs),
     );
 
-    // A JSDoc visibility tag such as `@public` on the barrel export marks it
-    // as public API, so it credits its source like an entry-point export does.
-    let is_entry_point =
-        modules[barrel_idx].is_entry_point() || modules[barrel_idx].export_is_public(exported_name);
+    let is_entry_point = credits_like_an_entry_point(&modules[barrel_idx], exported_name);
     let mut changed = false;
     for (namespace, resolves, refs) in [
         (ExportNamespace::Type, type_resolves, type_refs.as_slice()),
@@ -1484,6 +1630,7 @@ pub(in crate::graph) fn propagate_named_re_export(input: NamedReExportPropagatio
                         candidates,
                         indices,
                     },
+                    credited_forwarders,
                     reference_paths,
                 });
             }
@@ -1503,6 +1650,7 @@ pub(in crate::graph) fn propagate_named_re_export(input: NamedReExportPropagatio
                 candidates,
                 indices,
             },
+            credited_forwarders,
             reference_paths,
         });
     }
@@ -1520,6 +1668,7 @@ struct NamedNamespacePropagation<'a> {
     existing_refs: &'a mut FxHashSet<RoutedReferenceKey>,
     declaration_routes: &'a mut EffectiveDeclarationRouteCache,
     buffers: SlotBuffers<'a>,
+    credited_forwarders: &'a mut Vec<FileId>,
     reference_paths: &'a mut ReferencePathInterner,
 }
 
@@ -1538,6 +1687,7 @@ fn attach_named_refs_for_namespace(input: NamedNamespacePropagation<'_>) -> bool
         existing_refs,
         declaration_routes,
         buffers,
+        credited_forwarders,
         reference_paths,
     } = input;
     let SlotBuffers {
@@ -1565,6 +1715,7 @@ fn attach_named_refs_for_namespace(input: NamedNamespacePropagation<'_>) -> bool
             references: refs,
             existing_refs,
             declaration_routes,
+            credited_forwarders,
             reference_paths,
         });
     }
@@ -1603,6 +1754,7 @@ struct EntryPointNamedPropagation<'a> {
     existing_refs: &'a mut FxHashSet<RoutedReferenceKey>,
     declaration_routes: &'a mut EffectiveDeclarationRouteCache,
     buffers: SlotBuffers<'a>,
+    credited_forwarders: &'a mut Vec<FileId>,
     reference_paths: &'a mut ReferencePathInterner,
 }
 
@@ -1618,6 +1770,7 @@ fn propagate_entry_point_named_namespace(input: EntryPointNamedPropagation<'_>) 
         existing_refs,
         declaration_routes,
         buffers,
+        credited_forwarders,
         reference_paths,
     } = input;
     let SlotBuffers {
@@ -1655,6 +1808,7 @@ fn propagate_entry_point_named_namespace(input: EntryPointNamedPropagation<'_>) 
             references: &synthetic_ref,
             existing_refs,
             declaration_routes,
+            credited_forwarders,
             reference_paths,
         });
     }

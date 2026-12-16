@@ -2,7 +2,8 @@
 mod semantic_attachment;
 pub use semantic_attachment::compute_semantic_usage_for_extractor_with_mode;
 use semantic_attachment::{
-    BindingReferenceFlags, collect_binding_reference_usage, imported_call_reference_spans,
+    BindingReferenceFlags, append_forward_only_import_binding_facts,
+    collect_binding_reference_usage, export_specifier_only_bindings, imported_call_reference_spans,
     local_callee_roots, local_callee_use_sites, module_binding_reference_spans, proof_scope_facts,
 };
 #[path = "parse_mock_api.rs"]
@@ -444,6 +445,10 @@ fn assemble_module_info(input: ModuleAssemblyInput) -> ModuleInfo {
     info.effect_facts = semantic_usage.effect_facts;
     info.parse_error_count = degradation.error_count;
     info.parse_panicked = degradation.panicked;
+    append_forward_only_import_binding_facts(
+        &mut info,
+        &semantic_usage.import_binding_usage.export_specifier_only,
+    );
     info.unused_import_bindings = semantic_usage.import_binding_usage.unused;
     info.type_referenced_import_bindings = semantic_usage.import_binding_usage.type_referenced;
     info.value_referenced_import_bindings = semantic_usage.import_binding_usage.value_referenced;
@@ -1371,6 +1376,9 @@ fn has_public_tag(comment_text: &str) -> bool {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ImportBindingUsage {
+    /// The bindings whose only references are local `export { x }`
+    /// specifiers. `append_forward_only_import_binding_facts` reads them.
+    pub export_specifier_only: Vec<String>,
     pub unused: Vec<String>,
     pub type_referenced: Vec<String>,
     pub value_referenced: Vec<String>,
@@ -1609,8 +1617,10 @@ fn compute_semantic_usage_with_candidates(
     let root_scope = scoping.root_scope_id();
 
     let binding_usage =
-        collect_binding_reference_usage(scoping, imports, require_namespace_bindings);
+        collect_binding_reference_usage(&semantic, imports, require_namespace_bindings);
 
+    let export_specifier_only =
+        export_specifier_only_bindings(imports, &binding_usage, template_used);
     let mut unused = Vec::new();
     let mut type_referenced_bindings: FxHashSet<String> = FxHashSet::default();
     let mut value_referenced_bindings: FxHashSet<String> = FxHashSet::default();
@@ -1663,6 +1673,7 @@ fn compute_semantic_usage_with_candidates(
     let (auto_import_candidates, unresolved_type_names) = compute_root_unresolved_names(scoping);
     SemanticUsage {
         import_binding_usage: ImportBindingUsage {
+            export_specifier_only,
             unused,
             type_referenced: type_referenced_bindings,
             value_referenced: value_referenced_bindings,

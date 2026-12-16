@@ -21,6 +21,7 @@ mod mocked_seams;
 mod namespace_aliases;
 mod namespace_escapes;
 mod namespace_indexes;
+mod namespace_object_sources;
 mod namespace_re_exports;
 mod narrowing;
 pub mod package_entry;

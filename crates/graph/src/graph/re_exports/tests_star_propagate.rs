@@ -520,3 +520,49 @@ fn entry_named_re_export_through_star_records_route_provenance_without_duplicate
         ]
     );
 }
+
+/// A named re-export whose source forwards the name only through `export *`
+/// must credit each named re-export behind the star (issue #6691).
+///
+/// The forwarders come before the outer barrel in module order, so the work
+/// queue has already visited their entries when the outer barrel credits
+/// them. It must visit those entries again to reach the declaration.
+#[test]
+fn named_re_export_credits_the_forwarders_behind_a_star_barrel() {
+    let mut entry = module(0, "index");
+    entry.resolved_imports = vec![named_import(5, "x"), named_import(5, "ns")];
+
+    let mut forwarder_a = module(1, "forwarder_a");
+    forwarder_a.re_exports = vec![
+        re_export(3, "x", "x"),
+        re_export(3, "unused", "unused"),
+        re_export(3, "*", "ns"),
+    ];
+
+    let mut forwarder_b = module(2, "forwarder_b");
+    forwarder_b.re_exports = vec![re_export(3, "x", "x")];
+
+    let mut origin = module(3, "origin");
+    origin.exports = vec![export("x"), export("unused")].into();
+
+    // Two stars reach the same declaration through two forwarders.
+    let mut star = module(4, "star");
+    star.re_exports = vec![re_export(1, "*", "*"), re_export(2, "*", "*")];
+
+    let mut outer = module(5, "outer");
+    outer.re_exports = vec![re_export(4, "x", "x"), re_export(4, "ns", "ns")];
+
+    let graph = with_re_export_differential_check(|| {
+        build(&[entry, forwarder_a, forwarder_b, origin, star, outer], 0)
+    });
+
+    for (module, name) in [(5, "x"), (1, "x"), (2, "x"), (3, "x"), (5, "ns"), (1, "ns")] {
+        assert!(
+            !symbol(&graph, module, name).references.is_empty(),
+            "module {module} must have a reference on `{name}`"
+        );
+    }
+    // The controls: the same line shapes without a consumer get no reference.
+    assert!(symbol(&graph, 1, "unused").references.is_empty());
+    assert!(symbol(&graph, 3, "unused").references.is_empty());
+}

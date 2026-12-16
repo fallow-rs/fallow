@@ -39,9 +39,9 @@ pub struct UnusedFileScan {
 /// an HTML file, so "unused" is meaningless. They serve as app shells in
 /// Vite/Parcel-style projects and their referenced assets are tracked via edges.
 ///
-/// Barrel files (index.ts that only re-export) are excluded when their re-export
-/// sources are reachable , they serve an organizational purpose even if consumers
-/// import directly from the source files rather than through the barrel.
+/// A barrel file (a file that only re-exports) gets no exemption. When nothing
+/// reachable imports it, it is unused, also when its re-export sources are
+/// reachable. The verdict does not depend on the re-export syntax (issue #6693).
 ///
 /// The scan also keeps the files that an inline suppression removed from the
 /// report, for the cascade filter.
@@ -55,7 +55,6 @@ pub fn find_unused_file_scan(
         .filter(|m| !m.is_reachable() && !m.is_entry_point())
         .filter(|m| !is_config_file(&m.path))
         .filter(|m| !is_html_file(&m.path))
-        .filter(|m| !is_barrel_with_reachable_sources(m, graph))
         .filter(|m| !has_reachable_importer(m.file_id, graph))
         .filter(|m| !has_reachable_export_reference(m.file_id, graph))
         .filter(|m| m.path.exists())
@@ -90,37 +89,6 @@ fn has_reachable_export_reference(file_id: FileId, graph: &ModuleGraph) -> bool 
                     .is_some_and(|m| m.is_reachable())
             })
         })
-    })
-}
-
-/// Check if a module is a barrel file (only re-exports) whose sources are reachable.
-///
-/// A barrel file like `index.ts` that only contains `export { Foo } from './source'`
-/// lines serves an organizational purpose. If the source modules are reachable,
-/// the barrel file should not be reported as unused , consumers may have bypassed
-/// it with direct imports, but the barrel still provides valid re-exports.
-fn is_barrel_with_reachable_sources(
-    module: &crate::graph::ModuleNode,
-    graph: &crate::graph::ModuleGraph,
-) -> bool {
-    if module.re_exports.is_empty() {
-        return false;
-    }
-
-    let has_local_exports = module
-        .exports
-        .iter()
-        .any(|e| e.span.start != 0 || e.span.end != 0);
-    if has_local_exports || module.has_cjs_exports() {
-        return false;
-    }
-
-    module.re_exports.iter().any(|re| {
-        let source_idx = re.source_file.0 as usize;
-        graph
-            .modules()
-            .get(source_idx)
-            .is_some_and(|m| m.is_reachable())
     })
 }
 
@@ -420,191 +388,5 @@ mod tests {
                 .any(|f| f.path.to_string_lossy().contains("phantom")),
             "non-existent files should be filtered out"
         );
-    }
-}
-
-#[cfg(test)]
-mod barrel_tests {
-    use super::is_barrel_with_reachable_sources;
-    use crate::discover::{DiscoveredFile, EntryPoint, EntryPointSource, FileId};
-    use crate::graph::{ExportSymbol, ModuleGraph, ReExportEdge};
-    use crate::resolve::ResolvedModule;
-
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "test file counts are trivially small"
-    )]
-    fn build_graph(file_specs: &[(&str, bool)]) -> ModuleGraph {
-        let files: Vec<DiscoveredFile> = file_specs
-            .iter()
-            .enumerate()
-            .map(|(i, (path, _))| DiscoveredFile {
-                id: FileId(i as u32),
-                path: std::path::PathBuf::from(path),
-                size_bytes: 0,
-            })
-            .collect();
-
-        let entry_points: Vec<EntryPoint> = file_specs
-            .iter()
-            .filter(|(_, is_entry)| *is_entry)
-            .map(|(path, _)| EntryPoint {
-                path: std::path::PathBuf::from(path),
-                source: EntryPointSource::ManualEntry,
-            })
-            .collect();
-
-        let resolved_modules: Vec<ResolvedModule> = files
-            .iter()
-            .map(|f| ResolvedModule {
-                file_id: f.id,
-                path: f.path.clone(),
-                exports: vec![].into(),
-                re_exports: vec![],
-                resolved_imports: vec![],
-                resolved_dynamic_imports: vec![],
-                resolved_dynamic_patterns: vec![],
-                member_accesses: vec![].into(),
-                semantic_facts: std::sync::Arc::default(),
-                whole_object_uses: std::sync::Arc::default(),
-                has_cjs_exports: false,
-                has_angular_component_template_url: false,
-                unused_import_bindings: rustc_hash::FxHashSet::default(),
-                type_referenced_import_bindings: vec![],
-                value_referenced_import_bindings: vec![],
-                namespace_object_aliases: vec![],
-                exported_factory_returns: std::sync::Arc::default(),
-                exported_factory_return_object_shapes: std::sync::Arc::default(),
-                type_member_types: std::sync::Arc::default(),
-                missing_export_targets: vec![],
-                resolved_augmentations: Vec::new(),
-                multiline_statement_spans: Box::default(),
-            })
-            .collect();
-
-        ModuleGraph::build(&resolved_modules, &entry_points, &files)
-    }
-
-    /// Module with no re-exports is not a barrel.
-    #[test]
-    fn barrel_no_re_exports_returns_false() {
-        let graph = build_graph(&[("/src/entry.ts", true), ("/src/utils.ts", false)]);
-        let module = &graph.modules()[1];
-        assert!(!is_barrel_with_reachable_sources(module, &graph));
-    }
-
-    /// Module with re-exports but also local exports is not a pure barrel.
-    #[test]
-    fn barrel_with_local_exports_returns_false() {
-        let mut graph = build_graph(&[
-            ("/src/entry.ts", true),
-            ("/src/index.ts", false),
-            ("/src/utils.ts", false),
-        ]);
-        graph.modules_mut()[2].set_reachable(true);
-        graph.modules_mut()[1].re_exports = vec![ReExportEdge {
-            source_file: FileId(2),
-            imported_name: "helper".to_string(),
-            exported_name: "helper".to_string(),
-            is_type_only: false,
-            span: oxc_span::Span::default(),
-        }];
-        graph.modules_mut()[1].exports = vec![ExportSymbol::new(
-            crate::extract::ExportName::Named("localFn".to_string()),
-            false,
-            oxc_span::Span::new(10, 50),
-        )];
-        assert!(!is_barrel_with_reachable_sources(
-            &graph.modules()[1],
-            &graph
-        ));
-    }
-
-    /// Module with re-exports and CJS exports is not a pure barrel.
-    #[test]
-    fn barrel_with_cjs_exports_returns_false() {
-        let mut graph = build_graph(&[
-            ("/src/entry.ts", true),
-            ("/src/index.ts", false),
-            ("/src/utils.ts", false),
-        ]);
-        graph.modules_mut()[2].set_reachable(true);
-        graph.modules_mut()[1].re_exports = vec![ReExportEdge {
-            source_file: FileId(2),
-            imported_name: "helper".to_string(),
-            exported_name: "helper".to_string(),
-            is_type_only: false,
-            span: oxc_span::Span::default(),
-        }];
-        graph.modules_mut()[1].set_cjs_exports(true);
-        assert!(!is_barrel_with_reachable_sources(
-            &graph.modules()[1],
-            &graph
-        ));
-    }
-
-    /// Pure barrel with reachable source returns true.
-    #[test]
-    fn barrel_pure_with_reachable_source_returns_true() {
-        let mut graph = build_graph(&[
-            ("/src/entry.ts", true),
-            ("/src/index.ts", false),
-            ("/src/utils.ts", false),
-        ]);
-        graph.modules_mut()[2].set_reachable(true);
-        graph.modules_mut()[1].re_exports = vec![ReExportEdge {
-            source_file: FileId(2),
-            imported_name: "helper".to_string(),
-            exported_name: "helper".to_string(),
-            is_type_only: false,
-            span: oxc_span::Span::default(),
-        }];
-        graph.modules_mut()[1].exports = vec![ExportSymbol::new(
-            crate::extract::ExportName::Named("helper".to_string()),
-            false,
-            oxc_span::Span::new(0, 0),
-        )];
-        assert!(is_barrel_with_reachable_sources(
-            &graph.modules()[1],
-            &graph
-        ));
-    }
-
-    /// Pure barrel where all sources are unreachable returns false.
-    #[test]
-    fn barrel_all_sources_unreachable_returns_false() {
-        let mut graph = build_graph(&[
-            ("/src/entry.ts", true),
-            ("/src/index.ts", false),
-            ("/src/utils.ts", false),
-        ]);
-        graph.modules_mut()[1].re_exports = vec![ReExportEdge {
-            source_file: FileId(2),
-            imported_name: "helper".to_string(),
-            exported_name: "helper".to_string(),
-            is_type_only: false,
-            span: oxc_span::Span::default(),
-        }];
-        assert!(!is_barrel_with_reachable_sources(
-            &graph.modules()[1],
-            &graph
-        ));
-    }
-
-    /// Barrel with out-of-bounds source FileId doesn't panic, returns false.
-    #[test]
-    fn barrel_out_of_bounds_source_returns_false() {
-        let mut graph = build_graph(&[("/src/entry.ts", true), ("/src/index.ts", false)]);
-        graph.modules_mut()[1].re_exports = vec![ReExportEdge {
-            source_file: FileId(999), // out of bounds
-            imported_name: "helper".to_string(),
-            exported_name: "helper".to_string(),
-            is_type_only: false,
-            span: oxc_span::Span::default(),
-        }];
-        assert!(!is_barrel_with_reachable_sources(
-            &graph.modules()[1],
-            &graph
-        ));
     }
 }

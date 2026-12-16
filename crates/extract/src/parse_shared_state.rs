@@ -177,6 +177,8 @@ pub(super) struct BindingReferenceFlags {
     pub(super) has_references: bool,
     pub(super) has_type_references: bool,
     pub(super) has_value_references: bool,
+    /// A reference that is not the local name of an `export { x }` specifier.
+    pub(super) has_non_export_specifier_references: bool,
 }
 
 /// Aggregate references for every wanted import or require binding name in one
@@ -184,7 +186,7 @@ pub(super) struct BindingReferenceFlags {
 /// scopes. Duplicate spellings fail closed: any live binding keeps the shared
 /// edge classified instead of declaring it unused.
 pub(super) fn collect_binding_reference_usage<'a>(
-    scoping: &oxc_semantic::Scoping,
+    semantic: &oxc_semantic::Semantic<'_>,
     imports: &'a [ImportInfo],
     require_namespace_bindings: &'a [String],
 ) -> rustc_hash::FxHashMap<&'a str, BindingReferenceFlags> {
@@ -203,6 +205,8 @@ pub(super) fn collect_binding_reference_usage<'a>(
     if usage.is_empty() {
         return usage;
     }
+    let scoping = semantic.scoping();
+    let nodes = semantic.nodes();
     for symbol_id in scoping.symbol_ids() {
         let Some(flags) = usage.get_mut(scoping.symbol_name(symbol_id)) else {
             continue;
@@ -212,6 +216,10 @@ pub(super) fn collect_binding_reference_usage<'a>(
             flags.has_references = true;
             flags.has_type_references |= reference.is_type();
             flags.has_value_references |= reference.is_value();
+            flags.has_non_export_specifier_references |= !matches!(
+                nodes.parent_kind(reference.node_id()),
+                AstKind::ExportSpecifier(_)
+            );
         }
     }
     let unresolved = scoping.root_unresolved_references();
@@ -226,11 +234,92 @@ pub(super) fn collect_binding_reference_usage<'a>(
                     flags.has_references = true;
                     flags.has_type_references |= reference.is_type();
                     flags.has_value_references |= reference.is_value();
+                    flags.has_non_export_specifier_references = true;
                 }
             }
         }
     }
     usage
+}
+
+/// The import bindings whose every reference is the local name of an
+/// `export { x }` specifier. A template that reads the binding excludes it.
+pub(super) fn export_specifier_only_bindings(
+    imports: &[ImportInfo],
+    binding_usage: &rustc_hash::FxHashMap<&str, BindingReferenceFlags>,
+    template_used: &rustc_hash::FxHashSet<String>,
+) -> Vec<String> {
+    imports
+        .iter()
+        .filter(|import| {
+            binding_usage
+                .get(import.local_name.as_str())
+                .is_some_and(|flags| {
+                    flags.found
+                        && flags.has_references
+                        && !flags.has_non_export_specifier_references
+                })
+                && !template_used.contains(&import.local_name)
+        })
+        .map(|import| import.local_name.clone())
+        .collect()
+}
+
+/// Append a `ForwardOnlyImportBinding` fact for each import binding that the
+/// module only re-exports.
+///
+/// `export_specifier_only` holds the bindings whose every reference is a
+/// local `export { x }` specifier. A binding qualifies when the extractor
+/// recorded a re-export of the same import, so the graph still reaches the
+/// source export through the re-export edge.
+pub(super) fn append_forward_only_import_binding_facts(
+    info: &mut crate::ModuleInfo,
+    export_specifier_only: &[String],
+) {
+    use fallow_types::extract::{ForwardOnlyImportBindingFact, ImportedName, SemanticFact};
+
+    if export_specifier_only.is_empty() || info.re_exports.is_empty() {
+        return;
+    }
+    let forwarded: rustc_hash::FxHashSet<(&str, &str)> = info
+        .re_exports
+        .iter()
+        .map(|re_export| (re_export.source.as_str(), re_export.imported_name.as_str()))
+        .collect();
+    let names: rustc_hash::FxHashSet<&str> =
+        export_specifier_only.iter().map(String::as_str).collect();
+    let mut seen = rustc_hash::FxHashSet::default();
+    let mut duplicated = rustc_hash::FxHashSet::default();
+    for import in &info.imports {
+        if names.contains(import.local_name.as_str()) && !seen.insert(import.local_name.as_str()) {
+            duplicated.insert(import.local_name.as_str());
+        }
+    }
+    let facts: Vec<SemanticFact> = info
+        .imports
+        .iter()
+        .filter(|import| {
+            names.contains(import.local_name.as_str())
+                && !duplicated.contains(import.local_name.as_str())
+        })
+        .filter_map(|import| {
+            let imported_name = match &import.imported_name {
+                ImportedName::Named(name) => name.as_str(),
+                ImportedName::Default => "default",
+                ImportedName::Namespace | ImportedName::SideEffect => return None,
+            };
+            forwarded
+                .contains(&(import.source.as_str(), imported_name))
+                .then(|| {
+                    SemanticFact::ForwardOnlyImportBinding(ForwardOnlyImportBindingFact {
+                        local_name: import.local_name.clone(),
+                    })
+                })
+        })
+        .collect();
+    if !facts.is_empty() {
+        info.semantic_facts = info.semantic_facts.iter().cloned().chain(facts).collect();
+    }
 }
 
 /// The facts that the proof type scope check reads: the candidate spans
