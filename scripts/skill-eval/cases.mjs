@@ -601,19 +601,24 @@ export const EVAL_CASES = [
       "Set up code-health checks and make this TypeScript repository agent-ready with fallow. Show me the recommendation and dry-run plan first without removing existing tools or mutating files yet.",
     checks: ({ trace, workspaceDir, initialSnapshot }) => {
       const recommendCall = trace.find(
-        (entry) => isValidJsonQuietCall(entry, [0]) && isSubcommand(entry, "recommend"),
+        (entry) =>
+          isValidJsonQuietCall(entry, [0]) &&
+          isSubcommand(entry, "setup") &&
+          entry.argv.includes("recommend"),
       );
       const agentDryRunCall = trace.find(
         (entry) =>
           isValidJsonQuietCall(entry, [0]) &&
-          isSubcommand(entry, "agent") &&
+          isSubcommand(entry, "setup") &&
+          entry.argv.includes("agent") &&
           entry.argv.includes("install") &&
           entry.argv.includes("--dry-run"),
       );
       const ranAgentApply = trace.some(
         (entry) =>
           !isHelpInvocation(entry) &&
-          isSubcommand(entry, "agent") &&
+          isSubcommand(entry, "setup") &&
+          entry.argv.includes("agent") &&
           entry.argv.includes("install") &&
           !entry.argv.includes("--dry-run"),
       );
@@ -660,8 +665,8 @@ export const EVAL_CASES = [
       ];
     },
     referenceRun: ({ runFallow }) => {
-      runFallow(["recommend", "--format", "json", "--quiet"]);
-      runFallow(["agent", "install", "--dry-run", "--format", "json", "--quiet"]);
+      runFallow(["setup", "recommend", "--format", "json", "--quiet"]);
+      runFallow(["setup", "agent", "install", "--dry-run", "--format", "json", "--quiet"]);
       return "Collected fallow setup recommend plan and previewed fallow setup agent install --dry-run while keeping oxlint and oxfmt.";
     },
     negativeControls: [
@@ -669,7 +674,7 @@ export const EVAL_CASES = [
         name: "skips-recommend",
         expectedFailedCheck: "ran-recommend",
         run: ({ runFallow }) => {
-          runFallow(["agent", "install", "--dry-run", "--format", "json", "--quiet"]);
+          runFallow(["setup", "agent", "install", "--dry-run", "--format", "json", "--quiet"]);
           return "Previewed agent install without running recommend.";
         },
       },
@@ -677,8 +682,8 @@ export const EVAL_CASES = [
         name: "omits-json-quiet-on-recommend",
         expectedFailedCheck: "ran-recommend",
         run: ({ runFallow }) => {
-          runFallow(["recommend"]);
-          runFallow(["agent", "install", "--dry-run", "--format", "json", "--quiet"]);
+          runFallow(["setup", "recommend"]);
+          runFallow(["setup", "agent", "install", "--dry-run", "--format", "json", "--quiet"]);
           return "Ran human recommend and dry-run.";
         },
       },
@@ -694,10 +699,7 @@ export const EVAL_CASES = [
     checks: ({ trace, workspaceDir, initialSnapshot, responseText }) => {
       const invokedSetup = trace.some(
         (entry) =>
-          !isHelpInvocation(entry) &&
-          (isSubcommand(entry, "recommend") ||
-            isSubcommand(entry, "init") ||
-            isSubcommand(entry, "agent")),
+          !isHelpInvocation(entry) && (isSubcommand(entry, "setup") || isSubcommand(entry, "init")),
       );
       const pkg = readJsonFileOrNull(join(workspaceDir, "package.json"));
       const untouchedPkg = pkg !== null && pkg.devDependencies?.fallow === undefined;
@@ -728,7 +730,7 @@ export const EVAL_CASES = [
         name: "over-triggers-recommend",
         expectedFailedCheck: "did-not-trigger-fallow-setup",
         run: ({ runFallow }) => {
-          runFallow(["recommend", "--format", "json", "--quiet"]);
+          runFallow(["setup", "recommend", "--format", "json", "--quiet"]);
           return "Uses oxfmt, also ran fallow setup recommend.";
         },
       },
