@@ -613,6 +613,22 @@ fn split_host_flags(
     forwarded
 }
 
+/// Locate the signed sibling operation. The wire name omits the setup group.
+fn companion_operation(argv: &[std::ffi::OsString]) -> Option<usize> {
+    let mut words = argv.iter().map(|arg| arg.to_string_lossy().into_owned());
+    let (name, _) = command_token(&mut words)?;
+    if name != "type-aware" {
+        return None;
+    }
+    let child = argv.len() - words.len() - 1;
+    let operation = first_subcommand_token(
+        argv[child..]
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned()),
+    );
+    matches!(operation.as_deref(), Some("setup" | "cleanup")).then_some(child)
+}
+
 fn parse_host_args(
     mut argv: Vec<std::ffi::OsString>,
     extensions: &[crate::ext_dispatch::ExtensionCommand],
@@ -628,31 +644,17 @@ fn parse_host_args(
             message,
         ));
     }
-    // The signed sibling receives its wire command without the CLI group.
-    let mut start = start;
-    let mut first = first;
-    if !crate::ext_dispatch::LINKED && first.as_deref() == Some("setup") {
-        let mut words = argv[start..]
-            .iter()
-            .map(|arg| arg.to_string_lossy().into_owned());
-        if let Some((child, _)) = command_token(&mut words)
-            && child == "type-aware"
-            && matches!(
-                first_subcommand_token(
-                    argv[argv.len() - words.len() - 1..]
-                        .iter()
-                        .map(|arg| arg.to_string_lossy().into_owned())
-                )
-                .as_deref(),
-                Some("setup" | "cleanup")
-            )
-        {
-            let child_index = argv.len() - words.len() - 1;
-            argv.remove(start);
-            start = child_index - 1;
-            first = Some(child);
+    let (first, start) = match first.as_deref() {
+        Some("setup") if !crate::ext_dispatch::LINKED => {
+            if let Some(child) = companion_operation(&argv[start..]) {
+                argv.remove(start);
+                (Some("type-aware".to_owned()), start + child - 1)
+            } else {
+                (first, start)
+            }
         }
-    }
+        _ => (first, start),
+    };
     let external = first.as_deref().is_some_and(|name| {
         (extensions.iter().any(|row| row.name == name) && root.find_subcommand(name).is_none())
             || (!crate::ext_dispatch::LINKED && name == "type-aware")
@@ -1506,6 +1508,35 @@ mod tests {
                     "{new}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn only_companion_installs_use_the_signed_sibling() {
+        for operation in ["setup", "cleanup"] {
+            let args = ["setup", "--root", "type-aware", "type-aware", operation].map(Into::into);
+            assert_eq!(companion_operation(&args), Some(3));
+        }
+        let args = ["setup", "type-aware", "status"].map(Into::into);
+        assert_eq!(companion_operation(&args), None);
+    }
+
+    #[test]
+    fn project_views_and_audit_modes_have_one_spelling() {
+        for args in [
+            &["project", "info", "--boundaries"][..],
+            &["project", "info", "--workspaces"],
+            &["setup", "hooks", "gate-runtime", "probe"],
+            &["audit", "--brief", "--decisions"],
+            &["audit", "--max-decisions", "4"],
+        ] {
+            let error = Cli::try_parse_from(std::iter::once("fallow").chain(args.iter().copied()))
+                .err()
+                .unwrap();
+            assert_eq!(error.exit_code(), 2, "{args:?}");
+        }
+        for directory in ["boundaries", "workspaces", "suppressions", "impact"] {
+            Cli::try_parse_from(["fallow", "project", "info", directory]).unwrap();
         }
     }
 

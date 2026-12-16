@@ -190,8 +190,20 @@ fn command_args(
     let path = |p: &Path| p.to_str().expect("utf8 path").to_owned();
     let args: Vec<String> = match command {
         BARE_RUN => Vec::new(),
-        "dead-code" | "architecture" | "duplication" | "health" | "security" | "watch"
-        | "mutation" => command.split_whitespace().map(str::to_owned).collect(),
+        "dead-code"
+        | "architecture"
+        | "duplication"
+        | "health"
+        | "security"
+        | "watch"
+        | "mutation"
+        | "init"
+        | "setup recommend"
+        | "project workspaces"
+        | "project suppressions"
+        | "config plugins"
+        | "config show"
+        | "doctor" => command.split_whitespace().map(str::to_owned).collect(),
         "security blind-spots" => vec!["security".into(), "blind-spots".into()],
         "security survivors" => {
             let candidates = scratch.join("candidates.json");
@@ -243,18 +255,11 @@ fn command_args(
             ]
         }
         "setup agent" => vec!["setup".into(), "agent".into(), "status".into()],
-        "setup agent install" => vec![
-            "setup".into(),
-            "agent".into(),
-            "install".into(),
-            "--dry-run".into(),
-        ],
-        "setup agent uninstall" => vec![
-            "setup".into(),
-            "agent".into(),
-            "uninstall".into(),
-            "--dry-run".into(),
-        ],
+        "setup agent install" | "setup agent uninstall" => command
+            .split_ascii_whitespace()
+            .chain(["--dry-run"])
+            .map(str::to_owned)
+            .collect(),
         "fix" => vec!["fix".into(), "--dry-run".into()],
 
         "flags" => {
@@ -266,13 +271,6 @@ fn command_args(
             std::fs::write(&index, text).expect("write index");
             vec!["flags".into(), "--retirement".into()]
         }
-        "init"
-        | "setup recommend"
-        | "project workspaces"
-        | "project suppressions"
-        | "config plugins"
-        | "config show"
-        | "doctor" => command.split_whitespace().map(str::to_owned).collect(),
         // A symbol target, so that inspect runs its type-aware evidence.
         "inspect" => vec![
             "inspect".into(),

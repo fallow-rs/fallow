@@ -50,6 +50,20 @@ pub(super) fn check_managed_commands(root: &Path, checks: &mut Vec<DoctorCheck>)
             }
         }
     }
+    check_hook_commands(root, checks);
+    for path in [".claude/settings.json", ".claude/settings.local.json"] {
+        if let Some(text) = read(root, path)
+            && let Ok(settings) = serde_json::from_str::<serde_json::Value>(&text)
+            && let Some(command) = settings
+                .pointer("/statusLine/command")
+                .and_then(serde_json::Value::as_str)
+        {
+            inspect(checks, path, command, None);
+        }
+    }
+}
+
+fn check_hook_commands(root: &Path, checks: &mut Vec<DoctorCheck>) {
     for path in [
         ".git/hooks/pre-commit",
         ".husky/pre-commit",
@@ -79,16 +93,6 @@ pub(super) fn check_managed_commands(root: &Path, checks: &mut Vec<DoctorCheck>)
                 let args = tail.split([';', '"', '\'', '`']).next().unwrap_or_default();
                 inspect(checks, path, &format!("fallow {args}"), Some(repair));
             }
-        }
-    }
-    for path in [".claude/settings.json", ".claude/settings.local.json"] {
-        if let Some(text) = read(root, path)
-            && let Ok(settings) = serde_json::from_str::<serde_json::Value>(&text)
-            && let Some(command) = settings
-                .pointer("/statusLine/command")
-                .and_then(serde_json::Value::as_str)
-        {
-            inspect(checks, path, command, None);
         }
     }
 }

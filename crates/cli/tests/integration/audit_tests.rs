@@ -936,7 +936,7 @@ fn audit_cache_remove_requires_explicit_root_and_removes_sidecars() {
         "cache",
         "clear",
         "--root",
-        root.to_str().expect("root should be utf-8"),
+        path,
         "--dry-run",
         "--format",
         "json",
@@ -957,14 +957,7 @@ fn audit_cache_remove_requires_explicit_root_and_removes_sidecars() {
         "dry-run must preserve the legacy cache"
     );
 
-    let unconfirmed = run_fallow_raw(&[
-        "config",
-        "cache",
-        "clear",
-        "--root",
-        root.to_str().expect("root should be utf-8"),
-        "--quiet",
-    ]);
+    let unconfirmed = run_fallow_raw(&["config", "cache", "clear", "--root", path, "--quiet"]);
     assert_eq!(
         unconfirmed.code, 2,
         "non-interactive removal must require --yes"
@@ -975,13 +968,7 @@ fn audit_cache_remove_requires_explicit_root_and_removes_sidecars() {
     );
 
     let output = run_fallow_raw(&[
-        "config",
-        "cache",
-        "clear",
-        "--root",
-        root.to_str().expect("root should be utf-8"),
-        "--yes",
-        "--quiet",
+        "config", "cache", "clear", "--root", path, "--yes", "--quiet",
     ]);
     assert_eq!(
         output.code, 0,
