@@ -394,15 +394,16 @@ pub fn telemetry_workflow_for_command(
         Some(
             Command::SimilarCode { .. }
             | Command::Init(_)
-            | Command::Hooks { .. }
-            | Command::Agent { .. }
+            | Command::Hooks(_)
+            | Command::Setup(crate::cli_args::SetupCli::Hooks { .. })
+            | Command::Setup(crate::cli_args::SetupCli::Agent { .. })
             | Command::PluginCheck
             | Command::RulePack { .. }
             | Command::Config(_)
-            | Command::Recommend
-            | Command::CiTemplate { .. }
+            | Command::Setup(crate::cli_args::SetupCli::Recommend)
+            | Command::Setup(crate::cli_args::SetupCli::CiTemplate { .. })
             | Command::Migrate(_)
-            | Command::TypeAware { .. }
+            | Command::Setup(crate::cli_args::SetupCli::TypeAware { .. })
             | Command::Doctor
             | Command::Schema(crate::schema::SchemaArgs {
                 target: Some(_), ..

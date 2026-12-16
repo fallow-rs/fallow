@@ -57,12 +57,6 @@ pub enum Command {
         no_clear: bool,
     },
 
-    /// Manage optional TypeScript type-aware analysis.
-    TypeAware {
-        #[command(subcommand)]
-        subcommand: TypeAwareCli,
-    },
-
     /// Diagnose project setup without running analysis or modifying files.
     ///
     /// Checks the project root, config resolution, workspace discovery,
@@ -153,26 +147,6 @@ pub enum Command {
     /// `fallow hooks install --target git`.
     Init(Box<InitArgs>),
 
-    /// Install or remove fallow-managed Git and coding-agent hooks.
-    ///
-    /// Use `fallow hooks install --target git` for a Git pre-commit hook, or
-    /// `fallow hooks install --target agent` for a commit gate that blocks
-    /// coding-agent `git commit` and `git push` commands until `fallow audit`
-    /// passes.
-    Hooks {
-        #[command(subcommand)]
-        subcommand: HooksCli,
-    },
-
-    /// Set up fallow for coding agents used in this project (`AGENTS.md`,
-    /// skill, MCP server, and commit gate), or inspect and remove what is
-    /// installed. `fallow init --agents` and
-    /// `fallow hooks install --target agent` install individual pieces.
-    Agent {
-        #[command(subcommand)]
-        subcommand: AgentCli,
-    },
-
     /// Dry-run external plugins and report what each activates and seeds.
     PluginCheck,
 
@@ -205,14 +179,6 @@ pub enum Command {
     /// same directory, Fallow loads the higher-precedence file and warns on
     /// stderr about the ignored file.
     Config(ConfigArgs),
-
-    /// Recommend a project-tailored config file (read-only).
-    ///
-    /// Inspects frameworks, workspace layout, and tooling, then outputs what
-    /// Fallow detected, a proposed config file, and decisions grouped into
-    /// `auto` (from detection), `default` (overridable defaults), and `taste`
-    /// (choices left to the team). Supports `--root` and `--format`.
-    Recommend,
 
     /// List discovered entry points, files, plugins, boundaries, workspaces,
     /// startup import weight, and the tests that a diff affects.
@@ -406,6 +372,46 @@ pub enum Command {
     /// regardless of `--format`.
     Schema(crate::schema::SchemaArgs),
 
+    /// Upgrade a Fallow config or import a knip, jscpd, or stylelint config.
+    #[command(args_conflicts_with_subcommands = true)]
+    Migrate(Box<MigrateArgs>),
+
+    #[command(flatten)]
+    Runtime(crate::ext_dispatch::CoverageCommand),
+
+    /// Generate an interactive HTML map of the codebase.
+    Viz(Box<VizArgs>),
+
+    /// Set up hooks, coding agents, CI templates and type-aware analysis.
+    #[command(subcommand)]
+    Setup(SetupCli),
+
+    #[command(hide = true, subcommand)]
+    Hooks(crate::cli_hooks::GateCli),
+}
+
+#[derive(Subcommand)]
+pub enum SetupCli {
+    /// Install or remove fallow-managed Git and coding-agent hooks.
+    ///
+    /// Use `fallow hooks install --target git` for a Git pre-commit hook, or
+    /// `fallow hooks install --target agent` for a commit gate that blocks
+    /// coding-agent `git commit` and `git push` commands until `fallow audit`
+    /// passes.
+    Hooks {
+        #[command(subcommand)]
+        subcommand: HooksCli,
+    },
+
+    /// Set up fallow for coding agents used in this project (`AGENTS.md`,
+    /// skill, MCP server, and commit gate), or inspect and remove what is
+    /// installed. `fallow init --agents` and
+    /// `fallow hooks install --target agent` install individual pieces.
+    Agent {
+        #[command(subcommand)]
+        subcommand: AgentCli,
+    },
+
     /// Print or vendor CI integration templates.
     ///
     /// Run `fallow ci-template gitlab` to print the GitLab CI template, or
@@ -416,15 +422,19 @@ pub enum Command {
         subcommand: CiTemplateCli,
     },
 
-    /// Upgrade a Fallow config or import a knip, jscpd, or stylelint config.
-    #[command(args_conflicts_with_subcommands = true)]
-    Migrate(Box<MigrateArgs>),
+    /// Manage optional TypeScript type-aware analysis.
+    TypeAware {
+        #[command(subcommand)]
+        subcommand: TypeAwareCli,
+    },
 
-    #[command(flatten)]
-    Runtime(crate::ext_dispatch::CoverageCommand),
-
-    /// Generate an interactive HTML map of the codebase.
-    Viz(Box<VizArgs>),
+    /// Recommend a project-tailored config file (read-only).
+    ///
+    /// Inspects frameworks, workspace layout, and tooling, then outputs what
+    /// Fallow detected, a proposed config file, and decisions grouped into
+    /// `auto` (from detection), `default` (overridable defaults), and `taste`
+    /// (choices left to the team). Supports `--root` and `--format`.
+    Recommend,
 }
 
 #[derive(clap::Args)]

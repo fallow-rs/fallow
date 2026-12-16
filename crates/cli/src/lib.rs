@@ -499,7 +499,10 @@ fn run_command() -> ExitCode {
     // again at once, so these commands never write the hint.
     let hint_root = (!matches!(
         cli.command,
-        Some(Command::Agent { .. } | Command::Hooks { .. })
+        Some(
+            Command::Setup(crate::cli_args::SetupCli::Agent { .. })
+                | Command::Setup(crate::cli_args::SetupCli::Hooks { .. })
+        )
     ))
     .then_some(root.as_path());
     let command = cli.command.take();

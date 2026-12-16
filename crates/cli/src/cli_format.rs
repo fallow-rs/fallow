@@ -234,10 +234,10 @@ pub fn command_payload_is_json(cli: &Cli, selected: OutputFormat) -> bool {
                 ..
             }
             | Command::Init(_)
-            | Command::CiTemplate { .. }
-            | Command::Hooks {
+            | Command::Setup(crate::cli_args::SetupCli::CiTemplate { .. })
+            | Command::Setup(crate::cli_args::SetupCli::Hooks {
                 subcommand: HooksCli::Install { .. } | HooksCli::Uninstall { .. },
-            },
+            }),
         ) => false,
         _ => matches!(selected, OutputFormat::Json),
     }

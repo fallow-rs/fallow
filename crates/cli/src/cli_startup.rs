@@ -637,19 +637,34 @@ fn parse_host_args(
             message,
         ));
     }
+    // The signed sibling receives its wire command without the CLI group.
+    let mut start = start;
+    let mut first = first;
+    if !crate::ext_dispatch::LINKED && first.as_deref() == Some("setup") {
+        let mut words = argv[start..]
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned());
+        if let Some((child, _)) = command_token(&mut words)
+            && child == "type-aware"
+            && matches!(
+                first_subcommand_token(
+                    argv[argv.len() - words.len() - 1..]
+                        .iter()
+                        .map(|arg| arg.to_string_lossy().into_owned())
+                )
+                .as_deref(),
+                Some("setup" | "cleanup")
+            )
+        {
+            let child_index = argv.len() - words.len() - 1;
+            argv.remove(start);
+            start = child_index - 1;
+            first = Some(child);
+        }
+    }
     let external = first.as_deref().is_some_and(|name| {
         (extensions.iter().any(|row| row.name == name) && root.find_subcommand(name).is_none())
-            || (!crate::ext_dispatch::LINKED
-                && name == "type-aware"
-                && matches!(
-                    first_subcommand_token(
-                        argv[start..]
-                            .iter()
-                            .map(|arg| arg.to_string_lossy().into_owned())
-                    )
-                    .as_deref(),
-                    Some("setup" | "cleanup")
-                ))
+            || (!crate::ext_dispatch::LINKED && name == "type-aware")
     });
     let extension = if external {
         let mut args = argv.split_off(start);

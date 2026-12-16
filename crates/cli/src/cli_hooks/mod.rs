@@ -17,14 +17,22 @@ pub enum HooksTargetArg {
 }
 
 #[derive(clap::Subcommand)]
-pub enum HooksCli {
+pub enum GateCli {
     /// Internal JSON bridge used by generated commit gates.
     #[command(hide = true)]
     GateRuntime {
         #[arg(value_enum)]
         operation: hook_runtime::Operation,
     },
+}
 
+pub fn run_gate(command: GateCli) -> ExitCode {
+    let GateCli::GateRuntime { operation } = command;
+    hook_runtime::run(operation)
+}
+
+#[derive(clap::Subcommand)]
+pub enum HooksCli {
     /// Show installed hook status for Git, Claude Code, and Codex.
     Status,
 
@@ -100,7 +108,6 @@ pub fn run_hooks_command(
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
     match subcommand {
-        HooksCli::GateRuntime { operation } => hook_runtime::run(operation),
         HooksCli::Status => setup_hooks::run_hooks_status(root, output, json_style),
         install @ HooksCli::Install { .. } => run_hooks_install(root, &install, output),
         uninstall @ HooksCli::Uninstall { .. } => run_hooks_uninstall(root, &uninstall, output),

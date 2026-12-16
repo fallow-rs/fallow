@@ -101,7 +101,7 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
         Command::Check(args) => dispatch_check_command(*args, dispatch),
         Command::Architecture(args) => dispatch_architecture_command(*args, dispatch),
         Command::Watch { no_clear } => dispatch_watch(dispatch, no_clear),
-        Command::TypeAware { subcommand } => match subcommand {
+        Command::Setup(crate::cli_args::SetupCli::TypeAware { subcommand }) => match subcommand {
             TypeAwareCli::Install(command) => {
                 crate::ext_dispatch::dispatch_install(command, dispatch)
             }
@@ -168,17 +168,24 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
         },
         Command::Fix(args) => dispatch_fix_command(&args, dispatch),
         Command::Init(args) => dispatch_init_command(&args, root, quiet),
-        Command::Hooks { subcommand } => {
+        Command::Hooks(gate) => crate::cli_hooks::run_gate(gate),
+        Command::Setup(crate::cli_args::SetupCli::Hooks { subcommand }) => {
             run_hooks_command(root, subcommand, output, dispatch.json_style)
         }
-        Command::Agent { subcommand } => dispatch_agent_command(dispatch, subcommand),
+        Command::Setup(crate::cli_args::SetupCli::Agent { subcommand }) => {
+            dispatch_agent_command(dispatch, subcommand)
+        }
         Command::Connect(command) => crate::ext_dispatch::dispatch_connect(command, dispatch),
         Command::PluginCheck => plugin_check::run_plugin_check(dispatch),
         Command::RulePack { subcommand } => dispatch_rule_pack_command(dispatch, subcommand),
         Command::Guard { files } => dispatch_guard_command(dispatch, &files),
-        Command::CiTemplate { subcommand } => dispatch_ci_template_command(subcommand),
+        Command::Setup(crate::cli_args::SetupCli::CiTemplate { subcommand }) => {
+            dispatch_ci_template_command(subcommand)
+        }
         Command::Config(args) => config::run_config_command(dispatch, &args),
-        Command::Recommend => onboarding::run_recommend(root, output, dispatch.json_style),
+        Command::Setup(crate::cli_args::SetupCli::Recommend) => {
+            onboarding::run_recommend(root, output, dispatch.json_style)
+        }
         list @ (Command::Workspaces | Command::List(_)) => dispatch_list_command(&list, dispatch),
         Command::Duplication(args) => dispatch_duplication_command(*args, dispatch),
         Command::Health(args) => dispatch_health_command(*args, dispatch),
