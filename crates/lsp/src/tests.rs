@@ -2521,7 +2521,7 @@ async fn analysis_complete_notification_reports_dropped_changed_since_scope() {
             }
         }
     };
-    let apply_output = backend.apply_analysis_output(invalid, root, StartSnapshot::default(), 0);
+    let apply_output = backend.apply_analysis_output(invalid, root, RunStart::default());
     let ((), notification) = tokio::join!(apply_output, receive_completion);
     let params = notification
         .params()
@@ -3616,7 +3616,7 @@ async fn initialization_mutes_the_same_diagnostics_for_push_and_pull() {
         }
     };
     let output = muted_analysis_output(&source);
-    let apply = backend.apply_analysis_output(output, &root, StartSnapshot::default(), 0);
+    let apply = backend.apply_analysis_output(output, &root, RunStart::default());
     let ((), (pushed, completion)) = tokio::join!(apply, receive_protocol_output);
 
     let cached = backend.cached_diagnostics.read().await;

@@ -22,6 +22,9 @@ pub struct DiagnosticCache {
     entries: FxHashMap<Uri, CachedDiagnostics>,
     /// The revision of the last changed diagnostic list.
     revisions: u64,
+    /// Part of every `resultId`. A new generation makes every `resultId`
+    /// that a client holds unknown to the server.
+    generation: u64,
 }
 
 #[derive(Debug)]
@@ -108,6 +111,30 @@ impl DiagnosticCache {
         self.entries.remove(key);
     }
 
+    /// Answer the next pull of every document with a full report.
+    ///
+    /// A client can change what it shows for the same server result, for
+    /// example with a filter on diagnostic codes. It applies the change to a
+    /// full report only, because an `unchanged` report carries no
+    /// diagnostics.
+    pub const fn invalidate_result_ids(&mut self) {
+        self.generation += 1;
+    }
+
+    /// Whether the cache has diagnostics for `key`.
+    pub fn contains(&self, key: &Uri) -> bool {
+        self.entries.contains_key(key)
+    }
+
+    /// The cached diagnostics of `key`, when they were computed for the
+    /// content with the hash `content`.
+    pub fn diagnostics_for(&self, key: &Uri, content: u64) -> Option<&[Diagnostic]> {
+        self.entries
+            .get(key)
+            .filter(|entry| entry.content == Some(content))
+            .map(|entry| entry.diagnostics.as_slice())
+    }
+
     #[cfg(all(test, windows))]
     pub fn iter(&self) -> impl Iterator<Item = (&Uri, &Vec<Diagnostic>)> {
         self.entries
@@ -156,7 +183,7 @@ impl DiagnosticCache {
     ) -> PullReport {
         let entry = self.entries.get(key);
         let revision = entry.map_or(NO_FINDINGS_REVISION, |entry| entry.revision);
-        let result_id = revision.to_string();
+        let result_id = format!("{}-{revision}", self.generation);
         let current =
             entry.is_none_or(|entry| buffer.is_none_or(|hash| entry.content == Some(hash)));
         if previous_result_id == Some(result_id.as_str()) {
@@ -189,16 +216,28 @@ pub struct PublishContext<'a> {
     pub disabled: &'a FxHashSet<String>,
     pub evidence: &'a RunEvidence,
     pub live_documents: &'a Documents,
+    /// The URI spelling that the client last used for a document, by
+    /// document key. See [`ClientSpellings`].
+    pub spellings: &'a ClientSpellings,
 }
+
+/// The URI spelling that the client last opened each document with, by
+/// document key, for the spellings that differ from the key.
+///
+/// A client can key its diagnostics by the URI string. Such a client shows
+/// the diagnostics of two spellings of one file as two sets, so the server
+/// sends every message about a file under one spelling: the one of the
+/// client, also after the client closed the document.
+pub type ClientSpellings = FxHashMap<Uri, Uri>;
 
 impl PublishContext<'_> {
     /// The publish of `diagnostics` for the document `key`: with the version
-    /// and the URI spelling of the open document, when the client has it
-    /// open.
+    /// of the open document, when the client has it open, and with the URI
+    /// spelling of the client, when the client opened the document before.
     fn planned(&self, key: &Uri, diagnostics: Vec<Diagnostic>) -> PlannedPublish {
         let live = self.live_documents.get(key);
         PlannedPublish {
-            uri: live.map_or_else(|| key.clone(), |document| document.client_uri.clone()),
+            uri: self.spellings.get(key).unwrap_or(key).clone(),
             diagnostics,
             version: live.map(|document| document.version),
             is_live: live.is_some(),
@@ -208,7 +247,8 @@ impl PublishContext<'_> {
 
 /// One `textDocument/publishDiagnostics` message that a run may send.
 pub struct PlannedPublish {
-    /// The URI for the client: its own spelling for an open document.
+    /// The URI for the client: its own spelling for a document that it
+    /// opened.
     pub uri: Uri,
     pub diagnostics: Vec<Diagnostic>,
     /// The version of the open document. Its buffer has the content that

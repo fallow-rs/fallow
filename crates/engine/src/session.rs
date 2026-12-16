@@ -721,34 +721,7 @@ impl AnalysisSession {
         need_complexity: bool,
         retain_graph: bool,
     ) -> EngineResult<SharedDeadCodeAnalysisArtifacts> {
-        self.analyze_dead_code_with_reuse_artifacts(
-            need_complexity,
-            retain_graph,
-            DeadCodeRetention::files(need_complexity),
-        )
-    }
-
-    /// Run dead-code analysis and return the content hash of each parsed
-    /// file in [`DeadCodeAnalysisArtifacts::file_hashes`], without the module
-    /// graph. An editor compares the hashes with its open buffers, to learn
-    /// whether a finding belongs to the content of a buffer.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if parsing or analysis fails.
-    pub fn analyze_dead_code_with_file_hashes(
-        &self,
-        need_complexity: bool,
-    ) -> EngineResult<DeadCodeAnalysisArtifacts> {
-        self.analyze_dead_code_with_reuse_artifacts(
-            need_complexity,
-            false,
-            DeadCodeRetention {
-                files: need_complexity,
-                file_hashes: true,
-            },
-        )
-        .map(SharedDeadCodeAnalysisArtifacts::into_owned)
+        self.analyze_dead_code_with_reuse_artifacts(need_complexity, retain_graph, need_complexity)
     }
 
     /// Run dead-code analysis while retaining discovered files for downstream
@@ -762,12 +735,8 @@ impl AnalysisSession {
         need_complexity: bool,
         retain_graph: bool,
     ) -> EngineResult<DeadCodeAnalysisArtifacts> {
-        self.analyze_dead_code_with_reuse_artifacts(
-            need_complexity,
-            retain_graph,
-            DeadCodeRetention::files(true),
-        )
-        .map(SharedDeadCodeAnalysisArtifacts::into_owned)
+        self.analyze_dead_code_with_reuse_artifacts(need_complexity, retain_graph, true)
+            .map(SharedDeadCodeAnalysisArtifacts::into_owned)
     }
 
     /// Run dead-code analysis from modules already parsed through this session.
@@ -805,7 +774,6 @@ impl AnalysisSession {
             graph: crate::session_graph::GraphChoice::WithTrace,
             retain_modules: false,
             retain_files: false,
-            collect_file_hashes: false,
             cancellation: self.cancellation.as_deref(),
         })
         .map(SharedDeadCodeAnalysisArtifacts::into_owned)
@@ -815,7 +783,7 @@ impl AnalysisSession {
         &self,
         need_complexity: bool,
         graph: impl Into<crate::session_graph::GraphChoice>,
-        retention: DeadCodeRetention,
+        retain_files: bool,
     ) -> EngineResult<SharedDeadCodeAnalysisArtifacts> {
         self.ensure_not_cancelled("parsing")?;
         let _manifest_reads = fallow_config::begin_manifest_read_pass();
@@ -838,8 +806,7 @@ impl AnalysisSession {
             collect_usages: true,
             graph: graph.into(),
             retain_modules: need_complexity,
-            retain_files: retention.files,
-            collect_file_hashes: retention.file_hashes,
+            retain_files,
             cancellation: self.cancellation.as_deref(),
         })
     }
@@ -1266,28 +1233,7 @@ struct EngineDeadCodePipelineInput<'a> {
     graph: crate::session_graph::GraphChoice,
     retain_modules: bool,
     retain_files: bool,
-    /// Collect the file hashes also when the graph is dropped.
-    collect_file_hashes: bool,
     cancellation: Option<&'a AtomicBool>,
-}
-
-/// What a dead-code run keeps besides its findings and its module graph.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct DeadCodeRetention {
-    /// Keep the discovered files.
-    pub(crate) files: bool,
-    /// Collect the content hash of each parsed file, also when the module
-    /// graph is dropped.
-    pub(crate) file_hashes: bool,
-}
-
-impl DeadCodeRetention {
-    pub(crate) const fn files(files: bool) -> Self {
-        Self {
-            files,
-            file_hashes: false,
-        }
-    }
 }
 
 fn run_engine_owned_dead_code_pipeline(
@@ -1303,7 +1249,6 @@ fn run_engine_owned_dead_code_pipeline(
         graph: retention,
         retain_modules,
         retain_files,
-        collect_file_hashes,
         cancellation,
     } = input;
     let _manifest_reads = fallow_config::begin_manifest_read_pass();
@@ -1379,11 +1324,7 @@ fn run_engine_owned_dead_code_pipeline(
     let script_used_packages = prelude.script_used_packages();
     retention.finalize_trace(&config.root, &mut trace_provenance, &mut detector.results);
     prelude.finish();
-    let file_hashes = if collect_file_hashes {
-        crate::session_graph::collect_file_hashes(&modules, discovery.files())
-    } else {
-        retention.collect_file_hashes(&modules, discovery.files())
-    };
+    let file_hashes = retention.collect_file_hashes(&modules, discovery.files());
 
     Ok(SharedDeadCodeAnalysisArtifacts {
         results: detector.results,
@@ -1418,7 +1359,6 @@ pub(crate) fn analyze_dead_code_with_parse_result_from_config(
         graph: crate::session_graph::GraphChoice::WithTrace,
         retain_modules: false,
         retain_files: false,
-        collect_file_hashes: false,
         cancellation: None,
     })
     .map(SharedDeadCodeAnalysisArtifacts::into_owned)
@@ -2315,7 +2255,7 @@ mod tests {
         let (_project, session) = session_with_source("export function value() { return 1; }\n");
         let cached = session.parse_modules(true, None);
         let artifacts = session
-            .analyze_dead_code_with_reuse_artifacts(true, true, DeadCodeRetention::default())
+            .analyze_dead_code_with_reuse_artifacts(true, true, false)
             .expect("analysis succeeds");
         let retained = artifacts.modules.expect("complexity modules retained");
 

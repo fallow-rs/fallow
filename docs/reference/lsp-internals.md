@@ -290,10 +290,16 @@ all use this key. A URI of another scheme is its own key and has no file
 path. The path of a key equals the path that the analysis reports, so code
 actions, code lenses and hovers compare paths through the key.
 
-A `textDocument/publishDiagnostics` for an open document carries
-`DocumentState::client_uri`, the spelling of the last `didOpen` or
-`didChange`, because a client may not recognise another spelling. A closed
-file gets the key. The edits of a code action use the URI of the request.
+A `textDocument/publishDiagnostics` carries the spelling of the last
+`didOpen` of the document, because a client may not recognise another
+spelling, and a client that keys diagnostics by the URI string shows two
+spellings of one file as two sets. The server keeps that spelling after the
+close (`ClientSpellings`). A file that the client never opened gets the key.
+When a `didOpen` brings a spelling that differs from the one the server used
+so far, `adopt_client_spelling` clears the diagnostics under the old
+spelling. A push client gets them again under the new spelling: at once when
+the cache entry belongs to the content of the buffer, else from the next run.
+The edits of a code action use the URI of the request.
 Locations of other files in `relatedInformation` and in a reference lens use
 `Uri::from_file_path`.
 
@@ -321,9 +327,13 @@ content:
   a config file or a `pnpm-workspace.yaml`: the server reads the file after
   the run. That content counts only when the file did not change during the
   run: the disk had the same content at the start of the run, or, for a
-  document that was not open then, the timestamps of the file are settled
-  before the start of the run (`SourceFingerprint::is_settled_before`, the
-  three-second rule of the parse cache).
+  file that the server did not read then, the timestamps of the file are
+  settled before the start of the run (`SourceFingerprint::is_settled_before`,
+  the three-second rule of the parse cache). At the start of a run the
+  server reads each open document, and each file with diagnostics that is
+  not open and that the last run read without a parse (`RunStart::closed`).
+  So from the second run on, such a file needs no timestamp, which matters on
+  a file system without a change time.
 
 `document_state::uri_is_stale` uses it for publishing:
 
@@ -348,6 +358,17 @@ a buffer. `LspAnalysisSnapshot::evidence` keeps the evidence of the run:
   only for an open document that the evidence proves
   (`CodeActionInput::with_current_source`). The remove-export quick fix
   parses the live buffer, so it has no gate.
+
+Two notifications start a run, because nothing else would give the document
+the diagnostics that it lacks:
+
+- `didOpen`, when the server has diagnostics for the file, or withheld some,
+  and they do not belong to the content of the buffer. An example is a
+  `package.json` whose content the first run could not prove. A pull for
+  that buffer gets no diagnostics until the run ends.
+- `didChange`, when the buffer has the content that the last run read
+  again, and the document did not get the results of that run because its
+  buffer differed when the run published.
 
 What the evidence does not prove:
 
@@ -384,15 +405,15 @@ older than a watched-file event never marks a buffer clean.
 
 Each cache entry holds the hash of the content that its diagnostics were
 computed for, and a revision that changes when the diagnostic list changes.
-The revision is the `resultId` of a `textDocument/diagnostic` report. A
-document without an entry has no finding, with the `resultId` `0`.
-`DiagnosticCache::pull` answers a request:
+The `resultId` of a `textDocument/diagnostic` report is
+`<generation>-<revision>`. A document without an entry has no finding, with
+the revision `0`. `DiagnosticCache::pull` answers a request:
 
 | Buffer | `previousResultId` | Report |
 |---|---|---|
-| has the content of the entry, or the document is not open | the revision | `unchanged` |
+| has the content of the entry, or the document is not open | the `resultId` of the entry | `unchanged` |
 | has the content of the entry, or the document is not open | other or none | `full` with the diagnostics and the `resultId` |
-| has other content | the revision | `unchanged` |
+| has other content | the `resultId` of the entry | `unchanged` |
 | has other content | other or none | `full` with no diagnostics and no `resultId` |
 
 For a buffer with other content, the server has no range that is valid. A
@@ -403,6 +424,14 @@ buffer that no run has read. The server never sends the ranges of other
 content as a new result. The next run that reads the content of the buffer
 changes the entry, and the `workspace/diagnostic/refresh` request makes the
 client pull again.
+
+The generation is one counter for the whole cache. `fallow/refreshDiagnostics`
+bumps it before it sends `workspace/diagnostic/refresh`. A client sends that
+request after it changed what it shows for the same server result: the VS
+Code extension filters muted diagnostic codes in its pull middleware, and
+the middleware can filter a `full` report only. With a new generation no
+`previousResultId` matches, so every pull after the request gets a `full`
+report.
 
 ## Editor parity boundary
 

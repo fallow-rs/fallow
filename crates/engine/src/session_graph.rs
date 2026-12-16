@@ -21,6 +21,8 @@ pub enum GraphChoice {
     WithTrace,
     /// Keep the graph without the trace provenance and the timings.
     GraphOnly,
+    /// Drop the graph, and collect the content hash of each parsed file.
+    HashesOnly,
 }
 
 /// The choice of a caller that passes the `retain_graph` flag.
@@ -61,13 +63,14 @@ impl GraphChoice {
         }
     }
 
-    /// Collect per-file content hashes when the module graph is kept.
+    /// Collect per-file content hashes when the module graph is kept, or
+    /// when the caller asks for the hashes alone.
     pub(crate) fn collect_file_hashes(
         self,
         modules: &[ModuleInfo],
         files: &[fallow_types::discover::DiscoveredFile],
     ) -> rustc_hash::FxHashMap<std::path::PathBuf, u64> {
-        if self.keeps_graph() {
+        if self.keeps_graph() || matches!(self, Self::HashesOnly) {
             collect_file_hashes(modules, files)
         } else {
             rustc_hash::FxHashMap::default()
@@ -86,10 +89,26 @@ impl AnalysisSession {
     ///
     /// Returns an error if parsing or analysis fails.
     pub fn analyze_dead_code_keeping_graph(&self) -> EngineResult<DeadCodeAnalysisArtifacts> {
+        self.analyze_dead_code_with_reuse_artifacts(false, GraphChoice::GraphOnly, false)
+            .map(SharedDeadCodeAnalysisArtifacts::into_owned)
+    }
+
+    /// Run dead-code analysis and return the content hash of each parsed
+    /// file in [`DeadCodeAnalysisArtifacts::file_hashes`], without the module
+    /// graph. An editor compares the hashes with its open buffers, to learn
+    /// whether a finding belongs to the content of a buffer.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if parsing or analysis fails.
+    pub fn analyze_dead_code_with_file_hashes(
+        &self,
+        need_complexity: bool,
+    ) -> EngineResult<DeadCodeAnalysisArtifacts> {
         self.analyze_dead_code_with_reuse_artifacts(
-            false,
-            GraphChoice::GraphOnly,
-            crate::session::DeadCodeRetention::default(),
+            need_complexity,
+            GraphChoice::HashesOnly,
+            need_complexity,
         )
         .map(SharedDeadCodeAnalysisArtifacts::into_owned)
     }

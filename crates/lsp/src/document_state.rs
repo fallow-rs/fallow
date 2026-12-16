@@ -90,6 +90,32 @@ pub type Documents = FxHashMap<Uri, DocumentState>;
 /// document key. `None` is a file that the server could not read.
 pub type StartSnapshot = FxHashMap<Uri, Option<u64>>;
 
+/// What the server read before a run started.
+#[derive(Debug, Clone, Default)]
+pub struct RunStart {
+    /// The disk content of each open document.
+    pub open: StartSnapshot,
+    /// The disk content of each file that is not open and that the previous
+    /// run read without a parse, by document key. The same content after
+    /// the run proves that the file did not change during the run, on a
+    /// file system without usable timestamps too.
+    pub closed: StartSnapshot,
+    /// Wall-clock time before the reads, in nanoseconds: a file whose
+    /// timestamps are settled before this time did not change since.
+    pub started_ns: u64,
+}
+
+/// Read the files of `keys`, for [`RunStart::closed`]. This does blocking
+/// I/O.
+pub fn read_closed(keys: Vec<Uri>) -> StartSnapshot {
+    keys.into_iter()
+        .map(|key| {
+            let disk = file_path(&key).and_then(|path| disk_hash(&path));
+            (key, disk)
+        })
+        .collect()
+}
+
 /// An open document whose disk content a run must read.
 pub struct PendingDiskCheck {
     key: Uri,
@@ -160,10 +186,14 @@ struct EndRead {
 /// config file, has no such hash. For these files the server reads the disk
 /// after the run, and accepts that content only when the file did not change
 /// during the run: the disk had the same content when the run started, or
-/// the timestamps of the file are settled before the start of the run.
+/// the timestamps of the file are settled before the start of the run. The
+/// server reads the start content of each open document, and of each file
+/// that the previous run read without a parse.
 #[derive(Debug, Clone, Default)]
 pub struct RunEvidence {
     start: StartSnapshot,
+    /// See [`RunStart::closed`].
+    closed_start: StartSnapshot,
     /// The content hash of each file that the analysis parsed.
     parsed: FxHashMap<PathBuf, u64>,
     end: FxHashMap<Uri, EndRead>,
@@ -174,18 +204,15 @@ pub struct RunEvidence {
 }
 
 impl RunEvidence {
-    /// The evidence of a run that started at `started_ns` with the disk
-    /// contents `start`, and parsed the files in `parsed`.
-    pub const fn new(
-        start: StartSnapshot,
-        parsed: FxHashMap<PathBuf, u64>,
-        started_ns: u64,
-    ) -> Self {
+    /// The evidence of a run that started with the reads `start`, and
+    /// parsed the files in `parsed`.
+    pub fn new(start: RunStart, parsed: FxHashMap<PathBuf, u64>) -> Self {
         Self {
-            start,
+            start: start.open,
+            closed_start: start.closed,
             parsed,
-            end: FxHashMap::with_hasher(rustc_hash::FxBuildHasher),
-            started_ns,
+            end: FxHashMap::default(),
+            started_ns: start.started_ns,
             content_independent: false,
         }
     }
@@ -246,7 +273,7 @@ impl RunEvidence {
             return unchanged_since_start(hash).then_some(hash);
         }
         let end = self.end.get(key)?;
-        let unchanged = match start {
+        let unchanged = match start.or_else(|| self.closed_start.get(key)) {
             Some(start) => *start == Some(end.hash),
             None => end.settled_before_run,
         };
@@ -403,19 +430,45 @@ mod tests {
 
         // The file was written a moment ago, so its timestamps are not
         // settled before a run that starts now.
+        let started_ns = fallow_types::source_fingerprint::now_ns();
         let mut opened_during_run = RunEvidence::new(
-            StartSnapshot::default(),
+            RunStart {
+                started_ns,
+                ..RunStart::default()
+            },
             FxHashMap::default(),
-            fallow_types::source_fingerprint::now_ns(),
         );
         opened_during_run.read_unparsed(std::iter::once(&key));
         assert!(uri_is_stale(&key, &opened_during_run, &documents));
 
-        let start: StartSnapshot = std::iter::once((key.clone(), disk_hash(&path))).collect();
-        let mut open_at_start = RunEvidence::new(start, FxHashMap::default(), 0);
+        let read_at_start =
+            || -> StartSnapshot { std::iter::once((key.clone(), disk_hash(&path))).collect() };
+        let mut open_at_start = RunEvidence::new(
+            RunStart {
+                open: read_at_start(),
+                started_ns,
+                ..RunStart::default()
+            },
+            FxHashMap::default(),
+        );
         open_at_start.read_unparsed(std::iter::once(&key));
         assert!(!uri_is_stale(&key, &open_at_start, &documents));
         assert!(uri_is_stale(&key, &open_at_start, &open(&key, "{ }")));
+
+        // Not open at the start, and read at the start because the previous
+        // run reported it: the run proves the content for a document that
+        // the client opens later.
+        let mut closed_at_start = RunEvidence::new(
+            RunStart {
+                closed: read_at_start(),
+                started_ns,
+                ..RunStart::default()
+            },
+            FxHashMap::default(),
+        );
+        closed_at_start.read_unparsed(std::iter::once(&key));
+        assert!(!uri_is_stale(&key, &closed_at_start, &documents));
+        assert!(!uri_is_stale(&key, &closed_at_start, &Documents::default()));
     }
 
     #[test]

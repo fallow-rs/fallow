@@ -238,6 +238,11 @@ impl GatedServer {
         })
         .await
         .expect("the run must end");
+        self.client_caught_up().await;
+    }
+
+    /// Wait until the client has every message that the server sent so far.
+    async fn client_caught_up(&mut self) {
         self.backend()
             .client
             .log_message(MessageType::INFO, CLIENT_MARKER)
@@ -389,7 +394,7 @@ async fn clean_buffer_with_an_unencoded_uri_gets_its_finding_under_the_client_sp
     );
     assert_eq!(
         pull(&server, &client_uri, None).await,
-        Pulled::Full(Some("1".to_string()), vec![1])
+        Pulled::Full(Some("0-1".to_string()), vec![1])
     );
     assert!(hover_on_finding(&server, &client_uri).await);
 }
@@ -454,10 +459,10 @@ async fn pull_for_an_edited_buffer_does_not_return_the_ranges_of_the_saved_file(
     server.open(&uri, 1, LIB_DISK).await;
     assert!(server.full_run().await);
     let first = pull(&server, &uri, None).await;
-    assert_eq!(first, Pulled::Full(Some("1".to_string()), vec![1]));
+    assert_eq!(first, Pulled::Full(Some("0-1".to_string()), vec![1]));
     assert_eq!(
-        pull(&server, &uri, Some("1")).await,
-        Pulled::Unchanged("1".to_string())
+        pull(&server, &uri, Some("0-1")).await,
+        Pulled::Unchanged("0-1".to_string())
     );
 
     server.change(&uri, 2, &format!("{PREFIX}{LIB_DISK}")).await;
@@ -467,15 +472,15 @@ async fn pull_for_an_edited_buffer_does_not_return_the_ranges_of_the_saved_file(
         "line 1 of the edited buffer is a comment"
     );
     assert_eq!(
-        pull(&server, &uri, Some("1")).await,
-        Pulled::Unchanged("1".to_string()),
+        pull(&server, &uri, Some("0-1")).await,
+        Pulled::Unchanged("0-1".to_string()),
         "the client keeps the result that it holds"
     );
 
     server.change(&uri, 3, LIB_DISK).await;
     assert_eq!(
         pull(&server, &uri, None).await,
-        Pulled::Full(Some("1".to_string()), vec![1]),
+        Pulled::Full(Some("0-1".to_string()), vec![1]),
         "the buffer has the content of the result again"
     );
 }
@@ -625,4 +630,150 @@ async fn file_opened_edited_and_saved_during_the_run_waits_for_the_run_of_the_sa
 
     assert!(server.full_run().await);
     assert_eq!(server.lib_publishes(), vec![(Some(2), vec![4])]);
+}
+
+/// A client changes its filter on diagnostic codes and asks for a refresh.
+/// It filters a full report only, so an `unchanged` report would leave the
+/// old filter on the screen.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pull_after_a_refresh_request_gets_a_full_report() {
+    let mut server = GatedServer::new("src/lib.ts", "used", json!({})).await;
+    let uri = lib_uri(&server);
+    server.open(&uri, 1, LIB_DISK).await;
+    assert!(server.full_run().await);
+    assert_eq!(
+        pull(&server, &uri, Some("0-1")).await,
+        Pulled::Unchanged("0-1".to_string())
+    );
+
+    server.backend().refresh_diagnostics().await.unwrap();
+    assert_eq!(
+        pull(&server, &uri, Some("0-1")).await,
+        Pulled::Full(Some("1-1".to_string()), vec![1])
+    );
+    assert_eq!(
+        pull(&server, &uri, Some("1-1")).await,
+        Pulled::Unchanged("1-1".to_string())
+    );
+}
+
+/// The buffer differs from the file when the run publishes, and the user
+/// restores it afterwards. No save and no file event follows, so the change
+/// itself starts the run that gives the document its finding.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn buffer_restored_after_the_publish_gets_the_finding_from_a_new_run() {
+    let mut server = GatedServer::new("src/lib.ts", "used", json!({})).await;
+    let uri = lib_uri(&server);
+    server.open(&uri, 1, LIB_DISK).await;
+    server.run_started().await;
+    server.change(&uri, 2, &format!("{PREFIX}{LIB_DISK}")).await;
+    assert!(server.analyze().await);
+    server.publish().await;
+    assert_eq!(server.lib_publishes(), vec![]);
+
+    server.change(&uri, 3, LIB_DISK).await;
+    assert!(server.full_run().await);
+    assert_eq!(server.lib_publishes(), vec![(Some(3), vec![FINDING_LINE])]);
+}
+
+/// A client that keys diagnostics by the URI string holds the diagnostics
+/// of a closed file under the spelling of the server. When it opens the
+/// file under its own spelling, the server moves them there and keeps that
+/// spelling after the close (#6696).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn diagnostics_of_a_file_move_to_the_spelling_that_the_client_opens_it_with() {
+    let mut server = GatedServer::new("src/(group)/lib.ts", "used", json!({})).await;
+    let key = lib_uri(&server).as_str().to_string();
+    let client_uri = unencoded_lib_uri(&server);
+    let spelled = client_uri.as_str().to_string();
+    let index = server.index.clone();
+
+    server.save(&index).await;
+    assert!(server.full_run().await);
+    assert_eq!(server.lib_publishes(), vec![(None, vec![FINDING_LINE])]);
+    assert_eq!(server.lib_publish_uris(), vec![key.clone()]);
+
+    server.open(&client_uri, 1, LIB_DISK).await;
+    server.client_caught_up().await;
+    assert_eq!(
+        server.lib_publishes(),
+        vec![
+            (None, vec![FINDING_LINE]),
+            (None, vec![]),
+            (Some(1), vec![FINDING_LINE])
+        ]
+    );
+    assert_eq!(
+        server.lib_publish_uris(),
+        vec![key.clone(), key.clone(), spelled.clone()]
+    );
+
+    server.close(&client_uri).await;
+    server.save(&index).await;
+    assert!(server.full_run().await);
+    assert_eq!(
+        server.lib_publish_uris(),
+        vec![key.clone(), key, spelled.clone(), spelled],
+        "the closed file keeps the spelling of the client"
+    );
+    assert_eq!(
+        server.lib_publishes().last(),
+        Some(&(None, vec![FINDING_LINE]))
+    );
+}
+
+const MANIFEST: &str = r#"{
+  "name": "staleness",
+  "private": true,
+  "main": "src/index.ts",
+  "dependencies": {
+    "left-pad": "1.0.0"
+  }
+}
+"#;
+/// The line of `left-pad` in [`MANIFEST`], which no module imports.
+const MANIFEST_FINDING_LINE: u32 = 5;
+
+/// The analysis reads a `package.json` without a parse, so a run has no
+/// content hash for it. A run that cannot prove the content of the file
+/// gives a pull for the opened document no diagnostics, and the open starts
+/// a run that can.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pull_for_a_manifest_opened_after_the_run_gets_its_finding() {
+    let mut server = GatedServer::new("src/lib.ts", "used", json!({})).await;
+    let manifest = server
+        .index
+        .parent()
+        .unwrap()
+        .with_file_name("package.json");
+    // Written a moment before the run: the timestamps of the file do not
+    // show that it was unchanged during the run.
+    std::fs::write(&manifest, MANIFEST).unwrap();
+    let uri = Uri::from_file_path(&manifest).unwrap();
+    let index = server.index.clone();
+    let lib = lib_uri(&server);
+
+    server.save(&index).await;
+    assert!(server.full_run().await);
+    // The first pull makes the client a pull client.
+    pull(&server, &lib, None).await;
+
+    server.open(&uri, 1, MANIFEST).await;
+    assert_eq!(pull(&server, &uri, None).await, Pulled::Full(None, vec![]));
+    assert!(server.full_run().await);
+    let Pulled::Full(Some(_), lines) = pull(&server, &uri, None).await else {
+        panic!("a result for the buffer is expected");
+    };
+    assert_eq!(lines, vec![MANIFEST_FINDING_LINE]);
+
+    // The next run reads the closed file before and after the analysis,
+    // so its result is ready when the client opens the document again.
+    server.close(&uri).await;
+    server.save(&index).await;
+    assert!(server.full_run().await);
+    server.open(&uri, 2, MANIFEST).await;
+    let Pulled::Full(Some(_), lines) = pull(&server, &uri, None).await else {
+        panic!("a result for the buffer is expected");
+    };
+    assert_eq!(lines, vec![MANIFEST_FINDING_LINE]);
 }

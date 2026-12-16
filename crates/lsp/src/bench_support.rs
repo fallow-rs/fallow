@@ -97,10 +97,12 @@ impl SavePublishLab {
         let disabled = FxHashSet::default();
         let evidence = RunEvidence::default();
         let live_documents = Documents::default();
+        let spellings = crate::publish::ClientSpellings::default();
         let context = PublishContext {
             disabled: &disabled,
             evidence: &evidence,
             live_documents: &live_documents,
+            spellings: &spellings,
         };
         let plan = plan_new_diagnostics(&mut self.cache, diagnostics_by_file, &context);
         let mut new_uris = plan.new_uris;
