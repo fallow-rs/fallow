@@ -9,6 +9,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { runCliMain } from "./cli-main.mjs";
 import { parseOptions } from "./lib/options.mjs";
 import { EVAL_CASES, formatCallSummary, selectCases } from "./skill-eval/cases.mjs";
+import { d3Cases } from "./skill-eval/d3-cases.mjs";
+import { d3Observation, formatD3Report, identifyD3Binaries, runD3 } from "./skill-eval/d3.mjs";
 import { createFixture, snapshotWorkspaceFiles, stageSkillCopy } from "./skill-eval/fixtures.mjs";
 import {
   aggregateTrials,
@@ -32,6 +34,26 @@ export const helpText = () => `Usage: node scripts/skill-eval.mjs [options]
 
 Behavioral evaluation harness for the released fallow and fallow-setup skills
 across both the CLI and MCP surfaces.
+
+D3 MCP evaluation (25 tasks, baseline mode):
+  --suite d3 --list
+  --suite d3 --verify-cases [--d3-version v3|v4] (default: v4, offline)
+  --suite d3 --runner both --v3-bin-dir DIR --v4-bin-dir DIR --format json
+  Each directory must contain fallow and fallow-mcp. All v3 trials finish
+  before v4 starts. The release gate requires both runners and 3 trials
+  (default). Use --runner claude or codex or another --trials count for a
+  diagnostic comparison. A diagnostic pass exits 0 with gatePassed set
+  to null. A refusal after discovery removes that task and
+  trial from both versions. Each runner fails if v4 has more refusals than
+  v3 or if more than 3 of 75 pairs are removed (4% rounded down).
+  On each runner, v4 must obtain at least as many reports as v3, have no
+  higher tool error rate, and choose the right tool first at least 95% of the time.
+  The first call must match the reference tool and its kind, view or target
+  type after defaults apply. A first call to code_execute misses this check.
+  Each runner must report the same set of model IDs on both versions.
+  A blocked call or an incomplete trial invalidates the run.
+  JSON includes the version and SHA-256 digest of each binary. The v3 and
+  v4 builds of each executable must have different digests.
 
 Options:
   --verify-cases         Verify every case's reference sequence and negative controls
@@ -355,6 +377,7 @@ export const executeLiveRun = ({
           runner === "codex"
             ? runWithCodex({
                 prompt: evalCase.prompt,
+                recordSession: Boolean(evalCase.mcp?.expectedTool),
                 workspaceDir,
                 traceDir,
                 metaDir,
@@ -410,6 +433,8 @@ export const executeLiveRun = ({
 
         return {
           ...graded,
+          ...(evalCase.mcp?.expectedTool ? d3Observation(trace, graded, evalCase.mcp) : {}),
+          modelIds: execution.modelIds ?? [],
           mode,
           durationMs: execution.durationMs,
           runnerExitCode: execution.exitCode,
@@ -472,6 +497,10 @@ const formatHumanReport = (report) => {
 };
 
 const SPEC = {
+  "--suite": { key: "suite", type: "string" },
+  "--v3-bin-dir": { key: "v3Dir", type: "string" },
+  "--v4-bin-dir": { key: "v4Dir", type: "string" },
+  "--d3-version": { key: "d3Version", type: "string" },
   "--verify-cases": { key: "verifyCases", type: "flag" },
   "--surface": { key: "surface", type: "string" },
   "--runner": { key: "runner", type: "string" },
@@ -497,12 +526,12 @@ const SPEC = {
 export const parseEvalArgs = (argv) => {
   const options = parseOptions(argv, SPEC, {
     verifyCases: false,
-    surface: "cli",
+    surface: null,
     runner: "verify",
     runnerCmd: null,
-    mode: "treatment",
+    mode: null,
     compare: false,
-    trials: 1,
+    trials: null,
     skill: null,
     caseId: null,
     fallowBin: null,
@@ -520,10 +549,55 @@ export const parseEvalArgs = (argv) => {
   if (options.verifyCases) {
     options.runner = "verify";
   }
+  if (options.suite !== undefined && options.suite !== "d3") {
+    throw new Error(`unknown suite: ${options.suite}`);
+  }
+  const d3 = options.suite === "d3";
+  options.surface ??= d3 ? "mcp" : "cli";
+  options.mode ??= d3 ? "baseline" : "treatment";
+  options.trials ??= d3 ? 3 : 1;
+  if (d3) {
+    if (
+      options.surface !== "mcp" ||
+      options.mode !== "baseline" ||
+      options.compare ||
+      options.armAMcpBin ||
+      options.armBMcpBin ||
+      options.skill ||
+      options.caseId ||
+      options.runnerCmd ||
+      options.runner === "command"
+    ) {
+      throw new Error(
+        "D3 requires all 25 MCP cases in baseline mode with verify, claude, codex or both",
+      );
+    }
+    if (options.runner === "verify") {
+      options.d3Version ??= "v4";
+      if (!["v3", "v4"].includes(options.d3Version) || options.v3Dir || options.v4Dir) {
+        throw new Error("D3 verification uses --d3-version v3|v4 with --fallow-bin and --mcp-bin");
+      }
+    } else if (
+      !options.v3Dir ||
+      !options.v4Dir ||
+      options.d3Version ||
+      options.fallowBin ||
+      options.mcpBin
+    ) {
+      throw new Error(
+        "D3 live runs require --v3-bin-dir and --v4-bin-dir for the two binary pairs",
+      );
+    }
+    if (options.runner === "both" && options.model) {
+      throw new Error("--model requires a single runner");
+    }
+  } else if (options.v3Dir || options.v4Dir || options.d3Version) {
+    throw new Error("version options require --suite d3");
+  }
   if (!VALID_SURFACES.has(options.surface)) {
     throw new Error(`unknown surface: ${options.surface}`);
   }
-  if (!VALID_RUNNERS.has(options.runner)) {
+  if (!VALID_RUNNERS.has(options.runner) && !(d3 && options.runner === "both")) {
     throw new Error(`unknown runner: ${options.runner}`);
   }
   if (!VALID_MODES.has(options.mode)) {
@@ -548,15 +622,25 @@ export const parseEvalArgs = (argv) => {
   return options;
 };
 
+const d3Binaries = (directory) => {
+  const suffix = process.platform === "win32" ? ".exe" : "";
+  return {
+    fallowBin: resolveFallowBinary(join(directory, `fallow${suffix}`)),
+    mcpBin: resolveMcpBinary(join(directory, `fallow-mcp${suffix}`)),
+  };
+};
+
 export const main = (argv = process.argv.slice(2)) => {
   const options = parseEvalArgs(argv);
   if (options.help) {
     process.stdout.write(helpText());
     return 0;
   }
+  const d3 = options.suite === "d3";
   if (options.list) {
-    const listed =
-      argv.includes("--surface") || argv.some((arg) => arg.startsWith("--surface="))
+    const listed = d3
+      ? d3Cases(options.d3Version ?? "v4")
+      : argv.includes("--surface") || argv.some((arg) => arg.startsWith("--surface="))
         ? selectCases({ surface: options.surface })
         : EVAL_CASES;
     for (const item of listed) {
@@ -565,11 +649,25 @@ export const main = (argv = process.argv.slice(2)) => {
     return 0;
   }
 
-  const cases = selectCases({
-    skill: options.skill,
-    caseId: options.caseId,
-    surface: options.surface,
-  });
+  if (d3 && options.runner !== "verify") {
+    const binaries = { v3: d3Binaries(options.v3Dir), v4: d3Binaries(options.v4Dir) };
+    for (const name of ["fallowBin", "mcpBin"]) {
+      if (realpathSync(binaries.v3[name]) === realpathSync(binaries.v4[name])) {
+        throw new Error("D3 needs distinct v3 and v4 binaries");
+      }
+    }
+    const report = runD3({ ...options, binaries }, executeLiveRun);
+    writeReport(report, options);
+    return report.passed ? 0 : 1;
+  }
+
+  const cases = d3
+    ? d3Cases(options.d3Version)
+    : selectCases({
+        skill: options.skill,
+        caseId: options.caseId,
+        surface: options.surface,
+      });
   if (cases.length === 0) {
     throw new Error("no eval cases matched the provided filters");
   }
@@ -588,6 +686,13 @@ export const main = (argv = process.argv.slice(2)) => {
     const summary = summarizeRun(results);
     report = {
       runner: "verify",
+      ...(d3
+        ? {
+            suite: "d3",
+            version: options.d3Version,
+            builds: { [options.d3Version]: identifyD3Binaries({ fallowBin, mcpBin }) },
+          }
+        : {}),
       surface: options.surface,
       mode: "verify-cases",
       summary,
@@ -672,6 +777,11 @@ export const main = (argv = process.argv.slice(2)) => {
     exitCode = summary.passedCases === summary.totalCases ? 0 : 1;
   }
 
+  writeReport(report, options);
+  return exitCode;
+};
+
+const writeReport = (report, options) => {
   if (options.reportOut) {
     const target = resolve(options.reportOut);
     mkdirSync(dirname(target), { recursive: true });
@@ -680,13 +790,13 @@ export const main = (argv = process.argv.slice(2)) => {
 
   if (options.format === "json") {
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  } else if (report.comparisons) {
+    process.stdout.write(formatD3Report(report));
   } else if (options.format === "markdown") {
     process.stdout.write(formatMarkdownReport(report));
   } else {
     process.stdout.write(formatHumanReport(report));
   }
-
-  return exitCode;
 };
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
