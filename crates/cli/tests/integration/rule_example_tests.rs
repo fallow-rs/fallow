@@ -348,6 +348,7 @@ fn json_rule_rows<'a>(report: &'a Value, rule: &str) -> Vec<&'a Value> {
 const JSON_ROWS: &[(&str, &str)] = &[
     ("code-duplication", "/clone_groups"),
     ("invalid-suppression-marker", "/range_marker_problems"),
+    ("invalid-threshold-override", "/threshold_findings"),
     ("feature-flag", "/feature_flags"),
     ("flag-retirement-candidate", "/retirement/flags"),
     ("high-cognitive-complexity", "/findings"),

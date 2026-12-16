@@ -51,6 +51,7 @@ pub(super) struct HealthGroupingInput<'a> {
     pub file_scores: &'a [FileHealthScore],
     /// Findings after the baseline filter and before `--top`.
     pub findings: &'a [ComplexityViolation],
+    pub threshold_findings: &'a [fallow_output::InvalidThresholdOverrideFinding],
     /// Ranked hotspots before `--top`.
     pub hotspots: &'a [HotspotEntry],
     pub large_functions: &'a [LargeFunctionEntry],
@@ -310,6 +311,8 @@ fn build_group(
     let subset = SubsetFilter::Paths(&paths);
 
     let mut group_findings = filter_group_items(input.findings, &paths, |finding| &finding.path);
+    let mut threshold_findings =
+        filter_group_items(input.threshold_findings, &paths, |finding| &finding.path);
     let mut group_file_scores = filter_group_items(input.file_scores, &paths, |score| &score.path);
     let mut group_hotspots = filter_group_items(input.hotspots, &paths, |hotspot| &hotspot.path);
     let mut group_targets = filter_group_items(input.targets, &paths, |target| &target.path);
@@ -328,6 +331,7 @@ fn build_group(
     let hotspot_count = group_hotspots.len();
     if let Some(top) = input.top {
         group_findings.truncate(top);
+        threshold_findings.truncate(top);
         group_file_scores.truncate(top);
         group_hotspots.truncate(top);
         group_targets.truncate(top);
@@ -341,6 +345,7 @@ fn build_group(
         input.lists,
         &mut GroupLists {
             findings: &mut group_findings,
+            threshold_findings: &mut threshold_findings,
             file_scores: &mut group_file_scores,
             hotspots: &mut group_hotspots,
             large_functions: &mut group_large_functions,
@@ -380,6 +385,7 @@ fn build_group(
         trend: None,
         trend_status: None,
         findings: wrap_group_findings(group_findings, input),
+        threshold_findings,
         file_scores: group_file_scores,
         hotspots: wrap_group_hotspots(group_hotspots, project_root),
         large_functions: group_large_functions,
@@ -396,6 +402,7 @@ fn build_group(
 /// The per-file lists of one group, after `--top`.
 struct GroupLists<'a> {
     findings: &'a mut Vec<ComplexityViolation>,
+    threshold_findings: &'a mut Vec<fallow_output::InvalidThresholdOverrideFinding>,
     file_scores: &'a mut Vec<FileHealthScore>,
     hotspots: &'a mut Vec<HotspotEntry>,
     large_functions: &'a mut Vec<LargeFunctionEntry>,
@@ -407,6 +414,7 @@ struct GroupLists<'a> {
 fn omit_hidden_lists(sections: GroupListSections, lists: &mut GroupLists<'_>) {
     if !sections.contains(GroupListSections::FINDINGS) {
         lists.findings.clear();
+        lists.threshold_findings.clear();
     }
     if !sections.contains(GroupListSections::FILE_SCORES) {
         lists.file_scores.clear();

@@ -388,7 +388,7 @@ pub use health_grouped::{
 };
 pub use health_groups_markdown::build_health_groups_markdown;
 pub use health_inline_thresholds::{
-    InlineThresholdOverrideProblem, InlineThresholdOverrideState, InlineThresholdProblemKind,
+    InlineThresholdOverrideState, InlineThresholdProblemKind, InvalidThresholdOverrideFinding,
 };
 pub use health_mutation::{
     HealthFindingMutation, HealthMutationStaleFile, HealthMutationStaleReason, HealthMutationState,

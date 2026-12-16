@@ -195,6 +195,75 @@ fn health(args: &[&str], params: Value) -> Value {
 }
 
 #[test]
+fn health_threshold_override_selection() {
+    let run = fixture();
+    let rule = "invalid-threshold-override";
+    fs::write(
+        run.root.join("src/tiny.ts"),
+        "// fallow-override-threshold-next-line maxCognitive=no -- parser\nexport const tiny = 1;\n",
+    )
+    .unwrap();
+    let set_rules = |config: Value| {
+        fs::write(run.root.join(".fallowrc.json"), config.to_string()).unwrap();
+    };
+    set_rules(json!({"rules": {rule: "error"}}));
+    let report = compare(
+        &run,
+        &["health", "--explain", "--only-rules", "suppressions"],
+        "analyze",
+        json!({"kind":"health","only_rules":["suppressions"]}),
+    );
+    failed(&report, "health-findings");
+    assert_eq!(report["summary"]["total_findings"], 1);
+    assert_eq!(report["findings"][0]["rule"], rule);
+    assert_eq!(report["findings"][0]["details"]["problem"], "invalid_value");
+    let score = compare(
+        &run,
+        &["health", "--explain", "--score", "--only-rules", rule],
+        "analyze",
+        json!({"kind":"health","score":true,"only_rules":[rule]}),
+    );
+    failed(&score, "health-findings");
+    assert_eq!(score["findings"], json!([]));
+    assert_eq!(
+        score["gate_outcomes"]["health-findings"]["observed"],
+        report["gate_outcomes"]["health-findings"]["observed"]
+    );
+    set_rules(json!({
+        "rules": {rule: "off"},
+        "overrides": [{"files": ["src/**"], "rules": {rule: "error"}}]
+    }));
+    let scoped = compare(
+        &run,
+        &["health", "--explain"],
+        "analyze",
+        json!({"kind":"health"}),
+    );
+    assert_eq!(scoped["summary"]["by_rule"][rule], 1);
+
+    set_rules(json!({"rules": {rule: "off"}}));
+    let off = compare(
+        &run,
+        &["health", "--explain", "--only-rules", rule],
+        "analyze",
+        json!({"kind":"health","only_rules":[rule]}),
+    );
+    assert_eq!(off["findings"], json!([]));
+    assert_eq!(off["exit_code"], 0);
+    assert!(
+        off["workspace_diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|note| {
+                note["kind"] == "requested-rule-off"
+                    && note["rule"] == rule
+                    && note["flag"] == format!("--only-rules {rule}")
+            })
+    );
+}
+
+#[test]
 fn health_min_score() {
     let report = health(&["--min-score", "100"], json!({"min_score":100}));
     failed(&report, "health-min-score");

@@ -37,6 +37,33 @@ impl HealthCodeClimateContext<'_> {
         })
     }
 
+    fn threshold_finding(
+        &self,
+        finding: &crate::InvalidThresholdOverrideFinding,
+    ) -> CodeClimateFinding {
+        let path = codeclimate_path(&finding.path, self.root);
+        let check_name = fallow_types::rules::Rule::InvalidThresholdOverride.report_id();
+        build_codeclimate_finding(CodeClimateFindingInput {
+            check_name,
+            description: &finding.description(),
+            severity: if finding.blocks() {
+                CodeClimateSeverity::Major
+            } else {
+                CodeClimateSeverity::Minor
+            },
+            category: "Bug Risk",
+            path: &path,
+            begin_line: Some(finding.line),
+            fingerprint: &codeclimate_fingerprint_hash(&[
+                check_name,
+                &path,
+                &finding.line.to_string(),
+                &finding.problem.to_code().to_string(),
+                finding.token.as_deref().unwrap_or_default(),
+            ]),
+        })
+    }
+
     fn styling_finding(&self, finding: &StylingFinding) -> CodeClimateFinding {
         let path = codeclimate_path(Path::new(&finding.path), self.root);
         let check_name = format!("fallow/{}", finding.code);
@@ -287,6 +314,12 @@ pub fn build_health_codeclimate(report: &HealthReport, root: &Path) -> Vec<CodeC
             });
         cc_rows.push(cc_row);
     }
+    cc_rows.extend(
+        report
+            .threshold_findings
+            .iter()
+            .map(|finding| ctx.threshold_finding(finding)),
+    );
     for finding in &report.styling_findings {
         let mut cc_row = ctx.styling_finding(finding);
         cc_row.audit = finding

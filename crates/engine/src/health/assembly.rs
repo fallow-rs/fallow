@@ -293,10 +293,7 @@ fn build_health_report_struct(
             opts,
             parts.threshold_overrides.inline,
         ),
-        inline_threshold_override_problems: build_report_threshold_overrides(
-            opts,
-            parts.threshold_overrides.inline_problems,
-        ),
+        threshold_findings: parts.threshold_overrides.threshold_findings,
         // Set by the caller from the CRAP merge, which owns the list.
         crap_unmatched: None,
         vital_signs: if opts.flags.contains(HealthExecutionFlags::SCORE_ONLY_OUTPUT) {

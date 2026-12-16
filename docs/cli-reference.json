@@ -4620,7 +4620,7 @@
           "default": null,
           "env": null,
           "help": "Report only these rules or groups (comma-separated, repeatable). An empty list reports nothing.",
-          "long_help": "Report only these rules or groups (comma-separated, repeatable). An empty list reports nothing. Use a report rule code or a group. Valid names: complexity, coverage-gaps, high-cyclomatic-complexity, high-cognitive-complexity, high-crap-score, long-file, untested-file, untested-export, css-token-drift, css-duplicate-block, css-selector-complexity, css-dead-surface, css-broken-reference.",
+          "long_help": "Report only these rules or groups (comma-separated, repeatable). An empty list reports nothing. Use a report rule code or a group. Valid names: complexity, coverage-gaps, suppressions, high-cyclomatic-complexity, high-cognitive-complexity, high-crap-score, long-file, untested-file, untested-export, css-token-drift, css-duplicate-block, css-selector-complexity, css-dead-surface, css-broken-reference, invalid-threshold-override.",
           "hidden": false,
           "hidden_in_short_help": false,
           "global": false,
@@ -4649,7 +4649,7 @@
           "default": null,
           "env": null,
           "help": "Exclude these rules or groups (comma-separated, repeatable).",
-          "long_help": "Exclude these rules or groups (comma-separated, repeatable). Use a report rule code or a group. Valid names: complexity, coverage-gaps, high-cyclomatic-complexity, high-cognitive-complexity, high-crap-score, long-file, untested-file, untested-export, css-token-drift, css-duplicate-block, css-selector-complexity, css-dead-surface, css-broken-reference.",
+          "long_help": "Exclude these rules or groups (comma-separated, repeatable). Use a report rule code or a group. Valid names: complexity, coverage-gaps, suppressions, high-cyclomatic-complexity, high-cognitive-complexity, high-crap-score, long-file, untested-file, untested-export, css-token-drift, css-duplicate-block, css-selector-complexity, css-dead-surface, css-broken-reference, invalid-threshold-override.",
           "hidden": false,
           "hidden_in_short_help": false,
           "global": false,
@@ -23194,6 +23194,54 @@
         "docs": "https://fallow.tools/docs/rules/dynamic-segment-name-conflict/"
       },
       "display_label": "Dynamic segment conflicts"
+    },
+    {
+      "id": "invalid-threshold-override",
+      "rule_id": "fallow/invalid-threshold-override",
+      "command": "health",
+      "category": "Health",
+      "description": "Invalid inline health threshold override",
+      "label": "Invalid Threshold Override",
+      "registry_index": 129,
+      "lsp": false,
+      "only_rules": "invalid-threshold-override",
+      "summary_label": null,
+      "summary_docs_anchor": null,
+      "sarif_rule_ids": [
+        "fallow/invalid-threshold-override"
+      ],
+      "codeclimate_check_names": [
+        "fallow/invalid-threshold-override"
+      ],
+      "counts_in_total": false,
+      "fixable": false,
+      "suppressible": false,
+      "suppress_comment": null,
+      "configurable": true,
+      "default_severity": "warn",
+      "opt_in": false,
+      "frameworks": [],
+      "note": null,
+      "license": "free",
+      "license_note": null,
+      "docs_url": "https://fallow.tools/docs/rules/invalid-threshold-override/",
+      "explanation": {
+        "id": "fallow/invalid-threshold-override",
+        "name": "Invalid Threshold Override",
+        "summary": "Invalid inline health threshold override",
+        "rationale": "An invalid comment leaves the original thresholds in effect for the next function.",
+        "example": "The comment `// fallow-override-threshold-next-line maxCognitive=40` has no reason.",
+        "example_files": [
+          {
+            "path": "src/index.ts",
+            "code": "const fallback = \"unknown\";\n\n// fallow-override-threshold-next-line maxCognitive=40\nexport function parse(input: string) {\n  return input.trim() || fallback;\n}\n"
+          }
+        ],
+        "example_base_files": [],
+        "how_to_fix": "Use each threshold key once with a valid value. Add a reason, as in `// fallow-override-threshold-next-line maxCognitive=40 -- legacy parser`. Remove the comment if the project disables inline overrides.",
+        "docs": "https://fallow.tools/docs/rules/invalid-threshold-override/"
+      },
+      "display_label": "Invalid threshold override"
     },
     {
       "id": "high-cyclomatic-complexity",

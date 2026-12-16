@@ -103,7 +103,7 @@ pub(super) fn finalize_health_result<R>(
         coverage_gaps_has_findings,
         coverage_gaps_has_error_findings,
         judged_threshold_overrides,
-        findings_gate,
+        mut findings_gate,
     } = output;
 
     // The caller captured `workspace_diagnostics` before the analysis started,
@@ -146,6 +146,17 @@ pub(super) fn finalize_health_result<R>(
         styling_artifacts,
         delta_mode,
     });
+
+    findings_gate.invalid_threshold_overrides = report
+        .threshold_findings
+        .iter()
+        .filter(|row| row.blocks())
+        .count();
+    if !opts.flags.contains(HealthExecutionFlags::COMPLEXITY) {
+        report.threshold_findings.clear();
+    } else if let Some(top) = opts.top {
+        report.threshold_findings.truncate(top);
+    }
 
     let split_facts_by_file =
         super::split_facts_by_file(files, modules, scope.changed_files.as_ref(), &report);

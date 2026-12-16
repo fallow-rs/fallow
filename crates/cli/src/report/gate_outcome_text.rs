@@ -288,8 +288,8 @@ const FAIL_ON_FINDINGS_HINT: &str = "Under --fail-on-findings (also set by --ci)
 fn exit_hint(name: &str) -> Option<&'static str> {
     match name {
         "health-findings" => Some(
-            "To report health findings without a failure, set the complexity-* or css-* rules \
-             to \"warn\", or run `fallow health --report-only`.",
+            "To report health findings without a failure, set the affected rules to \"warn\", \
+             or run `fallow health --report-only`.",
         ),
         "error-severity-findings" => {
             Some("To report a finding type without a failure, set its rule to \"warn\".")

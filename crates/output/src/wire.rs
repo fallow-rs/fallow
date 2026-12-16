@@ -153,7 +153,10 @@ fn finding(kind: &str, rule: &str, row: Value) -> Value {
             .find_map(|key| details.get(key)?.as_str())
             .unwrap_or_default();
             let marker;
-            let name = if rule == "invalid-suppression-marker" {
+            let name = if matches!(
+                rule,
+                "invalid-suppression-marker" | "invalid-threshold-override"
+            ) {
                 let problem = details
                     .get("problem")
                     .and_then(Value::as_str)
@@ -221,6 +224,7 @@ const COVERAGE: &[(&str, &str)] = &[("files", "untested-file"), ("exports", "unt
 
 const HEALTH: &[(&str, &str)] = &[
     ("findings", "complexity"),
+    ("threshold_findings", "invalid-threshold-override"),
     ("styling_findings", "styling"),
     ("prop_drilling_chains", "prop-drilling"),
 ];

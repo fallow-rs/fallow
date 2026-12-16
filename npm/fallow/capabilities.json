@@ -3620,14 +3620,14 @@
           "type": "string",
           "required": false,
           "description": "Report only these rules or groups (comma-separated, repeatable). An empty list reports nothing.",
-          "long_description": "Report only these rules or groups (comma-separated, repeatable). An empty list reports nothing. Use a report rule code or a group. Valid names: complexity, coverage-gaps, high-cyclomatic-complexity, high-cognitive-complexity, high-crap-score, long-file, untested-file, untested-export, css-token-drift, css-duplicate-block, css-selector-complexity, css-dead-surface, css-broken-reference."
+          "long_description": "Report only these rules or groups (comma-separated, repeatable). An empty list reports nothing. Use a report rule code or a group. Valid names: complexity, coverage-gaps, suppressions, high-cyclomatic-complexity, high-cognitive-complexity, high-crap-score, long-file, untested-file, untested-export, css-token-drift, css-duplicate-block, css-selector-complexity, css-dead-surface, css-broken-reference, invalid-threshold-override."
         },
         {
           "name": "--skip-rules",
           "type": "string",
           "required": false,
           "description": "Exclude these rules or groups (comma-separated, repeatable).",
-          "long_description": "Exclude these rules or groups (comma-separated, repeatable). Use a report rule code or a group. Valid names: complexity, coverage-gaps, high-cyclomatic-complexity, high-cognitive-complexity, high-crap-score, long-file, untested-file, untested-export, css-token-drift, css-duplicate-block, css-selector-complexity, css-dead-surface, css-broken-reference."
+          "long_description": "Exclude these rules or groups (comma-separated, repeatable). Use a report rule code or a group. Valid names: complexity, coverage-gaps, suppressions, high-cyclomatic-complexity, high-cognitive-complexity, high-crap-score, long-file, untested-file, untested-export, css-token-drift, css-duplicate-block, css-selector-complexity, css-dead-surface, css-broken-reference, invalid-threshold-override."
         },
         {
           "name": "--max-cyclomatic",
@@ -6783,6 +6783,37 @@
       "docs_url": "https://fallow.tools/docs/rules/dynamic-segment-name-conflict/"
     },
     {
+      "id": "invalid-threshold-override",
+      "rule_id": "fallow/invalid-threshold-override",
+      "command": "health",
+      "category": "Health",
+      "description": "Invalid inline health threshold override",
+      "label": "Invalid Threshold Override",
+      "registry_index": 129,
+      "lsp": false,
+      "only_rules": "invalid-threshold-override",
+      "summary_label": null,
+      "summary_docs_anchor": null,
+      "sarif_rule_ids": [
+        "fallow/invalid-threshold-override"
+      ],
+      "codeclimate_check_names": [
+        "fallow/invalid-threshold-override"
+      ],
+      "counts_in_total": false,
+      "fixable": false,
+      "suppressible": false,
+      "suppress_comment": null,
+      "configurable": true,
+      "default_severity": "warn",
+      "opt_in": false,
+      "frameworks": [],
+      "note": null,
+      "license": "free",
+      "license_note": null,
+      "docs_url": "https://fallow.tools/docs/rules/invalid-threshold-override/"
+    },
+    {
       "id": "high-cyclomatic-complexity",
       "rule_id": "fallow/high-cyclomatic-complexity",
       "command": "health",
@@ -9455,7 +9486,8 @@
     "suppressions": [
       "stale-suppression",
       "missing-suppression-reason",
-      "invalid-suppression-marker"
+      "invalid-suppression-marker",
+      "invalid-threshold-override"
     ],
     "unused-deps": [
       "unused-dependency",

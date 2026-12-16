@@ -325,6 +325,7 @@
         "feature-flag": "off",
         "stale-suppression": "warn",
         "invalid-suppression-marker": "warn",
+        "invalid-threshold-override": "warn",
         "missing-suppression-reason": "off",
         "unused-catalog-entry": "warn",
         "empty-catalog-group": "warn",
@@ -2415,6 +2416,11 @@
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
+        "invalid-threshold-override": {
+          "description": "Invalid inline health threshold overrides. Defaults to `warn`.",
+          "$ref": "#/$defs/Severity",
+          "default": "warn"
+        },
         "missing-suppression-reason": {
           "description": "Require every `fallow-ignore-*` comment and `@expected-unused` tag to\ninclude a `-- <reason>` explanation. Opt-in; defaults to `off`.",
           "$ref": "#/$defs/Severity",
@@ -3120,7 +3126,7 @@
           ]
         },
         "suppressions": {
-          "description": "Group of stale-suppression, missing-suppression-reason, invalid-suppression-marker. Individual codes in the same object take precedence. A group never enables an opt-in security rule.",
+          "description": "Group of stale-suppression, missing-suppression-reason, invalid-suppression-marker, invalid-threshold-override. Individual codes in the same object take precedence. A group never enables an opt-in security rule.",
           "enum": [
             "off",
             "warn",
@@ -4493,6 +4499,17 @@
             }
           ]
         },
+        "invalid-threshold-override": {
+          "description": "Set the severity of invalid inline threshold overrides in matching files.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "missing-suppression-reason": {
           "description": "Override severity for `missing-suppression-reason` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
@@ -5306,7 +5323,7 @@
           ]
         },
         "suppressions": {
-          "description": "Group of stale-suppression, missing-suppression-reason, invalid-suppression-marker. Individual codes in the same object take precedence. A group never enables an opt-in security rule.",
+          "description": "Group of stale-suppression, missing-suppression-reason, invalid-suppression-marker, invalid-threshold-override. Individual codes in the same object take precedence. A group never enables an opt-in security rule.",
           "enum": [
             "off",
             "warn",

@@ -756,7 +756,11 @@ fn failure_summary_parts(
     {
         // The findings after the baseline, the same count the gate reads.
         let blocking = fallow_engine::programmatic::gates::health::blocking_findings_count(r);
-        parts.push(health_failure_label(blocking));
+        parts.push(if r.findings_gate.invalid_threshold_overrides > 0 {
+            check_failure_label("health", blocking, None)
+        } else {
+            health_failure_label(blocking)
+        });
     }
     parts
 }

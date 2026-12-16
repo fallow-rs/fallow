@@ -57,7 +57,7 @@ pub(super) fn complexity_section_has_rows(result: &AuditResult, quiet: bool) -> 
             && result.health.as_ref().is_some_and(|health| {
                 !health.report.threshold_overrides.is_empty()
                     || !health.report.inline_threshold_overrides.is_empty()
-                    || !health.report.inline_threshold_override_problems.is_empty()
+                    || !health.report.threshold_findings.is_empty()
             }))
 }
 

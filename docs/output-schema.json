@@ -1302,13 +1302,6 @@
           },
           "description": "`fallow-override-threshold-next-line` comment states, one row per\ncomment and threshold dimension. The status values are the values of\n`threshold_overrides`. Absent when the project has no such comment."
         },
-        "inline_threshold_override_problems": {
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/InlineThresholdOverrideProblem"
-          },
-          "description": "`fallow-override-threshold-next-line` comments with a problem. Such a\ncomment has no effect."
-        },
         "crap_unmatched": {
           "type": [
             "array",
@@ -2773,13 +2766,6 @@
             "$ref": "#/definitions/InlineThresholdOverrideState"
           },
           "description": "`fallow-override-threshold-next-line` comment states, one row per\ncomment and threshold dimension. The status values are the values of\n`threshold_overrides`. Absent when the project has no such comment."
-        },
-        "inline_threshold_override_problems": {
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/InlineThresholdOverrideProblem"
-          },
-          "description": "`fallow-override-threshold-next-line` comments with a problem. Such a\ncomment has no effect."
         },
         "crap_unmatched": {
           "type": [
@@ -41654,36 +41640,6 @@
       ],
       "description": "Report entry for one `fallow-override-threshold-next-line` comment and one\nthreshold dimension. The status values are the values of a\n`thresholdOverrides` row: `active`, `stale`, `insufficient` and `no_match`."
     },
-    "InlineThresholdOverrideProblem": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "string",
-          "description": "File that holds the comment."
-        },
-        "line": {
-          "type": "integer",
-          "description": "1-based line of the comment."
-        },
-        "problem": {
-          "description": "What is wrong with the comment.",
-          "$ref": "#/definitions/InlineThresholdProblemKind"
-        },
-        "token": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "description": "The token with the problem, when one token has it."
-        }
-      },
-      "required": [
-        "path",
-        "line",
-        "problem"
-      ],
-      "description": "One `fallow-override-threshold-next-line` comment with a problem. The\ncomment has no effect."
-    },
     "InlineThresholdProblemKind": {
       "oneOf": [
         {
@@ -42796,13 +42752,6 @@
             "$ref": "#/definitions/InlineThresholdOverrideState"
           },
           "description": "`fallow-override-threshold-next-line` comment states, one row per\ncomment and threshold dimension. The status values are the values of\n`threshold_overrides`. Absent when the project has no such comment."
-        },
-        "inline_threshold_override_problems": {
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/InlineThresholdOverrideProblem"
-          },
-          "description": "`fallow-override-threshold-next-line` comments with a problem. Such a\ncomment has no effect."
         },
         "crap_unmatched": {
           "type": [
@@ -47925,6 +47874,41 @@
         }
       ],
       "description": "How a `weakened-test` finding weakened the tests."
+    },
+    "InvalidThresholdOverrideFinding": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "File that holds the comment."
+        },
+        "line": {
+          "type": "integer",
+          "description": "1-based line of the comment."
+        },
+        "effective_severity": {
+          "description": "Severity after rule selection, file overrides and warning promotion.",
+          "$ref": "#/definitions/EffectiveSeverity"
+        },
+        "problem": {
+          "description": "What is wrong with the comment.",
+          "$ref": "#/definitions/InlineThresholdProblemKind"
+        },
+        "token": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The token with the problem, when one token has it."
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "effective_severity",
+        "problem"
+      ],
+      "description": "One `fallow-override-threshold-next-line` comment with a problem. The\ncomment has no effect."
     },
     "FindingLocation": {
       "type": "object",
@@ -54205,6 +54189,41 @@
       ],
       "description": "Wire envelope for a single complexity finding."
     },
+    "InvalidThresholdOverrideFindingDetails": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "File that holds the comment."
+        },
+        "line": {
+          "type": "integer",
+          "description": "1-based line of the comment."
+        },
+        "effective_severity": {
+          "description": "Severity after rule selection, file overrides and warning promotion.",
+          "$ref": "#/definitions/EffectiveSeverity"
+        },
+        "problem": {
+          "description": "What is wrong with the comment.",
+          "$ref": "#/definitions/InlineThresholdProblemKind"
+        },
+        "token": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The token with the problem, when one token has it."
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "effective_severity",
+        "problem"
+      ],
+      "description": "One `fallow-override-threshold-next-line` comment with a problem. The\ncomment has no effect."
+    },
     "StylingFindingDetails": {
       "type": "object",
       "properties": {
@@ -54401,6 +54420,43 @@
             },
             "details": {
               "$ref": "#/definitions/HealthFindingDetails"
+            }
+          },
+          "required": [
+            "rule",
+            "finding_id",
+            "severity",
+            "location",
+            "actions",
+            "details"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "rule": {
+              "const": "invalid-threshold-override"
+            },
+            "finding_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "location": {
+              "$ref": "#/definitions/FindingLocation"
+            },
+            "severity": {
+              "type": "string",
+              "minLength": 1
+            },
+            "actions": {
+              "type": "array",
+              "maxItems": 0
+            },
+            "attribution": {
+              "type": "object"
+            },
+            "details": {
+              "$ref": "#/definitions/InvalidThresholdOverrideFindingDetails"
             }
           },
           "required": [

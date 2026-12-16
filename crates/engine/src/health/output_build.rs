@@ -358,6 +358,7 @@ fn build_health_output_grouping<R: super::HealthGroupResolver>(
         score_output: input.analysis_data.score_output.as_ref(),
         file_scores,
         findings: input.findings,
+        threshold_findings: &input.build.threshold_overrides.threshold_findings,
         hotspots: input
             .derived_sections
             .group_lists
@@ -456,6 +457,7 @@ struct HealthGroupingContextInput<'a, R> {
     score_output: Option<&'a scoring::FileScoreOutput>,
     file_scores: &'a [FileHealthScore],
     findings: &'a [ComplexityViolation],
+    threshold_findings: &'a [fallow_output::InvalidThresholdOverrideFinding],
     hotspots: &'a [HotspotEntry],
     vital_data: &'a HealthVitalData,
     targets: &'a [RefactoringTarget],
@@ -481,6 +483,7 @@ fn build_health_grouping_from_context<R: super::HealthGroupResolver>(
             score_output: input.score_output,
             file_scores: input.file_scores,
             findings: input.findings,
+            threshold_findings: input.threshold_findings,
             hotspots: input.hotspots,
             large_functions: &input.vital_data.large_functions,
             targets: input.targets,

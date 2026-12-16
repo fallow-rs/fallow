@@ -225,17 +225,18 @@ pub struct DuplicationAnalysis {
     pub ignored_clone_groups: Vec<duplication::IgnoredCloneGroup>,
 }
 
-/// Counts of blocking complexity findings per severity band, measured after the
-/// baseline filter and before `--top` truncation or section omission.
+/// Count blocking findings before `--top` and section selection limit the lists.
 ///
-/// Each count reflects the post-split per-rule findings (`split_thresholds`),
-/// so `--score`, `--hotspots`, `--top`, and `--format badge` report the exact
-/// same gate verdict and `observed` count as a full `fallow health` run.
+/// Complexity counts use the same rules as `split_thresholds` after the
+/// baseline filter. Invalid comments count once per finding. All views
+/// report the same gate verdict and `observed` count.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HealthFindingsGate {
     moderate: usize,
     high: usize,
     critical: usize,
+    /// Invalid threshold comments at error level. They have no complexity band.
+    pub invalid_threshold_overrides: usize,
 }
 
 /// Split a complexity violation into its per-rule `(ExceededThreshold, EffectiveSeverity)`
@@ -334,10 +335,10 @@ impl HealthFindingsGate {
         gate
     }
 
-    /// Total blocking complexity findings across all severity bands.
+    /// Blocking complexity findings and invalid comments for the default gate.
     #[must_use]
     pub const fn blocking(&self) -> usize {
-        self.moderate + self.high + self.critical
+        self.moderate + self.high + self.critical + self.invalid_threshold_overrides
     }
 
     /// Blocking complexity findings at or above `floor`.
@@ -419,8 +420,7 @@ pub struct HealthAnalysisResult<GroupResolver = ()> {
     /// production mode). There an entry can match nothing only because its
     /// file was not analyzed. The gate reads this field.
     pub judged_threshold_overrides: Option<Vec<fallow_output::ThresholdOverrideState>>,
-    /// Blocking complexity finding counts after baseline filtering and before
-    /// `--top` truncation or section selection.
+    /// Blocking findings before `--top` and section selection limit the lists.
     pub findings_gate: HealthFindingsGate,
 }
 

@@ -4008,6 +4008,37 @@
       "docs_url": "https://fallow.tools/docs/rules/invalid-suppression-marker/"
     },
     {
+      "id": "invalid-threshold-override",
+      "rule_id": "fallow/invalid-threshold-override",
+      "command": "health",
+      "category": "Health",
+      "description": "Invalid inline health threshold override",
+      "label": "Invalid Threshold Override",
+      "registry_index": 129,
+      "lsp": false,
+      "only_rules": "invalid-threshold-override",
+      "summary_label": null,
+      "summary_docs_anchor": null,
+      "sarif_rule_ids": [
+        "fallow/invalid-threshold-override"
+      ],
+      "codeclimate_check_names": [
+        "fallow/invalid-threshold-override"
+      ],
+      "counts_in_total": false,
+      "fixable": false,
+      "suppressible": false,
+      "suppress_comment": null,
+      "configurable": true,
+      "default_severity": "warn",
+      "opt_in": false,
+      "frameworks": [],
+      "note": null,
+      "license": "free",
+      "license_note": null,
+      "docs_url": "https://fallow.tools/docs/rules/invalid-threshold-override/"
+    },
+    {
       "id": "coverage-intelligence-delete",
       "rule_id": "fallow/coverage-intelligence-delete",
       "command": "health",

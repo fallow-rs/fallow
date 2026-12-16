@@ -183,13 +183,69 @@ fn comment_with_a_problem_has_no_effect() {
     assert_eq!(code, 1, "{stdout}");
     assert_eq!(finding_names(&json), vec!["noReason".to_string(); 2]);
     assert!(inline_rows(&json).is_empty(), "{stdout}");
-    let problems = json["inline_threshold_override_problems"]
+    let wire: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert!(wire.get("inline_threshold_override_problems").is_none());
+    assert!(wire.get("threshold_findings").is_none());
+    assert_eq!(wire["summary"]["by_rule"]["invalid-threshold-override"], 1);
+    let row = wire["findings"]
         .as_array()
-        .expect("problem array");
-    assert_eq!(problems.len(), 1, "{stdout}");
-    assert_eq!(problems[0]["path"], "src/index.ts");
-    assert_eq!(problems[0]["line"], 1);
-    assert_eq!(problems[0]["problem"], "missing_reason");
+        .unwrap()
+        .iter()
+        .find(|row| row["rule"] == "invalid-threshold-override")
+        .unwrap();
+    assert_eq!(row["severity"], "warn");
+    assert_eq!(row["location"]["path"], "src/index.ts");
+    assert_eq!(row["location"]["line"], 1);
+    assert_eq!(row["details"]["problem"], "missing_reason");
+}
+
+#[test]
+fn invalid_override_keeps_its_rule_and_severity_in_saved_reports() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    write_project(
+        root,
+        "{}",
+        &format!("// {MARKER} maxCognitive=no -- parser\nexport const f = () => 1;\n"),
+    );
+    let render = |format: &str| {
+        run_fallow_in_root(
+            "health",
+            root,
+            &[
+                "--only-rules",
+                "invalid-threshold-override",
+                "--fail-on-findings",
+                "--format",
+                format,
+                "--quiet",
+            ],
+        )
+    };
+    let json = render("json");
+    assert_eq!(json.code, 1, "{}", json.stdout);
+    let saved = root.join("health.json");
+    std::fs::write(&saved, json.stdout).unwrap();
+    for (format, pointer, id) in [
+        ("sarif", "/runs/0/results", "ruleId"),
+        ("codeclimate", "", "check_name"),
+    ] {
+        let live = crate::common::parse_json(&render(format));
+        let replay = crate::common::parse_json(&run_fallow_in_root(
+            "report",
+            root,
+            &[
+                "--from",
+                saved.to_str().unwrap(),
+                "--format",
+                format,
+                "--quiet",
+            ],
+        ));
+        let rows = live.pointer(pointer).unwrap();
+        assert_eq!(rows[0][id], "fallow/invalid-threshold-override");
+        assert_eq!(replay.pointer(pointer), Some(rows), "{format}");
+    }
 }
 
 #[test]
@@ -210,10 +266,10 @@ fn config_switch_turns_the_comment_form_off() {
     assert_eq!(code, 1, "{stdout}");
     assert_eq!(finding_names(&json), vec!["legacyParse".to_string(); 2]);
     assert!(inline_rows(&json).is_empty(), "{stdout}");
-    let problems = json["inline_threshold_override_problems"]
-        .as_array()
-        .expect("problem array");
-    assert_eq!(problems[0]["problem"], "disabled", "{stdout}");
+    assert_eq!(
+        json["threshold_findings"][0]["problem"], "disabled",
+        "{stdout}"
+    );
 }
 
 #[test]

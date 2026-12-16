@@ -482,6 +482,9 @@ pub struct RulesConfig {
     /// Invalid range markers for code duplication.
     #[serde(default = "Severity::default_warn")]
     pub invalid_suppression_marker: Severity,
+    /// Invalid inline health threshold overrides. Defaults to `warn`.
+    #[serde(default = "Severity::default_warn")]
+    pub invalid_threshold_override: Severity,
     /// Require every `fallow-ignore-*` comment and `@expected-unused` tag to
     /// include a `-- <reason>` explanation. Opt-in; defaults to `off`.
     #[serde(
@@ -742,6 +745,7 @@ impl Default for RulesConfig {
             feature_flags: Severity::Off,
             stale_suppressions: Severity::Warn,
             invalid_suppression_marker: Severity::Warn,
+            invalid_threshold_override: Severity::Warn,
             require_suppression_reason: Severity::Off,
             unused_catalog_entries: Severity::Warn,
             empty_catalog_groups: Severity::Warn,
@@ -843,6 +847,7 @@ rule_severities! {
     Rule::FeatureFlag => feature_flags,
     Rule::StaleSuppression => stale_suppressions,
     Rule::InvalidSuppressionMarker => invalid_suppression_marker,
+    Rule::InvalidThresholdOverride => invalid_threshold_override,
     Rule::UnusedCatalogEntry => unused_catalog_entries,
     Rule::EmptyCatalogGroup => empty_catalog_groups,
     Rule::UnresolvedCatalogReference => unresolved_catalog_references,
@@ -1019,6 +1024,7 @@ impl RulesConfig {
                 feature_flags,
                 stale_suppressions,
                 invalid_suppression_marker,
+                invalid_threshold_override,
                 require_suppression_reason,
                 unused_catalog_entries,
                 empty_catalog_groups,
@@ -1543,6 +1549,9 @@ pub struct PartialRulesConfig {
     /// Override the severity of invalid range markers in matching files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invalid_suppression_marker: Option<Severity>,
+    /// Set the severity of invalid inline threshold overrides in matching files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invalid_threshold_override: Option<Severity>,
     /// Override severity for `missing-suppression-reason` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
@@ -1680,6 +1689,7 @@ pub const KNOWN_RULE_NAMES: &[&str] = &[
     "introduced-clone-group",
     "invalid-client-export",
     "invalid-suppression-marker",
+    "invalid-threshold-override",
     "jquery-html",
     "jwt-alg-none",
     "jwt-verify-missing-algorithms",

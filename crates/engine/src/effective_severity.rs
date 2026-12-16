@@ -932,6 +932,7 @@ pub fn promote_warns_to_errors(rules: &mut RulesConfig) {
         &mut rules.untested_export,
         &mut rules.stale_suppressions,
         &mut rules.invalid_suppression_marker,
+        &mut rules.invalid_threshold_override,
         &mut rules.require_suppression_reason,
         &mut rules.unused_catalog_entries,
         &mut rules.empty_catalog_groups,

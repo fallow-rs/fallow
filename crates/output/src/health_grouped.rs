@@ -104,6 +104,9 @@ pub struct HealthGroup {
     /// payload.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub findings: Vec<HealthFinding>,
+    /// Invalid threshold comments in the files of this group.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub threshold_findings: Vec<crate::InvalidThresholdOverrideFinding>,
     /// File scores restricted to files in this group.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub file_scores: Vec<FileHealthScore>,

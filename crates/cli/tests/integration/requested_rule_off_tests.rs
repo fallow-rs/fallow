@@ -431,6 +431,7 @@ fn health_and_security_report_explicitly_disabled_requests() {
     for (command, code, group) in [
         ("health", "high-cyclomatic-complexity", "complexity"),
         ("health", "untested-export", "coverage-gaps"),
+        ("health", "invalid-threshold-override", "suppressions"),
         ("security", "sql-injection", "security-sinks"),
         ("security", "hardcoded-secret", "security-sinks"),
     ] {

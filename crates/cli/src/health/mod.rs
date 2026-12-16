@@ -107,10 +107,11 @@ fn build_health_group_resolver(
 /// telemetry the other commands record; lives in the CLI because the telemetry
 /// sinks are process-global CLI state.
 fn record_health_telemetry(report: &fallow_output::HealthReport, coverage_gaps_has_findings: bool) {
-    if coverage_gaps_has_findings && report.findings.is_empty() {
+    let count = report.findings.len() + report.threshold_findings.len();
+    if coverage_gaps_has_findings && count == 0 {
         crate::run_facts::observe(|facts| facts.note_findings_present(true));
     } else {
-        crate::run_facts::observe(|facts| facts.note_result_count(report.findings.len()));
+        crate::run_facts::observe(|facts| facts.note_result_count(count));
     }
     crate::run_facts::observe(|facts| {
         facts.note_analysis_scale(
@@ -871,7 +872,13 @@ fn print_health_gate_notes(
                     )
                 )
             );
-        } else if failed(GateName::HealthFindings).is_some() && result.findings_gate.blocking() > 0
+        } else if failed(GateName::HealthFindings).is_some()
+            && result.findings_gate.blocking() > 0
+            && !result
+                .report
+                .threshold_findings
+                .iter()
+                .any(|row| row.blocks())
         {
             let count = result.findings_gate.blocking();
             let noun = if count == 1 { "finding" } else { "findings" };
@@ -899,14 +906,16 @@ fn print_health_gate_notes(
     unmatched_coverage_gate_failed(result, options);
 }
 
-/// Hint for non-human or `--quiet` failing runs when complexity findings failed
+/// Hint for non-human or `--quiet` failing runs when health findings failed
 /// a gate without any finding row being listed.
 fn unlisted_findings_list_hint(
     result: &HealthResult,
     gates: Option<&fallow_output::GateOutcomes>,
 ) -> Option<&'static str> {
     use fallow_output::GateName;
-    if !result.report.findings.is_empty() && !matches!(result.config.output, OutputFormat::Badge) {
+    if (!result.report.findings.is_empty() || !result.report.threshold_findings.is_empty())
+        && !matches!(result.config.output, OutputFormat::Badge)
+    {
         return None;
     }
     let gates = gates?;

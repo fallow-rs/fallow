@@ -952,6 +952,10 @@ fn health_runtime_rule_guide(id: &str) -> Option<RuleGuide> {
             example: "`function route(req)` has a `switch` with 14 `case` labels and two `if` checks. Its cyclomatic complexity is 17, exceeding `health.maxCyclomatic` when set to 15.",
             how_to_fix: COMPLEXITY_FIX,
         },
+        "fallow/invalid-threshold-override" => RuleGuide {
+            example: "The comment `// fallow-override-threshold-next-line maxCognitive=40` has no reason.",
+            how_to_fix: "Use each threshold key once with a valid value. Add a reason, as in `// fallow-override-threshold-next-line maxCognitive=40 -- legacy parser`. Remove the comment if the project disables inline overrides.",
+        },
         "fallow/high-cognitive-complexity" => RuleGuide {
             example: "`applyDiscount` puts an `if` inside a `for` inside another `if`, with a `continue` and a `&&` chain in the inner block. Each nesting level adds to the score, which reaches 21 while `health.maxCognitive` is 15.",
             how_to_fix: COMPLEXITY_FIX,
@@ -1223,6 +1227,14 @@ fn looks_security_explain_token(rule: &str) -> bool {
 
 /// Rule definitions for complexity and health findings.
 pub const HEALTH_RULES: &[RuleDef] = &[
+    RuleDef {
+        id: "fallow/invalid-threshold-override",
+        category: "Health",
+        name: "Invalid Threshold Override",
+        short: "Invalid inline health threshold override",
+        full: "A fallow-override-threshold-next-line comment has no effect if it lacks a threshold or a reason, repeats a key, uses an unknown key or has an invalid value. The rule also reports comments when health.inlineThresholdOverrides is false. See details.problem for the cause.",
+        docs_path: "rules/invalid-threshold-override",
+    },
     RuleDef {
         id: "fallow/high-cyclomatic-complexity",
         category: "Health",

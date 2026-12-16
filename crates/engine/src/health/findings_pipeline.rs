@@ -131,7 +131,20 @@ pub(super) fn prepare_health_findings(
         whole_project,
         input.enforce_crap && input.score_output.is_some(),
     );
-    let mut threshold_overrides = threshold_state_tracker.into_rows();
+    let promote = input
+        .opts
+        .gates
+        .flags
+        .contains(HealthGateFlags::FAIL_ON_FINDINGS);
+    let mut threshold_overrides = threshold_state_tracker.into_rows(|path, line| {
+        if input.diff_index.is_some_and(|diff| {
+            !super::filters::unit_overlaps_diff(diff, &input.config.root, (path, line, 1))
+        }) {
+            return None;
+        }
+        let rules = input.config.resolve_rules_for_path(path);
+        effective_severity(rules.invalid_threshold_override, promote)
+    });
     // Production mode drops test, story and dev files before analysis, so an
     // entry for such a file reads `no_match` on a project where it is in use.
     threshold_overrides.judged = whole_project && !input.config.production();
@@ -584,14 +597,18 @@ fn apply_complexity_rules(
                 exceeded.includes_crap(),
             )
         };
-        finding.effective_severity = match severity {
-            Severity::Error => Some(EffectiveSeverity::Error),
-            Severity::Warn if fail_on_findings => Some(EffectiveSeverity::Error),
-            Severity::Warn => Some(EffectiveSeverity::Warn),
-            Severity::Off => None,
-        };
-        severity != Severity::Off
+        finding.effective_severity = effective_severity(severity, fail_on_findings);
+        finding.effective_severity.is_some()
     });
+}
+
+fn effective_severity(severity: Severity, fail_on_findings: bool) -> Option<EffectiveSeverity> {
+    match severity {
+        Severity::Error => Some(EffectiveSeverity::Error),
+        Severity::Warn if fail_on_findings => Some(EffectiveSeverity::Error),
+        Severity::Warn => Some(EffectiveSeverity::Warn),
+        Severity::Off => None,
+    }
 }
 
 fn count_finding_severities(findings: &[ComplexityViolation]) -> (usize, usize, usize) {

@@ -275,6 +275,16 @@ fn append_health_sarif_results(
     snippets: &mut SourceSnippetCache,
 ) {
     append_complexity_sarif_results(sarif_results, report, root, snippets);
+    for finding in &report.threshold_findings {
+        sarif_results.push(sarif_result_with_snippet(
+            fallow_types::rules::Rule::InvalidThresholdOverride.report_id(),
+            if finding.blocks() { "error" } else { "warning" },
+            &finding.description(),
+            &relative_uri(&finding.path, root),
+            Some((finding.line, 1)),
+            snippets.line(&finding.path, finding.line).as_deref(),
+        ));
+    }
 
     if let Some(ref production) = report.runtime_coverage {
         append_runtime_coverage_sarif_results(sarif_results, production, root, snippets);
@@ -351,6 +361,17 @@ fn health_sarif_rules(
     report: &HealthReport,
 ) -> Vec<serde_json::Value> {
     let mut rules = health_complexity_sarif_rules(rule_builder);
+    if !report.threshold_findings.is_empty() {
+        let blocking = report
+            .threshold_findings
+            .iter()
+            .any(crate::InvalidThresholdOverrideFinding::blocks);
+        rules.push(rule_builder(
+            fallow_types::rules::Rule::InvalidThresholdOverride.report_id(),
+            "Invalid threshold override",
+            if blocking { "error" } else { "warning" },
+        ));
+    }
     rules.extend(health_runtime_sarif_rules(rule_builder));
     rules.extend(health_coverage_intelligence_sarif_rules(rule_builder));
     rules.extend(health_styling_sarif_rules(rule_builder, report));

@@ -534,6 +534,16 @@ pub(super) const RULE_EXAMPLES: &[RuleExample] = &[
         ],
     },
     RuleExample {
+        rule: "invalid-threshold-override",
+        args: &[],
+        anchor: ExampleAnchor::Line,
+        base: &[],
+        files: &[
+            file!("invalid-threshold-override", "files", "package.json", true),
+            file!("invalid-threshold-override", "files", "src/index.ts", false),
+        ],
+    },
+    RuleExample {
         rule: "jquery-html",
         args: &[],
         anchor: ExampleAnchor::Line,
