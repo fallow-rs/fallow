@@ -130,7 +130,12 @@ pub fn suggestion_block_for_issue_line(
         return deletable.then(|| delete_line_suggestion(provider));
     }
     let (fixed, edit, name) = unused_export_line(&index, line, line_start, line_text)?;
-    check_edits(path, source, &[edit], |removed| removed == name).ok()?;
+    if check_edits(path, source, &[edit], |removed| removed == name)
+        .ok()?
+        .is_some()
+    {
+        return None;
+    }
     Some(match provider {
         Provider::Github => format!("\n\n```suggestion\n{fixed}\n```"),
         Provider::Gitlab => format!("\n\n```suggestion:-0+0\n{fixed}\n```"),
@@ -289,7 +294,7 @@ fn line_deletion_keeps_meaning(
         end,
         replacement: String::new(),
     };
-    check_edits(path, source, &[edit], |_| false).is_ok()
+    check_edits(path, source, &[edit], |_| false).is_ok_and(|marker| marker.is_none())
 }
 
 /// The post-edit check of `edits`, with the facts of the text before the
@@ -301,7 +306,7 @@ fn check_edits(
     source: &str,
     edits: &[SpanEdit],
     removable: impl Fn(&str) -> bool,
-) -> Result<(), PostEditViolation> {
+) -> Result<Option<SpanEdit>, PostEditViolation> {
     type Cached = (PathBuf, u64, std::rc::Rc<Option<SourceFacts>>);
     thread_local! {
         static BEFORE: std::cell::RefCell<Option<Cached>> = const { std::cell::RefCell::new(None) };
@@ -321,7 +326,7 @@ fn check_edits(
         .as_ref()
         .as_ref()
         .ok_or(PostEditViolation::DoesNotParse)?
-        .check_edits(path, source, edits, removable)
+        .check_edits_keeping_module(path, source, edits, removable)
 }
 
 /// The block that deletes the line of the finding.
@@ -395,7 +400,7 @@ mod tests {
             suggestion_block_for_issue_line(
                 Provider::Github,
                 "fallow/unused-export",
-                "export const value = 1;"
+                "export const value = 1;\nexport const kept = 0;",
             )
             .as_deref(),
             Some("\n\n```suggestion\nconst value = 1;\n```")
@@ -417,7 +422,7 @@ mod tests {
             suggestion_block_for_issue_line(
                 Provider::Gitlab,
                 "fallow/unused-export",
-                "export default function thing() {}"
+                "export default function thing() {}\nexport const kept = 0;",
             )
             .as_deref(),
             Some("\n\n```suggestion:-0+0\nfunction thing() {}\n```")
@@ -430,7 +435,7 @@ mod tests {
             suggestion_block_for_issue_line(
                 Provider::Github,
                 "fallow/unused-type",
-                "export type Legacy = { id: string };"
+                "export type Legacy = { id: string };\nexport const kept = 0;",
             )
             .as_deref(),
             Some("\n\n```suggestion\ntype Legacy = { id: string };\n```")
@@ -439,7 +444,7 @@ mod tests {
             suggestion_block_for_issue_line(
                 Provider::Gitlab,
                 "fallow/unused-type",
-                "export interface Legacy { id: string }"
+                "export interface Legacy { id: string }\nexport const kept = 0;",
             )
             .as_deref(),
             Some("\n\n```suggestion:-0+0\ninterface Legacy { id: string }\n```")
@@ -652,7 +657,11 @@ mod tests {
                 "enum E {\n  Deprecated,\n  Kept = 2,\n}\n",
                 2,
             ),
-            ("fallow/unused-export", "export const value = 1;\n", 1),
+            (
+                "fallow/unused-export",
+                "export const value = 1;\nexport const kept = 0;\n",
+                1,
+            ),
         ] {
             for provider in [Provider::Github, Provider::Gitlab] {
                 let body = suggestion_or_withheld_hint(

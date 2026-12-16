@@ -118,3 +118,64 @@ fn a_crlf_file_gets_the_same_member_suggestion() {
         Some(DELETE_GITHUB)
     );
 }
+
+#[test]
+fn no_suggestion_when_removing_the_last_export_of_a_module() {
+    let only_export = "export const unused = 1;\nconst helper = \"a\";\nconsole.log(helper);\n";
+    for provider in [Provider::Github, Provider::Gitlab] {
+        assert_eq!(
+            suggest(provider, EXPORT, only_export, 1),
+            None,
+            "removing the last export of a module must not emit a suggestion block"
+        );
+    }
+
+    let with_other_export = "export const unused = 1;\nexport const used = 2;\n";
+    assert_eq!(
+        suggest(Provider::Github, EXPORT, with_other_export, 1).as_deref(),
+        Some("\n\n```suggestion\nconst unused = 1;\n```")
+    );
+
+    let with_import = "import { x } from './x';\nexport const unused = x;\n";
+    assert_eq!(
+        suggest(Provider::Github, EXPORT, with_import, 2).as_deref(),
+        Some("\n\n```suggestion\nconst unused = x;\n```")
+    );
+
+    let with_empty_export = "export const unused = 1;\nexport {};\n";
+    assert_eq!(
+        suggest(Provider::Github, EXPORT, with_empty_export, 1).as_deref(),
+        Some("\n\n```suggestion\nconst unused = 1;\n```")
+    );
+}
+
+#[test]
+fn last_export_review_comment_keeps_fix_intent_without_suggestion_block() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    std::fs::create_dir_all(dir.path().join("src")).expect("mkdir");
+    let source = "export const unused = 1;\nconst helper = \"a\";\nconsole.log(helper);\n";
+    let issue = fallow_output::CiIssue {
+        rule_id: EXPORT.to_owned(),
+        description: "Export `unused` is never imported by other modules".to_owned(),
+        severity: "error".to_owned(),
+        path: "src/a.ts".to_owned(),
+        line: 1,
+        end_line: None,
+        other_locations: Vec::new(),
+        fingerprint: "abc".to_owned(),
+        legacy_fingerprint: None,
+        audit: None,
+    };
+    for provider in [Provider::Github, Provider::Gitlab] {
+        let mut body = super::fix_intent(&issue)
+            .map(|intent| format!("\n\n**Fix:** {intent}"))
+            .unwrap_or_default();
+        if let Some(suggestion) =
+            super::suggestion_or_withheld_hint(provider, &issue, Path::new("src/a.ts"), source, 1)
+        {
+            body.push_str(&suggestion);
+        }
+        assert!(body.contains("**Fix:**"), "{body}");
+        assert!(!body.contains("```suggestion"), "{body}");
+    }
+}
