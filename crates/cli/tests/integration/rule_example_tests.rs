@@ -207,16 +207,75 @@ fn run(example: &RuleExample, command: &str, root: &Path, format: &str) -> Comma
         args.extend(["--base", "HEAD~1"]);
     }
     args.extend(["--format", format, "--quiet"]);
-    run_fallow_in_root(command, root, &args)
+    let output = run_fallow_in_root(command, root, &args);
+    if format == "json"
+        && gave_report(&output)
+        && matches!(
+            command,
+            "dead-code" | "architecture" | "duplication" | "health" | "security" | "audit"
+        )
+    {
+        check_saved_ids(root, &output.stdout, example.rule);
+    }
+    output
+}
+
+/// Check the rule IDs of the native saved renderers with real reports.
+fn check_saved_ids(root: &Path, json: &str, rule: &str) {
+    use std::sync::OnceLock;
+
+    static IDS: OnceLock<BTreeSet<String>> = OnceLock::new();
+    let ids = IDS.get_or_init(|| {
+        let registry: Value =
+            serde_json::from_str(include_str!("../../../../npm/fallow/rule-registry.json"))
+                .unwrap();
+        registry["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["rule_id"].as_str().unwrap().to_owned())
+            .collect()
+    });
+    let saved = tempfile::NamedTempFile::new().unwrap();
+    fs::write(saved.path(), json).unwrap();
+    for format in ["sarif", "codeclimate"] {
+        let output = run_fallow_in_root(
+            "report",
+            root,
+            &[
+                "--from",
+                saved.path().to_str().unwrap(),
+                "--format",
+                format,
+                "--quiet",
+            ],
+        );
+        assert!(gave_report(&output), "{rule} {format}: {}", output.stderr);
+        let doc = parse(&output, format).unwrap();
+        let check = |id: &Value| {
+            assert!(
+                ids.contains(id.as_str().unwrap()),
+                "{rule} {format} emitted {id}"
+            );
+        };
+        if format == "sarif" {
+            for run in doc["runs"].as_array().unwrap() {
+                for result in run["results"].as_array().unwrap() {
+                    check(&result["ruleId"]);
+                }
+            }
+        } else {
+            for row in doc.as_array().unwrap() {
+                check(&row["check_name"]);
+            }
+        }
+    }
 }
 
 /// The formats that a command rejects. The test skips them, and it fails
 /// when a command rejects a format that is not in this list, or accepts one
 /// that is.
-const REJECTED_FORMATS: &[(&str, Format)] = &[
-    ("security", Format::CodeClimate),
-    ("security", Format::Compact),
-];
+const REJECTED_FORMATS: &[(&str, Format)] = &[("security", Format::Compact)];
 
 /// Whether the command rejects the format, for example `fallow security
 /// --format compact`.
@@ -288,6 +347,7 @@ fn json_rule_rows<'a>(report: &'a Value, rule: &str) -> Vec<&'a Value> {
 /// The JSON array of each rule whose rows do not name the rule.
 const JSON_ROWS: &[(&str, &str)] = &[
     ("code-duplication", "/clone_groups"),
+    ("invalid-suppression-marker", "/range_marker_problems"),
     ("feature-flag", "/feature_flags"),
     ("flag-retirement-candidate", "/retirement/flags"),
     ("high-cognitive-complexity", "/findings"),

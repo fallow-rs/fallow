@@ -2704,13 +2704,6 @@
     "DuplicationReport": {
       "type": "object",
       "properties": {
-        "clone_groups": {
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/CloneGroup"
-          },
-          "description": "Type-1 and Type-2 groups used for duplication statistics."
-        },
         "near_clone_groups": {
           "type": "array",
           "items": {
@@ -2732,29 +2725,21 @@
           },
           "description": "Directory pairs whose same-named files are mostly copies."
         },
-        "range_marker_problems": {
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/RangeMarkerFinding"
-          },
-          "description": "`fallow-ignore-start` and `fallow-ignore-end` markers with a problem.\nA marker with a problem has no effect on clone detection."
-        },
-        "stale_suppressions": {
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/StaleSuppression"
-          },
-          "description": "`code-duplication` suppression markers that hide no clone. Clone\ndetection fills this list. The command removes it when the\n`stale-suppression` rule is `off`."
-        },
         "stats": {
           "description": "Aggregate statistics.",
           "$ref": "#/definitions/DuplicationStats"
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DuplicationFinding"
+          }
         }
       },
       "required": [
-        "clone_groups",
         "clone_families",
-        "stats"
+        "stats",
+        "findings"
       ],
       "description": "Overall duplication analysis report."
     },
@@ -3053,13 +3038,6 @@
             "$ref": "#/definitions/MirroredDirectory"
           },
           "description": "Mirrored directory pairs."
-        },
-        "range_marker_problems": {
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/RangeMarkerFinding"
-          },
-          "description": "`fallow-ignore-start` and `fallow-ignore-end` markers with a problem.\nA marker with a problem has no effect on clone detection."
         },
         "stats": {
           "description": "Aggregate duplication statistics.",
@@ -13355,13 +13333,6 @@
           },
           "description": "Mirrored directory pairs."
         },
-        "range_marker_problems": {
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/RangeMarkerFinding"
-          },
-          "description": "`fallow-ignore-start` and `fallow-ignore-end` markers with a problem.\nA marker with a problem has no effect on clone detection."
-        },
         "stats": {
           "description": "Aggregate duplication statistics.",
           "$ref": "#/definitions/DuplicationStats"
@@ -16858,6 +16829,13 @@
             "$ref": "#/definitions/SecurityRuleSeverityConfig"
           },
           "description": "Relevant rule severities before and after this command applies its\ndefault-on behavior for security-only rules. These values come from the\ntop-level `rules` only. A matching `overrides` entry can set another\nseverity for a path: `off` drops the candidates in that path, and\n`error` makes the run fail, also when the value here is `warn`."
+        },
+        "severity_overrides": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/Severity"
+          },
+          "description": "Severity by finding ID when a path override changes the rule level."
         },
         "candidates": {
           "type": "array",
@@ -31433,13 +31411,6 @@
           },
           "description": "Mirrored directory pairs."
         },
-        "range_marker_problems": {
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/RangeMarkerFinding"
-          },
-          "description": "`fallow-ignore-start` and `fallow-ignore-end` markers with a problem.\nA marker with a problem has no effect on clone detection."
-        },
         "stats": {
           "description": "Aggregate duplication statistics.",
           "$ref": "#/definitions/DuplicationStats"
@@ -40625,6 +40596,17 @@
             "null"
           ],
           "description": "The kind token that the range does not support. Present only for\n`unsupported_kind`."
+        },
+        "effective_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Severity after file overrides and gate promotion."
         }
       },
       "required": [
@@ -54689,6 +54671,47 @@
       ],
       "description": "Wire-shape envelope for a [`CloneGroup`] finding. Flattens the bare\ngroup via `#[serde(flatten)]` and carries a typed `actions` array plus\nthe optional audit-mode `introduced` flag. The typed envelope replaced\nthe legacy JSON post-pass injection; a guard test in\n`crates/cli/src/report/json.rs` rejects any reintroduced post-pass."
     },
+    "RangeMarkerFindingDetails": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Path to the file that holds the marker."
+        },
+        "line": {
+          "type": "integer",
+          "description": "1-based line of the marker comment."
+        },
+        "problem": {
+          "description": "What is wrong with the marker.",
+          "$ref": "#/definitions/RangeMarkerProblemKind"
+        },
+        "token": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The kind token that the range does not support. Present only for\n`unsupported_kind`."
+        },
+        "effective_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Severity after file overrides and gate promotion."
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "problem"
+      ],
+      "description": "A `fallow-ignore-start` or `fallow-ignore-end` marker with a problem, in\none file."
+    },
     "DuplicationFinding": {
       "oneOf": [
         {
@@ -54720,6 +54743,43 @@
             },
             "details": {
               "$ref": "#/definitions/CloneGroupFindingDetails"
+            }
+          },
+          "required": [
+            "rule",
+            "finding_id",
+            "severity",
+            "location",
+            "actions",
+            "details"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "rule": {
+              "const": "invalid-suppression-marker"
+            },
+            "finding_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "location": {
+              "$ref": "#/definitions/FindingLocation"
+            },
+            "severity": {
+              "type": "string",
+              "minLength": 1
+            },
+            "actions": {
+              "type": "array",
+              "maxItems": 0
+            },
+            "attribution": {
+              "type": "object"
+            },
+            "details": {
+              "$ref": "#/definitions/RangeMarkerFindingDetails"
             }
           },
           "required": [

@@ -3406,6 +3406,20 @@
       "description": "Find code duplication and clone groups across the project",
       "flags": [
         {
+          "name": "--only-rules",
+          "type": "string",
+          "required": false,
+          "description": "Report only these rules or groups (comma-separated, repeatable). An empty list reports nothing.",
+          "long_description": "Report only these rules or groups (comma-separated, repeatable). An empty list reports nothing. Use a report rule code or a group. Valid names: suppressions, code-duplication, stale-suppression, invalid-suppression-marker."
+        },
+        {
+          "name": "--skip-rules",
+          "type": "string",
+          "required": false,
+          "description": "Exclude these rules or groups (comma-separated, repeatable).",
+          "long_description": "Exclude these rules or groups (comma-separated, repeatable). Use a report rule code or a group. Valid names: suppressions, code-duplication, stale-suppression, invalid-suppression-marker."
+        },
+        {
           "name": "--mode",
           "type": "string",
           "required": false,
@@ -5820,12 +5834,10 @@
       "summary_label": "Stale suppressions",
       "summary_docs_anchor": "stale-suppressions",
       "sarif_rule_ids": [
-        "fallow/stale-suppression",
-        "fallow/missing-suppression-reason"
+        "fallow/stale-suppression"
       ],
       "codeclimate_check_names": [
-        "fallow/stale-suppression",
-        "fallow/missing-suppression-reason"
+        "fallow/stale-suppression"
       ],
       "counts_in_total": true,
       "fixable": false,
@@ -7405,7 +7417,7 @@
       "label": "Code Duplication",
       "registry_index": 0,
       "lsp": true,
-      "only_rules": null,
+      "only_rules": "code-duplication",
       "summary_label": null,
       "summary_docs_anchor": null,
       "sarif_rule_ids": [
@@ -7426,6 +7438,37 @@
       "license": "free",
       "license_note": null,
       "docs_url": "https://fallow.tools/docs/rules/code-duplication/"
+    },
+    {
+      "id": "invalid-suppression-marker",
+      "rule_id": "fallow/invalid-suppression-marker",
+      "command": "duplication",
+      "category": "Duplication",
+      "description": "Invalid range marker for code duplication",
+      "label": "Invalid Suppression Marker",
+      "registry_index": 128,
+      "lsp": false,
+      "only_rules": "invalid-suppression-marker",
+      "summary_label": null,
+      "summary_docs_anchor": null,
+      "sarif_rule_ids": [
+        "fallow/invalid-suppression-marker"
+      ],
+      "codeclimate_check_names": [
+        "fallow/invalid-suppression-marker"
+      ],
+      "counts_in_total": false,
+      "fixable": false,
+      "suppressible": false,
+      "suppress_comment": null,
+      "configurable": true,
+      "default_severity": "warn",
+      "opt_in": false,
+      "frameworks": [],
+      "note": null,
+      "license": "free",
+      "license_note": null,
+      "docs_url": "https://fallow.tools/docs/rules/invalid-suppression-marker/"
     },
     {
       "id": "feature-flag",
@@ -7504,7 +7547,9 @@
       "sarif_rule_ids": [
         "fallow/server-only-import"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/server-only-import"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -7533,7 +7578,9 @@
       "sarif_rule_ids": [
         "fallow/client-server-leak"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/client-server-leak"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -7562,7 +7609,9 @@
       "sarif_rule_ids": [
         "fallow/hardcoded-secret"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/hardcoded-secret"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -7591,7 +7640,9 @@
       "sarif_rule_ids": [
         "fallow/dangerous-html"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/dangerous-html"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -7620,7 +7671,9 @@
       "sarif_rule_ids": [
         "fallow/template-escape-bypass"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/template-escape-bypass"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -7649,7 +7702,9 @@
       "sarif_rule_ids": [
         "fallow/command-injection"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/command-injection"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -7678,7 +7733,9 @@
       "sarif_rule_ids": [
         "fallow/code-injection"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/code-injection"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -7707,7 +7764,9 @@
       "sarif_rule_ids": [
         "fallow/dynamic-regex"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/dynamic-regex"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -7736,7 +7795,9 @@
       "sarif_rule_ids": [
         "fallow/redos-regex"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/redos-regex"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -7765,7 +7826,9 @@
       "sarif_rule_ids": [
         "fallow/resource-amplification"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/resource-amplification"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -7794,7 +7857,9 @@
       "sarif_rule_ids": [
         "fallow/dynamic-module-load"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/dynamic-module-load"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -7823,7 +7888,9 @@
       "sarif_rule_ids": [
         "fallow/sql-injection"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/sql-injection"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -7852,7 +7919,9 @@
       "sarif_rule_ids": [
         "fallow/ssrf"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/ssrf"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -7881,7 +7950,9 @@
       "sarif_rule_ids": [
         "fallow/secret-to-network"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/secret-to-network"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -7910,7 +7981,9 @@
       "sarif_rule_ids": [
         "fallow/path-traversal"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/path-traversal"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -7939,7 +8012,9 @@
       "sarif_rule_ids": [
         "fallow/header-injection"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/header-injection"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -7968,7 +8043,9 @@
       "sarif_rule_ids": [
         "fallow/open-redirect"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/open-redirect"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -7997,7 +8074,9 @@
       "sarif_rule_ids": [
         "fallow/postmessage-wildcard-origin"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/postmessage-wildcard-origin"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8026,7 +8105,9 @@
       "sarif_rule_ids": [
         "fallow/tls-validation-disabled"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/tls-validation-disabled"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8055,7 +8136,9 @@
       "sarif_rule_ids": [
         "fallow/cleartext-transport"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/cleartext-transport"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8084,7 +8167,9 @@
       "sarif_rule_ids": [
         "fallow/electron-unsafe-webpreferences"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/electron-unsafe-webpreferences"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8113,7 +8198,9 @@
       "sarif_rule_ids": [
         "fallow/world-writable-permission"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/world-writable-permission"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8142,7 +8229,9 @@
       "sarif_rule_ids": [
         "fallow/insecure-temp-file"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/insecure-temp-file"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8171,7 +8260,9 @@
       "sarif_rule_ids": [
         "fallow/mysql-multiple-statements"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/mysql-multiple-statements"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8200,7 +8291,9 @@
       "sarif_rule_ids": [
         "fallow/permissive-cors"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/permissive-cors"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8229,7 +8322,9 @@
       "sarif_rule_ids": [
         "fallow/insecure-cookie"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/insecure-cookie"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8258,7 +8353,9 @@
       "sarif_rule_ids": [
         "fallow/mass-assignment"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/mass-assignment"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8287,7 +8384,9 @@
       "sarif_rule_ids": [
         "fallow/weak-crypto"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/weak-crypto"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8316,7 +8415,9 @@
       "sarif_rule_ids": [
         "fallow/insecure-randomness"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/insecure-randomness"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8345,7 +8446,9 @@
       "sarif_rule_ids": [
         "fallow/jwt-alg-none"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/jwt-alg-none"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8374,7 +8477,9 @@
       "sarif_rule_ids": [
         "fallow/jwt-verify-missing-algorithms"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/jwt-verify-missing-algorithms"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8403,7 +8508,9 @@
       "sarif_rule_ids": [
         "fallow/deprecated-cipher"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/deprecated-cipher"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8432,7 +8539,9 @@
       "sarif_rule_ids": [
         "fallow/unsafe-buffer-alloc"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/unsafe-buffer-alloc"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8461,7 +8570,9 @@
       "sarif_rule_ids": [
         "fallow/unsafe-deserialization"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/unsafe-deserialization"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8490,7 +8601,9 @@
       "sarif_rule_ids": [
         "fallow/angular-trusted-html"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/angular-trusted-html"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8519,7 +8632,9 @@
       "sarif_rule_ids": [
         "fallow/nextjs-open-redirect"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/nextjs-open-redirect"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8548,7 +8663,9 @@
       "sarif_rule_ids": [
         "fallow/react-router-open-redirect"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/react-router-open-redirect"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8577,7 +8694,9 @@
       "sarif_rule_ids": [
         "fallow/remix-open-redirect"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/remix-open-redirect"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8606,7 +8725,9 @@
       "sarif_rule_ids": [
         "fallow/dom-document-write"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/dom-document-write"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8635,7 +8756,9 @@
       "sarif_rule_ids": [
         "fallow/jquery-html"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/jquery-html"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8664,7 +8787,9 @@
       "sarif_rule_ids": [
         "fallow/route-send-file"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/route-send-file"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8693,7 +8818,9 @@
       "sarif_rule_ids": [
         "fallow/webview-injection"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/webview-injection"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8722,7 +8849,9 @@
       "sarif_rule_ids": [
         "fallow/prototype-pollution"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/prototype-pollution"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8751,7 +8880,9 @@
       "sarif_rule_ids": [
         "fallow/zip-slip"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/zip-slip"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8780,7 +8911,9 @@
       "sarif_rule_ids": [
         "fallow/nosql-injection"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/nosql-injection"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8809,7 +8942,9 @@
       "sarif_rule_ids": [
         "fallow/ssti"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/ssti"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8838,7 +8973,9 @@
       "sarif_rule_ids": [
         "fallow/xxe"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/xxe"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8867,7 +9004,9 @@
       "sarif_rule_ids": [
         "fallow/secret-pii-log"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/secret-pii-log"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8896,7 +9035,9 @@
       "sarif_rule_ids": [
         "fallow/xpath-injection"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/xpath-injection"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -8925,7 +9066,9 @@
       "sarif_rule_ids": [
         "fallow/llm-call-injection"
       ],
-      "codeclimate_check_names": null,
+      "codeclimate_check_names": [
+        "fallow/llm-call-injection"
+      ],
       "counts_in_total": false,
       "fixable": false,
       "suppressible": true,
@@ -9255,7 +9398,8 @@
     ],
     "suppressions": [
       "stale-suppression",
-      "missing-suppression-reason"
+      "missing-suppression-reason",
+      "invalid-suppression-marker"
     ],
     "unused-deps": [
       "unused-dependency",

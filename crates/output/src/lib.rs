@@ -348,7 +348,10 @@ pub use health_actions::HealthActionsMeta;
 pub use health_change_coupling::{
     ChangeCouplingReport, ChangeCouplingThresholds, HiddenCouplingPair,
 };
-pub use health_codeclimate::build_health_codeclimate;
+pub use health_codeclimate::{
+    build_health_codeclimate, complexity_check_name, coverage_intelligence_check_name,
+    runtime_coverage_check_name,
+};
 pub use health_coverage::{CoverageInputFormat, CoverageModel};
 pub use health_coverage_gaps::{
     CoverageGapSummary, CoverageGaps, MockedSeam, MockedSeamFinding, UntestedExport,

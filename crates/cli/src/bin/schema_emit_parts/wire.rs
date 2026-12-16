@@ -171,9 +171,11 @@ fn finding_schemas(defs: &mut Definitions) -> Result<(), String> {
             "DuplicationOutput",
             "CombinedDuplicationSection",
             "DuplicationReportPayload",
+            "DuplicationReport",
         ],
         &[
             ("clone_groups", "code-duplication"),
+            ("range_marker_problems", "invalid-suppression-marker"),
             ("stale_suppressions", "stale-suppression"),
         ],
     )?;

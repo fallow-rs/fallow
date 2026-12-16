@@ -11,7 +11,9 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use fallow_output::{CodeClimateFinding, MutationCiView, PrDecisionAnnotationLevel};
+use fallow_types::finding_meta::rule_for_result_key;
 use fallow_types::output_dead_code::caveat_labels_for_tokens;
+use fallow_types::rules::Rule;
 use fallow_types::suppress::RangeMarkerProblemKind;
 use serde_json::Value;
 
@@ -25,7 +27,7 @@ use crate::report::sink::outln;
 
 #[path = "github_annotations_members.rs"]
 mod members;
-use members::collect_check_members;
+use members::{collect_check_members, collect_component_shapes, collect_prop_drilling};
 
 /// Which JSON envelope family is being rendered. Mirrors the `kind` field on
 /// the `--format json` root plus the two aggregate shapes.
@@ -146,6 +148,12 @@ fn render_annotations_with_survivors(
     survivors: &[CodeClimateFinding],
 ) -> String {
     let mut annotations = collect_annotations(kind, envelope, options.pm);
+    if kind == EnvelopeKind::Security {
+        // GitHub shows unverified candidates as notices.
+        for annotation in &mut annotations {
+            annotation.level = AnnotationLevel::Notice;
+        }
+    }
     sort_annotations(&mut annotations);
     if kind == EnvelopeKind::Audit && envelope["attribution"]["gate"] == "new-only" {
         annotations
@@ -172,7 +180,7 @@ fn survivor_annotation(finding: &CodeClimateFinding) -> Annotation {
         line: Some(u64::from(finding.location.lines.begin)),
         end_line: None,
         col: None,
-        // A label, as every other annotation title is, and not the rule id.
+        rule_id: crate::report::mutation_evidence::MUTATION_SURVIVED_RULE,
         title: "Survived mutant".to_owned(),
         message: fallow_output::unwrap_code_spans(&finding.description),
         introduced: None,
@@ -289,13 +297,14 @@ impl Anchor {
 
 fn push(
     out: &mut Vec<Annotation>,
+    rule_id: &'static str,
     level: AnnotationLevel,
-    path: &str,
-    anchor: Anchor,
+    (path, anchor): (&str, Anchor),
     title: String,
     message: String,
 ) {
     out.push(Annotation {
+        rule_id,
         level,
         path: path.to_owned(),
         line: anchor.line,
@@ -332,12 +341,13 @@ fn push_each(
     anchor: fn(&Value) -> Anchor,
     message: impl Fn(&Value) -> String,
 ) {
+    let rule = rule_for_result_key(key).unwrap_or_else(|| panic!("no rule for {key}"));
     for item in arr(env, key) {
         push(
             out,
+            rule.report_id(),
             gate_level(item, AnnotationLevel::Warning),
-            s(item, "path"),
-            anchor(item),
+            (s(item, "path"), anchor(item)),
             title.to_owned(),
             message(item),
         );
@@ -418,68 +428,6 @@ fn collect_check(env: &Value, pm: PackageManager, out: &mut Vec<Annotation>) {
     collect_check_catalog(env, out);
     collect_prop_drilling(env, out);
     collect_component_shapes(env, out);
-}
-
-fn collect_prop_drilling(env: &Value, out: &mut Vec<Annotation>) {
-    for item in arr(env, "prop_drilling_chains") {
-        if s(item, "effective_severity") != "error" {
-            continue;
-        }
-        let Some(source) = arr(item, "hops").next() else {
-            continue;
-        };
-        push(
-            out,
-            AnnotationLevel::Error,
-            s(source, "file"),
-            Anchor {
-                line: Some(u(source, "line")),
-                col: None,
-                ..no_anchor(item)
-            },
-            "Prop drilling".to_owned(),
-            format!(
-                "Prop '{}' is forwarded unchanged through {} components. Review composition, colocation or context, or suppress the source prop declaration.",
-                s(item, "prop"),
-                u(item, "depth")
-            ),
-        );
-    }
-}
-
-fn collect_component_shapes(env: &Value, out: &mut Vec<Annotation>) {
-    for (collection, title) in [
-        ("thin_wrappers", "Thin wrapper"),
-        ("duplicate_prop_shapes", "Duplicate prop shape"),
-    ] {
-        for item in arr(env, collection).filter(|item| s(item, "effective_severity") == "error") {
-            let description = if collection == "thin_wrappers" {
-                format!(
-                    "Component '{}' only forwards its props to '{}'. Inline it at its call sites.",
-                    s(item, "component"),
-                    s(item, "child_component")
-                )
-            } else {
-                format!(
-                    "Component '{}' shares its prop shape with {} components. Use one shared Props type.",
-                    s(item, "component"),
-                    u(item, "group_size").saturating_sub(1)
-                )
-            };
-            push(
-                out,
-                AnnotationLevel::Error,
-                s(item, "file"),
-                Anchor {
-                    line: Some(u(item, "line")),
-                    col: None,
-                    ..no_anchor(item)
-                },
-                title.to_owned(),
-                description,
-            );
-        }
-    }
 }
 
 fn collect_check_files_and_exports(env: &Value, out: &mut Vec<Annotation>) {
@@ -601,9 +549,12 @@ fn collect_check_dependencies(env: &Value, pm: PackageManager, out: &mut Vec<Ann
         for site in arr(dependency, "imported_from") {
             push(
                 out,
+                Rule::UnlistedDependency.report_id(),
                 gate_level(dependency, AnnotationLevel::Warning),
-                s(site, "path"),
-                Anchor::line_col(site).with_introduced(dependency),
+                (
+                    s(site, "path"),
+                    Anchor::line_col(site).with_introduced(dependency),
+                ),
                 "Unlisted dependency".to_owned(),
                 format!(
                     "Package '{package}' is imported here but not listed in package.json.\n\nRun: {}",
@@ -617,9 +568,12 @@ fn collect_check_dependencies(env: &Value, pm: PackageManager, out: &mut Vec<Ann
         for site in arr(binary, "used_in") {
             push(
                 out,
+                Rule::UnlistedBinary.report_id(),
                 gate_level(binary, AnnotationLevel::Warning),
-                s(site, "path"),
-                Anchor::line_col(site).with_introduced(binary),
+                (
+                    s(site, "path"),
+                    Anchor::line_col(site).with_introduced(binary),
+                ),
                 "Unlisted binary".to_owned(),
                 format!(
                     "Binary '{name}' runs here, but no installed or listed package provides it.\n\nAdd the package that provides it to devDependencies, or add '{name}' to ignoreBinaries when the system provides it.",
@@ -693,9 +647,12 @@ fn collect_check_graph(env: &Value, out: &mut Vec<Annotation>) {
         for location in &locations {
             push(
                 out,
+                Rule::DuplicateExport.report_id(),
                 gate_level(duplicate, AnnotationLevel::Warning),
-                s(location, "path"),
-                Anchor::line_col(location).with_introduced(duplicate),
+                (
+                    s(location, "path"),
+                    Anchor::line_col(location).with_introduced(duplicate),
+                ),
                 "Duplicate export".to_owned(),
                 format!(
                     "Export '{name}' is defined in {} modules:\n{listing}\n\nKeep the export in one module.",
@@ -709,9 +666,9 @@ fn collect_check_graph(env: &Value, out: &mut Vec<Annotation>) {
         let first = files.first().copied().unwrap_or_default();
         push(
             out,
+            Rule::CircularDependency.report_id(),
             gate_level(cycle, AnnotationLevel::Warning),
-            first,
-            Anchor::gated_line_col(cycle),
+            (first, Anchor::gated_line_col(cycle)),
             "Circular dependency".to_owned(),
             format!(
                 "Circular import: {} -> {first}\n\nMove the shared code to a new module that each file imports.",
@@ -738,9 +695,12 @@ fn collect_check_graph(env: &Value, out: &mut Vec<Annotation>) {
         };
         push(
             out,
+            Rule::ReExportCycle.report_id(),
             gate_level(cycle, AnnotationLevel::Warning),
-            files.first().copied().unwrap_or_default(),
-            Anchor::gated_line_col(cycle),
+            (
+                files.first().copied().unwrap_or_default(),
+                Anchor::gated_line_col(cycle),
+            ),
             "Re-export cycle".to_owned(),
             format!(
                 "{headline}\n\nAn import through a member of the loop can resolve to nothing.\n{remedy}",
@@ -784,9 +744,12 @@ fn collect_check_package_cycles(env: &Value, out: &mut Vec<Annotation>) {
         };
         push(
             out,
+            Rule::PackageCycle.report_id(),
             gate_level(cycle, AnnotationLevel::Warning),
-            s(anchor, "path"),
-            Anchor::line_col(anchor).with_introduced(cycle),
+            (
+                s(anchor, "path"),
+                Anchor::line_col(anchor).with_introduced(cycle),
+            ),
             "Package cycle".to_owned(),
             format!(
                 "Workspace packages import each other in a loop: {} -> {first}\n{hops}\n\nRemove the imports on one hop. A package cycle has no build order.{note}",
@@ -830,9 +793,9 @@ fn collect_check_boundaries(env: &Value, out: &mut Vec<Annotation>) {
     for violation in arr(env, "boundary_violations") {
         push(
             out,
+            Rule::BoundaryViolation.report_id(),
             gate_level(violation, AnnotationLevel::Warning),
-            s(violation, "from_path"),
-            Anchor::gated_line_col(violation),
+            (s(violation, "from_path"), Anchor::gated_line_col(violation)),
             "Boundary violation".to_owned(),
             boundary_annotation_message(violation),
         );
@@ -875,9 +838,9 @@ fn collect_check_boundaries(env: &Value, out: &mut Vec<Annotation>) {
             .unwrap_or_default();
         push(
             out,
+            Rule::PolicyViolation.report_id(),
             level,
-            s(violation, "path"),
-            Anchor::gated_line_col(violation),
+            (s(violation, "path"), Anchor::gated_line_col(violation)),
             "Policy violation".to_owned(),
             format!(
                 "'{}' is banned by rule '{}/{}'.{message_suffix}",
@@ -1226,9 +1189,14 @@ fn collect_check_suppressions(env: &Value, out: &mut Vec<Annotation>) {
         let (title, message) = stale_suppression_message(item);
         push(
             out,
+            if b(item, "missing_reason") {
+                Rule::MissingSuppressionReason
+            } else {
+                Rule::StaleSuppression
+            }
+            .report_id(),
             gate_level(item, AnnotationLevel::Warning),
-            s(item, "path"),
-            Anchor::line_col(item),
+            (s(item, "path"), Anchor::line_col(item)),
             title,
             message,
         );
@@ -1295,9 +1263,9 @@ fn collect_check_catalog(env: &Value, out: &mut Vec<Annotation>) {
     for item in arr(env, "unresolved_catalog_references") {
         push(
             out,
+            Rule::UnresolvedCatalogReference.report_id(),
             gate_level(item, AnnotationLevel::Error),
-            s(item, "path"),
-            Anchor::line_only(item),
+            (s(item, "path"), Anchor::line_only(item)),
             "Unresolved catalog reference".to_owned(),
             unresolved_catalog_reference_message(item),
         );
@@ -1329,9 +1297,9 @@ fn collect_check_catalog(env: &Value, out: &mut Vec<Annotation>) {
             .unwrap_or("unparsable");
         push(
             out,
+            Rule::MisconfiguredDependencyOverride.report_id(),
             gate_level(item, AnnotationLevel::Error),
-            s(item, "path"),
-            Anchor::line_only(item),
+            (s(item, "path"), Anchor::line_only(item)),
             "Misconfigured dependency override".to_owned(),
             format!(
                 "Override `{}` -> `{}` is malformed ({reason}). The active package manager will reject or ignore this entry.\n\nFix the key or value to match its override grammar, or remove the entry.",
@@ -1412,6 +1380,7 @@ fn collect_clone_groups(
                 line: Some(u(instance, "start_line")),
                 end_line: Some(u(instance, "end_line")),
                 col: Some(one_based_col(u(instance, "start_col"))),
+                rule_id: Rule::CodeDuplication.report_id(),
                 title: "Code duplication".to_owned(),
                 message: format!(
                     "{} duplicated lines ({} tokens)\n\n{} copies. Also in:{others}\n\nMove the duplicate code to one shared function.",
@@ -1442,12 +1411,13 @@ fn collect_range_marker_problems(env: &Value, out: &mut Vec<Annotation>) {
             .map(|token| format!(" (`{token}`)"))
             .unwrap_or_default();
         out.push(Annotation {
-            level: AnnotationLevel::Warning,
+            rule_id: Rule::InvalidSuppressionMarker.report_id(),
+            level: gate_level(problem, AnnotationLevel::Warning),
             path: s(problem, "path").to_owned(),
             line: Some(u(problem, "line")),
             end_line: None,
             col: None,
-            title: "Range suppression marker".to_owned(),
+            title: "Invalid suppression marker".to_owned(),
             message: format!(
                 "{}{token}.\n\nFix the marker: a range needs `// fallow-ignore-start code-duplication` and `// fallow-ignore-end code-duplication`, each on its own line.",
                 kind.description(),
@@ -1597,12 +1567,15 @@ fn collect_health(env: &Value, out: &mut Vec<Annotation>) {
             .get("severity")
             .and_then(Value::as_str)
             .unwrap_or("moderate");
+        let Ok(exceeded) = serde_json::from_value(finding["exceeded"].clone()) else {
+            continue;
+        };
         let (title, message) = complexity_annotation(finding, &finding_thresholds(finding, &ctx));
         push(
             out,
+            fallow_output::complexity_check_name(exceeded),
             complexity_level(finding, severity),
-            s(finding, "path"),
-            Anchor::line_col(finding),
+            (s(finding, "path"), Anchor::line_col(finding)),
             title,
             message,
         );
@@ -1614,11 +1587,16 @@ fn collect_health(env: &Value, out: &mut Vec<Annotation>) {
 
 fn collect_audit_styling(env: &Value, out: &mut Vec<Annotation>) {
     for finding in arr(env, "styling_findings") {
+        let Some(rule) = Rule::from_code(s(finding, "code"))
+            .filter(|rule| rule.descriptor().code.starts_with("css-"))
+        else {
+            continue;
+        };
         push(
             out,
+            rule.report_id(),
             gate_level(finding, AnnotationLevel::Warning),
-            s(finding, "path"),
-            Anchor::line_only(finding),
+            (s(finding, "path"), Anchor::line_only(finding)),
             format!("fallow/{}", s(finding, "code")),
             format!(
                 "[{}] {}: {}",
@@ -1636,6 +1614,9 @@ fn collect_runtime_coverage(env: &Value, out: &mut Vec<Annotation>) {
     };
     for finding in arr(runtime, "findings") {
         let verdict = s(finding, "verdict");
+        let Ok(verdict_kind) = serde_json::from_value(finding["verdict"].clone()) else {
+            continue;
+        };
         let level = if verdict == "coverage_unavailable" {
             AnnotationLevel::Notice
         } else {
@@ -1675,9 +1656,9 @@ fn collect_runtime_coverage(env: &Value, out: &mut Vec<Annotation>) {
             .unwrap_or("Review the runtime evidence before changing this path.");
         push(
             out,
+            fallow_output::runtime_coverage_check_name(verdict_kind),
             level,
-            s(finding, "path"),
-            Anchor::line_only(finding),
+            (s(finding, "path"), Anchor::line_only(finding)),
             format!("Runtime coverage ({verdict})"),
             format!(
                 "Function '{}' is flagged by runtime coverage.\n\n- Verdict: {verdict}\n- Invocations: {invocations}\n- Confidence: {}\n- Static: {static_status}\n- Tests: {}\n- V8: {tracking}\n\n{advice}",
@@ -1699,6 +1680,9 @@ fn collect_coverage_intelligence(env: &Value, out: &mut Vec<Annotation>) {
             continue;
         }
         let recommendation = s(finding, "recommendation");
+        let Ok(action) = serde_json::from_value(finding["recommendation"].clone()) else {
+            continue;
+        };
         let level = if matches!(verdict, "risky-change-detected" | "high-confidence-delete") {
             AnnotationLevel::Error
         } else {
@@ -1710,9 +1694,9 @@ fn collect_coverage_intelligence(env: &Value, out: &mut Vec<Annotation>) {
             .unwrap_or("code");
         push(
             out,
+            fallow_output::coverage_intelligence_check_name(action),
             level,
-            s(finding, "path"),
-            Anchor::line_only(finding),
+            (s(finding, "path"), Anchor::line_only(finding)),
             format!("Coverage intelligence ({recommendation})"),
             format!("'{identity}' coverage intelligence verdict: {verdict} ({recommendation})"),
         );
@@ -1748,9 +1732,9 @@ fn collect_targets(env: &Value, out: &mut Vec<Annotation>) {
             .unwrap_or_default();
         push(
             out,
+            "fallow/refactoring-target",
             AnnotationLevel::Notice,
-            s(target, "path"),
-            Anchor::default(),
+            (s(target, "path"), Anchor::default()),
             format!("Refactoring target ({} effort)", s(target, "effort")),
             format!(
                 "Priority: {}. Confidence: {}.\n\n{}\n\n{factors}",
@@ -1762,10 +1746,13 @@ fn collect_targets(env: &Value, out: &mut Vec<Annotation>) {
     }
 }
 
-/// Use a notice for each unverified security candidate.
+/// Keep the rule level separate from the verification priority of the candidate.
 fn collect_security(env: &Value, out: &mut Vec<Annotation>) {
     for finding in arr(env, "security_findings") {
         let kind = s(finding, "kind");
+        let Some(rule) = fallow_output::wire::security_rule(finding) else {
+            continue;
+        };
         let severity = finding
             .get("severity")
             .and_then(Value::as_str)
@@ -1777,11 +1764,19 @@ fn collect_security(env: &Value, out: &mut Vec<Annotation>) {
             .and_then(Value::as_str)
             .filter(|callee| !callee.is_empty())
             .unwrap_or("-");
+        let config = &env["config"];
+        let level = config["severity_overrides"][s(finding, "finding_id")]
+            .as_str()
+            .or_else(|| config["rules"][rule.descriptor().code]["effective"].as_str());
         push(
             out,
-            AnnotationLevel::Notice,
-            s(finding, "path"),
-            Anchor::line_col(finding),
+            rule.report_id(),
+            match level {
+                Some("error") => AnnotationLevel::Error,
+                Some("warn") => AnnotationLevel::Warning,
+                _ => AnnotationLevel::Notice,
+            },
+            (s(finding, "path"), Anchor::line_col(finding)),
             format!("Security candidate ({kind})"),
             format!(
                 "Local security candidate (severity: {severity}).\n\n- Sink: {callee}\n- Evidence: {}\n\nThis is a candidate. Verify it before you treat it as a vulnerability.",
@@ -1796,6 +1791,11 @@ fn collect_security(env: &Value, out: &mut Vec<Annotation>) {
 /// gives `::warning`.
 fn collect_diff_risk(env: &Value, out: &mut Vec<Annotation>) {
     for finding in arr(env, "findings") {
+        let Some(rule) = Rule::from_code(s(finding, "rule"))
+            .filter(|rule| rule.descriptor().docs_category == "audit")
+        else {
+            continue;
+        };
         let level = if s(finding, "severity") == "error" {
             AnnotationLevel::Error
         } else {
@@ -1803,9 +1803,9 @@ fn collect_diff_risk(env: &Value, out: &mut Vec<Annotation>) {
         };
         push(
             out,
+            rule.report_id(),
             level,
-            s(finding, "path"),
-            Anchor::gated_line(finding),
+            (s(finding, "path"), Anchor::gated_line(finding)),
             format!("fallow/{}", s(finding, "rule")),
             format!("{} ({})", s(finding, "message"), s(finding, "evidence")),
         );
@@ -1867,8 +1867,8 @@ mod tests {
         assert_eq!(
             lines,
             vec![
-                ("src/a.ts", Some(4), "Range suppression marker"),
-                ("src/a.ts", Some(9), "Range suppression marker"),
+                ("src/a.ts", Some(4), "Invalid suppression marker"),
+                ("src/a.ts", Some(9), "Invalid suppression marker"),
             ]
         );
         assert!(annotations[0].message.contains("put it on its own line"));

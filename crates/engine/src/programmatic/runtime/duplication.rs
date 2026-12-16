@@ -313,8 +313,8 @@ pub(super) fn run_duplication_report_with_session(
     }
 
     let settings = &options.analysis.gates;
-    crate::duplication::apply_duplication_stale_severities(
-        &mut report.stale_suppressions,
+    crate::duplication::apply_duplication_marker_severities(
+        &mut report,
         session.config(),
         settings.fail_on_findings,
     );
@@ -345,7 +345,7 @@ pub(super) fn run_duplication_report_with_session(
             fail_on_findings: settings.fail_on_findings,
             baseline_staleness: baseline_staleness.as_ref(),
             fail_on_stale_baseline: settings.fail_on_stale_baseline,
-            stale_markers: &report.stale_suppressions,
+            marker_errors: report.marker_errors(),
         },
         None,
         settings.report_only,

@@ -426,9 +426,7 @@ fn rule_meta(rule: &RuleDef, command: &str) -> RuleMeta {
     }
     if bare_id != "introduced-clone-group" && meta.sarif_rule_ids.is_none() {
         meta.sarif_rule_ids = Some(vec![rule.id.to_owned()]);
-        if command != "security" {
-            meta.codeclimate_check_names = Some(vec![rule.id.to_owned()]);
-        }
+        meta.codeclimate_check_names = Some(vec![rule.id.to_owned()]);
     }
     meta
 }
@@ -1351,12 +1349,7 @@ mod tests {
                     "dead-code row {} must include the rule id in SARIF rule ids",
                     row["id"]
                 );
-                if row["id"].as_str() == Some("stale-suppression") {
-                    assert!(
-                        sarif_rule_ids.contains("fallow/missing-suppression-reason"),
-                        "stale-suppression must expose its missing-reason SARIF variant"
-                    );
-                }
+
                 if counts {
                     counted.insert(result_key);
                 } else {
@@ -1388,11 +1381,7 @@ mod tests {
                 continue;
             }
             assert_eq!(row["sarif_rule_ids"], serde_json::json!([row["rule_id"]]));
-            let expected = if row["command"] == "security" {
-                serde_json::Value::Null
-            } else {
-                serde_json::json!([row["rule_id"]])
-            };
+            let expected = serde_json::json!([row["rule_id"]]);
             assert_eq!(row["codeclimate_check_names"], expected, "{}", row["id"]);
         }
     }
@@ -1443,12 +1432,6 @@ mod tests {
                     "dead-code row {} must include the rule id in CodeClimate check names",
                     row["id"]
                 );
-                if row["id"].as_str() == Some("stale-suppression") {
-                    assert!(
-                        codeclimate_check_names.contains("fallow/missing-suppression-reason"),
-                        "stale-suppression must expose its missing-reason CodeClimate variant"
-                    );
-                }
             }
         }
     }

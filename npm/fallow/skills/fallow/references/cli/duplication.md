@@ -9,6 +9,8 @@ By default, `fallow duplication` skips generated framework and tool output match
 <!-- generated:flags:duplication:start -->
 | Flag | Type | Default | Description |
 |---|---|---|---|
+| `--only-rules` | `string` | - | Report only these rules or groups (comma-separated, repeatable). An empty list reports nothing. Use a report rule code or a group. Valid names: suppressions, code-duplication, stale-suppression, invalid-suppression-marker. |
+| `--skip-rules` | `string` | - | Exclude these rules or groups (comma-separated, repeatable). Use a report rule code or a group. Valid names: suppressions, code-duplication, stale-suppression, invalid-suppression-marker. |
 | `--mode` | `exact\|structural\|loose` | - | Match exact tokens (default), local renames (structural) or all names and literals (loose). The v3 aliases strict, mild, weak and semantic are deprecated |
 | `--near` | `bool` | `false` | Enable function-scoped near-miss clone detection |
 | `--min-tokens` | `string` | - | Minimum token count for a clone group. Defaults to the config file value, or `50` if unset |

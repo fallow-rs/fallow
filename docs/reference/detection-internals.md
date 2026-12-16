@@ -2347,8 +2347,8 @@ code-duplication` suppress clones in a range of lines (issue #4706).
   border. A cut part then meets the normal `minTokens` and `minLines`
   thresholds or is not reported. Near clones come from their own token
   stream, so the detector drops each near instance that overlaps a range.
-- `fallow duplication` (and so `fallow audit`) reports the problems in
-  `range_marker_problems`. `fallow project suppressions` lists a range with
+- `fallow duplication` (and so `fallow audit`) reports the problems as
+  `invalid-suppression-marker` findings. `fallow project suppressions` lists a range with
   `level: "range"` and `end_line`, and a marker with a problem with its
   `problem`. `require-suppression-reason` reads the reason of the start
   marker.

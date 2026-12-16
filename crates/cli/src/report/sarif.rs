@@ -451,11 +451,11 @@ fn annotation_sarif_document(
     let mut sources = fallow_output::SarifSourceSnippetCache::with_root(root);
 
     for annotation in annotations {
-        let rule_id = native_rule_id(&annotation.title);
+        let rule_id = annotation.rule_id;
         let fallback_level = annotation_level(annotation.level);
-        let level = if is_dead_code_rule_id(&rule_id) {
+        let level = if is_dead_code_rule_id(rule_id) {
             rules
-                .get(&rule_id)
+                .get(rule_id)
                 .and_then(|rule| {
                     rule.pointer("/defaultConfiguration/level")
                         .and_then(serde_json::Value::as_str)
@@ -466,8 +466,8 @@ fn annotation_sarif_document(
         }
         .to_string();
         rules
-            .entry(rule_id.clone())
-            .or_insert_with(|| sarif_rule(&rule_id, &annotation.title, &level));
+            .entry(rule_id.to_owned())
+            .or_insert_with(|| sarif_rule(rule_id, &annotation.title, &level));
 
         let uri = options.rebase.apply(&annotation.path);
         let region = annotation.line.map(|line| {
@@ -477,7 +477,7 @@ fn annotation_sarif_document(
         });
         let message = format!("{}: {}", annotation.title, annotation.message);
         let mut result = build_sarif_result(SarifResultInput {
-            rule_id: &rule_id,
+            rule_id,
             level: &level,
             message: &message,
             uri: &uri,
@@ -658,17 +658,16 @@ fn annotate_saved_sarif_grouping(
 
 pub(super) fn envelope_rule_level_with_config(
     kind: EnvelopeKind,
-    title: &str,
+    rule_id: &str,
     root: &Path,
     report_config: ConfigFlags<'_>,
 ) -> Option<String> {
-    let rule_id = native_rule_id(title);
     envelope_sarif_base_with_config(kind, root, report_config)
         .pointer("/runs/0/tool/driver/rules")
         .and_then(serde_json::Value::as_array)
         .into_iter()
         .flatten()
-        .find(|rule| rule.get("id").and_then(serde_json::Value::as_str) == Some(rule_id.as_str()))
+        .find(|rule| rule.get("id").and_then(serde_json::Value::as_str) == Some(rule_id))
         .and_then(|rule| {
             rule.pointer("/defaultConfiguration/level")
                 .and_then(serde_json::Value::as_str)
@@ -820,75 +819,6 @@ fn sarif_rule_ids(document: &serde_json::Value) -> Vec<String> {
                 .map(str::to_owned)
         })
         .collect()
-}
-
-pub(super) fn native_rule_id(title: &str) -> String {
-    if title.strip_prefix("fallow/").is_some_and(|suffix| {
-        !suffix.is_empty()
-            && suffix
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-    }) {
-        return title.to_owned();
-    }
-    let fixed = match title {
-        "Absent optional component prop" => Some("fallow/absent-component-prop"),
-        "Dynamic segment conflict" => Some("fallow/dynamic-segment-name-conflict"),
-        "Unused devDependency" => Some("fallow/unused-dev-dependency"),
-        "Unused optionalDependency" => Some("fallow/unused-optional-dependency"),
-        "Stale @expected-unused" | "Unknown suppression kind" => Some("fallow/stale-suppression"),
-        _ if title.starts_with("High cyclomatic complexity")
-            || title.starts_with("High complexity (") =>
-        {
-            Some("fallow/high-cyclomatic-complexity")
-        }
-        _ if title.starts_with("High cognitive complexity") => {
-            Some("fallow/high-cognitive-complexity")
-        }
-        _ if title.starts_with("High CRAP score") => Some("fallow/high-crap-score"),
-        _ if title.starts_with("Long file") => Some("fallow/long-file"),
-        _ if title.starts_with("Refactoring target") => Some("fallow/refactoring-target"),
-        _ if title.starts_with("Runtime coverage") => {
-            let normalized = title.replace('_', "-");
-            if normalized.contains("safe-to-delete") {
-                Some("fallow/runtime-safe-to-delete")
-            } else if normalized.contains("review-required") {
-                Some("fallow/runtime-review-required")
-            } else if normalized.contains("low-traffic") {
-                Some("fallow/runtime-low-traffic")
-            } else if normalized.contains("coverage-unavailable") {
-                Some("fallow/runtime-coverage-unavailable")
-            } else {
-                Some("fallow/runtime-coverage")
-            }
-        }
-        _ if title.starts_with("Coverage intelligence") => {
-            if title.contains("add-test-or-split-before-merge") {
-                Some("fallow/coverage-intelligence-risky-change")
-            } else if title.contains("delete-after-confirming-owner") {
-                Some("fallow/coverage-intelligence-delete")
-            } else if title.contains("refactor-carefully-keep-behavior") {
-                Some("fallow/coverage-intelligence-refactor")
-            } else {
-                Some("fallow/coverage-intelligence-review")
-            }
-        }
-        _ if title.starts_with("Security candidate") => Some("fallow/security-candidate"),
-        _ => None,
-    };
-    if let Some(rule_id) = fixed {
-        return rule_id.to_string();
-    }
-    let slug = title
-        .to_ascii_lowercase()
-        .replace(|character: char| !character.is_ascii_alphanumeric(), "-")
-        .trim_matches('-')
-        .to_string();
-    if slug.is_empty() {
-        "fallow/finding".to_string()
-    } else {
-        format!("fallow/{slug}")
-    }
 }
 
 pub(super) fn is_dead_code_rule_id(rule_id: &str) -> bool {
@@ -1070,62 +1000,89 @@ mod tests {
     }
 
     #[test]
-    fn saved_renderer_uses_native_rule_ids_for_non_slug_titles() {
-        for (title, expected) in [
-            (
-                "Absent optional component prop",
-                "fallow/absent-component-prop",
-            ),
-            ("Unused devDependency", "fallow/unused-dev-dependency"),
-            (
-                "Dynamic segment conflict",
-                "fallow/dynamic-segment-name-conflict",
-            ),
-            (
-                "Runtime coverage (safe_to_delete)",
-                "fallow/runtime-safe-to-delete",
-            ),
-            (
-                "High cyclomatic complexity (high)",
-                "fallow/high-cyclomatic-complexity",
-            ),
-            (
-                "High complexity (moderate)",
-                "fallow/high-cyclomatic-complexity",
-            ),
-            (
-                "High complexity (high)",
-                "fallow/high-cyclomatic-complexity",
-            ),
-            (
-                "High complexity (critical)",
-                "fallow/high-cyclomatic-complexity",
-            ),
-            (
-                "High cognitive complexity (moderate)",
-                "fallow/high-cognitive-complexity",
-            ),
-            ("High CRAP score (critical)", "fallow/high-crap-score"),
-        ] {
-            let id = native_rule_id(title);
-            assert_eq!(id, expected, "{title}");
-            assert!(fallow_output::explain::rule_by_id(&id).is_some(), "{id}");
-        }
-    }
+    fn saved_ci_rule_ids_have_one_registry_owner() {
+        use fallow_types::rules::{RULES, RuleSurface};
+        use serde_json::json;
 
-    #[test]
-    fn consumer_contract_canonical_rule_ids_are_idempotent_and_titles_still_normalize() {
-        for (title, expected) in [
-            ("fallow/css-token-drift", "fallow/css-token-drift"),
-            ("fallow/added-dependency", "fallow/added-dependency"),
-            ("fallow/removed-export", "fallow/removed-export"),
-            ("fallow/rule-123", "fallow/rule-123"),
-            ("fallow/", "fallow/fallow"),
-            ("fallow/CSS-token-drift", "fallow/fallow-css-token-drift"),
-            ("fallow/css/token", "fallow/fallow-css-token"),
-            ("Unused export", "fallow/unused-export"),
+        let registry: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../npm/fallow/rule-registry.json"))
+                .unwrap();
+        let mut ids = std::collections::BTreeSet::new();
+        for row in registry["rules"].as_array().unwrap() {
+            let id = row["rule_id"].as_str().unwrap();
+            assert!(ids.insert(id), "duplicate registry row for {id}");
+            for field in ["sarif_rule_ids", "codeclimate_check_names"] {
+                for emitted in row[field].as_array().into_iter().flatten() {
+                    assert_eq!(emitted, id, "{field} on {id}");
+                }
+            }
+        }
+        let mut check = json!({});
+        for meta in fallow_types::finding_meta::result_finding_metas() {
+            check[meta.result_key] = json!([{
+                "path":"a.ts", "file":"a.ts", "effective_severity":"error", "line":2,
+                "files":["a.ts"], "edges":[{"path":"a.ts"}], "locations":[{"path":"a.ts"}],
+                "hops":[{"file":"a.ts"}], "imported_from":[{"path":"a.ts"}], "used_in":[{"path":"a.ts"}]
+            }]);
+        }
+        check["stale_suppressions"] = json!([{}, {"missing_reason":true}]);
+        let mut security = Vec::new();
+        let mut styling = Vec::new();
+        let mut audit = Vec::new();
+        for row in RULES.iter().filter(|row| !row.inventory) {
+            assert!(ids.contains(row.rule.report_id()), "{}", row.code);
+            if row.surface() == Some(RuleSurface::Security) {
+                security.push(json!({"category":row.code,"kind":"tainted-sink"}));
+            } else if row.code.starts_with("css-") {
+                styling.push(json!({"code":row.code}));
+            } else if row.docs_category == "audit" {
+                audit.push(json!({"rule":row.code}));
+            }
+        }
+        let audit = json!({
+            "dead_code":check,
+            "complexity":{
+                "findings":[{"exceeded":"both"},{"exceeded":"cognitive"},{"exceeded":"all"},{"exceeded":"file_lines"}],
+                "styling_findings":styling, "targets":[{}],
+                "runtime_coverage":{"findings":[{"verdict":"safe_to_delete"},{"verdict":"review_required"},
+                    {"verdict":"low_traffic"},{"verdict":"coverage_unavailable"},{"verdict":"unknown"}]},
+                "coverage_intelligence":{"findings":[{"recommendation":"add-test-or-split-before-merge"},
+                    {"recommendation":"delete-after-confirming-owner"},{"recommendation":"review-before-changing"},
+                    {"recommendation":"refactor-carefully-keep-behavior"}]}
+            },
+            "duplication":{"clone_groups":[{"instances":[{"file":"a.ts"},{"file":"b.ts"}]}],
+                "range_marker_problems":[{"problem":"unmatched_end","path":"a.ts","line":2}]},
+            "diff_risk":{"findings":audit}
+        });
+        let root = tempfile::tempdir().unwrap();
+        for (kind, envelope, expected) in [
+            (
+                EnvelopeKind::Audit,
+                audit,
+                "fallow/high-cyclomatic-complexity",
+            ),
+            (
+                EnvelopeKind::Security,
+                json!({"security_findings":security}),
+                "fallow/dangerous-html",
+            ),
         ] {
-            assert_eq!(native_rule_id(title), expected, "{title}");
+            let sarif =
+                annotation_sarif_document(kind, &envelope, root.path(), ConfigFlags::default());
+            let rows = super::super::codeclimate::annotation_codeclimate_findings(
+                kind,
+                &envelope,
+                root.path(),
+                ConfigFlags::default(),
+                None,
+            );
+            let results = sarif["runs"][0]["results"].as_array().unwrap();
+            assert_eq!(results.len(), rows.len());
+            assert!(rows.iter().any(|row| row.check_name == expected));
+            for (result, row) in results.iter().zip(rows) {
+                assert_eq!(result["ruleId"], row.check_name);
+                assert!(ids.contains(row.check_name.as_str()), "{}", row.check_name);
+            }
         }
     }
 

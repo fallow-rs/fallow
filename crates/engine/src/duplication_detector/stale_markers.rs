@@ -70,7 +70,7 @@ impl StaleMarkerCheck {
     /// marker hides leave `files`.
     pub(super) fn prepare(
         files: &[TokenizedFile],
-        small_files: &[(PathBuf, Vec<Suppression>)],
+        small_files: &[super::SmallFileMarkers],
         focus_files: Option<&FxHashSet<PathBuf>>,
         config: &DuplicationConfig,
     ) -> Self {
@@ -165,7 +165,7 @@ impl MarkerUsage {
     /// focus files count.
     fn collect(
         files: &[TokenizedFile],
-        small_files: &[(PathBuf, Vec<Suppression>)],
+        small_files: &[super::SmallFileMarkers],
         focus_files: Option<&FxHashSet<PathBuf>>,
     ) -> Self {
         // The detector compares focus paths in this form too.
@@ -187,8 +187,8 @@ impl MarkerUsage {
             .map(|file| (file.path.clone(), file.suppressions.as_slice()));
         let small = small_files
             .iter()
-            .filter(|(path, _)| in_focus(path))
-            .map(|(path, suppressions)| (path.clone(), suppressions.as_slice()));
+            .filter(|file| in_focus(&file.path))
+            .map(|file| (file.path.clone(), file.suppressions.as_slice()));
         for (path, suppressions) in tokenized.chain(small) {
             if let Some(file) = FileMarkers::of(suppressions) {
                 usage.files.insert(path, file);

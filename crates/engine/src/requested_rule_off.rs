@@ -87,7 +87,7 @@ mod tests {
         let off = serde_json::Map::from_iter(
             RULES
                 .iter()
-                .filter(|row| row.surface().is_some())
+                .filter(|row| row.surface().is_some() && row.rule != Rule::CodeDuplication)
                 .map(|row| row.code)
                 .map(|key| (key.to_owned(), serde_json::json!("off"))),
         );

@@ -577,7 +577,7 @@ fn security_reports_an_unsupported_format_before_a_config_error() {
     let cases: [(&[&str], &str); 2] = [
         (
             &["security", "--format", "compact"],
-            "Error: fallow security supports --format human, json, sarif, github-annotations, or github-summary only.\n",
+            "Error: fallow security supports --format human, json, sarif, codeclimate, github-annotations, or github-summary only.\n",
         ),
         (
             &["security", "blind-spots", "--format", "sarif"],

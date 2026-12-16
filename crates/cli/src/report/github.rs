@@ -73,6 +73,8 @@ impl AnnotationLevel {
 /// newlines; `render_annotation` applies the escaping contract.
 #[derive(Debug)]
 pub struct Annotation {
+    /// Canonical SARIF rule ID and CodeClimate check name.
+    pub(crate) rule_id: &'static str,
     pub(crate) level: AnnotationLevel,
     /// Repo-root-relative once [`PathRebase::apply`] ran.
     pub(crate) path: String,
@@ -454,6 +456,7 @@ mod tests {
             line,
             end_line: None,
             col: None,
+            rule_id: "fallow/unused-file",
             title: "T".to_owned(),
             message: "m".to_owned(),
             introduced: None,
@@ -468,6 +471,7 @@ mod tests {
             line: Some(3),
             end_line: Some(9),
             col: Some(5),
+            rule_id: "fallow/code-duplication",
             title: "Code duplication".to_owned(),
             message: "first\nsecond".to_owned(),
             introduced: None,

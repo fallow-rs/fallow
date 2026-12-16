@@ -421,6 +421,7 @@ pub fn benchmark_security_blind_spots_json(
         version: ToolVersion(env!("CARGO_PKG_VERSION").to_owned()),
         elapsed_ms: ElapsedMs(0),
         config: SecurityOutputConfig {
+            severity_overrides: std::collections::BTreeMap::new(),
             rules: std::collections::BTreeMap::new(),
             candidates: Vec::new(),
         },
@@ -452,13 +453,14 @@ pub fn validate_security_output(output: OutputFormat) -> Result<(), ExitCode> {
         OutputFormat::Human
             | OutputFormat::Json
             | OutputFormat::Sarif
+            | OutputFormat::CodeClimate
             | OutputFormat::GithubAnnotations
             | OutputFormat::GithubSummary
     ) {
         Ok(())
     } else {
         Err(emit_input_error(
-            "fallow security supports --format human, json, sarif, github-annotations, or github-summary only.",
+            "fallow security supports --format human, json, sarif, codeclimate, github-annotations, or github-summary only.",
             output,
         ))
     }
@@ -518,6 +520,19 @@ fn render_security_output(
         }
         OutputFormat::Json => render_json_with_style(output, opts.json_style),
         OutputFormat::Sarif => Ok(render_sarif(output, opts.root)),
+        OutputFormat::CodeClimate => {
+            let envelope = serde_json::json!({"security_findings": output.security_findings, "config": output.config});
+            let mut rows = crate::report::codeclimate::annotation_codeclimate_findings(
+                crate::report::github_annotations::EnvelopeKind::Security,
+                &envelope,
+                opts.root,
+                crate::runtime_support::ConfigFlags::default(),
+                None,
+            );
+            crate::report::codeclimate::rebase_codeclimate_paths(&mut rows);
+            serde_json::to_string_pretty(&fallow_output::codeclimate_findings_to_value(&rows))
+                .map_err(|error| error.to_string())
+        }
         OutputFormat::GithubAnnotations | OutputFormat::GithubSummary => {
             Ok(render_security_github(opts, output))
         }

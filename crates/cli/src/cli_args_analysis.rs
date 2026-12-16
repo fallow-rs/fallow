@@ -315,6 +315,8 @@ pub struct ListArgs {
     reason = "clap needs one field per command line flag"
 )]
 pub struct DuplicationArgs {
+    #[command(flatten)]
+    pub rules: crate::rule_selection_args::RuleSelectionArgs<4>,
     /// Match exact tokens (default), local renames (structural) or all names
     /// and literals (loose). The v3 aliases strict, mild, weak and semantic
     /// are deprecated.

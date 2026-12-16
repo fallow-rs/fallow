@@ -129,7 +129,7 @@ pub fn envelope_codeclimate_findings_with_config(
             ) && saved_schema_is_legacy(kind, envelope) =>
         {
             let cc_rows =
-                saved_annotation_codeclimate_findings(kind, envelope, root, report_config, resolver);
+                annotation_codeclimate_findings(kind, envelope, root, report_config, resolver);
             if cc_rows.is_empty() {
                 Err(native_error)
             } else {
@@ -140,7 +140,7 @@ pub fn envelope_codeclimate_findings_with_config(
     }
 }
 
-fn saved_annotation_codeclimate_findings(
+pub fn annotation_codeclimate_findings(
     kind: EnvelopeKind,
     envelope: &serde_json::Value,
     root: &Path,
@@ -153,32 +153,34 @@ fn saved_annotation_codeclimate_findings(
         .map(|annotation| {
             let path = annotation.path;
             let line = annotation.line.unwrap_or(1).clamp(1, u64::from(u32::MAX)) as u32;
-            let rule_id = super::sarif::native_rule_id(&annotation.title);
+            let rule_id = annotation.rule_id;
             let severity = if rule_id == "fallow/runtime-safe-to-delete" {
                 CodeClimateSeverity::Critical
             } else if rule_id == "fallow/runtime-review-required" {
                 CodeClimateSeverity::Major
-            } else if super::sarif::is_dead_code_rule_id(&rule_id) {
-                super::sarif::envelope_rule_level_with_config(
-                    kind,
-                    &annotation.title,
-                    root,
-                    report_config,
-                )
-                .as_deref()
-                .map_or_else(
-                    || annotation_codeclimate_severity(annotation.level),
-                    sarif_level_to_codeclimate,
-                )
+            } else if super::sarif::is_dead_code_rule_id(rule_id) {
+                super::sarif::envelope_rule_level_with_config(kind, rule_id, root, report_config)
+                    .as_deref()
+                    .map_or_else(
+                        || annotation_codeclimate_severity(annotation.level),
+                        sarif_level_to_codeclimate,
+                    )
             } else {
                 annotation_codeclimate_severity(annotation.level)
             };
-            let fingerprint = envelope_fingerprint(&rule_id, &path, line, &annotation.message);
+            let fingerprint = envelope_fingerprint(rule_id, &path, line, &annotation.message);
             CodeClimateFinding {
                 kind: CodeClimateFindingKind::Finding,
-                check_name: rule_id.clone(),
+                check_name: rule_id.to_owned(),
                 description: format!("{}: {}", annotation.title, annotation.message),
-                categories: vec![native_category(&rule_id).to_owned()],
+                categories: vec![
+                    if kind == EnvelopeKind::Security {
+                        "Security"
+                    } else {
+                        native_category(rule_id)
+                    }
+                    .to_owned(),
+                ],
                 severity,
                 fingerprint,
                 location: CodeClimateLocation {
@@ -285,9 +287,12 @@ fn saved_native_codeclimate_findings(
             &[],
         ),
         EnvelopeKind::Fix => Ok(Vec::new()),
-        EnvelopeKind::Security => Err(format!(
-            "saved {} envelopes cannot be rendered as CodeClimate findings",
-            envelope_kind_label(kind)
+        EnvelopeKind::Security => Ok(annotation_codeclimate_findings(
+            kind,
+            envelope,
+            root,
+            report_config,
+            resolver,
         )),
     }
 }
@@ -296,6 +301,9 @@ pub fn validate_saved_schema(
     kind: EnvelopeKind,
     envelope: &serde_json::Value,
 ) -> Result<(), String> {
+    if kind == EnvelopeKind::Security {
+        return fallow_output::validate_saved_security_envelope(envelope);
+    }
     let Some(value) = envelope.get("schema_version") else {
         // Early Fallow envelopes did not consistently carry a schema version.
         // Their typed shape remains the compatibility check below.

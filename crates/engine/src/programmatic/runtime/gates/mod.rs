@@ -20,7 +20,7 @@ use fallow_config::{WorkspaceDiagnostic, WorkspaceDiagnosticKind};
 use fallow_output::exit_code::status_of;
 use fallow_output::{
     GateFile, GateFileReason, GateName, GateOutcome, GateOutcomes, GateStatus,
-    error_severity_count, error_severity_outcome, health_findings_outcome,
+    error_severity_outcome, health_findings_outcome,
 };
 use fallow_types::envelope::{RegressionResult, RegressionStatus, RegressionToleranceKind};
 use std::path::Path;
@@ -488,8 +488,8 @@ pub struct DuplicationGateInputs<'a> {
     pub baseline_staleness: Option<&'a fallow_output::BaselineStaleness>,
     /// Enforce the stale baseline verdict.
     pub fail_on_stale_baseline: bool,
-    /// The stale `code-duplication` markers, with their gate severity.
-    pub stale_markers: &'a [fallow_types::results::StaleSuppression],
+    /// Number of invalid or stale markers at error severity.
+    pub marker_errors: usize,
 }
 
 /// The gates a duplication run evaluated.
@@ -510,15 +510,12 @@ pub fn duplication_gate_outcomes(
         fail_on_findings,
         baseline_staleness,
         fail_on_stale_baseline,
-        stale_markers,
+        marker_errors,
     } = *input;
     let mut gates = GateOutcomes::new();
-    // Armed only by a stale marker at `error`: a run with `warn` markers arms
-    // no gate.
-    let stale_errors = error_severity_count(stale_markers);
     gates.insert_if(
         GateName::ErrorSeverityFindings,
-        (stale_errors > 0).then(|| error_severity_outcome(stale_errors, true)),
+        (marker_errors > 0).then(|| error_severity_outcome(marker_errors, true)),
     );
     gates.insert_if(
         GateName::DuplicationThreshold,

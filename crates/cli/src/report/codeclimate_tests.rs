@@ -2648,7 +2648,7 @@ fn codeclimate_result_contract_exclusions_are_explicit() {
         .flat_map(|contract| contract.codeclimate_check_names)
         .collect();
     assert!(check_names.contains("fallow/stale-suppression"));
-    assert!(check_names.contains("fallow/missing-suppression-reason"));
+    assert!(!check_names.contains("fallow/missing-suppression-reason"));
     assert!(check_names.contains("fallow/prop-drilling"));
     assert!(check_names.contains("fallow/thin-wrapper"));
     assert!(check_names.contains("fallow/duplicate-prop-shape"));

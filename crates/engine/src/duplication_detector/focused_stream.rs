@@ -11,7 +11,7 @@ use fallow_types::discover::DiscoveredFile;
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
-use crate::suppress::Suppression;
+use super::SmallFileMarkers;
 
 use super::{
     DuplicationTokenizeContext, TokenCacheEntry, TokenizeOutcome, TokenizedCorpus, TokenizedFile,
@@ -30,7 +30,7 @@ const ZERO_TOTALS: crate::duplication::CorpusTotals = crate::duplication::Corpus
 pub(super) fn tokenize_duplication_files(
     input: &super::TokenizeCorpusInput<'_>,
     ctx: &DuplicationTokenizeContext<'_>,
-) -> (Vec<TokenizedFile>, Vec<(PathBuf, Vec<Suppression>)>) {
+) -> (Vec<TokenizedFile>, Vec<SmallFileMarkers>) {
     // Drop unused token data on the worker that allocated it. The next
     // file can reuse that memory before the corpus reaches the shingle filter.
     let compact = ctx.token_cache.is_none()
@@ -61,7 +61,7 @@ pub(super) fn tokenize_duplication_files(
     for outcome in outcomes {
         match outcome {
             TokenizeOutcome::Tokenized(file) => tokenized.push(*file),
-            TokenizeOutcome::TooSmall(path, markers) => small.push((path, markers)),
+            TokenizeOutcome::TooSmall(markers) => small.push(markers),
         }
     }
     (tokenized, small)
@@ -150,7 +150,7 @@ fn tokenize_focused_streaming(
         .collect();
 
     let mut kept = Vec::with_capacity(focus_outcomes.len());
-    let mut small_files: Vec<(PathBuf, Vec<Suppression>)> = Vec::new();
+    let mut small_files: Vec<SmallFileMarkers> = Vec::new();
     let mut focus_shingles = FxHashSet::default();
     let mut totals = ZERO_TOTALS;
     for (idx, outcome) in focus_outcomes {
@@ -168,7 +168,7 @@ fn tokenize_focused_streaming(
                 }
                 kept.push((idx, *file));
             }
-            TokenizeOutcome::TooSmall(path, markers) => small_files.push((path, markers)),
+            TokenizeOutcome::TooSmall(markers) => small_files.push(markers),
         }
     }
 

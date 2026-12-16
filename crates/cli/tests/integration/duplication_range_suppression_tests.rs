@@ -94,7 +94,7 @@ fn finding_repro_keeps_the_neighbor_clones_and_cuts_them_at_the_range() {
     let json = parse_analysis(&run_fallow_in_root("duplication", dir.path(), JSON_ARGS));
 
     assert_eq!(group_lines(&json), expected_repro_groups());
-    assert!(json.get("range_marker_problems").is_none());
+    assert_eq!(json["range_marker_problems"], serde_json::json!([]));
 }
 
 #[test]
@@ -139,8 +139,7 @@ fn clone_groups_offer_a_suppress_range_action() {
     );
 }
 
-/// A file with every range marker problem: an end with no start, a start
-/// with an unsupported kind, and a start that no end closes.
+/// Invalid range markers leave the clone in place.
 fn write_malformed(root: &Path) {
     std::fs::write(
         root.join("package.json"),
@@ -163,17 +162,35 @@ fn duplication_reports_malformed_range_markers() {
     let dir = tempdir().unwrap();
     write_malformed(dir.path());
 
-    let json = parse_analysis(&run_fallow_in_root("duplication", dir.path(), JSON_ARGS));
-
+    let output = run_fallow_in_root("duplication", dir.path(), JSON_ARGS);
+    let wire = crate::common::parse_json(&output);
+    assert!(wire.get("range_marker_problems").is_none());
+    assert_eq!(wire["summary"]["by_rule"]["invalid-suppression-marker"], 4);
+    let problems: Vec<_> = wire["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["rule"] == "invalid-suppression-marker")
+        .map(|row| {
+            assert_eq!(row["severity"], "warn");
+            assert_eq!(row["location"]["path"], "b.ts");
+            (
+                row["location"]["line"].as_u64().unwrap(),
+                row["details"]["problem"].as_str().unwrap(),
+            )
+        })
+        .collect();
     assert_eq!(
-        json["range_marker_problems"],
-        serde_json::json!([
-            {"path": "b.ts", "line": 1, "problem": "unmatched_end"},
-            {"path": "b.ts", "line": 2, "problem": "unsupported_kind", "token": "unused-export"},
-            {"path": "b.ts", "line": 3, "problem": "unclosed_start"},
-            {"path": "b.ts", "line": 17, "problem": "not_own_line"},
-        ])
+        problems,
+        [
+            (1, "unmatched_end"),
+            (2, "unsupported_kind"),
+            (3, "unclosed_start"),
+            (17, "not_own_line")
+        ]
     );
+    let json = parse_analysis(&output);
+    assert_eq!(json["range_marker_problems"][1]["token"], "unused-export");
     assert_eq!(
         group_lines(&json).len(),
         1,
@@ -189,6 +206,77 @@ fn duplication_reports_malformed_range_markers() {
     assert!(
         text.contains("fallow-ignore-start has no fallow-ignore-end"),
         "human output explains the problem: {text}"
+    );
+}
+
+/// One line can have several problems. CodeClimate merges equal fingerprints.
+#[test]
+fn distinct_marker_problems_survive_clone_filters_and_rule_selection() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("index.ts"),
+        format!(
+            "// fallow-ignore-file code-duplication\n{END}\n// fallow-ignore-start\n\
+// fallow-ignore-start code-duplication unused-export unused-type\n{START}\nconst x = 0; {END}\n"
+        ),
+    )
+    .unwrap();
+    let report = |format| {
+        crate::common::parse_json(&run_fallow_in_root(
+            "duplication",
+            root,
+            &[
+                "--format",
+                format,
+                "--quiet",
+                "--only-rules",
+                "invalid-suppression-marker",
+            ],
+        ))
+    };
+    let wire = report("json");
+    let rows = wire["findings"].as_array().unwrap();
+    let mut problems: Vec<_> = rows
+        .iter()
+        .map(|r| r["details"]["problem"].as_str().unwrap())
+        .collect();
+    problems.sort_unstable();
+    assert_eq!(
+        problems,
+        [
+            "missing_kind",
+            "nested_start",
+            "not_own_line",
+            "unclosed_start",
+            "unmatched_end",
+            "unsupported_kind",
+            "unsupported_kind"
+        ]
+    );
+    let cc = report("codeclimate");
+    for (items, key) in [
+        (rows, "finding_id"),
+        (cc.as_array().unwrap(), "fingerprint"),
+    ] {
+        let ids: std::collections::BTreeSet<_> =
+            items.iter().map(|row| row[key].as_str().unwrap()).collect();
+        assert_eq!(ids.len(), problems.len(), "{key}");
+    }
+
+    std::fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"rules":{"invalid-suppression-marker":"off"}}"#,
+    )
+    .unwrap();
+    let off = report("json");
+    assert_eq!(off["findings"], serde_json::json!([]));
+    assert!(
+        off["workspace_diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|note| note["kind"] == "requested-rule-off")
     );
 }
 

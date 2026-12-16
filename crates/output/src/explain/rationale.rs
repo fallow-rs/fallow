@@ -113,6 +113,10 @@ const RULE_RATIONALES: &[(&str, &str)] = &[
         "No test reaches this export. Behavior changes can break production callers without failing any test.",
     ),
     (
+        "fallow/invalid-suppression-marker",
+        "An invalid marker can leave a clone visible or change the range that a suppression covers.",
+    ),
+    (
         "fallow/code-duplication",
         "Fixing a bug in one instance does not update the others. The instances drift apart, and each one needs separate review and testing.",
     ),

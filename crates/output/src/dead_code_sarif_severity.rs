@@ -57,6 +57,7 @@ pub(super) fn dead_code_rule_severity(rules: &RulesConfig, finding_code: &str) -
         "duplicate-prop-shape" => rules.duplicate_prop_shape,
         "route-collision" => rules.route_collision,
         "dynamic-segment-name-conflict" => rules.dynamic_segment_name_conflict,
+        "missing-suppression-reason" => rules.require_suppression_reason,
         "stale-suppression" => rules.stale_suppressions,
         "unused-catalog-entry" => rules.unused_catalog_entries,
         "empty-catalog-group" => rules.empty_catalog_groups,

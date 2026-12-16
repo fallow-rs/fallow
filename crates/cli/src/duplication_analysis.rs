@@ -119,8 +119,16 @@ pub fn shared_parse_tokens(
 /// pass takes neither: the dead-code section states them.
 pub(super) fn session_workspace_diagnostics(
     session: &fallow_engine::programmatic::AnalysisSession,
+    opts: &DuplicationOptions<'_>,
 ) -> Vec<fallow_config::WorkspaceDiagnostic> {
     let mut diagnostics = session.workspace_diagnostics().to_vec();
+    diagnostics.extend(
+        fallow_engine::requested_rule_off::requested_rule_off_diagnostics(
+            session.config(),
+            opts.overrides.rules.explicit(),
+            false,
+        ),
+    );
     diagnostics.extend(
         fallow_engine::ignore_list_notes::duplication_ignore_diagnostics(
             session.config(),

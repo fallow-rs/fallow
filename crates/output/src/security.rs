@@ -57,6 +57,9 @@ pub struct SecurityOutputConfig<Severity> {
     /// severity for a path: `off` drops the candidates in that path, and
     /// `error` makes the run fail, also when the value here is `warn`.
     pub rules: SecurityOutputRulesConfig<Severity>,
+    /// Severity by finding ID when a path override changes the rule level.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub severity_overrides: std::collections::BTreeMap<String, Severity>,
     /// Security rules or groups that report matches without source evidence.
     pub candidates: Vec<String>,
 }

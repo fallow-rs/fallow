@@ -2497,11 +2497,6 @@ export type RefactoringKind = ("ExtractFunction" | "ExtractModule")
  */
 export type CloneFamilyActionType = ("extract-shared" | "apply-suggestion" | "suppress-line")
 /**
- * What is wrong with one `fallow-ignore-start` or `fallow-ignore-end`
- * marker. A marker with a problem has no effect.
- */
-export type RangeMarkerProblemKind = ("unclosed_start" | "unmatched_end" | "nested_start" | "missing_kind" | "unsupported_kind" | "not_own_line")
-/**
  * The audit grade of a clone region.
  */
 export type CloneRegionGrade = ("introduced" | "inherited" | "inherited-edited")
@@ -2521,6 +2516,19 @@ attribution?: {
 }
 details: CloneGroupFindingDetails
 } | {
+rule: "invalid-suppression-marker"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * @maxItems 0
+ */
+actions: []
+attribution?: {
+
+}
+details: RangeMarkerFindingDetails
+} | {
 rule: ("stale-suppression" | "missing-suppression-reason")
 finding_id: string
 location: FindingLocation
@@ -2534,6 +2542,11 @@ attribution?: {
 }
 details: StaleSuppressionDetails
 })
+/**
+ * What is wrong with one `fallow-ignore-start` or `fallow-ignore-end`
+ * marker. A marker with a problem has no effect.
+ */
+export type RangeMarkerProblemKind = ("unclosed_start" | "unmatched_end" | "nested_start" | "missing_kind" | "unsupported_kind" | "not_own_line")
 /**
  * The rule that owns a diff-risk finding.
  */
@@ -9560,11 +9573,6 @@ clone_families: CloneFamilyFinding[]
  * Mirrored directory pairs.
  */
 mirrored_directories?: MirroredDirectory[]
-/**
- * `fallow-ignore-start` and `fallow-ignore-end` markers with a problem.
- * A marker with a problem has no effect on clone detection.
- */
-range_marker_problems?: RangeMarkerFinding[]
 stats: DuplicationStats
 /**
  * Set only by `fallow audit` with a base: the clone groups whose
@@ -9852,26 +9860,6 @@ shared_files: string[]
 total_lines: number
 }
 /**
- * A `fallow-ignore-start` or `fallow-ignore-end` marker with a problem, in
- * one file.
- */
-export interface RangeMarkerFinding {
-/**
- * Path to the file that holds the marker.
- */
-path: string
-/**
- * 1-based line of the marker comment.
- */
-line: number
-problem: RangeMarkerProblemKind
-/**
- * The kind token that the range does not support. Present only for
- * `unsupported_kind`.
- */
-token?: (string | null)
-}
-/**
  * Aggregate duplication statistics.
  */
 export interface DuplicationStats {
@@ -10073,6 +10061,30 @@ region?: (number | null)
  * file of each instance, and the most severe result applies. A group
  * that counts for the verdict fails the audit when it is `error`.
  * Omitted when the rule is `off`.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * A `fallow-ignore-start` or `fallow-ignore-end` marker with a problem, in
+ * one file.
+ */
+export interface RangeMarkerFindingDetails {
+/**
+ * Path to the file that holds the marker.
+ */
+path: string
+/**
+ * 1-based line of the marker comment.
+ */
+line: number
+problem: RangeMarkerProblemKind
+/**
+ * The kind token that the range does not support. Present only for
+ * `unsupported_kind`.
+ */
+token?: (string | null)
+/**
+ * Severity after file overrides and gate promotion.
  */
 effective_severity?: (EffectiveSeverity | null)
 }
@@ -17975,11 +17987,6 @@ clone_families: CloneFamilyFinding[]
  * Mirrored directory pairs.
  */
 mirrored_directories?: MirroredDirectory[]
-/**
- * `fallow-ignore-start` and `fallow-ignore-end` markers with a problem.
- * A marker with a problem has no effect on clone detection.
- */
-range_marker_problems?: RangeMarkerFinding[]
 stats: DuplicationStats
 /**
  * Set only by `fallow audit` with a base: the clone groups whose
@@ -19035,6 +19042,12 @@ export interface SecurityOutputConfig {
  */
 rules: {
 [k: string]: SecurityRuleSeverityConfig
+}
+/**
+ * Severity by finding ID when a path override changes the rule level.
+ */
+severity_overrides?: {
+[k: string]: Severity
 }
 /**
  * Security rules or groups that report matches without source evidence.
@@ -22331,11 +22344,6 @@ clone_families: CloneFamilyFinding[]
  * Mirrored directory pairs.
  */
 mirrored_directories?: MirroredDirectory[]
-/**
- * `fallow-ignore-start` and `fallow-ignore-end` markers with a problem.
- * A marker with a problem has no effect on clone detection.
- */
-range_marker_problems?: RangeMarkerFinding[]
 stats: DuplicationStats
 /**
  * Set only by `fallow audit` with a base: the clone groups whose
@@ -31235,6 +31243,30 @@ effective_severity?: (EffectiveSeverity | null)
  * only, because a protected member offers no mutation.
  */
 reachability_caveats?: ReachabilityCaveat[]
+}
+/**
+ * A `fallow-ignore-start` or `fallow-ignore-end` marker with a problem, in
+ * one file.
+ */
+export interface RangeMarkerFinding {
+/**
+ * Path to the file that holds the marker.
+ */
+path: string
+/**
+ * 1-based line of the marker comment.
+ */
+line: number
+problem: RangeMarkerProblemKind
+/**
+ * The kind token that the range does not support. Present only for
+ * `unsupported_kind`.
+ */
+token?: (string | null)
+/**
+ * Severity after file overrides and gate promotion.
+ */
+effective_severity?: (EffectiveSeverity | null)
 }
 /**
  * Wire-shape envelope for a [`NamespaceEscape`] finding consumed under the

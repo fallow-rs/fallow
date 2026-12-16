@@ -742,8 +742,13 @@ fn failure_summary_parts(
             0
         };
         let groups = failed.duplication.then_some(r.report.clone_groups.len());
-        if groups.is_some() || stale > 0 {
-            parts.push(duplication_failure_label(groups, stale));
+        let invalid = if failed.dead_code {
+            r.report.marker_errors() - stale
+        } else {
+            0
+        };
+        if groups.is_some() || stale + invalid > 0 {
+            parts.push(duplication_failure_label(groups, stale, invalid));
         }
     }
     if failed.health
@@ -780,7 +785,7 @@ fn check_failure_label(section: &str, issues: usize, total_delta: Option<i64>) -
 }
 
 /// `duplication (<n> clone group[s])` for the `Failed:` line.
-fn duplication_failure_label(groups: Option<usize>, stale: usize) -> String {
+fn duplication_failure_label(groups: Option<usize>, stale: usize, invalid: usize) -> String {
     let mut counts = Vec::new();
     if let Some(groups) = groups {
         counts.push(count_label(groups, "clone group", "clone groups"));
@@ -790,6 +795,13 @@ fn duplication_failure_label(groups: Option<usize>, stale: usize) -> String {
             stale,
             "stale suppression",
             "stale suppressions",
+        ));
+    }
+    if invalid > 0 {
+        counts.push(count_label(
+            invalid,
+            "invalid suppression marker",
+            "invalid suppression markers",
         ));
     }
     format!("duplication ({})", counts.join(", "))
@@ -1172,8 +1184,8 @@ fn combined_gate_outcomes(
     })
 }
 
-/// The findings at `error` severity: the dead-code findings plus the stale
-/// `code-duplication` markers of the duplication section. `None` when neither
+/// The findings at `error` severity: the dead-code findings plus the suppression
+/// markers of the duplication section. `None` when neither
 /// section can hold one.
 fn combined_error_findings(
     check_result: Option<&CheckResult>,
@@ -1188,9 +1200,9 @@ fn combined_error_findings(
         )
     });
     let stale_markers = duplication_result
-        .map(|result| &result.report.stale_suppressions)
-        .filter(|stale| !stale.is_empty())
-        .map(|stale| crate::gates::error_severity_count(stale));
+        .map(|result| &result.report)
+        .filter(|r| !r.stale_suppressions.is_empty() || !r.range_marker_problems.is_empty())
+        .map(|report| report.marker_errors());
     match (check, stale_markers) {
         (None, None) => None,
         (check, stale) => Some(check.unwrap_or(0) + stale.unwrap_or(0)),
@@ -1588,19 +1600,19 @@ mod tests {
     fn duplication_failure_label_counts_in_the_right_number() {
         use super::duplication_failure_label;
         assert_eq!(
-            duplication_failure_label(Some(1), 0),
+            duplication_failure_label(Some(1), 0, 0),
             "duplication (1 clone group)"
         );
         assert_eq!(
-            duplication_failure_label(Some(2), 0),
+            duplication_failure_label(Some(2), 0, 0),
             "duplication (2 clone groups)"
         );
         assert_eq!(
-            duplication_failure_label(None, 1),
+            duplication_failure_label(None, 1, 0),
             "duplication (1 stale suppression)"
         );
         assert_eq!(
-            duplication_failure_label(Some(2), 3),
+            duplication_failure_label(Some(2), 3, 0),
             "duplication (2 clone groups, 3 stale suppressions)"
         );
     }

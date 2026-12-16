@@ -14,6 +14,7 @@ impl<const ARCH: u8> RuleSelectionArgs<ARCH> {
         1 => RuleSurface::Architecture,
         2 => RuleSurface::Health,
         3 => RuleSurface::Security,
+        4 => RuleSurface::Duplication,
         _ => RuleSurface::DeadCode,
     };
 }
@@ -112,6 +113,7 @@ pub fn analysis_error(flag: &str, value: &str, allowed: &[String]) -> Error {
         ("architecture", RuleSurface::Architecture),
         ("health", RuleSurface::Health),
         ("security", RuleSurface::Security),
+        ("duplication", RuleSurface::Duplication),
     ]
     .into_iter()
     .find_map(|(command, surface)| {
@@ -144,6 +146,7 @@ fn rule_options_only_accept_lists() {
         ("architecture", RuleSurface::Architecture),
         ("health", RuleSurface::Health),
         ("security", RuleSurface::Security),
+        ("duplication", RuleSurface::Duplication),
     ] {
         let options = cli
             .find_subcommand(command)

@@ -992,6 +992,10 @@ fn health_runtime_rule_guide(id: &str) -> Option<RuleGuide> {
 
 fn duplication_rule_guide(id: &str) -> Option<RuleGuide> {
     Some(match id {
+        "fallow/invalid-suppression-marker" => RuleGuide {
+            example: "A file has a fallow-ignore-end marker without a start marker.",
+            how_to_fix: "Put `// fallow-ignore-start code-duplication` before the block and `// fallow-ignore-end code-duplication` after it. Use a separate line for each marker.",
+        },
         "fallow/code-duplication" => RuleGuide {
             example: "Two files contain the same normalized token sequence across a multi-line block.",
             how_to_fix: "Extract the shared logic if the duplicated behavior should evolve together, or leave it as-is if the similarity is coincidental and likely to diverge. Suppress an intentional instance with `// fallow-ignore-next-line code-duplication`. To fail `fallow audit` on new clone groups, set `introduced-clone-group` to `error`.",
@@ -1398,14 +1402,24 @@ pub const HEALTH_RULES: &[RuleDef] = &[
 ];
 
 /// Rule definitions for duplication findings.
-pub const DUPLICATION_RULES: &[RuleDef] = &[RuleDef {
-    id: "fallow/code-duplication",
-    category: "Duplication",
-    name: "Code Duplication",
-    short: "Duplicated code block",
-    full: "A code block that appears in two or more locations with identical or near-identical token sequences. `duplication.mode` selects exact AST tokens, structural matching with consistent local renames, or loose matching with normalized names and literals. Near matches are advisory. Individual `duplication.normalization` settings override those mode defaults. Duplicated line counts and percentages include every instance (including the first), counting overlapping ranges in the same file once, while redundant token counts exclude one retained instance per clone group. In `fallow audit`, `introduced-clone-group` sets the verdict impact (`warn` by default, `error` to fail, or `off` to ignore). Under `--gate new-only`, only clone groups introduced by the change count; under `--gate all`, every clone group in changed files counts. When `overrides` match multiple instance files, the strictest severity applies. The `duplication.threshold` gate works independently of this rule.",
-    docs_path: "rules/code-duplication",
-}];
+pub const DUPLICATION_RULES: &[RuleDef] = &[
+    RuleDef {
+        id: "fallow/code-duplication",
+        category: "Duplication",
+        name: "Code Duplication",
+        short: "Duplicated code block",
+        full: "A code block that appears in two or more locations with identical or near-identical token sequences. `duplication.mode` selects exact AST tokens, structural matching with consistent local renames, or loose matching with normalized names and literals. Near matches are advisory. Individual `duplication.normalization` settings override those mode defaults. Duplicated line counts and percentages include every instance (including the first), counting overlapping ranges in the same file once, while redundant token counts exclude one retained instance per clone group. In `fallow audit`, `introduced-clone-group` sets the verdict impact (`warn` by default, `error` to fail, or `off` to ignore). Under `--gate new-only`, only clone groups introduced by the change count; under `--gate all`, every clone group in changed files counts. When `overrides` match multiple instance files, the strictest severity applies. The `duplication.threshold` gate works independently of this rule.",
+        docs_path: "rules/code-duplication",
+    },
+    RuleDef {
+        id: "fallow/invalid-suppression-marker",
+        category: "Duplication",
+        name: "Invalid Suppression Marker",
+        short: "Invalid range marker for code duplication",
+        full: "A range needs a start and an end on separate lines. Each marker must name code-duplication. Ranges cannot nest. The problem field identifies the error.",
+        docs_path: "rules/invalid-suppression-marker",
+    },
+];
 
 /// Rule definitions for `fallow audit`.
 pub const AUDIT_RULES: &[RuleDef] = &[

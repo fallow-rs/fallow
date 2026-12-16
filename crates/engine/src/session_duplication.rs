@@ -161,11 +161,7 @@ impl AnalysisSession {
             &duplication::with_stale_marker_check(config, &self.config),
             cache_dir,
         );
-        duplication::apply_duplication_stale_severities(
-            &mut analysis.report.stale_suppressions,
-            &self.config,
-            false,
-        );
+        duplication::apply_duplication_marker_severities(&mut analysis.report, &self.config, false);
         analysis
     }
 
@@ -186,11 +182,7 @@ impl AnalysisSession {
             changed_files,
             cache_dir,
         );
-        duplication::apply_duplication_stale_severities(
-            &mut analysis.report.stale_suppressions,
-            &self.config,
-            false,
-        );
+        duplication::apply_duplication_marker_severities(&mut analysis.report, &self.config, false);
         analysis
     }
 }

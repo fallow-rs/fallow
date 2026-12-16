@@ -52,6 +52,7 @@ pub use flags::{DuplicationFlags, DuplicationRenderFlags, DuplicationResultFlags
 /// Options from `fallow duplication`. Omitted values use the project config.
 #[derive(Clone, Copy, Default)]
 pub struct DuplicationOverrides {
+    pub rules: fallow_types::finding_filter_set::Selection<fallow_types::rules::RuleSet>,
     /// Detection mode. `None` falls back to the config value.
     pub mode: Option<DuplicationMode>,
     /// Enable function-scoped near-miss clone detection.
@@ -170,10 +171,7 @@ fn run_clone_trace(
     ExitCode::SUCCESS
 }
 
-/// The `DuplicationConfig` of a `fallow duplication` run: the CLI overrides over
-/// the config file, through [`fallow_config::DuplicationConfig::merged`]. An
-/// absent flag keeps the value of the config, so `duplication.minLines = 8` in
-/// the config holds without `--min-lines`.
+/// Merge the CLI options with the project settings.
 fn build_duplication_config(
     opts: &DuplicationOptions<'_>,
     toml_duplication: &fallow_config::DuplicationConfig,
@@ -204,15 +202,8 @@ pub struct DuplicationResult {
     /// `config.duplication.min_occurrences` only carries the toml value.
     pub min_occurrences: usize,
     pub(crate) flags: DuplicationResultFlags,
-    /// Workspace, source-discovery, and analysis-stage diagnostics as THIS
-    /// analysis saw them, mirroring `CheckResult::workspace_diagnostics` and
-    /// the programmatic `DuplicationProgrammaticOutput`. Combined mode runs the
-    /// duplication walk concurrently with the dead-code walk whenever a
-    /// per-analysis `production` split stops them from sharing a file list, and
-    /// each walk replaces the process registry's source-discovery set for the
-    /// root, so only a by-value snapshot answers "what did the duplication walk skip"
-    /// the same way on every run (issue #2366). Empty when the run reused
-    /// another analysis's discovery: that analysis carries the same list.
+    /// Keep a snapshot from this walk. Concurrent walks can replace the
+    /// discovery diagnostics for the same root. A shared walk reports them once.
     pub workspace_diagnostics: Vec<fallow_config::WorkspaceDiagnostic>,
     /// When a baseline was loaded: this run's view of it, for the opt-in
     /// stale-baseline gate.
@@ -263,11 +254,12 @@ fn filter_duplication_report(
         &config.root,
     );
 
+    fallow_engine::duplication::filter_rules(report, opts.overrides.rules.selected(), &config.root);
     if let Some(n) = opts.top {
         apply_top(report, n, &config.root);
     }
-    fallow_engine::duplication::apply_duplication_stale_severities(
-        &mut report.stale_suppressions,
+    fallow_engine::duplication::apply_duplication_marker_severities(
+        report,
         config,
         opts.flags.contains(DuplicationFlags::FAIL_ON_FINDINGS),
     );
@@ -377,7 +369,7 @@ fn execute_duplication_inner(
                 cache_dir: (!opts.flags.contains(DuplicationFlags::NO_CACHE))
                     .then_some(session.config().cache_dir.as_path()),
             });
-            workspace_diagnostics = analysis::session_workspace_diagnostics(&session);
+            workspace_diagnostics = analysis::session_workspace_diagnostics(&session, opts);
             (analysis, change_scope)
         }
     };
@@ -680,7 +672,7 @@ fn print_duplication_result_with_grouping(input: DuplicationResultGroupingInput<
             ),
             baseline_staleness: baseline_staleness.as_ref(),
             fail_on_stale_baseline: flags.contains(DuplicationResultFlags::FAIL_ON_STALE_BASELINE),
-            stale_markers: &result.report.stale_suppressions,
+            marker_errors: result.report.marker_errors(),
         });
     let mut ctx = report::ReportContext {
         package_baselines: &result.package_baselines,

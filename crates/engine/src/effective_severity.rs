@@ -368,16 +368,24 @@ pub fn apply_component_shape_severities(results: &mut AnalysisResults, config: &
     retain_component_findings(&mut results.duplicate_prop_shapes, &source);
 }
 
-/// Write the gate severity onto each stale `code-duplication` marker of a
-/// duplication report, and drop the markers whose rule is `off`.
+/// Resolve marker severities for each file and remove disabled findings.
 ///
 /// `promote_warns` raises `warn` to `error`, for `--fail-on-findings`.
-pub fn apply_duplication_stale_severities(
-    stale: &mut Vec<StaleSuppression>,
+pub fn apply_duplication_marker_severities(
+    report: &mut fallow_types::duplication::DuplicationReport,
     config: &ResolvedConfig,
     promote_warns: bool,
 ) {
     let source = SeveritySource::from_config(config);
+    report.range_marker_problems.retain_mut(|finding| {
+        let severity = source.for_path(&finding.path, |rules| rules.invalid_suppression_marker);
+        finding.effective_severity = match gate(severity) {
+            Some(EffectiveSeverity::Warn) if promote_warns => Some(EffectiveSeverity::Error),
+            level => level,
+        };
+        finding.effective_severity.is_some()
+    });
+    let stale = &mut report.stale_suppressions;
     retain_component_findings(stale, &source);
     if promote_warns {
         for finding in stale {
@@ -923,6 +931,7 @@ pub fn promote_warns_to_errors(rules: &mut RulesConfig) {
         &mut rules.untested_file,
         &mut rules.untested_export,
         &mut rules.stale_suppressions,
+        &mut rules.invalid_suppression_marker,
         &mut rules.require_suppression_reason,
         &mut rules.unused_catalog_entries,
         &mut rules.empty_catalog_groups,

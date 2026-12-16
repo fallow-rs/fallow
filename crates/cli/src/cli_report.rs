@@ -361,12 +361,6 @@ fn validate_report_target(target: ReportTarget, kind: EnvelopeKind) -> Result<()
     {
         return Err(crate::report::saved_markdown_unsupported(kind));
     }
-    if matches!(target, ReportTarget::CodeClimate) && kind == EnvelopeKind::Security {
-        return Err(
-            "fallow security supports --format human, json, sarif, github-annotations, or github-summary only."
-                .to_owned(),
-        );
-    }
     if matches!(target, ReportTarget::PrComment(_) | ReportTarget::Review(_))
         && matches!(kind, EnvelopeKind::Security | EnvelopeKind::Fix)
     {

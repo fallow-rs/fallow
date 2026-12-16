@@ -642,6 +642,18 @@ pub struct RangeMarkerProblem {
     pub token: Option<String>,
 }
 
+impl RangeMarkerProblem {
+    /// Name the unsupported token when one marker has more than one problem.
+    #[must_use]
+    pub fn description(&self) -> String {
+        let message = self.kind.description();
+        match &self.token {
+            Some(token) => format!("{message} (`{token}`)"),
+            None => message.to_owned(),
+        }
+    }
+}
+
 /// A suppression token that did not parse to any known `Rule`.
 ///
 /// Emitted alongside `Suppression` when a `// fallow-ignore-*` marker contains

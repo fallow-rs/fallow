@@ -7,13 +7,11 @@ fn sarif_rule_id(finding: &SecurityFinding) -> String {
     canonical_security_rule_id(finding).replacen("security/", "fallow/", 1)
 }
 
-fn security_help_uri(rule_id: &str, family: &str) -> String {
-    crate::explain::rule_by_id(rule_id)
-        .or_else(|| crate::explain::rule_by_id(family))
-        .map_or_else(
-            || "https://github.com/fallow-rs/fallow".to_owned(),
-            crate::explain::rule_docs_url,
-        )
+fn security_help_uri(rule_id: &str) -> String {
+    crate::explain::rule_by_id(rule_id).map_or_else(
+        || "https://github.com/fallow-rs/fallow".to_owned(),
+        crate::explain::rule_docs_url,
+    )
 }
 
 fn security_help_text(title: &str) -> String {
@@ -129,7 +127,7 @@ fn sarif_rule_def_server_only_leak(rule_id: &str) -> serde_json::Value {
             "text": security_help_text(title),
             "markdown": security_help_markdown(title)
         },
-        "helpUri": security_help_uri(rule_id, "fallow/client-server-leak"),
+        "helpUri": security_help_uri(rule_id),
         "defaultConfiguration": { "level": "note" }
     })
 }
@@ -149,7 +147,7 @@ fn sarif_rule_def_secret_leak(rule_id: &str) -> serde_json::Value {
             "text": security_help_text(title),
             "markdown": security_help_markdown(title)
         },
-        "helpUri": security_help_uri(rule_id, "fallow/client-server-leak"),
+        "helpUri": security_help_uri(rule_id),
         "defaultConfiguration": { "level": "note" }
     })
 }
@@ -180,7 +178,7 @@ fn sarif_rule_def_tainted_sink(
             "text": security_help_text(title),
             "markdown": security_help_markdown(title)
         },
-        "helpUri": security_help_uri(rule_id, "fallow/tainted-sink"),
+        "helpUri": security_help_uri(rule_id),
         "defaultConfiguration": { "level": "note" }
     });
     if let Some(cwe) = finding.cwe {
@@ -423,16 +421,14 @@ pub(super) fn sarif_location(
 mod tests {
     use super::security_help_uri;
 
-    /// The SARIF `helpUri` is a public contract. A rule with its own page
-    /// links to that page; a rule without one links to the page of its family.
     #[test]
-    fn help_uri_links_a_rule_page_or_the_page_of_its_family() {
+    fn help_uri_links_the_registered_rule_page() {
         assert_eq!(
-            security_help_uri("fallow/command-injection", "fallow/tainted-sink"),
+            security_help_uri("fallow/command-injection"),
             "https://fallow.tools/docs/rules/command-injection/"
         );
         assert_eq!(
-            security_help_uri("fallow/server-only-import", "fallow/client-server-leak"),
+            security_help_uri("fallow/server-only-import"),
             "https://fallow.tools/docs/rules/server-only-import/"
         );
     }

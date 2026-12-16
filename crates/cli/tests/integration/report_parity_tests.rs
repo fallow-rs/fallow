@@ -497,7 +497,7 @@ const PARITY_CASES: &[(&str, &str)] = &[
     ),
     (
         "security",
-        "saved_security_report_preserves_native_sarif_and_rejects_codeclimate",
+        "saved_security_report_preserves_native_sarif_and_codeclimate",
     ),
     ("audit", "saved_audit_reports_preserve_all_native_sections"),
     ("fix", "saved_fix_preview_matches_the_direct_summary"),
@@ -1148,7 +1148,7 @@ fn saved_future_schema_fails_with_precise_exit_two_error() {
 }
 
 #[test]
-fn saved_security_report_preserves_native_sarif_and_rejects_codeclimate() {
+fn saved_security_report_preserves_native_sarif_and_codeclimate() {
     let root = workspace_fixture("tests/fixtures/security-dangerous-html");
     let json = run(
         &root,
@@ -1185,7 +1185,7 @@ fn saved_security_report_preserves_native_sarif_and_rejects_codeclimate() {
 
     let direct_codeclimate = run(
         &root,
-        &analysis_args(Some("security"), &root, "codeclimate", &[]),
+        &analysis_args(Some("security"), &root, "codeclimate", &["--candidates"]),
     );
     let saved_codeclimate = run(
         &root,
@@ -1200,8 +1200,15 @@ fn saved_security_report_preserves_native_sarif_and_rejects_codeclimate() {
             "codeclimate".to_string(),
         ],
     );
-    assert_eq!(direct_codeclimate.status.code(), Some(2));
-    assert_eq!(saved_codeclimate.status.code(), Some(2));
+    assert!(direct_codeclimate.status.success());
+    assert!(saved_codeclimate.status.success());
+    let rows: serde_json::Value = serde_json::from_slice(&saved_codeclimate.stdout).unwrap();
+    let sarif: serde_json::Value = serde_json::from_slice(&saved_sarif.stdout).unwrap();
+    assert!(rows[0]["check_name"].is_string());
+    assert_eq!(
+        rows[0]["check_name"],
+        sarif["runs"][0]["results"][0]["ruleId"]
+    );
     assert_eq!(saved_codeclimate.stdout, direct_codeclimate.stdout);
 
     for format in [

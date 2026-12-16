@@ -19,16 +19,15 @@ pub(super) fn range_marker_problem_lines(
     if problems.is_empty() {
         return Vec::new();
     }
-    let mut lines = vec![format!(
-        "{} {}",
-        "\u{25cf}".yellow(),
-        format!(
-            "Range suppression markers with a problem ({})",
-            problems.len()
-        )
-        .yellow()
-        .bold()
-    )];
+    let heading = format!("Invalid suppression markers ({})", problems.len());
+    let is_error = problems
+        .iter()
+        .any(|finding| finding.effective_severity == Some(EffectiveSeverity::Error));
+    let mut lines = vec![if is_error {
+        format!("{} {}", "\u{25cf}".red(), heading.red().bold())
+    } else {
+        format!("{} {}", "\u{25cf}".yellow(), heading.yellow().bold())
+    }];
     for finding in problems {
         let path = finding.path.strip_prefix(root).unwrap_or(&finding.path);
         let location = format!(
@@ -36,16 +35,10 @@ pub(super) fn range_marker_problem_lines(
             path.to_string_lossy().replace('\\', "/"),
             finding.problem.line
         );
-        let token = finding
-            .problem
-            .token
-            .as_deref()
-            .map_or_else(String::new, |token| format!(" (`{token}`)"));
         lines.push(format!(
-            "  {} {}{}",
+            "  {} {}",
             format_path(&location),
-            finding.problem.kind.description().dimmed(),
-            token.dimmed(),
+            finding.problem.description().dimmed(),
         ));
     }
     lines.push(String::new());
@@ -103,6 +96,7 @@ mod tests {
     #[test]
     fn lists_each_marker_with_its_problem() {
         let problems = vec![RangeMarkerFinding {
+            effective_severity: None,
             path: PathBuf::from("/repo/src/a.ts"),
             problem: RangeMarkerProblem {
                 line: 3,
@@ -114,10 +108,7 @@ mod tests {
             .iter()
             .map(|line| super::super::strip_ansi(line))
             .collect();
-        assert_eq!(
-            lines[0],
-            "\u{25cf} Range suppression markers with a problem (1)"
-        );
+        assert_eq!(lines[0], "\u{25cf} Invalid suppression markers (1)");
         assert_eq!(
             lines[1],
             "  src/a.ts:3 range markers support only code-duplication; this kind is not suppressed (`unused-export`)"
