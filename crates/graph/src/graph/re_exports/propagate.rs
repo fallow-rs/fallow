@@ -1469,7 +1469,7 @@ pub(in crate::graph) struct NamedReExportPropagation<'a> {
     /// The import that this re-export forwards, when the barrel spells the
     /// re-export as `import { x } from './source'; export { x };` and reads
     /// `x` nowhere else.
-    pub(in crate::graph) forwarded_import: Option<(oxc_span::Span, ReferenceKind)>,
+    pub(in crate::graph) forwarded_import: Option<ForwardedImport>,
     pub(in crate::graph) existing_refs: &'a mut FxHashSet<RoutedReferenceKey>,
     pub(in crate::graph) declaration_routes: &'a mut EffectiveDeclarationRouteCache,
     pub(in crate::graph) scratch: &'a mut NamedPropagationScratch,
@@ -1483,7 +1483,7 @@ fn collect_barrel_namespace_references(
     barrel: &ModuleNode,
     exported_name: &str,
     resolves: (bool, bool),
-    forwarded_import: Option<(oxc_span::Span, ReferenceKind)>,
+    forwarded_import: Option<ForwardedImport>,
     buffers: (&mut Vec<RoutedReference>, &mut Vec<RoutedReference>),
 ) {
     let ((type_resolves, value_resolves), (type_refs, value_refs)) = (resolves, buffers);
@@ -1498,6 +1498,17 @@ fn collect_barrel_namespace_references(
     add_forwarded_import_reference(barrel.file_id, forwarded_import, type_refs, value_refs);
 }
 
+/// The import that a forwarding barrel passes on with a local `export { x }`.
+#[derive(Clone, Copy)]
+pub(in crate::graph) struct ForwardedImport {
+    pub(in crate::graph) import_span: oxc_span::Span,
+    pub(in crate::graph) kind: ReferenceKind,
+    /// The direct path from the barrel to the source. The hop that the
+    /// propagation adds for the source is already on it, so the reference
+    /// keeps the path of a plain import.
+    pub(in crate::graph) path: Option<crate::graph::types::ReferencePathId>,
+}
+
 /// Add the import of a forwarding barrel to the references that its
 /// re-export passes to the source.
 ///
@@ -1506,11 +1517,11 @@ fn collect_barrel_namespace_references(
 /// the source export stays unused with it (issue #6694).
 fn add_forwarded_import_reference(
     barrel_id: FileId,
-    forwarded_import: Option<(oxc_span::Span, ReferenceKind)>,
+    forwarded_import: Option<ForwardedImport>,
     type_refs: &mut Vec<RoutedReference>,
     value_refs: &mut Vec<RoutedReference>,
 ) {
-    let Some((import_span, kind)) = forwarded_import else {
+    let Some(forwarded) = forwarded_import else {
         return;
     };
     for (namespace, refs) in [
@@ -1521,12 +1532,12 @@ fn add_forwarded_import_reference(
             refs.push(RoutedReference {
                 reference: SymbolReference {
                     from_file: barrel_id,
-                    kind,
+                    kind: forwarded.kind,
                     namespace,
-                    import_span,
+                    import_span: forwarded.import_span,
                     decorator_metadata: None,
                 },
-                path: None,
+                path: forwarded.path,
             });
         }
     }

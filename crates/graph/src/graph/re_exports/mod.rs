@@ -29,9 +29,10 @@ use fallow_types::discover::FileId;
 use super::types::{ReferencePathInterner, RoutedReferenceKey};
 use super::{EdgeTable, ModuleGraph};
 
+use fallow_types::extract::ModuleLoadMechanism;
 use propagate::{
-    EffectiveDeclarationRouteCache, ImportBindingUsageIndex, NamedPropagationScratch,
-    NamedReExportPropagation, NamedStarRefCache, StarReExportPropagation,
+    EffectiveDeclarationRouteCache, ForwardedImport, ImportBindingUsageIndex,
+    NamedPropagationScratch, NamedReExportPropagation, NamedStarRefCache, StarReExportPropagation,
     propagate_named_re_export, propagate_star_re_export,
 };
 
@@ -1110,11 +1111,16 @@ impl ModuleGraph {
                 imported_name: &entry.imported_name,
                 exported_name: &entry.exported_name,
                 is_type_only: entry.is_type_only,
-                forwarded_import: context.binding_usage.forwarded_import(
-                    entry.barrel,
-                    entry.source,
-                    &entry.imported_name,
-                ),
+                forwarded_import: context
+                    .binding_usage
+                    .forwarded_import(entry.barrel, entry.source, &entry.imported_name)
+                    .map(|(import_span, kind)| ForwardedImport {
+                        import_span,
+                        kind,
+                        path: context
+                            .reference_paths
+                            .direct(entry.source, ModuleLoadMechanism::EsModule),
+                    }),
                 existing_refs: context.existing_refs,
                 declaration_routes: context.declaration_routes,
                 scratch: context.scratch,

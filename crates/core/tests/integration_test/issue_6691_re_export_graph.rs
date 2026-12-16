@@ -315,3 +315,41 @@ fn namespace_barrel_reads_its_own_namespace_through_another_barrel() {
     // The control: a read of one member leaves the other exports unused.
     assert_eq!(analyze_with("m1.own.m2Value"), ["src/m0.ts:m0Value"]);
 }
+
+/// A module mock in a test makes the graph track the path of each
+/// reference. A used forward adds the import of the forwarding file as a reference, and that
+/// reference needs a path like every other one (issue #6694).
+#[test]
+fn used_import_then_export_forward_has_a_reference_path() {
+    let (temp, results) = analyze(&[
+        (
+            "package.json",
+            r#"{"name":"forward-probe","devDependencies":{"vitest":"1.0.0"}}"#,
+        ),
+        (
+            "src/index.ts",
+            "import { used } from './split';\nconsole.log(used);\n",
+        ),
+        (
+            "src/leaf.ts",
+            "export const used = 1;\nexport const testOnly = 2;\n",
+        ),
+        (
+            "src/split.ts",
+            "import { used, testOnly } from './leaf';\nexport { used, testOnly };\n",
+        ),
+        (
+            "src/split.test.ts",
+            concat!(
+                "import { vi } from 'vitest';\n",
+                "import { testOnly } from './split';\n",
+                "import { mocked } from './mocked';\n",
+                "vi.mock('./mocked', () => ({ mocked: 2 }));\n",
+                "console.log(testOnly, mocked);\n",
+            ),
+        ),
+        ("src/mocked.ts", "export const mocked = 1;\n"),
+    ]);
+
+    assert_eq!(unused_exports(temp.path(), &results), [] as [&str; 0]);
+}
