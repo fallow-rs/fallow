@@ -9,7 +9,9 @@ function name. A `long-file` finding uses the file path and `<file>` as its
 identity. Its line count has the same margin as a function line count.
 Methods with the same name in one file share one anchor. It uses the highest
 value for each ceiling and the lowest measured coverage for the floor.
-Anchors follow the same unambiguous file moves as `identity_finding_counts`.
+Function anchors follow the same unambiguous file moves as
+`identity_finding_counts`. A file length anchor stays at its saved path.
+After a move, audit uses the change base for the file length.
 Set `baselines.health` to `health.json` or pass
 `--health-baseline health.json` to audit. Under `--gate new-only`, audit
 compares function and file length findings even when the baseline covers their severity.

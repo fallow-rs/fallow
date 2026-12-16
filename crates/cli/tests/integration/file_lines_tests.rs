@@ -260,8 +260,18 @@ fn audit_reports_a_grown_long_file_as_worsened() {
     assert_eq!(finding["worsened_metrics"][0]["head"], 40);
     assert_eq!(code, 0, "worsened gives warn by default");
 
-    let (code, _) = audit_json(tmp.path(), &["--worsened", "error"]);
+    let (code, json) = audit_json(tmp.path(), &["--worsened", "error"]);
     assert_eq!(code, 1, "--worsened error fails the audit");
+    assert_eq!(
+        audit_file_finding(&json, "src/big.js")["anchor_source"],
+        "base"
+    );
+    assert_eq!(
+        json.to_string()
+            .matches("fallow health --save-baseline")
+            .count(),
+        1
+    );
 }
 
 #[test]
@@ -290,6 +300,7 @@ fn long_file_budget_counts_small_changes_and_prune_only_lowers_it() {
     assert_eq!(code, 1, "{json:#}");
     assert_eq!(finding["attribution"], "worsened");
     assert_eq!(finding["anchor_source"], "baseline");
+    assert!(json["attribution"].get("worsened_diagnostic").is_none());
     assert_eq!(finding["anchor"]["lines"], 30);
     assert_eq!(finding["tolerance"]["lines"], 5);
     assert_eq!(finding["worsened_metrics"][0]["base"], 34);
