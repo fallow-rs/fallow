@@ -1,7 +1,6 @@
 import type * as Wire from "./generated/output-contract.js";
 
-// The extension still accepts the v3 grouped layout. Keep its field names
-// local to this adapter so newer manifests describe only public report codes.
+// Map report rule codes to the collections used by the sidebar.
 export const LEGACY_COLLECTIONS = {
   "unused-file": "unused_files",
   "unused-export": "unused_exports",
@@ -77,15 +76,11 @@ type CheckRows = {
   >;
 };
 
-// Older CLI versions do not include rule counts.
-type CheckSummary = Omit<Wire.CheckSummary, "by_rule"> &
-  Partial<Pick<Wire.CheckSummary, "by_rule">>;
 export type CheckResult = Omit<Wire.DeadCodeSection, "findings" | "summary"> &
-  CheckRows & { summary: CheckSummary };
+  CheckRows & { summary: Wire.CheckSummary };
 
 export function visibleRuleCounts(result: CheckResult) {
-  const counts = result.summary?.by_rule;
-  if (!counts) return {};
+  const counts = result.summary.by_rule;
   const visible = Object.entries(counts).filter(([rule]) => {
     const key =
       rule === "missing-suppression-reason"
@@ -115,33 +110,19 @@ function expand({ details, actions, finding_id }: Row) {
 }
 
 // The tree groups check results by category and displays only complexity
-// rows in the health view. Older CLI builds already return that view.
+// rows in the health view.
 export function parseReport(text: string): unknown {
   const report = JSON.parse(text);
-  for (const section of [report, report.check, report.dead_code, report.architecture]) {
-    for (const counts of [section, section?.summary]) {
-      if (!counts || !Object.hasOwn(counts, "total_issues")) continue;
-      if (report.protocol_version !== undefined || Object.hasOwn(counts, "total_findings")) {
-        throw new Error("This report uses total_issues. Update Fallow to use total_findings.");
-      }
-      counts.total_findings = counts.total_issues;
-      delete counts.total_issues;
-    }
+  if (report.protocol_version !== 1 || report.schema_version !== 1) {
+    throw new Error("Unsupported Fallow report version. Update the Fallow extension.");
   }
-  if (report.protocol_version === undefined) {
-    // The v3 CLI returns the grouped clone view directly.
-    if (Object.hasOwn(report, "dupes")) {
-      report.duplication = report.dupes;
-      delete report.dupes;
+  for (const section of [report, report.check, report.dead_code, report.architecture]) {
+    if (section && ("total_issues" in section || "total_issues" in (section.summary ?? {}))) {
+      throw new Error("This report uses total_issues. Update Fallow to use total_findings.");
     }
-    if (report.kind === "dupes") report.kind = "duplication";
-    return report;
   }
   if (Object.hasOwn(report, "dupes") || report.kind === "dupes") {
     throw new Error("This report uses dupes. Update Fallow to use duplication.");
-  }
-  if (report.protocol_version !== 1 || report.schema_version !== 1) {
-    throw new Error("Unsupported Fallow report version. Update the Fallow extension.");
   }
   if (report.dead_code) {
     const check = report.dead_code;

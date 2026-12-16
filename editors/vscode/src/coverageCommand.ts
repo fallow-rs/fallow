@@ -1,19 +1,16 @@
 // VS Code injects this module into the extension host at runtime.
 // fallow-ignore-next-line unlisted-dependency
 import * as vscode from "vscode";
-import { compareVersions, isStructuredError } from "./cli-args-utils.js";
-import { execFallow, FallowExecError, resolveCliForRun } from "./commands.js";
+import { isStructuredError } from "./cli-args-utils.js";
+import { getActiveCli } from "./binarySession.js";
+import { execFallow, FallowExecError } from "./commands.js";
 import {
   getCoveragePath,
   getCoverageTop,
   getProductionOverride,
   getResolvedConfigPath,
 } from "./config.js";
-import {
-  buildCoverageArgs,
-  buildCoverageGateMessage,
-  COVERAGE_ANALYZE_MIN_VERSION,
-} from "./coverage-utils.js";
+import { buildCoverageArgs, buildCoverageGateMessage } from "./coverage-utils.js";
 import type { CoverageAnalyzeOutput, RuntimeCoverageReport } from "./types.js";
 import { getWorkspaceRoot } from "./workspaceRoot.js";
 
@@ -49,17 +46,13 @@ const promptForCapturePath = async (): Promise<string | null> => {
 /**
  * Run `fallow coverage analyze --runtime-coverage <path> --format json` against
  * a local capture and return its `runtime_coverage` block. Mirrors `runAnalysis`
- * in `commands.ts`: resolves (and self-heals) the CLI, version-gates the
- * subcommand, spawns, and surfaces failures as error toasts. Returns null when
+ * in `commands.ts` and surfaces failures as error toasts. Returns null when
  * no workspace is open, no capture path is set/picked, or the run fails.
  *
  * This is fully decoupled from the always-on sidebar pipeline (#902): it runs
  * only on explicit invocation, never during activation or on the LSP path.
  */
-export const runCoverageAnalysis = async (
-  context: vscode.ExtensionContext,
-  outputChannel?: vscode.OutputChannel,
-): Promise<RuntimeCoverageReport | null> => {
+export const runCoverageAnalysis = async (): Promise<RuntimeCoverageReport | null> => {
   const root = getWorkspaceRoot();
   if (!root) {
     void vscode.window.showWarningMessage("Fallow: no workspace folder open.");
@@ -72,15 +65,7 @@ export const runCoverageAnalysis = async (
   }
 
   try {
-    const { binary, version } = await resolveCliForRun(context, outputChannel);
-
-    if (version !== null && compareVersions(version, COVERAGE_ANALYZE_MIN_VERSION) < 0) {
-      void vscode.window.showErrorMessage(
-        `Fallow: runtime coverage requires CLI v${COVERAGE_ANALYZE_MIN_VERSION} or newer (resolved v${version}). Update the fallow binary or enable auto-download.`,
-      );
-      return null;
-    }
-
+    const binary = getActiveCli();
     const args = buildCoverageArgs({
       capturePath,
       production: getProductionOverride(),

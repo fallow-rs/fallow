@@ -854,7 +854,7 @@
         "fallow.packageBaselines": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Apply the per-package refs of `workspaces.changedSince` from the Fallow config. Turn off to analyze every workspace package in full scope. Mirrors the CLI's `--no-package-baselines`. `fallow.changedSince` takes precedence when set. Needs Fallow 3.31.0 or newer."
+          "markdownDescription": "Apply the per-package refs of `workspaces.changedSince` from the Fallow config. Turn off to analyze every workspace package in full scope. Mirrors the CLI's `--no-package-baselines`. `fallow.changedSince` takes precedence when set."
         },
         "fallow.health.enabled": {
           "type": "boolean",
@@ -932,7 +932,7 @@
             "A worsened finding counts like an introduced finding and fails the verdict.",
             "Only growth of an exceeded metric is worsened, and it makes the verdict at least warn. Other growth stays inherited."
           ],
-          "markdownDescription": "How an inherited complexity finding that got worse affects the audit verdict shown in the editor. `auto` uses the project config. `warn` makes the verdict at least warn, `error` counts the finding like an introduced finding, and `off` reports only growth of an exceeded metric as worsened. Mirrors `fallow audit --worsened`. Needs Fallow 3.34.2 or newer."
+          "markdownDescription": "How an inherited complexity finding that got worse affects the audit verdict shown in the editor. `auto` uses the project config. `warn` makes the verdict at least warn, `error` counts the finding like an introduced finding, and `off` reports only growth of an exceeded metric as worsened. Mirrors `fallow audit --worsened`."
         },
         "fallow.audit.statusBar.enabled": {
           "type": "boolean",
@@ -998,7 +998,7 @@
         "fallow.license.refreshOnStartup": {
           "type": "boolean",
           "default": false,
-          "description": "Probe license status once when the extension activates. Off by default so the editor never shells out to fallow on startup unless you opt in; the indicator otherwise updates only when you run a Fallow license command."
+          "description": "Probe license status once when the extension activates. When off, the indicator updates only when you run a Fallow license command."
         }
       }
     },
@@ -1277,11 +1277,13 @@
   },
   "dependencies": {
     "@noble/post-quantum": "0.7.1",
+    "semver": "7.8.6",
     "vscode-languageclient": "12.0.0",
     "vscode-languageserver-protocol": "3.18.7"
   },
   "devDependencies": {
     "@types/node": "26.6.11",
+    "@types/semver": "7.8.0",
     "@types/vscode": "1.96.0",
     "@types/mocha": "10.0.10",
     "@vscode/test-electron": "3.1.0",

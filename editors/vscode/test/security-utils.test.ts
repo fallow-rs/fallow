@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   buildSecurityArgs,
   countSecurityFindings,
-  parseUnknownSubcommand,
   securityFindingLabel,
 } from "../src/security-utils.js";
 import type { SecurityFinding, SecurityOutput } from "../src/types.js";
@@ -116,25 +115,5 @@ describe("securityFindingLabel", () => {
 
   it("falls back to tainted-sink when neither category nor cwe is present", () => {
     expect(securityFindingLabel(finding({ kind: "tainted-sink" }))).toBe("tainted-sink");
-  });
-});
-
-describe("parseUnknownSubcommand", () => {
-  it("detects the modern clap unrecognized-subcommand error", () => {
-    expect(parseUnknownSubcommand("error: unrecognized subcommand 'security'")).toBe(true);
-  });
-
-  it("returns false for unrelated errors", () => {
-    expect(parseUnknownSubcommand("fallow exited with code 2")).toBe(false);
-    expect(parseUnknownSubcommand("unrecognized subcommand 'health'")).toBe(false);
-  });
-
-  it("supports explicit subcommand names without prefix matches", () => {
-    expect(parseUnknownSubcommand('error: unrecognized subcommand "inspect"', "inspect")).toBe(
-      true,
-    );
-    expect(parseUnknownSubcommand("error: unrecognized subcommand inspection", "inspect")).toBe(
-      false,
-    );
   });
 });

@@ -34,7 +34,6 @@ const baseArgsOptions = {
   duplicationCrossLanguage: false,
   duplicationIgnoreImports: undefined,
   duplicationIgnoreSymlinks: undefined,
-  cliVersion: null,
 };
 
 describe("parseWorkspacesOutput", () => {
@@ -189,7 +188,7 @@ describe("shouldShowWorkspacePicker", () => {
     expect(shouldShowWorkspacePicker(output(2))).toBe(true);
   });
 
-  it("keeps the picker shown when the list was never probed (older CLI)", () => {
+  it("keeps the picker shown when the list was never probed", () => {
     expect(shouldShowWorkspacePicker(null)).toBe(true);
   });
 });
@@ -211,13 +210,12 @@ describe("resolveWorkspaceScope", () => {
 });
 
 describe("buildAnalysisArgs workspace forwarding", () => {
-  it("forwards --workspace even with a known-old CLI version (no gate)", () => {
-    const { args, skipped } = buildAnalysisArgs({
+  it("forwards the selected workspace", () => {
+    const { args } = buildAnalysisArgs({
       ...baseArgsOptions,
       workspace: "pkg",
-      cliVersion: "2.0.0",
     });
     expect(args).toContain("--workspace");
-    expect(skipped.some((s) => s.flag === "--workspace")).toBe(false);
+    expect(args[args.indexOf("--workspace") + 1]).toBe("pkg");
   });
 });

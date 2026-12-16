@@ -1,11 +1,7 @@
 import * as path from "node:path";
 import type { FallowFixResult, FixAction } from "./types.js";
 import { appendProductionArgs } from "./analysis-utils.js";
-import {
-  appendAllowRemoteExtends,
-  type BuiltCliArgs,
-  type SkippedCliCapability,
-} from "./cli-args-utils.js";
+import { appendAllowRemoteExtends } from "./cli-args-utils.js";
 
 interface FixPreviewNavigateItem {
   readonly action: "navigate";
@@ -23,25 +19,18 @@ interface FixPreviewApplyAllItem {
 
 type FixPreviewItem = FixPreviewNavigateItem | FixPreviewApplyAllItem;
 
-/**
- * Build the argument vector of a `fallow fix` run. `allowRemoteExtends`
- * forwards `--allow-remote-extends` when `cliVersion` knows the flag.
- */
 export const buildFixArgs = (
   dryRun: boolean,
   production: boolean | undefined,
   allowRemoteExtends: boolean,
-  cliVersion: string | null,
-): BuiltCliArgs => {
+): string[] => {
   const args = dryRun
     ? ["fix", "--dry-run", "--format", "json", "--quiet"]
     : ["fix", "--plan", "-", "--format", "json", "--quiet"];
 
-  const skipped: SkippedCliCapability[] = [];
-  appendProductionArgs(args, skipped, production, cliVersion);
-  const remote = appendAllowRemoteExtends(args, allowRemoteExtends, cliVersion);
-  if (remote) skipped.push(remote);
-  return { args, skipped };
+  appendProductionArgs(args, production);
+  appendAllowRemoteExtends(args, allowRemoteExtends);
+  return args;
 };
 
 const getFixLabel = (fix: FixAction): string => fix.name ?? fix.package ?? fix.file ?? "unknown";

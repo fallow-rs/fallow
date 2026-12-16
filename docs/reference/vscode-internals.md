@@ -33,6 +33,17 @@ Do not duplicate the full setting list in durable prose.
   this.
 - Binary resolution follows the documented priority: explicit user path,
   workspace dependency, system path, managed binary, then auto-download.
+- `src/binarySession.ts` checks the CLI and language server before activation
+  starts analysis and when the server restarts. A shared multicall executable
+  needs one probe. Commands use the selected CLI until the next restart.
+  Both executables must meet the 4.0.0 minimum. The v3 command aliases do
+  not provide the v4 report envelope or rule codes. With automatic downloads
+  enabled, an unsupported global install yields to managed storage. An explicit
+  path or workspace pin always wins.
+- Development hosts enforce the same minimum, including for local builds.
+  The real-process test host checks the source build's schema and passes its
+  version in `FALLOW_TEST_SOURCE_VERSION` so it can exercise v4 before the
+  release version bump. Only VS Code test mode accepts this override.
 - Validate managed downloads before execution.
 - Managed downloads select the release asset for the host C library. On Linux,
   `src/libc.ts` reports musl when `/etc/alpine-release` exists or when the Node
@@ -58,7 +69,7 @@ Do not duplicate the full setting list in durable prose.
   failed verification purges. The extension downloads from the GitHub Release
   of its own version, and that release is created after the VSIX is public,
   so while the release endpoint answers HTTP 404 the extension keeps serving
-  the installed binary, says so once per session without a modal, and, when
+  a compatible installed binary, says so once per session without a modal, and, when
   `fallow.autoDownload` is on, retries in the background with a bounded
   backoff and offers `fallow.restart` when the new version has landed. With
   `fallow.autoDownload` off no unattended download is scheduled, and a retry
@@ -176,7 +187,7 @@ Do not duplicate the full setting list in durable prose.
   refs before changing that setting, when the last analysis applied package
   baselines. `fallow.packageBaselines: false` turns the map off: the LSP gets
   `packageBaselines: false` in its initialization options, and the sidebar run
-  gets the version-gated `--no-package-baselines` flag. The setting restarts
+  gets the `--no-package-baselines` flag. The setting restarts
   the server and re-runs the sidebar analysis. A CLI sidebar refresh reads scope
   provenance from the combined report root, while LSP notifications carry
   their own status; neither display path reuses the other's scope. Health and

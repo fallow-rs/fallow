@@ -120,11 +120,7 @@ const DUPLICATION_MODES: ReadonlySet<string> = new Set<DuplicationMode>([
 
 export const getDuplicationModeOverride = (): DuplicationMode | undefined => {
   const value = getConfiguredValue<DuplicationMode>("duplication.mode");
-  // A hand-edited settings.json can hold any string. An unknown value would be
-  // forwarded as `--dupes-mode <bad>`, which the CLI rejects; `--dupes-mode` is
-  // not version-gated, so planDegradation rethrows and the WHOLE analysis run
-  // fails instead of degrading. Drop invalid input and fall back to the CLI
-  // default rather than poisoning the run.
+  // A hand-edited settings.json can contain a mode the server cannot use.
   return value !== undefined && DUPLICATION_MODES.has(value) ? value : undefined;
 };
 

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   AUDIT_CANDIDATE_HEADER,
-  AUDIT_WORSENED_MIN_CLI_VERSION,
   auditScopeSummary,
   auditVerdictPresentation,
   buildAuditArgs,
@@ -18,28 +17,15 @@ const baseAuditArgsOptions = {
   configPath: "",
   gate: "new-only" as const,
   allowRemoteExtends: false,
-  cliVersion: null,
 };
 
 describe("buildAuditArgs remote extends", () => {
   it("includes --allow-remote-extends when the setting is on", () => {
-    expect(buildAuditArgs(baseAuditArgsOptions).args).not.toContain("--allow-remote-extends");
-    const { args, skipped } = buildAuditArgs({ ...baseAuditArgsOptions, allowRemoteExtends: true });
+    expect(buildAuditArgs(baseAuditArgsOptions)).not.toContain("--allow-remote-extends");
+    const args = buildAuditArgs({ ...baseAuditArgsOptions, allowRemoteExtends: true });
     expect(args).toContain("--allow-remote-extends");
-    expect(skipped).toEqual([]);
   });
 
-  it("skips --allow-remote-extends on a CLI that predates it", () => {
-    const { args, skipped } = buildAuditArgs({
-      ...baseAuditArgsOptions,
-      allowRemoteExtends: true,
-      cliVersion: "3.4.1",
-    });
-    expect(args).not.toContain("--allow-remote-extends");
-    expect(skipped).toEqual([
-      { flag: "--allow-remote-extends", requires: "3.4.2", cliVersion: "3.4.1" },
-    ]);
-  });
 });
 
 /**
@@ -162,53 +148,29 @@ const stylingHealth = (
 
 describe("buildAuditArgs", () => {
   it("emits audit as the first positional with the json/quiet flags by default", () => {
-    expect(buildAuditArgs(baseAuditArgsOptions)).toEqual({
-      args: ["audit", "--format", "json", "--quiet"],
-      skipped: [],
-    });
+    expect(buildAuditArgs(baseAuditArgsOptions)).toEqual(["audit", "--format", "json", "--quiet"]);
   });
 
   it("appends --gate all when the gate is all", () => {
-    const { args } = buildAuditArgs({ ...baseAuditArgsOptions, gate: "all" });
+    const args = buildAuditArgs({ ...baseAuditArgsOptions, gate: "all" });
     expect(args).toEqual(["audit", "--format", "json", "--quiet", "--gate", "all"]);
   });
 
   it.each(["warn", "error", "off"] as const)("appends --worsened %s when set", (worsened) => {
-    const { args, skipped } = buildAuditArgs({ ...baseAuditArgsOptions, worsened });
+    const args = buildAuditArgs({ ...baseAuditArgsOptions, worsened });
     expect(args).toEqual(["audit", "--format", "json", "--quiet", "--worsened", worsened]);
-    expect(skipped).toEqual([]);
   });
 
-  it("appends --worsened for a CLI at the introducing version", () => {
-    const { args } = buildAuditArgs({
-      ...baseAuditArgsOptions,
-      worsened: "error",
-      cliVersion: AUDIT_WORSENED_MIN_CLI_VERSION,
-    });
-    expect(args).toContain("--worsened");
-  });
 
-  it("omits --worsened and reports the skip for a CLI that predates it", () => {
-    const { args, skipped } = buildAuditArgs({
-      ...baseAuditArgsOptions,
-      worsened: "error",
-      cliVersion: "3.34.1",
-    });
-    expect(args).not.toContain("--worsened");
-    expect(skipped).toEqual([
-      { flag: "--worsened", requires: AUDIT_WORSENED_MIN_CLI_VERSION, cliVersion: "3.34.1" },
-    ]);
-  });
 
   it("forwards changedSince, workspace, production, and configPath with correct flag spelling", () => {
-    const { args } = buildAuditArgs({
+    const args = buildAuditArgs({
       production: true,
       changedSince: "main",
       workspace: "pkg-a",
       configPath: "/abs/.fallowrc.json",
       gate: "all",
       allowRemoteExtends: false,
-      cliVersion: null,
     });
     expect(args).toEqual([
       "audit",
@@ -227,10 +189,9 @@ describe("buildAuditArgs", () => {
     ]);
   });
 
-  it("omits type-aware flags as one capability before the v3.9.2 floor", () => {
+  it("forwards type-aware flags together", () => {
     const result = buildAuditArgs({
       ...baseAuditArgsOptions,
-      cliVersion: "3.9.1",
       typeAware: {
         enabled: true,
         projects: ["tsconfig.json"],
@@ -238,12 +199,7 @@ describe("buildAuditArgs", () => {
       },
     });
 
-    expect(result.args).not.toContain("--type-aware");
-    expect(result.args).not.toContain("--type-aware-project");
-    expect(result.args).not.toContain("--type-aware-require");
-    expect(result.skipped).toEqual([
-      { flag: "--type-aware", requires: "3.9.2", cliVersion: "3.9.1" },
-    ]);
+    expect(result).toEqual(expect.arrayContaining(["--type-aware","--type-aware-project","tsconfig.json","--type-aware-require","complete"]));
   });
 });
 

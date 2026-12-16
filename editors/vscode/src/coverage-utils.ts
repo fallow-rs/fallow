@@ -14,9 +14,6 @@ import type {
 export const formatConfidence = (confidence: RuntimeCoverageConfidence): string =>
   confidence.replace(/_/g, " ");
 
-/** First CLI version that ships `fallow coverage analyze --runtime-coverage ... --format json` (CHANGELOG 2.57.0). */
-export const COVERAGE_ANALYZE_MIN_VERSION = "2.57.0";
-
 /** Options for building the `coverage analyze` argument vector. */
 interface CoverageArgsOptions {
   /** Absolute path to a local runtime-coverage capture (file or directory). */

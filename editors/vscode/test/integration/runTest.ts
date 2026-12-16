@@ -31,7 +31,7 @@ const createFakeLsp = (binDir: string): string => {
   return lspPath;
 };
 
-const createFakeCli = (binDir: string): void => {
+const createFakeCli = (binDir: string, version: string = combinedReport.version): void => {
   const cliPath = path.join(binDir, "fallow");
   const logPath = path.join(path.dirname(binDir), ".fallow-cli-log.jsonl");
 
@@ -41,12 +41,9 @@ const createFakeCli = (binDir: string): void => {
 const fs = require("node:fs");
 const args = process.argv.slice(2);
 
-// Respond to the extension's up-front version probe like a real binary: print
-// a version and exit WITHOUT logging, so it does not pollute the analysis-call
-// log the assertions read. Reported version is current, so version-gated flags
-// are not skipped in these fixtures.
+// Keep version probes out of the analysis log.
 if (args[0] === "--version" || args[0] === "-V") {
-  process.stdout.write("fallow ${combinedReport.version}\\n");
+  process.stdout.write("fallow ${version}\\n");
   process.exit(0);
 }
 
@@ -174,7 +171,7 @@ const createActivationWorkspace = (): string => {
   fs.writeFileSync(path.join(workspaceDir, "notes.md"), "# Notes\n");
 
   const lspPath = createFakeLsp(binDir);
-  createFakeCli(binDir);
+  createFakeCli(binDir, "3.59.0");
   fs.writeFileSync(
     path.join(vscodeDir, "settings.json"),
     JSON.stringify({ "fallow.autoDownload": false, "fallow.lspPath": lspPath }, null, 2),

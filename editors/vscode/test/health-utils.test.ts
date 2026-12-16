@@ -5,7 +5,6 @@ import {
   formatHealthStatusPart,
   formatHotspotDescription,
   formatScoreLabel,
-  parseUnknownHealthSubcommand,
   topPenalties,
 } from "../src/health-utils.js";
 import type { HealthReport, HealthScorePenalties } from "../src/types.js";
@@ -17,31 +16,18 @@ const baseArgs = {
   changedSince: "",
   production: false,
   allowRemoteExtends: false,
-  cliVersion: null,
 };
 
 const healthArgs = (options: Parameters<typeof buildHealthArgs>[0] = baseArgs): string[] =>
-  buildHealthArgs(options).args;
+  buildHealthArgs(options);
 
 describe("buildHealthArgs", () => {
   it("includes --allow-remote-extends when the setting is on", () => {
     expect(healthArgs()).not.toContain("--allow-remote-extends");
-    const { args, skipped } = buildHealthArgs({ ...baseArgs, allowRemoteExtends: true });
+    const args = buildHealthArgs({ ...baseArgs, allowRemoteExtends: true });
     expect(args).toContain("--allow-remote-extends");
-    expect(skipped).toEqual([]);
   });
 
-  it("skips --allow-remote-extends on a CLI that predates it", () => {
-    const { args, skipped } = buildHealthArgs({
-      ...baseArgs,
-      allowRemoteExtends: true,
-      cliVersion: "3.4.1",
-    });
-    expect(args).not.toContain("--allow-remote-extends");
-    expect(skipped).toEqual([
-      { flag: "--allow-remote-extends", requires: "3.4.2", cliVersion: "3.4.1" },
-    ]);
-  });
 
   it("always requests the cheap health sections and never --skip-analyses", () => {
     const args = healthArgs();
@@ -106,10 +92,9 @@ describe("buildHealthArgs", () => {
     expect(scoped[scoped.indexOf("--workspace") + 1]).toBe("pkg-a");
   });
 
-  it("omits coupling and all type-aware flags before the v3.9.2 floor", () => {
+  it("forwards coupling with type-aware flags", () => {
     const result = buildHealthArgs({
       ...baseArgs,
-      cliVersion: "3.9.1",
       typeAware: {
         enabled: true,
         projects: ["tsconfig.json"],
@@ -117,13 +102,7 @@ describe("buildHealthArgs", () => {
       },
     });
 
-    expect(result.args).not.toContain("--type-coupling");
-    expect(result.args).not.toContain("--type-aware");
-    expect(result.args).not.toContain("--type-aware-project");
-    expect(result.args).not.toContain("--type-aware-require");
-    expect(result.skipped).toEqual([
-      { flag: "--type-aware", requires: "3.9.2", cliVersion: "3.9.1" },
-    ]);
+    expect(result).toEqual(expect.arrayContaining(["--type-coupling", "--type-aware","--type-aware-project","tsconfig.json","--type-aware-require","complete"]));
   });
 });
 
@@ -225,20 +204,5 @@ describe("formatHotspotDescription", () => {
   it("pluralizes commits and rounds the score", () => {
     expect(formatHotspotDescription(12.6, 1)).toBe("score 13 · 1 commit");
     expect(formatHotspotDescription(4, 7)).toBe("score 4 · 7 commits");
-  });
-});
-
-describe("parseUnknownHealthSubcommand", () => {
-  it("matches modern and legacy clap phrasings for an unknown `health` subcommand", () => {
-    expect(parseUnknownHealthSubcommand("error: unrecognized subcommand 'health'")).toBe(true);
-    expect(parseUnknownHealthSubcommand("unrecognized subcommand health")).toBe(true);
-    expect(parseUnknownHealthSubcommand("The subcommand 'health' wasn't recognized")).toBe(true);
-    expect(parseUnknownHealthSubcommand("subcommand health was not recognized")).toBe(true);
-  });
-
-  it("returns false for unrelated errors so genuine failures stay loud", () => {
-    expect(parseUnknownHealthSubcommand("fallow exited with code 101")).toBe(false);
-    expect(parseUnknownHealthSubcommand("unrecognized subcommand 'security'")).toBe(false);
-    expect(parseUnknownHealthSubcommand("")).toBe(false);
   });
 });
