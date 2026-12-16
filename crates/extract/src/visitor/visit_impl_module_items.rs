@@ -177,7 +177,7 @@ impl<'a> ModuleInfoExtractor {
         let is_type_only = decl.import_kind.is_type();
         let imported_name = if decl.phase == Some(ImportPhase::Source) {
             // The local holds the module source. Its consumer can instantiate it later.
-            self.mark_import_load_kind(s.span, ImportLoadKind::PathReference);
+            self.mark_import_load_kind(s.span, ImportLoadKind::Dynamic);
             ImportedName::SideEffect
         } else {
             self.record_whole_module_import_bindings(source, &local, is_type_only);

@@ -689,7 +689,7 @@ fn higher_order_dynamic_import_loader_preserves_named_exports() {
 #[test]
 fn import_phase_graph_keeps_sources_and_narrows_deferred_namespaces() {
     use fallow_core::graph::ImportedNameRef::{Namespace, SideEffect};
-    use fallow_types::extract::ImportLoadKind::{Dynamic, PathReference};
+    use fallow_types::extract::ImportLoadKind::Dynamic;
 
     let output = crate::common::trace(&create_config(fixture_path("import-phases"))).unwrap();
     let graph = output.graph.as_ref().unwrap().graph_for_test();
@@ -711,10 +711,10 @@ fn import_phase_graph_keeps_sources_and_narrows_deferred_namespaces() {
     assert_eq!(
         edges,
         [
-            ("dynamic-source.js", SideEffect, PathReference),
+            ("dynamic-source.js", SideEffect, Dynamic),
             ("lazy.js", Namespace, Dynamic),
             ("mod.js", Namespace, Dynamic),
-            ("static-source.js", SideEffect, PathReference),
+            ("static-source.js", SideEffect, Dynamic),
         ]
     );
     let mut unused: Vec<_> = output

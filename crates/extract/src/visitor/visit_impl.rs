@@ -1104,7 +1104,6 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             self.record_dynamic_import_pattern(&expr.source, expr.span);
         }
         if expr.phase == Some(ImportPhase::Source) {
-            self.mark_import_load_kind(expr.span, ImportLoadKind::PathReference);
             self.push_dynamic_import_branches(&sources, expr.span, &[], None);
             for pattern in &mut self.dynamic_import_patterns[first_pattern..] {
                 pattern.imported_name = ImportedName::SideEffect;

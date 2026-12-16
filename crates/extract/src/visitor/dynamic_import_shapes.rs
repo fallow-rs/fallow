@@ -108,6 +108,7 @@ pub(super) fn extract_promise_all_elements<'a, 'b>(
 
 /// Only ordinary and deferred imports produce a namespace. Source objects
 /// have their own properties, which must never count as module exports.
+#[must_use]
 pub(super) fn namespace_import<'a, 'b>(
     expr: &'b Expression<'a>,
 ) -> Option<&'b ImportExpression<'a>> {
@@ -122,6 +123,7 @@ pub(super) fn namespace_import<'a, 'b>(
 }
 
 /// Unwrap an awaited or parenthesized namespace import.
+#[must_use]
 pub(super) fn extract_import_expression<'a, 'b>(
     expr: &'b Expression<'a>,
 ) -> Option<&'b ImportExpression<'a>> {
