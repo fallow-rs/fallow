@@ -107,6 +107,7 @@ jobs:
 
           min_avail_file=$(mktemp)
           cleanup_disk_monitor() {
+            status=$?
             if [ -n "${disk_mon_pid:-}" ]; then
               kill "$disk_mon_pid" 2>/dev/null || true
               wait "$disk_mon_pid" 2>/dev/null || true
@@ -114,14 +115,14 @@ jobs:
             echo "Disk space after coverage run:"
             df -h "$GITHUB_WORKSPACE" || true
             if [ -s "$min_avail_file" ]; then
-              min_kib=$(sort -n "$min_avail_file" | head -n 1)
-              awk -v kib="$min_kib" 'BEGIN { printf "Minimum free disk space during coverage run: %.2f GiB\n", kib / 1048576 }'
+              awk 'NR == 1 || $1 < min { min = $1 } END { if (NR > 0) printf "Minimum free disk space during coverage run: %.2f GiB\n", min / 1048576 }' "$min_avail_file" || true
             fi
-            rm -f "$min_avail_file"
+            rm -f "$min_avail_file" || true
             if [ -d target/llvm-cov-target ]; then
               find target/llvm-cov-target -maxdepth 1 -name '*.profraw' -exec du -k {} + 2>/dev/null | \
                 awk '{sum += $1; count += 1} END { if (count > 0) printf "Raw profile files: %d (%.1f MiB total)\n", count, sum / 1024 }' || true
             fi
+            return "$status"
           }
           trap cleanup_disk_monitor EXIT
 
