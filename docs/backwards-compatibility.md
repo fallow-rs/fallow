@@ -483,7 +483,7 @@ the list of functions. Omit the option to get the full report.
 To keep the 3.59 output, both modes of `fallow migrate v4` remove
 `--summary` from JSON and other machine output commands that ignored
 it. They also remove it from `flags` and `audit` for human output.
-They keep it for security and for the other human reports. Check the
+They keep it for security in human and JSON output and for the other human analysis reports. Check the
 migration notes if a variable selects the format.
 
 ### MCP file arguments

@@ -90,7 +90,7 @@ kind: "security-blind-spots"
 kind: "dead-code"
 }) | ((ArchitectureOutput | ArchitectureOutputSummary) & {
 kind: "architecture"
-}) | (CombinedOutput & {
+}) | ((CombinedOutput | CombinedOutputSummary) & {
 kind: "combined"
 }) | ((FeatureFlagsOutput | FeatureFlagsOutputSummary) & {
 kind: "feature-flags"
@@ -3327,6 +3327,72 @@ export type SkippedAnalysisName = ("dead-code" | "duplication" | "health")
  * The reason of a [`SkippedAnalysis`].
  */
 export type SkipReasonName = ("not-requested" | "off-by-config")
+/**
+ * Counts without individual findings for `--summary`.
+ */
+export type CombinedOutputSummary = (CombinedOutputSummary1 & {
+schema_version: CombinedSchemaVersion
+version: ToolVersion
+elapsed_ms: ElapsedMs
+/**
+ * The verdict of every gate this run evaluated, keyed by name. The CLI
+ * always emits it, with the default exit rule of each section that ran
+ * (`error-severity-findings`, `duplication-findings`, `health-findings`). A coverage rule
+ * at `error` adds `health-coverage-gaps`. Every format exits 1 if any
+ * enforced gate fails. `--fail-on-findings` and `--ci` promote warnings
+ * to errors. `--report-only`
+ * keeps the verdicts and sets `enforced` to false for every gate.
+ * The typed programmatic API leaves this field absent. See [`crate::GateOutcomes`].
+ */
+gate_outcomes?: (GateOutcomes | null)
+/**
+ * Every narrowing or shaping request this run received, keyed by name,
+ * absent when it was asked for nothing. An entry whose `status` is not
+ * `applied` means the run could not do what it was asked and reported
+ * something wider instead, so what follows is a valid report of a scope
+ * nobody requested. Honoured requests are published too, with
+ * `status: "applied"`, so an absent object means "nothing was asked for",
+ * never "nothing failed". See [`crate::RequestOutcomes`].
+ */
+request_outcomes?: (RequestOutcomes | null)
+/**
+ * `_meta` block. A `--format json` run of the CLI always sets
+ * `telemetry.analysis_run_id`. With `--explain`, it also holds one block
+ * for each section.
+ */
+_meta?: (CombinedMeta | null)
+duplication?: CombinedDuplicationSectionSummary
+health?: HealthReportSectionSummary
+/**
+ * Workspace-discovery, source-discovery, and analysis-stage diagnostics
+ * for the run (issue #2366). See `CheckOutput::workspace_diagnostics` for
+ * the full contract: root-relative paths, omitted when empty. The
+ * combined envelope carries them here rather than inside a section, so a
+ * run that skips a section (`--skip-analyses dead-code`, `--only-analyses health`,
+ * `--only-analyses duplication`) still reports every diagnostic its analyses recorded.
+ */
+workspace_diagnostics?: WorkspaceDiagnostic[]
+/**
+ * Output discriminator. The root envelope always has the value `combined`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "combined"
+summary: RuleSummary
+dead_code?: DeadCodeCounts
+architecture?: {
+schema_version: 1
+total_findings: number
+summary: RuleSummary
+}
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+})
+export type CombinedOutputSummary1 = {
+[k: string]: unknown
+}
 export type FeatureFlagsSchemaVersion = 1
 /**
  * Feature flag kind values emitted in JSON.
@@ -15228,6 +15294,9 @@ gate_outcomes?: (GateOutcomes | null)
  * and rule definitions.
  */
 _meta?: (Meta | null)
+dead_code?: DeadCodeCounts
+duplication?: CombinedDuplicationSectionSummary
+diff_risk?: DiffRiskCounts
 /**
  * The run notices of the audit, such as a flag without effect or an
  * environment variable whose value the run ignores. The sub-analysis
@@ -15239,12 +15308,162 @@ workspace_diagnostics?: WorkspaceDiagnostic[]
  * Output discriminator. The root envelope always has the value `audit`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "audit"
+health?: HealthReportSectionSummary
+architecture?: {
+schema_version: 1
+total_findings: number
+summary: RuleSummary
+}
 protocol_version: 1
 type_aware: {
 enabled: boolean
 version: (string | null)
 }
 exit_code: number
+}
+/**
+ * Counts without individual findings for `--summary`.
+ */
+export interface DeadCodeCounts {
+schema_version: CheckSchemaVersion
+version: ToolVersion
+elapsed_ms: ElapsedMs
+/**
+ * Total findings across all finding arrays; excludes `next_steps`.
+ */
+total_findings: number
+summary: DeadCodeSectionSummary
+/**
+ * The verdict of every gate this run evaluated, keyed by name. The CLI
+ * always emits it, with the command's default exit rule in it also when
+ * no flag armed a gate, so a CI integration reads the verdict instead of
+ * guessing from a process status it usually cannot see. A gate fails the
+ * build when `status` is `fail` and `enforced` is true. The typed
+ * programmatic API runs no CLI gate and leaves it absent. See
+ * [`crate::GateOutcomes`].
+ */
+gate_outcomes?: (GateOutcomes | null)
+/**
+ * Every narrowing or shaping request this run received, keyed by name,
+ * absent when it was asked for nothing. An entry whose `status` is not
+ * `applied` means the run could not do what it was asked and reported
+ * something wider instead, so what follows is a valid report of a scope
+ * nobody requested. Honoured requests are published too, with
+ * `status: "applied"`, so an absent object means "nothing was asked for",
+ * never "nothing failed". See [`crate::RequestOutcomes`].
+ */
+request_outcomes?: (RequestOutcomes | null)
+/**
+ * `_meta` block. A `--format json` run of the CLI always sets
+ * `telemetry.analysis_run_id`. With `--explain`, it also holds the docs
+ * URL and the rule definitions.
+ */
+_meta?: (Meta | null)
+/**
+ * Non-fatal diagnostics about the project itself, from all three stages
+ * that record them (issue #473):
+ *
+ * - workspace discovery, at config load: `undeclared-workspace`,
+ *   `malformed-package-json`, `glob-matched-no-package-json`,
+ *   `workspace-glob-outside-root`, `workspace-pattern-dir-missing`,
+ *   `nested-project-root`, `malformed-tsconfig`,
+ *   `tsconfig-reference-dir-missing`;
+ * - source discovery, during the file walk: `skipped-large-file`,
+ *   `skipped-minified-file`, `skipped-source-dotdir`,
+ *   `excluded-by-default-ignore`, `source-read-failure`,
+ *   `source-parse-degraded`, `source-nesting-too-deep`;
+ * - dead-code analysis, from the dependency-catalog and override
+ *   detectors: `malformed-pnpm-workspace-yaml`,
+ *   `bun-lockb-override-resolution-skipped`;
+ * - framework plugins, while they read their own build configs:
+ *   `plugin-config-unreadable`, `plugin-effect-not-modeled`;
+ * - the dead-code result, for config patterns that matched nothing:
+ *   `ignore-dependencies-glob-unmatched`,
+ *   `ignore-findings-pattern-unmatched`.
+ *
+ * Analysis-stage and plugin-stage kinds therefore reach only the envelopes
+ * whose run includes a dead-code analyze pass, never a standalone
+ * `fallow duplication --format json`. `path` is project-root-relative with
+ * forward slashes; the array is omitted when empty. The same list is
+ * repeated on each top-level command's envelope so single-command
+ * consumers see it without having to look at a separate top-level field.
+ *
+ * A diagnostic here is advisory and never withholds a finding. Where an
+ * entry reports a source file this run never fully analyzed
+ * (`source-parse-degraded`, `source-nesting-too-deep`,
+ * `source-read-failure`, `skipped-large-file`, `skipped-minified-file`,
+ * `skipped-source-dotdir`) it can distort a verdict, so the affected
+ * `unused_files[]`, `unused_exports[]`, and dependency entries
+ * additionally carry the caveat themselves in their own
+ * optional `reachability_caveats[]` array, and a reader who never scrolls
+ * back up to this list still sees it. `fallow fix` reads the same array
+ * and withholds the removal while a caveat stands.
+ *
+ * `excluded-by-default-ignore` is the one source-discovery kind that
+ * reports unseen files without raising a caveat. It names a built-in
+ * ignore pattern (`** /dist/**`, `** /build/**`, `** /coverage/**`, or one
+ * of the four minified-bundle globs) that removed candidate source files
+ * from the walk, which is designed behavior on generated output rather
+ * than a degraded run, so it is advisory only and no finding inherits it.
+ * One entry per pattern, never per file, so the array stays bounded on a
+ * project of any size. Gitignored trees are pruned before the walk sees
+ * them and count zero, and `** /node_modules/**` is never reported:
+ * installed dependencies are not the first-party source the kind is
+ * about.
+ */
+workspace_diagnostics?: WorkspaceDiagnostic[]
+/**
+ * Output discriminator. The root envelope always has the value `dead-code`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "dead-code"
+}
+/**
+ * Counts without individual findings for `--summary`.
+ */
+export interface CombinedDuplicationSectionSummary {
+schema_version: DuplicationSectionSchemaVersion
+stats: DuplicationStats
+summary: RuleSummary
+}
+export interface DiffRiskCounts {
+total_findings: number
+}
+/**
+ * Counts without individual findings for `--summary`.
+ */
+export interface HealthReportSectionSummary {
+schema_version: HealthSchemaVersion
+summary: HealthSummary
+/**
+ * Project-wide vital signs (always computed from available data).
+ */
+vital_signs?: (VitalSigns | null)
+/**
+ * Project-wide health score. A plain `fallow health` run prints it. A run
+ * that selects sections prints it only with `--score`, `--min-score` or
+ * `--trend`.
+ */
+health_score?: (HealthScore | null)
+coverage_gaps?: CoverageGapCounts
+/**
+ * Hotspot analysis summary.
+ *
+ * Set whenever the run measured churn, which needs readable git history;
+ * `--hotspots` adds the per-file [`hotspots`](Self::hotspots) listing
+ * beside it rather than gating this summary.
+ */
+hotspot_summary?: (HotspotSummary | null)
+runtime_coverage?: RuntimeCoverageCounts
+/**
+ * Health trend comparison against a previous snapshot (only set with `--trend`).
+ */
+health_trend?: (HealthTrend | null)
+}
+export interface CoverageGapCounts {
+summary: CoverageGapSummary
+}
+export interface RuntimeCoverageCounts {
+summary: RuntimeCoverageSummary
 }
 /**
  * Envelope emitted by `fallow explain <rule> --format json`.
@@ -18127,6 +18346,30 @@ schema_version: HealthSchemaVersion
 version: ToolVersion
 elapsed_ms: ElapsedMs
 summary: HealthSummary
+/**
+ * Project-wide vital signs (always computed from available data).
+ */
+vital_signs?: (VitalSigns | null)
+/**
+ * Project-wide health score. A plain `fallow health` run prints it. A run
+ * that selects sections prints it only with `--score`, `--min-score` or
+ * `--trend`.
+ */
+health_score?: (HealthScore | null)
+coverage_gaps?: CoverageGapCounts
+/**
+ * Hotspot analysis summary.
+ *
+ * Set whenever the run measured churn, which needs readable git history;
+ * `--hotspots` adds the per-file [`hotspots`](Self::hotspots) listing
+ * beside it rather than gating this summary.
+ */
+hotspot_summary?: (HotspotSummary | null)
+runtime_coverage?: RuntimeCoverageCounts
+/**
+ * Health trend comparison against a previous snapshot (only set with `--trend`).
+ */
+health_trend?: (HealthTrend | null)
 /**
  * Grouping mode when `--group-by` was passed.
  */
@@ -22050,6 +22293,7 @@ total_flags: number
  * change.
  */
 workspace_diagnostics?: WorkspaceDiagnostic[]
+retirement?: FlagRetirementCounts
 /**
  * `_meta` block; see [`FeatureFlagsMeta`].
  */
@@ -22064,6 +22308,9 @@ enabled: boolean
 version: (string | null)
 }
 exit_code: number
+}
+export interface FlagRetirementCounts {
+summary: RetirementSummary
 }
 /**
  * Complete `fallow audit --brief --format json` wire envelope.
@@ -23637,10 +23884,18 @@ summary: AuditSummary
  * Optional metric definitions and local telemetry correlation metadata.
  */
 _meta?: (Meta | null)
+dead_code?: DeadCodeCounts
+duplication?: CombinedDuplicationSectionSummary
 /**
  * Output discriminator. The root envelope always has the value `audit-brief`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "audit-brief"
+health?: HealthReportSectionSummary
+architecture?: {
+schema_version: 1
+total_findings: number
+summary: RuleSummary
+}
 protocol_version: 1
 type_aware: {
 enabled: boolean

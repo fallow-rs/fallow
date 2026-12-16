@@ -526,17 +526,10 @@ fn ci_output_flags(tokens: &[Token<'_>]) -> &'static str {
     }
 }
 
-/// Security honors the option in 3.59. Flags and audit ignore it even in
-/// human output. For other commands an explicit format overrides `--ci`.
-fn remove_summary(tokens: &[Token<'_>]) -> bool {
-    if !tokens.iter().any(|token| token.text == "--summary") {
-        return false;
-    }
-    match first_subcommand(tokens).map(|i| tokens[i].text) {
-        Some("security") => return false,
-        Some("flags" | "audit" | "decision-surface") => return true,
-        _ => {}
-    }
+pub(super) const SUMMARY_NOTE: &str = "Check the output format. With `--summary`, v4 exits 2 for formats other than human and JSON, including SARIF, CodeClimate, GitHub annotations, GitHub summary and review formats. Keep the flag for security in human or JSON output and for other human analyses except flags and audit";
+
+/// An explicit format overrides the SARIF default of `--ci`.
+fn summary_format<'a>(tokens: &[Token<'a>]) -> &'a str {
     let mut format = None;
     for (index, token) in tokens.iter().enumerate() {
         let word = token.text;
@@ -550,10 +543,29 @@ fn remove_summary(tokens: &[Token<'_>]) -> bool {
             format = Some(value.trim_start_matches('='));
         }
     }
-    format.map_or_else(
-        || tokens.iter().any(|token| token.text == "--ci"),
-        |value| value.trim_matches(['\'', '"']) != "human",
-    )
+    if let Some(value) = format {
+        value.trim_matches(['\'', '"'])
+    } else if tokens.iter().any(|token| token.text == "--ci") {
+        "sarif"
+    } else {
+        "human"
+    }
+}
+
+/// Keep the option only where 3.59 returned counts.
+fn remove_summary(tokens: &[Token<'_>]) -> bool {
+    if !tokens.iter().any(|token| token.text == "--summary") {
+        return false;
+    }
+    let format = summary_format(tokens);
+    match first_word(tokens).map(|i| tokens[i].text) {
+        Some("security") => !matches!(format, "human" | "json"),
+        None
+        | Some("dead-code" | "check" | "architecture" | "dupes" | "duplication" | "health") => {
+            format != "human"
+        }
+        _ => true,
+    }
 }
 
 fn summary_changes(line: &str, tokens: &[Token<'_>]) -> Vec<Change> {
@@ -1026,9 +1038,7 @@ fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool)
 
 fn variable_notice(invocation: &str, args: &[Token<'_>]) -> String {
     if remove_summary(options_part(args)) {
-        format!(
-            "Check the format of `{invocation}` by hand. Remove `--summary` for flags, audit and non-human formats except security to keep the 3.59 report"
-        )
+        format!("`{invocation}` uses a variable. {SUMMARY_NOTE}")
     } else {
         format!("`{invocation}` uses a shell or workflow variable. Check its flags by hand")
     }

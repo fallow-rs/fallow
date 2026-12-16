@@ -708,6 +708,9 @@ fn print_flags_result(input: FlagsRenderInput<'_>) {
             ) =>
         {
             outln!("Feature flags: {}", flags.len());
+            if let Some(report) = retirement {
+                outln!("Retirement candidates: {}", report.summary.candidates);
+            }
         }
         OutputFormat::Human => {
             print_flags_human(flags, config, elapsed, opts.quiet, files_scanned);

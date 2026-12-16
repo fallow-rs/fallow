@@ -790,6 +790,9 @@ pub fn rejected_option(
         let (support, decided_by) = if decisions {
             let support = match row.option {
                 "--report-only" | "--type-aware-project" => Support::Supported,
+                "--summary" => Support::Rejected {
+                    message: "Use --summary with the audit report or --brief. Remove --summary for --decisions.",
+                },
                 _ => row.default,
             };
             (support, "audit --decisions")

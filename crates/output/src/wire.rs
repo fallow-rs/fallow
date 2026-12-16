@@ -527,6 +527,18 @@ pub const SUMMARY_FIELDS: &[&str] = &[
     "total_findings",
     "total_flags",
     "summary",
+    "health_score",
+    "health_trend",
+    "vital_signs",
+    "hotspot_summary",
+    "coverage_gaps",
+    "runtime_coverage",
+    "retirement",
+    "dead_code",
+    "architecture",
+    "duplication",
+    "health",
+    "diff_risk",
     "stats",
     "clone_groups_shown",
     "clone_groups_omitted",
@@ -557,13 +569,39 @@ pub fn retain_summary(report: &mut Value) {
     {
         return;
     }
-    if let Some(fields) = report.as_object_mut() {
-        fields.retain(|name, _| SUMMARY_FIELDS.contains(&name.as_str()));
-        if let Some(meta) = fields.get_mut("_meta").and_then(Value::as_object_mut) {
-            meta.retain(|key, _| key == "telemetry");
-            if meta.is_empty() {
-                fields.remove("_meta");
+    retain_counts(report);
+}
+
+fn retain_counts(report: &mut Value) {
+    let Some(fields) = report.as_object_mut() else {
+        return;
+    };
+    fields.retain(|name, _| SUMMARY_FIELDS.contains(&name.as_str()));
+    for (name, section) in fields.iter_mut() {
+        match name.as_str() {
+            "dead_code" | "architecture" | "duplication" | "health" => retain_counts(section),
+            "coverage_gaps" | "runtime_coverage" | "retirement" => {
+                if let Some(block) = section.as_object_mut() {
+                    block.retain(|key, _| key == "summary");
+                }
             }
+            "vital_signs" => {
+                if let Some(metrics) = section.as_object_mut() {
+                    metrics.remove("top_render_fan_in");
+                }
+            }
+            "diff_risk" => {
+                if let Some(rows) = section.get("findings").and_then(Value::as_array) {
+                    *section = json!({"total_findings": rows.len()});
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(meta) = fields.get_mut("_meta").and_then(Value::as_object_mut) {
+        meta.retain(|key, _| key == "telemetry");
+        if meta.is_empty() {
+            fields.remove("_meta");
         }
     }
 }

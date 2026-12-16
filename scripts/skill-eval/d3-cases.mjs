@@ -131,7 +131,7 @@ const tasks = [
     "file impact",
     "What is the transitive impact of changing src/utils.ts? Get the impact closure.",
     ["impact_closure", { path: utils }],
-    ["inspect", { kind: "impact-closure", path: utils }],
+    ["inspect", { kind: "impact-closure", file: utils }],
     traceWith("seed"),
   ),
   task(

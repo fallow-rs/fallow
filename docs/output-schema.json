@@ -10480,7 +10480,14 @@
           "description": "Bare `fallow --format json` (combined dead code, architecture, duplication and health).\nRequired `schema_version`, `version`, and `elapsed_ms`, with optional\n`dead_code`, `architecture`, `duplication` and `health` subreports.",
           "allOf": [
             {
-              "$ref": "#/definitions/CombinedOutput"
+              "oneOf": [
+                {
+                  "$ref": "#/definitions/CombinedOutput"
+                },
+                {
+                  "$ref": "#/definitions/CombinedOutputSummary"
+                }
+              ]
             },
             {
               "type": "object",
@@ -56351,6 +56358,392 @@
       ],
       "description": "Exact-symbol impact and targeted-test recommendation."
     },
+    "HealthReportSectionSummary": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "description": "Health output schema version of the section body.",
+          "$ref": "#/definitions/HealthSchemaVersion"
+        },
+        "summary": {
+          "description": "Summary statistics.",
+          "$ref": "#/definitions/HealthSummary"
+        },
+        "vital_signs": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/VitalSigns"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Project-wide vital signs (always computed from available data)."
+        },
+        "health_score": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/HealthScore"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Project-wide health score. A plain `fallow health` run prints it. A run\nthat selects sections prints it only with `--score`, `--min-score` or\n`--trend`."
+        },
+        "coverage_gaps": {
+          "$ref": "#/definitions/CoverageGapCounts"
+        },
+        "hotspot_summary": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/HotspotSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Hotspot analysis summary.\n\nSet whenever the run measured churn, which needs readable git history;\n`--hotspots` adds the per-file [`hotspots`](Self::hotspots) listing\nbeside it rather than gating this summary."
+        },
+        "runtime_coverage": {
+          "$ref": "#/definitions/RuntimeCoverageCounts"
+        },
+        "health_trend": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/HealthTrend"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Health trend comparison against a previous snapshot (only set with `--trend`)."
+        }
+      },
+      "required": [
+        "schema_version",
+        "summary"
+      ],
+      "description": "Counts without individual findings for `--summary`.",
+      "not": {
+        "required": [
+          "findings"
+        ]
+      }
+    },
+    "CombinedDuplicationSectionSummary": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "description": "Duplication output schema version of the section body: the version of\nthe standalone `duplication` envelope.",
+          "$ref": "#/definitions/DuplicationSectionSchemaVersion"
+        },
+        "stats": {
+          "description": "Aggregate duplication statistics.",
+          "$ref": "#/definitions/DuplicationStats"
+        },
+        "summary": {
+          "$ref": "#/definitions/RuleSummary"
+        }
+      },
+      "required": [
+        "schema_version",
+        "stats",
+        "summary"
+      ],
+      "description": "Counts without individual findings for `--summary`.",
+      "not": {
+        "required": [
+          "findings"
+        ]
+      }
+    },
+    "DeadCodeCounts": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "description": "Dead-code output schema version; currently [`CHECK_SCHEMA_VERSION`].",
+          "$ref": "#/definitions/CheckSchemaVersion"
+        },
+        "version": {
+          "description": "Fallow CLI version that produced this output.",
+          "$ref": "#/definitions/ToolVersion"
+        },
+        "elapsed_ms": {
+          "description": "Wall-clock analysis duration in milliseconds.",
+          "$ref": "#/definitions/ElapsedMs"
+        },
+        "total_findings": {
+          "type": "integer",
+          "description": "Total findings across all finding arrays; excludes `next_steps`."
+        },
+        "summary": {
+          "$ref": "#/definitions/DeadCodeSectionSummary"
+        },
+        "gate_outcomes": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/GateOutcomes"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The verdict of every gate this run evaluated, keyed by name. The CLI\nalways emits it, with the command's default exit rule in it also when\nno flag armed a gate, so a CI integration reads the verdict instead of\nguessing from a process status it usually cannot see. A gate fails the\nbuild when `status` is `fail` and `enforced` is true. The typed\nprogrammatic API runs no CLI gate and leaves it absent. See\n[`crate::GateOutcomes`]."
+        },
+        "request_outcomes": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/RequestOutcomes"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Every narrowing or shaping request this run received, keyed by name,\nabsent when it was asked for nothing. An entry whose `status` is not\n`applied` means the run could not do what it was asked and reported\nsomething wider instead, so what follows is a valid report of a scope\nnobody requested. Honoured requests are published too, with\n`status: \"applied\"`, so an absent object means \"nothing was asked for\",\nnever \"nothing failed\". See [`crate::RequestOutcomes`]."
+        },
+        "_meta": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Meta"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`_meta` block. A `--format json` run of the CLI always sets\n`telemetry.analysis_run_id`. With `--explain`, it also holds the docs\nURL and the rule definitions."
+        },
+        "workspace_diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/WorkspaceDiagnostic"
+          },
+          "description": "Non-fatal diagnostics about the project itself, from all three stages\nthat record them (issue #473):\n\n- workspace discovery, at config load: `undeclared-workspace`,\n  `malformed-package-json`, `glob-matched-no-package-json`,\n  `workspace-glob-outside-root`, `workspace-pattern-dir-missing`,\n  `nested-project-root`, `malformed-tsconfig`,\n  `tsconfig-reference-dir-missing`;\n- source discovery, during the file walk: `skipped-large-file`,\n  `skipped-minified-file`, `skipped-source-dotdir`,\n  `excluded-by-default-ignore`, `source-read-failure`,\n  `source-parse-degraded`, `source-nesting-too-deep`;\n- dead-code analysis, from the dependency-catalog and override\n  detectors: `malformed-pnpm-workspace-yaml`,\n  `bun-lockb-override-resolution-skipped`;\n- framework plugins, while they read their own build configs:\n  `plugin-config-unreadable`, `plugin-effect-not-modeled`;\n- the dead-code result, for config patterns that matched nothing:\n  `ignore-dependencies-glob-unmatched`,\n  `ignore-findings-pattern-unmatched`.\n\nAnalysis-stage and plugin-stage kinds therefore reach only the envelopes\nwhose run includes a dead-code analyze pass, never a standalone\n`fallow duplication --format json`. `path` is project-root-relative with\nforward slashes; the array is omitted when empty. The same list is\nrepeated on each top-level command's envelope so single-command\nconsumers see it without having to look at a separate top-level field.\n\nA diagnostic here is advisory and never withholds a finding. Where an\nentry reports a source file this run never fully analyzed\n(`source-parse-degraded`, `source-nesting-too-deep`,\n`source-read-failure`, `skipped-large-file`, `skipped-minified-file`,\n`skipped-source-dotdir`) it can distort a verdict, so the affected\n`unused_files[]`, `unused_exports[]`, and dependency entries\nadditionally carry the caveat themselves in their own\noptional `reachability_caveats[]` array, and a reader who never scrolls\nback up to this list still sees it. `fallow fix` reads the same array\nand withholds the removal while a caveat stands.\n\n`excluded-by-default-ignore` is the one source-discovery kind that\nreports unseen files without raising a caveat. It names a built-in\nignore pattern (`**/dist/**`, `**/build/**`, `**/coverage/**`, or one\nof the four minified-bundle globs) that removed candidate source files\nfrom the walk, which is designed behavior on generated output rather\nthan a degraded run, so it is advisory only and no finding inherits it.\nOne entry per pattern, never per file, so the array stays bounded on a\nproject of any size. Gitignored trees are pruned before the walk sees\nthem and count zero, and `**/node_modules/**` is never reported:\ninstalled dependencies are not the first-party source the kind is\nabout."
+        },
+        "kind": {
+          "type": "string",
+          "const": "dead-code",
+          "description": "Output discriminator. The root envelope always has the value `dead-code`. An envelope nested in another envelope has no `kind`."
+        }
+      },
+      "required": [
+        "schema_version",
+        "version",
+        "elapsed_ms",
+        "total_findings",
+        "summary"
+      ],
+      "description": "Counts without individual findings for `--summary`.",
+      "title": "fallow dead-code --format json",
+      "not": {
+        "required": [
+          "findings"
+        ]
+      }
+    },
+    "CoverageGapCounts": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "$ref": "#/definitions/CoverageGapSummary"
+        }
+      },
+      "required": [
+        "summary"
+      ]
+    },
+    "RuntimeCoverageCounts": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "$ref": "#/definitions/RuntimeCoverageSummary"
+        }
+      },
+      "required": [
+        "summary"
+      ]
+    },
+    "FlagRetirementCounts": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "$ref": "#/definitions/RetirementSummary"
+        }
+      },
+      "required": [
+        "summary"
+      ]
+    },
+    "DiffRiskCounts": {
+      "type": "object",
+      "properties": {
+        "total_findings": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "total_findings"
+      ]
+    },
+    "CombinedOutputSummary": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "$ref": "#/definitions/CombinedSchemaVersion"
+        },
+        "version": {
+          "description": "Fallow CLI version that produced this output.",
+          "$ref": "#/definitions/ToolVersion"
+        },
+        "elapsed_ms": {
+          "description": "Wall-clock analysis duration in milliseconds.",
+          "$ref": "#/definitions/ElapsedMs"
+        },
+        "gate_outcomes": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/GateOutcomes"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The verdict of every gate this run evaluated, keyed by name. The CLI\nalways emits it, with the default exit rule of each section that ran\n(`error-severity-findings`, `duplication-findings`, `health-findings`). A coverage rule\nat `error` adds `health-coverage-gaps`. Every format exits 1 if any\nenforced gate fails. `--fail-on-findings` and `--ci` promote warnings\nto errors. `--report-only`\nkeeps the verdicts and sets `enforced` to false for every gate.\nThe typed programmatic API leaves this field absent. See [`crate::GateOutcomes`]."
+        },
+        "request_outcomes": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/RequestOutcomes"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Every narrowing or shaping request this run received, keyed by name,\nabsent when it was asked for nothing. An entry whose `status` is not\n`applied` means the run could not do what it was asked and reported\nsomething wider instead, so what follows is a valid report of a scope\nnobody requested. Honoured requests are published too, with\n`status: \"applied\"`, so an absent object means \"nothing was asked for\",\nnever \"nothing failed\". See [`crate::RequestOutcomes`]."
+        },
+        "_meta": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CombinedMeta"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`_meta` block. A `--format json` run of the CLI always sets\n`telemetry.analysis_run_id`. With `--explain`, it also holds one block\nfor each section."
+        },
+        "duplication": {
+          "$ref": "#/definitions/CombinedDuplicationSectionSummary"
+        },
+        "health": {
+          "$ref": "#/definitions/HealthReportSectionSummary"
+        },
+        "workspace_diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/WorkspaceDiagnostic"
+          },
+          "description": "Workspace-discovery, source-discovery, and analysis-stage diagnostics\nfor the run (issue #2366). See `CheckOutput::workspace_diagnostics` for\nthe full contract: root-relative paths, omitted when empty. The\ncombined envelope carries them here rather than inside a section, so a\nrun that skips a section (`--skip-analyses dead-code`, `--only-analyses health`,\n`--only-analyses duplication`) still reports every diagnostic its analyses recorded."
+        },
+        "kind": {
+          "type": "string",
+          "const": "combined",
+          "description": "Output discriminator. The root envelope always has the value `combined`. An envelope nested in another envelope has no `kind`."
+        },
+        "summary": {
+          "$ref": "#/definitions/RuleSummary"
+        },
+        "dead_code": {
+          "$ref": "#/definitions/DeadCodeCounts"
+        },
+        "architecture": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "const": 1
+            },
+            "total_findings": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "summary": {
+              "$ref": "#/definitions/RuleSummary"
+            }
+          },
+          "required": [
+            "schema_version",
+            "total_findings",
+            "summary"
+          ],
+          "not": {
+            "required": [
+              "findings"
+            ]
+          }
+        },
+        "protocol_version": {
+          "type": "integer",
+          "const": 1
+        },
+        "type_aware": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "enabled",
+            "version"
+          ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        }
+      },
+      "required": [
+        "schema_version",
+        "version",
+        "elapsed_ms",
+        "summary",
+        "protocol_version",
+        "type_aware",
+        "exit_code"
+      ],
+      "title": "fallow --format json (bare, combined)",
+      "description": "Counts without individual findings for `--summary`.",
+      "anyOf": [
+        {
+          "required": [
+            "dead_code"
+          ]
+        },
+        {
+          "required": [
+            "architecture"
+          ]
+        },
+        {
+          "required": [
+            "health"
+          ]
+        },
+        {
+          "required": [
+            "duplication"
+          ]
+        }
+      ]
+    },
     "CheckOutputSummary": {
       "type": "object",
       "properties": {
@@ -56979,6 +57372,56 @@
           "description": "Summary statistics.",
           "$ref": "#/definitions/HealthSummary"
         },
+        "vital_signs": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/VitalSigns"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Project-wide vital signs (always computed from available data)."
+        },
+        "health_score": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/HealthScore"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Project-wide health score. A plain `fallow health` run prints it. A run\nthat selects sections prints it only with `--score`, `--min-score` or\n`--trend`."
+        },
+        "coverage_gaps": {
+          "$ref": "#/definitions/CoverageGapCounts"
+        },
+        "hotspot_summary": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/HotspotSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Hotspot analysis summary.\n\nSet whenever the run measured churn, which needs readable git history;\n`--hotspots` adds the per-file [`hotspots`](Self::hotspots) listing\nbeside it rather than gating this summary."
+        },
+        "runtime_coverage": {
+          "$ref": "#/definitions/RuntimeCoverageCounts"
+        },
+        "health_trend": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/HealthTrend"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Health trend comparison against a previous snapshot (only set with `--trend`)."
+        },
         "grouped_by": {
           "anyOf": [
             {
@@ -57116,6 +57559,9 @@
           },
           "description": "Workspace-discovery and source-discovery diagnostics for the run. See\n`CheckOutput::workspace_diagnostics` for the full contract.\n\nA flags run walks and parses the project like every other analysis, so\nit records the same discovery kinds: a `skipped-large-file`,\n`skipped-minified-file`, or `source-read-failure` file was never\nscanned for flags, a `source-parse-degraded` file was scanned from a\npartial module, and a `source-nesting-too-deep` file was not scanned. Each is a reason a flag can be missing from\n`feature_flags[]`, which is exactly what a consumer reading a\nzero-result run needs to know. The analysis-stage kinds appear here\ntoo: the scan correlates flags with dead exports, so it runs the\ndead-code analyze pass that records them.\n\nOmitted when empty, so a project with no discovery noise sees no\nchange."
         },
+        "retirement": {
+          "$ref": "#/definitions/FlagRetirementCounts"
+        },
         "_meta": {
           "anyOf": [
             {
@@ -57240,6 +57686,15 @@
           ],
           "description": "`_meta` block. A `--format json` run of the CLI always sets\n`telemetry.analysis_run_id`. With `--explain`, it also holds the metric\nand rule definitions."
         },
+        "dead_code": {
+          "$ref": "#/definitions/DeadCodeCounts"
+        },
+        "duplication": {
+          "$ref": "#/definitions/CombinedDuplicationSectionSummary"
+        },
+        "diff_risk": {
+          "$ref": "#/definitions/DiffRiskCounts"
+        },
         "workspace_diagnostics": {
           "type": "array",
           "items": {
@@ -57251,6 +57706,29 @@
           "type": "string",
           "const": "audit",
           "description": "Output discriminator. The root envelope always has the value `audit`. An envelope nested in another envelope has no `kind`."
+        },
+        "health": {
+          "$ref": "#/definitions/HealthReportSectionSummary"
+        },
+        "architecture": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "const": 1
+            },
+            "total_findings": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "summary": {
+              "$ref": "#/definitions/RuleSummary"
+            }
+          },
+          "required": [
+            "schema_version",
+            "total_findings",
+            "summary"
+          ]
         },
         "protocol_version": {
           "type": "integer",
@@ -57353,10 +57831,39 @@
           ],
           "description": "Optional metric definitions and local telemetry correlation metadata."
         },
+        "dead_code": {
+          "$ref": "#/definitions/DeadCodeCounts"
+        },
+        "duplication": {
+          "$ref": "#/definitions/CombinedDuplicationSectionSummary"
+        },
         "kind": {
           "type": "string",
           "const": "audit-brief",
           "description": "Output discriminator. The root envelope always has the value `audit-brief`. An envelope nested in another envelope has no `kind`."
+        },
+        "health": {
+          "$ref": "#/definitions/HealthReportSectionSummary"
+        },
+        "architecture": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "const": 1
+            },
+            "total_findings": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "summary": {
+              "$ref": "#/definitions/RuleSummary"
+            }
+          },
+          "required": [
+            "schema_version",
+            "total_findings",
+            "summary"
+          ]
         },
         "protocol_version": {
           "type": "integer",

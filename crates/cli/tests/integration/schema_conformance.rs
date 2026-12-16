@@ -242,7 +242,16 @@ fn cli_json_documents_conform_to_output_schema() {
             vec!["architecture", "--group-by", "directory"],
         ),
         ("health", vec!["health"]),
+        ("health", vec!["health", "--group-by", "directory"]),
         ("duplication", vec!["duplication"]),
+        (
+            "duplication",
+            vec!["duplication", "--group-by", "directory"],
+        ),
+        (
+            "feature-flags",
+            vec!["flags", "--retirement", "--flag-age", "off"],
+        ),
         ("feature-flags", vec!["flags"]),
         ("security", vec!["security"]),
         ("audit", vec!["audit", "--base", "HEAD"]),

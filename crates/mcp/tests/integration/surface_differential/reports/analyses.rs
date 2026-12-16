@@ -195,19 +195,27 @@ fn security() {
         &[
             "security",
             "--candidates",
+            "--gate",
+            "new",
+            "--changed-since",
+            &run.base,
             "--skip-rules",
             "server-leaks",
             "--file",
             "src/a.ts",
         ],
         "security",
-        json!({"candidates":true,"skip_rules":["server-leaks"],"files":["src/a.ts"]}),
+        json!({"candidates":true,"gate":"new","changed_since":run.base,"skip_rules":["server-leaks"],"files":["src/a.ts"]}),
     );
     let counts = compare(
         &run,
         &[
             "security",
             "--candidates",
+            "--gate",
+            "new",
+            "--changed-since",
+            &run.base,
             "--skip-rules",
             "server-leaks",
             "--file",
@@ -215,7 +223,7 @@ fn security() {
             "--summary",
         ],
         "security",
-        json!({"candidates":true,"skip_rules":["server-leaks"],"files":["src/a.ts"],"summary":true}),
+        json!({"candidates":true,"gate":"new","changed_since":run.base,"skip_rules":["server-leaks"],"files":["src/a.ts"],"summary":true}),
     );
     assert!(full["summary"]["total_findings"].as_u64().unwrap() > 0);
     assert_eq!(
@@ -223,6 +231,8 @@ fn security() {
         full["summary"]["total_findings"]
     );
     assert!(counts.get("findings").is_none());
+    assert_eq!(counts["exit_code"], full["exit_code"]);
+    assert_eq!(counts["gate_outcomes"], full["gate_outcomes"]);
 }
 
 #[test]
@@ -422,23 +432,68 @@ fn summary_preserves_counts_and_gate_outcomes() {
         ] {
             assert_eq!(report[key], full[key], "{args:?}: {key}");
         }
-        for detail in [
-            "findings",
-            "feature_flags",
-            "dead_code",
-            "architecture",
-            "duplication",
-            "health",
-            "groups",
-            "file_scores",
-            "targets",
-            "clone_families",
-            "near_clone_groups",
-            "triage",
-            "attribution",
-            "next_steps",
+        assert_summary_fields(&report, &full);
+    }
+}
+
+fn assert_summary_fields(report: &serde_json::Value, full: &serde_json::Value) {
+    for section in ["dead_code", "architecture", "duplication", "health"] {
+        assert_eq!(
+            report[section]["summary"], full[section]["summary"],
+            "{section}"
+        );
+        assert_eq!(
+            report[section]["stats"], full[section]["stats"],
+            "{section}"
+        );
+        assert!(report[section].get("findings").is_none(), "{section}");
+    }
+    for detail in [
+        "findings",
+        "feature_flags",
+        "groups",
+        "file_scores",
+        "targets",
+        "clone_families",
+        "near_clone_groups",
+        "triage",
+        "attribution",
+        "next_steps",
+    ] {
+        assert!(report.get(detail).is_none(), "{detail}");
+    }
+}
+
+#[test]
+fn summary_preserves_group_totals_and_health_score() {
+    let run = fixture();
+    for kind in ["dead-code", "architecture", "duplication", "health"] {
+        let args = [kind, "--group-by", "directory"];
+        let full = super::cli(&run.root, &args);
+        let counts = compare(
+            &run,
+            &[args.as_slice(), &["--summary"]].concat(),
+            "analyze",
+            json!({"kind":kind,"group_by":"directory","summary":true}),
+        );
+        assert_summary_fields(&counts, &full);
+        for key in [
+            "kind",
+            "grouped_by",
+            "summary",
+            "gate_outcomes",
+            "exit_code",
         ] {
-            assert!(report.get(detail).is_none(), "{args:?}: {detail}");
+            assert_eq!(counts[key], full[key], "{kind}: {key}");
         }
     }
+    let full = super::cli(&run.root, &["health", "--score"]);
+    let counts = compare(
+        &run,
+        &["health", "--score", "--summary"],
+        "analyze",
+        json!({"kind":"health","score":true,"summary":true}),
+    );
+    assert!(counts["health_score"]["score"].is_number());
+    assert_eq!(counts["health_score"], full["health_score"]);
 }

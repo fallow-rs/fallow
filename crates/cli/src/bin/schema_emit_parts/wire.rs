@@ -279,20 +279,80 @@ pub fn project(defs: &mut Definitions) -> Result<(), String> {
         defs[name]["properties"]["gate_outcomes"] = reference("GateOutcomes");
     }
     headers(defs);
-    for &(name, detail) in super::root_variants::SUMMARY_VARIANTS {
-        let mut summary = defs[name].clone();
-        let properties = summary["properties"]
-            .as_object_mut()
-            .ok_or_else(|| format!("{name} has no properties"))?;
-        properties.retain(|key, _| fallow_output::wire::SUMMARY_FIELDS.contains(&key.as_str()));
-        if let Some(keys) = summary["required"].as_array_mut() {
-            keys.retain(|key| {
-                key.as_str()
-                    .is_some_and(|key| fallow_output::wire::SUMMARY_FIELDS.contains(&key))
-            });
+    project_summaries(defs)
+}
+
+fn counts_schema(mut schema: Value) -> Result<Value, String> {
+    let properties = schema["properties"]
+        .as_object_mut()
+        .ok_or_else(|| "missing report properties".to_owned())?;
+    properties.retain(|key, _| fallow_output::wire::SUMMARY_FIELDS.contains(&key.as_str()));
+    for (key, name) in [
+        ("health", "HealthReportSectionSummary"),
+        ("duplication", "CombinedDuplicationSectionSummary"),
+        ("dead_code", "DeadCodeCounts"),
+        ("coverage_gaps", "CoverageGapCounts"),
+        ("runtime_coverage", "RuntimeCoverageCounts"),
+        ("retirement", "FlagRetirementCounts"),
+        ("diff_risk", "DiffRiskCounts"),
+    ] {
+        if let Some(block) = properties.get_mut(key) {
+            *block = reference(name);
         }
-        summary["description"] = json!("Counts without individual findings for `--summary`.");
-        summary["not"] = json!({"required":[detail]});
+    }
+    if let Some(architecture) = properties.get_mut("architecture") {
+        remove(architecture, "findings");
+    }
+    if let Some(keys) = schema["required"].as_array_mut() {
+        keys.retain(|key| {
+            key.as_str()
+                .is_some_and(|key| fallow_output::wire::SUMMARY_FIELDS.contains(&key))
+        });
+    }
+    schema["description"] = json!("Counts without individual findings for `--summary`.");
+    Ok(schema)
+}
+
+fn project_summaries(defs: &mut Definitions) -> Result<(), String> {
+    for (name, source) in [
+        ("HealthReportSectionSummary", "HealthReportSection"),
+        (
+            "CombinedDuplicationSectionSummary",
+            "CombinedDuplicationSection",
+        ),
+        ("DeadCodeCounts", "DeadCodeSection"),
+    ] {
+        let mut section = counts_schema(defs[source].clone())?;
+        section["not"] = json!({"required":["findings"]});
+        defs.insert(name.to_owned(), section);
+    }
+    for (name, summary) in [
+        ("CoverageGapCounts", "CoverageGapSummary"),
+        ("RuntimeCoverageCounts", "RuntimeCoverageSummary"),
+        ("FlagRetirementCounts", "RetirementSummary"),
+    ] {
+        defs.insert(
+            name.to_owned(),
+            json!({
+                "type":"object", "properties":{"summary":reference(summary)}, "required":["summary"]
+            }),
+        );
+    }
+    defs.insert("DiffRiskCounts".into(), json!({
+        "type":"object", "properties":{"total_findings":{"type":"integer","minimum":0}}, "required":["total_findings"]
+    }));
+    for &(name, detail) in super::root_variants::SUMMARY_VARIANTS {
+        let mut summary = counts_schema(defs[name].clone())?;
+        if name == "CombinedOutput" {
+            // With no sections the full schema already matches. Keep oneOf disjoint.
+            summary["anyOf"] = json!([
+                {"required":["dead_code"]}, {"required":["architecture"]},
+                {"required":["health"]}, {"required":["duplication"]}
+            ]);
+            summary["properties"]["architecture"]["not"] = json!({"required":["findings"]});
+        } else {
+            summary["not"] = json!({"required":[detail]});
+        }
         defs.insert(format!("{name}Summary"), summary);
     }
     Ok(())

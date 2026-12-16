@@ -1,4 +1,4 @@
-import type { FallowOutput } from "./output-contract";
+import type { CombinedOutput, CombinedOutputSummary, FallowOutput } from "./output-contract";
 export type { SimilarCodeAction, SimilarCodeDiagnostic, SimilarCodeGeneration, SimilarCodeSkip } from "./output-contract";
 
 export interface AnalysisOptions {
@@ -236,7 +236,9 @@ export type AnalyzeOptions =
 type DetailFields = { findings: unknown } | { feature_flags: unknown } | { attribution: unknown } | { triage: unknown };
 type AnalysisReport<K extends FallowOutput["kind"], S extends boolean> =
   S extends true ? Exclude<Report<K>, DetailFields> : Extract<Report<K>, DetailFields>;
-export function analyze(options?: CombinedOptions & { kind?: "combined" }): Promise<Report<"combined">>;
+type CombinedReport<S extends boolean> =
+  (S extends true ? CombinedOutputSummary : CombinedOutput) & { kind: "combined" };
+export function analyze<S extends boolean = false>(options?: CombinedOptions & { kind?: "combined"; summary?: S }): Promise<CombinedReport<S>>;
 export function analyze<S extends boolean = false>(options: DeadCodeOptions & { kind: "dead-code"; summary?: S }): Promise<AnalysisReport<"dead-code", S>>;
 export function analyze<S extends boolean = false>(options: ArchitectureOptions & { kind: "architecture"; summary?: S }): Promise<AnalysisReport<"architecture", S>>;
 export function analyze<S extends boolean = false>(options: DuplicationOptions & { kind: "duplication"; summary?: S }): Promise<AnalysisReport<"duplication", S>>;

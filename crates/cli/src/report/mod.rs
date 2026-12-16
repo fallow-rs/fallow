@@ -459,7 +459,10 @@ pub(crate) fn print_results(
     if let Err(code) = print_shared_state(results, ctx, output) {
         return code;
     }
-    if let Some(ref resolver) = ctx.group_by {
+    if let Some(ref resolver) = ctx.group_by
+        && !(matches!(output, OutputFormat::Human)
+            && ctx.flags.contains(ReportContextFlags::SUMMARY))
+    {
         let groups = grouping::group_analysis_results(results, ctx.root, resolver);
         return print_grouped_results(&groups, results, ctx, output, resolver);
     }
@@ -796,7 +799,10 @@ pub(crate) fn print_duplication_report(
     ctx: &ReportContext<'_>,
     output: OutputFormat,
 ) -> ExitCode {
-    if let Some(ref resolver) = ctx.group_by {
+    if let Some(ref resolver) = ctx.group_by
+        && !(matches!(output, OutputFormat::Human)
+            && ctx.flags.contains(ReportContextFlags::SUMMARY))
+    {
         let grouping = duplication_grouping::build_duplication_grouping(report, ctx.root, resolver);
         return print_grouped_duplication_report(report, &grouping, ctx, output, resolver);
     }

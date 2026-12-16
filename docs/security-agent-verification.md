@@ -8,7 +8,7 @@ The workflow uses these Fallow commands and contracts:
 - The candidate contract: fallow fills `source_kind`, `sink`, `boundary`, `severity`, and reachability context; the verifier owns `impact`.
 - `fallow security survivors --candidates fallow-security.json --verdicts verdicts.json --format json` to render verifier-retained survivors without rewriting the raw candidate output.
 - `fallow security blind-spots --format json` to group unresolved callee diagnostics into action-oriented blind-spot output.
-- The MCP `security_candidates` tool for agent edit loops that need the same JSON shape without shelling out directly.
+- The MCP `security` tool for the same scan in an editor.
 
 The default report includes `weak-crypto`, `insecure-randomness`,
 `postmessage-wildcard-origin`, `client-server-leak`, and findings with
@@ -166,15 +166,15 @@ Ask the MCP server for the same scan:
 {
   "root": "/path/to/repo",
   "surface": true,
-  "paths": ["src/routes/login.ts"]
+  "files": ["src/routes/login.ts"]
 }
 ```
 
-`surface: true` forwards `--surface` and includes the top-level `attack_surface` array. `paths` forwards repeated `--file` flags and is intended for agent edit loops, where only just-edited anchors, trace hops, or source-trace hops should be returned.
+`surface: true` forwards `--surface` and includes the top-level `attack_surface` array. Use `files` to select the files that you edited. Each entry supplies one `--file` argument. The scan matches anchors and trace hops in these files.
 
-The `security_candidates` tool returns unverified candidates. Treat it as evidence for a verification loop, not as permission to edit code. If the repository is large, raise `FALLOW_TIMEOUT_SECS` in the MCP server environment before widening scope.
+The `security` tool returns unverified candidates. Verify each candidate. The report alone does not authorize edits. If the repository is large, raise `FALLOW_TIMEOUT_SECS` in the MCP server environment before widening scope.
 
-MCP intentionally does not run `security survivors`: that renderer joins two local files supplied by the caller and does not need repository access. Use the CLI for survivor rendering, and use MCP `security_candidates` for the read-only candidate scan inside agent edit loops.
+Use the CLI for `security survivors`. It joins two local files and needs no repository access. Use the MCP `security` tool for a read-only candidate scan.
 
 ## Verifier Packet
 

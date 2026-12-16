@@ -24,7 +24,13 @@ async function consume() {
   const flagCount: number = flags.total_flags;
   const auditCounts = await audit({ summary: true });
   void [total, flagCount, auditCounts.verdict];
-  const combined: "combined" = (await analyze()).kind;
+  const combinedReport = await analyze();
+  const combined: "combined" = combinedReport.kind;
+  void combinedReport.health?.findings;
+  const combinedCounts = await analyze({ summary: true });
+  void combinedCounts.health?.health_score?.score;
+  // @ts-expect-error A section in a combined summary omits its findings.
+  void combinedCounts.health?.findings;
   const review: "audit" = (await audit({ onlyAnalyses: ["dead-code"] })).kind;
   const brief = await audit({ view: "brief" });
   const { files, exit_code, type_aware } = await guard({ files: ["src/main.ts"] });

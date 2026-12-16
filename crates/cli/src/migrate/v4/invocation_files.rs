@@ -426,9 +426,6 @@ impl CommandMode {
             (key.key == command).then(|| key.value.to_owned())
         });
         let selected = selected.as_deref();
-        if selected == Some("security") {
-            return;
-        }
         let unknown = shared
             || selected.is_some_and(dynamic_value)
             || (selected.is_none() && args == "FALLOW_ARGS");
@@ -446,7 +443,7 @@ impl CommandMode {
                 continue;
             }
             if unknown || dynamic_value(key.value) {
-                notes.push((index + 1, "Check the command and format by hand. Keep `--summary` for security. Remove it for flags, audit and non-human output to keep the 3.59 report".to_owned()));
+                notes.push((index + 1, super::invocations::SUMMARY_NOTE.to_owned()));
                 continue;
             }
             let value =
@@ -531,7 +528,10 @@ impl CommandMode {
             && !command.contains("--output")
             && !command.contains(" -f")
         {
-            result.notices.push("Check `FALLOW_FORMAT` for this command. Keep `--summary` for security. Remove it for flags, audit and non-human output to keep the 3.59 report.".to_owned());
+            result.notices.push(format!(
+                "Check `FALLOW_FORMAT` for this command. {}.",
+                super::invocations::SUMMARY_NOTE
+            ));
         }
         if self.format_from_env
             && command.contains("--ci")

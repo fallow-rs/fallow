@@ -325,6 +325,21 @@ fn audit_project() -> tempfile::TempDir {
 }
 
 #[test]
+fn grouped_human_summaries_omit_the_individual_rows() {
+    let dir = project(WARN_RULES);
+    for command in ["dead-code", "architecture", "duplication", "health"] {
+        let regular = run_human(Some(command), dir.path(), &["--summary", "--quiet"]);
+        let grouped = run_human(
+            Some(command),
+            dir.path(),
+            &["--summary", "--quiet", "--group-by", "directory"],
+        );
+        assert_eq!(grouped.stdout, regular.stdout, "{command}");
+        assert!(!grouped.stdout.contains("src/lib.ts"), "{command}");
+    }
+}
+
+#[test]
 fn human_summaries_omit_flags_and_audit_details() {
     let dir = audit_project();
     let root = dir.path();
@@ -333,11 +348,16 @@ fn human_summaries_omit_flags_and_audit_details() {
         "src/flags.ts",
         "if (process.env.FEATURE_ALPHA) { console.log(1); }\n",
     );
-    let flags = run_human(Some("flags"), root, &["--summary"]);
+    let flags = run_human(
+        Some("flags"),
+        root,
+        &["--summary", "--retirement", "--flag-age", "off"],
+    );
     assert_exit(&flags, 0);
     let text = format!("{}{}", flags.stdout, flags.stderr);
     assert!(text.contains("Feature flags: 1"), "{text}");
     assert!(!text.contains("FEATURE_ALPHA"), "{text}");
+    assert!(text.contains("Retirement candidates:"), "{text}");
     let audit = run_human(
         Some("audit"),
         root,
