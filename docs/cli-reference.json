@@ -27366,8 +27366,8 @@
         "health": "fallow health --format json --quiet"
       },
       "key_params": [
-        "summary",
         "kind",
+        "summary",
         "files",
         "only_rules",
         "skip_rules",
@@ -27395,8 +27395,8 @@
         "report": "fallow audit --format json --quiet"
       },
       "key_params": [
-        "summary",
         "view",
+        "summary",
         "base",
         "only_analyses",
         "skip_analyses",

@@ -231,8 +231,8 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
             ("flags", "fallow flags --format json --quiet"),
         ],
         key_params: &[
-            "summary",
             "kind",
+            "summary",
             "files",
             "only_rules",
             "skip_rules",
@@ -263,8 +263,8 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
             ),
         ],
         key_params: &[
-            "summary",
             "view",
+            "summary",
             "base",
             "only_analyses",
             "skip_analyses",

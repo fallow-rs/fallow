@@ -17,8 +17,8 @@ Set `findings_gate: false` to keep explicit gates active and report default verd
 <!-- generated:mcp-tools:start -->
 | Tool | Kind | License | CLI fallback | Key params | Description |
 |---|---|---|---|---|---|
-| `analyze` | analysis | free | `fallow --format json --quiet` | `summary`, `kind`, `files`, `only_rules`, `skip_rules`, `only_analyses`, `skip_analyses`, `changed_since`, `findings_gate`, `fail_on_findings`, `report_only` | Find unused exports, duplicate code, import cycles, complexity hotspots or feature flags. |
-| `audit` | analysis | free | `fallow audit --format json --quiet` | `summary`, `view`, `base`, `only_analyses`, `skip_analyses`, `findings_gate`, `fail_on_findings`, `report_only` | Review a diff and check gates against a Git base. |
+| `analyze` | analysis | free | `fallow --format json --quiet` | `kind`, `summary`, `files`, `only_rules`, `skip_rules`, `only_analyses`, `skip_analyses`, `changed_since`, `findings_gate`, `fail_on_findings`, `report_only` | Find unused exports, duplicate code, import cycles, complexity hotspots or feature flags. |
+| `audit` | analysis | free | `fallow audit --format json --quiet` | `view`, `summary`, `base`, `only_analyses`, `skip_analyses`, `findings_gate`, `fail_on_findings`, `report_only` | Review a diff and check gates against a Git base. |
 | `inspect` | trace | free | `fallow inspect --format json --quiet` | `kind`, `target`, `file` | Inspect a file or exported symbol and its consumers. |
 | `trace` | trace | free | `fallow dead-code --type-aware --trace <file:export> --format json --quiet` | `kind`, `file` | Trace type-aware symbols, import paths, dependencies, clones or errors. For syntactic file or export traces, use `inspect`. |
 | `guard` | analysis | free | `fallow guard --format json --quiet` | `files` | Check architecture rules before you edit files. |
