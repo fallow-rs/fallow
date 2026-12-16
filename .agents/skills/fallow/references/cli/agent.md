@@ -62,10 +62,10 @@ Human output groups paths under "Shared with your team (commit these)" and "Loca
 ## Examples
 
 ```bash
-fallow agent install --dry-run           # show the plan for the detected harnesses
-fallow agent install                     # wire everything detected
-fallow agent install --harness claude --approve
-fallow agent install --without hooks --format json --quiet
-fallow agent status --format json
-fallow agent uninstall --dry-run
+fallow setup agent install --dry-run           # show the plan for the detected harnesses
+fallow setup agent install                     # wire everything detected
+fallow setup agent install --harness claude --approve
+fallow setup agent install --without hooks --format json --quiet
+fallow setup agent status --format json
+fallow setup agent uninstall --dry-run
 ```

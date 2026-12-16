@@ -3414,7 +3414,7 @@ export type DoctorStatus = ("pass" | "warn" | "fail")
 /**
  * Stable identifier for a doctor check. Declaration order is output order.
  */
-export type DoctorCheckId = ("root" | "config" | "workspaces" | "plugins" | "type-aware" | "dependencies" | "cache" | "graph-cache" | "mutation-runner")
+export type DoctorCheckId = ("root" | "config" | "workspaces" | "plugins" | "type-aware" | "dependencies" | "cache" | "graph-cache" | "mutation-runner" | "command-path")
 /**
  * Stable category for a doctor check.
  */
@@ -5878,7 +5878,7 @@ matched: number
  * `matched_entries: 0` while the baseline is perfectly healthy, so both `stale`
  * and `gate_trips` are false there by construction. The remedy for a tripped
  * gate is always the same: remove the stale entries with
- * `fallow baselines prune`, or re-save the baseline in the same mode with
+ * `fallow config baselines prune`, or re-save the baseline in the same mode with
  * `--save-baseline`.
  */
 export interface BaselineStaleness {
@@ -5901,7 +5901,7 @@ matched_entries: number
 stale_entries: number
 /**
  * Health only: matched entries whose saved severity bucket is higher than
- * the current finding it covered, so `fallow baselines prune` can tighten
+ * the current finding it covered, so `fallow config baselines prune` can tighten
  * the slot down to a lower severity.
  *
  * `dead-code` and `duplication` do not emit it. An envelope from a fallow
@@ -17344,7 +17344,7 @@ version: (string | null)
 exit_code: number
 }
 /**
- * Envelope emitted by `fallow list --boundaries --format json`. Surfaces
+ * Envelope emitted by `fallow project boundaries --format json`. Surfaces
  * the architecture boundary zones, rules, and the user's pre-expansion
  * `autoDiscover` logical groups so consumers can render grouping intent that
  * expansion would otherwise flatten out of `zones[]`.
@@ -17505,7 +17505,7 @@ allow: string[]
 allow_type_only?: string[]
 }
 /**
- * `fallow workspaces --format json` envelope.
+ * `fallow project workspaces --format json` envelope.
  */
 export interface WorkspacesOutput {
 /**
@@ -17538,7 +17538,7 @@ version: (string | null)
 exit_code: number
 }
 /**
- * One workspace package emitted by `fallow workspaces --format json`.
+ * One workspace package emitted by `fallow project workspaces --format json`.
  */
 export interface WorkspaceInfo {
 /**
@@ -18628,7 +18628,7 @@ ci: number
 unknown: number
 }
 /**
- * A commit-gate containment event recorded by `fallow impact`.
+ * A commit-gate containment event recorded by `fallow project impact`.
  */
 export interface ContainmentEvent {
 /**
@@ -18732,7 +18732,7 @@ version: (string | null)
 exit_code: number
 }
 /**
- * The cross-repo aggregate report, `fallow impact --all --format json`.
+ * The cross-repo aggregate report, `fallow project impact --all --format json`.
  */
 export interface CrossRepoImpactReport {
 schema_version: CrossRepoImpactSchemaVersion
@@ -23401,7 +23401,7 @@ reason: string
 invalid_value?: (string | null)
 }
 /**
- * The `fallow suppressions --format json` envelope. `FallowOutput`
+ * The `fallow project suppressions --format json` envelope. `FallowOutput`
  * discriminates it by the `kind: "suppression-inventory"` tag.
  *
  * A read-only projection over the suppression markers present in analyzed
@@ -23414,7 +23414,7 @@ schema_version: SuppressionInventorySchemaVersion
  * What the run was asked to narrow and whether it did. See
  * [`crate::RequestOutcomes`] for the full contract.
  *
- * `fallow suppressions` accepts `--changed-since`, and an unresolvable ref
+ * `fallow project suppressions` accepts `--changed-since`, and an unresolvable ref
  * widens the inventory to the whole project rather than failing the run.
  * Until this member existed the only account of that was a stderr line,
  * which `--quiet` removes, so an inventory read as scoped to the change
@@ -23632,7 +23632,7 @@ cwd: DoctorProjectRoot
 mutating: boolean
 }
 /**
- * Envelope emitted by `fallow type-aware status --format json`.
+ * Envelope emitted by `fallow setup type-aware status --format json`.
  */
 export interface TypeAwareStatusOutput {
 schema_version: TypeAwareStatusSchemaVersion

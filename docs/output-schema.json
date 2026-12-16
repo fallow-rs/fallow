@@ -9745,8 +9745,8 @@
         "type_aware",
         "exit_code"
       ],
-      "title": "fallow list --boundaries --format json",
-      "description": "Envelope emitted by `fallow list --boundaries --format json`. Surfaces\nthe architecture boundary zones, rules, and the user's pre-expansion\n`autoDiscover` logical groups so consumers can render grouping intent that\nexpansion would otherwise flatten out of `zones[]`."
+      "title": "fallow project boundaries --format json",
+      "description": "Envelope emitted by `fallow project boundaries --format json`. Surfaces\nthe architecture boundary zones, rules, and the user's pre-expansion\n`autoDiscover` logical groups so consumers can render grouping intent that\nexpansion would otherwise flatten out of `zones[]`."
     },
     "AuthoredRule": {
       "type": "object",
@@ -10103,7 +10103,7 @@
           ]
         },
         {
-          "description": "`fallow list --boundaries --format json`. Required `boundaries`\nsub-object.",
+          "description": "`fallow project boundaries --format json`. Required `boundaries`\nsub-object.",
           "allOf": [
             {
               "$ref": "#/definitions/ListBoundariesOutput"
@@ -10123,7 +10123,7 @@
           ]
         },
         {
-          "description": "`fallow workspaces --format json`. Required `workspace_count`,\n`workspaces`, and `workspace_diagnostics`.",
+          "description": "`fallow project workspaces --format json`. Required `workspace_count`,\n`workspaces`, and `workspace_diagnostics`.",
           "allOf": [
             {
               "$ref": "#/definitions/WorkspacesOutput"
@@ -10260,7 +10260,7 @@
           ]
         },
         {
-          "description": "`fallow impact --all --format json`. Required `project_count`,\n`tracked_count`, `unreadable_count`, `totals`, `projects`; each `projects[]`\nentry embeds a per-project `report`. Independently versioned via\n`CrossRepoImpactSchemaVersion`.",
+          "description": "`fallow project impact --all --format json`. Required `project_count`,\n`tracked_count`, `unreadable_count`, `totals`, `projects`; each `projects[]`\nentry embeds a per-project `report`. Independently versioned via\n`CrossRepoImpactSchemaVersion`.",
           "allOf": [
             {
               "$ref": "#/definitions/CrossRepoImpactReport"
@@ -10457,7 +10457,7 @@
           ]
         },
         {
-          "description": "`fallow decision-surface --format json`. Required `schema_version`\nand `decisions`, derived from deterministic review signals.",
+          "description": "`fallow audit --decisions --format json`. Required `schema_version`\nand `decisions`, derived from deterministic review signals.",
           "allOf": [
             {
               "$ref": "#/definitions/DecisionSurfaceOutput"
@@ -10517,7 +10517,7 @@
           ]
         },
         {
-          "description": "`fallow suppressions --format json`. Required `schema_version: 1`\nsingleton plus `summary` and per-file `files` listings. Read-only\nsuppression inventory; always emitted with exit 0.",
+          "description": "`fallow project suppressions --format json`. Required `schema_version: 1`\nsingleton plus `summary` and per-file `files` listings. Read-only\nsuppression inventory; always emitted with exit 0.",
           "allOf": [
             {
               "$ref": "#/definitions/SuppressionInventoryOutput"
@@ -10557,7 +10557,7 @@
           ]
         },
         {
-          "description": "`fallow type-aware status --format json`. Companion discovery and\nprotocol compatibility without exposing an absolute host path.",
+          "description": "`fallow setup type-aware status --format json`. Companion discovery and\nprotocol compatibility without exposing an absolute host path.",
           "allOf": [
             {
               "$ref": "#/definitions/TypeAwareStatusOutput"
@@ -13779,7 +13779,7 @@
           "required": [
             "kind"
           ],
-          "description": "`boundaries` is empty while `boundary-violation` is not `off`, so the\nboundary detector never ran. Its summary counters are therefore\nstructurally zero and say nothing about the project.\n\nThis is the unconfigured zero, not the user-chosen one: a project that\nsets `boundary-violation: off` asked for silence and can see that\nchoice in `fallow config`. A project that left `boundaries` empty\ncannot distinguish \"no violations\" from \"nothing was measured\"."
+          "description": "`boundaries` is empty while `boundary-violation` is not `off`, so the\nboundary detector never ran. Its summary counters are therefore\nstructurally zero and say nothing about the project.\n\nThis is the unconfigured zero, not the user-chosen one: a project that\nsets `boundary-violation: off` asked for silence and can see that\nchoice in `fallow config show`. A project that left `boundaries` empty\ncannot distinguish \"no violations\" from \"nothing was measured\"."
         },
         {
           "type": "object",
@@ -15222,7 +15222,7 @@
         "cleared_at",
         "blocked_counts"
       ],
-      "description": "A commit-gate containment event recorded by `fallow impact`."
+      "description": "A commit-gate containment event recorded by `fallow project impact`."
     },
     "ImpactCounts": {
       "type": "object",
@@ -15438,7 +15438,7 @@
         "type_aware",
         "exit_code"
       ],
-      "title": "fallow impact --format json",
+      "title": "fallow project impact --format json",
       "description": "The rendered impact report, derived purely from the store."
     },
     "ImpactTrendDirection": {
@@ -16218,7 +16218,7 @@
         "path",
         "is_internal_dependency"
       ],
-      "description": "One workspace package emitted by `fallow workspaces --format json`."
+      "description": "One workspace package emitted by `fallow project workspaces --format json`."
     },
     "WorkspacesOutput": {
       "type": "object",
@@ -16287,8 +16287,8 @@
         "type_aware",
         "exit_code"
       ],
-      "title": "fallow workspaces --format json",
-      "description": "`fallow workspaces --format json` envelope."
+      "title": "fallow project workspaces --format json",
+      "description": "`fallow project workspaces --format json` envelope."
     },
     "SecurityDeadCodeContext": {
       "type": "object",
@@ -18256,8 +18256,8 @@
         "type_aware",
         "exit_code"
       ],
-      "title": "fallow impact --all --format json",
-      "description": "The cross-repo aggregate report, `fallow impact --all --format json`."
+      "title": "fallow project impact --all --format json",
+      "description": "The cross-repo aggregate report, `fallow project impact --all --format json`."
     },
     "CrossRepoImpactSchemaVersion": {
       "type": "integer",
@@ -18285,7 +18285,7 @@
           "description": "Timestamp of the project's most recent recorded run (changed-file or\nwhole-project), for the LAST RUN column and the default `recent` sort."
         },
         "report": {
-          "description": "The full per-project report (identical shape to `fallow impact --format\njson`), reused verbatim so the per-project wire contract is the sub-shape.",
+          "description": "The full per-project report (identical shape to `fallow project impact --format\njson`), reused verbatim so the per-project wire contract is the sub-shape.",
           "$ref": "#/definitions/ImpactReportPayload"
         }
       },
@@ -22278,7 +22278,7 @@
         "type_aware",
         "exit_code"
       ],
-      "title": "fallow decision-surface --format json",
+      "title": "fallow audit --decisions --format json",
       "description": "The separable `decision-surface` envelope: the single call that puts taste-\ndecisions in front of a human, callable without the full pipeline (the\n`decision_surface` MCP tool's output). Carries `kind`/`schema_version` plus\nstructured `actions[]` per decision."
     },
     "DecisionSurfaceSchemaVersion": {
@@ -24282,7 +24282,7 @@
               "type": "null"
             }
           ],
-          "description": "What the run was asked to narrow and whether it did. See\n[`crate::RequestOutcomes`] for the full contract.\n\n`fallow suppressions` accepts `--changed-since`, and an unresolvable ref\nwidens the inventory to the whole project rather than failing the run.\nUntil this member existed the only account of that was a stderr line,\nwhich `--quiet` removes, so an inventory read as scoped to the change\ncould silently be the whole project's (issue #2734).\n\nThe command applies no diff filter, so the object carries the\n`changed-since` entry only. Omitted when the run was asked for nothing,\nwhich keeps an inventory that passed no narrowing flag byte-identical and\nleaves `schema_version` at `1`."
+          "description": "What the run was asked to narrow and whether it did. See\n[`crate::RequestOutcomes`] for the full contract.\n\n`fallow project suppressions` accepts `--changed-since`, and an unresolvable ref\nwidens the inventory to the whole project rather than failing the run.\nUntil this member existed the only account of that was a stderr line,\nwhich `--quiet` removes, so an inventory read as scoped to the change\ncould silently be the whole project's (issue #2734).\n\nThe command applies no diff filter, so the object carries the\n`changed-since` entry only. Omitted when the run was asked for nothing,\nwhich keeps an inventory that passed no narrowing flag byte-identical and\nleaves `schema_version` at `1`."
         },
         "summary": {
           "description": "Project-level totals over the scoped inventory.",
@@ -24336,8 +24336,8 @@
         "type_aware",
         "exit_code"
       ],
-      "title": "fallow suppressions --format json",
-      "description": "The `fallow suppressions --format json` envelope. `FallowOutput`\ndiscriminates it by the `kind: \"suppression-inventory\"` tag.\n\nA read-only projection over the suppression markers present in analyzed\nfiles this run: nothing here is a finding, and the command that emits it\nalways exits 0."
+      "title": "fallow project suppressions --format json",
+      "description": "The `fallow project suppressions --format json` envelope. `FallowOutput`\ndiscriminates it by the `kind: \"suppression-inventory\"` tag.\n\nA read-only projection over the suppression markers present in analyzed\nfiles this run: nothing here is a finding, and the command that emits it\nalways exits 0."
     },
     "SuppressionInventorySchemaVersion": {
       "type": "integer",
@@ -26537,7 +26537,7 @@
           "$ref": "#/definitions/SemanticSymbolImpact"
         }
       ],
-      "description": "Union of `fallow impact` payload shapes, serialized untagged like\n[`TraceOutput`]."
+      "description": "Union of `fallow project impact` payload shapes, serialized untagged like\n[`TraceOutput`]."
     },
     "TypeAwareStatusOutput": {
       "type": "object",
@@ -26641,8 +26641,8 @@
         "type_aware",
         "exit_code"
       ],
-      "title": "fallow type-aware status --format json",
-      "description": "Envelope emitted by `fallow type-aware status --format json`."
+      "title": "fallow setup type-aware status --format json",
+      "description": "Envelope emitted by `fallow setup type-aware status --format json`."
     },
     "SemanticCompletenessRequirement": {
       "oneOf": [
@@ -30228,6 +30228,11 @@
           "type": "string",
           "const": "mutation-runner",
           "description": "The installed version of the mutation test runner."
+        },
+        {
+          "type": "string",
+          "const": "command-path",
+          "description": "An installed command uses a retired CLI path."
         }
       ],
       "description": "Stable identifier for a doctor check. Declaration order is output order."
@@ -30933,7 +30938,7 @@
             "integer",
             "null"
           ],
-          "description": "Health only: matched entries whose saved severity bucket is higher than\nthe current finding it covered, so `fallow baselines prune` can tighten\nthe slot down to a lower severity.\n\n`dead-code` and `duplication` do not emit it. An envelope from a fallow\nversion before this member does not carry it either."
+          "description": "Health only: matched entries whose saved severity bucket is higher than\nthe current finding it covered, so `fallow config baselines prune` can tighten\nthe slot down to a lower severity.\n\n`dead-code` and `duplication` do not emit it. An envelope from a fallow\nversion before this member does not carry it either."
         },
         "current_findings": {
           "type": "integer",
@@ -31009,7 +31014,7 @@
         "gate_trips",
         "moved_entries"
       ],
-      "description": "One run's machine-readable view of a loaded baseline.\n\n`stale` and `gate_trips` answer different questions and legitimately\ndisagree. `stale` mirrors the unasked-for stderr advisory, which stays silent\nbelow a quarter of the baseline and on a run that produced no findings at\nall, because a cleaned project and a rotted baseline look identical from\nthere. `gate_trips` mirrors the opt-in `--fail-on-stale-baseline` rule, which\na repository asks for precisely to catch those cases, so it fires on any\nstale entry. A rotted baseline on a cleaned project reports\n`stale: false` with `gate_trips: true`; that is the contract, not a defect.\n\n`change_scoped` is the member a consumer must read before dividing\n`matched_entries` by `baseline_entries`. A run whose scope differs from the\nfile compares the file against another set of findings and can report\n`matched_entries: 0` while the baseline is perfectly healthy, so both `stale`\nand `gate_trips` are false there by construction. The remedy for a tripped\ngate is always the same: remove the stale entries with\n`fallow baselines prune`, or re-save the baseline in the same mode with\n`--save-baseline`."
+      "description": "One run's machine-readable view of a loaded baseline.\n\n`stale` and `gate_trips` answer different questions and legitimately\ndisagree. `stale` mirrors the unasked-for stderr advisory, which stays silent\nbelow a quarter of the baseline and on a run that produced no findings at\nall, because a cleaned project and a rotted baseline look identical from\nthere. `gate_trips` mirrors the opt-in `--fail-on-stale-baseline` rule, which\na repository asks for precisely to catch those cases, so it fires on any\nstale entry. A rotted baseline on a cleaned project reports\n`stale: false` with `gate_trips: true`; that is the contract, not a defect.\n\n`change_scoped` is the member a consumer must read before dividing\n`matched_entries` by `baseline_entries`. A run whose scope differs from the\nfile compares the file against another set of findings and can report\n`matched_entries: 0` while the baseline is perfectly healthy, so both `stale`\nand `gate_trips` are false there by construction. The remedy for a tripped\ngate is always the same: remove the stale entries with\n`fallow config baselines prune`, or re-save the baseline in the same mode with\n`--save-baseline`."
     },
     "BaselineStalenessAdvisory": {
       "oneOf": [
@@ -40813,7 +40818,7 @@
         "env",
         "fell_back"
       ],
-      "title": "fallow config --resolved --format json",
+      "title": "fallow config show --resolved --format json",
       "description": "Every decision of one run, with the input that gave it."
     },
     "ResolvedRunViewSchemaVersion": {
@@ -40891,7 +40896,7 @@
         {
           "type": "string",
           "const": "list",
-          "description": "`fallow list`."
+          "description": "`fallow project info`."
         },
         {
           "type": "string",
@@ -40916,7 +40921,7 @@
         {
           "type": "string",
           "const": "suppressions",
-          "description": "`fallow suppressions`."
+          "description": "`fallow project suppressions`."
         },
         {
           "type": "string",
@@ -40966,12 +40971,12 @@
         {
           "type": "string",
           "const": "rule-pack",
-          "description": "`fallow rule-pack`."
+          "description": "`fallow config rule-pack`."
         },
         {
           "type": "string",
           "const": "baselines-prune",
-          "description": "`fallow baselines prune`."
+          "description": "`fallow config baselines prune`."
         },
         {
           "type": "string",
@@ -40986,7 +40991,7 @@
         {
           "type": "string",
           "const": "plugin-check",
-          "description": "`fallow plugin-check`."
+          "description": "`fallow config plugins`."
         },
         {
           "type": "string",
@@ -47062,7 +47067,7 @@
           "required": [
             "kind"
           ],
-          "description": "`boundaries` is empty while `boundary-violation` is not `off`, so the\nboundary detector never ran. Its summary counters are therefore\nstructurally zero and say nothing about the project.\n\nThis is the unconfigured zero, not the user-chosen one: a project that\nsets `boundary-violation: off` asked for silence and can see that\nchoice in `fallow config`. A project that left `boundaries` empty\ncannot distinguish \"no violations\" from \"nothing was measured\"."
+          "description": "`boundaries` is empty while `boundary-violation` is not `off`, so the\nboundary detector never ran. Its summary counters are therefore\nstructurally zero and say nothing about the project.\n\nThis is the unconfigured zero, not the user-chosen one: a project that\nsets `boundary-violation: off` asked for silence and can see that\nchoice in `fallow config show`. A project that left `boundaries` empty\ncannot distinguish \"no violations\" from \"nothing was measured\"."
         },
         {
           "type": "object",
@@ -55703,7 +55708,7 @@
         "onboarding_declined",
         "explicit_decision"
       ],
-      "title": "fallow impact --format json",
+      "title": "fallow project impact --format json",
       "description": "The rendered impact report, derived purely from the store."
     },
     "SemanticSymbolTracePayload": {
