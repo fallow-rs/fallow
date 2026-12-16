@@ -65,12 +65,14 @@ version through rustup, so `mise.toml` does not pin Rust.
 Where CI pins a tool version, `mise.toml` uses the same version.
 `scripts/workflow-policy.test.mjs` fails when the CI Node.js version or a
 `tool: name@version` pin changes and `mise.toml` does not follow. The test
-does not check typos, cargo-deny and cargo-fallow, because their CI actions
-fix the tool version in the action commit. A Dependabot action bump then does
-not fail. Update those three versions by hand. The same test fails when the pnpm version
-in `mise.toml` is not the lower bound of `engines.pnpm` in the root
-`package.json`,
-the `packageManager` of `editors/vscode`, or a `pnpm/action-setup` step in
+does not check typos and cargo-fallow because their CI actions fix the tool
+version in the action commit. Update those two versions by hand when the
+actions change. CI installs cargo-deny and cargo-audit without specifying a
+version, so their local pins are independent.
+
+The same test fails when the pnpm version in `mise.toml` is not the lower
+bound of `engines.pnpm` in the root `package.json`, the `packageManager` of
+`editors/vscode`, or a `pnpm/action-setup` step in
 `ci.yml`, `commitlint.yml` or `contributors.yml`.
 
 ### Package installs
