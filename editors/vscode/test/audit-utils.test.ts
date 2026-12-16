@@ -52,6 +52,8 @@ const passAudit: AuditOutput = {
     complexity_findings: 0,
     max_cyclomatic: null,
     duplication_clone_groups: 0,
+    invalid_suppression_marker_findings: 0,
+    invalid_threshold_override_findings: 0,
   },
   attribution: {
     gate: "new-only",
@@ -61,6 +63,10 @@ const passAudit: AuditOutput = {
     complexity_inherited: 0,
     duplication_introduced: 0,
     duplication_inherited: 0,
+    invalid_suppression_marker_introduced: 0,
+    invalid_suppression_marker_inherited: 0,
+    invalid_threshold_override_introduced: 0,
+    invalid_threshold_override_inherited: 0,
     styling_introduced: 0,
     styling_inherited: 0,
     duplication_demoted: 0,
@@ -91,6 +97,8 @@ const failAudit: AuditOutput = {
     complexity_findings: 0,
     max_cyclomatic: null,
     duplication_clone_groups: 0,
+    invalid_suppression_marker_findings: 0,
+    invalid_threshold_override_findings: 0,
   },
   attribution: {
     gate: "all",
@@ -100,6 +108,10 @@ const failAudit: AuditOutput = {
     complexity_inherited: 0,
     duplication_introduced: 0,
     duplication_inherited: 0,
+    invalid_suppression_marker_introduced: 0,
+    invalid_suppression_marker_inherited: 0,
+    invalid_threshold_override_introduced: 0,
+    invalid_threshold_override_inherited: 0,
     styling_introduced: 0,
     styling_inherited: 0,
     duplication_demoted: 0,
@@ -241,13 +253,19 @@ describe("gatingCount", () => {
         complexity_inherited: 4,
         duplication_introduced: 3,
         duplication_inherited: 7,
+        invalid_suppression_marker_introduced: 1,
+        invalid_suppression_marker_inherited: 3,
+        invalid_threshold_override_introduced: 2,
+        invalid_threshold_override_inherited: 4,
         styling_introduced: 2,
         styling_inherited: 5,
         duplication_demoted: 0,
         diff_risk_introduced: 0,
       },
     };
-    expect(gatingCount(audit)).toBe(6);
+    expect(gatingCount(audit)).toBe(9);
+    expect(auditSummary(audit)).toContain("1 invalid suppression marker");
+    expect(auditSummary(audit)).toContain("2 invalid threshold overrides");
   });
 
   it("sums the summary totals under the all gate", () => {
@@ -255,15 +273,17 @@ describe("gatingCount", () => {
       ...failAudit,
       summary: {
         by_rule: {},
-        total_findings: 7,
+        total_findings: 10,
         dead_code_findings: 4,
         dead_code_has_errors: true,
         complexity_findings: 2,
         max_cyclomatic: 30,
         duplication_clone_groups: 1,
+        invalid_suppression_marker_findings: 2,
+        invalid_threshold_override_findings: 1,
       },
     };
-    expect(gatingCount(audit)).toBe(7);
+    expect(gatingCount(audit)).toBe(10);
   });
 
   it("does not gate an introduced warn-severity styling finding", () => {
@@ -380,6 +400,8 @@ describe("buildAuditSummaryLines", () => {
         complexity_findings: 0,
         max_cyclomatic: null,
         duplication_clone_groups: 0,
+        invalid_suppression_marker_findings: 0,
+        invalid_threshold_override_findings: 0,
       },
     };
     const md = auditSummary(audit);
