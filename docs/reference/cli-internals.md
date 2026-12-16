@@ -708,6 +708,21 @@ line states exit code 0.
   file one time. An edit that overlaps a queued edit is not applied and gets
   no fix record. The fixers of `package.json`, `pnpm-workspace.yaml` and the
   config file still stage whole files.
+- Module marker of `fallow fix`: `SourceFacts::is_module` is true for a text
+  with a top-level `import` or `export` statement, and for each Vue, Svelte
+  or Astro file. When the kept groups of a file make a module a script,
+  `SourceSnapshots::check_edits` marks the file, and the rewrite ends with
+  `export {};` (`post_edit::module_marker_suffix`). The single-document plan
+  of the language server (`plan_export_keyword_removals`) returns the same
+  text as a second edit. Without the statement TypeScript reads the file as a
+  global script, and two such files that declare one name fail with TS2451.
+- Order of the fixers in `fallow fix`: the source fixers queue their edits,
+  then the post-edit check runs, then `plan_config_fixes` plans the
+  `ignoreExports` rules, then `unplanned::record_unplanned_findings` adds a
+  skip entry for each auto-fixable finding without an entry. The config fix
+  runs after the check because a location whose export the run removes gets
+  no rule. Its entries keep their place in `fixes` through a slot entry that
+  `apply_all_fixes` pushes.
 - Post-edit check of `fallow fix`: before the plan writes, or before a
   preview prints its JSON, `SourceSnapshots::check_edits`
   (`crates/engine/src/fix_plan/snapshots/verify.rs`) applies the queued edits

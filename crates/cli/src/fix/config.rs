@@ -10,6 +10,17 @@
 //!   then layer the new `ignoreExports` entries on top so the user gets one
 //!   coherent config instead of a thin `{ "ignoreExports": [...] }` shell.
 //!
+//! A rule goes only to a location that still exports the name after the run.
+//! When the run removes the `export` of a location, the duplicate is gone
+//! there, and a `"exports": ["*"]` rule for that file would hide each later
+//! finding in it (issue #6704). So the caller passes the exports that the
+//! run removes, and plans the config fix after the post-edit check.
+//!
+//! The `file` of a rule is relative to the analysis root, which is the base
+//! the analysis reads it against, with glob metacharacters escaped (issue
+//! #6703). A config file in a directory above the analysis root gets no rule
+//! (issue #6705): another run reads the same rule relative to another root.
+//!
 //! Either path refuses to act when the resolution lands inside a monorepo
 //! subpackage with a workspace root somewhere above (`pnpm-workspace.yaml`,
 //! `package.json#workspaces`, `turbo.json`, `lerna.json`); fragmenting
@@ -30,14 +41,13 @@
 //!   piping `--format json` can validate the proposed write before passing
 //!   `--yes`.
 
-use std::ffi::OsString;
 use std::fmt::Write as _;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use fallow_config::{
     ConfigFixPlan as ResolvedConfigPlan, IgnoreExportRule, OutputFormat,
     add_ignore_exports_rule_to_string, classify_config_fix_plan as classify_plan,
-    render_ignore_exports_edit,
+    ignore_exports_file_pattern, render_ignore_exports_edit,
 };
 use fallow_types::output_dead_code::DuplicateExportFinding;
 use fallow_types::path_util::display_relative;
@@ -54,6 +64,8 @@ pub(super) struct ConfigFixInput<'a> {
     pub(super) root: &'a Path,
     pub(super) config_path: Option<&'a PathBuf>,
     pub(super) results: &'a AnalysisResults,
+    /// The absolute path and the name of each export that the run removes.
+    pub(super) removed_exports: &'a FxHashSet<(PathBuf, String)>,
     pub(super) output: OutputFormat,
     pub(super) dry_run: bool,
     pub(super) no_create_config: bool,
@@ -66,13 +78,15 @@ pub(super) fn apply_config_fixes(input: ConfigFixInput<'_>) -> bool {
         root,
         config_path,
         results,
+        removed_exports,
         output,
         dry_run,
         no_create_config,
         plan,
         fixes,
     } = input;
-    if results.duplicate_exports.is_empty() {
+    let entries = ignore_export_entries(root, &results.duplicate_exports, removed_exports);
+    if entries.is_empty() {
         return false;
     }
 
@@ -85,10 +99,12 @@ pub(super) fn apply_config_fixes(input: ConfigFixInput<'_>) -> bool {
     let config_plan = classify_plan(root, config_path, no_create_config);
     match config_plan {
         ResolvedConfigPlan::Edit { config_path } => {
-            apply_edit(root, &config_path, &results.duplicate_exports, &mut write)
+            apply_edit(root, &config_path, &entries, &mut write)
         }
-        ResolvedConfigPlan::Create { target } => {
-            apply_create(root, &target, &results.duplicate_exports, &mut write)
+        ResolvedConfigPlan::Create { target } => apply_create(root, &target, &entries, &mut write),
+        ResolvedConfigPlan::BlockedAboveRoot { config_path } => {
+            emit_blocked_above_root(root, &config_path, write.output, write.fixes);
+            false
         }
         ResolvedConfigPlan::BlockedMonorepo { workspace_root } => {
             emit_blocked_monorepo(root, &workspace_root, write.output, write.fixes);
@@ -115,13 +131,9 @@ struct ConfigWriteContext<'a> {
 fn apply_edit(
     root: &Path,
     config_path: &Path,
-    duplicate_exports: &[DuplicateExportFinding],
+    entries: &[IgnoreExportRule],
     write: &mut ConfigWriteContext<'_>,
 ) -> bool {
-    let entries = ignore_export_entries(root, config_path, duplicate_exports);
-    if entries.is_empty() {
-        return false;
-    }
     let config_file = display_relative(root, config_path);
 
     let current = match std::fs::read_to_string(config_path) {
@@ -133,16 +145,16 @@ fn apply_edit(
             return true;
         }
     };
-    let (proposed, added) = match render_ignore_exports_edit(config_path, &current, entries.clone())
-    {
-        Ok(edit) => edit,
-        Err(error) => {
-            eprintln!("Error: failed to add ignoreExports rules to {config_file}: {error}");
-            return true;
-        }
-    };
+    let (proposed, added) =
+        match render_ignore_exports_edit(config_path, &current, entries.to_vec()) {
+            Ok(edit) => edit,
+            Err(error) => {
+                eprintln!("Error: failed to add ignoreExports rules to {config_file}: {error}");
+                return true;
+            }
+        };
     let added_files: FxHashSet<&str> = added.iter().map(|entry| entry.file.as_str()).collect();
-    for entry in &entries {
+    for entry in entries {
         if !added_files.contains(entry.file.as_str()) {
             eprintln!(
                 "Note: {config_file} has an existing ignoreExports rule for {}. Add the duplicate export names to that rule to ignore them.",
@@ -208,18 +220,14 @@ fn preview_edit(
 fn apply_create(
     root: &Path,
     target: &Path,
-    duplicate_exports: &[DuplicateExportFinding],
+    entries: &[IgnoreExportRule],
     write: &mut ConfigWriteContext<'_>,
 ) -> bool {
-    let entries = ignore_export_entries(root, target, duplicate_exports);
-    if entries.is_empty() {
-        return false;
-    }
     let target_display = display_relative(root, target);
 
     let info = init::detect_project(root);
     let seed = init::build_json_config(&info);
-    let proposed = match add_ignore_exports_rule_to_string(target, &seed, &entries) {
+    let proposed = match add_ignore_exports_rule_to_string(target, &seed, entries) {
         Ok(content) => content,
         Err(e) => {
             eprintln!("Error: failed to render proposed {target_display} content: {e}");
@@ -230,7 +238,7 @@ fn apply_create(
     if write.dry_run {
         apply_create_dry_run(
             &target_display,
-            &entries,
+            entries,
             &proposed,
             write.output,
             write.fixes,
@@ -398,6 +406,38 @@ fn emit_blocked_config_link(
     }));
 }
 
+/// The skip entry for a config file in a directory above the analysis root.
+fn emit_blocked_above_root(
+    root: &Path,
+    config_path: &Path,
+    output: OutputFormat,
+    fixes: &mut Vec<serde_json::Value>,
+) {
+    let config_dir = config_path.parent().unwrap_or(config_path);
+    let config_dir_display = display_workspace_path(root, config_dir);
+    let file = match config_path.file_name() {
+        Some(name) => format!("{config_dir_display}/{}", name.to_string_lossy()),
+        None => config_dir_display.clone(),
+    };
+    if !matches!(output, OutputFormat::Json) {
+        eprintln!(
+            "Skipped duplicate-export config fix: the config file {file} is above the analysis \
+             root, and fallow reads each path in it relative to the root of the run. A rule \
+             written from here would name other files for a run from the directory of that \
+             file. Run `fallow fix` from that directory (`{config_dir_display}`) instead."
+        );
+    }
+    fixes.push(serde_json::json!({
+        "type": "add_ignore_exports",
+        "config_key": "ignoreExports",
+        "file": file,
+        "skipped": true,
+        "skip_reason": "config_above_root",
+        "config_root": config_dir_display,
+        "description": "Skipped: the config file is above the analysis root, so a rule written from this root would name other files for a run from the directory of the config file. Run `fallow fix` from that directory.",
+    }));
+}
+
 /// Render a `+`-prefix preview of a new file's content.
 ///
 /// Used for the create-fallback dry-run. Hand-rolled to keep the dependency
@@ -427,18 +467,32 @@ fn render_unified_diff(path_display: &str, current: &str, proposed: &str) -> Str
     out
 }
 
+/// One rule for each file that still exports a duplicate name after the run.
+///
+/// A duplicate with fewer than two such files needs no rule: the run removes
+/// the other exports, so the name has one export left, or none.
 fn ignore_export_entries(
     root: &Path,
-    config_path: &Path,
     duplicate_exports: &[DuplicateExportFinding],
+    removed_exports: &FxHashSet<(PathBuf, String)>,
 ) -> Vec<IgnoreExportRule> {
-    let config_dir = config_path.parent().unwrap_or(root);
     let mut seen = FxHashSet::default();
     let mut entries = Vec::new();
     for item in duplicate_exports {
         let item = &item.export;
+        let mut kept: Vec<&Path> = Vec::with_capacity(item.locations.len());
         for location in &item.locations {
-            let file = relative_from_config_dir(root, config_dir, &location.path);
+            let path = location.path.as_path();
+            let removed = removed_exports.contains(&(path.to_path_buf(), item.export_name.clone()));
+            if !removed && !kept.contains(&path) {
+                kept.push(path);
+            }
+        }
+        if kept.len() < 2 {
+            continue;
+        }
+        for path in kept {
+            let file = ignore_exports_file_pattern(root, path);
             if seen.insert(file.clone()) {
                 entries.push(IgnoreExportRule {
                     file,
@@ -448,44 +502,6 @@ fn ignore_export_entries(
         }
     }
     entries
-}
-
-fn relative_from_config_dir(root: &Path, config_dir: &Path, file_path: &Path) -> String {
-    let root_relative = file_path.strip_prefix(root).unwrap_or(file_path);
-    let config_relative = config_dir
-        .strip_prefix(root)
-        .unwrap_or_else(|_| Path::new(""));
-    lexical_relative(config_relative, root_relative)
-        .unwrap_or_else(|| root_relative.to_path_buf())
-        .to_string_lossy()
-        .replace('\\', "/")
-}
-
-fn lexical_relative(from_dir: &Path, to_file: &Path) -> Option<PathBuf> {
-    let from = normal_components(from_dir)?;
-    let to = normal_components(to_file)?;
-    let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
-    let mut relative = PathBuf::new();
-    for _ in common..from.len() {
-        relative.push("..");
-    }
-    for component in &to[common..] {
-        relative.push(component);
-    }
-    Some(relative)
-}
-
-fn normal_components(path: &Path) -> Option<Vec<OsString>> {
-    let mut components = Vec::new();
-    for component in path.components() {
-        match component {
-            Component::Normal(value) => components.push(value.to_os_string()),
-            Component::CurDir => {}
-            Component::ParentDir => components.push(OsString::from("..")),
-            Component::RootDir | Component::Prefix(_) => return None,
-        }
-    }
-    Some(components)
 }
 
 #[cfg(test)]
@@ -508,38 +524,54 @@ mod tests {
     }
 
     #[test]
-    fn config_fix_reanchors_paths_to_workspace_config_dir() {
+    fn rule_paths_are_relative_to_the_root_with_escaped_glob_characters() {
         let root = Path::new("/repo");
-        let config_path = root.join("packages/ui/.fallowrc.json");
         let entries = ignore_export_entries(
             root,
-            &config_path,
             &[duplicate(&[
-                root.join("packages/ui/src/index.ts"),
+                root.join("packages/ui/src/[id]/index.ts"),
                 root.join("packages/shared/src/index.ts"),
+                root.join("packages/ui/src/[id]/index.ts"),
             ])],
-        );
-
-        assert_eq!(entries[0].file, "src/index.ts");
-        assert_eq!(entries[1].file, "../shared/src/index.ts");
-    }
-
-    #[test]
-    fn config_fix_dedupes_exact_files_preserving_first_order() {
-        let root = Path::new("/repo");
-        let config_path = root.join(".fallowrc.json");
-        let entries = ignore_export_entries(
-            root,
-            &config_path,
-            &[duplicate(&[
-                root.join("src/a.ts"),
-                root.join("src/b.ts"),
-                root.join("src/a.ts"),
-            ])],
+            &FxHashSet::default(),
         );
 
         let files: Vec<&str> = entries.iter().map(|entry| entry.file.as_str()).collect();
-        assert_eq!(files, vec!["src/a.ts", "src/b.ts"]);
+        assert_eq!(
+            files,
+            vec![
+                "packages/ui/src/[[]id[]]/index.ts",
+                "packages/shared/src/index.ts"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_removed_export_gets_no_rule() {
+        let root = Path::new("/repo");
+        let findings = [duplicate(&[
+            root.join("src/a.ts"),
+            root.join("src/b.ts"),
+            root.join("src/c.ts"),
+        ])];
+        let removed = |files: &[&str]| -> FxHashSet<(PathBuf, String)> {
+            files
+                .iter()
+                .map(|file| (root.join(file), "Button".to_owned()))
+                .collect()
+        };
+        let files = |removed: &FxHashSet<(PathBuf, String)>| -> Vec<String> {
+            ignore_export_entries(root, &findings, removed)
+                .into_iter()
+                .map(|entry| entry.file)
+                .collect()
+        };
+
+        assert_eq!(files(&removed(&["src/a.ts"])), vec!["src/b.ts", "src/c.ts"]);
+        assert!(files(&removed(&["src/a.ts", "src/b.ts"])).is_empty());
+        let other_name: FxHashSet<(PathBuf, String)> =
+            std::iter::once((root.join("src/a.ts"), "Card".to_owned())).collect();
+        assert_eq!(files(&other_name).len(), 3);
     }
 
     #[test]
@@ -575,11 +607,14 @@ mod tests {
             AnalysisResults {
                 duplicate_exports: vec![DuplicateExportFinding::with_actions(DuplicateExport {
                     export_name: name.to_owned(),
-                    locations: vec![DuplicateLocation {
-                        path: root.join("src/components/Button/index.ts"),
-                        line: 1,
-                        col: 0,
-                    }],
+                    locations: ["Button", "Card"]
+                        .iter()
+                        .map(|folder| DuplicateLocation {
+                            path: root.join(format!("src/components/{folder}/index.ts")),
+                            line: 1,
+                            col: 0,
+                        })
+                        .collect(),
                 })],
                 ..AnalysisResults::default()
             }
@@ -614,8 +649,9 @@ mod tests {
                     fixes: &mut fixes,
                 };
 
-                let had_error =
-                    apply_edit(root, &config_path, &results.duplicate_exports, &mut write);
+                let entries =
+                    ignore_export_entries(root, &results.duplicate_exports, &FxHashSet::default());
+                let had_error = apply_edit(root, &config_path, &entries, &mut write);
 
                 assert!(had_error);
                 return;
@@ -703,6 +739,7 @@ mod tests {
                     root,
                     config_path: None,
                     results: &results,
+                    removed_exports: &FxHashSet::default(),
                     output: OutputFormat::Human,
                     dry_run: /* dry_run */ true,
                     no_create_config: /* no_create_config */ false,
@@ -745,6 +782,7 @@ mod tests {
                     root,
                     config_path: None,
                     results: &results,
+                    removed_exports: &FxHashSet::default(),
                     output: OutputFormat::Human,
                     dry_run: /* dry_run */ false,
                     no_create_config: /* no_create_config */ false,
@@ -781,7 +819,7 @@ mod tests {
                 "seed includes test-framework rule"
             );
             let entries = parsed["ignoreExports"].as_array().expect("ignoreExports");
-            assert_eq!(entries.len(), 1);
+            assert_eq!(entries.len(), 2);
             assert_eq!(entries[0]["file"], "src/components/Button/index.ts");
         }
 
@@ -797,6 +835,7 @@ mod tests {
                 root,
                 config_path: None,
                 results: &results,
+                removed_exports: &FxHashSet::default(),
                 output: OutputFormat::Json,
                 dry_run: false,
                 no_create_config: false,
@@ -828,6 +867,7 @@ mod tests {
                     root,
                     config_path: None,
                     results: &results,
+                    removed_exports: &FxHashSet::default(),
                     output: OutputFormat::Human,
                     dry_run: /* dry_run */ false,
                     no_create_config: /* no_create_config */ true,
@@ -859,6 +899,7 @@ mod tests {
                     root: &sub,
                     config_path: None,
                     results: &results,
+                    removed_exports: &FxHashSet::default(),
                     output: OutputFormat::Human,
                     dry_run: /* dry_run */ false,
                     no_create_config: /* no_create_config */ false,
@@ -887,6 +928,7 @@ mod tests {
                 root,
                 config_path: None,
                 results: &results,
+                removed_exports: &FxHashSet::default(),
                 output: OutputFormat::Human,
                 dry_run: true,
                 no_create_config: false,
@@ -917,6 +959,7 @@ mod tests {
                 root,
                 config_path: None,
                 results: &results,
+                removed_exports: &FxHashSet::default(),
                 output: OutputFormat::Json,
                 dry_run: false,
                 no_create_config: false,
@@ -950,6 +993,7 @@ mod tests {
                 root,
                 config_path: None,
                 results: &results,
+                removed_exports: &FxHashSet::default(),
                 output: OutputFormat::Human,
                 dry_run: true,
                 no_create_config: false,
@@ -978,6 +1022,7 @@ mod tests {
                 root,
                 config_path: None,
                 results: &results,
+                removed_exports: &FxHashSet::default(),
                 output: OutputFormat::Human,
                 dry_run: true,
                 no_create_config: false,
@@ -1001,6 +1046,7 @@ mod tests {
                 root,
                 config_path: None,
                 results: &results,
+                removed_exports: &FxHashSet::default(),
                 output: OutputFormat::Json,
                 dry_run: true,
                 no_create_config: false,

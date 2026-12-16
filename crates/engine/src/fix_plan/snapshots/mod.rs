@@ -73,6 +73,10 @@ struct SourceSnapshot {
     edits: Vec<(usize, SourceEdit)>,
     /// The number of groups that went in.
     groups: usize,
+    /// True when the kept edits remove the last `import` or `export`
+    /// statement of the file. The rewritten text then ends with
+    /// `export {};`, so that the file stays a module.
+    module_marker: bool,
 }
 
 /// The analysed text of each source file that a fixer read, with the edits
@@ -101,6 +105,7 @@ impl SourceSnapshots {
                 meta,
                 edits: Vec::new(),
                 groups: 0,
+                module_marker: false,
             },
         );
     }
@@ -159,6 +164,19 @@ impl SourceSnapshots {
         QueueOutcome::Queued
     }
 
+    /// The files that get the statement `export {};` at their end, in the
+    /// order of the first read. [`Self::check_edits`] selects them: the kept
+    /// edits of such a file remove its last `import` or `export` statement.
+    /// Without the statement, TypeScript reads the file as a global script
+    /// (issue #6706).
+    pub fn module_marker_paths(&self) -> impl Iterator<Item = &Path> {
+        self.order.iter().map(PathBuf::as_path).filter(|path| {
+            self.by_path
+                .get(*path)
+                .is_some_and(|snapshot| snapshot.module_marker && !snapshot.edits.is_empty())
+        })
+    }
+
     /// `(path, original bytes, new bytes)` for each file with a queued edit,
     /// in the order of the first read.
     pub fn into_rewrites(mut self) -> Vec<(PathBuf, Vec<u8>, Vec<u8>)> {
@@ -182,11 +200,20 @@ impl SourceSnapshots {
 impl SourceSnapshot {
     /// The text with each queued edit applied.
     fn rewritten(&self) -> String {
-        apply_edits(
+        let mut result = apply_edits(
             &self.content,
             self.meta.line_ending,
             self.edits.iter().map(|(_, edit)| edit.clone()).collect(),
-        )
+        );
+        if self.module_marker {
+            let suffix = crate::post_edit::module_marker_suffix(
+                &self.content,
+                &result,
+                self.meta.line_ending,
+            );
+            result.push_str(&suffix);
+        }
+        result
     }
 }
 

@@ -43,7 +43,8 @@ pub(super) fn read_source_snapshot(
 #[path = "source_edits_post_edit.rs"]
 mod post_edit;
 
-pub(super) use post_edit::withdraw_dropped_fixes;
+pub(super) use fallow_engine::fix_plan::DroppedEdit;
+pub(super) use post_edit::{mark_module_markers, withdraw_dropped_fixes};
 
 #[cfg(test)]
 #[path = "source_edits_tests.rs"]

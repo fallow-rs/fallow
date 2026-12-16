@@ -23,6 +23,14 @@ pub enum ConfigFixPlan {
         /// Path of the config file link.
         config_path: PathBuf,
     },
+    /// The config file is in a directory above `root`. Fallow reads each
+    /// path glob of a config relative to the analysis root, so a rule in
+    /// this file means another path for a run on another root. A fix does
+    /// not write a rule there.
+    BlockedAboveRoot {
+        /// Path of the config file above the root.
+        config_path: PathBuf,
+    },
     /// No fallow config exists and config creation was disabled.
     BlockedNoCreate {
         /// Path where the config would have been created.
@@ -56,6 +64,11 @@ pub fn classify_config_fix_plan(
                 config_path: existing,
             };
         }
+        if is_above_root(root, &existing) {
+            return ConfigFixPlan::BlockedAboveRoot {
+                config_path: existing,
+            };
+        }
         return ConfigFixPlan::Edit {
             config_path: existing,
         };
@@ -79,6 +92,28 @@ pub fn classify_config_fix_plan(
         return ConfigFixPlan::BlockedNoCreate { target };
     }
     ConfigFixPlan::Create { target }
+}
+
+/// True when the directory of `config_path` is a strict ancestor of `root`.
+fn is_above_root(root: &Path, config_path: &Path) -> bool {
+    let resolve = |path: &Path| dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let Some(config_dir) = config_path.parent() else {
+        return false;
+    };
+    let (root, config_dir) = (resolve(root), resolve(config_dir));
+    root != config_dir && root.starts_with(&config_dir)
+}
+
+/// The `ignoreExports[].file` pattern that matches only the file at `path`.
+///
+/// The analysis reads the pattern as a glob relative to `root`, so the path
+/// is made relative to `root` and each glob metacharacter in it is escaped.
+/// Without the escape, the rule for `app/[id]/page.tsx` matches
+/// `app/i/page.tsx` and not its own file.
+#[must_use]
+pub fn ignore_exports_file_pattern(root: &Path, path: &Path) -> String {
+    let relative = path.strip_prefix(root).unwrap_or(path);
+    globset::escape(&relative.to_string_lossy().replace('\\', "/"))
 }
 
 /// Whether `fallow fix --yes` can apply config edits at `root` with default
@@ -156,6 +191,40 @@ fn has_workspace_marker(dir: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_file_pattern_matches_its_own_file_and_no_other() {
+        let root = Path::new("/repo");
+        let pattern = ignore_exports_file_pattern(root, &root.join("app/[id]/{a,b}*?.ts"));
+        assert_eq!(pattern, "app/[[]id[]]/[{]a,b[}][*][?].ts");
+        let matcher = crate::compile_path_glob(&pattern)
+            .expect("the pattern compiles")
+            .compile_matcher();
+        assert!(matcher.is_match("app/[id]/{a,b}*?.ts"));
+        assert!(!matcher.is_match("app/i/ax.ts"));
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn a_config_file_above_the_root_gets_no_rule() {
+        let dir = tempfile::tempdir().unwrap();
+        let top = dir.path();
+        let package = top.join("packages/app");
+        std::fs::create_dir_all(&package).unwrap();
+        std::fs::create_dir_all(top.join(".git")).unwrap();
+        std::fs::write(top.join(".fallowrc.json"), "{}").unwrap();
+
+        let plan = classify_config_fix_plan(&package, None, false);
+        assert!(
+            matches!(plan, ConfigFixPlan::BlockedAboveRoot { .. }),
+            "{plan:?}"
+        );
+        assert!(!is_config_fixable(&package, None));
+        assert!(matches!(
+            classify_config_fix_plan(top, None, false),
+            ConfigFixPlan::Edit { .. }
+        ));
+    }
 
     #[cfg(unix)]
     #[test]

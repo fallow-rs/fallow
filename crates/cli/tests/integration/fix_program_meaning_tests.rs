@@ -818,11 +818,15 @@ fn fix_handles_shadowed_globals_and_same_line_mixed_enum_members() {
             && fix["name"] == "Plain"
             && fix["applied"] == true
     });
-    let setup_reported = fixes.iter().any(|fix| {
-        fix["type"] == "remove_enum_member" && fix["parent"] == "OneLine" && fix["name"] == "Setup"
+    let setup_kept = fixes.iter().any(|fix| {
+        fix["type"] == "remove_enum_member"
+            && fix["parent"] == "OneLine"
+            && fix["name"] == "Setup"
+            && fix["applied"] == false
+            && fix["skip_reason"] == "no_safe_edit"
     });
     assert!(plain_reported, "{report}");
-    assert!(!setup_reported, "{report}");
+    assert!(setup_kept, "{report}");
 
     let split_impure_dir = tempfile::tempdir().unwrap();
     write_files(
@@ -1011,5 +1015,196 @@ fn fix_keeps_module_load_across_removed_or_type_elided_earlier_imports() {
     assert_eq!(
         elided_barrel,
         "import {\n  SetupShape,\n} from './setup';\nimport {} from './setup';\nfunction identity(SetupShape: number) { return SetupShape; }\nimport './consumer';\nimport './setup';\nexport function run(_v: SetupShape) { return identity(1); }\n"
+    );
+}
+
+fn fix_json(root: &Path, mode: &str) -> serde_json::Value {
+    let output = run_fallow_in_root("fix", root, &[mode, "--format", "json", "--quiet"]);
+    parse_json(&output)
+}
+
+fn read(root: &Path, file: &str) -> String {
+    std::fs::read_to_string(root.join(file)).unwrap()
+}
+
+#[test]
+fn issue_6706_fix_keeps_a_file_a_module_when_it_removes_the_last_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_files(
+        root,
+        &[
+            ("package.json", PACKAGE),
+            (
+                "src/index.ts",
+                "import './a';\nimport './b';\nimport './c';\n",
+            ),
+            (
+                "src/a.ts",
+                "export const a = 1;\nconst helper = 'a';\nconsole.log(helper);\n",
+            ),
+            (
+                "src/b.ts",
+                "export const b = 1\nconst helper = 'b'\nconsole.log(helper)",
+            ),
+            (
+                "src/c.ts",
+                "import './a';\nexport const c = 1;\nconsole.log('c');\n",
+            ),
+        ],
+    );
+    let preview = fix_json(root, "--dry-run");
+    let marked: Vec<(&str, bool)> = preview["fixes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|fix| {
+            (
+                fix["path"].as_str().unwrap(),
+                fix["adds_module_marker"] == true,
+            )
+        })
+        .collect();
+    assert_eq!(
+        marked,
+        [("src/a.ts", true), ("src/b.ts", true), ("src/c.ts", false)]
+    );
+
+    fix_yes(root);
+    assert_eq!(
+        read(root, "src/a.ts"),
+        "const a = 1;\nconst helper = 'a';\nconsole.log(helper);\nexport {};\n"
+    );
+    // A file without semicolons and without a last line ending keeps both.
+    assert_eq!(
+        read(root, "src/b.ts"),
+        "const b = 1\nconst helper = 'b'\nconsole.log(helper)\nexport {}"
+    );
+    // The import keeps this file a module.
+    assert_eq!(
+        read(root, "src/c.ts"),
+        "import './a';\nconst c = 1;\nconsole.log('c');\n"
+    );
+}
+
+#[test]
+fn issue_6704_fix_adds_an_ignore_rule_only_for_a_duplicate_export_that_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_files(
+        root,
+        &[
+            ("package.json", PACKAGE),
+            (".fallowrc.json", "{}\n"),
+            (
+                "src/index.ts",
+                "import './a';\nimport './b';\nimport { kept } from './[x]/one';\nimport { kept as other } from './[y]/two';\nconsole.log(kept, other);\n",
+            ),
+            (
+                "src/a.ts",
+                "export const config = { name: 'a' };\nconsole.log(config);\n",
+            ),
+            (
+                "src/b.ts",
+                "export const config = { name: 'b' };\nconsole.log(config);\n",
+            ),
+            ("src/[x]/one.ts", "export const kept = 1;\n"),
+            ("src/[y]/two.ts", "export const kept = 2;\n"),
+        ],
+    );
+    // The removed `config` exports get no rule. The `kept` exports stay, and
+    // their rules escape the brackets of the folder names (issue #6703).
+    let expected_rules = serde_json::json!([
+        { "file": "src/[[]x[]]/one.ts", "exports": ["*"] },
+        { "file": "src/[[]y[]]/two.ts", "exports": ["*"] },
+    ]);
+    for mode in ["--dry-run", "--yes"] {
+        let report = fix_json(root, mode);
+        let rules: Vec<&serde_json::Value> = report["fixes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|fix| fix["type"] == "add_ignore_exports")
+            .map(|fix| &fix["entries"])
+            .collect();
+        assert_eq!(rules, [&expected_rules], "{mode}: {report}");
+    }
+    let config: serde_json::Value = serde_json::from_str(&read(root, ".fallowrc.json")).unwrap();
+    assert_eq!(config["ignoreExports"], expected_rules);
+    assert!(!read(root, "src/a.ts").contains("export const"));
+
+    let after = run_fallow_in_root("dead-code", root, &["--format", "json", "--quiet"]);
+    let after = parse_json(&after);
+    assert_eq!(after["duplicate_exports"], serde_json::json!([]), "{after}");
+}
+
+#[test]
+fn issue_6707_fix_records_each_auto_fixable_finding_that_it_leaves() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_files(
+        root,
+        &[
+            ("package.json", PACKAGE),
+            (
+                "src/index.ts",
+                "import './barrel';\nimport './page';\nimport { k } from './lib';\nimport { E } from './enums';\nconsole.log(k, E.A);\n",
+            ),
+            ("src/barrel.ts", "export * as ns from './lib';\n"),
+            ("src/page.ts", "export default { title: 'page' };\n"),
+            (
+                "src/lib.ts",
+                "export const k = 1;\nexport type T = { a: 1 };\nexport interface I { a: 1 }\n",
+            ),
+            (
+                "src/enums.ts",
+                "declare function sideEffect(): number;\nexport enum E { A = 1, B = sideEffect() }\n",
+            ),
+        ],
+    );
+    let report = run_fallow_in_root("dead-code", root, &["--format", "json", "--quiet"]);
+    let report = parse_json(&report);
+    let auto_fixable: BTreeMap<&str, bool> = report["unused_exports"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(report["unused_types"].as_array().unwrap())
+        .map(|finding| {
+            (
+                finding["export_name"].as_str().unwrap(),
+                finding["actions"][0]["auto_fixable"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        auto_fixable,
+        BTreeMap::from([("I", true), ("T", true), ("default", false), ("ns", false)])
+    );
+
+    let fixed = fix_json(root, "--yes");
+    let entries: BTreeSet<(&str, &str, &str)> = fixed["fixes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|fix| {
+            (
+                fix["type"].as_str().unwrap(),
+                fix["name"].as_str().unwrap(),
+                fix["skip_reason"].as_str().unwrap_or("applied"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        entries,
+        BTreeSet::from([
+            ("remove_enum_member", "B", "no_safe_edit"),
+            ("remove_export", "I", "applied"),
+            ("remove_export", "T", "applied"),
+        ])
+    );
+    assert_eq!(fixed["skipped"], 1);
+    assert_eq!(
+        read(root, "src/lib.ts"),
+        "export const k = 1;\ntype T = { a: 1 };\ninterface I { a: 1 }\n"
     );
 }

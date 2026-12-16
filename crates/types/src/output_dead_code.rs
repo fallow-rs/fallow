@@ -1155,6 +1155,10 @@ pub use output_dead_code_caveat_labels::{
 mod output_dead_code_test_importers;
 pub use output_dead_code_test_importers::{TEST_IMPORTERS_CAP, TEST_IMPORTERS_NOTE, TestImporters};
 
+/// Text of the `note` on the `remove-export` action of an unused export in a
+/// form that `fallow fix` has no edit for.
+pub const NO_SAFE_EXPORT_EDIT_NOTE: &str = "`fallow fix` has no edit for this export: it is an `export default` of an expression, an `export * as` namespace, or it is in a file type that fix does not edit. Remove it by hand, or suppress the finding.";
+
 #[path = "output_dead_code_namespace_escape.rs"]
 mod output_dead_code_namespace_escape;
 pub use output_dead_code_namespace_escape::NamespaceEscapeFinding;

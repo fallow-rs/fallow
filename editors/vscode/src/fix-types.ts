@@ -85,6 +85,14 @@ export interface FixAction {
    *   withheld because a file imports the export without a read of the
    *   binding, and fix cannot remove that import binding. Counted by
    *   `skipped_kept_imports`).
+   * - `no_safe_edit` (#6707: a finding with an auto-fixable action that
+   *   no fixer has an edit for, such as an enum member whose removal drops
+   *   an initializer that can run code. Counted by `skipped`).
+   * - `post_edit_check` (#6707: an edit that the post-edit check rejects;
+   *   `help` holds the reason. Counted by `skipped`).
+   * - `config_above_root` (#6705: an `add_ignore_exports` entry for a
+   *   config file in a directory above the analysis root. Counted by
+   *   `skipped`).
    *
    * The three `low_confidence_*` reasons, `kept_re_export`,
    * `shared_declaration_in_use`, `generated_source`, `test_importers` and

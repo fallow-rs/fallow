@@ -22,6 +22,7 @@ mod list_imports;
 mod plan;
 mod scope;
 mod source_edits;
+mod unplanned;
 
 pub use fallow_config::is_config_fixable;
 pub use scope::FixScope;
@@ -79,6 +80,12 @@ fn run_analyze(
         .unused_exports
         .iter()
         .map(|finding| finding.export.path.as_path())
+        .chain(
+            results
+                .unused_types
+                .iter()
+                .map(|finding| finding.export.path.as_path()),
+        )
         .collect();
     let imports = output_struct
         .graph
@@ -291,7 +298,7 @@ fn run_fix_impl(opts: &FixOptions<'_>, fix_count: &mut usize) -> ExitCode {
         }
     };
 
-    let (had_write_error, catalog_totals) = apply_all_fixes(ApplyAllFixesInput {
+    let (mut had_write_error, catalog_totals) = apply_all_fixes(ApplyAllFixesInput {
         opts,
         config: &config,
         results: &results,
@@ -301,7 +308,17 @@ fn run_fix_impl(opts: &FixOptions<'_>, fix_count: &mut usize) -> ExitCode {
         fixes: &mut fixes,
     });
 
-    check_source_edits(opts, (&results, &graph_facts), &mut plan, &mut fixes);
+    let dropped = check_source_edits(opts, (&results, &graph_facts), &mut plan, &mut fixes);
+    had_write_error |= plan_config_fixes(opts, &results, &mut plan, &mut fixes);
+    unplanned::record_unplanned_findings(opts.root, &results, opts.output, &mut plan, &mut fixes);
+    let previews = plan.take_previews(|path, line| {
+        dropped
+            .iter()
+            .any(|edit| edit.path == path && edit.lines.contains(&line))
+    });
+    for preview in previews {
+        eprintln!("{preview}");
+    }
 
     let exit_code = finalize_fix_run(
         opts,
@@ -318,15 +335,16 @@ fn run_fix_impl(opts: &FixOptions<'_>, fix_count: &mut usize) -> ExitCode {
     exit_code
 }
 
-/// Run the post-edit check over the queued source edits, withdraw the fix
-/// entries of each dropped edit, and print the preview lines of the kept
+/// Run the post-edit check over the queued source edits, turn the fix
+/// entries of each dropped edit into skip entries, and mark the entries of
+/// each file that gets the module marker `export {};`. Returns the dropped
 /// edits.
 fn check_source_edits(
     opts: &FixOptions<'_>,
     (results, graph_facts): (&fallow_types::results::AnalysisResults, &GraphFacts),
     plan: &mut FixPlan,
-    fixes: &mut Vec<serde_json::Value>,
-) {
+    fixes: &mut [serde_json::Value],
+) -> Vec<source_edits::DroppedEdit> {
     let unused_exports = source_edits::unused_export_names(results);
     let dropped = plan
         .sources_mut()
@@ -335,14 +353,59 @@ fn check_source_edits(
             re_exports: &graph_facts.re_exports,
         });
     source_edits::withdraw_dropped_fixes((opts.root, &mut *plan), fixes, &dropped, opts.output);
-    let previews = plan.take_previews(|path, line| {
-        dropped
-            .iter()
-            .any(|edit| edit.path == path && edit.lines.contains(&line))
+    source_edits::mark_module_markers(opts, plan, fixes);
+    dropped
+}
+
+/// The key of the entry that holds the place of the config fix entries in
+/// `fixes` until [`plan_config_fixes`] runs.
+const CONFIG_FIX_SLOT: &str = "__config_fix_slot";
+
+/// Plan the `ignoreExports` rules of the duplicate exports, and put their
+/// entries at the place that [`apply_all_fixes`] kept for them.
+///
+/// The plan needs the export removals that pass the post-edit check: a
+/// location whose export the run removes gets no rule (issue #6704).
+fn plan_config_fixes(
+    opts: &FixOptions<'_>,
+    results: &fallow_types::results::AnalysisResults,
+    plan: &mut FixPlan,
+    fixes: &mut Vec<serde_json::Value>,
+) -> bool {
+    let removed_exports: FxHashSet<(PathBuf, String)> = fixes
+        .iter()
+        .filter(|fix| {
+            fix.get("type").and_then(serde_json::Value::as_str) == Some("remove_export")
+                && fix.get("skipped").is_none()
+        })
+        .filter_map(|fix| {
+            let path = fix.get("path")?.as_str()?;
+            let name = fix.get("name")?.as_str()?;
+            Some((opts.root.join(path), name.to_owned()))
+        })
+        .collect();
+    let mut config_fixes = Vec::new();
+    let had_write_error = config::apply_config_fixes(config::ConfigFixInput {
+        root: opts.root,
+        config_path: opts.config_path.as_ref(),
+        results,
+        removed_exports: &removed_exports,
+        output: opts.output,
+        dry_run: opts.dry_run,
+        no_create_config: opts.no_create_config,
+        plan,
+        fixes: &mut config_fixes,
     });
-    for preview in previews {
-        eprintln!("{preview}");
+    let slot = fixes
+        .iter()
+        .position(|fix| fix.get(CONFIG_FIX_SLOT).is_some());
+    match slot {
+        Some(slot) => {
+            fixes.splice(slot..=slot, config_fixes);
+        }
+        None => fixes.extend(config_fixes),
     }
+    had_write_error
 }
 
 /// The run facts that [`finalize_fix_run`] reads besides the plan.
@@ -480,16 +543,9 @@ fn apply_all_fixes(input: ApplyAllFixesInput<'_>) -> (bool, CatalogFixTotals) {
         fixes: &mut *fixes,
     });
 
-    let mut had_write_error = config::apply_config_fixes(config::ConfigFixInput {
-        root: opts.root,
-        config_path: opts.config_path.as_ref(),
-        results,
-        output: opts.output,
-        dry_run: opts.dry_run,
-        no_create_config: opts.no_create_config,
-        plan: &mut *plan,
-        fixes,
-    });
+    // The config fix entries go here. `plan_config_fixes` plans them after
+    // the post-edit check.
+    fixes.push(serde_json::json!({ CONFIG_FIX_SLOT: true }));
 
     apply_unused_enum_member_fixes(&mut FixApplicationInput {
         root: opts.root,
@@ -511,9 +567,7 @@ fn apply_all_fixes(input: ApplyAllFixesInput<'_>) -> (bool, CatalogFixTotals) {
         dry_run: opts.dry_run,
         fixes,
     });
-    had_write_error |= catalog_totals.write_error;
-
-    (had_write_error, catalog_totals)
+    (catalog_totals.write_error, catalog_totals)
 }
 
 fn emit_empty_fix_output(opts: &FixOptions<'_>) -> ExitCode {
@@ -1320,7 +1374,13 @@ mod tests {
                     let range = edit.start as usize..edit.end as usize;
                     assert_eq!(range, prefix.len()..prefix.len() + "export ".len());
                     assert!(edit.replacement.is_empty());
+                    // The statement is the only export of the file, so both
+                    // surfaces append the module marker (issue #6706).
+                    let marker = removal.module_marker.expect("module marker");
+                    assert_eq!(marker.replacement, "export {};\r\n");
+                    assert_eq!(marker.start as usize, source.len());
                     let mut after = source.clone();
+                    after.push_str(&marker.replacement);
                     after.replace_range(range, &edit.replacement);
                     assert_eq!(rewrites[0].2, after.as_bytes());
                 }
