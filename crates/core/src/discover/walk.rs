@@ -778,49 +778,45 @@ struct FileVisitor<'a> {
 }
 
 impl FileVisitor<'_> {
-    /// Attribute one excluded candidate source file to the built-in pattern
-    /// that removed it (issue #2638), and credit the `ignorePatterns` globs
-    /// that removed any file that no built-in matches (issue #3824).
-    ///
-    /// Runs only on files `is_match` already rejected, so the kept-file path
-    /// still pays a single boolean match.
-    fn record_ignore_exclusion(&mut self, relative: &Path, is_source: bool) {
-        // Cheap pre-filter, not a second rule: `**/node_modules/**` is in
-        // UNREPORTED_DEFAULT_IGNORES, and it is also the one built-in that
-        // fires on an entire dependency tree. Testing a path component beats
-        // running the whole glob union over tens of thousands of files whose
-        // attribution the report would then discard.
+    /// Record the exclusion and keep a config candidate only when the
+    /// project's own patterns were the sole reason to exclude it (#6633).
+    fn record_exclusion_and_keep_config(&mut self, relative: &Path) -> bool {
+        let is_source = has_source_extension(relative);
+        // Avoid a second glob lookup for every file in a dependency tree.
         if (!is_source && self.user_ignore_pattern_count == 0)
             || relative
                 .components()
                 .any(|component| component.as_os_str() == OsStr::new("node_modules"))
         {
-            return;
+            return false;
         }
         self.match_buf.clear();
         self.ignore_patterns
             .excluded_matches_into(relative, &mut self.match_buf);
-        // globset returns ascending indices, so the first match is both the
-        // cheapest user-pattern test and the lowest-index built-in.
-        let Some(&first) = self.match_buf.first().filter(|_| is_source) else {
-            return;
+        // User patterns precede built-ins and globset returns ascending indices.
+        let Some(&first) = self.match_buf.first() else {
+            return false;
         };
         if first < self.user_ignore_pattern_count {
-            // An `ignorePatterns` entry also matched. The project chose this
-            // exclusion, so reporting it as a surprise would be wrong.
-            return;
+            return self.config_shared.is_some()
+                && self
+                    .match_buf
+                    .last()
+                    .is_some_and(|&i| i < self.user_ignore_pattern_count)
+                && super::walk_types::matches_plugin_config(relative);
         }
         let Some(pattern) = DEFAULT_IGNORE_PATTERNS.get(first - self.user_ignore_pattern_count)
         else {
-            return;
+            return false;
         };
-        if UNREPORTED_DEFAULT_IGNORES.contains(pattern) {
-            return;
+        if !is_source || UNREPORTED_DEFAULT_IGNORES.contains(pattern) {
+            return false;
         }
         self.excluded_local
             .entry(first - self.user_ignore_pattern_count)
             .or_default()
             .record(exclusion_scope(relative, pattern));
+        false
     }
 }
 
@@ -839,8 +835,8 @@ impl ignore::ParallelVisitor for FileVisitor<'_> {
         if self.ignore_workspaces.is_ignored_relative(relative) {
             return ignore::WalkState::Continue;
         }
-        if self.ignore_patterns.is_match(relative) {
-            self.record_ignore_exclusion(relative, has_source_extension(entry.path()));
+        let ignored = self.ignore_patterns.is_match(relative);
+        if ignored && !self.record_exclusion_and_keep_config(relative) {
             return ignore::WalkState::Continue;
         }
         let production_excluded = self
@@ -884,7 +880,7 @@ impl ignore::ParallelVisitor for FileVisitor<'_> {
             }
             return ignore::WalkState::Continue;
         }
-        if has_source_extension(entry.path()) || self.bin_scripts.admits(relative) {
+        if !ignored && (has_source_extension(entry.path()) || self.bin_scripts.admits(relative)) {
             let size_bytes = super::walk_types::record_source_entry_size(
                 &entry,
                 symlink_info,
@@ -892,8 +888,7 @@ impl ignore::ParallelVisitor for FileVisitor<'_> {
             );
             self.local.push((entry.into_path(), size_bytes));
         } else if self.config_shared.is_some() {
-            // A non-source file admitted by the config-candidate type group. No
-            // size metadata is needed; these are pattern-matched, never parsed.
+            // Plugin config reads have their own size and containment checks.
             self.config_local.push(entry.into_path());
         }
         ignore::WalkState::Continue
@@ -1064,7 +1059,7 @@ pub fn discover_files(config: &ResolvedConfig) -> Vec<DiscoveredFile> {
 
 /// True when `path`'s extension is one of the known source extensions, i.e. the
 /// file belongs in the source channel rather than the config-candidate channel.
-fn has_source_extension(path: &Path) -> bool {
+pub fn has_source_extension(path: &Path) -> bool {
     path.extension()
         .and_then(OsStr::to_str)
         .is_some_and(|ext| SOURCE_EXTENSIONS.contains(&ext))
@@ -1141,17 +1136,10 @@ pub fn discover_files_with_additional_hidden_dirs(
     discover_files_and_config_candidates(config, additional_hidden_dir_scopes).0
 }
 
-/// Discover source files AND, in one traversal, the non-source config-candidate
-/// files (`tsconfig.json`, `bunfig.toml`, `.eslintrc.json`, ...) used by
-/// `discover_config_files` to resolve plugin config patterns in-memory instead of
-/// re-walking the filesystem.
-///
-/// The returned `Vec<DiscoveredFile>` is byte-for-byte identical to the
-/// config-capture-disabled walk: config candidates are routed to the second
-/// return value by extension and never enter the source channel. Config capture
-/// is skipped in production mode (where the walk applies `PRODUCTION_EXCLUDE_PATTERNS`
-/// and `discover_config_files` keeps its filesystem path), so the second vector is
-/// empty there.
+/// Discover source files and plugin config candidates in one traversal.
+/// The second channel holds non-source configs and configs excluded from
+/// source analysis by `ignorePatterns`. Production probes configs on disk
+/// and leaves the second channel empty.
 ///
 /// # Panics
 ///
@@ -1179,7 +1167,7 @@ pub fn discover_files_and_config_candidates(
 pub struct DiscoveredSources {
     /// Source files with stable path-sorted [`FileId`]s.
     pub files: Vec<DiscoveredFile>,
-    /// Non-source config-candidate paths captured in the same traversal.
+    /// Config candidates outside the analyzed source set.
     pub config_candidates: Vec<PathBuf>,
     /// Skipped-large-file, skipped-minified-file, and skipped-source-dotdir diagnostics.
     pub diagnostics: Vec<WorkspaceDiagnostic>,

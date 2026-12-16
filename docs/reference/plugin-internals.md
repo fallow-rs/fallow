@@ -40,6 +40,14 @@ package activates the plugin. The unlisted-dependency and
 `dev-dependencies-in-production` checks still read every declared tooling
 dependency, and so do production dependencies.
 
+When only the project's `ignorePatterns` excludes a plugin config, the
+discovery walk keeps the config outside the analyzed source set. The plugin
+can still credit packages that the config references or requires. Its entry
+points, aliases, diagnostics, dependency providers and JSX rules stay out of
+the result. Source configs still participate in plugin path matching.
+Non-source configs stay in the candidate index and do not add search roots.
+Production mode probes configs on disk and does not use this index.
+
 An import of a virtual module or a generated module is a use of the package
 whose build provides it. A plugin names that package with
 `Plugin::virtual_module_package`. For SvelteKit, an import of `$app/*`,
