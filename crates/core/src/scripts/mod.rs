@@ -2395,8 +2395,7 @@ fn parse_command_segment(
         let Some(command_start) = command_wrapper_child_index(seg.tokens, idx) else {
             break;
         };
-        let wrapped =
-            wrapped_command_args(seg.tokens, command_start, advance_package_manager, catalog);
+        let wrapped = wrapped_command_args(&seg, command_start, advance_package_manager, catalog);
         outcomes.push(SegmentOutcome::Command(ScriptCommand {
             binary: seg.tokens[idx].to_string(),
             config_args: location.resolve_all(wrapped.config_args, catalog),
@@ -2442,7 +2441,7 @@ fn push_leaf_outcomes(
     }
 
     let (args_command, (file_args, config_args), runs_modules) =
-        command_path_args(&binary, seg.tokens, idx);
+        command_path_args(&binary, seg, idx);
     let flag_packages = flag_credits::flag_referenced_packages(&binary, &seg.tokens[idx + 1..]);
     let production_runtime_host = command_runtime_host(&binary, &seg.tokens[idx + 1..], location);
     let test_file_args = node_test::test_file_args(&binary, &seg.tokens[idx + 1..], &file_args);
