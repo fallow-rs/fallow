@@ -104,9 +104,8 @@ codes in `.zed/settings.json` instead:
 }
 ```
 
-Diagnostic codes are singular where shown above. The security codes are
-exactly `security-sink` and `security-client-server-leak`. A mute affects only
-editor diagnostics; CLI, audit, and CI output remain unchanged. After changing
+Mute individual security codes such as `sql-injection` and `client-server-leak`.
+A mute affects only editor diagnostics. After changing
 an initialization option, run `editor: restart language server` from Zed's
 command palette.
 
@@ -163,22 +162,22 @@ from the editor menu. It does not run or render the complete Health report.
 
 ### Security candidate diagnostics
 
-Security candidates are deliberately opt-in. Enable either or both project
-rules in `.fallowrc.json`:
+Enable security diagnostics for individual codes or groups in `.fallowrc.json`.
+This example enables both groups.
 
 ```json
 {
   "rules": {
-    "security-sink": "warn",
-    "security-client-server-leak": "warn"
+    "security-sinks": "warn",
+    "server-leaks": "warn"
   }
 }
 ```
 
-The LSP reuses this project configuration and publishes matching candidates as
-information diagnostics. Setting the same keys to `true` under `rules`
-does not enable rules that remain `off` in the Fallow config. Candidates are
-items to verify, not confirmed vulnerabilities.
+The LSP publishes matching candidates as information diagnostics. To enable
+`hardcoded-secret` or `secret-to-network`, set the individual code to `warn`
+or `error` in the project config. An editor setting cannot enable a rule
+that the project disables.
 
 ## Full Health and Security reports
 

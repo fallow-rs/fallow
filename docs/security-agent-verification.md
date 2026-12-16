@@ -10,9 +10,22 @@ The workflow uses these Fallow commands and contracts:
 - `fallow security blind-spots --format json` to group unresolved callee diagnostics into action-oriented blind-spot output.
 - The MCP `security_candidates` tool for agent edit loops that need the same JSON shape without shelling out directly.
 
-The default report includes `weak-crypto`, `insecure-randomness`, `postmessage-wildcard-origin`, `client-server-leak`, and findings with `source_backed: true`. A module import path alone does not qualify. Use `--candidates` for the full v3 scan. To select all matches in specific categories, set `security.categories.include`. A list of sink categories leaves the client boundary checks independent. To restrict those checks, name `client-server-leak` or `server-only-import` in the list. Exclusions take precedence. The `hardcoded-secret` and `secret-to-network` checks always require an explicit include list.
+The default report includes `weak-crypto`, `insecure-randomness`,
+`postmessage-wildcard-origin`, `client-server-leak`, and findings with
+`source_backed: true`. A module import path alone does not qualify.
+Use `--candidates` to report every match of enabled rules. To widen the
+evidence scope for selected rules, list their codes or groups in
+`security.candidates`.
 
-If the v4 defaults would remove all findings that fail a gate, the command exits 2 with a migration hint. Add `--candidates` to keep the v3 gate or set an explicit include list.
+Configure severity in `rules`. An explicit `off` disables the rule.
+The `security-sinks` group covers sink checks and `server-leaks` covers
+`client-server-leak` and `server-only-import`. Enable `hardcoded-secret` or
+`secret-to-network` by setting the individual code to `warn` or `error`.
+To see hardcoded secrets, also include the code in `security.candidates`
+or pass `--candidates`.
+
+If the v4 defaults would hide every finding that fails a gate, the command
+exits 2 with guidance. Use `--candidates` to keep the v3 detection scope.
 
 ## CLI Flow
 
@@ -122,9 +135,9 @@ same group id. A candidate with no shared module has no `stable_group_id`:
 the client file reads the secret itself, or imports the server-only module
 directly.
 
-A file-level `// fallow-ignore-file security-client-server-leak` comment in
+A file-level `// fallow-ignore-file server-leaks` comment in
 the cause module covers every client file that reaches the leak through that
-module. The candidate offers this comment as a second `suppress-file` action.
+module. Use the individual code to suppress just one kind of leak.
 In a module that imports a server-only module, the comment also hides a
 secret that the client file reaches only through that import.
 

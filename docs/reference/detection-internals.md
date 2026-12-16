@@ -895,7 +895,7 @@ error by suppressing a downstream detector.
   module that the cone can run, or at its first server-only import. The
   `secret-source` trace hop lists each of these reads in `secret_reads`, and `fallow security --gate new` keeps
   the finding when one of these lines is added.
-- A file-level `security-client-server-leak` suppression in a module that
+- A file-level `server-leaks` suppression in a module that
   is not the client root hides the leak that the module brings into a cone:
   the cone walk skips the secrets that the module reads and its edges to
   server-only modules. A secret that the cone reaches only through such an

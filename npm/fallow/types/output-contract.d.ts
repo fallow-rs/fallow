@@ -2891,11 +2891,8 @@ details: UntestedExportFindingDetails
 })
 /**
  * Discriminant for [`HealthFindingAction::kind`]. Mirrors the action types
- * emitted by `build_health_finding_actions`. A single finding's `actions`
- * array may carry multiple entries of different types: a finding that
- * exceeded both cyclomatic and CRAP at `coverage_tier: partial` will get
- * both `increase-coverage` and `refactor-function`, plus the trailing
- * `suppress-line`.
+ * emitted by `build_health_finding_actions`. A finding can offer more
+ * than one action, such as adding tests and suppressing the finding.
  */
 export type HealthFindingActionType = ("refactor-function" | "add-tests" | "increase-coverage" | "suppress-file" | "suppress-line" | "split-file")
 /**
@@ -11451,7 +11448,7 @@ actions: MockedSeamAction[]
  * Suggested action attached to a mocked-seam coverage-gap entry.
  *
  * Each entry has two actions: an `add-integration-test` primary action and
- * a `suppress-file` action (`// fallow-ignore-file coverage-gap` in the
+ * a `suppress-file` action (`// fallow-ignore-file coverage-gaps` in the
  * importer). The `note` field is set on `add-integration-test`, and the
  * `comment` field is set on `suppress-file`.
  */
@@ -14452,8 +14449,8 @@ description: string
 note?: (string | null)
 /**
  * The inline comment to insert (e.g.,
- * `// fallow-ignore-next-line complexity` or
- * `<!-- fallow-ignore-file complexity -->`). Present on
+ * `// fallow-ignore-next-line high-cyclomatic-complexity` or
+ * `<!-- fallow-ignore-file high-cognitive-complexity -->`). Present on
  * `suppress-line` and `suppress-file` action variants.
  */
 comment?: (string | null)
@@ -14944,7 +14941,7 @@ introduced?: (boolean | null)
  * `build_untested_file_actions` emits a two-entry array on every
  * untested-file item: an `add-tests` primary action (scaffold tests for
  * the runtime file) and a `suppress-file` action
- * (`// fallow-ignore-file coverage-gap`). Both variants share the same
+ * (`// fallow-ignore-file untested-file`). Both variants share the same
  * struct shape; the field that is populated (`note` for `add-tests`,
  * `comment` for `suppress-file`) depends on the `kind`.
  *
@@ -14968,7 +14965,7 @@ description: string
 note?: (string | null)
 /**
  * The file-level comment to insert. Present on `suppress-file`
- * (`// fallow-ignore-file coverage-gap`). Absent on `add-tests`.
+ * (`// fallow-ignore-file untested-file`). Absent on `add-tests`.
  */
 comment?: (string | null)
 }
@@ -15001,7 +14998,7 @@ value_export_count: number
  * `build_untested_export_actions` emits a two-entry array on every
  * untested-export item: an `add-test-import` primary action (import the
  * export from a test-reachable module) and a `suppress-file` action
- * (`// fallow-ignore-file coverage-gap`). The export-specific variant
+ * (`// fallow-ignore-file untested-export`). The export-specific variant
  * `add-test-import` reflects that a test-reachable reference chain, not
  * just any test coverage, is what closes the gap.
  *
@@ -15026,7 +15023,7 @@ description: string
 note?: (string | null)
 /**
  * The file-level comment to insert. Present on `suppress-file`
- * (`// fallow-ignore-file coverage-gap`). Absent on
+ * (`// fallow-ignore-file untested-export`). Absent on
  * `add-test-import`.
  */
 comment?: (string | null)

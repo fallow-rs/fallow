@@ -4374,7 +4374,7 @@
             "string",
             "null"
           ],
-          "description": "The file-level comment to insert. Present on `suppress-file`\n(`// fallow-ignore-file coverage-gap`). Absent on `add-tests`."
+          "description": "The file-level comment to insert. Present on `suppress-file`\n(`// fallow-ignore-file untested-file`). Absent on `add-tests`."
         }
       },
       "required": [
@@ -4382,7 +4382,7 @@
         "auto_fixable",
         "description"
       ],
-      "description": "Suggested action attached to an [`UntestedFile`] coverage-gap finding.\n\n`build_untested_file_actions` emits a two-entry array on every\nuntested-file item: an `add-tests` primary action (scaffold tests for\nthe runtime file) and a `suppress-file` action\n(`// fallow-ignore-file coverage-gap`). Both variants share the same\nstruct shape; the field that is populated (`note` for `add-tests`,\n`comment` for `suppress-file`) depends on the `kind`.\n\n[`UntestedFile`]: ../../fallow-output/src/health_coverage_gaps.rs"
+      "description": "Suggested action attached to an [`UntestedFile`] coverage-gap finding.\n\n`build_untested_file_actions` emits a two-entry array on every\nuntested-file item: an `add-tests` primary action (scaffold tests for\nthe runtime file) and a `suppress-file` action\n(`// fallow-ignore-file untested-file`). Both variants share the same\nstruct shape; the field that is populated (`note` for `add-tests`,\n`comment` for `suppress-file`) depends on the `kind`.\n\n[`UntestedFile`]: ../../fallow-output/src/health_coverage_gaps.rs"
     },
     "UntestedExportAction": {
       "type": "object",
@@ -4411,7 +4411,7 @@
             "string",
             "null"
           ],
-          "description": "The file-level comment to insert. Present on `suppress-file`\n(`// fallow-ignore-file coverage-gap`). Absent on\n`add-test-import`."
+          "description": "The file-level comment to insert. Present on `suppress-file`\n(`// fallow-ignore-file untested-export`). Absent on\n`add-test-import`."
         }
       },
       "required": [
@@ -4419,7 +4419,7 @@
         "auto_fixable",
         "description"
       ],
-      "description": "Suggested action attached to an [`UntestedExport`] coverage-gap\nfinding.\n\n`build_untested_export_actions` emits a two-entry array on every\nuntested-export item: an `add-test-import` primary action (import the\nexport from a test-reachable module) and a `suppress-file` action\n(`// fallow-ignore-file coverage-gap`). The export-specific variant\n`add-test-import` reflects that a test-reachable reference chain, not\njust any test coverage, is what closes the gap.\n\n[`UntestedExport`]: ../../fallow-output/src/health_coverage_gaps.rs"
+      "description": "Suggested action attached to an [`UntestedExport`] coverage-gap\nfinding.\n\n`build_untested_export_actions` emits a two-entry array on every\nuntested-export item: an `add-test-import` primary action (import the\nexport from a test-reachable module) and a `suppress-file` action\n(`// fallow-ignore-file untested-export`). The export-specific variant\n`add-test-import` reflects that a test-reachable reference chain, not\njust any test coverage, is what closes the gap.\n\n[`UntestedExport`]: ../../fallow-output/src/health_coverage_gaps.rs"
     },
     "HealthScore": {
       "type": "object",
@@ -4957,7 +4957,7 @@
       "type": "object",
       "properties": {
         "type": {
-          "description": "Action type identifier. A single finding's `actions` array can carry\nmultiple entries of different types: e.g., a finding that exceeded\nboth cyclomatic and CRAP at `coverage_tier`: partial will get both\n`increase-coverage` and `refactor-function`, plus `suppress-line`.\nConsumers that select a single action should treat the first\nnon-`suppress-{line,file}` action as primary. `add-tests` is emitted\nwhen CRAP triggered the finding, the function has no test coverage\n(`coverage_tier`: none), and full coverage can bring CRAP below\n`max_crap_threshold` (cyclomatic < threshold, since CRAP bottoms out\nat CC at 100% coverage). `increase-coverage` is emitted when CRAP\ntriggered the finding, some coverage exists (`coverage_tier`: partial\nor high), and full coverage can bring CRAP below `max_crap_threshold`;\nthe description steers toward targeted branch coverage rather than\nscaffolding new tests. `refactor-function` is emitted when\ncyclomatic/cognitive triggered the finding, when full coverage still\ncannot bring CRAP below `max_crap_threshold` (cyclomatic >=\nthreshold), or as a secondary action when cyclomatic is within the\nconfigured `health.crapRefactorBand` of the cyclomatic threshold AND\ncognitive is at or above `max_cognitive_threshold / 2` (the cognitive\nfloor suppresses false positives on flat type-tag dispatchers and JSX\nrender maps where high cyclomatic comes from a single switch with\nnear-zero cognitive load). `suppress-file` is emitted instead of\n`suppress-line` for\nsynthetic Angular `<template>` findings on `.html` files, because\nline-suppression comments cannot be expressed in HTML; the `comment`\nfield carries `<!-- fallow-ignore-file complexity -->` and\n`placement` is `top-of-template`.",
+          "description": "Action type identifier. A finding can offer several actions.\nEach threshold has its own finding and suppression comment.\nConsumers that select a single action should treat the first\nnon-`suppress-{line,file}` action as primary. `add-tests` is emitted\nwhen CRAP triggered the finding, the function has no test coverage\n(`coverage_tier`: none), and full coverage can bring CRAP below\n`max_crap_threshold` (cyclomatic < threshold, since CRAP bottoms out\nat CC at 100% coverage). `increase-coverage` is emitted when CRAP\ntriggered the finding, some coverage exists (`coverage_tier`: partial\nor high), and full coverage can bring CRAP below `max_crap_threshold`;\nthe description steers toward targeted branch coverage rather than\nscaffolding new tests. `refactor-function` is emitted when\ncyclomatic/cognitive triggered the finding, when full coverage still\ncannot bring CRAP below `max_crap_threshold` (cyclomatic >=\nthreshold), or as a secondary action when cyclomatic is within the\nconfigured `health.crapRefactorBand` of the cyclomatic threshold AND\ncognitive is at or above `max_cognitive_threshold / 2` (the cognitive\nfloor suppresses false positives on flat type-tag dispatchers and JSX\nrender maps where high cyclomatic comes from a single switch with\nnear-zero cognitive load). `suppress-file` is emitted instead of\n`suppress-line` for\nsynthetic Angular `<template>` findings on `.html` files, because\nline-suppression comments cannot be expressed in HTML; the `comment`\nfield names the affected rule in a file-level HTML comment and\n`placement` is `top-of-template`.",
           "$ref": "#/definitions/HealthFindingActionType"
         },
         "auto_fixable": {
@@ -4980,7 +4980,7 @@
             "string",
             "null"
           ],
-          "description": "The inline comment to insert (e.g.,\n`// fallow-ignore-next-line complexity` or\n`<!-- fallow-ignore-file complexity -->`). Present on\n`suppress-line` and `suppress-file` action variants."
+          "description": "The inline comment to insert (e.g.,\n`// fallow-ignore-next-line high-cyclomatic-complexity` or\n`<!-- fallow-ignore-file high-cognitive-complexity -->`). Present on\n`suppress-line` and `suppress-file` action variants."
         },
         "placement": {
           "type": [
@@ -9395,12 +9395,12 @@
         {
           "type": "string",
           "const": "suppress-file",
-          "description": "Suppress for the whole file. Used for synthetic Angular `<template>`\nfindings on `.html` files where a line suppression cannot be\nexpressed (an HTML comment at the top of the template), and for\nfile-length findings (`// fallow-ignore-file complexity` at the top of\nthe file)."
+          "description": "Suppress for the whole file. Used for synthetic Angular `<template>`\nfindings on `.html` files where a line suppression cannot be\nexpressed (an HTML comment at the top of the template), and for\nfile-length findings (`// fallow-ignore-file long-file` at the top of\nthe file)."
         },
         {
           "type": "string",
           "const": "suppress-line",
-          "description": "Suppress with a next-line comment above the reported line: the\ninline `// fallow-ignore-next-line complexity` form above a function\nor Angular decorator, or the markup\n`<!-- fallow-ignore-next-line complexity -->` form for synthetic\n`<template>` findings in `.svelte`, `.vue`, and `.astro` files."
+          "description": "Suppress with a next-line comment above the reported line: the\ninline `// fallow-ignore-next-line high-cyclomatic-complexity` form above a function\nor Angular decorator, or the markup\n`<!-- fallow-ignore-next-line high-cyclomatic-complexity -->` form for synthetic\n`<template>` findings in `.svelte`, `.vue`, and `.astro` files."
         },
         {
           "type": "string",
@@ -9408,7 +9408,7 @@
           "description": "Split a file that exceeds `health.maxFileLines` into smaller modules.\nEmitted only on a file-length finding (`exceeded: \"file_lines\"`)."
         }
       ],
-      "description": "Discriminant for [`HealthFindingAction::kind`]. Mirrors the action types\nemitted by `build_health_finding_actions`. A single finding's `actions`\narray may carry multiple entries of different types: a finding that\nexceeded both cyclomatic and CRAP at `coverage_tier: partial` will get\nboth `increase-coverage` and `refactor-function`, plus the trailing\n`suppress-line`."
+      "description": "Discriminant for [`HealthFindingAction::kind`]. Mirrors the action types\nemitted by `build_health_finding_actions`. A finding can offer more\nthan one action, such as adding tests and suppressing the finding."
     },
     "HotspotActionType": {
       "oneOf": [
@@ -46146,7 +46146,7 @@
         "auto_fixable",
         "description"
       ],
-      "description": "Suggested action attached to a mocked-seam coverage-gap entry.\n\nEach entry has two actions: an `add-integration-test` primary action and\na `suppress-file` action (`// fallow-ignore-file coverage-gap` in the\nimporter). The `note` field is set on `add-integration-test`, and the\n`comment` field is set on `suppress-file`."
+      "description": "Suggested action attached to a mocked-seam coverage-gap entry.\n\nEach entry has two actions: an `add-integration-test` primary action and\na `suppress-file` action (`// fallow-ignore-file coverage-gaps` in the\nimporter). The `note` field is set on `add-integration-test`, and the\n`comment` field is set on `suppress-file`."
     },
     "MockedSeamActionType": {
       "oneOf": [

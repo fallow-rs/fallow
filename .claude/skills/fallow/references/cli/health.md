@@ -144,38 +144,84 @@ fallow health --format json --quiet --trend
 
 ## JSON Output Structure
 
+One function can exceed several thresholds. This excerpt from
+`fallow health --max-cyclomatic 2 --format json --quiet --report-only`
+shows two findings for `classify`. Both count toward `summary.total_findings`.
+Ranking, `--top` and `functions_above_threshold` count the function once.
+The excerpt omits actions and unrelated report fields.
+
 ```json
 {
   "kind": "health",
   "protocol_version": 1,
   "schema_version": 1,
-  "type_aware": { "enabled": false, "version": null },
+  "type_aware": {
+    "enabled": false,
+    "version": null
+  },
   "version": "3.58.0",
-  "elapsed_ms": 32,
+  "elapsed_ms": 0,
   "summary": {
-    "by_rule": { "complexity": 1 },
-    "files_analyzed": 482,
-    "functions_analyzed": 3200,
+    "total_findings": 2,
+    "by_rule": {
+      "high-crap-score": 1,
+      "high-cyclomatic-complexity": 1
+    },
+    "files_analyzed": 3,
+    "functions_analyzed": 2,
     "functions_above_threshold": 1
   },
   "findings": [
     {
-      "rule": "complexity",
-      "finding_id": "f1:complexity:f8d7703de72f2c68",
+      "rule": "high-cyclomatic-complexity",
+      "finding_id": "f1:high-cyclomatic-complexity:ee069d8729e2adec",
       "severity": "error",
-      "location": { "path": "src/parser.ts", "line": 42, "col": 0 },
-      "actions": [],
+      "location": {
+        "path": "src/complex.ts",
+        "line": 1,
+        "col": 7
+      },
       "details": {
-        "path": "src/parser.ts",
-        "name": "parseExpression",
-        "line": 42,
-        "col": 0,
-        "cyclomatic": 28,
-        "cognitive": 22,
-        "line_count": 95,
+        "path": "src/complex.ts",
+        "name": "classify",
+        "line": 1,
+        "col": 7,
+        "cyclomatic": 13,
+        "cognitive": 13,
+        "line_count": 15,
         "param_count": 1,
+        "exceeded": "cyclomatic",
         "severity": "critical",
-        "exceeded": "both"
+        "effective_severity": "error",
+        "crap": 182.0,
+        "coverage_tier": "none",
+        "coverage_source": "estimated"
+      }
+    },
+    {
+      "rule": "high-crap-score",
+      "finding_id": "f1:high-crap-score:d677f14993f8f826",
+      "severity": "error",
+      "location": {
+        "path": "src/complex.ts",
+        "line": 1,
+        "col": 7
+      },
+      "details": {
+        "path": "src/complex.ts",
+        "name": "classify",
+        "line": 1,
+        "col": 7,
+        "cyclomatic": 13,
+        "cognitive": 13,
+        "line_count": 15,
+        "param_count": 1,
+        "exceeded": "crap",
+        "severity": "critical",
+        "effective_severity": "error",
+        "crap": 182.0,
+        "coverage_tier": "none",
+        "coverage_source": "estimated"
       }
     }
   ]
