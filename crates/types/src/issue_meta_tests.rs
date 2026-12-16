@@ -13,6 +13,7 @@ fn fixable_codes_are_canonical_issue_codes() {
         );
     }
     assert!(issue_is_fixable("unused-export"));
+    assert!(issue_is_fixable("unused-type"));
     assert!(!issue_is_fixable("unused-file"));
 }
 
