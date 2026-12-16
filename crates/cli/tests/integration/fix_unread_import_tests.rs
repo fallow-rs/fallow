@@ -172,8 +172,12 @@ fn fix_removes_an_unread_binding_and_a_list_binding_of_one_import() {
         "import { used } from './used';\n\nexport { used };\n"
     );
     // Nothing imports the forwarded `a`, so the forward credits nothing and
-    // the same run also reports `a` in `a.ts` (issue #6694).
-    assert_eq!(read(root, "src/a.ts"), "function a() {}\nfunction x() {}\n");
+    // the same run also removes both exports in `a.ts` (#6694), leaving no
+    // module syntax until `fix` appends `export {}` (#6705).
+    assert_eq!(
+        read(root, "src/a.ts"),
+        "function a() {}\nfunction x() {}\nexport {}\n"
+    );
 }
 
 #[test]
