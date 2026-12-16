@@ -16898,7 +16898,7 @@
           "description": "Disable detection and reporting."
         }
       ],
-      "description": "Severity level for a rule.\n\nControls whether findings of a rule fail the run with a non-zero\nexit code (`error`), are reported without failing the run (`warn`), or are\ndisabled (`off`). Passing `--fail-on-findings` promotes `warn` to `error`.\nThe GitHub Action's dead-code count gate also counts `warn` findings unless\nits `fail-on-findings` input is `false`."
+      "description": "Severity level for a rule.\n\nControls whether findings of a rule fail the run with a non-zero\nexit code (`error`), are reported without failing the run (`warn`), or are\ndisabled (`off`). Passing `--fail-on-findings` promotes `warn` to `error`.\nThe GitHub Action passes this flag when you set `fail-on-findings: true`."
     },
     "SecuritySummaryOutput": {
       "type": "object",
@@ -17686,7 +17686,7 @@
         {
           "type": "string",
           "const": "warn",
-          "description": "Reported without an effect on the exit code. The dead-code count gate\nof the GitHub Action counts it unless `fail-on-findings` is `false`."
+          "description": "Report the warning without failing the run unless the caller promotes warnings."
         }
       ],
       "description": "Effective severity of a single [`PolicyViolation`]. Per-rule `severity`\noverrides the `rules.\"policy-violation\"` master; `off` rules emit nothing,\nso only `error` and `warn` appear on the wire. The exit-code gate inspects\nthis per-finding value, not the master severity."

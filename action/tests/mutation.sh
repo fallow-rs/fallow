@@ -471,7 +471,7 @@ am_gate_analyze() {
       GITHUB_STEP_SUMMARY="$run_dir/step_summary" \
       RUNNER_TEMP="$run_dir" \
       INPUT_ROOT="." INPUT_FORMAT="json" INPUT_ARTIFACTS_DIR="." \
-      INPUT_COMMAND="dead-code" INPUT_FAIL_ON_FINDINGS="false" \
+      INPUT_COMMAND="dead-code" INPUT_FINDINGS_GATE="false" \
       FALLOW_MUTATION_RESULTS_FILE="$report" \
       env "$@" bash "$AM_SCRIPTS/analyze.sh" 2>&1
   )

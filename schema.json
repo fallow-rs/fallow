@@ -2161,7 +2161,7 @@
           "default": "warn"
         },
         "unused-namespace-member": {
-          "description": "Exported members of an exported TypeScript namespace that no code\nreads.\n\nDefaults to `warn` because namespaces often contain generated code.\nFindings at `warn` do not change the CLI exit code unless\n`--fail-on-findings` is set; the GitHub Action's dead-code count gate\ncounts them unless `fail-on-findings` is `false`.",
+          "description": "Exported members of an exported TypeScript namespace that no code\nreads.\n\nDefaults to `warn` because namespaces often contain generated code.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
@@ -2186,22 +2186,22 @@
           "default": "off"
         },
         "unused-store-member": {
-          "description": "Pinia store members (`state`, `getters`, `actions`, or setup-store\nreturn keys) declared but never accessed anywhere in the project.\n\nDefaults to `warn` because store plugins, `$onAction`, and dynamic\ndispatch can access members without direct references. Findings at\n`warn` do not change the CLI exit code unless `--fail-on-findings` is\nset; the GitHub Action's dead-code count gate counts them unless\n`fail-on-findings` is `false`. Set to `error` to enforce in CI.",
+          "description": "Pinia store members (`state`, `getters`, `actions`, or setup-store\nreturn keys) declared but never accessed anywhere in the project.\n\nDefaults to `warn` because store plugins, `$onAction`, and dynamic\ndispatch can access members without direct references.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
         "unprovided-inject": {
-          "description": "Vue `inject(KEY)` or Svelte `getContext(KEY)` calls whose key has no\nmatching `provide` or `setContext` call anywhere in the project.\n\nDefaults to `warn` because plugins or app-level setup can provide keys\noutside component trees. Findings at `warn` do not change the CLI exit\ncode unless `--fail-on-findings` is set; the GitHub Action's dead-code\ncount gate counts them unless `fail-on-findings` is `false`.",
+          "description": "Vue `inject(KEY)` or Svelte `getContext(KEY)` calls whose key has no\nmatching `provide` or `setContext` call anywhere in the project.\n\nDefaults to `warn` because plugins or app-level setup can provide keys\noutside component trees.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
         "unrendered-component": {
-          "description": "Reachable Vue, Svelte, or Astro single-file components, Angular\ncomponents, or Lit elements that are never rendered anywhere in the\nproject.\n\nDefaults to `warn` because components can be rendered dynamically (for\nexample via `<component :is>`). Findings at `warn` do not change the\nCLI exit code unless `--fail-on-findings` is set; the GitHub Action's\ndead-code count gate counts them unless `fail-on-findings` is `false`.",
+          "description": "Reachable Vue, Svelte, or Astro single-file components, Angular\ncomponents, or Lit elements that are never rendered anywhere in the\nproject.\n\nDefaults to `warn` because components can be rendered dynamically (for\nexample via `<component :is>`).",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
         "unused-component-prop": {
-          "description": "Props declared in Vue `<script setup>` (`defineProps`), Svelte 5\n(`$props()`), or React components that are never referenced inside the\ncomponent.\n\nDefaults to `warn` because unused props may belong to a stable public\ncomponent API. Findings at `warn` do not change the CLI exit code\nunless `--fail-on-findings` is set; the GitHub Action's dead-code count\ngate counts them unless `fail-on-findings` is `false`.",
+          "description": "Props declared in Vue `<script setup>` (`defineProps`), Svelte 5\n(`$props()`), or React components that are never referenced inside the\ncomponent.\n\nDefaults to `warn` because unused props may belong to a stable public\ncomponent API.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
@@ -2211,27 +2211,27 @@
           "default": "off"
         },
         "constant-parameter": {
-          "description": "Function parameters (and keys of destructured options parameters) that\nevery visible call site passes the same way. Requires manual review.\n\nOpt-in; defaults to `off`. When set to `warn`, findings do not change\nthe CLI exit code unless `--fail-on-findings` is set, and the GitHub\nAction's dead-code count gate counts them unless `fail-on-findings` is\n`false`.",
+          "description": "Function parameters (and keys of destructured options parameters) that\nevery visible call site passes the same way. Requires manual review.\n\nDefaults to `off`.",
           "$ref": "#/$defs/Severity",
           "default": "off"
         },
         "unused-component-emit": {
-          "description": "Events declared with `defineEmits` in Vue `<script setup>` that are\nnever emitted inside the component (no matching `emit('<name>')` call).\n\nDefaults to `warn` because an event may be part of a stable public\ncomponent API. Findings at `warn` do not change the CLI exit code\nunless `--fail-on-findings` is set; the GitHub Action's dead-code count\ngate counts them unless `fail-on-findings` is `false`.",
+          "description": "Events declared with `defineEmits` in Vue `<script setup>` that are\nnever emitted inside the component (no matching `emit('<name>')` call).\n\nDefaults to `warn` because an event may be part of a stable public\ncomponent API.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
         "unused-component-input": {
-          "description": "Angular `@Input()`, signal `input()`, or `model()` declarations never\nread in the component's template or class body.\n\nDefaults to `warn` because an input may be part of a stable public\ncomponent API. Findings at `warn` do not change the CLI exit code\nunless `--fail-on-findings` is set; the GitHub Action's dead-code count\ngate counts them unless `fail-on-findings` is `false`.",
+          "description": "Angular `@Input()`, signal `input()`, or `model()` declarations never\nread in the component's template or class body.\n\nDefaults to `warn` because an input may be part of a stable public\ncomponent API.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
         "unused-component-output": {
-          "description": "Angular `@Output()` or signal `output()` declarations never emitted\ninside the component (no `this.<output>.emit(...)` call).\n\nDefaults to `warn` because an output may be part of a stable public\ncomponent API. Findings at `warn` do not change the CLI exit code\nunless `--fail-on-findings` is set; the GitHub Action's dead-code count\ngate counts them unless `fail-on-findings` is `false`.",
+          "description": "Angular `@Output()` or signal `output()` declarations never emitted\ninside the component (no `this.<output>.emit(...)` call).\n\nDefaults to `warn` because an output may be part of a stable public\ncomponent API.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
         "unused-svelte-event": {
-          "description": "Custom Svelte events dispatched via `createEventDispatcher()` that have\nno listener anywhere in the project.\n\nDefaults to `warn` because a dispatched event may be part of a public\ncomponent API or awaited by an external listener. Findings at `warn` do\nnot change the CLI exit code unless `--fail-on-findings` is set; the\nGitHub Action's dead-code count gate counts them unless `fail-on-findings`\nis `false`.",
+          "description": "Custom Svelte events dispatched via `createEventDispatcher()` that have\nno listener anywhere in the project.\n\nDefaults to `warn` because a dispatched event may be part of a public\ncomponent API or awaited by an external listener.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
@@ -2251,12 +2251,12 @@
           "default": "warn"
         },
         "unused-server-action": {
-          "description": "Next.js Server Actions (exports of `\"use server\"` files) that are never\nimported, called, or bound via `action={fn}` or `<form action={fn}>`.\nReplaces `unused-export` for `\"use server\"` files.\n\nDefaults to `warn` because dynamic action dispatch can hide callers.\nFindings at `warn` do not change the CLI exit code unless\n`--fail-on-findings` is set; the GitHub Action's dead-code count gate\ncounts them unless `fail-on-findings` is `false`.",
+          "description": "Next.js Server Actions (exports of `\"use server\"` files) that are never\nimported, called, or bound via `action={fn}` or `<form action={fn}>`.\nReplaces `unused-export` for `\"use server\"` files.\n\nDefaults to `warn` because dynamic action dispatch can hide callers.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
         "unused-load-data-key": {
-          "description": "Keys returned by SvelteKit `+page.{ts,server.ts,js,server.js}` `load()`\nfunctions or React Router and Remix `loader`/`clientLoader` functions\nthat are never read from `+page.svelte` (`data.<key>`), shared Svelte\ncomponents (`page.data.<key>` or `$page.data.<key>`), or the route\ncomponent (`useLoaderData()`). Files that pass the whole `data` object\nare skipped.\n\nDefaults to `warn` because a `load()` fetch can have side effects that\nrequire manual review before removal. Findings at `warn` do not change\nthe CLI exit code unless `--fail-on-findings` is set; the GitHub Action's\ndead-code count gate counts them unless `fail-on-findings` is `false`.",
+          "description": "Keys returned by SvelteKit `+page.{ts,server.ts,js,server.js}` `load()`\nfunctions or React Router and Remix `loader`/`clientLoader` functions\nthat are never read from `+page.svelte` (`data.<key>`), shared Svelte\ncomponents (`page.data.<key>` or `$page.data.<key>`), or the route\ncomponent (`useLoaderData()`). Files that pass the whole `data` object\nare skipped.\n\nDefaults to `warn` because a `load()` fetch can have side effects that\nrequire manual review before removal.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
@@ -3131,7 +3131,7 @@
       "additionalProperties": false
     },
     "Severity": {
-      "description": "Severity level for a rule.\n\nControls whether findings of a rule fail the run with a non-zero\nexit code (`error`), are reported without failing the run (`warn`), or are\ndisabled (`off`). Passing `--fail-on-findings` promotes `warn` to `error`.\nThe GitHub Action's dead-code count gate also counts `warn` findings unless\nits `fail-on-findings` input is `false`.",
+      "description": "Severity level for a rule.\n\nControls whether findings of a rule fail the run with a non-zero\nexit code (`error`), are reported without failing the run (`warn`), or are\ndisabled (`off`). Passing `--fail-on-findings` promotes `warn` to `error`.\nThe GitHub Action passes this flag when you set `fail-on-findings: true`.",
       "oneOf": [
         {
           "description": "Report findings and exit with a non-zero code.",
