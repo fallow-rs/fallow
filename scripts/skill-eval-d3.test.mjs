@@ -87,7 +87,7 @@ test("D3 pairs all 25 prompts with version-specific reference calls and public f
   assert.equal(old[14].tool, "impact_closure");
   assert.deepEqual(current[14], {
     tool: "inspect",
-    args: { root: "root", kind: "impact-closure", path: "src/utils.ts" },
+    args: { root: "root", kind: "impact-closure", file: "src/utils.ts" },
   });
   assert.equal(current[6].args.threshold, 0);
   assert.equal(v4.filter((c) => c.fixture === "basic-project").length, 22);
