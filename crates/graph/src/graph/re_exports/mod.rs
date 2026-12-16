@@ -996,6 +996,9 @@ impl ModuleGraph {
             {
                 plan.enqueue_observers(entry.source);
             }
+            for forwarder in scratch.drain_credited_forwarders() {
+                plan.enqueue_observers(forwarder);
+            }
         }
 
         #[cfg(test)]
@@ -1152,6 +1155,8 @@ impl ModuleGraph {
                     named_star_refs: &mut NamedStarRefCache::default(),
                 };
                 changed |= Self::propagate_re_export_entry(modules, edges, entry, &mut context);
+                // The full scan visits every entry again after a change.
+                scratch.drain_credited_forwarders().for_each(drop);
             }
             if !changed {
                 break;

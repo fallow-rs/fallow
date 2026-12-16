@@ -243,11 +243,11 @@ fn credit_namespace_object(
         } else {
             credit_named_exports(module, idx, credit);
         }
-        stack.extend(exposed_star_sources(module, whole_object).filter_map(
-            |(source, next_whole)| {
+        stack.extend(
+            exposed_star_sources(graph, module, whole_object).filter_map(|(source, next_whole)| {
                 module_index_for_file(graph, source).map(|source| (source, next_whole))
-            },
-        ));
+            }),
+        );
     }
 }
 
@@ -301,23 +301,48 @@ fn credit_named_exports(
     }
 }
 
-/// The sources of the `export *` and `export * as` lines of `module`, with
-/// whether each one exposes its whole namespace object. A plain `export *`
-/// exposes only named exports. An `export * as default` reaches nobody when
+/// The modules whose exports `module` exposes, with whether each one is
+/// exposed as a whole namespace object. A plain `export *` exposes only named
+/// exports. An `export * as` line exposes the whole object of its source, and
+/// so does a named re-export that forwards such a namespace from another
+/// module (`export { deep } from './m'`, where `./m` has
+/// `export * as deep from './target'`). A name `default` reaches nobody when
 /// `module` itself is only behind a plain `export *`.
-fn exposed_star_sources(
-    module: &super::types::ModuleNode,
+fn exposed_star_sources<'a>(
+    graph: &'a ModuleGraph,
+    module: &'a super::types::ModuleNode,
     whole_object: bool,
-) -> impl Iterator<Item = (FileId, bool)> + '_ {
+) -> impl Iterator<Item = (FileId, bool)> + 'a {
     module.re_exports.iter().filter_map(move |re| {
-        if re.imported_name != "*" {
+        if re.exported_name == "*" {
+            return (re.imported_name == "*").then_some((re.source_file, false));
+        }
+        if !whole_object && re.exported_name == "default" {
             return None;
         }
-        if re.exported_name == "*" {
-            return Some((re.source_file, false));
+        if re.imported_name == "*" {
+            return Some((re.source_file, true));
         }
-        (whole_object || re.exported_name != "default").then_some((re.source_file, true))
+        forwarded_namespace_source(graph, module.file_id, &re.exported_name)
+            .map(|source| (source, true))
     })
+}
+
+/// The target module of the namespace object that `file_id` exports as
+/// `exported_name`, when that export resolves to an `export * as` line.
+fn forwarded_namespace_source(
+    graph: &ModuleGraph,
+    file_id: FileId,
+    exported_name: &str,
+) -> Option<FileId> {
+    [ExportNamespace::Value, ExportNamespace::Type]
+        .into_iter()
+        .find_map(
+            |namespace| match graph.resolve_export(file_id, exported_name, namespace) {
+                EffectiveExportResolution::Unique(binding) => binding.namespace_source(),
+                _ => None,
+            },
+        )
 }
 
 /// Whether `re` forwards the default of a CSS Module. That default is the
@@ -361,7 +386,10 @@ fn collect_consumer_credits(
         let named = context
             .indexes
             .consumers_for(export.file_id, &export.exported_name);
-        for indexed in named.iter().filter(|indexed| takes_part(context, indexed)) {
+        for indexed in named
+            .iter()
+            .filter(|indexed| takes_part(context, export.file_id, indexed))
+        {
             let path = routes.consumer_path(export, indexed, reference_paths);
             let mut credit = credit_sink(context, indexed, path, pending);
             credit_named_consumer(context, indexed, &mut credit);
@@ -372,7 +400,7 @@ fn collect_consumer_credits(
         let namespace_importers = context.indexes.namespace_consumers_for(export.file_id);
         for indexed in namespace_importers
             .iter()
-            .filter(|indexed| takes_part(context, indexed))
+            .filter(|indexed| takes_part(context, export.file_id, indexed))
         {
             let path = routes.consumer_path(export, indexed, reference_paths);
             let mut credit = credit_sink(context, indexed, path, pending);
@@ -452,10 +480,19 @@ fn credit_named_consumer(
     }
 }
 
-/// Whether the import of `indexed` can read the namespace re-export of the
-/// seed barrel in the namespace of `context`.
-fn takes_part(context: &ConsumerCreditContext<'_, '_>, indexed: &ConsumerImport<'_>) -> bool {
-    indexed.consumer.file_id != context.seed_barrel_file
+/// Whether the import of `indexed` from the barrel `imported_from` can read
+/// the namespace re-export of the seed barrel in the namespace of `context`.
+///
+/// The seed barrel does not read its own `export * as` line through an import
+/// of itself. It does read it through an import of another barrel that
+/// forwards the name back to it, as in a re-export cycle.
+fn takes_part(
+    context: &ConsumerCreditContext<'_, '_>,
+    imported_from: FileId,
+    indexed: &ConsumerImport<'_>,
+) -> bool {
+    (indexed.consumer.file_id != context.seed_barrel_file
+        || imported_from != context.seed_barrel_file)
         && indexed.namespaces.contains(context.namespace)
 }
 

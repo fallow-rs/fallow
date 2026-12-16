@@ -160,6 +160,26 @@ fn is_unused_import_binding(
         && source_mod.is_some_and(|m| m.unused_import_bindings.contains(sym_local_name))
 }
 
+/// Whether the module only re-exports this import binding with a local
+/// `export { x }`. The re-export edge carries the credit to the source
+/// export, so the import itself must not add one: nothing in the module reads
+/// the binding (issue #6694).
+fn is_forward_only_import_binding(
+    sym_local_name: &str,
+    source_mod: Option<&&ResolvedModule>,
+) -> bool {
+    !sym_local_name.is_empty()
+        && source_mod.is_some_and(|module| {
+            module.semantic_facts.iter().any(|fact| {
+                matches!(
+                    fact,
+                    SemanticFact::ForwardOnlyImportBinding(binding)
+                        if binding.local_name == sym_local_name
+                )
+            })
+        })
+}
+
 fn ambient_star_observes_namespace_object(
     sym: &ImportedSymbolRef<'_>,
     source_mod: Option<&&ResolvedModule>,
@@ -828,7 +848,9 @@ pub(super) fn attach_symbol_reference(
     let ref_kind = reference_kind_for(sym.imported_name);
     let source_mod = ctx.module_by_id.get(&source_id);
 
-    if is_unused_import_binding(sym.local_name, sym.imported_name, source_mod) {
+    if is_unused_import_binding(sym.local_name, sym.imported_name, source_mod)
+        || is_forward_only_import_binding(sym.local_name, source_mod)
+    {
         return;
     }
 

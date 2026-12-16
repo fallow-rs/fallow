@@ -826,6 +826,22 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             return;
         }
 
+        // `export {} from './x'` binds no name but still loads `./x`, like
+        // `import {} from './x'`. Without an import record no edge reaches
+        // the file, and it is reported as unused (issue #6695).
+        if decl.specifiers.is_empty() {
+            self.imports.push(ImportInfo {
+                source: decl.source.value.text().into_owned(),
+                imported_name: ImportedName::SideEffect,
+                local_name: String::new(),
+                is_type_only: decl.export_kind.is_type(),
+                is_type_only_star: false,
+                from_style: false,
+                span: decl.span,
+                source_span: decl.source.span,
+                statement_span: decl.span,
+            });
+        }
         self.record_export_re_exports(decl, decl.export_kind.is_type());
         walk::walk_export_from_declaration(self, decl);
     }

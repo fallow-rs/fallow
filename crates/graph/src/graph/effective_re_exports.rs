@@ -102,27 +102,63 @@ impl ModuleGraph {
     }
 }
 
+/// The routes from one module/name pair to the export slots that receive its
+/// references.
+///
+/// `terminal` is the origin declaration. `forwarders` are the named
+/// re-exports (`export { foo } from`, `export * as foo from`) that the search
+/// reaches through `export *` hops only. The search does not walk past a
+/// forwarder: the forwarder owns an export slot, so propagation continues
+/// from that slot and credits every hop behind it.
 pub(in crate::graph) struct EffectiveDeclarationRoute {
     pub(in crate::graph) binding: EffectiveExportBinding,
     graph: ReferenceRouteGraphSpec,
     start: ReferenceRouteNodeId,
-    terminal: ReferenceRouteNodeId,
+    terminal: Option<ReferenceRouteNodeId>,
+    forwarders: Vec<(FileId, String, ReferenceRouteNodeId)>,
 }
 
 impl EffectiveDeclarationRoute {
     pub(in crate::graph) fn intern(
         self,
         reference_paths: &mut ReferencePathInterner,
-    ) -> InternedEffectiveDeclarationRoute {
+    ) -> InternedEffectiveDeclarationRoutes {
         let graph = reference_paths
             .tracks_provenance()
             .then(|| reference_paths.intern_route_graph(self.graph));
-        InternedEffectiveDeclarationRoute {
+        let start = self.start;
+        let route = |terminal| InternedEffectiveDeclarationRoute {
             graph,
-            start: self.start,
-            terminal: self.terminal,
+            start,
+            terminal,
+        };
+        InternedEffectiveDeclarationRoutes {
+            origin: self.terminal.map(route),
+            forwarders: self
+                .forwarders
+                .into_iter()
+                .map(|(file, name, node)| ForwarderRoute {
+                    file,
+                    name: name.into_boxed_str(),
+                    route: route(node),
+                })
+                .collect(),
         }
     }
+}
+
+/// One named re-export that forwards the binding, with the route to it.
+pub(in crate::graph) struct ForwarderRoute {
+    pub(in crate::graph) file: FileId,
+    pub(in crate::graph) name: Box<str>,
+    pub(in crate::graph) route: InternedEffectiveDeclarationRoute,
+}
+
+#[derive(Clone)]
+pub(in crate::graph) struct InternedEffectiveDeclarationRoutes {
+    /// The route to the origin declaration, when `export *` hops alone reach it.
+    pub(in crate::graph) origin: Option<InternedEffectiveDeclarationRoute>,
+    pub(in crate::graph) forwarders: std::rc::Rc<[ForwarderRoute]>,
 }
 
 #[derive(Clone, Copy)]
@@ -159,7 +195,6 @@ pub(in crate::graph) fn effective_declaration_route(
     let EffectiveExportResolution::Unique(binding) = index.resolve(file, name, namespace) else {
         return None;
     };
-    binding.origin_slot()?;
 
     // States borrow their names from the module re-export edges, so the search
     // walks the topology without allocating one string per visited hop.
@@ -169,14 +204,25 @@ pub(in crate::graph) fn effective_declaration_route(
     let mut successors: Vec<Vec<usize>> = vec![Vec::new()];
     let mut frontier = VecDeque::from([0_usize]);
     let mut terminal = None;
+    let mut forwarders = Vec::new();
 
     while let Some(state_id) = frontier.pop_front() {
         let (current_file, current_name) = states[state_id];
+        let module = modules.get(current_file.0 as usize)?;
         if current_file == binding.origin_file() {
-            terminal = Some(state_id);
+            // A namespace object and an external re-export have no
+            // declaration slot. Their origin is the re-export that names them.
+            if binding.origin_slot().is_some() {
+                terminal = Some(state_id);
+            } else if state_id != 0 {
+                forwarders.push(state_id);
+            }
             continue;
         }
-        let module = modules.get(current_file.0 as usize)?;
+        if state_id != 0 && forwards_by_name(module, current_name, namespace) {
+            forwarders.push(state_id);
+            continue;
+        }
         for edge in &module.re_exports {
             let Some(source_name) = effective_source_name(edge, current_name, namespace) else {
                 continue;
@@ -201,7 +247,16 @@ pub(in crate::graph) fn effective_declaration_route(
         }
     }
 
-    let terminal = terminal?;
+    if terminal.is_none() && forwarders.is_empty() {
+        return None;
+    }
+    let forwarders = forwarders
+        .into_iter()
+        .map(|id| {
+            let (file, name) = states[id];
+            (file, name.to_string(), ReferenceRouteNodeId(id as u32))
+        })
+        .collect();
     for next in &mut successors {
         next.sort_unstable();
         next.dedup();
@@ -224,7 +279,18 @@ pub(in crate::graph) fn effective_declaration_route(
         binding,
         graph: ReferenceRouteGraphSpec::new(nodes),
         start: ReferenceRouteNodeId(0),
-        terminal: ReferenceRouteNodeId(terminal as u32),
+        terminal: terminal.map(|id| ReferenceRouteNodeId(id as u32)),
+        forwarders,
+    })
+}
+
+/// Whether `module` exports `name` through a re-export that names it, and
+/// not only through `export *`.
+fn forwards_by_name(module: &ModuleNode, name: &str, namespace: ExportNamespace) -> bool {
+    module.re_exports.iter().any(|edge| {
+        edge.exported_name == name
+            && edge.exported_name != "*"
+            && !(namespace == ExportNamespace::Value && edge.is_type_only)
     })
 }
 
@@ -378,7 +444,10 @@ mod tests {
 
         assert_eq!(route.binding.origin_file(), FileId(1));
         let mut paths = ReferencePathInterner::new(true);
-        let route = route.intern(&mut paths);
+        let route = route
+            .intern(&mut paths)
+            .origin
+            .expect("the route reaches the origin declaration");
         let path = route
             .extend_path(None, &mut paths)
             .expect("tracked routes return one interned path");
@@ -455,7 +524,10 @@ mod tests {
 
         assert_eq!(route.binding.origin_file(), FileId(2));
         let mut paths = ReferencePathInterner::new(true);
-        let route = route.intern(&mut paths);
+        let route = route
+            .intern(&mut paths)
+            .origin
+            .expect("the route reaches the origin declaration");
         let path = route
             .extend_path(None, &mut paths)
             .expect("tracked routes return one interned path");

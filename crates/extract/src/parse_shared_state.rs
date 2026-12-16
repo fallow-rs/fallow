@@ -177,6 +177,8 @@ pub(super) struct BindingReferenceFlags {
     pub(super) has_references: bool,
     pub(super) has_type_references: bool,
     pub(super) has_value_references: bool,
+    /// A reference that is not the local name of an `export { x }` specifier.
+    pub(super) has_non_export_specifier_references: bool,
 }
 
 /// Aggregate references for every wanted import or require binding name in one
@@ -184,7 +186,7 @@ pub(super) struct BindingReferenceFlags {
 /// scopes. Duplicate spellings fail closed: any live binding keeps the shared
 /// edge classified instead of declaring it unused.
 pub(super) fn collect_binding_reference_usage<'a>(
-    scoping: &oxc_semantic::Scoping,
+    semantic: &oxc_semantic::Semantic<'_>,
     imports: &'a [ImportInfo],
     require_namespace_bindings: &'a [String],
 ) -> rustc_hash::FxHashMap<&'a str, BindingReferenceFlags> {
@@ -203,6 +205,8 @@ pub(super) fn collect_binding_reference_usage<'a>(
     if usage.is_empty() {
         return usage;
     }
+    let scoping = semantic.scoping();
+    let nodes = semantic.nodes();
     for symbol_id in scoping.symbol_ids() {
         let Some(flags) = usage.get_mut(scoping.symbol_name(symbol_id)) else {
             continue;
@@ -212,6 +216,10 @@ pub(super) fn collect_binding_reference_usage<'a>(
             flags.has_references = true;
             flags.has_type_references |= reference.is_type();
             flags.has_value_references |= reference.is_value();
+            flags.has_non_export_specifier_references |= !matches!(
+                nodes.parent_kind(reference.node_id()),
+                AstKind::ExportSpecifier(_)
+            );
         }
     }
     let unresolved = scoping.root_unresolved_references();
@@ -226,6 +234,7 @@ pub(super) fn collect_binding_reference_usage<'a>(
                     flags.has_references = true;
                     flags.has_type_references |= reference.is_type();
                     flags.has_value_references |= reference.is_value();
+                    flags.has_non_export_specifier_references = true;
                 }
             }
         }

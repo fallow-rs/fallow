@@ -444,6 +444,18 @@ fn assemble_module_info(input: ModuleAssemblyInput) -> ModuleInfo {
     info.effect_facts = semantic_usage.effect_facts;
     info.parse_error_count = degradation.error_count;
     info.parse_panicked = degradation.panicked;
+    let forward_only = forward_only_import_binding_facts(
+        &info,
+        &semantic_usage.import_binding_usage.export_specifier_only,
+    );
+    if !forward_only.is_empty() {
+        info.semantic_facts = info
+            .semantic_facts
+            .iter()
+            .cloned()
+            .chain(forward_only)
+            .collect();
+    }
     info.unused_import_bindings = semantic_usage.import_binding_usage.unused;
     info.type_referenced_import_bindings = semantic_usage.import_binding_usage.type_referenced;
     info.value_referenced_import_bindings = semantic_usage.import_binding_usage.value_referenced;
@@ -459,6 +471,46 @@ fn assemble_module_info(input: ModuleAssemblyInput) -> ModuleInfo {
     info.flag_uses = flags.flag_uses;
     info.flag_registry_facts = flags.registry_facts;
     info
+}
+
+/// The facts for the import bindings that the module only re-exports.
+///
+/// `export_specifier_only` holds the bindings whose every reference is a
+/// local `export { x }` specifier. A binding qualifies when the extractor
+/// recorded those specifiers as re-exports of the import, so the graph still
+/// reaches the source export through the re-export.
+fn forward_only_import_binding_facts(
+    info: &ModuleInfo,
+    export_specifier_only: &[String],
+) -> Vec<fallow_types::extract::SemanticFact> {
+    let mut facts = Vec::new();
+    for local_name in export_specifier_only {
+        let mut bindings = info
+            .imports
+            .iter()
+            .filter(|import| import.local_name == *local_name);
+        let (Some(import), None) = (bindings.next(), bindings.next()) else {
+            continue;
+        };
+        let imported_name = match &import.imported_name {
+            ImportedName::Named(name) => name.as_str(),
+            ImportedName::Default => "default",
+            ImportedName::Namespace | ImportedName::SideEffect => continue,
+        };
+        let forwarded = info.re_exports.iter().any(|re_export| {
+            re_export.source == import.source && re_export.imported_name == imported_name
+        });
+        if forwarded {
+            facts.push(
+                fallow_types::extract::SemanticFact::ForwardOnlyImportBinding(
+                    fallow_types::extract::ForwardOnlyImportBindingFact {
+                        local_name: local_name.clone(),
+                    },
+                ),
+            );
+        }
+    }
+    facts
 }
 
 pub fn append_declaration_merge_facts(
@@ -1371,6 +1423,9 @@ fn has_public_tag(comment_text: &str) -> bool {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ImportBindingUsage {
+    /// The bindings whose only references are local `export { x }`
+    /// specifiers. See [`forward_only_import_binding_facts`].
+    pub export_specifier_only: Vec<String>,
     pub unused: Vec<String>,
     pub type_referenced: Vec<String>,
     pub value_referenced: Vec<String>,
@@ -1592,6 +1647,29 @@ fn sorted_names(names: rustc_hash::FxHashSet<String>) -> Vec<String> {
     names
 }
 
+/// The import bindings whose every reference is the local name of an
+/// `export { x }` specifier. A template that reads the binding excludes it.
+fn export_specifier_only_bindings(
+    imports: &[ImportInfo],
+    binding_usage: &rustc_hash::FxHashMap<&str, BindingReferenceFlags>,
+    template_used: &rustc_hash::FxHashSet<String>,
+) -> Vec<String> {
+    imports
+        .iter()
+        .filter(|import| {
+            binding_usage
+                .get(import.local_name.as_str())
+                .is_some_and(|flags| {
+                    flags.found
+                        && flags.has_references
+                        && !flags.has_non_export_specifier_references
+                })
+                && !template_used.contains(&import.local_name)
+        })
+        .map(|import| import.local_name.clone())
+        .collect()
+}
+
 fn compute_semantic_usage_with_candidates(
     program: &Program<'_>,
     imports: &[ImportInfo],
@@ -1609,8 +1687,10 @@ fn compute_semantic_usage_with_candidates(
     let root_scope = scoping.root_scope_id();
 
     let binding_usage =
-        collect_binding_reference_usage(scoping, imports, require_namespace_bindings);
+        collect_binding_reference_usage(&semantic, imports, require_namespace_bindings);
 
+    let export_specifier_only =
+        export_specifier_only_bindings(imports, &binding_usage, template_used);
     let mut unused = Vec::new();
     let mut type_referenced_bindings: FxHashSet<String> = FxHashSet::default();
     let mut value_referenced_bindings: FxHashSet<String> = FxHashSet::default();
@@ -1663,6 +1743,7 @@ fn compute_semantic_usage_with_candidates(
     let (auto_import_candidates, unresolved_type_names) = compute_root_unresolved_names(scoping);
     SemanticUsage {
         import_binding_usage: ImportBindingUsage {
+            export_specifier_only,
             unused,
             type_referenced: type_referenced_bindings,
             value_referenced: value_referenced_bindings,

@@ -159,6 +159,10 @@ pub enum SemanticFact {
     /// though they occupy the value namespace.
     /// Appended because bitcode encodes enum variants by ordinal.
     AmbientValueExport(u32),
+    /// An import binding whose only uses are `export { x }` specifiers that
+    /// re-export it.
+    /// Appended because bitcode encodes enum variants by ordinal.
+    ForwardOnlyImportBinding(ForwardOnlyImportBindingFact),
 }
 
 /// A string URL of a worker script.
@@ -197,4 +201,19 @@ pub struct DecoratorMetadataReferenceFact {
     /// TypeScript emits the name only without `strictNullChecks`: the
     /// annotation is a union of the name with `null` or `undefined`.
     pub without_strict_null_checks: bool,
+}
+
+/// An import binding that the module only forwards: every reference to it is
+/// a local `export { x }` or `export { x as y }` specifier, and the module
+/// records each of those as a re-export.
+///
+/// The import itself must not credit the source export. The re-export does
+/// that when something uses the re-exported name. Without this fact
+/// `import { x } from './a'; export { x };` keeps `a.x` used while nothing
+/// uses the re-export, unlike `export { x } from './a'`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, bitcode::Encode, bitcode::Decode)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ForwardOnlyImportBindingFact {
+    /// Local binding name in the importing module.
+    pub local_name: String,
 }
