@@ -391,11 +391,32 @@ fn guide(tool: &'static str, detail: &'static str, sections: &[&[ToolGuideSectio
     ToolGuide { tool, sections }
 }
 
+pub const TRACE_HINT: &str = r#"For syntactic traces, call inspect with {kind:"export",file,export_name} or {kind:"file",file}. For a syntactic target report, set type_aware to false and omit type_aware_projects and type_aware_require. The trace kinds symbol and symbol-impact need the TypeScript companion. Other trace kinds are import-path, dependency, clone and error."#;
+
+pub const MUTATION_HINT: &str = r#"Use action "plan" with changed_since, paths or all to list mutants without running tests. Stop here for a plan. This action saves no report. Use "inspect" with mutant_id or "tasks" for open tasks after a completed run. Both read the last report by default. Use the same root and config as the run. Set report to a saved report path to select another run. Only "inspect" also accepts a saved plan JSON path in report."#;
+
+pub const FIX_HINT: &str = "After approval, call fix_apply with no_cache: true. Pass the entire fix_preview report object as plan. Include protocol_version, fixes and the nested plan. Use the same root and scope.";
+
+const ANALYZE_HINT: &str = r#"Select one kind. Use only_analyses or skip_analyses for combined (default). Use only_rules or skip_rules for dead-code, architecture or health. For unused exports, pass {kind:"dead-code",only_rules:["unused-export"]}. To limit dead-code to files, set file to an array of paths. Use top only for health, duplication or flags. The complexity and coverage-gaps groups select health findings. Each exceeded threshold has a separate row."#;
+
+pub fn validation_hint(tool: &str) -> &'static str {
+    match tool {
+        "trace" => TRACE_HINT,
+        "inspect" => {
+            r#"Use {kind:"export",file,export_name} or {kind:"file",file} to trace consumers. Put type inside target for kind "target"."#
+        }
+        "mutation" => MUTATION_HINT,
+        "fix_preview" | "fix_apply" => FIX_HINT,
+        "analyze" => ANALYZE_HINT,
+        _ => "",
+    }
+}
+
 pub static TOOL_GUIDES: std::sync::LazyLock<Vec<ToolGuide>> = std::sync::LazyLock::new(|| {
     Vec::from([
         guide(
             "analyze",
-            "Choose kind to run one analysis. The default runs combined checks. Use only_analyses or skip_analyses for analyses. Use only_rules or skip_rules for codes and groups on dead-code, architecture and health. The complexity and coverage-gaps groups select health findings. Each exceeded threshold has a separate row. Values for kind are combined, dead-code, architecture, duplication, health, flags.",
+            ANALYZE_HINT,
             &[ANALYZE_SECTIONS, CHECK_HEALTH_SECTIONS],
         ),
         guide(
@@ -405,29 +426,25 @@ pub static TOOL_GUIDES: std::sync::LazyLock<Vec<ToolGuide>> = std::sync::LazyLoc
         ),
         guide(
             "inspect",
-            "Use target with type file or symbol, or select file, export or impact-closure evidence. Values for kind are target, file, export, impact-closure.",
+            r#"Trace consumers with {kind:"export",file:"src/lib.ts",export_name:"parse"} or {kind:"file",file:"src/lib.ts"}. For a report use {kind:"target",target:{type:"file",file}} or {kind:"target",target:{type:"symbol",file,export_name}}. Use "impact-closure" for transitive impact."#,
             &[
                 INSPECT_TARGET_SECTIONS,
                 TRACE_EXPORT_SECTIONS,
                 IMPACT_CLOSURE_SECTIONS,
             ],
         ),
-        guide(
-            "trace",
-            "Choose kind and supply its inputs. Values for kind are symbol, import-path, dependency, clone, error, symbol-impact.",
-            &[],
-        ),
+        guide("trace", TRACE_HINT, &[]),
         guide("guard", "Pass the proposed project paths in files.", &[]),
         guide(
             "fix_preview",
-            "Review the full report before you pass it as plan to fix_apply.",
-            &[],
+            FIX_HINT,
+            &[&[ToolGuideSection {
+                topic: "apply_hint",
+                summary: "How to use a preview that contains edits.",
+                detail: "A successful MCP preview adds apply_hint when the plan has files to change. Check the edits and skipped files before you ask for approval. The preview can use the cache. Only fix_apply requires no_cache: true.",
+            }]],
         ),
-        guide(
-            "fix_apply",
-            "Pass the complete fix_preview report as plan and use the same project and options.",
-            &[],
-        ),
+        guide("fix_apply", FIX_HINT, &[]),
         guide(
             "explain",
             "Set rule to a rule ID or tool to a tool name. Use exactly one.",
@@ -438,11 +455,7 @@ pub static TOOL_GUIDES: std::sync::LazyLock<Vec<ToolGuide>> = std::sync::LazyLoc
             "Use only_rules or skip_rules with codes or groups such as security-sinks and server-leaks. Set candidates to true to include unverified matches for enabled rules. Enable hardcoded-secret and secret-to-network individually in rules. Check the evidence before you report a vulnerability.",
             &[],
         ),
-        guide(
-            "mutation",
-            "Choose an action. This tool does not run tests. Values for action are plan, inspect, tasks.",
-            &[MUTATION_TASKS_SECTIONS],
-        ),
+        guide("mutation", MUTATION_HINT, &[MUTATION_TASKS_SECTIONS]),
         guide(
             "similar_code",
             "Scope the search with paths. The local model must be ready. Verify each candidate before you edit code. Values for action are find, inspect.",
@@ -463,7 +476,7 @@ pub static TOOL_GUIDES: std::sync::LazyLock<Vec<ToolGuide>> = std::sync::LazyLoc
         ),
         guide(
             "code_execute",
-            "Return a small result from a function of fallow. Use fallow.run(name, params) or fallow.all(requests). The timeout is 5000 ms by default and at most 30000 ms. The limits are 20000 code bytes, 8 host calls, 32 MiB of memory and 4000000 output bytes.",
+            r#"Set code to a synchronous JavaScript function. For example, `({ fallow }) => fallow.analyze({kind:"dead-code",only_rules:["unused-export"]}).findings.map(f => f.details.export_name)` returns only the names. The v4 dead-code report has `findings: [{ rule, details }]`. Filter by rule and read the fields for that rule from details. Use fallow.run(name, params) or fallow.all(requests) for read-only calls. The timeout is 5000 ms by default and at most 30000 ms. The limits are 20000 code bytes, 8 host calls, 32 MiB of memory and 4000000 output bytes."#,
             &[],
         ),
         guide(

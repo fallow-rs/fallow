@@ -43,8 +43,9 @@ impl api::InspectHost for InspectCompanion<'_> {
             .iter()
             .map(PathBuf::from)
             .collect::<Vec<_>>();
-        crate::run_type_aware_symbol_impact(&config.root, &projects, symbol)
-            .map_err(|error| ProgrammaticError::new(error.to_string(), 2))
+        crate::run_type_aware_symbol_impact(&config.root, &projects, symbol).map_err(|error| {
+            ProgrammaticError::new(error.to_string(), 2).with_context("inspect.symbol_impact")
+        })
     }
     fn semantic(&self, file: &str, export_name: &str) -> InspectSemanticEvidence {
         use api::run::{ProgrammaticEntry, resolve_programmatic_run};

@@ -16,13 +16,13 @@ Use `analyze` with `kind: "dead-code"` and `only_rules: ["unused-deps", "misplac
 | `analyze` | analysis | free | `fallow --format json --quiet` | `kind`, `only_rules`, `skip_rules`, `only_analyses`, `skip_analyses`, `changed_since`, `report_only` | Find unused exports, duplicate code, import cycles, complexity hotspots or feature flags. |
 | `audit` | analysis | free | `fallow audit --format json --quiet` | `view`, `base`, `only_analyses`, `skip_analyses`, `report_only` | Review a diff and check gates against a Git base. |
 | `inspect` | trace | free | `fallow inspect --format json --quiet` | `kind`, `target`, `file` | Inspect a file or exported symbol and its consumers. |
-| `trace` | trace | free | `fallow dead-code --type-aware --trace <file:export> --format json --quiet` | `kind`, `file` | Trace a symbol, an import path, dependency use, a clone, a stack trace or the impact of a symbol change. |
+| `trace` | trace | free | `fallow dead-code --type-aware --trace <file:export> --format json --quiet` | `kind`, `file` | Trace type-aware symbols, import paths, dependencies, clones or errors. For syntactic file or export traces, use `inspect`. |
 | `guard` | analysis | free | `fallow guard --format json --quiet` | `files` | Check architecture rules before you edit files. |
 | `fix_preview` | fix | free | `fallow fix --dry-run --format json --quiet` | `root` | Preview safe fixes for unused code without changing files. |
-| `fix_apply` | fix | free | `fallow fix --plan <file> --format json --quiet` | `plan`, `root` | Apply approved fixes to source files. |
+| `fix_apply` | fix | free | `fallow fix --plan <file> --format json --quiet` | `plan`, `no_cache`, `root` | Apply the approved preview with `no_cache: true`. |
 | `explain` | introspection | free | `fallow explain --format json --quiet` | `rule`, `tool` | Look up a rule or read a tool guide. |
 | `security` | analysis | free | `fallow security --format json --quiet` | `candidates`, `report_only` | Find security findings for review. |
-| `mutation` | analysis | free | `fallow mutation --plan --format json --quiet` | `action` | Plan mutation tests, inspect one mutant or list test tasks. |
+| `mutation` | analysis | free | `fallow mutation --plan --format json --quiet` | `action` | Use `action: "plan"` to list mutants without tests. Use `inspect` with a saved report or plan file. Use `tasks` after a completed run. |
 | `similar_code` | analysis | free | `fallow similar-code --format json --quiet` | `action`, `paths` | Find semantically similar code or inspect one candidate. |
 | `coverage` | runtime-coverage | freemium | `fallow health --runtime-coverage <path> --format json --quiet` | `view` | Check runtime coverage, hot paths, blast radius, importance and cleanup candidates. |
 | `project` | introspection | free | `fallow project info --files --entry-points --plugins --format json --quiet` | `view` | List project entry points, plugins, architecture boundaries or suppressions. |
@@ -30,7 +30,7 @@ Use `analyze` with `kind: "dead-code"` and `only_rules: ["unused-deps", "misplac
 | `feedback` | introspection | free | `fallow feedback --format json --quiet` | `message`, `submit`, `confirm` | Prepare feedback or submit a GitHub issue. |
 <!-- generated:mcp-tools:end -->
 
-Read `cli_commands` in `fallow schema` for each operation. Read `structuredContent` for the report. Check `exit_code` and `gate_outcomes`. Only `fix_apply` edits source files. Pass the full approved `fix_preview` report as `plan`. Use the CLI to save baselines and snapshots.
+Read `cli_commands` in `fallow schema` for each operation. Read `structuredContent` for the report. Check `exit_code` and `gate_outcomes`. Only `fix_apply` edits source files. Set `no_cache: true` on `fix_apply`. Pass the entire approved `fix_preview` report as `plan`, including `protocol_version`, `fixes` and the nested `plan` object. Use the same root and scope. Use the CLI to save baselines and snapshots.
 
 If the client supports form elicitation, `fix_apply` asks the user to confirm the plan before it writes. Read `confirmation` when `applied` is false. If the plan changed, run `fix_preview` again and get approval for the new plan. If the user declined or cancelled, or the request timed out or failed, stop and tell the user which fixes still need approval.
 

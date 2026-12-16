@@ -572,7 +572,14 @@ pub fn invalid_for_tool(
     message: impl Into<String>,
     context: impl AsRef<str>,
 ) -> CallToolResult {
-    let help = format!("Call explain with tool = \"{tool}\" to see valid parameters and examples.");
+    let hint = crate::tool_guides::validation_hint(tool);
+    let guide =
+        format!("Call explain with tool = \"{tool}\" to see valid parameters and examples.");
+    let help = if hint.is_empty() {
+        guide
+    } else {
+        format!("{hint} {guide}")
+    };
     CallToolResult::error(vec![ContentBlock::text(
         crate::tools::typed_validation_error_body(
             message,
@@ -584,7 +591,7 @@ pub fn invalid_for_tool(
 }
 #[tool_router]
 impl FallowMcp {
-    /// Find unused files, unused exports, unused packages, duplicate code, import cycles and feature flags. Check complexity, the health score and the duplication gate. To check boundaries, use `kind = architecture` and `only_rules = ["boundaries"]`. The default kind is combined. See fallow://tools/analyze.
+    /// Choose kind. Use only_analyses for combined (default). For unused exports use `{kind:"dead-code",only_rules:["unused-export"]}`. Omit only_rules for all dead code. Use only_rules for architecture (cycles, boundaries), max_cyclomatic and top for health, min_tokens and top for duplication, retirement for flags. See fallow://tools/analyze.
     #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
     async fn analyze(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("analyze", params.0).await
@@ -596,13 +603,13 @@ impl FallowMcp {
         self.dispatch("audit", params.0).await
     }
 
-    /// Inspect a file or exported symbol and its consumers. Use target with type file or symbol, or select file, export or impact-closure evidence.
+    /// Trace file or export consumers before deletion without the TypeScript companion. Use target for a full report or impact-closure for transitive impact.
     #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
     async fn inspect(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("inspect", params.0).await
     }
 
-    /// Trace a symbol, an import path, dependency use, a clone, a stack trace or the impact of a symbol change. Choose kind and supply its inputs.
+    /// For syntactic export or file traces use inspect with kind "export" or "file". Only use symbol and symbol-impact for type-aware TypeScript queries. Also traces import paths, dependencies, clones and errors.
     #[tool(annotations(read_only_hint = true, open_world_hint = true))]
     async fn trace(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("trace", params.0).await
@@ -613,12 +620,12 @@ impl FallowMcp {
     async fn guard(&self, params: Parameters<GuardParams>) -> Result<CallToolResult, McpError> {
         run_guard(params.0).await
     }
-    /// Preview safe fixes without changing the source. Review the full report before you pass it as plan to fix_apply.
+    /// Preview fixes without writing. Review the report. After approval, pass the whole object as plan to fix_apply with `no_cache: true`.
     #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
     async fn fix_preview(&self, params: Parameters<FixParams>) -> Result<CallToolResult, McpError> {
         run_fix_preview(params.0).await
     }
-    /// Apply approved fixes to source files. Pass the complete fix_preview report as plan and use the same project and options.
+    /// Apply approved fixes. Set `no_cache: true` and pass the entire fix_preview object as plan, including fixes and protocol_version. Match the root and scope.
     #[tool(annotations(
         read_only_hint = false,
         destructive_hint = true,
@@ -652,7 +659,7 @@ impl FallowMcp {
         self.dispatch("security", params.0).await
     }
 
-    /// Plan mutation tests, inspect one mutant or list test tasks. Choose an action. This tool does not run tests.
+    /// Use action "plan" to list mutants without tests. Stop there for planning. "inspect" needs mutant_id and a saved report or plan file. "tasks" needs a completed run. No action runs tests.
     #[tool(annotations(read_only_hint = true, open_world_hint = true))]
     async fn mutation(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("mutation", params.0).await
@@ -679,7 +686,7 @@ impl FallowMcp {
         self.dispatch("project", params.0).await
     }
 
-    /// Combine read-only analyses with sandboxed JavaScript. Return a small result from a function of fallow. Use explain with tool code_execute for the host API and limits.
+    /// Use JavaScript to return a small result from read-only calls. Set code to `({ fallow }) => fallow.analyze({kind:"dead-code",only_rules:["unused-export"]}).findings.map(f => f.details.export_name)`. The v4 dead-code report has `findings: [{ rule, details }]`.
     #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
     async fn code_execute(
         &self,
@@ -715,8 +722,8 @@ impl FallowMcp {
 
 const INSTRUCTIONS: &str = "Find unused code, duplicate code, import cycles, boundary violations, complexity hotspots, health scores or feature flags -> analyze
 Review a diff and check gates against a Git base -> audit
-Inspect a file or exported symbol and its consumers -> inspect
-Trace a symbol, an import path, dependency use, a clone, a stack trace or the impact of a symbol change -> trace
+Trace file or export consumers before deletion with kind file or export -> inspect
+Trace type-aware symbols, import paths, dependencies, clones or errors -> trace
 Check architecture rules before you edit files -> guard
 Preview safe fixes for unused code without changing files -> fix_preview
 Apply approved fixes to source files -> fix_apply

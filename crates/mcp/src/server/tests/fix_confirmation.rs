@@ -370,6 +370,23 @@ async fn apply_without_a_form(client: &mut Client, request: Value) -> Value {
 }
 
 #[tokio::test]
+async fn apply_requires_a_fresh_analysis_before_confirmation() {
+    let (_dir, root) = project();
+    let mut client = Client::start();
+    client.initialize(form_capabilities()).await;
+    let mut request = call(2, &root);
+    request["params"]["arguments"]
+        .as_object_mut()
+        .unwrap()
+        .remove("no_cache");
+    let response = apply_without_a_form(&mut client, request).await;
+    let error = body(&response);
+    assert_eq!(error["code"], "FALLOW_MCP_INVALID_ARGUMENT", "{response}");
+    assert_eq!(error["context"], "no_cache");
+    assert!(library(&root).contains(UNUSED_EXPORT));
+}
+
+#[tokio::test]
 async fn a_client_without_elicitation_applies_without_a_question() {
     let (_dir, root) = project();
     let mut client = Client::start();

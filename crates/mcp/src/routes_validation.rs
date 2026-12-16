@@ -424,6 +424,12 @@ impl Group {
                 "plan",
             ));
         }
+        if self.name == "fix_apply" && args.get("no_cache") != Some(&Value::Bool(true)) {
+            return Err(ValidationError::new(
+                "Set no_cache: true so the approved edits use a fresh analysis.",
+                "no_cache",
+            ));
+        }
         if check_required {
             self.check_missing_required(kind, schema, args)?;
         }
