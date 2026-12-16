@@ -305,7 +305,7 @@ export function payloads(binary, dir, root = "crates/output/src/explain") {
   };
 }
 
-function measure(minimal) {
+function measure(minimal, symbolCount = 300) {
   const root = process.env.CARGO_TARGET_DIR || "target";
   const dir = join(root, target, "release-debug");
   const binary = join(dir, "fallow");
@@ -366,7 +366,7 @@ function measure(minimal) {
       ...report,
       tables,
       crates,
-      symbols: symbols.slice(0, 300),
+      symbols: symbols.slice(0, symbolCount),
       rodata: rodata.filter((row, i) => i < 20 || row.size > 16384),
     };
   } finally {
@@ -437,10 +437,16 @@ export function combine(parts, commit) {
 }
 
 function main(args) {
-  if (args[0] === "--measure" && args.length === 2 && builds.includes(args[1])) {
+  if (args[0] === "--measure" && builds.includes(args[1])) {
     const build = args[1];
+    const count = args.length === 2 ? undefined : Number(args[3]);
+    if (
+      args.length !== 2 &&
+      (args.length !== 4 || args[2] !== "--symbols" || !Number.isSafeInteger(count) || count < 1)
+    )
+      throw new Error("Use --measure <build> [--symbols <positive integer>]");
     const source = environment();
-    const measurement = measure(build === "minimal");
+    const measurement = measure(build === "minimal", count);
     writeFileSync(build + ".json", JSON.stringify({ build, source, measurement }) + "\n");
     return;
   }
