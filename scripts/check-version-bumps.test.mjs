@@ -69,6 +69,33 @@ test("a merge of the base into the branch keeps the equal bump visible", (t) => 
   assert.match(result.output, /types\.rs: CACHE_VERSION 372 -> 373/u);
 });
 
+// A sync merges a token cache bump from the old branch into the branch
+// that renamed the constant. The merge resolution sets the final version.
+const checkTokenCacheSync = (t, version) => {
+  const tokens = (name, value) => ({ [CACHE_FILE]: `pub const ${name}: u32 = ${value};\n` });
+  const repo = forkRepo(t, {
+    base: tokens("DUPES_CACHE_VERSION", 35),
+    onMain: (r) =>
+      r.commit("refactor: rename token cache", tokens("DUPLICATION_CACHE_VERSION", 37)),
+    onBranch: (r) => r.commit("perf: bump token cache", tokens("DUPES_CACHE_VERSION", 36)),
+  });
+  repo.git("switch", "--quiet", "-c", "sync");
+  repo.git("merge", "--quiet", "--no-commit", "-Xours", "feat");
+  repo.commit("chore: sync token cache", tokens("DUPLICATION_CACHE_VERSION", version));
+  return runCheck(repo, ["--base", "main", "--head", "sync"]);
+};
+
+test("a sync that advances the renamed token cache passes", (t) => {
+  const result = checkTokenCacheSync(t, 38);
+  assert.equal(result.status, 0, result.output);
+});
+
+test("a sync that leaves the renamed token cache at the base version fails", (t) => {
+  const result = checkTokenCacheSync(t, 37);
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /DUPLICATION_CACHE_VERSION/u);
+});
+
 test("the same removal on both sides passes the check", (t) => {
   const repo = forkRepo(t, {
     base: { "src/check.rs": `${schemaSource(1)}fn main() {}\n` },

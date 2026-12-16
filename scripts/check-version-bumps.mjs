@@ -13,6 +13,12 @@ import { runCliMain } from "./cli-main.mjs";
 import { git } from "./ship-git.mjs";
 import { formatVersionChange, lostVersionChanges, versionChanges } from "./version-constants.mjs";
 
+// A sync can carry a bump under the old name while the base and the
+// resolved merge both use the new one. Check the same cache in that file.
+const RENAMED_VERSIONS = new Map([
+  ["crates/extract/src/cache/types.rs\0DUPES_CACHE_VERSION", "DUPLICATION_CACHE_VERSION"],
+]);
+
 const USAGE = `Usage: node scripts/check-version-bumps.mjs --base <ref> [--head <ref>]
 
 Find each *CACHE_VERSION and *SCHEMA_VERSION constant that the commits of
@@ -39,7 +45,12 @@ export const branchVersionBumps = (cwd, base, head) => {
   }
   // A removal shares no version with a new format, and a reverted bump is
   // no bump.
-  return [...net.values()].filter(({ from, to }) => to !== null && from !== to);
+  return [...net.values()]
+    .filter(({ from, to }) => to !== null && from !== to)
+    .map((change) => {
+      const name = RENAMED_VERSIONS.get(`${change.file}\0${change.name}`);
+      return name === undefined ? change : { ...change, name };
+    });
 };
 
 /**
