@@ -1205,10 +1205,10 @@ const replayProject = (projects, path) => {
  * `loadAdapter` returns. The `ignoreExports` entry of the Fallow config
  * keeps it out of the unused-export and duplicate-export findings.
  */
-export const createAdapter = async (init) => {
+export const createAdapter = async (init, loadVitest = loadProjectVitest) => {
   validateInit(init);
   const root = resolve(init.root);
-  const { createVitest, version, workers } = await loadProjectVitest(root);
+  const { createVitest, version, workers } = await loadVitest(root);
   const majorVersion = parseVersion(version)?.[0] ?? 5;
   const overlay = buildOverlay(root, init.run_dir, init.path_map);
   const directories = errorDirectories(root, init.run_dir);
@@ -1668,13 +1668,14 @@ export const createAdapter = async (init) => {
       processSet !== null &&
       (processSet !== set || request.confirm_reused_kills === true);
     const outcome = await runRequested(request, requested, { shared, reusable });
-    // A reused worker whose tests added a global or changed the environment
-    // gets a new process, so that the next mutant starts clean.
     const polluted = outcome.result.testModules.some((testModule) =>
       [...testModule.children.allTests()].some((testCase) => testCase.meta().fallowPolluted),
     );
-    if (polluted) await recycle();
-    else if (reusable) processSet = set;
+    // A timeout can leave a pending promise that the worker state check
+    // cannot see. Close the worker before confirmation or the next mutant.
+    if (polluted || (outcome.body.worker_mode === "reused" && outcome.body.status === "timeout")) {
+      await recycle();
+    } else if (reusable) processSet = set;
     if (!shared || !DETECTED.has(outcome.body.status)) return outcome.body;
     // A kill with no failing test (an error outside each test) can come from
     // a timer or a promise of an earlier run of a reused process.

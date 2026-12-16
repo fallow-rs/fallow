@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import { join } from "node:path";
 import test from "node:test";
 
 import { createReusedPool } from "../src/adapters/vitest-reuse.mjs";
+import { createAdapter } from "../src/adapters/vitest.mjs";
+import { captureWorkerState, workerStateChanged } from "../src/runtime/worker-state.mjs";
 
 let processes = [];
 
@@ -39,7 +42,7 @@ class FakeWorker extends EventEmitter {
  * wait for the stop of a run before it starts the next run, so the stop
  * promise is returned.
  */
-const runOnce = async (pool) => {
+const runOnce = async (pool, duringRun) => {
   const worker = pool.createPoolWorker({});
   const messages = [];
   const exits = [];
@@ -48,6 +51,7 @@ const runOnce = async (pool) => {
   await worker.start();
   worker.send({ type: "start" });
   worker.send({ type: "run" });
+  duringRun?.(processes.at(-1));
   worker.send({ type: "stop" });
   await new Promise((resolve) => setImmediate(resolve));
   const stopping = worker.stop();
@@ -66,6 +70,67 @@ test("consecutive runs share one process and the pool answers start and stop", a
   assert.deepEqual(first.messages, ["started", "stopped"]);
   assert.deepEqual(second.messages, ["started", "stopped"]);
   await pool.close();
+});
+
+test("a mutant timeout ends a reused worker with a pending promise", async (t) => {
+  processes = [];
+  const root = process.cwd();
+  const index = { project: "", module: join(root, "a.test.js"), task: "a" };
+  const testId = "a.test.js::waits";
+  const project = {
+    name: index.project,
+    config: { pool: "forks", setupFiles: [] },
+    vite: { config: { plugins: [{ name: "fallow-mutation-overlay" }] } },
+    provide() {},
+    createSpecification: (moduleId) => ({ project, moduleId }),
+  };
+  const vitest = {
+    config: {},
+    projects: [project],
+    globTestSpecifications: () => [],
+    close() {},
+    async runTestSpecifications([spec]) {
+      let fallowPolluted;
+      const { stopping } = await runOnce(project.config.poolRunner, (worker) => {
+        const baseline = captureWorkerState();
+        if (processes.length === 1) worker.pending = new Promise(() => {});
+        fallowPolluted = workerStateChanged(baseline);
+        assert.equal(fallowPolluted, false);
+      });
+      await stopping;
+      const result = processes.at(-1).pending
+        ? { state: "failed", errors: [new Error("Test timed out in 1000ms")] }
+        : { state: "passed" };
+      const task = {
+        id: index.task,
+        fullName: "waits",
+        diagnostic: () => ({}),
+        meta: () => ({ fallowPolluted }),
+        result: () => result,
+      };
+      const children = { allTests: () => [task], allSuites: () => [] };
+      return { testModules: [{ ...spec, children, errors: () => [] }] };
+    },
+  };
+  const adapter = await createAdapter({ root, run_dir: root, path_map: {} }, () => ({
+    version: "5.1.2",
+    createVitest: () => vitest,
+    workers: { forks: FakeWorker },
+  }));
+  t.after(() => adapter.close());
+  adapter.adopt({ tests: [{ test_id: testId, index }] });
+  const run = (mutant_id) =>
+    adapter.run({
+      mutant_id,
+      test_ids: [testId],
+      timeout_ms: 1000,
+      bail: true,
+      worker_mode: "reused",
+    });
+  assert.equal((await run("m1")).status, "timeout");
+  assert.equal(processes[0].stopped, true);
+  assert.equal((await run("m2")).status, "survived");
+  assert.equal(processes.length, 2);
 });
 
 test("the process ends after the run limit, and its exit does not reach the next run", async () => {
