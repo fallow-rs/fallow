@@ -100,12 +100,12 @@ test("test and suite hook timeouts end reused workers with pending promises", as
       if (pool) {
         const { stopping } = await runOnce(pool, (worker) => {
           assert.equal(worker.pending, undefined);
-          if (mutant === "m3") return;
+          if (mutant === "clean") return;
           const baseline = captureWorkerState();
           worker.pending = new Promise(() => {});
           fallowPolluted = workerStateChanged(baseline);
           assert.equal(fallowPolluted, false);
-          if (mutant === "m1") {
+          if (mutant !== "hook") {
             result = { state: "failed", errors: [new Error("Test timed out in 1000ms")] };
           } else {
             result = { state: "skipped" };
@@ -116,7 +116,7 @@ test("test and suite hook timeouts end reused workers with pending promises", as
       }
       const task = {
         id: index.task,
-        fullName: "waits",
+        fullName: mutant === "renamed" ? "changed" : "waits",
         options: {},
         diagnostic: () => ({}),
         meta: () => ({ fallowPolluted }),
@@ -141,14 +141,16 @@ test("test and suite hook timeouts end reused workers with pending promises", as
       bail: true,
       worker_mode: "reused",
     });
-  assert.equal((await run("m1")).status, "timeout");
+  assert.equal((await run("test")).status, "timeout");
   assert.equal(processes[0].stopped, true);
-  const confirmed = await run("m2");
+  const confirmed = await run("hook");
   assert.equal(confirmed.worker_mode, "isolated");
   assert.equal(confirmed.status, "survived");
   assert.equal(processes[1].stopped, true);
-  assert.equal((await run("m3")).status, "survived");
-  assert.equal(processes.length, 3);
+  assert.equal((await run("renamed")).status, "runtime_error");
+  assert.equal(processes[2].stopped, true);
+  assert.equal((await run("clean")).status, "survived");
+  assert.equal(processes.length, 4);
 });
 
 test("the process ends after the run limit, and its exit does not reach the next run", async () => {

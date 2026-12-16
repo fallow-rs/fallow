@@ -893,11 +893,12 @@ const createReuseControl = (projects, workers) => {
 
 const DETECTED = new Set(["killed", "timeout"]);
 
-// A suite hook reports its timeout outside a test. In concurrent tests,
-// another failure can decide the verdict before a test times out.
-const hasTimeout = (body) =>
-  body.tests.some((test) => test.failure_kind === "timeout") ||
-  body.unhandled_errors.some((error) => TIMEOUT_MESSAGE.test(error.message));
+// Check every test, even when its name changed or another failure decided
+// the verdict. A suite hook reports its timeout outside the tests.
+const hasTimeout = ({ testCases, body }) =>
+  testCases.some(
+    (testCase) => testCase.result().errors?.length > 0 && failureKind(testCase) === "timeout",
+  ) || body.unhandled_errors.some((error) => TIMEOUT_MESSAGE.test(error.message));
 
 /** The worker modes of a run request that share one worker for its files. */
 const SHARED_MODES = new Set(["shared", "reused"]);
@@ -1483,9 +1484,12 @@ export const createAdapter = async (init, loadVitest = loadProjectVitest) => {
 
   /** Builds the `run_result` body of one run of `requested`. */
   const describeRun = (request, requested, testIdByTask, result, started) => {
-    const firstFailure = result.testModules
-      .flatMap((testModule) => [...testModule.children.allTests()])
-      .find((testCase) => testIdByTask.has(testCase.id) && testStatus(testCase) === "fail");
+    const testCases = result.testModules.flatMap((testModule) => [
+      ...testModule.children.allTests(),
+    ]);
+    const firstFailure = testCases.find(
+      (testCase) => testIdByTask.has(testCase.id) && testStatus(testCase) === "fail",
+    );
     const { tests, identityMismatch } = collectRunTests(
       result.testModules,
       testIdByTask,
@@ -1494,6 +1498,7 @@ export const createAdapter = async (init, loadVitest = loadProjectVitest) => {
       testIdPrefix,
     );
     return {
+      testCases,
       firstFailure,
       body: runResult({
         mutantId: request.mutant_id,
@@ -1675,12 +1680,10 @@ export const createAdapter = async (init, loadVitest = loadProjectVitest) => {
       processSet !== null &&
       (processSet !== set || request.confirm_reused_kills === true);
     const outcome = await runRequested(request, requested, { shared, reusable });
-    const polluted = outcome.result.testModules.some((testModule) =>
-      [...testModule.children.allTests()].some((testCase) => testCase.meta().fallowPolluted),
-    );
+    const polluted = outcome.testCases.some((testCase) => testCase.meta().fallowPolluted);
     // A timeout can leave a pending promise that the worker state check
     // cannot see. Close the worker before confirmation or the next mutant.
-    if (polluted || (outcome.body.worker_mode === "reused" && hasTimeout(outcome.body))) {
+    if (polluted || (outcome.body.worker_mode === "reused" && hasTimeout(outcome))) {
       await recycle();
     } else if (reusable) processSet = set;
     if (!shared || !DETECTED.has(outcome.body.status)) return outcome.body;
