@@ -24,10 +24,11 @@ pub(super) fn check(assert_plan: impl Fn(&Path, bool, &Value, &str)) {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, contents.as_str().unwrap()).unwrap();
         }
+        let root = project.path().join(case["root"].as_str().unwrap_or("."));
         for mode in ["default", "preserve"] {
             let expected = case.get(mode).unwrap_or_else(|| &case["default"]);
             assert_plan(
-                project.path(),
+                &root,
                 mode == "preserve",
                 expected,
                 &format!("{} {mode}", path.display()),

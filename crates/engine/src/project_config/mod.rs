@@ -47,6 +47,7 @@ pub use direct_load::{
 
 #[cfg(any(test, feature = "testing"))]
 pub use loader::load_count;
+pub(crate) use loader::load_snapshot_config;
 pub use loader::{
     ConfigChainSnapshot, ConfigFile, ConfigFileOptions, ConfigLoadError, find_config_file,
     load_config_file, register_tracked_link_probe,

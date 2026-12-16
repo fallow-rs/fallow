@@ -1180,7 +1180,11 @@ fn build_dead_code_programmatic_output(
             SUGGESTIONS_ENABLED: suggestions_enabled(),
             OFFER_SETUP: setup_pointer_applicable(root),
             AUDIT_CHANGED: audit_changed_applicable(root),
-            HAS_EXTERNAL_PLUGINS: !fallow_config::discover_external_plugins(root, &[]).is_empty(),
+            HAS_EXTERNAL_PLUGINS: !fallow_config::discover_external_plugins(
+                config.config_base(),
+                &[]
+            )
+            .is_empty(),
         }),
         results: &results,
         root,

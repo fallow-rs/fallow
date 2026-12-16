@@ -238,7 +238,7 @@ fn entry_weight_gate_without_a_baseline_path_recovers_the_selected_project_and_c
     fs::write(root.join("src/extra-entry.ts"), "console.log(42);\n").unwrap();
     fs::write(
         caller.path().join("custom.json"),
-        r#"{"entry":["src/extra-entry.ts"]}"#,
+        r#"{"entry":["project/src/extra-entry.ts"]}"#,
     )
     .unwrap();
     let output = run_fallow_raw_in_dir(

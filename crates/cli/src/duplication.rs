@@ -535,20 +535,12 @@ pub fn run_duplication(opts: &DuplicationOptions<'_>) -> ExitCode {
     {
         return code;
     }
-    let _probes =
-        crate::combined::report_probes::begin(&crate::combined::report_probes::ProbeRequest {
-            root: opts.root,
-            next_steps: if matches!(opts.output, OutputFormat::Json)
-                && crate::report::suggestions::suggestions_enabled()
-                && opts.trace.is_none()
-            {
-                crate::combined::report_probes::NextStepsProbes::Duplication
-            } else {
-                crate::combined::report_probes::NextStepsProbes::None
-            },
-            head: false,
-            snapshot_impact: false,
-        });
+    let _probes = crate::combined::report_probes::begin_duplication(
+        opts.root,
+        matches!(opts.output, OutputFormat::Json)
+            && crate::report::suggestions::suggestions_enabled()
+            && opts.trace.is_none(),
+    );
     let result = match execute_duplication(opts) {
         Ok(r) => r,
         Err(code) => return code,

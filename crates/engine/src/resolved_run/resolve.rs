@@ -15,7 +15,7 @@ use super::steps::{self, GivenSettings, ModeEntry};
 use super::type_aware::{TypeAwareConfigInput, TypeAwareDecision};
 use super::{AnalysisDecision, ResolvedRun, RunSettings, config_key_name, join_cwd, skip_key};
 use crate::project_config::{
-    ConfigChainSnapshot, ConfigFile, ConfigFileOptions, ConfigLoadError, load_config_file,
+    ConfigChainSnapshot, ConfigFile, ConfigFileOptions, ConfigLoadError, load_snapshot_config,
 };
 
 /// The field of the run inputs that an input error names.
@@ -260,9 +260,9 @@ fn resolve_base_side(
     // A base side that loads the head config file reads its rule packs from
     // the head root, so both sides evaluate the same policy rules even when
     // the change renames or adds a rule pack file.
-    let rule_pack_root = matches!(config, BaseConfig::Head)
-        .then(|| file.as_ref().map(|_| head.root.value().as_path()))
-        .flatten();
+    let head_root =
+        (matches!(config, BaseConfig::Head) && file.is_some()).then(|| head.root.value().as_path());
+    let rule_pack_root = head_root.map(|root| head.config().config_base(root));
     let mut inputs = (*head.inputs).clone();
     if head_decisions {
         keep_head_decisions(&mut inputs, head, root.origin);
@@ -279,6 +279,7 @@ fn resolve_base_side(
             file.as_ref()
                 .map(|(path, source)| (path.as_path(), source.clone())),
             snapshot,
+            head_root,
         )
     })
 }
@@ -474,13 +475,14 @@ fn resolve_with(
         mut off,
         mut on,
     } = loaded;
-    let notices = super::notices::run_notices(&super::notices::NoticeInput {
+    let mut notices = super::notices::run_notices(&super::notices::NoticeInput {
         root: root.value(),
         env: &env,
         config_file: &config_file,
         fallback: fallback.as_ref(),
         audit_base_given: inputs.audit_base.is_some(),
     });
+    notices.extend(file.plugin_notice(root.value()));
     // Each session of the run carries the notices with the diagnostics of
     // workspace discovery, so every output of the run holds them.
     for entry in [off.as_mut(), on.as_mut()].into_iter().flatten() {
@@ -638,7 +640,7 @@ impl Context<'_> {
     /// `explicit` is a config file with its source; `None` discovers the
     /// config from the root.
     fn load(&self, explicit: Option<(&Path, Source)>) -> Result<Loaded, ResolveError> {
-        self.load_snapshot(explicit, AnalysisSnapshot::Current)
+        self.load_snapshot(explicit, AnalysisSnapshot::Current, None)
     }
 
     /// [`Self::load`] for the given revision. The base revision of
@@ -648,14 +650,20 @@ impl Context<'_> {
         &self,
         explicit: Option<(&Path, Source)>,
         snapshot: AnalysisSnapshot,
+        head_root: Option<&Path>,
     ) -> Result<Loaded, ResolveError> {
         let options = ConfigFileOptions::new(*self.allow_remote_extends().value(), self.env);
         let ConfigFile {
             config,
             path,
             chain,
-        } = load_config_file(self.root, explicit.as_ref().map(|(path, _)| *path), options)
-            .map_err(ResolveError::ConfigLoad)?;
+        } = load_snapshot_config(
+            self.root,
+            explicit.as_ref().map(|(path, _)| *path),
+            options,
+            head_root,
+        )
+        .map_err(ResolveError::ConfigLoad)?;
         steps::validate_command_config(
             self.inputs.command,
             self.root,

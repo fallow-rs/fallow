@@ -1,0 +1,52 @@
+{
+  "files": {
+    ".fallowrc.json": "{\"extends\":\"./preset.json\"}\n",
+    "preset.json": "{\"ignorePatterns\":[\"packages/app/src/generated/**\",\"src/**\",\"**/*.test.ts\"],\"codeowners\":\"CODEOWNERS\"}\n",
+    "packages/app/index.ts": "export {};\n",
+    "packages/app/package.json": "{\"scripts\":{\"check\":\"fallow --root src\"}}\n",
+    "packages/app/src/lib.ts": "export {};\n",
+    "packages/app/.fallow/plugins/old.json": "{}\n",
+    "packages/app/fallow-plugin-local.json": "{}\n"
+  },
+  "root": "packages/app",
+  "default": {
+    "exit": 0,
+    "output": {
+      "kind": "migrate-v4",
+      "protocol_version": 1,
+      "schema_version": 1,
+      "dry_run": true,
+      "changes": [],
+      "notes": [
+        "fallow 3.59 and later read the upgraded files. Earlier versions do not.",
+        "`../../.fallowrc.json` belongs to `../..`. This run does not change it. Run `fallow migrate v4` in that directory. For root `packages/app`, v4 reads paths and path globs from the directory of `.fallowrc.json`. Check `codeowners`, `ignorePatterns`. The migration keeps the paths unchanged. No run with this config loads `packages/app/.fallow/plugins/old.json`, `packages/app/fallow-plugin-local.json`. List these files in `plugins` in the config to load them.",
+        "package.json:1: left unchanged. For root `packages/app/src`, v4 reads paths and path globs from the directory of `.fallowrc.json`. Check `codeowners`, `ignorePatterns`. The migration keeps the paths unchanged."
+      ],
+      "exit_code": 0,
+      "type_aware": {
+        "enabled": false,
+        "version": null
+      }
+    }
+  },
+  "preserve": {
+    "exit": 0,
+    "output": {
+      "kind": "migrate-v4",
+      "protocol_version": 1,
+      "schema_version": 1,
+      "dry_run": true,
+      "changes": [],
+      "notes": [
+        "fallow 3.59 and later read the upgraded files. Earlier versions do not.",
+        "`../../.fallowrc.json` belongs to `../..`. This run does not change it. Run `fallow migrate v4` in that directory. For root `packages/app`, v4 reads paths and path globs from the directory of `.fallowrc.json`. Check `codeowners`, `ignorePatterns`. The migration keeps the paths unchanged. No run with this config loads `packages/app/.fallow/plugins/old.json`, `packages/app/fallow-plugin-local.json`. List these files in `plugins` in the config to load them.",
+        "package.json:1: left unchanged. For root `packages/app/src`, v4 reads paths and path globs from the directory of `.fallowrc.json`. Check `codeowners`, `ignorePatterns`. The migration keeps the paths unchanged."
+      ],
+      "exit_code": 0,
+      "type_aware": {
+        "enabled": false,
+        "version": null
+      }
+    }
+  }
+}

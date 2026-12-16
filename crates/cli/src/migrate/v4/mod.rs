@@ -1,6 +1,7 @@
 mod action_outputs;
 mod config;
 mod config_names;
+mod config_paths;
 pub(super) mod files;
 mod gitlab_includes;
 mod health_gates;
@@ -111,6 +112,14 @@ fn report(dispatch: &DispatchContext<'_>, plan: &Plan, write: bool) -> Result<()
     Ok(())
 }
 
+fn config_format(path: &Path) -> ConfigFormat {
+    if path.extension().is_some_and(|ext| ext == "toml") {
+        ConfigFormat::Toml
+    } else {
+        ConfigFormat::Json
+    }
+}
+
 fn parse(source: &str, format: ConfigFormat) -> Result<Value, String> {
     let source = source.trim_start_matches('\u{feff}');
     match format {
@@ -189,6 +198,69 @@ fn plan_without_config(
     Ok(plan)
 }
 
+fn ancestor_config_dir(root: &Path, path: &Path) -> Option<PathBuf> {
+    let dir = dunce::canonicalize(path.parent()?).ok()?;
+    (dir != root && root.starts_with(&dir)).then_some(dir)
+}
+
+/// The package owns its saved results even when a parent owns the config.
+/// Derive the settings in memory. A shared key can name a baseline that
+/// only some packages have saved.
+fn add_package_baselines(
+    plan: &mut Plan,
+    dir: &Path,
+    effective: &Value,
+    preserve: bool,
+) -> Result<(), String> {
+    let mut upgraded = effective.clone();
+    let ignored = take_ignored_clones(&mut upgraded)?;
+    config::upgrade(&mut upgraded, effective, preserve, &mut Vec::new())?;
+    config_paths::retain_saved(&plan.root, &mut upgraded);
+    if upgraded["baselines"]
+        .as_object()
+        .is_none_or(serde_json::Map::is_empty)
+    {
+        return Ok(());
+    }
+    let root = plan.root.clone();
+    let mut settings = support::load_package_settings(upgraded, dir, &root)?;
+    let mut clones = support::CloneKeys::new(&root);
+    if let Some(keys) = ignored {
+        support::recover_ignored(&mut clones, &mut settings, &keys)?;
+    }
+    support::add_baselines(plan, &settings, &mut clones)?;
+    Ok(())
+}
+
+fn plan_below_config(
+    mut plan: Plan,
+    dir: &Path,
+    path: &Path,
+    regression: Option<&Path>,
+    preserve: bool,
+) -> Result<Plan, String> {
+    // A package run must neither edit its ancestor nor create a local
+    // config that shadows the shared file under --preserve-v3-defaults.
+    let name = path.file_name().ok_or("Missing config file name")?;
+    let path = dir.join(name);
+    let file = Edit::read(dir, &path)?;
+    let effective = config_paths::merged(dir, &path, &file.before)?;
+    let settings = config_paths::root_sensitive(&effective)?;
+    plan.notes
+        .push(config_paths::owner_note(&plan.root, &path, &settings));
+    plan.shared.remember(path, settings);
+    add_regressions(&mut plan, regression)?;
+    add_package_baselines(&mut plan, dir, &effective, preserve)?;
+    let gates = health_gates::HealthGateOptions::from_config(preserve, &effective);
+    invocation_files::add(
+        &mut plan,
+        &[],
+        &invocation_files::Disabled::default(),
+        gates,
+    )?;
+    Ok(plan)
+}
+
 fn plan(
     root: &Path,
     explicit: Option<&Path>,
@@ -203,12 +275,11 @@ fn plan(
     else {
         return plan_without_config(plan, regression, preserve);
     };
+    if let Some(dir) = ancestor_config_dir(&root, &path) {
+        return plan_below_config(plan, &dir, &path, regression, preserve);
+    }
     let mut file = Edit::read(&root, &path)?;
-    let format = if path.extension().is_some_and(|ext| ext == "toml") {
-        ConfigFormat::Toml
-    } else {
-        ConfigFormat::Json
-    };
+    let format = config_format(&path);
     let before = parse(&file.before, format)?;
     let (effective, coverage_parent) = effective_config(&mut plan, &path, &before)?;
     let mut after = before.clone();
@@ -251,6 +322,7 @@ fn plan(
         .remove("extends");
     let private_leak_off = promoted::private_leak_off(&merged);
     let health_gates = health_gates::HealthGateOptions::from_config(preserve, &merged);
+    config_paths::retain_saved(&root, &mut merged);
     let mut settings = support::load_upgraded_settings(merged)?;
     let mut clones = support::CloneKeys::new(&root);
     if let Some(keys) = ignored {

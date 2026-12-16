@@ -1140,6 +1140,97 @@ export function process(input: string) {
 }
 
 #[test]
+fn issue_6708_package_runs_accept_projected_baseline_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let top = dir.path();
+    let app = top.join("packages/app");
+    fs::create_dir_all(&app).unwrap();
+    fs::create_dir(top.join(".git")).unwrap();
+    let config = top.join(".fallowrc.json");
+    fs::write(&config, r#"{
+        "baselines":{"duplication":"dup.json","health":"health.json"},
+        "duplicates":{"ignore":["packages/app/gen/**","other/**"],
+            "ignoredClones":["dup:0123abcd0123abcd:2"]},
+        "health":{"ignore":["packages/app/out/**"],
+            "thresholdOverrides":[{"files":["packages/app/src/**"],"maxCyclomatic":15,"reason":"App"}]}
+    }"#).unwrap();
+    fs::write(app.join("package.json"), "{}").unwrap();
+    fs::write(app.join("index.ts"), "export const ok = 1;").unwrap();
+    fs::write(app.join("dup.json"), r#"{"clone_groups":["a.ts:1-9"],"normalized_clone_fingerprints":["dup:0123abcd0123abcd:2"]}"#).unwrap();
+    fs::write(
+        app.join("health.json"),
+        r#"{"file_lines_categories":true,"identity_finding_counts":{},"target_keys":[]}"#,
+    )
+    .unwrap();
+    let migrate = |root: &std::path::Path| {
+        let output = run_fallow_raw(&[
+            "migrate",
+            "v4",
+            "--write",
+            "--root",
+            root.to_str().unwrap(),
+            "--format",
+            "json",
+            "--quiet",
+        ]);
+        assert_eq!(output.code, 0, "{} {}", output.stdout, output.stderr);
+        parse_json(&output)["changes"].as_array().unwrap().len()
+    };
+    assert_eq!(migrate(top), 1);
+    let shared = fs::read(&config).unwrap();
+    assert_eq!(migrate(&app), 2);
+    assert_eq!(migrate(&app), 0);
+    assert_eq!(fs::read(config).unwrap(), shared);
+    assert!(!app.join(".fallowrc.json").exists());
+    for command in ["duplication", "health"] {
+        let output = run_fallow_raw(&[
+            command,
+            "--root",
+            app.to_str().unwrap(),
+            "--report-only",
+            "--format",
+            "json",
+            "--quiet",
+        ]);
+        assert_eq!(output.code, 0, "{} {}", output.stdout, output.stderr);
+    }
+}
+
+#[test]
+fn issue_6708_named_regression_belongs_to_the_package() {
+    let dir = tempfile::tempdir().unwrap();
+    let top = dir.path();
+    let app = top.join("packages/app");
+    fs::create_dir_all(&app).unwrap();
+    fs::create_dir(top.join(".git")).unwrap();
+    let config = r#"{"duplicates":{"ignore":["packages/app/gen/**"]}}"#;
+    fs::write(top.join(".fallowrc.json"), config).unwrap();
+    let counts = app.join("counts.json");
+    fs::write(&counts, r#"{"schema_version":1,"fallow_version":"2.0.0","timestamp":"2026-01-01T00:00:00Z","check":{"total_issues":4,"unused_files":4}}"#).unwrap();
+    let output = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--write",
+        "--root",
+        app.to_str().unwrap(),
+        "--regression-baseline",
+        "counts.json",
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(output.code, 0, "{} {}", output.stdout, output.stderr);
+    let file: serde_json::Value = serde_json::from_slice(&fs::read(counts).unwrap()).unwrap();
+    assert_eq!(file["schema_version"], 3);
+    assert_eq!(file["dead_code"]["total_findings"], 4);
+    assert!(!app.join(".fallowrc.json").exists());
+    assert_eq!(
+        fs::read_to_string(top.join(".fallowrc.json")).unwrap(),
+        config
+    );
+}
+
+#[test]
 fn migrate_v4_upgrades_the_default_and_the_named_regression_files() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

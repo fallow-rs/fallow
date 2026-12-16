@@ -283,6 +283,8 @@ fallow_types::flag_set! {
 pub struct ResolvedConfig {
     /// Project root every analysis path resolves against.
     pub root: PathBuf,
+    /// Base of paths written to the loaded config.
+    pub config_root: Option<PathBuf>,
     /// Manual entry-point globs from the `entry` config key, matched against
     /// discovered files on top of plugin- and manifest-derived entries.
     pub entry_patterns: Vec<String>,
@@ -1175,11 +1177,12 @@ impl FallowConfig {
         let compiled_ignores = compile_ignore_settings(&self);
         let config_json = detection_config_json(&self);
 
+        let base = self.config_base(&root).to_owned();
         let production_rules = resolve_production_rules(&self.production, self.rules);
 
         let plugins = resolve_plugin_settings(
-            &root,
-            rule_pack_root.unwrap_or(&root),
+            &base,
+            rule_pack_root.filter(|path| *path != root).unwrap_or(&base),
             &self.plugins,
             self.framework,
             &self.rule_packs,
@@ -1194,6 +1197,7 @@ impl FallowConfig {
 
         ResolvedConfig {
             root,
+            config_root: self.paths.config_root,
             entry_patterns: self.entry,
             support_entry_patterns: self.support_entry,
             ignore_patterns: compiled_ignores.patterns,

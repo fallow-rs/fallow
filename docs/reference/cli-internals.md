@@ -715,9 +715,9 @@ incomparable scopes. A valid empty diff passes.
   `pnpm-workspace.yaml` and the config file still stage whole files.
 - The planner computes `ignoreExports` after checking source edits. Only
   duplicate exports left in at least two files need rules. Glob characters
-  in root-relative paths are escaped. A config above the analysis root gets
-  a `config_above_root` skip because another root would change the meaning
-  of those paths.
+  in paths are escaped. When the config is above the analysis root, the
+  planner writes paths relative to its directory. The edit includes
+  `config_above_root: true` and `config_root` relative to the analysis root.
 - Post-edit check of `fallow fix`: before the plan writes, or before a
   preview prints its JSON, `SourceSnapshots::check_edits`
   (`crates/engine/src/fix_plan/snapshots/verify.rs`) applies the queued edits

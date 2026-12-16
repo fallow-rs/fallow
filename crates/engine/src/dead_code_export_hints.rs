@@ -19,7 +19,7 @@
 //!   auto-fixable, with the reason in its note.
 //!
 //! The pass also sets the `ignoreExports` rules of each duplicate-export
-//! finding: paths relative to the project root, with glob metacharacters
+//! finding: paths relative to the config base, with glob metacharacters
 //! escaped, so that a pasted rule matches its own file (issue #6703).
 //!
 //! Each generated or shadcn/ui finding gets an `add-to-config` action with the `ignoreExports`
@@ -63,12 +63,14 @@ pub fn add_unused_export_config_actions(results: &mut AnalysisResults, config: &
     if config.analysis_snapshot == fallow_config::AnalysisSnapshot::Base {
         return;
     }
-    set_duplicate_export_rules(results, config.root.as_path());
+    let base = config.config_root.as_deref().unwrap_or(&config.root);
+    set_duplicate_export_rules(results, base);
     if results.unused_exports.is_empty() && results.unused_types.is_empty() {
         return;
     }
     let mut files = FileFacts {
         root: config.root.as_path(),
+        base,
         generated: FxHashMap::default(),
         ui_folders: FxHashMap::default(),
         sources: FxHashMap::default(),
@@ -83,7 +85,7 @@ pub fn add_unused_export_config_actions(results: &mut AnalysisResults, config: &
         } else if !has_ignore_exports_action(&finding.actions)
             && let Some(folder) = files.ui_folder(&path)
         {
-            let pattern = format!("{}/**", globset::escape(&forward_slashes(&folder)));
+            let pattern = format!("{}/**", files.file_pattern(&files.root.join(folder)));
             finding
                 .actions
                 .push(ignore_exports_action(UI_FOLDER_EXPORTS_HINT, pattern));
@@ -133,6 +135,7 @@ fn set_duplicate_export_rules(results: &mut AnalysisResults, root: &Path) {
 /// What the pass knows about each file and folder, read one time.
 struct FileFacts<'a> {
     root: &'a Path,
+    base: &'a Path,
     generated: FxHashMap<PathBuf, bool>,
     ui_folders: FxHashMap<PathBuf, Option<PathBuf>>,
     /// The text of each file whose finding needs it. `None` when the file
@@ -143,7 +146,7 @@ struct FileFacts<'a> {
 impl FileFacts<'_> {
     /// The `ignoreExports` pattern that matches only the file at `path`.
     fn file_pattern(&self, path: &Path) -> String {
-        fallow_config::ignore_exports_file_pattern(self.root, path)
+        fallow_config::ignore_exports_file_pattern(self.base, path)
     }
 
     /// False when `fallow fix` has no edit for the form of `export`. Only a
@@ -264,10 +267,6 @@ fn ignore_exports_action(description: &str, file: String) -> FindingAction {
         }]),
         value_schema: Some(IGNORE_EXPORTS_VALUE_SCHEMA.to_string()),
     })
-}
-
-fn forward_slashes(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/")
 }
 
 /// Whether the file is generated code, from its path below the project root

@@ -198,8 +198,20 @@ pub fn load_config_file(
     config_path: Option<&Path>,
     options: ConfigFileOptions,
 ) -> Result<ConfigFile, ConfigLoadError> {
-    let load_options = ConfigLoadOptions::new(options.allow_remote_extends)
+    load_snapshot_config(root, config_path, options, None)
+}
+
+pub fn load_snapshot_config(
+    root: &Path,
+    config_path: Option<&Path>,
+    options: ConfigFileOptions,
+    head_root: Option<&Path>,
+) -> Result<ConfigFile, ConfigLoadError> {
+    let mut load_options = ConfigLoadOptions::new(options.allow_remote_extends)
         .with_extends_timeout(options.extends_timeout);
+    if let Some(head) = head_root {
+        load_options = load_options.with_head_root(head);
+    }
     load_config_file_with_options(root, config_path, load_options)
 }
 
@@ -234,7 +246,7 @@ fn load_config_file_unchecked(
 ) -> Result<ConfigFile, ConfigLoadError> {
     if let Some(path) = config_path {
         let before = ConfigChainSnapshot::read(Some(path));
-        return FallowConfig::load_with_options(path, load_options)
+        return FallowConfig::load_for_root(path, root, load_options)
             .map(|config| ConfigFile {
                 config,
                 path: Some(path.to_path_buf()),

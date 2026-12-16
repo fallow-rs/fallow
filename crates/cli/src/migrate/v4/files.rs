@@ -61,6 +61,7 @@ pub(in crate::migrate) struct Plan {
     pub root: PathBuf,
     pub notes: Vec<String>,
     edits: Vec<Edit>,
+    pub(super) shared: super::config_paths::SharedConfigs,
 }
 
 impl Plan {
@@ -71,6 +72,7 @@ impl Plan {
                 "fallow 3.59 and later read the upgraded files. Earlier versions do not.".into(),
             ],
             edits: Vec::new(),
+            shared: super::config_paths::SharedConfigs::default(),
         }
     }
 

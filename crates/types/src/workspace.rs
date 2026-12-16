@@ -887,6 +887,12 @@ pub enum WorkspaceDiagnosticKind {
         /// The error of the discovered config.
         error: String,
     },
+    /// The package contains automatic plugins outside the discovery
+    /// locations of the selected ancestor config.
+    PluginFilesIgnored {
+        /// Paths to add to `plugins`, relative to the config directory.
+        files: Vec<String>,
+    },
     /// Two or more config files exist in one directory. The run loaded the
     /// file with the highest precedence and ignored the other one. One entry
     /// per ignored file. `path` is the ignored file.
@@ -1460,6 +1466,7 @@ fn render_message(root: &Path, path: &Path, kind: &WorkspaceDiagnosticKind) -> S
         }
         WorkspaceDiagnosticKind::InertFlag { .. }
         | WorkspaceDiagnosticKind::ConfigLoadFellBack { .. }
+        | WorkspaceDiagnosticKind::PluginFilesIgnored { .. }
         | WorkspaceDiagnosticKind::ConfigFileShadowed { .. }
         | WorkspaceDiagnosticKind::ConfigFileNameUnrecognized { .. }
         | WorkspaceDiagnosticKind::UnknownSecurityCategory { .. }

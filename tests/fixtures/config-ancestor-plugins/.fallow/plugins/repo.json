@@ -1,0 +1,1 @@
+{"name":"demo-loader","enablers":["demo-loader"],"entryPoints":["**/repo-only.ts"]}

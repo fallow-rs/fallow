@@ -332,7 +332,7 @@ pub(crate) fn validate_command_config(
 
 /// Validate the globs of the external plugins.
 fn validate_external_plugins(root: &Path, config: &FallowConfig) -> EngineResult<()> {
-    fallow_config::discover_and_validate_external_plugins(root, &config.plugins)
+    fallow_config::discover_and_validate_external_plugins(config.config_base(root), &config.plugins)
         .map(drop)
         .map_err(|errors| joined_config_errors("invalid external plugin definition", &errors))
 }
@@ -363,6 +363,7 @@ fn validate_snapshot_boundaries_and_rule_packs(
     config
         .validate_snapshot_boundaries(root, snapshot)
         .map_err(|errors| joined_config_errors("invalid boundary configuration", &errors))?;
+    let rule_pack_root = config.config_base(rule_pack_root);
     let packs = fallow_config::load_rule_packs(rule_pack_root, &config.rule_packs)
         .map_err(|errors| joined_config_errors("invalid rule pack", &errors))?;
     // The base revision of `audit --base` evaluates the rule packs of the

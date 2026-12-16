@@ -374,6 +374,46 @@ fn options_part<'a, 'b>(tokens: &'a [Token<'b>]) -> &'a [Token<'b>] {
     &tokens[..end]
 }
 
+/// The literal root and optional config of each Fallow command.
+pub(super) fn project_paths(script: &str) -> Vec<(String, Option<String>)> {
+    let script = script.replace("\\\r\n", "").replace("\\\n", "");
+    let mut paths = Vec::new();
+    for tokens in script.lines().flat_map(commands) {
+        let Some(start) = tokens.iter().position(|token| is_fallow(token.text)) else {
+            continue;
+        };
+        if !command_position(&tokens[..start]) {
+            continue;
+        }
+        let mut words = options_part(&tokens[start + 1..]).iter().map(|t| t.text);
+        let mut root = None;
+        let mut config = None;
+        while let Some(word) = words.next() {
+            let (flag, value) = word.split_once('=').map_or_else(
+                || {
+                    (
+                        word,
+                        if takes_value(word) {
+                            words.next()
+                        } else {
+                            None
+                        },
+                    )
+                },
+                |(key, value)| (key, Some(value)),
+            );
+            let value = value.map(|s| s.trim_matches(['\'', '"']).to_owned());
+            match flag {
+                "--root" => root = value,
+                "--config" => config = value,
+                _ => {}
+            }
+        }
+        paths.push((root.unwrap_or_else(|| ".".into()), config));
+    }
+    paths
+}
+
 fn requests(script: &str, selected: impl Fn(&[Token<'_>]) -> bool) -> bool {
     let script = script.replace("\\\r\n", "").replace("\\\n", "");
     script.lines().any(|line| {

@@ -17,6 +17,14 @@ pub(super) fn run_notice_message(display: &str, kind: &WorkspaceDiagnosticKind) 
             "The config did not load ({error}), so this run uses the default config. Fix the \
              config file to use its settings."
         ),
+        WorkspaceDiagnosticKind::PluginFilesIgnored { files } => format!(
+            "No run with this config loads {}. List these files in `plugins` in the config to load them.",
+            files
+                .iter()
+                .map(|file| format!("{file:?}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
         WorkspaceDiagnosticKind::ConfigFileShadowed { used, ignored } => format!(
             "Two fallow config files exist in one directory: this run loads '{used}' and \
              ignores '{display}' ({ignored}). Remove the file that you do not use."

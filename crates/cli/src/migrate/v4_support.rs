@@ -75,6 +75,12 @@ pub(super) fn validate_selection(names: &[&str], architecture: bool) -> Result<(
     resolve_rule_names(names.iter().copied(), surface).map(|_| ())
 }
 
+pub(super) use fallow_config::unlisted_package_plugins;
+
+pub(super) fn root_sensitive_paths(value: &Value) -> Vec<String> {
+    FallowConfig::root_sensitive_paths(value)
+}
+
 pub(super) fn effective_migration_input(
     root: &Path,
     path: &Path,
@@ -85,6 +91,17 @@ pub(super) fn effective_migration_input(
 
 pub(super) fn load_upgraded_settings(merged: Value) -> Result<FallowConfig, String> {
     serde_json::from_value(merged).map_err(|e| format!("Invalid Fallow config: {e}"))
+}
+
+pub(super) fn load_package_settings(
+    mut merged: Value,
+    base: &Path,
+    root: &Path,
+) -> Result<FallowConfig, String> {
+    let paths = FallowConfig::project_migration_paths(&mut merged, base, root);
+    let mut settings = load_upgraded_settings(merged)?;
+    settings.paths = paths;
+    Ok(settings)
 }
 
 pub(super) struct DuplicationSettings {

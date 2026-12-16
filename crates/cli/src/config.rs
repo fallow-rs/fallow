@@ -43,7 +43,8 @@ fn run_config(
         output,
         quiet,
         json_style: crate::json_style::JsonStyle::Compact,
-        allow_remote_extends: false,
+        options: fallow_engine::project_config::ConfigFileOptions::default(),
+        explain: false,
     })
 }
 
@@ -52,10 +53,11 @@ pub struct RunConfigInput<'a> {
     pub(crate) root: &'a Path,
     pub(crate) explicit_config: Option<&'a Path>,
     pub(crate) path_only: bool,
+    pub(crate) explain: bool,
     pub(crate) output: OutputFormat,
     pub(crate) quiet: bool,
     pub(crate) json_style: crate::json_style::JsonStyle,
-    pub(crate) allow_remote_extends: bool,
+    pub(crate) options: fallow_engine::project_config::ConfigFileOptions,
 }
 
 pub fn run_config_with_options(input: RunConfigInput<'_>) -> ExitCode {
@@ -63,10 +65,7 @@ pub fn run_config_with_options(input: RunConfigInput<'_>) -> ExitCode {
     let result = fallow_engine::project_config::load_config_file(
         input.root,
         input.explicit_config,
-        fallow_engine::project_config::ConfigFileOptions::new(
-            input.allow_remote_extends,
-            &fallow_config::EnvSnapshot::capture(),
-        ),
+        input.options,
     )
     .map(|file| file.path.map(|path| (file.config, path)))
     .map_err(|err| crate::runtime_support::config_load_error_message(&err));
@@ -81,6 +80,12 @@ pub fn run_config_with_options(input: RunConfigInput<'_>) -> ExitCode {
                     .join("\n  - ");
                 let msg = format!("invalid boundary configuration:\n  - {joined}");
                 return emit_input_error(&msg, output);
+            }
+            crate::runtime_support::warn_ignored_plugins(
+                config.plugin_notice(input.root).as_slice(),
+            );
+            if input.explain {
+                crate::runtime_support::explain_config_paths(&config);
             }
             if input.path_only {
                 // Machine payload for `--path`: the config file path on stdout.
@@ -141,12 +146,16 @@ pub fn run_config_command(
     }
     run_config_with_options(RunConfigInput {
         root: dispatch.root,
+        explain: dispatch.cli.explain,
         explicit_config: dispatch.cli.config.as_deref(),
         path_only: args.path,
         output: dispatch.output,
         quiet: dispatch.quiet,
         json_style: dispatch.json_style,
-        allow_remote_extends: dispatch.cli.allow_remote_extends,
+        options: fallow_engine::project_config::ConfigFileOptions::new(
+            dispatch.cli.allow_remote_extends,
+            &fallow_config::EnvSnapshot::capture(),
+        ),
     })
 }
 
@@ -178,6 +187,7 @@ pub fn run_resolved_view(
             );
         }
     };
+    crate::runtime_support::warn_ignored_plugins(run.notices());
     let mut view = match serde_json::to_value(run.view()) {
         Ok(view) => view,
         Err(e) => return emit_input_error(&format!("failed to serialize the run: {e}"), output),

@@ -231,6 +231,7 @@ fn report_probe_request<'a>(opts: &'a CombinedOptions<'a>) -> report_probes::Pro
         .off_by(ConfigKey::DuplicationEnabled);
     report_probes::ProbeRequest {
         root: opts.root,
+        plugin_base: opts.run.config().config_base(opts.root),
         next_steps: if matches!(opts.output, OutputFormat::Json)
             && crate::report::suggestions::suggestions_enabled()
         {

@@ -54,10 +54,8 @@ use serde::{Deserialize, Serialize};
 ///   framework-aware scaffolding and layers the new rules on top).
 ///   `false` inside a monorepo subpackage with no workspace-root config
 ///   (the applier refuses to fragment per-package configs across the
-///   monorepo and points at the workspace root instead). Also `false` when
-///   the config file is in a directory above the analysis root: fallow reads
-///   each rule path relative to the analysis root, so a rule written there
-///   names other files for a run from the directory of the config.
+///   monorepo and points at the workspace root instead). Rules in an
+///   ancestor config use paths relative to the config directory.
 /// - `remove-export` (`unused-export`, `unused-type`) in a form that
 ///   `fallow fix` has no edit for: `false`, with the reason in `note`. The
 ///   forms are `export default <expression>`, `export * as name`, and an
@@ -389,8 +387,7 @@ pub struct AddToConfigAction {
     /// creates `.fallowrc.json` from `fallow init`'s framework-aware
     /// scaffolding). The action is `false` inside a monorepo subpackage
     /// with no workspace-root config because the applier refuses to
-    /// fragment per-package configs across the monorepo, and when the
-    /// config file is in a directory above the analysis root. Older scalar
+    /// fragment per-package configs across the monorepo. Older scalar
     /// config-ignore actions (e.g. `ignoreDependencies` on dependency
     /// findings) are always manual today. Filter on this bool of each
     /// individual action, not on the `type` alone. See the [`FindingAction`]

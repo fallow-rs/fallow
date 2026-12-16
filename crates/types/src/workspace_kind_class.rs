@@ -70,6 +70,7 @@ impl WorkspaceDiagnosticKind {
             Self::BaselineInstallStateMismatch { .. } => "baseline-install-state-mismatch",
             Self::InertFlag { .. } => "inert-flag",
             Self::ConfigLoadFellBack { .. } => "config-load-fell-back",
+            Self::PluginFilesIgnored { .. } => "plugin-files-ignored",
             Self::ConfigFileShadowed { .. } => "config-file-shadowed",
             Self::ConfigFileNameUnrecognized { .. } => "config-file-name-unrecognized",
             Self::UnknownSecurityCategory { .. } => "unknown-security-category",
@@ -172,6 +173,7 @@ impl WorkspaceDiagnosticKind {
             | Self::BuildOutputEntryUnmapped { .. }
             | Self::BaselineInstallStateMismatch { .. }
             | Self::ConfigLoadFellBack { .. }
+            | Self::PluginFilesIgnored { .. }
             | Self::ConfigFileShadowed { .. }
             | Self::ConfigFileNameUnrecognized { .. }
             | Self::EnvValueIgnored { .. } => true,
@@ -330,6 +332,7 @@ impl WorkspaceDiagnosticKind {
             | Self::BaselineInstallStateMismatch { .. }
             | Self::InertFlag { .. }
             | Self::ConfigLoadFellBack { .. }
+            | Self::PluginFilesIgnored { .. }
             | Self::ConfigFileShadowed { .. }
             | Self::ConfigFileNameUnrecognized { .. }
             | Self::UnknownSecurityCategory { .. }
@@ -414,6 +417,7 @@ impl WorkspaceDiagnosticKind {
             | Self::BaselineInstallStateMismatch { .. }
             | Self::InertFlag { .. }
             | Self::ConfigLoadFellBack { .. }
+            | Self::PluginFilesIgnored { .. }
             | Self::ConfigFileShadowed { .. }
             | Self::ConfigFileNameUnrecognized { .. }
             | Self::UnknownSecurityCategory { .. }
@@ -500,6 +504,7 @@ impl WorkspaceDiagnosticKind {
             | Self::BaselineInstallStateMismatch { .. }
             | Self::InertFlag { .. }
             | Self::ConfigLoadFellBack { .. }
+            | Self::PluginFilesIgnored { .. }
             | Self::ConfigFileShadowed { .. }
             | Self::ConfigFileNameUnrecognized { .. }
             | Self::UnknownSecurityCategory { .. }
@@ -587,6 +592,7 @@ impl WorkspaceDiagnosticKind {
             | Self::BaselineInstallStateMismatch { .. }
             | Self::InertFlag { .. }
             | Self::ConfigLoadFellBack { .. }
+            | Self::PluginFilesIgnored { .. }
             | Self::ConfigFileShadowed { .. }
             | Self::ConfigFileNameUnrecognized { .. }
             | Self::UnknownSecurityCategory { .. }
@@ -605,6 +611,7 @@ impl WorkspaceDiagnosticKind {
             self,
             Self::InertFlag { .. }
                 | Self::ConfigLoadFellBack { .. }
+                | Self::PluginFilesIgnored { .. }
                 | Self::ConfigFileShadowed { .. }
                 | Self::ConfigFileNameUnrecognized { .. }
                 | Self::UnknownSecurityCategory { .. }

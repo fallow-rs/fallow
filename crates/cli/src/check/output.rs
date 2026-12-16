@@ -539,6 +539,7 @@ mod tests {
             shared_state_allowlist: Vec::new(),
             detection_config_digest: String::new(),
             root: std::path::PathBuf::from("/project"),
+            config_root: None,
             entry_patterns: vec![],
             support_entry_patterns: vec![],
             workspace_settings: fallow_config::ResolvedWorkspaceSettings::default(),
