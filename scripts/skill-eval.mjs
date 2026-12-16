@@ -292,7 +292,13 @@ export const verifyCases = ({
           const targetCheck = graded.checks.find(
             (check) => check.id === control.expectedFailedCheck,
           );
-          const caught = targetCheck !== undefined && !targetCheck.passed;
+          const caught =
+            targetCheck !== undefined &&
+            !targetCheck.passed &&
+            (!control.expectedPassedCheck ||
+              graded.checks.some(
+                (check) => check.id === control.expectedPassedCheck && check.passed,
+              ));
           return {
             name: control.name,
             expectedFailedCheck: control.expectedFailedCheck,
@@ -449,7 +455,7 @@ const formatHumanReport = (report) => {
     );
   }
   for (const item of report.results) {
-    const status = item.passed ? "PASS" : "FAIL";
+    const status = item.outcome ?? (item.passed ? "PASS" : "FAIL");
     lines.push(
       `  [${status}] ${item.id} (${item.skill}) - ${item.passedChecks}/${item.totalChecks} checks, ${item.fallowCalls} fallow calls`,
     );

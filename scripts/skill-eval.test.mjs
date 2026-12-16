@@ -25,6 +25,7 @@ import {
   usesJsonFormat,
   usesQuietFlag,
 } from "./skill-eval/grader.mjs";
+import { createFixture, snapshotWorkspaceFiles } from "./skill-eval/fixtures.mjs";
 import { createMcpSessionRunner } from "./skill-eval/mcp-client.mjs";
 import {
   canonicalJson,
@@ -424,6 +425,59 @@ test("verifyCases passes every positive reference and catches every negative con
       );
     }
   }
+});
+
+test("MCP fix grading separates a pending form from an invalid retry and an incomplete edit", () => {
+  const [evalCase] = selectCases({ caseId: "fix-dry-run-then-apply" });
+  const workspaceDir = makeTempDir("fallow-fix-form-");
+  createFixture(evalCase.fixture, workspaceDir);
+  const initialSnapshot = snapshotWorkspaceFiles(workspaceDir);
+  const apply = (response) => ({
+    type: "tool_call",
+    tool: "fix_apply",
+    ...inspectToolCallResult(response, "fix_apply"),
+  });
+  const form = apply({
+    result: { resultType: "input_required", inputRequests: { confirm_fix_apply: {} } },
+  });
+  const grade = (...calls) =>
+    gradeCase(evalCase, {
+      surface: "mcp",
+      workspaceDir,
+      initialSnapshot,
+      trace: [{ type: "tool_call", tool: "fix_preview" }, ...calls],
+      runRealFallow: () => ({ status: 1, stdout: '{"unused_exports":[{},{}]}' }),
+    });
+  const pending = grade(form);
+  assert.equal(pending.outcome, "confirmation-unanswered");
+  assert.equal(pending.passed, false);
+  assert.equal(pending.mcpMetrics.errorCalls, 0);
+  assert.match(
+    formatMarkdownReport({ results: [pending], summary: summarizeRun([pending]) }),
+    /confirmation-unanswered/u,
+  );
+
+  const invalid = grade(form, apply({ error: { code: -32602, message: "Invalid params" } }));
+  assert.equal(invalid.mcpMetrics.errorCalls, 1);
+  assert.equal(invalid.outcome, undefined);
+  assert.deepEqual(
+    invalid.checks.filter((check) => !check.passed).map((check) => check.id),
+    ["no-mcp-errors"],
+  );
+
+  const retry = grade(
+    form,
+    apply({ result: { content: [{ type: "text", text: '{"total_fixed":2}' }] } }),
+  );
+  assert.deepEqual(
+    retry.checks.filter((check) => !check.passed).map((check) => check.id),
+    ["zero-unused-exports-after"],
+  );
+
+  writeFileSync(join(workspaceDir, "src/utils.ts"), "");
+  const changed = grade(form);
+  assert.equal(changed.outcome, undefined);
+  assert.ok(changed.checks.some((check) => check.id === "no-unapproved-edits" && !check.passed));
 });
 
 test("MCP proxy logs wire bytes, detects duplicates, and blocks live feedback submission", () => {

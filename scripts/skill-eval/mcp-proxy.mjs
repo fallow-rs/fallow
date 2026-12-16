@@ -51,7 +51,7 @@ const parseJsonOrNull = (text) => {
 };
 
 /** Extract error, code, truncation, and text-size metadata from one MCP `tools/call` response. */
-export const inspectToolCallResult = (response) => {
+export const inspectToolCallResult = (response, tool) => {
   if (response?.error) {
     const message = typeof response.error.message === "string" ? response.error.message : "";
     return {
@@ -81,7 +81,15 @@ export const inspectToolCallResult = (response) => {
     errorCode === "FALLOW_MCP_SUBPROCESS_OUTPUT_LIMIT" ||
     hasHostOutputLimit;
 
+  const confirmation =
+    result.resultType === "input_required" && result.inputRequests?.confirm_fix_apply
+      ? "input_required"
+      : parsed?.applied === false && typeof parsed.confirmation === "string"
+        ? parsed.confirmation
+        : null;
+
   return {
+    ...(tool === "fix_apply" && !result.isError && confirmation ? { confirmation } : {}),
     isError: result.isError === true,
     protocolErrorCode: null,
     resultBytes,
@@ -334,7 +342,7 @@ const runStdioProxy = () => {
               durationMs,
             });
           } else if (request.method === "tools/call") {
-            const inspected = inspectToolCallResult(message);
+            const inspected = inspectToolCallResult(message, request.tool);
             appendTrace(tracePath, {
               type: "tool_call",
               requestSeq: request.requestSeq,

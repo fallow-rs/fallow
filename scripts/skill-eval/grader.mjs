@@ -315,7 +315,8 @@ export const gradeCase = (evalCase, context) => {
   }
   const checkFn = surface === "mcp" && evalCase.mcp?.checks ? evalCase.mcp.checks : evalCase.checks;
   checks.push(...checkFn(context));
-  const passedCount = checks.filter((check) => check.passed).length;
+  const failed = checks.filter((check) => !check.passed);
+  const outcome = failed.length === 1 ? failed[0].outcome : null;
   const mcpMetrics = surface === "mcp" ? computeMcpTraceMetrics(context.trace) : null;
   const { inputTokens, outputTokens } = extractTokenTotals(context.usage ?? null);
 
@@ -324,8 +325,9 @@ export const gradeCase = (evalCase, context) => {
     skill: evalCase.skill,
     surface,
     title: evalCase.title,
-    passed: checks.every((check) => check.passed),
-    passedChecks: passedCount,
+    passed: failed.length === 0,
+    ...(outcome ? { outcome } : {}),
+    passedChecks: checks.length - failed.length,
     totalChecks: checks.length,
     fallowCalls: mcpMetrics ? mcpMetrics.toolCalls : context.trace.length,
     invalidFlagCalls: mcpMetrics ? 0 : context.trace.filter(isInvalidFlagEntry).length,
@@ -487,6 +489,8 @@ export const compareRuns = (baselineResults, treatmentResults) => {
       ...(treatment.trial != null ? { trial: treatment.trial } : {}),
       skill: treatment.skill,
       outcome,
+      ...(baseline?.outcome ? { baselineOutcome: baseline.outcome } : {}),
+      ...(treatment.outcome ? { treatmentOutcome: treatment.outcome } : {}),
       baselinePassed: baseline?.passed ?? null,
       treatmentPassed: treatment.passed,
       baselineChecks: baseline ? `${baseline.passedChecks}/${baseline.totalChecks}` : "n/a",
@@ -610,7 +614,7 @@ export const formatMarkdownReport = (report) => {
       const label =
         hasMultipleTrials && row.trial != null ? `\`${row.id}\` (t${row.trial})` : `\`${row.id}\``;
       lines.push(
-        `| ${label} | \`${row.skill}\` | ${row.baselinePassed ? "pass" : "FAIL"} (${row.baselineChecks}) | ${row.treatmentPassed ? "pass" : "FAIL"} (${row.treatmentChecks}) | ${row.outcome} |`,
+        `| ${label} | \`${row.skill}\` | ${row.baselineOutcome ?? (row.baselinePassed ? "pass" : "FAIL")} (${row.baselineChecks}) | ${row.treatmentOutcome ?? (row.treatmentPassed ? "pass" : "FAIL")} (${row.treatmentChecks}) | ${row.outcome} |`,
       );
     }
     return `${lines.join("\n")}\n`;
@@ -639,7 +643,7 @@ export const formatMarkdownReport = (report) => {
   );
   for (const item of results) {
     lines.push(
-      `| \`${item.id}\` | \`${item.skill}\` | ${item.passed ? "pass" : "FAIL"} | ${item.passedChecks}/${item.totalChecks} | ${item.fallowCalls} |`,
+      `| \`${item.id}\` | \`${item.skill}\` | ${item.outcome ?? (item.passed ? "pass" : "FAIL")} | ${item.passedChecks}/${item.totalChecks} | ${item.fallowCalls} |`,
     );
   }
   return `${lines.join("\n")}\n`;
