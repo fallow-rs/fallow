@@ -1358,29 +1358,31 @@ mod tests {
     fn clear_does_not_follow_a_linked_legacy_directory() {
         use std::os::unix::fs::symlink;
 
-        let fixture = Fixture::new();
-        let (main, _) = linked_worktree_pair(fixture.temp.path());
-        let location =
-            trusted_location_for(&fixture.provider_cache_dir, &main, VectorLayout::V3).unwrap();
-        let legacy = location.legacy_path.unwrap();
-        let outside = fixture.temp.path().join("outside");
-        std::fs::create_dir_all(&outside).unwrap();
-        std::fs::write(outside.join("vectors.bin"), b"must remain").unwrap();
-        std::fs::create_dir_all(legacy.parent().unwrap().parent().unwrap()).unwrap();
-        symlink(&outside, legacy.parent().unwrap()).unwrap();
+        for layout in [VectorLayout::V3, VectorLayout::V4] {
+            let fixture = Fixture::new();
+            let (main, _) = linked_worktree_pair(fixture.temp.path());
+            let location =
+                trusted_location_for(&fixture.provider_cache_dir, &main, layout).unwrap();
+            let legacy = location.legacy_path.unwrap();
+            let outside = fixture.temp.path().join("outside");
+            std::fs::create_dir_all(&outside).unwrap();
+            let vectors = encode_cache(&entries(&[(1, 0.5)]), &FxHashSet::default());
+            std::fs::write(outside.join("vectors.bin"), &vectors).unwrap();
+            std::fs::create_dir_all(legacy.parent().unwrap().parent().unwrap()).unwrap();
+            symlink(&outside, legacy.parent().unwrap()).unwrap();
 
-        assert!(
-            clear(&fixture.provider_cache_dir, &main)
-                .unwrap_err()
-                .contains("not trusted")
-        );
-        assert_eq!(
-            std::fs::read(outside.join("vectors.bin")).unwrap(),
-            b"must remain"
-        );
-        let mut cache = VectorCache::load(&fixture.provider_cache_dir, &main, false);
-        assert_eq!(cache.load_state, CacheLoadState::Missing);
-        assert!(cache.get(&SimilarCodeSourceDigest::new([1; 32])).is_none());
+            assert!(
+                clear(&fixture.provider_cache_dir, &main)
+                    .unwrap_err()
+                    .contains("not trusted")
+            );
+            assert_eq!(std::fs::read(outside.join("vectors.bin")).unwrap(), vectors);
+            if matches!(layout, VectorLayout::V4) {
+                let mut cache = VectorCache::load(&fixture.provider_cache_dir, &main, false);
+                assert_eq!(cache.load_state, CacheLoadState::Missing);
+                assert!(cache.get(&SimilarCodeSourceDigest::new([1; 32])).is_none());
+            }
+        }
     }
 
     #[test]
