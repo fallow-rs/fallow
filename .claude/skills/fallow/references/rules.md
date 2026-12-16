@@ -75,6 +75,8 @@ The `generated:rules` table below is regenerated from `fallow schema` by scripts
 | `high-cognitive-complexity` | `--only-rules high-cognitive-complexity` | - | `// fallow-ignore-next-line high-cognitive-complexity` | Function has high cognitive complexity |
 | `high-crap-score` | `--only-rules high-crap-score` | - | `// fallow-ignore-next-line high-crap-score` | Function has a high CRAP score (complexity combined with low coverage) |
 | `long-file` | `--only-rules long-file` | - | `// fallow-ignore-file long-file` | File has more lines than the file-length threshold |
+| `refactoring-target` | - | - | - | File identified as a high-priority refactoring candidate |
+| `shallow-directory` | - | - | - | Directory shows as many interface items as it hides |
 | `css-token-drift` | `--only-rules css-token-drift` | - | `// fallow-ignore-next-line css-token-drift` | CSS or CSS-in-JS hardcoded styling value bypasses the design token system |
 | `css-duplicate-block` | `--only-rules css-duplicate-block` | - | `// fallow-ignore-next-line css-duplicate-block` | CSS or CSS-in-JS declaration block is duplicated across rules |
 | `css-selector-complexity` | `--only-rules css-selector-complexity` | - | `// fallow-ignore-next-line css-selector-complexity` | CSS selector, nesting, or important usage is structurally complex |
@@ -83,6 +85,8 @@ The `generated:rules` table below is regenerated from `fallow schema` by scripts
 | `untested-file` | `--only-rules untested-file` | - | `// fallow-ignore-file untested-file` | Runtime-reachable file has no test dependency path |
 | `untested-export` | `--only-rules untested-export` | - | `// fallow-ignore-file untested-export` | Runtime-reachable export has no test dependency path |
 | `code-duplication` | - | - | `// fallow-ignore-next-line code-duplication` | Duplicated code block; Reported by fallow duplication (and bare fallow / fallow audit) |
+| `feature-flag` | - | - | `// fallow-ignore-next-line feature-flag` | Feature flag detected by `fallow flags` |
+| `flag-retirement-candidate` | - | - | - | Feature flag is a retirement candidate |
 | `server-only-import` | `--only-rules server-only-import` | - | `// fallow-ignore-file server-only-import` | Client code imports a server-only module |
 | `client-server-leak` | `--only-rules client-server-leak` | - | `// fallow-ignore-file client-server-leak` | Client-bound code reaches a non-public env read |
 | `hardcoded-secret` | `--only-rules hardcoded-secret` | - | `// fallow-ignore-next-line hardcoded-secret` | Provider-prefixed or contextual secret literals require verification; Enable this code explicitly in rules. A group or security.candidates alone does not enable it. |
@@ -136,8 +140,13 @@ The `generated:rules` table below is regenerated from `fallow schema` by scripts
 | `weakened-test` | - | - | `// fallow-ignore-next-line weakened-test` | The change weakens tests or a coverage threshold |
 | `added-suppression` | - | - | `// fallow-ignore-next-line added-suppression` | The change adds a suppression comment |
 | `test-only-branch` | - | - | `// fallow-ignore-next-line test-only-branch` | The change adds a test-environment branch to source code |
+| `introduced-clone-group` | - | - | - | The change introduces a group of duplicated code blocks |
 | `diverged-clone-sibling` | - | - | `// fallow-ignore-next-line diverged-clone-sibling` | The change edits one copy of duplicated code but not its siblings |
 | `added-dependency` | - | - | - | The change adds a dependency. Config suppression only, because `package.json` cannot hold a comment: set `added-dependency` to `off` for the path in an `overrides` entry. |
+| `mutation-survived` | - | - | - | A small code change made no test fail |
+| `range-suppression-marker` | - | - | - | A saved report lists an invalid duplication suppression marker |
+| `security-candidate` | - | - | - | A saved report lists an unverified security candidate |
+| `tainted-sink` | - | - | - | A saved security candidate has no sink category |
 
 Runtime-coverage verdicts and the full security sink catalogue are listed by `fallow schema` (`rules`).
 <!-- generated:rules:end -->

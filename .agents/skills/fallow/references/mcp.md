@@ -48,7 +48,7 @@ Read `fallow://explain/{rule}` when you need only the reference document. `expla
 | Resource | Name | Kind | MIME | Description |
 |---|---|---|---|---|
 | `fallow://tools` | `tools` | static | `application/json` | MCP tool manifest: name, kind, one-line description, nearest CLI fallback, key params, license, and read-only flag for every tool |
-| `fallow://rules` | `rules` | static | `application/json` | Every rule with its command, category, config key, zero-config default severity, opt-in flag, fixable flag, docs URL, and explain resource URI |
+| `fallow://rules` | `rules` | static | `application/json` | Every rule with its command, category, configurable flag, default severity, opt-in flag, fixable flag, docs URL, and explain resource URI |
 | `fallow://explain` | `explain` | static | `application/json` | Index of every explainable rule with its one-line summary and the fallow://explain/{rule} URI to read |
 | `fallow://task-matrix` | `task-matrix` | static | `application/json` | Agent task-to-command matrix: which read-only fallow command to run before deleting, refactoring, committing, or scoping work |
 | `fallow://schema/config` | `schema-config` | static | `application/json` | JSON Schema of the fallow config file (same document as fallow schema config) |

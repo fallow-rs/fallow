@@ -627,7 +627,7 @@ pub const MCP_RESOURCES: &[McpResourceInfo] = &[
         uri: "fallow://rules",
         name: "rules",
         title: "Rule registry",
-        description: "Every rule with its command, category, config key, zero-config default severity, opt-in flag, fixable flag, docs URL, and explain resource URI",
+        description: "Every rule with its command, category, configurable flag, default severity, opt-in flag, fixable flag, docs URL, and explain resource URI",
         mime_type: "application/json",
         template: false,
     },

@@ -1870,14 +1870,22 @@ The document has these top-level fields:
   `crates/output/rule-examples/<id>/`, and are empty for a rule that
   has none.
 
-The `id` of each rule is its report code. The `rule_id` adds the SARIF
-namespace. If `only_rules` is present and non-null, it equals `id` and
+`fallow schema rules` prints the npm rule registry. It lists every
+`RuleDef` from `fallow explain`, including diagnostics with no severity
+setting. Rows with `command: "report"` identify diagnostics from saved
+reports that lack current rule metadata. A row has `configurable: true`
+when `rules.<id>` accepts a severity. Group keys appear separately in
+`fallow schema` under `rule_groups`.
+A rule setting takes precedence over a group setting in the same object.
+
+The `rule_id` adds the SARIF namespace to `id`. A CodeClimate check name
+can differ from that ID. For example, the `flag-retirement-candidate` row
+lists `fallow/flag-retirement` in `codeclimate_check_names`.
+If `only_rules` is present and non-null, it equals `id` and
 the listed command accepts it in `--only-rules` and `--skip-rules`.
-A selection group expands to several rules. A group cannot set a severity
-or suppress a finding. The `result_key` names a member of the typed
-`AnalysisResults` report. The CLI uses `findings[].rule` for individual
-findings and `summary.by_rule` for their counts. Some summary fields combine
-more than one result member.
+The CLI uses `findings[].rule` for individual findings and
+`summary.by_rule` for their counts. Some summary fields combine more than
+one result member.
 
 Each option has `id`, `long`, `short`, `aliases[]` (each with `visible`),
 `value_name`, `action`, `takes_value`, `multiple`, `possible_values[]` (each

@@ -98,30 +98,6 @@ const writeStaged = (stagingRoot, path, content) => {
 
 export const ensureTrailingNewline = (text) => (text.endsWith("\n") ? text : `${text}\n`);
 
-export const ruleRegistry = (capabilitySchema) => {
-  const parsed = JSON.parse(capabilitySchema);
-  const rules = (parsed.rules ?? []).toSorted((a, b) => {
-    const leftIndex = Number.isInteger(a.registry_index)
-      ? a.registry_index
-      : Number.MAX_SAFE_INTEGER;
-    const rightIndex = Number.isInteger(b.registry_index)
-      ? b.registry_index
-      : Number.MAX_SAFE_INTEGER;
-    return leftIndex - rightIndex || String(a.id).localeCompare(String(b.id));
-  });
-  return ensureTrailingNewline(
-    JSON.stringify(
-      {
-        schema_version: 2,
-        source: "fallow schema rules",
-        rules: rules,
-      },
-      null,
-      2,
-    ),
-  );
-};
-
 const generateSchemaFiles = (stagingRoot) => {
   // Generate both copies from the Rust types, even when the packaged files are stale.
   for (const [command, file] of [
@@ -135,7 +111,7 @@ const generateSchemaFiles = (stagingRoot) => {
   }
   const capabilitySchema = ensureTrailingNewline(cargoFallow("schema", "--pretty"));
   const cliReference = ensureTrailingNewline(cargoFallow("schema", "--cli-reference", "--pretty"));
-  const registry = ruleRegistry(capabilitySchema);
+  const registry = ensureTrailingNewline(cargoFallow("schema", "rules", "--pretty"));
   const output = ensureTrailingNewline(outputSchema());
   const similarCodeSnapshotSchema = ensureTrailingNewline(outputSchema("--similar-code-snapshot"));
 

@@ -57,13 +57,21 @@ impl JsonStyle {
                 document["exit_code"] = crate::exit_code::EXIT_INVALID_INPUT.into();
             }
         }
+        self.serialize_document(&document)
+    }
+
+    /// Format an independently versioned JSON document without report metadata.
+    pub fn serialize_document<T: Serialize + ?Sized>(
+        self,
+        document: &T,
+    ) -> Result<String, serde_json::Error> {
         if matches!(
             self,
             Self::Pretty | Self::Lean(LeanStyle { pretty: true, .. })
         ) {
-            serde_json::to_string_pretty(&document)
+            serde_json::to_string_pretty(document)
         } else {
-            serde_json::to_string(&document)
+            serde_json::to_string(document)
         }
     }
 }
