@@ -506,6 +506,15 @@ impl CiLines {
     }
 }
 
+fn selects_private_leak_in_inputs(inputs: support::yaml::YamlNode<'_>, keys: [&str; 2]) -> bool {
+    keys.into_iter().any(|key| {
+        inputs
+            .get(key)
+            .and_then(|value| value.as_str())
+            .is_some_and(private_leak_list)
+    })
+}
+
 fn action_inputs(
     source: &str,
     root: support::yaml::YamlNode<'_>,
@@ -544,14 +553,9 @@ fn action_inputs(
             if shared.contains(&(line - 1)) {
                 continue;
             }
-            if let Some(inputs) = step.get("with") {
-                groups.private_leak |= ["issue-types", "only-rules"].iter().any(|key| {
-                    inputs
-                        .get(key)
-                        .and_then(|value| value.as_str())
-                        .is_some_and(private_leak_list)
-                });
-            }
+            groups.private_leak |= step.get("with").is_some_and(|inputs| {
+                selects_private_leak_in_inputs(inputs, ["issue-types", "only-rules"])
+            });
             if super::action_outputs::old_pin(pin) {
                 notes.push((line,format!("The Action is pinned to `{pin}`. Use `fallow-rs/fallow@v3` or version 3.59 or newer, then repeat the migration")));
                 continue;
@@ -585,14 +589,10 @@ fn gitlab_variables(source: &str, root: support::yaml::YamlNode<'_>) -> CiLines 
             .iter()
             .any(|key| parent.get(key).is_some_and(selects_private_leak_in_script));
         if let Some(variables) = parent.get("variables") {
-            groups.private_leak |= ["FALLOW_ONLY_RULES", "FALLOW_ISSUE_TYPES"]
-                .iter()
-                .any(|key| {
-                    variables
-                        .get(key)
-                        .and_then(|value| value.as_str())
-                        .is_some_and(private_leak_list)
-                });
+            groups.private_leak |= selects_private_leak_in_inputs(
+                variables,
+                ["FALLOW_ONLY_RULES", "FALLOW_ISSUE_TYPES"],
+            );
             groups.inputs.push(mapping_lines(source, variables));
         }
     }
