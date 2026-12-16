@@ -15,7 +15,7 @@ Angular templates contribute synthetic `<template>` complexity findings whenever
 | `--max-file-lines` | `string` | - | Maximum physical lines per file (overrides `health.maxFileLines`; default: `0`, off). Longer files are reported as complexity findings with `exceeded: "file_lines"` |
 | `--complexity` | `bool` | `false` | Show only complexity findings for functions exceeding thresholds. By default all sections are shown |
 | `--complexity-breakdown` | `bool` | `false` | Include per-decision-point complexity weights (`contributions[]`) on each complexity finding in `--format json` output. Lists each construct (`if`, `else if`, loop, boolean operator) and its cyclomatic and cognitive weight. Used by the VS Code inline breakdown; off by default to keep output small |
-| `--top` | `string` | - | Show only the N most complex functions. Also limits file scores, hotspots and refactoring targets to N entries |
+| `--top` | `string` | - | List only the N most complex functions, file scores, hotspots and refactoring targets. Never changes the exit code |
 | `--sort` | `severity\|cyclomatic\|cognitive\|lines` | `cyclomatic` | Sort complexity findings by `cyclomatic` (default), `cognitive`, `lines`, or `severity` |
 | `--file-scores` | `bool` | `false` | Show only per-file health scores (fan-in, fan-out, dead-code ratio, and maintainability index), sorted by lowest maintainability index and highest CRAP risk first. `--sort` and `--baseline` apply to complexity findings only, not file scores |
 | `--coverage-gaps` | `bool` | `false` | Show only static test coverage gaps: runtime files and exports with no import path from any test entry point |
@@ -62,10 +62,16 @@ The gate flag in play determines what drives the exit code. Plain `fallow health
 | Invocation | Exit 0 when | Exit 1 when |
 |------------|-------------|-------------|
 | `fallow health` (no gate flag) | no function exceeds a threshold | any function exceeds a threshold |
+| A section flag without `--complexity`, or `--format badge` (no gate flag) | always (the findings are not judged) | never |
+| `--fail-on-issues` / `--ci` | no function exceeds a threshold, whatever the run lists | any function exceeds a threshold |
 | `--min-score N` | score >= N (findings informational) | score < N |
 | `--min-severity LEVEL` | no finding at or above LEVEL | any finding at or above LEVEL |
 | `--min-score N --min-severity LEVEL` | score >= N AND no finding >= LEVEL | score < N OR a finding >= LEVEL |
 | `--report-only` | always | never |
+
+A gate flag arms a findings gate that judges every function above a threshold that the baseline does not accept, whatever the run lists. `--min-severity`, `--fail-on-issues` and `--ci` fail such a run also with a section flag (`--score`, `--hotspots`, `--ownership`, `--file-scores`, `--targets`, `--coverage-gaps`, `--trend`) or `--format badge`, where the `findings` array is empty: read `gate_outcomes`. Without a gate flag, the default gate judges the findings that the run lists. A run that lists no complexity findings (a section flag without `--complexity`, or `--format badge`) shows a view: it exits 0, and `gate_outcomes["health-findings"]` is `{"status": "skipped", "enforced": false}`, as under `--min-score`. `--top` limits the listed rows and never changes the exit code or `gate_outcomes`: with `--top N`, `gate_outcomes[...].observed` can be larger than the number of listed findings.
+
+`--fail-on-issues` raises `complexity-*` and `coverage-gaps` rules at `warn` to `error`. A `coverage-gaps` rule at `off` never gates, also when `--coverage-gaps` reports the gaps.
 
 `--report-only` with `--min-score` / `--min-severity` exits 2 (mutually exclusive). The `--runtime-coverage` and coverage-gap gates stay independent and are not demoted by `--min-score`. For gating only newly-introduced complexity, use `fallow audit --gate new-only`.
 

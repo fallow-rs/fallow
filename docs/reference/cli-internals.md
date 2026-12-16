@@ -1071,6 +1071,16 @@ line states exit code 0.
 `health --group-by` runs these steps in order:
 
 1. The findings, hotspot and target stages apply `--top` to the project lists.
+   `finalize_health_findings` counts the blocking findings before the cut
+   (`HealthAnalysisResult::findings_gate`). An armed findings gate reads that
+   count, not `report.findings`, which `--top` cuts and which a run without
+   the complexity section leaves empty. `--min-severity`, `--fail-on-issues`
+   and `--ci` arm a gate on every run. Without them, the default gate is
+   armed only for what the run lists (`default_findings_gate_count` in
+   `crates/cli/src/health/mod.rs`): the complexity count when `sections`
+   contains `complexity`, the styling findings when it contains `css`. A run
+   that lists neither exits 0 on findings and publishes `health-findings` as
+   `skipped` with `enforced: false`.
    When `--group-by` is active and `--top` removes entries, each stage also
    keeps the complete list (`group_findings`, `GroupUntruncatedLists`).
    Project targets use the truncated hotspots, as an ungrouped run does.
@@ -1134,8 +1144,9 @@ renderers:
 - A run whose `sections` does not contain `complexity` gives the count, also
   with a baseline. This applies to `--score`, `--hotspots`, `--file-scores`
   and `--targets`.
-- A run whose `sections` contains `complexity` and lists no finding is clean.
-  With a baseline, the baseline accepts every finding.
+- A run whose `sections` contains `complexity` and lists no finding is clean
+  when a baseline accepts every finding. It gives the count when `--top 0`
+  cut the list: without a baseline, or with `remaining_findings` above 0.
 - An envelope without `sections` (from an older fallow, read with
   `report --from`) keeps the earlier rule: a run without `vital_signs`
   (score-only) gives the count, and another run gives the count only without

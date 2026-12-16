@@ -1665,6 +1665,7 @@ mod tests {
             should_fail_on_coverage_gaps: false,
             changed_files_analyzed: None,
             judged_threshold_overrides: None,
+            findings_gate: fallow_engine::health::HealthFindingsGate::default(),
         };
         crate::health::HealthResult {
             analysis,

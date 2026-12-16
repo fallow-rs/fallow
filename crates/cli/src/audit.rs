@@ -1670,7 +1670,7 @@ fn build_audit_result(parts: AuditResultParts) -> AuditResult {
         performance: parts.performance,
         check: parts.check,
         dupes: parts.dupes,
-        health: parts.health,
+        health: parts.health.map(HealthResult::with_listed_findings_gate),
         elapsed: parts.elapsed,
         review_deltas: parts.review_deltas,
         weakening_signals: parts.weakening_signals,

@@ -90,8 +90,13 @@ pub(super) fn functions_above_after_baseline(
 
 /// Whether the report has no section to render, so the human output prints
 /// the empty state.
+///
+/// A run that lists no section can still count functions above a threshold,
+/// for example `--hotspots` outside a Git repository. The empty state would
+/// call that run clean, so it gets the final status line with the count.
 pub(super) fn has_nothing_to_render(report: &fallow_output::HealthReport) -> bool {
-    report.findings.is_empty()
+    functions_above_after_baseline(&report.summary).0 == 0
+        && report.findings.is_empty()
         && report.file_scores.is_empty()
         && report.coverage_gaps.is_none()
         && report.hotspots.is_empty()

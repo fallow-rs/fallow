@@ -31,6 +31,8 @@ pub(super) struct HealthFindingsData {
     pub(super) sev_critical: usize,
     pub(super) sev_high: usize,
     pub(super) sev_moderate: usize,
+    /// The blocking findings after the baseline and before `--top`.
+    pub(super) findings_gate: crate::results::HealthFindingsGate,
     pub(super) loaded_baseline: Option<HealthBaselineData>,
     pub(super) baseline_staleness: Option<fallow_output::BaselineStaleness>,
     /// The findings before `--top`, kept only when `--group-by` is active and
@@ -103,6 +105,7 @@ pub(super) fn prepare_health_findings(
         sev_critical,
         sev_high,
         sev_moderate,
+        findings_gate,
         loaded_baseline,
         baseline_staleness,
         group_findings,
@@ -140,6 +143,7 @@ pub(super) fn prepare_health_findings(
         sev_critical,
         sev_high,
         sev_moderate,
+        findings_gate,
         loaded_baseline,
         baseline_staleness,
         group_findings,
@@ -434,6 +438,7 @@ struct HealthFindingFinalizeResult {
     sev_critical: usize,
     sev_high: usize,
     sev_moderate: usize,
+    findings_gate: crate::results::HealthFindingsGate,
     loaded_baseline: Option<HealthBaselineData>,
     baseline_staleness: Option<fallow_output::BaselineStaleness>,
     group_findings: Option<Vec<ComplexityViolation>>,
@@ -464,13 +469,21 @@ fn finalize_health_findings(
     sort_findings(findings, opts.sort);
     let total_above_threshold = findings.len();
     let (sev_critical, sev_high, sev_moderate) = count_finding_severities(findings);
-    let (loaded_baseline, baseline_staleness, group_findings) =
-        apply_health_baseline_and_top(opts, config, findings, scope_reasons)?;
+    let (loaded_baseline, baseline_staleness) =
+        apply_health_baseline(opts, config, findings, scope_reasons)?;
+    // The gate counts every finding that the baseline does not accept.
+    // `--top` only limits the listed rows, so it runs after the count.
+    let findings_gate = crate::results::HealthFindingsGate::from_findings(findings.iter());
+    let group_findings = super::grouping::untruncated_for_groups(opts, findings);
+    if let Some(top) = opts.top {
+        findings.truncate(top);
+    }
     Ok(HealthFindingFinalizeResult {
         total_above_threshold,
         sev_critical,
         sev_high,
         sev_moderate,
+        findings_gate,
         loaded_baseline,
         baseline_staleness,
         group_findings,
@@ -532,10 +545,9 @@ fn count_finding_severities(findings: &[ComplexityViolation]) -> (usize, usize, 
 type LoadedBaselineParts = (
     Option<HealthBaselineData>,
     Option<fallow_output::BaselineStaleness>,
-    Option<Vec<ComplexityViolation>>,
 );
 
-fn apply_health_baseline_and_top(
+fn apply_health_baseline(
     opts: &HealthOptions<'_>,
     config: &ResolvedConfig,
     findings: &mut Vec<ComplexityViolation>,
@@ -554,11 +566,7 @@ fn apply_health_baseline_and_top(
     } else {
         (None, None)
     };
-    let group_findings = super::grouping::untruncated_for_groups(opts, findings);
-    if let Some(top) = opts.top {
-        findings.truncate(top);
-    }
-    Ok((loaded_baseline, baseline_staleness, group_findings))
+    Ok((loaded_baseline, baseline_staleness))
 }
 
 pub(super) fn save_health_baseline_if_requested(

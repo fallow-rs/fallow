@@ -69,7 +69,9 @@ impl ComplexityListing {
     /// A run that did not produce the `complexity` section does not list
     /// findings, so an empty list does not make it clean. A run that lists
     /// findings, with an empty list and a baseline, is clean: the baseline
-    /// accepts every finding.
+    /// accepts every finding. A run that `--top 0` cut to an empty list is not
+    /// clean: the functions that the baseline does not accept are above a
+    /// threshold, and the findings gate fails on them.
     ///
     /// An older report without `sections` falls back to the earlier rule: a
     /// score-only run gives the count, and another run gives the count only
@@ -80,8 +82,18 @@ impl ComplexityListing {
             return false;
         }
         match self.complexity_section {
-            Some(listed_section) => !listed_section,
+            Some(listed_section) => !listed_section || (self.listed == 0 && self.cut_by_top()),
             None => self.listed == 0 && (self.score_only || !self.baselined),
+        }
+    }
+
+    /// Tell if a function above a threshold is missing from the list although
+    /// no baseline accepts it. Only `--top` cuts such a function.
+    const fn cut_by_top(&self) -> bool {
+        match (self.baselined, self.remaining) {
+            (false, _) => true,
+            (true, Some(remaining)) => remaining > 0,
+            (true, None) => false,
         }
     }
 

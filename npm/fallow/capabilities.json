@@ -4922,7 +4922,7 @@
           "name": "--top",
           "type": "string",
           "required": false,
-          "description": "Show only the N most complex functions. Also limits file scores, hotspots and refactoring targets to N entries"
+          "description": "List only the N most complex functions, file scores, hotspots and refactoring targets. Never changes the exit code"
         },
         {
           "name": "--sort",
