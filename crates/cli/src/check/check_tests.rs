@@ -166,21 +166,22 @@ fn private_type_leaks_filter_opts_in_off_by_default_rule() {
 }
 
 #[test]
-fn deprecated_exports_filter_enables_a_disabled_rule() {
-    let mut rules = fallow_config::RulesConfig {
-        deprecated_exports_in_use: fallow_config::Severity::Off,
-        ..Default::default()
-    };
-
+fn deprecated_exports_selection_respects_the_configured_severity() {
     let mut filters = no_filters();
     filters.enable(Selector::DeprecatedExportsInUse);
-    filters.activate_explicit_opt_ins(&mut rules);
 
-    assert_eq!(
-        rules.deprecated_exports_in_use,
-        fallow_config::Severity::Warn
-    );
-    assert_eq!(rules.private_type_leaks, fallow_config::Severity::Off);
+    for (json, expected) in [
+        ("{}", fallow_config::Severity::Warn),
+        (
+            r#"{"rules":{"deprecated-export-in-use":"off"}}"#,
+            fallow_config::Severity::Off,
+        ),
+    ] {
+        let mut rules = load_and_resolve_config_file(json).rules;
+        filters.activate_explicit_opt_ins(&mut rules);
+        assert_eq!(rules.deprecated_exports_in_use, expected, "{json}");
+        assert_eq!(rules.private_type_leaks, fallow_config::Severity::Off);
+    }
 }
 
 fn load_and_resolve_config_file(json: &str) -> ResolvedConfig {
