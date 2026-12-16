@@ -49,7 +49,10 @@ pub(crate) use output_entry_source::{
 pub(crate) use parse_scripts::CommandRefContext;
 pub(crate) use production_excludes::production_exclude_globs;
 pub use production_excludes::{PRODUCTION_EXCLUDE_PATTERNS, test_file_patterns};
-pub(crate) use source_probe::{probe_directory_index, probe_runnable_file};
+pub(crate) use source_probe::{
+    probe_directory_index, probe_directory_index_where, probe_runnable_file,
+    probe_runnable_file_where,
+};
 pub use walk::{
     DiscoveredSources, SOURCE_EXTENSIONS, discover_files, discover_files_and_config_candidates,
     discover_files_config_candidates_and_diagnostics, is_allowed_hidden_dir,
