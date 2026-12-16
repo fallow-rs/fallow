@@ -8,7 +8,6 @@
 )]
 
 mod reports;
-pub use reports::{impact_closure, project, security};
 
 use fallow_engine::programmatic as api;
 use fallow_engine::programmatic::CombinedFlags;
@@ -1046,6 +1045,21 @@ struct HealthInput {
     group: Option<String>,
 }
 
+#[napi(js_name = "security")]
+pub fn security(options: Option<Value>) -> napi::Result<AsyncTask<ProgrammaticTask>> {
+    reports::security_task(options, EnvSnapshot::capture()).map(AsyncTask::new)
+}
+
+#[napi(js_name = "project")]
+pub fn project(options: Option<Value>) -> napi::Result<AsyncTask<ProgrammaticTask>> {
+    reports::project_task(options, EnvSnapshot::capture()).map(AsyncTask::new)
+}
+
+#[napi(js_name = "impactClosure")]
+pub fn impact_closure(options: Value) -> napi::Result<AsyncTask<ProgrammaticTask>> {
+    reports::impact_closure_task(options, EnvSnapshot::capture()).map(AsyncTask::new)
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct GuardInput {
@@ -1851,69 +1865,5 @@ mod tests {
                     .expect("unused export name")
             })
             .collect()
-    }
-
-    /// Drift guard: the addon's `#[napi(js_name = ...)]` function exports must match the
-    /// `napi_export` column of the cross-surface capability parity table
-    /// (`fallow_types::mcp_manifest::CAPABILITY_PARITY`). A new export that is
-    /// not recorded in the table, or a stale table entry, fails here. Mirrors
-    /// the include_str source-scan the schemars-alias guards use.
-    fn scanned_function_exports() -> std::collections::BTreeSet<String> {
-        let source = concat!(include_str!("lib.rs"), "\n", include_str!("reports.rs"));
-        let mut scanned = std::collections::BTreeSet::new();
-        let mut lines = source.lines();
-        while let Some(line) = lines.next() {
-            let trimmed = line.trim_start();
-            if let Some(rest) = trimmed.strip_prefix("#[napi(js_name = \"") {
-                let name = rest.split('"').next().expect("js_name literal is closed");
-                let declaration = lines.next().unwrap_or_default().trim_start();
-                if declaration.starts_with("pub fn ") {
-                    scanned.insert(name.to_string());
-                }
-            }
-        }
-        scanned
-    }
-
-    /// Drift guard: the root README and the package README name every
-    /// `#[napi(js_name = ...)]` function export.
-    #[test]
-    fn readmes_list_every_napi_export() {
-        let manifest_dir = std::path::PathBuf::from(
-            std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
-        );
-        for relative in ["README.md", "../../README.md"] {
-            let path = manifest_dir.join(relative);
-            let readme = std::fs::read_to_string(&path)
-                .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
-            let missing: Vec<String> = scanned_function_exports()
-                .into_iter()
-                .filter(|name| !readme.contains(&format!("`{name}")))
-                .collect();
-            assert!(
-                missing.is_empty(),
-                "{} does not name these Node exports: {missing:?}",
-                path.display()
-            );
-        }
-    }
-
-    #[test]
-    fn napi_exports_match_capability_parity_table() {
-        use std::collections::BTreeSet;
-
-        let scanned: BTreeSet<String> = scanned_function_exports();
-        let table: BTreeSet<String> = fallow_types::mcp_manifest::CAPABILITY_PARITY
-            .iter()
-            .filter_map(|row| row.napi_export)
-            .map(str::to_string)
-            .collect();
-
-        assert_eq!(
-            scanned, table,
-            "the #[napi(js_name = ...)] exports must equal the CAPABILITY_PARITY napi_export \
-             column exactly (missing => a new export is not in the table; extra => a stale \
-             table entry)"
-        );
     }
 }

@@ -1,9 +1,8 @@
 use super::{
-    AsyncTask, CommonOptionsInput, Enforcement, EnvSnapshot, ProgrammaticTask, Value, api, decode,
+    CommonOptionsInput, Enforcement, EnvSnapshot, ProgrammaticTask, Value, api, decode,
     invalid_enum_value, map_common_options, selection_error,
 };
 use api::{ProjectInfoFlags, SecurityFlags, security::SecurityGateMode};
-use napi_derive::napi;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -80,12 +79,11 @@ impl SecurityInput {
     }
 }
 
-#[napi(js_name = "security")]
-pub fn security(options: Option<Value>) -> napi::Result<AsyncTask<ProgrammaticTask>> {
+pub fn security_task(options: Option<Value>, env: EnvSnapshot) -> napi::Result<ProgrammaticTask> {
     let input: SecurityInput = decode(options.unwrap_or_else(|| serde_json::json!({})))?;
     let summary = input.summary.unwrap_or(false);
-    let options = input.options(EnvSnapshot::capture())?;
-    Ok(AsyncTask::new(ProgrammaticTask::new(move || {
+    let options = input.options(env)?;
+    Ok(ProgrammaticTask::new(move || {
         let result = api::run_security(&options)?;
         if summary {
             fallow_output::serialize_security_summary_json_output(&result.output, None)
@@ -93,7 +91,7 @@ pub fn security(options: Option<Value>) -> napi::Result<AsyncTask<ProgrammaticTa
         } else {
             api::serialize_security_programmatic_json(result, None)
         }
-    })))
+    }))
 }
 
 #[derive(Deserialize)]
@@ -114,8 +112,7 @@ struct ProjectInput {
     sections: Vec<ProjectSection>,
 }
 
-#[napi(js_name = "project")]
-pub fn project(options: Option<Value>) -> napi::Result<AsyncTask<ProgrammaticTask>> {
+pub fn project_task(options: Option<Value>, env: EnvSnapshot) -> napi::Result<ProgrammaticTask> {
     let input: ProjectInput = decode(options.unwrap_or_else(|| serde_json::json!({})))?;
     let mut flags = ProjectInfoFlags::empty();
     for section in input.sections {
@@ -127,12 +124,12 @@ pub fn project(options: Option<Value>) -> napi::Result<AsyncTask<ProgrammaticTas
         });
     }
     let options = api::ProjectInfoOptions {
-        analysis: map_common_options(input.common, EnvSnapshot::capture())?,
+        analysis: map_common_options(input.common, env)?,
         flags,
     };
-    Ok(AsyncTask::new(ProgrammaticTask::new(move || {
+    Ok(ProgrammaticTask::new(move || {
         api::run_project_info(&options).and_then(api::serialize_project_info_programmatic_json)
-    })))
+    }))
 }
 
 #[derive(Deserialize)]
@@ -143,19 +140,18 @@ struct ImpactClosureInput {
     file: String,
 }
 
-#[napi(js_name = "impactClosure")]
-pub fn impact_closure(options: Value) -> napi::Result<AsyncTask<ProgrammaticTask>> {
+pub fn impact_closure_task(options: Value, env: EnvSnapshot) -> napi::Result<ProgrammaticTask> {
     let input: ImpactClosureInput = decode(options)?;
     if input.file.trim().is_empty() {
         return Err(selection_error("file must not be empty"));
     }
-    let analysis = map_common_options(input.common, EnvSnapshot::capture())?;
-    Ok(AsyncTask::new(ProgrammaticTask::new(move || {
+    let analysis = map_common_options(input.common, env)?;
+    Ok(ProgrammaticTask::new(move || {
         api::inspect::run_focused_trace(
             &analysis,
             &input.file,
             api::inspect::FocusedTrace::Closure,
             &fallow_type_aware::InspectCompanion(&analysis, None),
         )
-    })))
+    }))
 }

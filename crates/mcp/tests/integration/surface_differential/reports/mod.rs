@@ -127,17 +127,20 @@ exec "$REPORT_CLI" "$@"
     report
 }
 
-fn compare(checkout: &Checkout, args: &[&str], tool: &str, params: Value) -> Value {
-    let root = &checkout.root;
-    let reference = cli(root, args);
-    let export = match tool {
+fn node_export<'a>(tool: &'a str, params: &Value) -> Option<&'a str> {
+    match tool {
         "analyze" | "audit" | "guard" | "security" => Some(tool),
         "inspect" if params["kind"] == "target" => Some("inspect"),
         "inspect" if params["kind"] == "impact-closure" => Some("impactClosure"),
         "project" if params["view"] == "info" => Some("project"),
         _ => None,
-    };
-    if let (Some(export), Some(addon)) = (export, surfaces::node_addon()) {
+    }
+}
+
+fn compare(checkout: &Checkout, args: &[&str], tool: &str, params: Value) -> Value {
+    let root = &checkout.root;
+    let reference = cli(root, args);
+    if let (Some(export), Some(addon)) = (node_export(tool, &params), surfaces::node_addon()) {
         let mut options = json!({"root":root,"explain":args.contains(&"--explain")});
         for (field, value) in params.as_object().unwrap() {
             match field.as_str() {
