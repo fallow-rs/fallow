@@ -86,6 +86,7 @@ pub(super) fn add(
         let mut notes = Vec::new();
         let mut mode = CommandMode {
             health_gates,
+            format_from_env: edit.before.contains("FALLOW_FORMAT"),
             notices: Vec::new(),
         };
         let after = match kind {
@@ -298,6 +299,7 @@ fn manual_note(reason: &str, command: &str) -> String {
 #[derive(Default)]
 struct CommandMode {
     health_gates: HealthGateOptions,
+    format_from_env: bool,
     notices: Vec<Note>,
 }
 
@@ -307,8 +309,8 @@ impl CommandMode {
         &mut self,
         lines: &mut [String],
         indices: &[usize],
-        command: &str,
-        args: &str,
+        [command, args]: [&str; 2],
+        shared: bool,
         notes: &mut Vec<Note>,
     ) {
         const PREFIX: &str = "fallow audit --quiet --format json";
@@ -328,6 +330,20 @@ impl CommandMode {
                     "--fail-on-warnings" | "--no-fail-on-warnings" | "--fail-on-issues" | "--ci"
                 )
             }) {
+                continue;
+            }
+            if shared {
+                notes.push((
+                    index + 1,
+                    concat!(
+                        "This file reads `$FALLOW_ARGS`. Check each use by hand. ",
+                        "Replace `--fail-on-warnings` with `--fail-on-findings` and ",
+                        "`--no-fail-on-warnings` with `--no-fail-on-findings`. ",
+                        "On audit, `--ci` now fails on counted warnings. To keep the v3 verdict, ",
+                        "remove `--fail-on-issues` and replace `--ci` with `--format sarif --quiet` ",
+                        "unless the caller sets those options"
+                    ).to_owned(),
+                ));
                 continue;
             }
             let result = self.rewrite(&format!("{PREFIX} {}", key.value), index + 1);
@@ -354,6 +370,14 @@ impl CommandMode {
 
     fn rewrite(&mut self, command: &str, line: usize) -> super::invocations::Rewrite {
         let mut result = rewrite_command_for_migration(command, self.health_gates.preserve);
+        if self.format_from_env
+            && command.contains("--ci")
+            && result.text.as_ref().is_some_and(|text| {
+                text.matches("--format sarif").count() > command.matches("--format sarif").count()
+            })
+        {
+            result.notices.push("The replacement for `--ci` sets `--format sarif`. Remove that option if `FALLOW_FORMAT` selects the output format for this command.".to_owned());
+        }
         self.notices
             .extend(result.notices.drain(..).map(|notice| (line, notice)));
         result
@@ -771,7 +795,7 @@ fn workflow(source: &str, notes: &mut Vec<Note>, mode: &mut CommandMode) -> Stri
     groups.exclude_anchors(&shared);
     command_lines(&mut lines, &["run"], &groups.headers, notes, mode);
     for step in groups.inputs {
-        mode.audit_args(&mut lines, &step, "command", "args", notes);
+        mode.audit_args(&mut lines, &step, ["command", "args"], false, notes);
         rewrite_step(&mut lines, &step, notes, mode.health_gates);
     }
     lines.concat()
@@ -955,10 +979,15 @@ fn gitlab(source: &str, notes: &mut Vec<Note>, mode: &mut CommandMode) -> String
         notes,
         mode,
     );
+    let shared = referenced(source, "FALLOW_ARGS");
     for indices in groups.inputs {
-        if !referenced(source, "FALLOW_ARGS") {
-            mode.audit_args(&mut lines, &indices, "FALLOW_COMMAND", "FALLOW_ARGS", notes);
-        }
+        mode.audit_args(
+            &mut lines,
+            &indices,
+            ["FALLOW_COMMAND", "FALLOW_ARGS"],
+            shared,
+            notes,
+        );
         rewrite_variables(source, &mut lines, &indices, notes, mode.health_gates);
     }
     lines.concat()
@@ -1207,6 +1236,36 @@ mod tests {
             "{\n  \"scripts\": {\n    \"lint\": \"eslint .\",\n    \"dead\": \"fallow dead-code --only-rules unused-export\"\n  }\n}\n"
         );
         assert!(notes.is_empty());
+    }
+
+    #[test]
+    fn audit_migration_reports_shared_arguments_and_format_overrides() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join(".gitlab-ci.yml");
+        let source = "variables:\n  FALLOW_COMMAND: audit\n  FALLOW_ARGS: --ci\n  FALLOW_FORMAT: json\ntest:\n  script:\n    - fallow $FALLOW_COMMAND $FALLOW_ARGS\n    - fallow audit --ci\n";
+        std::fs::write(&file, source).unwrap();
+        for preserve in [false, true] {
+            let mut plan = Plan::new(root.path());
+            add(
+                &mut plan,
+                &[],
+                &Disabled::default(),
+                HealthGateOptions::from_config(preserve, &serde_json::Value::Null),
+            )
+            .unwrap();
+            assert!(plan.notes.iter().any(|note| {
+                note.contains("$FALLOW_ARGS") && note.contains("counted warnings")
+            }));
+            assert_eq!(
+                plan.notes.iter().any(|note| note.contains("FALLOW_FORMAT")),
+                preserve
+            );
+            assert!(
+                plan.changes()
+                    .iter()
+                    .all(|change| !change.diff.contains("-  FALLOW_ARGS:"))
+            );
+        }
     }
 
     #[test]

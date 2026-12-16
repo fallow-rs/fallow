@@ -791,15 +791,15 @@ fn analysis_option_changes(tokens: &[Token<'_>]) -> Vec<Change> {
 }
 
 /// Whether the command starts from a variable, as in `$FALLOW dead-code`,
-/// and the words after it are v3 selection flags that the rewrite would
-/// change for `fallow`.
-fn variable_launcher_with_old_flags(line: &str, tokens: &[Token<'_>]) -> bool {
+/// and the arguments need a manual check for the v4 migration.
+fn variable_launcher_with_old_flags(line: &str, tokens: &[Token<'_>], preserve: bool) -> bool {
     let Some(launcher) = tokens.iter().position(|token| token.text.starts_with('$')) else {
         return false;
     };
+    let args = options_part(&tokens[launcher + 1..]);
     command_position(&tokens[..launcher])
-        && invocation_changes(line, &tokens[launcher + 1..], true)
-            .is_ok_and(|changes| !changes.is_empty())
+        && ((is_audit(args) && args.iter().any(|arg| arg.text == "--ci"))
+            || invocation_changes(line, args, preserve).is_ok_and(|changes| !changes.is_empty()))
 }
 
 /// Whether a package-manager call passes old Fallow flags after `--`, as in
@@ -826,8 +826,8 @@ fn forwards_old_flags(tokens: &[Token<'_>]) -> bool {
     })
 }
 
-fn audit_notices(options: &[Token<'_>], notices: &mut Vec<String>) {
-    if !is_audit(options) || explicit_audit_policy(options) {
+fn audit_notices(options: &[Token<'_>], preserve: bool, notices: &mut Vec<String>) {
+    if preserve || !is_audit(options) || explicit_audit_policy(options) {
         return;
     }
     for arg in options {
@@ -865,9 +865,9 @@ fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool)
             continue;
         }
         let Some(launcher) = tokens.iter().position(|token| is_fallow(token.text)) else {
-            if variable_launcher_with_old_flags(line, &tokens) {
+            if variable_launcher_with_old_flags(line, &tokens, preserve) {
                 skipped.push(format!(
-                    "`{invocation}` starts the command from a variable and uses v3 selection flags. Rewrite it by hand"
+                    "`{invocation}` starts the command from a variable. Check the flags by hand"
                 ));
             }
             continue;
@@ -880,8 +880,9 @@ fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool)
             continue;
         }
         let variable = tokens.iter().any(|token| token.text.contains('$'));
-        if !preserve && command_position(&tokens[..launcher]) {
-            audit_notices(options_part(args), &mut notices);
+        let starts_command = command_position(&tokens[..launcher]);
+        if starts_command {
+            audit_notices(options_part(args), preserve, &mut notices);
         }
         let edits = invocation_changes(line, args, preserve);
         let renames = edits.as_ref().map_or(true, |found| !found.is_empty());
@@ -893,13 +894,13 @@ fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool)
         }
         match edits {
             Ok(found) if found.is_empty() => {}
-            Ok(_) if !command_position(&tokens[..launcher]) => skipped.push(format!(
+            Ok(_) if !starts_command => skipped.push(format!(
                 "`{invocation}` names fallow but does not start it. Check it by hand"
             )),
             Ok(found) => changes.extend(found),
             Err(reason) => skipped.push(reason),
         }
-        if include_health_gates && command_position(&tokens[..launcher]) {
+        if include_health_gates && starts_command {
             apply_health_gate_migration(args, variable, preserve, &mut changes, &mut skipped);
         }
     }
@@ -1011,6 +1012,7 @@ mod tests {
     #[test]
     fn variables_continuations_and_forwarded_flags_are_listed() {
         for line in [
+            "$FALLOW audit --ci",
             "fallow dead-code --unused-files $EXTRA",
             "fallow dead-code --unused-files \"$@\"",
             "npx fallow dead-code --unused-files --root ${{ inputs.root }}",

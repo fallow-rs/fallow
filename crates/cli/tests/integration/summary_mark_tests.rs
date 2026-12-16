@@ -332,18 +332,20 @@ fn audit_warn_verdict_shows_warning_mark() {
     insta::assert_snapshot!("summary_mark_audit_warn", summary_lines(&output));
 }
 
-/// `fallow audit` keeps its own verdict: it ignores `--fail-on-findings`, so
-/// an audit with only `warn` findings still passes with the flag.
+/// The sections keep their warning marks when the audit verdict fails.
 #[test]
-fn audit_ignores_fail_on_findings() {
+fn audit_fails_on_counted_warnings_with_fail_on_findings() {
     let dir = audit_project();
     let output = run_human(
         Some("audit"),
         dir.path(),
         &["--base", "main", "--fail-on-findings"],
     );
-    assert_exit(&output, 0);
-    insta::assert_snapshot!("summary_mark_audit_warn", summary_lines(&output));
+    assert_exit(&output, 1);
+    insta::assert_snapshot!(
+        "summary_mark_audit_fail_on_findings",
+        summary_lines(&output)
+    );
 }
 
 /// The hint that follows the status line of a dead-code run that passes with

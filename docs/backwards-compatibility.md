@@ -1549,8 +1549,9 @@ These are documented for the rare CI script that depended on the old behavior. N
   output format when at least one clone group remains after the baseline and
   suppression filters. The `gate_outcomes` entry `duplication-findings`
   states the same verdict. Without the flags, `duplication` still has no default
-  exit rule. `fallow audit` ignores `--fail-on-findings`, and its own verdict
-  already counts clone groups, so audit does not change.
+  exit rule. At the time of this change, `fallow audit` ignored
+  `--fail-on-findings` and already counted clone groups. In v4, the flag
+  also fails the audit verdict on counted warnings.
 
   Migration: a CI job that runs `fallow duplication --ci` now fails when the
   project has clone groups. To keep a job that only reports, remove the flag,
