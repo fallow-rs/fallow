@@ -275,7 +275,7 @@ pub enum Command {
     #[command(hide = true, subcommand)]
     Hooks(crate::cli_hooks::GateCli),
 
-    /// Show configuration and manage plugins, rule packs, baselines and caches.
+    /// Use `fallow config show` to print the configuration. Manage plugins, rule packs, baselines and caches.
     #[command(subcommand)]
     Config(ConfigCli),
 

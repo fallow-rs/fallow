@@ -422,19 +422,15 @@ fn removed_command(argv: &[std::ffi::OsString], start: usize, help: bool) -> Opt
     let row = paths::lookup(name)?;
     let args: Vec<_> = argv.iter().map(|arg| arg.to_string_lossy()).collect();
     let tail = &args[start + 1..];
-    let child = first_subcommand_token(args[start..].iter().map(ToString::to_string));
-    if (name == "hooks" && child.as_deref() == Some("gate-runtime"))
+    let mut tokens = args[start..].iter().map(ToString::to_string);
+    let child = command_token(&mut tokens).map(|(name, _)| name);
+    let child_index = tail.len().checked_sub(tokens.len() + 1);
+    if paths::preserved(row, child.as_deref())
         || (name == "config"
             && (help
-                || child.as_deref().is_some_and(|child| {
-                    matches!(
-                        child,
-                        "plugins" | "show" | "baselines" | "cache" | "rule-pack" | "help"
-                    )
-                })
-                || !tail
+                || tail
                     .iter()
-                    .any(|arg| !matches!(arg.as_ref(), "--help" | "-h" | "--quiet" | "-q"))))
+                    .all(|arg| matches!(arg.as_ref(), "--help" | "-h" | "--quiet" | "-q"))))
     {
         return None;
     }
@@ -454,8 +450,8 @@ fn removed_command(argv: &[std::ffi::OsString], start: usize, help: bool) -> Opt
         );
         for (index, arg) in tail.iter().enumerate() {
             if index >= options.len() || paths::keep_argument(view, arg) {
-                words.push(if name == "audit-cache" && arg == "remove" {
-                    "clear"
+                words.push(if Some(index) == child_index {
+                    row.child(arg).unwrap_or(arg)
                 } else {
                     arg
                 });
@@ -472,15 +468,10 @@ fn removed_command(argv: &[std::ffi::OsString], start: usize, help: bool) -> Opt
         ));
     }
     let target = commands.join(" and ");
-    Some(match name {
-        "setup-hooks" => format!(
-            "`fallow setup-hooks` was removed. Use {target} or `fallow setup agent install`. To remove hooks, use `fallow setup hooks uninstall --target agent`."
-        ),
-        "audit-cache" => format!(
-            "`fallow audit-cache` was removed. Use {target}. Use `fallow config cache status`, `fallow config cache prune` or `fallow config cache clear`."
-        ),
-        _ if row.kind == Kind::Removed => format!("`fallow {name}` was removed. Use {target}."),
-        _ => format!("`fallow {name}` moved to {target}."),
+    Some(if row.kind == Kind::Removed {
+        format!("`fallow {name}` was removed. {}", row.advice(&target))
+    } else {
+        format!("`fallow {name}` moved to {target}.")
     })
 }
 
@@ -1045,6 +1036,18 @@ fn handle_cli_parse_error(err: &clap::Error) -> ExitCode {
             crate::subcommand_help::filtered_missing_subcommand_error(std::env::args_os().skip(1));
     }
     let err = filtered_err.as_ref().unwrap_or(err);
+    if err.kind() == clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+        && matches!(
+            first_subcommand_token(
+                std::env::args_os().map(|arg| arg.to_string_lossy().into_owned())
+            )
+            .as_deref(),
+            Some("config" | "project" | "setup")
+        )
+    {
+        eprint!("{err}");
+        return ExitCode::from(2);
+    }
 
     if matches!(
         parse_error_output_format(std::env::args_os().skip(1)),
@@ -1462,6 +1465,71 @@ mod tests {
         );
         let paths = ["fallow", "--", "path", "example"];
         assert!(parse_host_args(paths.map(Into::into).to_vec(), &commands).is_err());
+    }
+
+    #[test]
+    fn retired_paths_match_migration_and_parse_at_the_destination() {
+        use crate::migrate::v4::{invocations, paths};
+        for row in paths::ROWS {
+            let suffix = match row.old {
+                "hooks" | "agent" | "type-aware" | "cache" | "audit-cache" => " status",
+                "rule-pack" => " list",
+                "ci-template" => " gitlab",
+                "baselines" => " prune",
+                "config" => " --path",
+                "trace-error" => " error.txt",
+                "decision-surface" => " --max-decisions 5",
+                _ => "",
+            };
+            for prefix in ["fallow", "fallow --root list --format json"] {
+                let old = format!("{prefix} {}{suffix}", row.old);
+                let new = format!("{prefix} {}{suffix}", row.new);
+                let args = |line: &str| line.split_whitespace().map(Into::into).collect();
+                let error = parse_host_args(args(&old), &[]).err().expect(&old);
+                assert_eq!(error.exit_code(), 2, "{old}");
+                assert!(error.to_string().contains(&format!("`{new}`")), "{error}");
+                parse_host_args(args(&new), &[]).unwrap_or_else(|err| panic!("{new}: {err}"));
+                let migration = invocations::rewrite_command(&old);
+                if row.rewrite {
+                    assert_eq!(migration.text.as_deref(), Some(new.as_str()), "{old}");
+                } else {
+                    assert!(
+                        migration.text.is_none() && migration.skipped.join(" ").contains(&new),
+                        "{old}"
+                    );
+                }
+                assert_eq!(
+                    invocations::rewrite_command(&new),
+                    invocations::Rewrite::default(),
+                    "{new}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn config_children_do_not_trigger_a_show_hint() {
+        let root = <Cli as clap::CommandFactory>::command();
+        let config = root.find_subcommand("config").unwrap();
+        for child in config.get_subcommands() {
+            let args = ["fallow", "config", child.get_name()].map(Into::into);
+            assert!(removed_command(&args, 1, false).is_none());
+        }
+    }
+
+    #[test]
+    fn public_top_level_commands() {
+        let root = crate::ext_dispatch::reference_command();
+        let mut names: Vec<_> = root
+            .get_subcommands()
+            .filter(|cmd| !cmd.is_hide_set())
+            .map(clap::Command::get_name)
+            .collect();
+        names.sort_unstable();
+        assert_eq!(
+            names.join(" "),
+            "architecture audit ci cloud config coverage dead-code doctor duplication explain feedback fix flags guard health init inspect license migrate mutation project report schema security setup similar-code telemetry trace viz watch"
+        );
     }
 
     #[test]

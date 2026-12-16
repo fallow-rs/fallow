@@ -14,6 +14,8 @@ pub struct Row {
     pub new: &'static str,
     pub kind: Kind,
     pub rewrite: bool,
+    pub children: &'static [(&'static str, &'static str)],
+    pub note: &'static str,
 }
 
 const fn row(old: &'static str, new: &'static str, kind: Kind, rewrite: bool) -> Row {
@@ -22,6 +24,8 @@ const fn row(old: &'static str, new: &'static str, kind: Kind, rewrite: bool) ->
         new,
         kind,
         rewrite,
+        children: &[],
+        note: "",
     }
 }
 
@@ -29,17 +33,28 @@ pub const ROWS: &[Row] = &[
     row("dupes", "duplication", Removed, true),
     row("check", "dead-code", Removed, true),
     row("review", "audit --brief", Removed, true),
-    row(
-        "setup-hooks",
-        "setup hooks install --target agent",
-        Removed,
-        false,
-    ),
+    Row {
+        note: "Or use `fallow setup agent install`. To remove hooks, use `fallow setup hooks uninstall --target agent`.",
+        ..row(
+            "setup-hooks",
+            "setup hooks install --target agent",
+            Removed,
+            false,
+        )
+    },
     row("config-schema", "schema config", Removed, true),
     row("plugin-schema", "schema plugin", Removed, true),
     row("rule-pack-schema", "schema rule-pack", Removed, true),
     row("trace-error", "trace error", Removed, true),
-    row("audit-cache", "config cache", Removed, false),
+    Row {
+        children: &[
+            ("status", "status"),
+            ("prune", "prune"),
+            ("remove", "clear"),
+        ],
+        note: "Use `fallow config cache status`, `fallow config cache prune` or `fallow config cache clear`.",
+        ..row("audit-cache", "config cache", Removed, true)
+    },
     row("hooks", "setup hooks", Path, true),
     row("agent", "setup agent", Path, true),
     row("ci-template", "setup ci-template", Path, true),
@@ -48,7 +63,6 @@ pub const ROWS: &[Row] = &[
     row("plugin-check", "config plugins", Path, true),
     row("rule-pack", "config rule-pack", Path, true),
     row("baselines", "config baselines", Path, true),
-    row("cache", "config cache", Path, true),
     row("config", "config show", Path, true),
     row("list --boundaries", "project boundaries", FlagToPath, true),
     row("list --workspaces", "project workspaces", FlagToPath, true),
@@ -104,5 +118,32 @@ pub fn keep_argument(view: &Row, arg: &str) -> bool {
     match view.kind {
         FlagToPath => section(arg).is_none() && !info_option(arg),
         _ => view.old != "list" || section(arg).is_none(),
+    }
+}
+
+/// Installed gate scripts keep their protocol path. A config child already
+/// selects a v4 operation.
+pub fn preserved(row: &Row, child: Option<&str>) -> bool {
+    match (row.old, child) {
+        ("hooks", Some("gate-runtime")) => true,
+        ("config", Some(name)) => {
+            name == "help"
+                || ROWS
+                    .iter()
+                    .any(|entry| entry.new.strip_prefix("config ") == Some(name))
+        }
+        _ => false,
+    }
+}
+
+impl Row {
+    pub fn child(&self, name: &str) -> Option<&'static str> {
+        self.children
+            .iter()
+            .find_map(|&(old, new)| (old == name).then_some(new))
+    }
+
+    pub fn advice(&self, target: &str) -> String {
+        format!("Use {target}. {}", self.note).trim_end().to_owned()
     }
 }

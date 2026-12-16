@@ -4,6 +4,8 @@
 //! it maps one command line, one Action input or one GitLab variable to its
 //! new form. `invocation_files.rs` applies it to project files.
 
+use super::paths;
+
 /// A v3 rule flag (without `--`) and the v4 rule names that select the same
 /// findings. A dead-code flag of an architecture rule has `architecture` set:
 /// v4 `dead-code` takes no architecture rule.
@@ -327,11 +329,13 @@ const SUBCOMMANDS: &[&str] = &[
     "security",
     "flags",
     "explain",
-    "list",
+    "setup",
+    "config",
+    "project",
+    "help",
     "watch",
     "init",
     "migrate",
-    "baselines",
 ];
 
 /// One text change: replace `start..end` with `text`.
@@ -349,7 +353,7 @@ fn invocation_text<'a>(line: &'a str, tokens: &[Token<'_>]) -> &'a str {
 fn selects(tokens: &[Token<'_>]) -> bool {
     tokens
         .iter()
-        .find(|token| SUBCOMMANDS.contains(&token.text))
+        .find(|token| is_command(token.text))
         .is_none_or(|token| {
             Command::parse(token.text).is_some() || ANALYSIS_COMMANDS.contains(&token.text)
         })
@@ -419,36 +423,105 @@ pub(super) fn private_leak_list(value: &str) -> bool {
 /// The changes for one Fallow invocation in `tokens` after the launcher.
 fn invocation_changes(line: &str, tokens: &[Token<'_>]) -> Result<Vec<Change>, String> {
     let tokens = options_part(tokens);
-    let mut changes = renamed_names(tokens);
-    changes.extend(selection_changes(line, tokens)?);
+    let mut changes = renamed_names(line, tokens)?;
+    for change in selection_changes(line, tokens)? {
+        // A selected architecture rule can change the target of `check`.
+        changes.retain(|edit| edit.0 != change.0);
+        changes.push(change);
+    }
     Ok(changes)
 }
 
-/// The renames that do not depend on the command: `--fail-on-issues`
-/// becomes `--fail-on-findings`, and the subcommand `dupes` becomes
-/// `duplication`.
-fn renamed_names(tokens: &[Token<'_>]) -> Vec<Change> {
+fn is_command(word: &str) -> bool {
+    SUBCOMMANDS.contains(&word) || paths::lookup(word).is_some()
+}
+
+/// Locate the first command before looking for section flags. A file named
+/// like a command after a different command must stay a file.
+fn renamed_names(line: &str, tokens: &[Token<'_>]) -> Result<Vec<Change>, String> {
     let mut changes = Vec::new();
-    let subcommand = first_subcommand(tokens);
-    for (index, token) in tokens.iter().enumerate() {
+    for token in tokens {
         if let Some(rest) = token.text.strip_prefix("--fail-on-issues")
             && (rest.is_empty() || rest.starts_with('='))
         {
             changes.push((token.start, token.end, format!("--fail-on-findings{rest}")));
-        } else if Some(index) == subcommand && token.text == "dupes" {
-            changes.push((token.start, token.end, "duplication".to_owned()));
         }
     }
-    changes
+    let Some(mut index) = first_subcommand(tokens) else {
+        return Ok(changes);
+    };
+    let help = tokens[index].text == "help";
+    index += usize::from(help);
+    let Some(token) = tokens.get(index) else {
+        return Ok(changes);
+    };
+    let Some(row) = paths::lookup(token.text) else {
+        return Ok(changes);
+    };
+    let tail = &tokens[index + 1..];
+    let child = first_word(tail).map(|pos| tail[pos].text);
+    if paths::preserved(row, child) || (help && token.text == "config") {
+        return Ok(changes);
+    }
+    let args: Vec<_> = tail.iter().map(|arg| arg.text).collect();
+    let views = paths::views(row, &args);
+    if !row.rewrite || views.len() > 1 {
+        let prefix = tokens[..index].iter().map(|t| t.text);
+        let commands = views
+            .iter()
+            .map(|view| {
+                let suffix = args
+                    .iter()
+                    .copied()
+                    .filter(|arg| paths::keep_argument(view, arg));
+                let words = prefix
+                    .clone()
+                    .chain([view.new])
+                    .chain(suffix)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                format!("`fallow {words}`")
+            })
+            .collect::<Vec<_>>()
+            .join(" and ");
+        return Err(format!(
+            "Replace `fallow {}` by hand. {}",
+            invocation_text(line, tokens),
+            row.advice(&commands)
+        ));
+    }
+    if let Some(pos) = first_word(tail)
+        && let Some(new) = row.child(tail[pos].text)
+        && new != tail[pos].text
+    {
+        changes.push((tail[pos].start, tail[pos].end, new.to_owned()));
+    }
+    let view = views[0];
+    if view.kind == paths::Kind::FlagToPath {
+        for arg in tail.iter().filter(|arg| paths::section(arg.text).is_some()) {
+            changes.push((line[..arg.start].trim_end().len(), arg.end, String::new()));
+        }
+    }
+    let target = if help {
+        view.new.split(" --").next().unwrap_or(view.new)
+    } else {
+        view.new
+    };
+    changes.push((token.start, token.end, target.to_owned()));
+    Ok(changes)
 }
 
 /// The index of the subcommand. A subcommand name right after `--only` or
 /// `--skip` is an analysis.
 fn first_subcommand(tokens: &[Token<'_>]) -> Option<usize> {
+    first_word(tokens).filter(|index| is_command(tokens[*index].text))
+}
+
+fn first_word(tokens: &[Token<'_>]) -> Option<usize> {
     let mut index = 0;
     while index < tokens.len() {
         let text = tokens[index].text;
-        if SUBCOMMANDS.contains(&text) {
+        if !text.starts_with('-') {
             return Some(index);
         }
         // The word after an option that takes a value is that value, as in
@@ -777,11 +850,11 @@ mod tests {
         );
         assert_eq!(
             rewrite("fallow config --resolved --skip=dupes"),
-            "fallow config --resolved --skip-analyses=duplication"
+            "fallow config show --resolved --skip-analyses=duplication"
         );
         assert_eq!(
             rewrite("fallow baselines prune --only dupes"),
-            "fallow baselines prune --only-analyses duplication"
+            "fallow config baselines prune --only-analyses duplication"
         );
         for line in [
             "$FALLOW dead-code --unused-files",

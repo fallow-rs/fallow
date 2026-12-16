@@ -29,11 +29,11 @@ fn upgrade_commands_and_options_only_before_the_path_separator() {
         ),
         (
             "fallow baselines prune --only=dupes",
-            "fallow baselines prune --only-analyses=duplication",
+            "fallow config baselines prune --only-analyses=duplication",
         ),
         (
             "fallow config --resolved --only health",
-            "fallow config --resolved --only-analyses health",
+            "fallow config show --resolved --only-analyses health",
         ),
         (
             "fallow dead-code --unused-files -- --unused-exports",

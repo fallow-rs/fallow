@@ -952,3 +952,22 @@ fn config_schema_accepts_extends_as_string_and_array() {
         );
     }
 }
+
+#[test]
+fn bare_command_groups_print_help_to_stderr_even_for_json() {
+    for (group, child) in [
+        ("setup", "hooks"),
+        ("project", "info"),
+        ("config", "fallow config show"),
+    ] {
+        for args in [vec![group], vec!["--format", "json", group]] {
+            let result = run_fallow_raw(&args);
+            assert_eq!(result.code, 2, "{args:?}");
+            assert!(result.stdout.is_empty(), "{args:?}: {}", result.stdout);
+            assert!(result.stderr.contains(child), "{args:?}: {}", result.stderr);
+        }
+        let help = run_fallow_raw(&[group, "--help"]);
+        assert_eq!(help.code, 0);
+        assert!(help.stdout.contains(child));
+    }
+}

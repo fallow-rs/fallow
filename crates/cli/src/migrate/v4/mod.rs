@@ -4,7 +4,7 @@ mod config_names;
 pub(super) mod files;
 mod gitlab_includes;
 mod invocation_files;
-mod invocations;
+pub mod invocations;
 #[cfg(test)]
 mod parity_cases;
 #[cfg(test)]
