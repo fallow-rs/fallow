@@ -1,6 +1,6 @@
 {
   "files": {
-    ".gitlab-ci.yml": "check:\n  script:\n    - fallow audit-cache status\n"
+    ".gitlab-ci.yml": "check:\n  script:\n    - fallow audit-cache prune\n"
   },
   "default": {
     "exit": 0,
@@ -12,7 +12,7 @@
       "changes": [
         {
           "path": ".gitlab-ci.yml",
-          "diff": "--- v3/.gitlab-ci.yml\n+++ v4/.gitlab-ci.yml\n@@ -1,3 +1,3 @@\n check:\n   script:\n-    - fallow audit-cache status\n+    - fallow config cache status\n"
+          "diff": "--- v3/.gitlab-ci.yml\n+++ v4/.gitlab-ci.yml\n@@ -1,3 +1,3 @@\n check:\n   script:\n-    - fallow audit-cache prune\n+    - fallow config cache prune\n"
         }
       ],
       "notes": [
@@ -42,7 +42,7 @@
         },
         {
           "path": ".gitlab-ci.yml",
-          "diff": "--- v3/.gitlab-ci.yml\n+++ v4/.gitlab-ci.yml\n@@ -1,3 +1,3 @@\n check:\n   script:\n-    - fallow audit-cache status\n+    - fallow config cache status\n"
+          "diff": "--- v3/.gitlab-ci.yml\n+++ v4/.gitlab-ci.yml\n@@ -1,3 +1,3 @@\n check:\n   script:\n-    - fallow audit-cache prune\n+    - fallow config cache prune\n"
         }
       ],
       "notes": [

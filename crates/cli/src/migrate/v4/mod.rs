@@ -9,6 +9,8 @@ pub mod invocations;
 mod parity_cases;
 #[cfg(test)]
 mod parity_tests;
+#[cfg(test)]
+mod path_tests;
 pub mod paths;
 mod promoted;
 mod rule_codes;

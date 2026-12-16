@@ -22,8 +22,11 @@ pub(super) use fallow_types::suppress::{
 };
 use serde_json::{Map, Value, json};
 
+#[cfg(test)]
+pub(super) const HAS_V4_COMMAND_PATHS: bool = true;
+
 // Check the v3.59 parser contract without running the bridge on v4.
-type BridgeLookup = fn(&[&str]) -> Option<(usize, Vec<&'static str>)>;
+type BridgeLookup = for<'a> fn(&[&'a str]) -> Option<(usize, Vec<&'a str>)>;
 const _: BridgeLookup = super::v4::paths::reverse;
 
 pub(super) fn is_v4_rule_name(key: &str) -> bool {

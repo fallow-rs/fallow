@@ -1516,6 +1516,68 @@ mod tests {
     }
 
     #[test]
+    fn decision_bridge_values_match_the_global_option_definitions() {
+        use crate::migrate::v4::paths;
+        for arg in <Cli as clap::CommandFactory>::command().get_arguments() {
+            for name in option_spellings(arg) {
+                if paths::decision_option(&name) {
+                    assert_eq!(
+                        paths::decision_value_option(&name),
+                        arg.get_action().takes_values(),
+                        "{name}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bridge_round_trips_keep_the_parsed_command_and_options() {
+        use crate::migrate::v4::{invocations, paths};
+        use clap::CommandFactory as _;
+        for line in [
+            "audit --decisions --max-decisions 5",
+            "audit --max-decisions 5 --decisions",
+            "audit --format json --decisions",
+            "audit --format json --decisions --max-decisions 5",
+            "audit --root=--decisions --decisions",
+            "setup hooks install --target agent --dry-run",
+            "setup hooks install --agent claude --target agent",
+        ] {
+            let words: Vec<_> = line.split_whitespace().collect();
+            let (count, mut old) = paths::reverse(&words).unwrap();
+            old.extend_from_slice(&words[count..]);
+            let migrated = invocations::rewrite_command(&format!("fallow {}", old.join(" ")))
+                .text
+                .unwrap();
+            let parse = |text: &str| {
+                Cli::command()
+                    .try_get_matches_from(text.split_whitespace())
+                    .unwrap()
+            };
+            let original = parse(&format!("fallow {line}"));
+            let restored = parse(&migrated);
+            let mut before = &original;
+            let mut after = &restored;
+            loop {
+                assert_eq!(before.subcommand_name(), after.subcommand_name(), "{line}");
+                for id in before.ids() {
+                    let values = |args: &clap::ArgMatches| {
+                        args.get_raw(id.as_str())
+                            .map(|raw| raw.map(std::ffi::OsStr::to_owned).collect::<Vec<_>>())
+                    };
+                    assert_eq!(values(before), values(after), "{line}: {id}");
+                }
+                let Some((name, next)) = before.subcommand() else {
+                    break;
+                };
+                before = next;
+                after = after.subcommand_matches(name).unwrap();
+            }
+        }
+    }
+
+    #[test]
     fn retired_paths_match_migration_and_parse_at_the_destination() {
         use crate::migrate::v4::{invocations, paths};
         for line in [
@@ -1542,10 +1604,10 @@ mod tests {
         }
         for row in paths::ROWS {
             let suffix = match row.old {
-                "hooks" | "agent" | "type-aware" | "audit-cache" => " status",
+                "hooks" | "agent" | "type-aware" => " status",
                 "rule-pack" => " list",
                 "ci-template" => " gitlab",
-                "baselines" => " prune",
+                "baselines" | "audit-cache" => " prune",
                 "config" => " --path",
                 "trace-error" => " error.txt",
                 "decision-surface" => " --max-decisions 5",
@@ -1615,6 +1677,7 @@ mod tests {
     fn audit_cache_children_match_migration_and_hints() {
         use crate::migrate::v4::{invocations, paths};
         let row = paths::lookup("audit-cache").unwrap();
+        assert_eq!(row.children, &[("prune", "prune"), ("remove", "clear")]);
         for (old, new) in row.children {
             let before = format!("fallow audit-cache {old} --root remove");
             let after = format!("fallow config cache {new} --root remove");

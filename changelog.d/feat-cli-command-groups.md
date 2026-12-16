@@ -12,7 +12,6 @@
 | `plugin-schema` | `schema plugin` |
 | `rule-pack-schema` | `schema rule-pack` |
 | `trace-error` | `trace error` |
-| `audit-cache status` | `config cache status` |
 | `audit-cache prune` | `config cache prune` |
 | `audit-cache remove` | `config cache clear` |
 | `hooks` | `setup hooks` |

@@ -47,12 +47,8 @@ pub const ROWS: &[Row] = &[
     row("rule-pack-schema", "schema rule-pack", Removed, true),
     row("trace-error", "trace error", Removed, true),
     Row {
-        children: &[
-            ("status", "status"),
-            ("prune", "prune"),
-            ("remove", "clear"),
-        ],
-        note: "Use `fallow config cache status`, `fallow config cache prune` or `fallow config cache clear`.",
+        children: &[("prune", "prune"), ("remove", "clear")],
+        note: "Use `fallow config cache prune` or `fallow config cache clear`.",
         ..row("audit-cache", "config cache", Removed, true)
     },
     row("hooks", "setup hooks", Path, true),
@@ -139,51 +135,63 @@ pub fn decision_option(name: &str) -> bool {
         return !short.is_empty()
             && (flags.is_empty() || flags == "h" || flags.starts_with(['r', 'c', 'f', 'w', 'o']));
     }
+    decision_value_option(name)
+        || matches!(
+            name,
+            "--help"
+                | "--fail-on-issues"
+                | "--allow-remote-extends"
+                | "--pretty"
+                | "--full-tables"
+                | "--quiet"
+                | "--no-package-baselines"
+                | "--diff-stdin"
+                | "--production"
+                | "--no-production"
+                | "--explain"
+                | "--explain-skipped"
+                | "--summary"
+                | "--ci"
+                | "--fail-on-findings"
+                | "--report-only"
+                | "--fail-on-stale-baseline"
+                | "--fail-on-parse-error"
+                | "--include-entry-exports"
+                | "--show-cascade"
+                | "--type-aware"
+                | "--no-type-aware"
+                | "--no-cache"
+                | "--performance"
+        )
+}
+
+/// Only separate values of known decision options consume the next word.
+/// An attached value ends its option, including in a short cluster such as `-qrdir`.
+pub fn decision_value_option(name: &str) -> bool {
+    if let Some(short) = name.strip_prefix('-').filter(|s| !s.starts_with('-')) {
+        return matches!(short.trim_start_matches('q'), "r" | "c" | "f" | "w" | "o");
+    }
     matches!(
         name,
-        "--help"
-            | "--max-decisions"
-            | "--fail-on-issues"
+        "--max-decisions"
             | "--root"
             | "--config"
-            | "--allow-remote-extends"
             | "--format"
-            | "--pretty"
-            | "--full-tables"
-            | "--quiet"
             | "--changed-since"
             | "--base"
-            | "--no-package-baselines"
             | "--diff-file"
-            | "--diff-stdin"
             | "--max-file-size"
             | "--baseline-mode"
             | "--parent-run"
-            | "--production"
-            | "--no-production"
             | "--workspace"
             | "--changed-workspaces"
             | "--group-by"
-            | "--explain"
-            | "--explain-skipped"
-            | "--summary"
-            | "--ci"
-            | "--fail-on-findings"
-            | "--report-only"
             | "--output-file"
             | "--report-path-prefix"
             | "--annotations-path-prefix"
-            | "--fail-on-stale-baseline"
-            | "--fail-on-parse-error"
-            | "--include-entry-exports"
-            | "--show-cascade"
-            | "--type-aware"
-            | "--no-type-aware"
             | "--type-aware-project"
             | "--type-aware-require"
-            | "--no-cache"
             | "--threads"
-            | "--performance"
     )
 }
 
@@ -199,13 +207,21 @@ impl Row {
     }
 }
 
-/// Return the number of v4 words to replace and the equivalent v3 words.
-/// Prefer the longest match. For equal paths, table order makes
-/// `list --workspaces` the canonical v3 form of `project workspaces`.
-pub fn reverse(words: &[&str]) -> Option<(usize, Vec<&'static str>)> {
+/// Return the v4 prefix length and its replacement. The replacement can
+/// borrow options between a command and its view flag. Use only automatic
+/// rewrite rows. Manual advice such as `setup-hooks` has no inverse.
+/// Prefer the longest path. For equal paths, table order selects
+/// `list --workspaces` for `project workspaces`.
+pub fn reverse<'a>(words: &[&'a str]) -> Option<(usize, Vec<&'a str>)> {
     let words = words.split(|word| *word == "--").next()?;
     let mut best = None;
-    for row in ROWS {
+    for row in ROWS.iter().filter(|row| row.rewrite) {
+        if row.kind == PathToFlag {
+            if let Some(result) = reverse_view(row, words) {
+                return Some(result);
+            }
+            continue;
+        }
         let count = row.new.split_ascii_whitespace().count();
         if words
             .get(..count)
@@ -215,9 +231,11 @@ pub fn reverse(words: &[&str]) -> Option<(usize, Vec<&'static str>)> {
         }
         let mut old: Vec<_> = row.old.split_ascii_whitespace().collect();
         let mut consumed = count;
-        if let Some(&next) = words.get(count)
-            && let Some(&(child, _)) = row.children.iter().find(|(_, new)| *new == next)
+        if !row.children.is_empty()
+            && let Some(&next) = words.get(count)
+            && !next.starts_with('-')
         {
+            let &(child, _) = row.children.iter().find(|(_, new)| *new == next)?;
             old.push(child);
             consumed += 1;
         }
@@ -228,13 +246,35 @@ pub fn reverse(words: &[&str]) -> Option<(usize, Vec<&'static str>)> {
     best
 }
 
+/// The shared table has no parser. It can skip values only for options
+/// in the decision report contract. The host validates unknown options.
+fn reverse_view<'a>(row: &Row, words: &[&'a str]) -> Option<(usize, Vec<&'a str>)> {
+    let (command, flag) = row.new.split_once(' ')?;
+    let (first, args) = words.split_first()?;
+    if *first != command {
+        return None;
+    }
+    let mut options = args.iter().enumerate();
+    while let Some((index, &word)) = options.next() {
+        if word == flag {
+            let mut old: Vec<_> = row.old.split_ascii_whitespace().collect();
+            old.extend_from_slice(&args[..index]);
+            return Some((index + 2, old));
+        }
+        if decision_value_option(word) {
+            options.next();
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn v3_paths_round_trip_through_the_shared_table() {
-        for row in ROWS {
+        for row in ROWS.iter().filter(|row| row.rewrite) {
             let old = if row.old == "workspaces" {
                 "list --workspaces"
             } else {
@@ -248,6 +288,76 @@ mod tests {
         assert!(reverse(&["rule-pack-schema"]).is_none());
         assert!(reverse(&["project", "workspaces-extra"]).is_none());
         assert!(reverse(&["hooks", "gate-runtime", "probe"]).is_none());
+    }
+
+    #[test]
+    fn reverse_accepts_only_shared_cache_children() {
+        assert!(reverse(&["config", "cache", "status"]).is_none());
+        assert_eq!(
+            reverse(&["config", "cache", "clear"]),
+            Some((3, vec!["audit-cache", "remove"]))
+        );
+        assert_eq!(
+            reverse(&["config", "cache", "prune"]),
+            Some((3, vec!["audit-cache", "prune"]))
+        );
+    }
+
+    #[test]
+    fn reverse_uses_the_hooks_command_for_both_target_positions() {
+        for tail in [
+            "install --target agent --dry-run",
+            "install --agent claude --target agent",
+        ] {
+            let line = format!("setup hooks {tail}");
+            let words: Vec<_> = line.split_whitespace().collect();
+            let (count, mut old) = reverse(&words).unwrap();
+            old.extend_from_slice(&words[count..]);
+            assert_eq!(old.join(" "), format!("hooks {tail}"));
+        }
+    }
+
+    #[test]
+    fn reverse_finds_the_decision_flag_outside_option_values() {
+        for (line, expected) in [
+            (
+                "audit --decisions --max-decisions 5",
+                "decision-surface --max-decisions 5",
+            ),
+            (
+                "audit --max-decisions 5 --decisions",
+                "decision-surface --max-decisions 5",
+            ),
+            (
+                "audit --format json --decisions --max-decisions 5",
+                "decision-surface --format json --max-decisions 5",
+            ),
+            (
+                "audit --root=--decisions --decisions -- list",
+                "decision-surface --root=--decisions -- list",
+            ),
+            (
+                "audit --root --decisions --decisions",
+                "decision-surface --root --decisions",
+            ),
+        ] {
+            let words: Vec<_> = line.split_whitespace().collect();
+            let (count, mut old) = reverse(&words).unwrap_or_else(|| panic!("{line}"));
+            old.extend_from_slice(&words[count..]);
+            assert_eq!(old.join(" "), expected);
+        }
+        for line in [
+            "audit -- --decisions",
+            "audit --format --decisions",
+            "audit -qr --decisions",
+            "audit --root=--decisions",
+            "audit --max-decisions --decisions",
+        ] {
+            assert!(
+                reverse(&line.split_whitespace().collect::<Vec<_>>()).is_none(),
+                "{line}"
+            );
+        }
     }
 
     #[test]
